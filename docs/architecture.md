@@ -20,7 +20,7 @@ As of 18 Nov 2026. The decision and costs are in the Decision Register and Bluep
 3. `publishPost` claims the post: `UPDATE posts SET status='publishing' WHERE id=$1 AND status='scheduled' RETURNING`. Only one delivery can win, so a duplicate job does nothing.
 4. The winner calls the network. Success sets `posted`; an error sets `failed` and is not retried, because a retry after an unclear error could post twice.
 
-Only a fake network exists today (`fake-network.ts`). The planned design for real networks is parked in `docs/connectors.md`.
+Only a fake network exists today (`fake-network.ts`).
 
 ## Known gaps
 

@@ -10,7 +10,6 @@ Phase 1 skeleton is on GitHub and CI is green: a post can be scheduled and publi
 
 | Date | What |
 |---|---|
-| 2026-11-19 | Connector design sketched and parked in `docs/connectors.md`: app keys and user tokens, our API, the connector interface, each network's endpoints, open questions. A full research pass comes before any connector is built |
 | 2026-11-18 | Branches: `dev` takes every pull request (squash merge) and will deploy to the private instance; `main` is production from launch, updated by release pull requests |
 | 2026-11-18 | This repo goes public at launch with its full history. Rules for commits, pull requests, issues and CI logs in `CLAUDE.md`, "Public on GitHub"; pull request template added |
 | 2026-11-18 | First push. CI run 1 green on `main`: typecheck, build, 6 tests against Postgres 16, Docker image build |
@@ -25,7 +24,7 @@ Phase 1 skeleton is on GitHub and CI is green: a post can be scheduled and publi
 2. Close the insert-then-send gap (see `docs/architecture.md`, Known gaps).
 3. Before hosting, the owed price checks: whether Render's Hobby workspace allows a paid product, and the Supabase second-project price.
 4. Create the Supabase project (confirm us-west-2 to pair with Render Oregon) and the Render services from the Blueprint, linked to `dev`; first deploy behind a private URL.
-5. Better Auth sign-in, then the first real network connector, after the research pass in `docs/connectors.md`. Open with Chintan: whether the one-day load test and the security and backup pass, owed under the stack decision, come before this step.
+5. Better Auth sign-in, then the first real network connector. Open with Chintan: whether the one-day load test and the security and backup pass, owed under the stack decision, come before this step.
 
 ## Open decisions
 
