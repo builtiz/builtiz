@@ -11,6 +11,7 @@
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
+    "check:copy": "node scripts/check-copy.mjs",
     "db:generate": "pnpm --filter @builtiz/db run generate",
     "db:migrate": "pnpm --filter @builtiz/api run migrate"
   }

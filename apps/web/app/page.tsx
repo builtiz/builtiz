@@ -3,7 +3,7 @@ export default function Home() {
   return (
     <main style={{ fontFamily: 'system-ui, sans-serif', padding: '4rem 2rem', maxWidth: 640 }}>
       <h1>Builtiz</h1>
-      <p>The marketing platform for solo builders. In development.</p>
+      <p>Builtiz writes posts for solo builders and posts them on X, LinkedIn and Bluesky. It is not ready to use yet.</p>
     </main>
   );
 }

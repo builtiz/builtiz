@@ -13,17 +13,19 @@ Builtiz is the marketing platform for solo builders: it drafts posts in the buil
 Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`, then `cp .env.example .env`.
 
 - `pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`).
+- `pnpm check:copy` checks the words people see against `docs/ui-copy.md`.
 - `pnpm db:generate` after changing `packages/db/src/schema.ts`; commit the generated migration.
 - `pnpm db:migrate` applies migrations (needs a build first).
 
 ## Code rules
 
-- **Green before push:** `pnpm typecheck`, `pnpm build` and `pnpm test` pass locally. CI runs the same and builds the Docker image.
+- **Green before push:** `pnpm typecheck`, `pnpm build`, `pnpm test` and `pnpm check:copy` pass locally. CI runs the same and builds the Docker image.
 - **Test first** for publishing, scheduling, auth and billing. Tests run against real Postgres, never mocks of it.
 - **Exactly once:** a post goes out once or is marked failed, never twice. Publishing claims a post with a conditional status update before calling a network; keep that claim, and add a test for any new path to a network.
 - **Queue behind one module:** only `packages/queue` imports pg-boss. Everything else calls its functions.
 - **One region:** API, worker and database run in the same region. The worker connects to Postgres directly; the API uses the pooler. Browsers upload media straight to object storage.
 - **Stack:** decided 18 Nov 2026; the register row and Blueprint section 3 hold it. Ask before adding a framework, a dependency or a service that is not in it.
+- **Plain words for users:** UI and email text, and API and MCP answers, follow `docs/ui-copy.md`: plain English for a busy reader with English as a second language, in its glossary words. Never show internal terms, error codes or a network's raw error text.
 - **Postiz** is a source of ideas and behaviour. All code here is written fresh. Never copy its code.
 - **Connected pieces:** before building a feature, list what else it touches (landing page, public docs, self-host guide, MCP server, a listing), and bring the list to Chintan to approve. Build nothing connected until approved. If there are none, say "no connected pieces".
 
