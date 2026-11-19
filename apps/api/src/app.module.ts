@@ -5,11 +5,14 @@ import type { Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { HealthController } from './health.controller.js';
 import { PostsController } from './posts.controller.js';
+import { ProxySecretGuard } from './proxy-secret.js';
 import { DB, QUEUE } from './tokens.js';
 
 export interface AppDeps {
   db: Database;
   queue: Queue;
+  /** When set, every route but the health checks needs the web app proxy's secret header. */
+  proxySecrets?: string[];
 }
 
 @Module({})
@@ -30,5 +33,8 @@ export class AppModule {
 export async function createApp(deps: AppDeps): Promise<INestApplication> {
   const app = await NestFactory.create(AppModule.register(deps), { logger: ['error', 'warn', 'log'] });
   app.setGlobalPrefix('api');
+  if (deps.proxySecrets?.length) app.useGlobalGuards(new ProxySecretGuard(deps.proxySecrets));
+  // Do not tell callers which server framework answers them.
+  (app.getHttpAdapter().getInstance() as { disable(setting: string): void }).disable('x-powered-by');
   return app;
 }

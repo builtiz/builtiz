@@ -29,12 +29,21 @@ export interface Queue {
 export interface QueueOptions {
   /** How often an idle worker checks for due jobs. pg-boss minimum is 0.5. */
   pollingIntervalSeconds?: number;
+  /** Names the queue's connections in pg_stat_activity, e.g. builtiz-worker-queue. */
+  applicationName?: string;
 }
 
 export async function createQueue(connectionString: string, options: QueueOptions = {}): Promise<Queue> {
-  const boss = new PgBoss({ connectionString, max: 3 });
+  const boss = new PgBoss({
+    connectionString,
+    max: 3,
+    ...(options.applicationName ? { application_name: options.applicationName } : {}),
+  });
+  // pg-boss reports lost connections and failed polls here and carries on.
+  // Log the message and code only: the full error holds connection internals.
   boss.on('error', (error: unknown) => {
-    console.error('[queue] error', error);
+    const { message, code } = error as { message?: string; code?: string };
+    console.error(`[queue] error${code ? ` ${code}` : ''}: ${message ?? String(error)}`);
   });
   await boss.start();
   // Retries cover failures before the network call. The publish step itself

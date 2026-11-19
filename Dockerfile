@@ -9,12 +9,19 @@ RUN pnpm install --frozen-lockfile \
 FROM node:22-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
-RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/db/package.json packages/db/
 COPY packages/queue/package.json packages/queue/
 COPY apps/api/package.json apps/api/
-RUN pnpm install --prod --frozen-lockfile --filter @builtiz/api...
+# Install production packages, then remove the package managers and their caches:
+# nothing at run time needs npm, yarn, corepack or pnpm, and less in the image is less to patch.
+RUN corepack enable \
+ && pnpm install --prod --frozen-lockfile --filter @builtiz/api... \
+ && corepack disable \
+ && rm -rf /root/.cache /root/.npm \
+      /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 COPY --from=build /app/packages/db/dist packages/db/dist
 COPY --from=build /app/packages/db/migrations packages/db/migrations
 COPY --from=build /app/packages/queue/dist packages/queue/dist

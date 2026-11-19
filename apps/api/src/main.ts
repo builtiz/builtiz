@@ -2,12 +2,15 @@ import { createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
 import { port, requireEnv } from './config.js';
+import { parseProxySecrets } from './proxy-secret.js';
 
 async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
-  const { db, pool } = createDb(databaseUrl);
-  const queue = await createQueue(databaseUrl);
-  const app = await createApp({ db, queue });
+  // Read first, so a bad value stops the start before anything connects.
+  const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
+  const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api');
+  const queue = await createQueue(databaseUrl, { applicationName: 'builtiz-api-queue' });
+  const app = await createApp({ db, queue, proxySecrets });
 
   const shutdown = async (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);
