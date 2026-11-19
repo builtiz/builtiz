@@ -1,0 +1,31 @@
+{
+  "name": "@builtiz/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node --env-file-if-exists=../../.env dist/main.js",
+    "worker": "node --env-file-if-exists=../../.env dist/worker.js",
+    "migrate": "node --env-file-if-exists=../../.env dist/migrate.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@builtiz/db": "workspace:*",
+    "@builtiz/queue": "workspace:*",
+    "@nestjs/common": "^11.2.11",
+    "@nestjs/core": "^11.2.11",
+    "@nestjs/platform-express": "^11.2.11",
+    "drizzle-orm": "^0.45.4",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.1"
+  }
+}

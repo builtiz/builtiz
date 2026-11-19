@@ -1,0 +1,27 @@
+# Render Blueprint. The API and worker run the same image, in the same region as the database.
+# Region: oregon pairs with Supabase us-west-2 (Oregon). Change both together or neither.
+services:
+  - type: web
+    name: builtiz-api
+    runtime: docker
+    region: oregon
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/readyz
+    preDeployCommand: node apps/api/dist/migrate.js
+    envVars:
+      - key: DATABASE_URL # Supabase pooler URL (transaction mode, port 6543)
+        sync: false
+      - key: PORT
+        value: "3000"
+
+  - type: worker
+    name: builtiz-worker
+    runtime: docker
+    region: oregon
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node apps/api/dist/worker.js
+    envVars:
+      - key: DATABASE_URL # Supabase direct URL (port 5432): pg-boss needs a session connection
+        sync: false

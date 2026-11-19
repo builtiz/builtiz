@@ -1,0 +1,52 @@
+/**
+ * The only module that knows which queue library Builtiz uses.
+ * Everything else calls these functions, so the queue can move off the
+ * main database later (or to another library) without touching callers.
+ */
+import { PgBoss } from 'pg-boss';
+
+export const PUBLISH_QUEUE = 'publish-post';
+
+export interface PublishJobData {
+  postId: string;
+}
+
+export interface Queue {
+  stop(): Promise<void>;
+  schedulePublish(postId: string, at: Date): Promise<string | null>;
+  startPublishWorker(handler: (data: PublishJobData) => Promise<void>): Promise<void>;
+}
+
+export interface QueueOptions {
+  /** How often an idle worker checks for due jobs. pg-boss minimum is 0.5. */
+  pollingIntervalSeconds?: number;
+}
+
+export async function createQueue(connectionString: string, options: QueueOptions = {}): Promise<Queue> {
+  const boss = new PgBoss({ connectionString, max: 3 });
+  boss.on('error', (error: unknown) => {
+    console.error('[queue] error', error);
+  });
+  await boss.start();
+  // Retries cover failures before the network call. The publish step itself
+  // is guarded by the post's status, so a retried job never posts twice.
+  await boss.createQueue(PUBLISH_QUEUE, { retryLimit: 3, retryDelay: 30, retryBackoff: true });
+
+  const pollingIntervalSeconds = options.pollingIntervalSeconds ?? 2;
+
+  return {
+    async stop() {
+      await boss.stop({ graceful: true });
+    },
+    async schedulePublish(postId, at) {
+      return boss.send(PUBLISH_QUEUE, { postId } satisfies PublishJobData, { startAfter: at });
+    },
+    async startPublishWorker(handler) {
+      await boss.work<PublishJobData>(PUBLISH_QUEUE, { pollingIntervalSeconds }, async (jobs) => {
+        for (const job of jobs) {
+          await handler(job.data);
+        }
+      });
+    },
+  };
+}

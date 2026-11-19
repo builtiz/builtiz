@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "noEmit": true,
+    // Typecheck against package sources, like the tests, so no build is needed first.
+    "paths": {
+      "@builtiz/db": ["../../packages/db/src/index.ts"],
+      "@builtiz/queue": ["../../packages/queue/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts"]
+}
