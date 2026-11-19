@@ -32,7 +32,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - **`dev`** is the default branch. Every pull request targets `dev` and is squash-merged, so `dev` gets one commit per pull request, titled by it.
 - **`dev` deploys to the private instance** (Render API and worker, Vercel web). Sign-ups are off; Chintan is the only user.
 - **`main` is production.** It holds the skeleton until v1 is ready. At launch, a release pull request from `dev` into `main` is merged with a merge commit (never squash or rebase, so the two keep one history), and Render and Vercel move to `main`. Every later release is the same kind of pull request.
-- Nobody pushes to `dev` or `main` directly. Both need green CI.
+- Nobody pushes to `dev` or `main` directly. Both need green CI. GitHub enforces this from launch (its free plan protects public repos only); until then it is a rule.
 
 ## Public on GitHub
 
@@ -59,4 +59,10 @@ This repo goes public at launch with its full history: every branch, commit, pul
 
 ## How to talk to Chintan
 
-Lead with the answer or the decision needed, then the reason. Plain words, short sentences. For every change, say in one line what it means for a user. Code, commands and numbers stay exact.
+- Start every reply with a TLDR of one to three short lines.
+- Keep the rest short and precise. Plain words, no jargon.
+- Do everything you can yourself. Ask Chintan only for what only he can do, and ask for the smallest step that unblocks you; take it from there.
+- When he must act, give numbered steps anyone could follow: where to click, what to type, what he should see.
+- For every change, say in one line what it means for a user.
+- Never drop a risk or cost that bears on a decision; say it in one line.
+- Code, commands and numbers stay exact.

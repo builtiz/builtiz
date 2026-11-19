@@ -20,7 +20,7 @@ Phase 1 skeleton is on GitHub and CI is green: a post can be scheduled and publi
 
 ## Next
 
-1. Chintan, in GitHub settings: make `dev` the default branch; protect `dev` and `main` (pull request and green CI required, no direct pushes); allow squash merges into `dev` and merge commits into `main`.
+1. Chintan, in GitHub settings: make `dev` the default branch; allow squash merges and merge commits. Branch protection waits until launch: GitHub's free plan offers it on public repos only.
 2. Close the insert-then-send gap (see `docs/architecture.md`, Known gaps).
 3. Before hosting, the owed price checks: whether Render's Hobby workspace allows a paid product, and the Supabase second-project price.
 4. Create the Supabase project (confirm us-west-2 to pair with Render Oregon) and the Render services from the Blueprint, linked to `dev`; first deploy behind a private URL.
