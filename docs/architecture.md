@@ -1,6 +1,6 @@
 # Architecture
 
-As of 19 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
+As of 18 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
 
 ## Pieces
 
