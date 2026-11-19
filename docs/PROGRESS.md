@@ -10,6 +10,7 @@ Phase 1 skeleton is on GitHub and CI is green: a post can be scheduled and publi
 
 | Date | What |
 |---|---|
+| 2026-11-19 | Hosting price checks done before the first deploy; the plan choice is made when hosting starts |
 | 2026-11-19 | v1 scope settled: X, LinkedIn personal profile and Bluesky; build order Bluesky, X, LinkedIn; queue load test before the first real connector |
 | 2026-11-19 | Licence decided: AGPL-3.0 for the whole product, the hosted version running the same code. `LICENSE` added; every package declares `AGPL-3.0-only`. A contributor agreement comes before the first outside contribution |
 | 2026-11-19 | Insert-then-send gap closed: a post and its publish job are saved in one transaction, so a post can no longer be saved without its job. New test: a queue failure leaves no post behind. 7 tests |
@@ -23,11 +24,10 @@ Phase 1 skeleton is on GitHub and CI is green: a post can be scheduled and publi
 
 ## Next
 
-1. Chintan, in GitHub settings: make `dev` the default branch; allow squash merges and merge commits. Branch protection waits until launch: GitHub's free plan offers it on public repos only.
-2. Before hosting, the owed price checks: whether Render's Hobby workspace allows a paid product, and the Supabase second-project price.
-3. Create the Supabase project (confirm us-west-2 to pair with Render Oregon) and the Render services from the Blueprint, linked to `dev`; first deploy behind a private URL.
-4. One-day queue load test and the security and backup pass, owed under the 18 Nov stack decision, before any real network connector.
-5. Better Auth sign-in, then the connectors in this order: Bluesky, X, LinkedIn (19 Nov). Each starts with a research pass on that network's API.
+1. Chintan, in GitHub settings: allow squash merges and merge commits (`dev` became the default branch on 19 Nov). Branch protection waits until launch: GitHub's free plan offers it on public repos only.
+2. Create the Supabase project (confirm us-west-2 to pair with Render Oregon) and the Render services from the Blueprint, linked to `dev`; first deploy behind a private URL.
+3. One-day queue load test and the security and backup pass, owed under the 18 Nov stack decision, before any real network connector.
+4. Better Auth sign-in, then the connectors in this order: Bluesky, X, LinkedIn (19 Nov). Each starts with a research pass on that network's API.
 
 ## Open decisions
 
