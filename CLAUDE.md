@@ -27,6 +27,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - **Stack:** decided 18 Nov 2026; the register row and Blueprint section 3 hold it. Ask before adding a framework, a dependency or a service that is not in it.
 - **Plain words for users:** UI and email text, and API and MCP answers, follow `docs/ui-copy.md`: plain English for a busy reader with English as a second language, in its glossary words. Never show internal terms, error codes or a network's raw error text.
 - **Postiz** is a source of ideas and behaviour. All code here is written fresh. Never copy its code.
+- **Deep dive before building:** the design docs are a starting point, not a spec. Before building any screen or feature, research it again: the network's and vendors' current docs, how competitors behave, the failure cases, the words users see, and the completeness checklist. Write a short brief (what it does, its states and failures, its text, its tests, its connected pieces), bring Chintan the open questions, then build one component at a time, each with its tests. Fix the design docs where the deep dive proves them wrong.
 - **Connected pieces:** before building a feature, list what else it touches (landing page, public docs, self-host guide, MCP server, a listing), and bring the list to Chintan to approve. Build nothing connected until approved. If there are none, say "no connected pieces".
 
 ## Branches and deploys
