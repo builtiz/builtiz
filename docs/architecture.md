@@ -1,6 +1,6 @@
 # Architecture
 
-As of 18 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
+As of 19 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
 
 ## Pieces
 
@@ -15,7 +15,7 @@ As of 18 Nov 2026. The decision and costs are in the Decision Register and Bluep
 
 ## How a post goes out
 
-1. `POST /api/posts {text, publishAt}` inserts a row with status `scheduled` and sends a job that starts at `publishAt`.
+1. `POST /api/posts {text, publishAt}` inserts a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job.
 2. The worker picks the job up when it is due (it polls every second).
 3. `publishPost` claims the post: `UPDATE posts SET status='publishing' WHERE id=$1 AND status='scheduled' RETURNING`. Only one delivery can win, so a duplicate job does nothing.
 4. The winner calls the network. Success sets `posted`; an error sets `failed` and is not retried, because a retry after an unclear error could post twice.
@@ -24,7 +24,6 @@ Only a fake network exists today (`fake-network.ts`).
 
 ## Known gaps
 
-- Insert and send are two steps. If the process dies between them, a post stays `scheduled` with no job. Fix before real users: a sweeper that re-sends jobs for overdue `scheduled` posts, or send inside the same transaction.
 - A network error after the request was sent leaves us unsure whether it posted. The real connectors need an `unconfirmed` state that checks the network before any retry.
 - The API's pg-boss client connects through the pooler. Confirm on first deploy that pg-boss works in transaction mode; if not, give the API a direct connection too.
 

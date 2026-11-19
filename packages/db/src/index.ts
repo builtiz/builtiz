@@ -7,11 +7,44 @@ import * as schema from './schema.js';
 export * from './schema.js';
 export { schema };
 
-export type Database = NodePgDatabase<typeof schema>;
+export type Database = NodePgDatabase<typeof schema> & { $client: pg.Pool };
+
+/** A Drizzle handle bound to one open transaction. */
+export type TxDatabase = NodePgDatabase<typeof schema>;
+
+/** Runs raw SQL on a connection. Lets another library write inside our transaction. */
+export interface SqlExecutor {
+  executeSql(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
+}
 
 export interface DbHandle {
   db: Database;
   pool: pg.Pool;
+}
+
+/**
+ * Runs `fn` in one transaction on one connection. `db` and `executor` both
+ * write inside it, so either everything they wrote is committed or none of it.
+ */
+export async function inTransaction<T>(
+  db: Database,
+  fn: (tx: { db: TxDatabase; executor: SqlExecutor }) => Promise<T>,
+): Promise<T> {
+  const client = await db.$client.connect();
+  try {
+    await client.query('BEGIN');
+    const executor: SqlExecutor = {
+      executeSql: (text, values) => client.query(text, values),
+    };
+    const result = await fn({ db: drizzle(client, { schema }), executor });
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /** One pool per process. `max` stays small: the queue keeps its own pool. */

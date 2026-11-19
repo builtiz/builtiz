@@ -9,7 +9,7 @@ import {
   ParseUUIDPipe,
   Post,
 } from '@nestjs/common';
-import { posts, type Database, type Post as PostRow } from '@builtiz/db';
+import { inTransaction, posts, type Database, type Post as PostRow } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
 import { DB, QUEUE } from './tokens.js';
@@ -36,17 +36,18 @@ export class PostsController {
   ) {}
 
   /**
-   * Schedules a post. Known gap: the insert and the queue send are not one
-   * transaction yet. If the send fails the post stays `scheduled` with no job;
-   * the plan is to enqueue inside the same transaction.
+   * Schedules a post. The row and its publish job are written in one
+   * transaction, so a post is never saved without the job that publishes it.
    */
   @Post()
   async create(@Body() body: unknown): Promise<PostRow> {
     const input = parseCreate(body);
-    const [post] = await this.db.insert(posts).values(input).returning();
-    if (!post) throw new Error('Insert returned no row.');
-    await this.queue.schedulePublish(post.id, post.publishAt);
-    return post;
+    return inTransaction(this.db, async ({ db, executor }) => {
+      const [post] = await db.insert(posts).values(input).returning();
+      if (!post) throw new Error('Insert returned no row.');
+      await this.queue.schedulePublish(post.id, post.publishAt, executor);
+      return post;
+    });
   }
 
   @Get(':id')

@@ -11,9 +11,18 @@ export interface PublishJobData {
   postId: string;
 }
 
+/** Runs raw SQL on a caller's connection, typically inside the caller's transaction. */
+export interface SqlExecutor {
+  executeSql(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
+}
+
 export interface Queue {
   stop(): Promise<void>;
-  schedulePublish(postId: string, at: Date): Promise<string | null>;
+  /**
+   * Queues the publish job. With `executor`, the job is written on the caller's
+   * connection, so it commits or rolls back with the caller's transaction.
+   */
+  schedulePublish(postId: string, at: Date, executor?: SqlExecutor): Promise<string | null>;
   startPublishWorker(handler: (data: PublishJobData) => Promise<void>): Promise<void>;
 }
 
@@ -38,8 +47,11 @@ export async function createQueue(connectionString: string, options: QueueOption
     async stop() {
       await boss.stop({ graceful: true });
     },
-    async schedulePublish(postId, at) {
-      return boss.send(PUBLISH_QUEUE, { postId } satisfies PublishJobData, { startAfter: at });
+    async schedulePublish(postId, at, executor) {
+      return boss.send(PUBLISH_QUEUE, { postId } satisfies PublishJobData, {
+        startAfter: at,
+        ...(executor ? { db: executor } : {}),
+      });
     },
     async startPublishWorker(handler) {
       await boss.work<PublishJobData>(PUBLISH_QUEUE, { pollingIntervalSeconds }, async (jobs) => {
