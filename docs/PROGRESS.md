@@ -10,6 +10,7 @@ Phase 1 skeleton is on GitHub and CI is green: a post can be scheduled and publi
 
 | Date | What |
 |---|---|
+| 2026-11-19 | Deep dive before building: a `CLAUDE.md` rule that every screen or feature starts with fresh research and a short brief, then is built one component at a time with its tests; the design docs are a starting point, not a spec |
 | 2026-11-19 | Plain words for users: `docs/ui-copy.md` (rules, glossary, banned words) and `pnpm check:copy` in CI; a `CLAUDE.md` rule for every session. Renames decided: Scheduled, X account (Social accounts), On hold, AI assistant; a network's raw error text is never shown. Home page line and 3 API error messages rewritten |
 | 2026-11-19 | Hosting price checks done before the first deploy; the plan choice is made when hosting starts |
 | 2026-11-19 | v1 scope settled: X, LinkedIn personal profile and Bluesky; build order Bluesky, X, LinkedIn; queue load test before the first real connector |
