@@ -10,6 +10,7 @@ Phase 1 skeleton is on GitHub and CI is green: a post can be scheduled and publi
 
 | Date | What |
 |---|---|
+| 2026-11-19 | Insert-then-send gap closed: a post and its publish job are saved in one transaction, so a post can no longer be saved without its job. New test: a queue failure leaves no post behind. 7 tests |
 | 2026-11-18 | Branches: `dev` takes every pull request (squash merge) and will deploy to the private instance; `main` is production from launch, updated by release pull requests |
 | 2026-11-18 | This repo goes public at launch with its full history. Rules for commits, pull requests, issues and CI logs in `CLAUDE.md`, "Public on GitHub"; pull request template added |
 | 2026-11-18 | First push. CI run 1 green on `main`: typecheck, build, 6 tests against Postgres 16, Docker image build |
@@ -21,10 +22,9 @@ Phase 1 skeleton is on GitHub and CI is green: a post can be scheduled and publi
 ## Next
 
 1. Chintan, in GitHub settings: make `dev` the default branch; allow squash merges and merge commits. Branch protection waits until launch: GitHub's free plan offers it on public repos only.
-2. Close the insert-then-send gap (see `docs/architecture.md`, Known gaps).
-3. Before hosting, the owed price checks: whether Render's Hobby workspace allows a paid product, and the Supabase second-project price.
-4. Create the Supabase project (confirm us-west-2 to pair with Render Oregon) and the Render services from the Blueprint, linked to `dev`; first deploy behind a private URL.
-5. Better Auth sign-in, then the first real network connector. Open with Chintan: whether the one-day load test and the security and backup pass, owed under the stack decision, come before this step.
+2. Before hosting, the owed price checks: whether Render's Hobby workspace allows a paid product, and the Supabase second-project price.
+3. Create the Supabase project (confirm us-west-2 to pair with Render Oregon) and the Render services from the Blueprint, linked to `dev`; first deploy behind a private URL.
+4. Better Auth sign-in, then the first real network connector. Open with Chintan: whether the one-day load test and the security and backup pass, owed under the stack decision, come before this step.
 
 ## Open decisions
 

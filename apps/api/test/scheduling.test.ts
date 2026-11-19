@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { posts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
@@ -41,6 +42,33 @@ describe('HTTP', () => {
       .post('/api/posts')
       .send({ publishAt: new Date().toISOString() })
       .expect(400);
+  });
+});
+
+describe('saving a post and queueing its job', () => {
+  it('leaves no post behind when its job cannot be queued', async () => {
+    // A queue that fails on send stands in for the process dying, or the
+    // queue being unreachable, between saving the post and queueing its job.
+    const failingQueue: Queue = {
+      ...queue,
+      schedulePublish: async () => {
+        throw new Error('queue unavailable');
+      },
+    };
+    const failingApp = await createApp({ db: handle.db, queue: failingQueue });
+    await failingApp.init();
+    try {
+      const text = `must not be orphaned ${randomUUID()}`;
+      await request(failingApp.getHttpServer())
+        .post('/api/posts')
+        .send({ text, publishAt: new Date(Date.now() + 60_000).toISOString() })
+        .expect(500);
+
+      const rows = await handle.db.select().from(posts).where(eq(posts.text, text));
+      expect(rows).toHaveLength(0);
+    } finally {
+      await failingApp.close();
+    }
   });
 });
 
