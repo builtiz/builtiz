@@ -108,6 +108,18 @@ The code as it was before this pass (one worker loop, pg-boss defaults, no sweep
 | `overlap` | 150 | 0 | 150 posted | 122 s / 170 s / 170 s | Two workers ran together, then the old one stopped cleanly. Up to 2 requests in flight. The run also picked up the 135 posts the `drop` run left behind (285 requests in all), which inflates its lateness; the runner now settles leftovers before each run |
 | `pg-restart` | 150 | not counted | not counted | not counted | The worker crashed when Postgres restarted, for the same reason as `drop`. The runner then stopped on its own bug (two output streams closing one log file), now fixed, so this run has no final count |
 
+### After this pass's fixes, same day
+
+The same code plus the pool error listeners, with the runner now settling leftovers from earlier runs, restarting a crashed worker after 5 s as the host would, and refusing to share a network port with an earlier run.
+
+| Scenario | Posts | Sent twice | Settled | Lateness median / 99th / worst | What happened |
+| --- | --- | --- | --- | --- | --- |
+| `drop` | 150 | 0 | 150 posted | 49 s / 97 s / 99 s | 5 connections terminated; the worker logged it and kept posting, no crash |
+| `pg-restart` | 150 | 0 | 150 posted | 46 s / 92 s / 92 s | Postgres restarted in 0.2 s; the worker kept running and posted the rest, no crash |
+| `overlap` | 150 | 0 | 150 posted | 28 s / 74 s / 74 s | Two workers together (up to 2 requests in flight), then the old one stopped cleanly on SIGTERM |
+
+Lateness is still the one-post-at-a-time limit, not the faults. `kill` is unchanged: the claimed post still waits for a sweeper.
+
 ### What the baseline says
 
 - **Exactly once held in every run:** no post was sent twice, including with a worker killed mid-request and two workers at once. The claim does its job.

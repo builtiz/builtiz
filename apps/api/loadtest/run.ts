@@ -68,10 +68,18 @@ interface Proc {
   name: string;
   child: ChildProcess;
   startedAt: number;
+  /** Set when the runner stops it on purpose, so it is not taken for a crash. */
+  stopRequested?: boolean;
   exitedAt?: number;
   exitCode?: number | null;
   signal?: NodeJS.Signals | null;
 }
+
+/** Every process the runner started, so none outlives it if the runner itself fails. */
+const allProcs: Proc[] = [];
+process.on('exit', () => {
+  for (const p of allProcs) if (p.exitedAt === undefined) p.child.kill('SIGKILL');
+});
 
 function startProcess(name: string, args: string[], env: Record<string, string>, logFile: string): Proc {
   const out = createWriteStream(logFile, { flags: 'a' });
@@ -81,6 +89,7 @@ function startProcess(name: string, args: string[], env: Record<string, string>,
   child.stderr!.pipe(out, { end: false });
   child.on('close', () => out.end());
   const proc: Proc = { name, child, startedAt: Date.now() };
+  allProcs.push(proc);
   child.on('exit', (code, signal) => {
     proc.exitedAt = Date.now();
     proc.exitCode = code;
@@ -88,6 +97,11 @@ function startProcess(name: string, args: string[], env: Record<string, string>,
     console.log(`[run] ${name} exited (code ${code}, signal ${signal})`);
   });
   return proc;
+}
+
+function stop(proc: Proc, signal: NodeJS.Signals): void {
+  proc.stopRequested = true;
+  proc.child.kill(signal);
 }
 
 function rssMb(pid: number | undefined): number | null {
@@ -244,6 +258,9 @@ async function settleLeftovers(handle: DbHandle): Promise<number> {
                 where status in ('scheduled', 'publishing') returning 1)
      select count(*)::int as n from s`,
   );
+  // Their queued jobs would still cost the worker a fetch and a poll each. The runner may touch
+  // pg-boss's table here because this database holds nothing but load test posts (checked above).
+  await q(handle, `delete from pgboss.job where name = 'publish-post' and state in ('created', 'retry')`);
   return rows[0]!.n;
 }
 
@@ -293,6 +310,23 @@ interface Ctx {
   log: (line: string) => void;
 }
 
+/** Waits for the fake network this run started. Another process on the port would mix two runs' ledgers. */
+async function waitForNetwork(network: Network, proc: Proc): Promise<void> {
+  for (let i = 0; ; i++) {
+    if (proc.exitedAt !== undefined) {
+      throw new Error(`The fake network could not start: is port ${options.port} taken by an earlier run? Stop it, or pass --port.`);
+    }
+    try {
+      await network.stats();
+      if (proc.exitedAt === undefined) return;
+    } catch {
+      // not listening yet
+    }
+    if (i > 50) throw new Error('The fake network did not start.');
+    await sleep(100);
+  }
+}
+
 async function waitForInFlight(network: Network, min: number, timeoutMs: number): Promise<number> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -318,15 +352,7 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   // The network
   const networkProc = startProcess('fake-network', ['loadtest/fake-network-server.ts', String(options.port), `${dir}ledger.jsonl`], {}, `${dir}fake-network.log`);
   const network = new Network(`http://127.0.0.1:${options.port}`);
-  for (let i = 0; ; i++) {
-    try {
-      await network.stats();
-      break;
-    } catch {
-      if (i > 50) throw new Error('fake network did not start');
-      await sleep(100);
-    }
-  }
+  await waitForNetwork(network, networkProc);
   await network.post('/config', { latencyMedianMs: options.latencyMedianMs, latencyP99Ms: options.latencyP99Ms, ...plan.network });
 
   // Workers
@@ -340,7 +366,7 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
     // A worker that exits on its own (a crash) is restarted after 5 s, as the host would.
     // One stopped on purpose (SIGKILL or SIGTERM from a scenario) is not.
     p.child.on('exit', (code, signal) => {
-      if (stopping || signal === 'SIGKILL' || signal === 'SIGTERM') return;
+      if (stopping || p.stopRequested) return;
       restarts += 1;
       log(`${name} crashed (code ${code}); restarting in 5 s, as the host would`);
       setTimeout(() => {
@@ -401,13 +427,13 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
     name: w.name,
     exitCode: w.exitCode ?? null,
     signal: w.signal ?? null,
-    crashed: w.exitedAt !== undefined && w.signal !== 'SIGKILL' && w.signal !== 'SIGTERM' && w.exitCode !== 0,
+    crashed: w.exitedAt !== undefined && !w.stopRequested,
   }));
 
   stopping = true;
-  for (const w of workers) if (w.exitedAt === undefined) w.child.kill('SIGTERM');
+  for (const w of workers) if (w.exitedAt === undefined) stop(w, 'SIGTERM');
   await sleep(1_500);
-  networkProc.child.kill('SIGTERM');
+  stop(networkProc, 'SIGTERM');
 
   const report = {
     runId,
@@ -449,7 +475,7 @@ const killNow = (signal: NodeJS.Signals) => async (ctx: Ctx) => {
   if (!live) return;
   const inFlight = await waitForInFlight(ctx.network, 1, 20_000);
   ctx.log(`sending ${signal} to ${live.name} with ${inFlight} requests in flight`);
-  live.child.kill(signal);
+  stop(live, signal);
 };
 
 const plans: Record<string, () => ScenarioPlan> = {
@@ -506,7 +532,8 @@ const plans: Record<string, () => ScenarioPlan> = {
         atSeconds: 25,
         label: 'SIGTERM the old worker (deploy ends)',
         run: async (ctx) => {
-          ctx.workers[0]?.child.kill('SIGTERM');
+          const old = ctx.workers[0];
+          if (old) stop(old, 'SIGTERM');
         },
       },
     ],
@@ -523,7 +550,7 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
   await settleLeftovers(base.handle);
   const networkProc = startProcess('fake-network', ['loadtest/fake-network-server.ts', String(options.port), `${dir}ledger.jsonl`], {}, `${dir}fake-network.log`);
   const network = new Network(`http://127.0.0.1:${options.port}`);
-  await sleep(1_500);
+  await waitForNetwork(network, networkProc);
   await network.post('/config', { latencyMedianMs: options.latencyMedianMs, latencyP99Ms: options.latencyP99Ms });
   const workers: Proc[] = [startProcess('worker-1', ['dist/worker.js'], { DATABASE_URL: databaseUrl!, FAKE_NETWORK_URL: `http://127.0.0.1:${options.port}` }, `${dir}worker-1.log`)];
   await sleep(3_000);
@@ -560,9 +587,9 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
   const ledger = (await network.ledger()).filter((r) => r.postId);
   const result = check(postsRows, ledger, new Date());
   const netStats = await network.stats();
-  workers[0]!.child.kill('SIGTERM');
+  stop(workers[0]!, 'SIGTERM');
   await sleep(1_500);
-  networkProc.child.kill('SIGTERM');
+  stop(networkProc, 'SIGTERM');
 
   // Memory slope after a 10-minute warm-up, in MB per hour.
   const points = samples
