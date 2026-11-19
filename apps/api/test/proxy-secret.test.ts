@@ -1,0 +1,78 @@
+import { randomUUID } from 'node:crypto';
+import { posts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import type { INestApplication } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.module.js';
+import { PROXY_SECRET_HEADER, parseProxySecrets } from '../src/proxy-secret.js';
+import { freshDb, testDatabaseUrl } from './helpers.js';
+
+const current = 'c'.repeat(40);
+const previous = 'p'.repeat(40);
+
+let handle: DbHandle;
+let queue: Queue;
+let app: INestApplication;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl());
+  app = await createApp({ db: handle.db, queue, proxySecrets: [current, previous] });
+  await app.init();
+});
+
+afterAll(async () => {
+  await app.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+const newPost = () => ({ text: `proxy test ${randomUUID()}`, publishAt: new Date(Date.now() + 3_600_000).toISOString() });
+
+describe('requests that did not come through the web app proxy', () => {
+  it('still answers the health checks, which the host calls directly', async () => {
+    await request(app.getHttpServer()).get('/api/healthz').expect(200);
+    await request(app.getHttpServer()).get('/api/readyz').expect(200);
+  });
+
+  it('refuses to schedule a post without the secret header, and saves nothing', async () => {
+    const body = newPost();
+    const response = await request(app.getHttpServer()).post('/api/posts').send(body).expect(403);
+    expect(response.body.message).toMatch(/nothing was changed/i);
+    expect(await handle.db.select().from(posts).where(eq(posts.text, body.text))).toHaveLength(0);
+  });
+
+  it('refuses a wrong secret', async () => {
+    await request(app.getHttpServer())
+      .post('/api/posts')
+      .set(PROXY_SECRET_HEADER, 'x'.repeat(40))
+      .send(newPost())
+      .expect(403);
+  });
+
+  it('accepts the current secret and the previous one, so a rotation drops no request', async () => {
+    await request(app.getHttpServer()).post('/api/posts').set(PROXY_SECRET_HEADER, current).send(newPost()).expect(201);
+    await request(app.getHttpServer()).post('/api/posts').set(PROXY_SECRET_HEADER, previous).send(newPost()).expect(201);
+  });
+});
+
+describe('reading the secrets from the environment', () => {
+  it('turns the check off when no secret is set, as on a self-hosted copy', () => {
+    expect(parseProxySecrets(undefined)).toEqual([]);
+    expect(parseProxySecrets('')).toEqual([]);
+  });
+
+  it('takes up to two comma-separated secrets', () => {
+    expect(parseProxySecrets(` ${current} , ${previous} `)).toEqual([current, previous]);
+  });
+
+  it('refuses to start with a short secret, which could be guessed', () => {
+    expect(() => parseProxySecrets('short')).toThrow(/at least 32/);
+  });
+
+  it('refuses more than two secrets', () => {
+    expect(() => parseProxySecrets([current, previous, 'z'.repeat(40)].join(','))).toThrow(/at most 2/);
+  });
+});

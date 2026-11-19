@@ -47,9 +47,18 @@ export async function inTransaction<T>(
   }
 }
 
-/** One pool per process. `max` stays small: the queue keeps its own pool. */
-export function createDb(connectionString: string, max = 5): DbHandle {
-  const pool = new pg.Pool({ connectionString, max });
+/**
+ * One pool per process. `max` stays small: the queue keeps its own pool.
+ * `applicationName` names the connections in pg_stat_activity (builtiz-api, builtiz-worker).
+ */
+export function createDb(connectionString: string, max = 5, applicationName?: string): DbHandle {
+  const pool = new pg.Pool({ connectionString, max, ...(applicationName ? { application_name: applicationName } : {}) });
+  // An idle connection the database drops (a restart, a pooler failover) is reported here.
+  // The pool discards it and opens a new one on the next query; without a listener the
+  // process would crash instead.
+  pool.on('error', (error) => {
+    console.error(`[db] idle connection lost: ${error.message}`);
+  });
   return { db: drizzle(pool, { schema }), pool };
 }
 

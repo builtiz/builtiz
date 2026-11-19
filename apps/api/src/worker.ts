@@ -2,6 +2,7 @@ import { createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 import { FakeNetwork } from './fake-network.js';
+import { HttpFakeNetwork } from './http-fake-network.js';
 import { publishPost } from './publisher.js';
 
 /**
@@ -10,9 +11,12 @@ import { publishPost } from './publisher.js';
  */
 async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
-  const { db, pool } = createDb(databaseUrl);
-  const queue = await createQueue(databaseUrl, { pollingIntervalSeconds: 1 });
-  const network = new FakeNetwork();
+  const { db, pool } = createDb(databaseUrl, 5, 'builtiz-worker');
+  const queue = await createQueue(databaseUrl, { pollingIntervalSeconds: 1, applicationName: 'builtiz-worker-queue' });
+  // Only fake networks exist today. FAKE_NETWORK_URL points the worker at the
+  // out-of-process fake network the load test runs.
+  const fakeNetworkUrl = process.env.FAKE_NETWORK_URL;
+  const network = fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork();
 
   await queue.startPublishWorker(async ({ postId }) => {
     const result = await publishPost(db, network, postId);

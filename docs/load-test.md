@@ -1,0 +1,127 @@
+# Queue load test
+
+As of 19 Nov 2026. The brief for the one-day load test of the posting queue, owed under the 18 Nov stack decision (the queue lives in Postgres, through pg-boss) before the first real network connector. Results are at the end, with the date and build they came from.
+
+## The question
+
+Does the posting queue post every post once, or mark it failed, and never post it twice, at the load and under the failures v1 will meet? A second question rides along: is pg-boss inside Postgres fast and steady enough, or does the stack choice need another look?
+
+## What we measure
+
+| Measure | How |
+| --- | --- |
+| Posts sent twice | The fake network runs in its own process and keeps a ledger of every post it accepts. A post with two ledger entries was sent twice. Killing a worker does not touch the ledger. |
+| Right outcome | Each post's final status against the ledger: posted means exactly 1 entry, failed means 0. A post still claimed (`publishing`) or still `scheduled` after its time counts as lost. |
+| Lateness | Seconds from the post's time to when the network received it: median, 90th and 99th percentile, worst. |
+| Recovery | Time from a fault to the next post sent, and to every post settled. |
+| Worker memory | Resident memory of each worker process every 10 seconds; in the soak, the slope after a 10-minute warm-up. |
+| Database connections | `pg_stat_activity` grouped by connection name (`builtiz-worker`, `builtiz-worker-queue`, `builtiz-api`, `builtiz-api-queue`). |
+| Queue backlog | Jobs ready to run and the oldest one's wait; pg-boss table size. |
+| Posts at once per account | The network counts requests in flight for each account; more than 1 means one account had two posts going at once. |
+
+## Targets
+
+Pass or fail, per scenario.
+
+| Target | Value | Why this number |
+| --- | --- | --- |
+| Posts sent twice | 0, in every scenario | The product's promise. |
+| Lost posts | 0: every post ends posted once, failed with nothing sent, or (once the v1 states exist) "checking" with a check queued | A post nobody settles is a silent miss. |
+| Burst lateness | median 5 s or less, 99th percentile 30 s or less, worst 60 s or less, for 500 posts due in one minute across 100 accounts, network median 300 ms and 99th percentile 2 s | The status check turns red at 10 minutes late, and a post more than 15 minutes late records why. 500 in one minute is far above v1's expected volume (about 10 a minute on average at 1,000 accounts posting 5 times a day on 3 networks), and slot times already spread posts 1 to 7 minutes off the quarter hour. |
+| After `kill -9` | Every post settled within 15 minutes, none twice | The sweeper settles a stuck post 10 minutes after its claim or its send; one sweep period on top. |
+| After a Postgres restart or dropped connections | The worker keeps running, posts again within 30 s of the database answering, none twice | A database blip must not need a person. |
+| Deploy overlap | None twice, none lost; posts at once per account measured | The host runs the old and new worker together for about a minute. |
+| Soak | Memory slope under 5 MB an hour after warm-up; connections flat and inside the budget; backlog back to 0 within 2 minutes of each burst | A slow leak or a growing backlog shows up in hours, not minutes. |
+
+## Scenarios
+
+| Scenario | Load | Fault |
+| --- | --- | --- |
+| `burst` | 500 posts due across one minute, 100 accounts, 1 worker | None |
+| `kill` | 150 posts, network median 1.5 s so requests are in flight | `kill -9` the worker while it is sending; a new worker starts 3 s later, as the host would |
+| `pg-restart` | 150 posts | Postgres restarts (fast shutdown) 15 s in |
+| `drop` | 150 posts | Every database connection is terminated 15 s in |
+| `overlap` | 150 posts | A second worker starts 5 s in; the first gets SIGTERM 25 s in, as in a deploy |
+| `soak` | 30 posts a minute, plus 200 due in one minute every 15 minutes, for 2 hours here and 24 hours on the hosted copy | None |
+
+## How it runs
+
+Plain Node scripts in `apps/api/loadtest/`, run as TypeScript by Node 22 with no build step and no new dependency:
+
+- `fake-network-server.ts`: the stand-in network, over HTTP, with latency on a log-normal curve and three faults: refused before storing, reply lost after storing, reply after the client gave up.
+- `run.ts`: runs the compiled worker (`dist/worker.js`) as separate processes, schedules posts the same way the API does (post and job in one transaction), injects the fault, samples every 10 seconds and checks every post against the ledger at the end.
+- `check.ts`: the outcome rules above.
+
+Faults use only what Postgres and the operating system already have: `kill -9`, `pg_ctl restart` (or `docker compose restart postgres`, through `PG_RESTART_CMD`) and `pg_terminate_backend`.
+
+```sh
+pnpm build
+cd apps/api
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/builtiz node loadtest/run.ts burst
+PG_RESTART_CMD="docker compose restart postgres" node loadtest/run.ts all
+node loadtest/run.ts soak --soak-minutes 120
+```
+
+Each run writes `loadtest/results/<run>/report.json` (not committed), with every sample.
+
+## What this test does not prove
+
+- **Real networks.** Their speed, limits, what their errors mean, and whether Bluesky refuses a reused record key. Each connector's research pass and recorded fixtures cover those.
+- **The hosted stack.** The Supabase pooler, TLS, a 1 GB database, a 0.5 CPU worker, and the host's own deploy timing. The test is repeated there (below).
+- **Hangs.** A database that freezes without dropping connections, or a half-open connection. Testing that needs a fault proxy such as Toxiproxy, which is a new tool and is not used here.
+- **Months of data.** pg-boss keeps finished jobs 7 days; a 2-hour soak shows the growth rate, not the steady state.
+- **The API and the web app under load,** and many people signing in.
+- **Clocks on different machines.** Everything here runs on one machine and one clock.
+
+## On the hosted copy
+
+Repeat `burst`, `drop`, `overlap` and a 24-hour `soak` once the private instance runs, with the worker on the host and the fake network beside it. What changes:
+
+- **Connections.** The host cannot reach Supabase's direct database address, which is IPv6 only. The worker reaches Postgres through Supabase's session pooler or a paid IPv4 address, and the API through the transaction pooler. The session pooler lends at most 15 connections by default, and a deploy runs two workers at once, so the connection budget is checked against that number.
+- **Deploys.** The host starts the new worker, sends the old one SIGTERM about 60 seconds later and kills it after `maxShutdownDelaySeconds` (90 in `render.yaml`).
+- **Faults.** There is no `kill -9` on the host; a restart from its dashboard sends SIGTERM. A database restart comes from the Supabase dashboard; dropped connections from `pg_terminate_backend`.
+- **Speed.** Every query crosses the network between the host and the database, about 1 to 2 ms in one region, and the worker has half a CPU.
+
+## pg-boss facts the design relies on
+
+Read in the installed pg-boss 12.38.2 and its documentation (pgboss.io), 19 Nov 2026.
+
+- A worker loop fetches one job, runs it, then waits for the polling interval. With one loop, the queue posts at most about one post a second. More posts at once need more loops (`localConcurrency`).
+- Jobs are fetched in the order they were created, not the order they are due. In a backlog, a post due earlier but scheduled later waits behind posts scheduled before it.
+- A job whose worker died is failed after its heartbeat window plus the larger of the supervise and monitor intervals (both 60 s by default): about 150 s with a 90 s heartbeat. Lowering both intervals to 15 s gives about 105 s.
+- `expireInSeconds` is a hard limit: at the limit pg-boss fails the job and aborts `job.signal`.
+- `stop()` waits 30 s by default for running jobs, then fails them.
+- `groupConcurrency` (one job at a time per account) re-counts after each fetch and gives back extra jobs (fixed in 12.38.1). The `singleton` policy is enforced by a unique index instead. Neither stops a post from going out twice; the claim does.
+- pg-boss uses only transaction-scoped advisory locks and no named prepared statements, so sending jobs through a transaction pooler should work; its LISTEN/NOTIFY does not, and it falls back to polling.
+
+## Results
+
+### Baseline: today's skeleton, 19 Nov 2026
+
+The code as it was before this pass (one worker loop, pg-boss defaults, no sweeper, no pool error listener), on Postgres 16.15 on a 4-CPU Linux machine, network median 300 ms and 99th percentile 2 s unless noted. It measures where we start, not the v1 design.
+
+| Scenario | Posts | Sent twice | Settled | Lateness median / 99th / worst | What happened |
+| --- | --- | --- | --- | --- | --- |
+| `burst` | 500 | 0 | 500 posted | 227 s / 450 s / 455 s | Every post went out once, but one at a time: never more than 1 request in flight, about 1 post a second. Backlog peaked at 437 ready jobs. Worker memory 64 to 107 MB |
+| `kill` (network median 1.5 s) | 150 | 0 | 149 posted, 1 stuck in `publishing` | 96 s / 193 s / 194 s | The killed worker had 1 request in flight. The network got that post, but it stays "publishing" for good: nothing settles a claimed post whose worker died |
+| `drop` | 150 | 0 | 15 posted, 135 never sent | 5 s / 9 s / 9 s | The worker crashed: its database pool had no error listener, so the terminated idle connection killed the process. The host would restart it; here nothing did. pg-boss's own pool logged the error and carried on |
+| `overlap` | 150 | 0 | 150 posted | 122 s / 170 s / 170 s | Two workers ran together, then the old one stopped cleanly. Up to 2 requests in flight. The run also picked up the 135 posts the `drop` run left behind (285 requests in all), which inflates its lateness; the runner now settles leftovers before each run |
+| `pg-restart` | 150 | not counted | not counted | not counted | The worker crashed when Postgres restarted, for the same reason as `drop`. The runner then stopped on its own bug (two output streams closing one log file), now fixed, so this run has no final count |
+
+### After this pass's fixes, same day
+
+The same code plus the pool error listeners, with the runner now settling leftovers from earlier runs, restarting a crashed worker after 5 s as the host would, and refusing to share a network port with an earlier run.
+
+| Scenario | Posts | Sent twice | Settled | Lateness median / 99th / worst | What happened |
+| --- | --- | --- | --- | --- | --- |
+| `drop` | 150 | 0 | 150 posted | 49 s / 97 s / 99 s | 5 connections terminated; the worker logged it and kept posting, no crash |
+| `pg-restart` | 150 | 0 | 150 posted | 46 s / 92 s / 92 s | Postgres restarted in 0.2 s; the worker kept running and posted the rest, no crash |
+| `overlap` | 150 | 0 | 150 posted | 28 s / 74 s / 74 s | Two workers together (up to 2 requests in flight), then the old one stopped cleanly on SIGTERM |
+
+Lateness is still the one-post-at-a-time limit, not the faults. `kill` is unchanged: the claimed post still waits for a sweeper.
+
+### What the baseline says
+
+- **Exactly once held in every run:** no post was sent twice, including with a worker killed mid-request and two workers at once. The claim does its job.
+- **pg-boss and Postgres were not the limit.** The worker was: one job at a time caps posting at about 1 a second, far below the burst target.
+- **Recovery is missing,** as expected: a post claimed by a dead worker is never settled (needs the sweeper, the attempt phases and the "checking" state), and a dropped connection crashed the worker (fixed in this pass).

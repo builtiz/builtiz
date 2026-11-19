@@ -1,0 +1,14 @@
+{
+  // The load test runs as TypeScript under Node's type stripping, so only erasable syntax is allowed.
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "paths": {
+      "@builtiz/db": ["../../../packages/db/src/index.ts"],
+      "@builtiz/queue": ["../../../packages/queue/src/index.ts"]
+    }
+  },
+  "include": ["."]
+}

@@ -8,9 +8,14 @@ services:
     plan: starter
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/readyz
+    # Migrations run before each deploy on their own session connection; if they fail, the old version keeps running.
     preDeployCommand: node apps/api/dist/migrate.js
     envVars:
-      - key: DATABASE_URL # Supabase pooler URL (transaction mode, port 6543)
+      - key: DATABASE_URL # Supabase transaction pooler URL (port 6543)
+        sync: false
+      - key: DIRECT_DATABASE_URL # For migrations: a session connection (Supabase session pooler or direct host, port 5432)
+        sync: false
+      - key: PROXY_SECRETS # The web app proxy's secret header value; without it the API answers only its health checks
         sync: false
       - key: PORT
         value: "3000"
@@ -22,6 +27,8 @@ services:
     plan: starter
     dockerfilePath: ./Dockerfile
     dockerCommand: node apps/api/dist/worker.js
+    # A stopping worker finishes posts it is sending; Render kills it after this many seconds.
+    maxShutdownDelaySeconds: 90
     envVars:
-      - key: DATABASE_URL # Supabase direct URL (port 5432): pg-boss needs a session connection
+      - key: DATABASE_URL # A session connection on port 5432 (pg-boss needs one): Supabase direct host or session pooler
         sync: false

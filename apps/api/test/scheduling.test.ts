@@ -37,6 +37,11 @@ describe('HTTP', () => {
     await request(app.getHttpServer()).get('/api/readyz').expect(200, { status: 'ok' });
   });
 
+  it('does not say which server framework it runs', async () => {
+    const response = await request(app.getHttpServer()).get('/api/healthz').expect(200);
+    expect(response.headers['x-powered-by']).toBeUndefined();
+  });
+
   it('rejects a post without text', async () => {
     await request(app.getHttpServer())
       .post('/api/posts')
