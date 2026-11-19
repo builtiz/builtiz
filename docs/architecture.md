@@ -15,24 +15,41 @@ As of 19 Nov 2026. The decision and costs are in the Decision Register and Bluep
 
 ## How a post goes out
 
-1. `POST /api/posts {text, publishAt}` inserts a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job.
-2. The worker picks the job up when it is due (it polls every second).
-3. `publishPost` claims the post: `UPDATE posts SET status='publishing' WHERE id=$1 AND status='scheduled' RETURNING`. Only one delivery can win, so a duplicate job does nothing.
-4. The winner calls the network. Success sets `posted`; an error sets `failed` and is not retried, because a retry after an unclear error could post twice.
+The queue part of the v1 publishing pipeline, on the `posts` table (one network per post). States, outcomes, settings and the reasons: `docs/publishing-core.md`.
 
-Only fake networks exist today: `fake-network.ts` in the same process (tests), and `http-fake-network.ts`, which calls the load test's fake network server over HTTP when `FAKE_NETWORK_URL` is set.
+1. `POST /api/posts {text, publishAt}` inserts a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job. Jobs carry only the post ID and are keyed by account, so one account has one post going at a time.
+2. The worker (`worker.ts`) runs up to `PUBLISH_CONCURRENCY` posts at once (default 10), polling every second.
+3. `claimPost` (`publisher.ts`), one transaction: the post moves to `publishing` only if it is still `scheduled`, due by the database clock, past its `not_before` time, and `PUBLISHING_PAUSED` is not set; an attempt row is written in phase `preparing`. A duplicate job or a second worker finds nothing to claim.
+4. `sendClaimed` arms the attempt (`preparing` to `sending`, refused if the sweeper abandoned it), calls the network once through the shared HTTP client (`http-client.ts`, 20-second timeout), logs the outcome, and records it with the post's new state in one transaction, retrying the write for up to 9 minutes.
+5. Outcomes: confirmed is `posted`; provably not sent (the connection never opened) goes back to `scheduled` with a back-off and a fresh job; a definite refusal (4xx) is `failed`; anything unclear (timeout after connecting, reset, 5xx, 429) is `unconfirmed` with a check job.
+6. `checkPost` reads the network by post ID: found is `posted`, absent is `failed`; a read error throws and the queue retries it with growing waits.
+7. `sweep` (`sweeper.ts`, every 5 minutes, one run at a time): a claim that never armed within 10 minutes goes back to `scheduled`; a send with no outcome after 10 minutes becomes `unconfirmed`; a `scheduled` post more than 10 minutes late gets a fresh job; an `unconfirmed` post with no check in the last hour gets one.
+
+Only fake networks exist today: `fake-network.ts` in the same process (tests, scripted outcomes), and `http-fake-network.ts`, which calls the load test's fake network server over HTTP when `FAKE_NETWORK_URL` is set.
+
+## Queue
+
+`packages/queue` is the only place that imports pg-boss.
+
+| Queue | Settings |
+|---|---|
+| `publish-post` | `singleton` per account, no retries, 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
+| `check-post` | Retries with growing waits up to an hour apart, about 6 hours in all |
+| `sweep` | Every 5 minutes, one at a time |
+
+`migrate.js` runs the Drizzle migrations and `installQueue` (pg-boss's tables, the queues and the sweep schedule). The API's queue client only sends; the worker's supervises, with 15-second supervise and monitor intervals, and stops gracefully within 80 seconds.
 
 ## Connections
 
 | Service | Pool | Name in `pg_stat_activity` |
 |---|---|---|
 | API | Drizzle, 5 | `builtiz-api` |
-| API queue | pg-boss, 3 | `builtiz-api-queue` |
-| Worker | Drizzle, 5 | `builtiz-worker` |
-| Worker queue | pg-boss, 3 | `builtiz-worker-queue` |
-| Migrations | 1, over `DIRECT_DATABASE_URL` when set | none |
+| API queue | pg-boss, 4 | `builtiz-api-queue` |
+| Worker | Drizzle, `PUBLISH_CONCURRENCY` + 2 (12) | `builtiz-worker` |
+| Worker queue | pg-boss, 4 | `builtiz-worker-queue` |
+| Migrations | 1, over `DIRECT_DATABASE_URL` when set | `builtiz-migrate` for the queue install |
 
-Every pool listens for its error event: a connection the database drops is logged and replaced, never a crash.
+Every pool listens for its error event: a connection the database drops is logged and replaced, never a crash. On the hosted copy the worker and migrations use Supabase's direct host over its IPv4 add-on, and the API the transaction pooler (decided 19 Nov).
 
 ## Access
 
@@ -44,10 +61,10 @@ There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API 
 
 ## Known gaps
 
-- A network error after the request was sent leaves us unsure whether it posted. The real connectors need an `unconfirmed` state that checks the network before any retry.
-- The API's pg-boss client connects through the pooler. Confirm on first deploy that pg-boss works in transaction mode; if not, give the API a direct connection too. It also still runs pg-boss's maintenance; the architecture has the API only send jobs.
-- The worker runs one job at a time: about one post a second, so 500 posts due in one minute go out over about 8 minutes (`docs/load-test.md`).
-- A post claimed by a worker that dies stays `publishing`: there is no sweeper yet.
+- The claim lives on `posts`; it moves to post targets (one per connected account) when sign-in and connections exist. The first migration was regenerated on 19 Nov, which is fine only because no database is deployed yet.
+- Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
+- A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet.
+- The API's pg-boss client connects through the transaction pooler and only sends jobs. Confirm on first deploy that sending works there.
 
 ## Hosting
 

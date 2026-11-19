@@ -51,7 +51,7 @@ export class PostsController {
     return inTransaction(this.db, async ({ db, executor }) => {
       const [post] = await db.insert(posts).values(input).returning();
       if (!post) throw new Error('Insert returned no row.');
-      await this.queue.schedulePublish(post.id, post.publishAt, executor);
+      await this.queue.schedulePublish(post.id, post.accountId, post.publishAt, executor);
       return post;
     });
   }

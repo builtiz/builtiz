@@ -1,44 +1,187 @@
-import { posts, type Database, type Post } from '@builtiz/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { inTransaction, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus } from '@builtiz/db';
+import type { Queue } from '@builtiz/queue';
+import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { SendError } from './http-client.js';
 
 export interface NetworkAdapter {
   readonly name: string;
-  publish(post: Post): Promise<{ externalId: string }>;
+  /** One create call. Throws SendError to say whether the request left. */
+  publish(post: Post, signal?: AbortSignal): Promise<{ externalId: string }>;
+  /** An exact read-back by our own ID. Throws on a read error, so the check is retried. */
+  findPost?(post: Post): Promise<'found' | 'absent'>;
 }
 
-export type PublishResult = 'posted' | 'skipped' | 'failed';
+export interface PublisherDeps {
+  db: Database;
+  network: NetworkAdapter;
+  queue: Pick<Queue, 'schedulePublish' | 'scheduleCheck'>;
+  /** PUBLISHING_PAUSED: during a restore or an incident nothing is claimed. */
+  paused?: () => boolean;
+}
+
+export type PublishResult = 'posted' | 'skipped' | 'paused' | 'abandoned' | 'not_sent' | 'failed' | 'unconfirmed';
+
+export interface Claimed {
+  post: Post;
+  attemptId: string;
+}
+
+/** Minutes to wait after each "not sent" outcome, then hourly (docs/publishing-core.md). */
+export const BACKOFF_MINUTES = [1, 2, 5, 10, 20, 30, 60] as const;
+const CHECK_DELAY_MS = 60_000;
+const RECORD_DEADLINE_MS = 9 * 60_000;
 
 /**
- * Publishes one post at most once.
- *
- * The claim is a single UPDATE that only matches a post still in `scheduled`.
- * A second delivery of the same job, or two workers racing, find nothing to
- * claim and return `skipped`, so the network is called once.
- *
- * Known gap (to close before real networks): if the process dies after the
- * claim and before the final update, the post stays in `publishing`. The plan
- * is an `unconfirmed` state that the owner resolves; the network call is never
- * retried automatically.
+ * Step 1, the claim: one transaction moves the post out of `scheduled` only if it
+ * is still scheduled, due by the database clock and past its not-before time, and
+ * writes the attempt row. A second delivery, or a second worker, finds nothing.
  */
-export async function publishPost(db: Database, network: NetworkAdapter, postId: string): Promise<PublishResult> {
-  const [claimed] = await db
-    .update(posts)
-    .set({ status: 'publishing', attempts: sql`${posts.attempts} + 1` })
-    .where(and(eq(posts.id, postId), eq(posts.status, 'scheduled')))
-    .returning();
-
-  if (!claimed) return 'skipped';
-
-  try {
-    await network.publish(claimed);
-    await db.update(posts).set({ status: 'posted', postedAt: new Date() }).where(eq(posts.id, postId));
-    return 'posted';
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await db
+export async function claimPost(deps: PublisherDeps, postId: string): Promise<Claimed | 'skipped' | 'paused'> {
+  if (deps.paused?.()) return 'paused';
+  return inTransaction(deps.db, async ({ db }) => {
+    const [post] = await db
       .update(posts)
-      .set({ status: 'failed', lastError: message.slice(0, 500) })
-      .where(eq(posts.id, postId));
-    return 'failed';
+      .set({ status: 'publishing', attempts: sql`${posts.attempts} + 1` })
+      .where(
+        and(
+          eq(posts.id, postId),
+          eq(posts.status, 'scheduled'),
+          lte(posts.publishAt, sql`now()`),
+          or(isNull(posts.notBefore), lte(posts.notBefore, sql`now()`)),
+        ),
+      )
+      .returning();
+    if (!post) return 'skipped';
+    const [attempt] = await db.insert(publishAttempts).values({ postId }).returning({ id: publishAttempts.id });
+    return { post, attemptId: attempt!.id };
+  });
+}
+
+/** Steps 2 to 5: prepare, arm, send once, record. */
+export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?: AbortSignal): Promise<PublishResult> {
+  // Prepare: the fake network needs nothing. Real networks upload media here; it never creates a post.
+
+  // Arm: only an attempt still preparing may send. One the sweeper abandoned cannot.
+  const armed = await deps.db
+    .update(publishAttempts)
+    .set({ phase: 'sending', armedAt: sql`now()` })
+    .where(and(eq(publishAttempts.id, claimed.attemptId), eq(publishAttempts.phase, 'preparing')))
+    .returning({ id: publishAttempts.id });
+  if (armed.length === 0) return 'abandoned';
+
+  let outcome: AttemptOutcome;
+  let externalId: string | null = null;
+  let error: string | null = null;
+  try {
+    ({ externalId } = await deps.network.publish(claimed.post, signal));
+    outcome = 'posted';
+  } catch (e) {
+    // Anything that is not a SendError happened after arming, so it may have been sent.
+    outcome = e instanceof SendError ? e.outcome : 'unknown';
+    error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
   }
+  // Written before recording, so the outcome survives even if the database is down.
+  console.log(`[publish] ${claimed.post.id} ${outcome}${externalId ? ` ${externalId}` : ''}`);
+  return recordWithRetry(() => record(deps, claimed, outcome, externalId, error));
+}
+
+export async function publishPost(deps: PublisherDeps, postId: string, signal?: AbortSignal): Promise<PublishResult> {
+  const claimed = await claimPost(deps, postId);
+  if (typeof claimed === 'string') return claimed;
+  return sendClaimed(deps, claimed, signal);
+}
+
+/** Records the outcome and the post's state together. Safe to repeat. */
+async function record(
+  deps: PublisherDeps,
+  claimed: Claimed,
+  outcome: AttemptOutcome,
+  externalId: string | null,
+  error: string | null,
+): Promise<PublishResult> {
+  const postId = claimed.post.id;
+  return inTransaction(deps.db, async ({ db, executor }) => {
+    await db
+      .update(publishAttempts)
+      .set({ phase: 'done', outcome, error, finishedAt: sql`now()` })
+      .where(and(eq(publishAttempts.id, claimed.attemptId), eq(publishAttempts.phase, 'sending')));
+
+    switch (outcome) {
+      case 'posted':
+        // A confirmed success wins even if the sweeper or a check moved the post meanwhile.
+        await db
+          .update(posts)
+          .set({ status: 'posted', postedAt: sql`now()`, externalId, lastError: null })
+          .where(and(eq(posts.id, postId), inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[])));
+        return 'posted';
+      case 'not_sent': {
+        const minutes = BACKOFF_MINUTES[Math.min(claimed.post.attempts, BACKOFF_MINUTES.length) - 1] ?? 60;
+        const [back] = await db
+          .update(posts)
+          .set({ status: 'scheduled', notBefore: sql`now() + make_interval(mins => ${minutes})`, lastError: error })
+          .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
+          .returning({ notBefore: posts.notBefore, accountId: posts.accountId });
+        if (back?.notBefore) await deps.queue.schedulePublish(postId, back.accountId, back.notBefore, executor);
+        return 'not_sent';
+      }
+      case 'rejected':
+        await db
+          .update(posts)
+          .set({ status: 'failed', lastError: error })
+          .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')));
+        return 'failed';
+      case 'unknown': {
+        const [moved] = await db
+          .update(posts)
+          .set({ status: 'unconfirmed', lastError: error, requeuedAt: sql`now()` })
+          .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
+          .returning({ id: posts.id });
+        if (moved) await deps.queue.scheduleCheck(postId, new Date(Date.now() + CHECK_DELAY_MS), executor);
+        return 'unconfirmed';
+      }
+    }
+  });
+}
+
+/** The outcome is known; only the database is in the way. Keep trying for 9 minutes. */
+async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
+  const deadline = Date.now() + RECORD_DEADLINE_MS;
+  for (let wait = 1_000; ; wait = Math.min(wait * 2, 30_000)) {
+    try {
+      return await write();
+    } catch (error) {
+      if (Date.now() + wait > deadline) throw error;
+      console.error(`[publish] could not record an outcome, retrying in ${wait / 1000} s: ${(error as Error).message}`);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
+/**
+ * Settles an unconfirmed post by reading the network. Found: posted. Absent: failed.
+ * A read error throws, so the queue retries with growing waits.
+ * `includeFailed` lets a later confirmation override a failed status.
+ */
+export async function checkPost(
+  deps: PublisherDeps,
+  postId: string,
+  options: { includeFailed?: boolean } = {},
+): Promise<'posted' | 'failed' | 'skipped'> {
+  const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
+  const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
+  if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
+  const found = await deps.network.findPost(post);
+  if (found === 'found') {
+    await deps.db
+      .update(posts)
+      .set({ status: 'posted', postedAt: sql`coalesce(${posts.postedAt}, now())`, lastError: null })
+      .where(and(eq(posts.id, postId), inArray(posts.status, allowed)));
+    return 'posted';
+  }
+  if (post.status !== 'unconfirmed') return 'skipped';
+  await deps.db
+    .update(posts)
+    .set({ status: 'failed', lastError: 'The network has no record of this post.' })
+    .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed')));
+  return 'failed';
 }

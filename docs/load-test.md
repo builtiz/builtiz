@@ -38,6 +38,7 @@ Pass or fail, per scenario.
 | Scenario | Load | Fault |
 | --- | --- | --- |
 | `burst` | 500 posts due across one minute, 100 accounts, 1 worker | None |
+| `faults` | 500 posts due in one minute; 5% refused before storing, 5% stored with the reply lost, 2% stored after the worker's 20 s timeout | None on our side: every one is an unclear send that must end posted if the network has it, failed if not |
 | `kill` | 150 posts, network median 1.5 s so requests are in flight | `kill -9` the worker while it is sending; a new worker starts 3 s later, as the host would |
 | `pg-restart` | 150 posts | Postgres restarts (fast shutdown) 15 s in |
 | `drop` | 150 posts | Every database connection is terminated 15 s in |

@@ -18,7 +18,7 @@ let app: INestApplication;
 
 beforeAll(async () => {
   handle = await freshDb();
-  queue = await createQueue(testDatabaseUrl());
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
   app = await createApp({ db: handle.db, queue, proxySecrets: [current, previous] });
   await app.init();
 });
