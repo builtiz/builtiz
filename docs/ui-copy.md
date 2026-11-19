@@ -1,0 +1,269 @@
+# UI copy: how Builtiz talks to people
+
+As of 19 Nov 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
+
+`pnpm check:copy` (`scripts/check-copy.mjs`) checks the rules a script can check. CI runs it on every pull request.
+
+Decided 19 Nov 2026: the list of scheduled posts is called "Scheduled", not "Queue". A connected network account is an "X account" (with its @name), and the list of them is "Social accounts", not "channels". A waiting post is "On hold", not "Held". An app that uses Builtiz for the person is an "AI assistant", not an "agent". A network's raw error text is never shown on screen or in an email.
+
+## Who we write for
+
+A busy builder. Many read English as a second language, often on a phone, sometimes through a browser's translate button. They know their own product well, but not how Builtiz works inside. Write so they understand on the first read, and so each sentence can be translated on its own.
+
+## Rules
+
+1. **Plain words.** Words a learner knows after a few years of English (CEFR level B1). Each screen reads at US grade 8 or lower (Flesch-Kincaid).
+2. **Short.** At most 20 words in a sentence, 25 in an email body. One idea per sentence. Buttons: 1 to 4 words, at most 24 characters. Headings: at most 6 words.
+3. **Active voice.** Say who did it: "X refused this post", "Builtiz paused posting". The outcome sentences are the one exception.
+4. **Every message about a post says three things, in this order:** what happened, whether anything was posted (an outcome sentence, word for word), and what to do next, as a button that acts.
+5. **Never blame the person.** "That address didn't load", not "You entered an invalid URL". Say sorry only when Builtiz caused the problem, and only once.
+6. **One word per idea.** Use the glossary word, every time.
+7. **No idioms, and one plain verb instead of a two-word verb.** "Posted", not "went out". "Failed", not "didn't go through". "Appear", not "land".
+8. **Numbers as digits:** "3 posts", "about 1 minute". Plurals come from the plural rule, never "post(s)".
+9. **Dates and times are placeholders,** shown in the account's time zone. Name the zone by its city ("2:03 PM (Los Angeles time)") in emails and the first time a screen shows a time. Never a bare abbreviation (PT, IST), never "midnight" or "noon", never an all-number date like 11/12. Give the weekday. Add the year only when it is not this year.
+10. **Never shown:** error codes, HTTP status numbers, stack traces, internal names (the list at the end), names of the services Builtiz runs on (except on the data and privacy page), AI model names, and a network's or a service's raw error text. Builtiz shows its own plain message for each error and keeps the raw text for support. When support may need it, show a **Reference** with a Copy button.
+11. **Labels from other sites** are quoted exactly, so the person can find them: Bluesky's "App passwords".
+12. **Contractions:** only don't, doesn't, didn't, can't, couldn't, won't, isn't, aren't, wasn't, weren't, hasn't, haven't, it's, you're, we're, that's, there's and let's. Never 'd, 'll or 've.
+13. **No exclamation marks, semicolons, or dashes used as pauses.**
+14. **US spelling** (canceled, labeled, color) and sentence case everywhere.
+15. **Whole sentences with placeholders.** Never build a sentence from pieces in code: word order changes between languages. Text from outside (draft text, an assistant's chosen name, a handle) is always a placeholder and never goes in an email subject.
+
+## Outcome sentences
+
+Every message about a post uses one of these, word for word:
+
+| Case | Sentence |
+| --- | --- |
+| Nothing posted | Nothing was posted. |
+| Some networks posted | Posted on {posted}. Not posted on {notPosted}. |
+| Posted | Posted on {network}. (with a link to the post) |
+| Not known yet | We don't know yet. We are checking with {network}. |
+| An edit came too late | The earlier version was posted. Your changes were not. |
+
+## Tone
+
+| Moment | How it sounds | Example |
+| --- | --- | --- |
+| Success | Quiet. The fact, then the time. No praise | Scheduled for Tue, Nov 25, 2:03 PM on X. |
+| Waiting | What is happening, how long it usually takes, and that the person can leave | Writing drafts… This usually takes under 1 minute. You can leave this page. |
+| Failure | Calm. What happened, whether anything was posted, what to do | X refused this post because it matches one of your recent posts. Nothing was posted. [Edit and try again] |
+| Limits | The fact, the reset date, the ways forward, and always "Not now" | You used all your X posts with links for this month. The limit resets on Dec 1. Posts without a link still post. [See plans] [Not now] |
+| Risk | Name the count and the result before the button | Cancel 4 scheduled posts? None of them has posted. [Cancel posts] [Keep posts] |
+
+## Glossary: the words people see
+
+| Say | Means | Never say |
+| --- | --- | --- |
+| Network | X, LinkedIn or Bluesky | platform, provider, integration |
+| X account (with @name) | A person's account on a network, connected to Builtiz. The list is "Social accounts" | channel, connection, integration |
+| Product | What the person markets | project, workspace |
+| Source | Where drafts come from, named in sentences: "your GitHub repository" | feed, input |
+| Draft | Text not approved yet | suggestion |
+| Post | An approved item with a time. "The X version" is its text for X | target, job, tweet |
+| post (verb) | Put it on a network | publish, go out, go live, send |
+| Approve | Say yes to a draft. It then gets a time | accept, OK |
+| Scheduled | Has a time and waits for it. Also the name of the screen | Queue, queued, pending |
+| Posting now | Builtiz is posting it at this moment | publishing, in progress |
+| Posted | The network has it | live, published, sent |
+| Partly posted | Some networks have it, some don't | partial |
+| Checking | Builtiz sent it and is making sure it posted | unconfirmed, unknown |
+| Needs you | Only the person can settle it. The sentence always names the action | action required |
+| Failed | Not posted. The person can try again | error, rejected |
+| On hold | Waiting, for a reason we always name: "On hold: X needs reconnecting" | held, blocked |
+| Paused by you, Builtiz paused posting | Always say who paused | "paused" alone |
+| Canceled | Will not post. "Cancel" is only for posts and plans | aborted |
+| Try again, Edit and try again | Do it again, with or without a change | retry |
+| Reconnect | Sign in to the network again so Builtiz can post | reauthorize, refresh |
+| Posting times | Weekly times when Builtiz posts, a few minutes after the hour | slots |
+| Next open time | The next posting time with no post | next free slot |
+| Voice | How the person writes: habits, things they never do, example posts | voice profile, model |
+| Is this true?, Never say | A statement in a draft the person must check, and statements they marked as not true | claim, rejected claims |
+| Limit | How much a plan allows: "8 of 10 used this month" | allowance, quota, units, credits |
+| X posts with links | X posts that contain a link | link posts |
+| Plan | What the person pays for | subscription, tier |
+| Payment method | A card or another way to pay | billing instrument |
+| AI assistant | An app, like Claude, that uses Builtiz for the person | agent, client, MCP client |
+| API key | A secret that lets the person's own scripts use Builtiz | token, credential |
+| Reference | A code to give support, with a Copy button | request ID, error code, trace ID |
+| Image description | Words that describe an image for people who can't see it | alt text |
+| Link preview | The card a network shows under a link | link card, unfurl |
+| Hide, Close | Remove a notice from view, close a dialog | dismiss |
+| Delete key, Disconnect | End a key, end an assistant's access | revoke |
+| Sign in, Sign out | The verbs. "Sign-in" is the noun | log in, log out |
+| Confirm your email | Show that the address works | verify |
+
+## Where a technical word may appear
+
+| Word | Only here | Explained as |
+| --- | --- | --- |
+| API key | The API keys page, the activity log, the key's security emails, the API docs | "An API key lets your own scripts use Builtiz. Keep it secret, like a password." |
+| What a key can do | Creating an API key | "Can read" and "Can read and create drafts", never "scope" |
+| MCP, server address | The AI assistants page and its setup steps | "Builtiz works with AI assistants that support MCP, a standard way for AI apps to connect to other apps. Paste this address into your assistant." |
+| Bluesky app password | The Bluesky connect form | "An app password is a separate password you make in Bluesky, under "App passwords" in its settings. Never enter your main Bluesky password here." |
+| X developer app, X's own labels | The page for using your own X developer app | Numbered steps that quote X's labels |
+| Webhook, server, SMTP, setting names | The self-host guide and self-host pages | Written for the person running the server, still in plain sentences |
+| Names of services Builtiz runs on | The data and privacy page. The payment partner also on billing screens | "Who processes your data, and why", one line each |
+| HEIC, JPEG, GIF, MB | The image errors that need them | "This browser can't open photo.heic, an iPhone photo format." |
+| Raw error text and codes | Builtiz support's own view, and the details a problem report sends | Never on the person's screens or in emails |
+
+## Patterns
+
+- **Error:** what happened, the outcome sentence, a button that acts, then "Reference: 7F3A-91C2 [Copy]" if support may need it. A form problem sits next to its field and says what to change.
+- **Waiting:** a verb ending in "…" ("Reading your page…"). After 10 seconds, say how long it usually takes and that the person can leave.
+- **Empty:** what will appear here, and one way to start. Never fake data.
+- **Confirmation:** a question that names the action and the count, one sentence on what happens, and buttons that name both choices ("Cancel post", "Keep post"). Never "OK", "Yes", "Submit" or a bare "Cancel". When it can't be undone, say "You can't undo this."
+- **Toast with Undo:** one sentence and one action. Undo stays at least 10 seconds and is also in the activity log.
+- **Banner:** at most 2 sentences and 1 button. It says what stopped and whether posts are safe.
+- **Limit:** the number used, the reset date, every way forward, and "Not now".
+- **Email:** the subject has at most 50 characters, states the fact and holds no draft text. The first sentence repeats the fact, says whether anything was posted, and gives the time with its city.
+- **API and MCP answers:** a person often reads these through an AI assistant. The first sentence states the result in plain words, including whether anything was posted or scheduled. A second sentence may name a field for developers, in backticks: "Send `publishAt` as a date and time." Codes stay in their own fields.
+- **Text Builtiz writes with AI:** the prompt carries these rules and the list below. Drafts follow the person's voice instead.
+
+## Before you open a pull request
+
+- New or changed words pass `pnpm check:copy` and use the glossary words.
+- A message about a post has an outcome sentence and a next step.
+- Read it once as someone who learned English at school, on a phone.
+
+Builtiz has no message catalogue yet. The localization design will add one. Until then, `pnpm check:copy` checks text where it is written: in components under `apps/web` and in API errors under `apps/api/src`. Once the catalogue exists, every word a person sees moves into it as a whole sentence with placeholders, and text written in code fails the check.
+
+## Words the copy check refuses
+
+The check reads this block. One line per word: the word, what to say instead, and optionally the catalogue key prefixes where it is allowed. `*` matches any ending. A word in capitals is matched with its case. Until the catalogue exists, API error text counts as the key `api.errors` and component text as `web`.
+
+```copy-banned
+# Internal words
+target* | your post on X
+held | on hold
+unconfirmed | Checking
+claim* | Is this true? (or never shown)
+idempoten* | never shown | api.
+token* | access | selfhost.
+OAuth | Sign in with X
+PKCE | never shown
+scope* | access
+webhook* | never shown | selfhost.
+queue* | Scheduled
+job | never shown
+jobs | never shown
+worker* | Builtiz
+sweeper | never shown
+attempt* | try
+outcome* | result
+connector* | What X accepts
+slot* | posting time
+digest* | daily drafts email, weekly summary
+brief | never shown
+angle | focus
+preset* | style
+look-back | How far back to read
+lookback | How far back to read
+significan* | what becomes a draft
+runway | posts scheduled until (date)
+allowance | limit
+quota* | limit
+unit | draft
+units | drafts
+usage counter* | limit
+record key | never shown
+DID | never shown
+PDS | never shown
+payload | never shown
+endpoint* | never shown | api., settings.apiKeys.
+pooler | never shown
+Postgres | never shown | selfhost.
+database | never shown | selfhost.
+server* | Builtiz | selfhost., settings.assistants.
+session* | signed-in device
+sync* | save
+cache* | never shown
+polling | never shown
+installation* | the Builtiz app on GitHub
+provider* | name it: X, LinkedIn
+platform* | network
+integration* | social account
+channel* | X account, social account
+callback* | X's own label | settings.ownXApp.
+tier | X Premium
+facet* | link preview
+link card* | link preview
+alt text | image description
+grapheme* | characters
+not sent | Nothing was posted.
+rejected | refused
+unknown | We don't know yet
+pending | waiting
+release job | never shown
+late drain | never shown
+re-spac* | new times
+summary call | never shown
+# Codes, services and models
+HTTP | never shown
+429 | never shown
+5xx | never shown
+4xx | never shown
+rate limit* | limit
+error code* | Reference | help.report.
+request ID* | Reference | help.report.
+Ref | Reference
+Render | never shown | settings.privacy.
+Vercel | never shown | settings.privacy.
+Supabase | never shown | settings.privacy.
+pg-boss | never shown
+Claude | the assistant's name, from a placeholder | settings.assistants., consent.
+model* | Builtiz | settings.privacy.
+overloaded | not available right now
+MCP | AI assistant | settings.assistants.
+agent* | AI assistant | settings.assistants.
+API | your own scripts | settings.apiKeys., activity., origin., email.security., api., help.
+UTC | the city's time
+# Words with a plainer twin
+publish* | post
+go out | post
+goes out | posts
+went out | was posted
+going out | posting
+go live | post
+live | posted, on X
+go through | worked, failed
+went through | worked
+retry* | Try again
+dismiss* | Hide
+revoke* | Delete key, Disconnect
+verif* | confirm
+submit | name the action
+discard* | Delete
+on our side | at Builtiz
+caught up | Nothing to review
+all clear | Nothing to review
+give back | did not count
+given back | did not count
+swap | replace
+midnight | the time, or the hours left
+noon | 12:00 PM
+working day | business day
+# Words that blame, oversell or say nothing
+oops
+uh-oh
+something went wrong | say what happened
+error | say what happened | help.report.
+invalid | say what is wrong
+successfully
+simply
+just
+easy
+easily
+seamless*
+magic*
+unfortunately
+are you sure | name the action
+# US spelling
+cancelled | canceled
+cancelling | canceling
+labelled | labeled
+colour* | color
+behaviour* | behavior
+recognis* | recognize
+organis* | organize
+licence | license
+```

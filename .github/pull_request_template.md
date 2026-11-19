@@ -20,6 +20,7 @@ Fill every section and delete these comments. Rules: CLAUDE.md, "Public on GitHu
 - [ ] `pnpm typecheck`
 - [ ] `pnpm build`
 - [ ] `pnpm test`
+- [ ] `pnpm check:copy`. New or changed UI, email, API or MCP text follows `docs/ui-copy.md` (or: no text a person sees changed)
 
 <!-- Add any manual check with the exact command or steps, and what you saw. -->
 

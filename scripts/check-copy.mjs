@@ -1,0 +1,237 @@
+#!/usr/bin/env node
+// Checks the words Builtiz shows people against docs/ui-copy.md.
+// No new dependency: Node 22, plus the TypeScript compiler the web app already installs.
+// Run from the repo root: pnpm check:copy
+//
+// Until the message catalogue exists, the check reads text written in components and in
+// API errors and holds it to the same rules. Once the catalogue exists, that text must
+// move into it, and text written in code fails.
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { createRequire } from 'node:module';
+
+const root = process.cwd();
+const CATALOGUE = 'packages/messages/locales/en'; // the localization design sets this
+const JSX_DIRS = ['apps/web/app', 'apps/web/components'];
+const API_DIRS = ['apps/api/src'];
+const PROPER_NOUNS = new Set(['Builtiz', 'X', 'LinkedIn', 'Bluesky', 'GitHub']);
+
+const errors = [];
+const warnings = [];
+const notes = [];
+const fail = (where, msg) => errors.push(`${where}: ${msg}`);
+const warn = (where, msg) => warnings.push(`${where}: ${msg}`);
+
+// 1. Banned terms live in one place: the copy-banned block in docs/ui-copy.md.
+const guide = readFileSync(join(root, 'docs/ui-copy.md'), 'utf8');
+const block = guide.match(/```copy-banned\n([\s\S]*?)```/);
+if (!block) {
+  console.error('docs/ui-copy.md has no copy-banned block.');
+  process.exit(1);
+}
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const banned = block[1]
+  .split('\n')
+  .map((l) => l.trim())
+  .filter((l) => l && !l.startsWith('#'))
+  .map((line) => {
+    const [term, instead = '', allowed = ''] = line.split('|').map((s) => s.trim());
+    const stem = term.endsWith('*');
+    const bare = stem ? term.slice(0, -1) : term;
+    const caseSensitive = /[A-Z]{2}/.test(bare) && bare === bare.toUpperCase(); // DID, UTC, API
+    const core = escape(bare).replace(/ /g, '\\s+');
+    const re = new RegExp(`(?<![\\w-])${core}${stem ? '' : '(?![\\w-])'}`, caseSensitive ? '' : 'i');
+    return { term, instead, allowed: allowed ? allowed.split(',').map((s) => s.trim()) : [], re };
+  });
+
+function walk(dir, ext) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((name) => {
+    const p = join(dir, name);
+    if (name === 'node_modules' || name.startsWith('.')) return [];
+    return statSync(p).isDirectory() ? walk(p, ext) : p.endsWith(ext) ? [p] : [];
+  });
+}
+function flatten(obj, prefix, out) {
+  for (const [k, v] of Object.entries(obj)) {
+    const key = `${prefix}.${k}`;
+    if (typeof v === 'string') out.push([key, v]);
+    else if (v && typeof v === 'object') flatten(v, key, out);
+  }
+  return out;
+}
+
+// ICU messages: keep only the "other" branch of plural and select, turn {name} into one word.
+function plainText(msg) {
+  let s = msg;
+  for (let guard = 0; guard < 20; guard++) {
+    const m = s.match(/\{\s*\w+\s*,\s*(plural|select|selectordinal)\s*,/);
+    if (!m) break;
+    let depth = 0;
+    let end = -1;
+    for (let i = m.index; i < s.length; i++) {
+      if (s[i] === '{') depth++;
+      if (s[i] === '}' && --depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    if (end < 0) break;
+    const body = s.slice(m.index, end + 1);
+    const other = body.match(/other\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/);
+    s = s.slice(0, m.index) + (other ? other[1] : '') + s.slice(end + 1);
+  }
+  // `code` (a field or header name in an API answer) is not checked as words.
+  return s.replace(/\{\s*(\w+)\s*\}/g, 'Value').replace(/`[^`]*`/g, 'Code').replace(/#/g, '2');
+}
+
+const words = (s) => s.match(/[\p{L}\p{N}][\p{L}\p{N}'’.@-]*/gu) ?? [];
+const syllables = (w) => {
+  const v = w.toLowerCase().replace(/[^a-z]/g, '').replace(/e$/, '').match(/[aeiouy]+/g);
+  return Math.max(1, v ? v.length : 1);
+};
+const MONTH = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*';
+const hardCoded = [
+  [/\b\d{1,2}:\d{2}\b/, 'a clock time'],
+  [/\b\d{1,2}\s?(AM|PM|am|pm)\b/, 'a clock time'],
+  [new RegExp(`\\b${MONTH}\\.?\\s+\\d`), 'a date'],
+  [new RegExp(`\\b\\d{1,2}\\s+${MONTH}\\b`), 'a date'],
+  [/[$€£¥]\s?\d/, 'a price'],
+  [/\b(PT|PST|PDT|ET|EST|EDT|CT|CST|MT|MST|UTC|GMT|CET|CEST|IST|BST|AEST)\b/, 'a time zone abbreviation'],
+];
+const OK_CONTRACTIONS = new Set(["don't", "doesn't", "didn't", "can't", "couldn't", "won't", "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't", "it's", "you're", "we're", "that's", "there's", "let's"]);
+
+// The rules for one string. `key` decides where a technical word is allowed and which limits apply.
+function checkText(at, key, raw) {
+  const text = plainText(raw);
+  for (const b of banned) {
+    if (b.allowed.some((p) => key.startsWith(p))) continue;
+    const m = text.match(b.re);
+    if (m) fail(at, `"${m[0]}" is not a word users see${b.instead ? `; say "${b.instead}"` : ''}`);
+  }
+  if (text.includes('!')) fail(at, 'no exclamation marks');
+  if (text.includes(';')) fail(at, 'no semicolons: make two sentences');
+  if (/\s[—–-]\s/.test(text) || /\w—\w/.test(text)) fail(at, 'no dashes used as pauses');
+  if (/\(s\)/.test(text)) fail(at, 'write plurals with the plural rule, never "(s)"');
+  if (!key.endsWith('.example')) {
+    const found = new Set(hardCoded.filter(([re]) => re.test(text)).map(([, what]) => what));
+    for (const what of found) fail(at, `${what} is written into the text; use a placeholder`);
+  }
+  const limit = key.startsWith('email.') ? 25 : 20;
+  for (const sentence of text.split(/(?<=[.?!])\s+/)) {
+    const n = words(sentence).length;
+    if (n > limit) fail(at, `sentence of ${n} words (limit ${limit})`);
+  }
+  const last = key.split('.').pop();
+  if (/^(button|action)$|Button$|Action$/.test(last)) {
+    if (words(text).length > 4 || raw.length > 24) fail(at, 'buttons are 1 to 4 words and at most 24 characters');
+  }
+  for (const c of text.match(/\b\w+['’]\w+\b/g) ?? []) {
+    const lc = c.toLowerCase().replace('’', "'");
+    if (/'(d|ll|ve)$/.test(lc) || (lc.endsWith("n't") && !OK_CONTRACTIONS.has(lc))) warn(at, `contraction "${c}": write it out`);
+  }
+  return text;
+}
+
+// 2. The English catalogue: JSON files, nested objects flattened to file.key.path.
+const catalogueFiles = walk(join(root, CATALOGUE), '.json');
+const hasCatalogue = catalogueFiles.length > 0;
+if (!hasCatalogue) notes.push(`no message catalogue at ${CATALOGUE} yet, so text in components and API errors is checked where it is written`);
+
+const perFile = new Map();
+for (const file of catalogueFiles) {
+  const where = relative(root, file);
+  let data;
+  try {
+    data = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    fail(where, `not valid JSON (${e.message})`);
+    continue;
+  }
+  const prefix = relative(join(root, CATALOGUE), file).replace(/\.json$/, '').split(/[\\/]/).join('.');
+  for (const [key, raw] of flatten(data, prefix, [])) {
+    const text = checkText(`${where} ${key}`, key, raw);
+    const bucket = perFile.get(where) ?? [];
+    bucket.push(text);
+    perFile.set(where, bucket);
+  }
+}
+
+// Reading level per screen (one catalogue file is one screen): Flesch-Kincaid grade, a warning only.
+for (const [where, texts] of perFile) {
+  const all = texts.join(' ');
+  const w = words(all);
+  const sentences = Math.max(1, texts.reduce((n, t) => n + (t.match(/[.?!](\s|$)/g)?.length || 1), 0));
+  if (w.length < 20) continue; // too little text for a fair score
+  const syl = w.reduce((n, x) => n + syllables(x), 0);
+  const grade = 0.39 * (w.length / sentences) + 11.8 * (syl / w.length) - 15.59;
+  if (grade > 8) warn(where, `reading grade ${grade.toFixed(1)} (target 8 or lower)`);
+}
+
+// 3 and 4 read source files with the TypeScript compiler the web app already installs.
+const tsPath = ['apps/web/package.json', 'package.json'].map((p) => join(root, p)).find(existsSync);
+let ts = null;
+try {
+  ts = createRequire(tsPath)('typescript');
+} catch {
+  fail('apps/web', 'TypeScript not found, so text in components and API errors was not checked. Run pnpm install first');
+}
+
+if (ts) {
+  const parse = (file, kind) => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, kind);
+  const lineOf = (src, node) => src.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+  // A string, or a template with ${...} turned into a {value} placeholder.
+  const literalText = (node) => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+    if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map((s) => `{value}${s.literal.text}`).join('');
+    return null;
+  };
+
+  // 3. Text in components: in the catalogue once it exists, and plain words until then.
+  for (const file of JSX_DIRS.flatMap((d) => walk(join(root, d), '.tsx'))) {
+    const src = parse(file, ts.ScriptKind.TSX);
+    const visit = (n) => {
+      const where = () => `${relative(root, file)}:${lineOf(src, n)}`;
+      if (ts.isJsxText(n)) {
+        const t = n.getText().replace(/\s+/g, ' ').trim();
+        if (/\p{L}{2,}/u.test(t) && !t.split(' ').every((w) => PROPER_NOUNS.has(w))) {
+          if (hasCatalogue) fail(where(), `text "${t.slice(0, 40)}" is written in the component; move it to the catalogue`);
+          else checkText(where(), 'web', t);
+        }
+      }
+      if (ts.isJsxAttribute(n) && /^(aria-label|title|placeholder|alt|label)$/.test(n.name.getText())) {
+        const init = n.initializer;
+        if (init && ts.isStringLiteral(init) && /\p{L}{2,}/u.test(init.text)) {
+          if (hasCatalogue) fail(where(), `${n.name.getText()}="${init.text.slice(0, 40)}" is written in the component; move it to the catalogue`);
+          else checkText(where(), 'web', init.text);
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(src);
+  }
+
+  // 4. API and MCP answers: a person reads them through an AI assistant, so their text follows the same rules.
+  for (const file of API_DIRS.flatMap((d) => walk(join(root, d), '.ts'))) {
+    if (/\.(test|spec)\.ts$/.test(file)) continue;
+    const src = parse(file, ts.ScriptKind.TS);
+    const visit = (n) => {
+      if (ts.isNewExpression(n) && /Exception$/.test(n.expression.getText()) && n.arguments?.length) {
+        const text = literalText(n.arguments[0]);
+        if (text !== null) {
+          const where = `${relative(root, file)}:${lineOf(src, n)}`;
+          if (hasCatalogue) fail(where, 'error text written in code; look it up by its error code in the catalogue');
+          else checkText(where, 'api.errors', text);
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(src);
+  }
+}
+
+for (const n of notes) console.log(`note     ${n}`);
+for (const w of warnings) console.log(`warning  ${w}`);
+for (const e of errors) console.log(`error    ${e}`);
+console.log(`\ncheck-copy: ${errors.length} errors, ${warnings.length} warnings. Rules: docs/ui-copy.md`);
+process.exit(errors.length ? 1 : 0);

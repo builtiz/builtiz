@@ -17,13 +17,19 @@ import { DB, QUEUE } from './tokens.js';
 const MAX_TEXT = 5000;
 
 function parseCreate(body: unknown): { text: string; publishAt: Date } {
-  if (typeof body !== 'object' || body === null) throw new BadRequestException('Body must be a JSON object.');
+  if (typeof body !== 'object' || body === null) {
+    throw new BadRequestException(
+      'The request had no post in it, so nothing was scheduled. Send the post as a JSON object with `text` and `publishAt`.',
+    );
+  }
   const { text, publishAt } = body as Record<string, unknown>;
   if (typeof text !== 'string' || text.trim() === '' || text.length > MAX_TEXT) {
-    throw new BadRequestException(`text must be 1 to ${MAX_TEXT} characters.`);
+    throw new BadRequestException(`The post text must have 1 to ${MAX_TEXT} characters. Nothing was scheduled.`);
   }
   if (typeof publishAt !== 'string' || Number.isNaN(Date.parse(publishAt))) {
-    throw new BadRequestException('publishAt must be an ISO 8601 date and time.');
+    throw new BadRequestException(
+      "Builtiz couldn't read the post's time, so nothing was scheduled. Send `publishAt` as a date and time, like `2026-12-01T09:04:00-08:00`.",
+    );
   }
   return { text, publishAt: new Date(publishAt) };
 }
