@@ -31,3 +31,11 @@ Only a fake network exists today (`fake-network.ts`).
 ## Hosting
 
 `render.yaml` defines the API (web service) and worker (background worker) from one `Dockerfile`, in the database's region. Self-hosting needs the same image plus Postgres (`docker-compose.yml` has Postgres for local use).
+
+Which branch deploys where (rules in `CLAUDE.md`, "Branches and deploys"):
+
+| Until launch | From launch |
+|---|---|
+| `dev` deploys to a private instance with sign-ups off | `main` deploys to production |
+
+`render.yaml` sets no `branch`, so its services follow the branch the Render Blueprint is linked to: `dev` until launch, then `main`. Vercel's production branch moves the same way. CI runs on every pull request and on pushes to `dev` and `main`.

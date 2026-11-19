@@ -27,9 +27,29 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - **Postiz** is a source of ideas and behaviour. All code here is written fresh. Never copy its code.
 - **Connected pieces:** before building a feature, list what else it touches (landing page, public docs, self-host guide, MCP server, a listing), and bring the list to Chintan to approve. Build nothing connected until approved. If there are none, say "no connected pieces".
 
+## Branches and deploys
+
+- **`dev`** is the default branch. Every pull request targets `dev` and is squash-merged, so `dev` gets one commit per pull request, titled by it.
+- **`dev` deploys to the private instance** (Render API and worker, Vercel web). Sign-ups are off; Chintan is the only user.
+- **`main` is production.** It holds the skeleton until v1 is ready. At launch, a release pull request from `dev` into `main` is merged with a merge commit (never squash or rebase, so the two keep one history), and Render and Vercel move to `main`. Every later release is the same kind of pull request.
+- Nobody pushes to `dev` or `main` directly. Both need green CI. GitHub enforces this from launch (its free plan protects public repos only); until then it is a rule.
+
+## Public on GitHub
+
+This repo goes public at launch with its full history: every branch, commit, pull request, review comment, issue and CI log. Write all of it so that nothing needs cleaning at launch.
+
+- **Never on GitHub:** secrets or keys; account, billing or vendor-trial details; prices paid; legal notes; personal details about Chintan (employer, location, plans, other businesses); user data; links to private documents (claude.ai Projects and artifacts, the Decision Register). Those belong in the Project and the register. The `Co-Authored-By` and `Claude-Session` lines are fine: a session link opens only for its owner.
+- **Decisions:** name them by date and what they say ("the 18 Nov stack decision: the queue lives in Postgres"), never by a private link.
+- **Branch names:** `claude/<topic>` from sessions, otherwise the topic in plain words. No names of people or customers.
+- **Commits:** an imperative subject under 72 characters that says what changes ("Claim a post before calling the network"), and a body when the reason is not obvious.
+- **Pull requests:** the title follows the commit rule, because it becomes the commit on `dev`. The body follows `.github/pull_request_template.md`: fill every section, delete its comments. Open as a draft; mark ready when CI is green.
+- **Review comments and issues:** the same rules. Comment on the code, not the person.
+- **CI logs** go public too: never print environment variables, connection strings or tokens.
+- **Before launch:** a secret scan of the full history and a read of every commit message, pull request and issue. Fix what it finds before the repo goes public; if something cannot be fixed, Chintan decides whether to launch from a fresh repo instead.
+
 ## Standing rules
 
-- **Public-safe:** this repo will be public. Write every file, commit message and comment as if anyone will read it. No account details, vendor trials, legal notes or personal details; those belong in the Project and the register.
+- **Public-safe:** every file, commit and pull request here will be public; the rules are in "Public on GitHub" above.
 - **Secrets** live in 1Password. Refer to them by item name. Never commit a key; `.env` is ignored.
 - **Chintan's hands:** passwords, cards, sign-ups, legal attestations and permission grants. Everything else is yours.
 - **Public posts** each wait for Chintan's approval of that post.
@@ -39,4 +59,10 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 ## How to talk to Chintan
 
-Lead with the answer or the decision needed, then the reason. Plain words, short sentences. For every change, say in one line what it means for a user. Code, commands and numbers stay exact.
+- Start every reply with a TLDR of one to three short lines.
+- Keep the rest short and precise. Plain words, no jargon.
+- Do everything you can yourself. Ask Chintan only for what only he can do, and ask for the smallest step that unblocks you; take it from there.
+- When he must act, give numbered steps anyone could follow: where to click, what to type, what he should see.
+- For every change, say in one line what it means for a user.
+- Never drop a risk or cost that bears on a decision; say it in one line.
+- Code, commands and numbers stay exact.
