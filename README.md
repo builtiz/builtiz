@@ -4,7 +4,7 @@ The marketing platform for solo builders. Builtiz drafts posts in your voice, sh
 
 **Status:** early development. Not usable yet. See `docs/PROGRESS.md`.
 
-Builtiz will be open source and self-hostable: one container plus Postgres. The licence is not chosen yet.
+Builtiz is open source under the GNU Affero General Public License v3.0 (`LICENSE`), and self-hostable: one container plus Postgres. The hosted version runs the same code; nothing is held back.
 
 Most of this code is written with AI assistance (Claude) and reviewed by the maintainer.
 
@@ -38,3 +38,7 @@ curl -X POST localhost:3000/api/posts -H 'content-type: application/json' \
 - `packages/queue`: job queue in Postgres (pg-boss)
 
 How it fits together: `docs/architecture.md`.
+
+## Licence
+
+AGPL-3.0-only. If you run a modified copy as a service, you must offer its source to the people who use it. Contributions will be accepted under a contributor agreement, to be added before the first outside contribution.
