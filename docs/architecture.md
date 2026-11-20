@@ -1,16 +1,17 @@
 # Architecture
 
-As of 19 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
+As of 20 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
 
 ## Pieces
 
 | Piece | Where | What it does |
 |---|---|---|
-| Web app | `apps/web` (Next.js) | What users see. Hosted on Vercel. Placeholder page today. |
-| API | `apps/api/src/main.ts` (NestJS) | HTTP API under `/api`. Creates posts and schedules them. |
+| Web app | `apps/web` (Next.js) | What users see. Hosted on Vercel. The app frame and Write, which shows the list of drafts and the open draft side by side (one at a time on a narrow window); the other menu items open a page that says it is not ready. Every screen is built from shared components on one set of tokens (`docs/design-system.md`): Tailwind 4, shadcn/ui on Radix, and Lexical for the post editor. |
+| API | `apps/api/src/main.ts` (NestJS) | HTTP API under `/api`. Saves drafts; creates posts and schedules them. |
 | Worker | `apps/api/src/worker.ts` | Same code and image as the API, different command. Takes due jobs and publishes. |
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
 | Database | `packages/db` (Drizzle, Postgres) | Schema, client, migrations. |
+| Shared shapes | `packages/contracts` | The shapes and limits the API answers in and the web app reads, written once, with checks the web app runs on every answer. |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
 
 ## How a post goes out
@@ -26,6 +27,32 @@ The queue part of the v1 publishing pipeline, on the `posts` table (one network 
 7. `sweep` (`sweeper.ts`, every 5 minutes, one run at a time): a claim that never armed within 10 minutes goes back to `scheduled`; a send with no outcome after 10 minutes becomes `unconfirmed`; a `scheduled` post more than 10 minutes late gets a fresh job; an `unconfirmed` post with no check in the last hour gets one.
 
 Only fake networks exist today: `fake-network.ts` in the same process (tests, scripted outcomes), and `http-fake-network.ts`, which calls the load test's fake network server over HTTP when `FAKE_NETWORK_URL` is set.
+
+## Drafts
+
+A draft is one thing to say, before it is approved or has a time. Nothing here reaches the publishing pipeline yet.
+
+| Table | Holds |
+|---|---|
+| `drafts` | `account_id` (default `local`, as on `posts`), `title`, `revision` (the count of saves), `created_at`, `updated_at` (to the millisecond), `deleted_at`. Indexed by account, edit time and id for the list |
+| `draft_texts` | The words for one family of networks (networks that take the same kind of text): `draft_id`, `network_family`, `text`. One row per draft and family. Only `short` (X, Bluesky) exists today, so a draft has one row; more families are more rows and a wider check constraint |
+
+| Route | Does |
+|---|---|
+| `POST /api/drafts {id?, title?, text?}` | Saves a new draft. The caller may choose the `id` (a UUID): the same request sent again answers the first draft (200) and makes no second one |
+| `GET /api/drafts?q=` | The account's drafts, newest edit first, each with the first 140 characters of its text. 50 to a page; `next` is the mark to send as `after` for the following page, and `total` counts all the account's drafts. With `q`, only drafts whose title or text holds those words, in any letter case; `%` and `_` are plain characters |
+| `GET /api/drafts/:id` | One draft: `id`, `title`, `text`, `revision`, `createdAt`, `updatedAt` |
+| `PATCH /api/drafts/:id {title?, text?, revision}` | Saves a change to the revision the caller read |
+| `DELETE /api/drafts/:id` | Sets `deleted_at`. The row stays and is hidden from every read |
+| `POST /api/drafts/:id/restore` | Undoes a delete: the draft is back as it was |
+
+Rules, each with a test (`apps/api/test/drafts.test.ts`):
+
+- **Account.** `currentAccount()` (`account.ts`) answers `local` until sign-in exists. Every draft query (`drafts.ts`) takes the account and puts it in its `WHERE`, so an id that is not the account's answers "not found", the same as a deleted or missing one.
+- **Two saves at once: a save from an older copy is refused.** `revision` counts the saves and goes up by one on each. It is not a history: earlier words are not kept. A save runs `UPDATE … WHERE revision = $n` in a transaction, so of several saves made at the same moment one wins and the others answer 409 with a plain sentence. The API never replaces a newer text with an older copy. The composer then asks the person which text to keep, showing the other text; the saver's tests cover that choice.
+- **Limits.** A title holds 120 characters and a text 10,000, counted as the database counts them (an emoji is 1 or more). The API refuses more in plain words, and a check constraint on each column is the backstop. Text the database cannot hold (a NUL character, half of an emoji) is refused the same way. The 280 the composer counts against is a constant in `apps/web/lib/drafts-api.ts` until the network rules exist; the editor marks the text past it.
+
+The saving rules are plain code in `apps/web/lib/draft-saver.ts`, with their own tests (`draft-saver.test.ts`, run by `pnpm test`); the composer only shows what the saver says. One list of drafts lives in the browser (`drafts-store.ts`): the Write screen and the menu's count read it, and a save changes one row in it without reading the list again. The saver saves 0.8 seconds after typing stops, one save at a time, and tries a failed save again by itself after 2, 5 and 15 seconds. Until the API has the text it is also kept in the browser's local storage under the account's name, when the browser allows that, so a failed save, a reload or a closed tab keeps the text in that browser; it is sent again when the draft is next opened there. Kept text is sent with the revision it was typed on, so if the draft changed in between, the person is asked which text to keep. If the draft is gone, the kept text is shown with a button to save it as a new draft.
 
 ## Queue
 
@@ -65,12 +92,34 @@ TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Sup
 
 There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. It takes up to two values, so a rotation drops no request. A self-hosted copy leaves it unset.
 
+The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` (with its search words and page mark), `/api/drafts/<id>` and `POST /api/drafts/<id>/restore`, only JSON bodies, and only calls whose `Origin` (when a browser sends one) is the web app itself. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
+
+## Speed
+
+Measured 20 Nov 2026 on a laptop, against 100,000 drafts with 10,000 in one account. The numbers are the middle of 5 runs.
+
+| What | Time | How |
+|---|---|---|
+| A page of the list | 3 ms | Walks `drafts_account_updated_idx` and reads 51 rows. Before the index's sort order matched the query's, it sorted all 10,000 (10 ms) |
+| A search | 30 ms | Reads every draft of the account (`ILIKE`). Fine for thousands of drafts; an account with far more needs a trigram index |
+| Read one draft, save one draft | 1 ms, 2 ms | By primary key; a save updates one draft row and its one text row |
+
+The web app, from a production build (gzip): 200 KB of JavaScript on any screen (React, Next.js, the shared components), 246 KB on Write, 250 KB with a draft open. The editor (84 KB) is not in that: it loads beside the request for the draft, and the text shows as plain text until it is there. A save changes one row in the browser's list and reads nothing again; search waits 200 ms after the last key.
+
+## Request bodies
+
+The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), so a body it cannot read, or one that is too large, is answered with a Builtiz sentence in the usual shape, for every route.
+
 ## Load test
 
 `apps/api/loadtest/` runs the compiled worker against real Postgres and an out-of-process fake network that keeps a ledger, with faults (`kill -9`, Postgres restart, dropped connections, two workers at once). Brief, targets and results: `docs/load-test.md`.
 
 ## Known gaps
 
+- Sign-in must do five things for drafts: answer the real account in `currentAccount()`; drop the `local` default on `drafts.account_id` so a forgotten account fails loudly; put the signed-in account in the browser's kept-text key (`KEPT_FOR_ACCOUNT` in `apps/web/lib/kept-text.ts`) and clear it at sign-out; and empty the two places the browser remembers drafts in memory at sign-out, the list (`apps/web/lib/drafts-store.ts`) and the drafts opened before (`opened` in `apps/web/lib/draft-saver.ts`), so the next person never sees a flash of the last person's text.
+- If a delete follows a save that did not land, the unsaved text stays in the browser for up to 30 days so Undo can bring it back.
+- Both draft tables have row-level security on with no policy, set by their migration. With no policy, only the role that owns the tables (the one that ran the migration) and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner today; no test covers another role yet. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
+- The web app's tests cover its plain code: the saving rules, the shared list, and the list's age groups and arrow-key moves. The screens themselves and the proxy's checks were checked by hand in a browser and with `curl`.
 - The claim lives on `posts`; it moves to post targets (one per connected account) when sign-in and connections exist. The first migration was regenerated on 19 Nov, which is fine only because no database is deployed yet.
 - Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
 - A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet.

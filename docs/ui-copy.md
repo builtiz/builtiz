@@ -59,6 +59,10 @@ Every message about a post uses one of these, word for word:
 | Product | What the person markets | project, workspace |
 | Source | Where drafts come from, named in sentences: "your GitHub repository" | feed, input |
 | Draft | Text not approved yet | suggestion |
+| Title | A draft's name. Only the person sees it | name, subject |
+| Untitled draft | A draft with no title yet | (blank), no name |
+| Saving…, Saved, Not saved yet | Whether Builtiz has the draft's newest text | synced, stored, autosaved |
+| Delete draft, Keep draft | Remove a draft from the person's drafts, or leave it | discard, remove, trash |
 | Post | An approved item with a time. "The X version" is its text for X | target, job, tweet |
 | post (verb) | Put it on a network | publish, go out, go live, send |
 | Approve | Say yes to a draft. It then gets a time | accept, OK |
@@ -112,7 +116,7 @@ Every message about a post uses one of these, word for word:
 - **Waiting:** a verb ending in "…" ("Reading your page…"). After 10 seconds, say how long it usually takes and that the person can leave.
 - **Empty:** what will appear here, and one way to start. Never fake data.
 - **Confirmation:** a question that names the action and the count, one sentence on what happens, and buttons that name both choices ("Cancel post", "Keep post"). Never "OK", "Yes", "Submit" or a bare "Cancel". When it can't be undone, say "You can't undo this."
-- **Toast with Undo:** one sentence and one action. Undo stays at least 10 seconds and is also in the activity log.
+- **Toast with Undo:** one sentence and one action. Undo stays at least 10 seconds and, once the activity log exists, is also there.
 - **Banner:** at most 2 sentences and 1 button. It says what stopped and whether posts are safe.
 - **Limit:** the number used, the reset date, every way forward, and "Not now".
 - **Email:** the subject has at most 50 characters, states the fact and holds no draft text. The first sentence repeats the fact, says whether anything was posted, and gives the time with its city.

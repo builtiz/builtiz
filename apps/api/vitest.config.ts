@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     // Tests run against package sources, so no build step is needed first.
     alias: {
+      '@builtiz/contracts': fromRoot('../../packages/contracts/src/index.ts'),
       '@builtiz/db': fromRoot('../../packages/db/src/index.ts'),
       '@builtiz/queue': fromRoot('../../packages/queue/src/index.ts'),
     },

@@ -1,0 +1,158 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DraftPage } from './drafts-api';
+
+/** The API calls the store makes, in order, each answered by hand in the test. */
+const calls: Array<{ search: string; after: string | null; answer: (list: DraftPage) => void; fail: (status: number) => void }> = [];
+
+vi.mock('./drafts-api', () => ({
+  isTurnedOff: (problem: unknown) => (problem as { status?: number }).status === 503,
+  listDrafts: (search = '', after: string | null = null) =>
+    new Promise<DraftPage>((resolve, reject) => {
+      calls.push({ search, after, answer: resolve, fail: (status) => reject({ status }) });
+    }),
+}));
+
+const store = await import('./drafts-store');
+
+const row = (id: string, title = id) => ({ id, title, excerpt: '', updatedAt: '2026-11-20T12:00:00.000Z' });
+const flush = () => vi.advanceTimersByTimeAsync(0);
+/** The store's state, read the way a screen reads it. */
+function watch() {
+  let seen!: ReturnType<typeof store.useDrafts>;
+  // useSyncExternalStore is React's; here the same three functions are called directly.
+  const unsubscribe = store.subscribeForTest(() => (seen = store.readForTest()));
+  seen = store.readForTest();
+  return { get state() { return seen; }, unsubscribe };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  calls.length = 0;
+  store.resetDraftsStore();
+});
+afterEach(() => vi.useRealTimers());
+
+describe('the shared list of drafts', () => {
+  it('reads the list once when the first screen asks, however many screens watch', async () => {
+    const a = watch();
+    const b = watch();
+    expect(calls).toHaveLength(1);
+    calls[0]!.answer({ drafts: [row('a')], total: 1, next: null });
+    await flush();
+    expect(a.state).toMatchObject({ status: 'ready', total: 1 });
+    expect(b.state.drafts).toHaveLength(1);
+    a.unsubscribe();
+    b.unsubscribe();
+  });
+
+  it('says so when the list cannot be read, or drafts are not turned on', async () => {
+    const w = watch();
+    calls[0]!.fail(500);
+    await flush();
+    expect(w.state.status).toBe('failed');
+    store.loadDrafts();
+    calls[1]!.fail(503);
+    await flush();
+    expect(w.state.status).toBe('turned_off');
+    w.unsubscribe();
+  });
+
+  it('a save moves its row to the top with no request, and never changes the count', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [row('a'), row('b')], total: 2, next: null });
+    await flush();
+    store.draftSaved({ id: 'b', title: 'B again', text: '  two\n lines  ', updatedAt: '2026-11-20T13:00:00.000Z' });
+    expect(w.state.drafts.map((d) => d.id)).toEqual(['b', 'a']);
+    expect(w.state.drafts[0]).toMatchObject({ title: 'B again', excerpt: 'two lines' });
+    expect(w.state.total).toBe(2);
+    expect(calls).toHaveLength(1);
+    w.unsubscribe();
+  });
+
+  it('counts a new draft once and a deleted draft once, also while a search hides them', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [row('a')], total: 1, next: null });
+    await flush();
+    store.searchDrafts('zzz');
+    await vi.advanceTimersByTimeAsync(200);
+    calls[1]!.answer({ drafts: [], total: 1, next: null });
+    await flush();
+
+    store.draftCreated();
+    store.draftSaved({ id: 'new', title: '', text: 'hello', updatedAt: '2026-11-20T13:00:00.000Z' });
+    store.draftSaved({ id: 'new', title: '', text: 'hello again', updatedAt: '2026-11-20T13:00:01.000Z' });
+    expect(w.state.total).toBe(2);
+    expect(w.state.drafts).toEqual([]);
+
+    store.draftDeleted('a');
+    expect(w.state.total).toBe(1);
+    w.unsubscribe();
+  });
+
+  it('waits for typing to stop before it searches, and ignores an answer that arrives late', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [row('a')], total: 1, next: null });
+    await flush();
+    store.searchDrafts('c');
+    store.searchDrafts('cs');
+    store.searchDrafts('csv');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls.map((call) => call.search)).toEqual(['', 'csv']);
+
+    store.searchDrafts('csv import');
+    await vi.advanceTimersByTimeAsync(200);
+    calls[2]!.answer({ drafts: [row('new')], total: 1, next: null });
+    calls[1]!.answer({ drafts: [row('old')], total: 1, next: null });
+    await flush();
+    expect(w.state.drafts.map((d) => d.id)).toEqual(['new']);
+    w.unsubscribe();
+  });
+
+  it('adds the next page under the rows shown, without showing a draft twice', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [row('a'), row('b')], total: 4, next: 'mark-1' });
+    await flush();
+    store.draftSaved({ id: 'c', title: 'c', text: '', updatedAt: '2026-11-20T13:00:00.000Z' });
+    store.loadMoreDrafts();
+    store.loadMoreDrafts();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatchObject({ after: 'mark-1' });
+    expect(w.state.loadingMore).toBe(true);
+    calls[1]!.answer({ drafts: [row('c'), row('d')], total: 4, next: null });
+    await flush();
+    expect(w.state.drafts.map((d) => d.id)).toEqual(['c', 'a', 'b', 'd']);
+    expect(w.state).toMatchObject({ next: null, loadingMore: false });
+    store.loadMoreDrafts();
+    expect(calls).toHaveLength(2);
+    w.unsubscribe();
+  });
+
+  it('keeps the rows shown when a quiet reload fails, and shows the failure when nothing was shown yet', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [row('a')], total: 1, next: null });
+    await flush();
+    store.loadDrafts(true);
+    calls[1]!.fail(500);
+    await flush();
+    expect(w.state).toMatchObject({ status: 'ready' });
+    expect(w.state.drafts).toHaveLength(1);
+
+    store.loadDrafts();
+    calls[2]!.fail(500);
+    await flush();
+    expect(w.state.status).toBe('failed');
+    w.unsubscribe();
+  });
+
+  it('keeps the rows shown when the next page cannot be read', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [row('a')], total: 3, next: 'mark-1' });
+    await flush();
+    store.loadMoreDrafts();
+    calls[1]!.fail(500);
+    await flush();
+    expect(w.state).toMatchObject({ status: 'ready', next: 'mark-1', loadingMore: false });
+    expect(w.state.drafts).toHaveLength(1);
+    w.unsubscribe();
+  });
+});

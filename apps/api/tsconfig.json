@@ -6,6 +6,7 @@
     "noEmit": true,
     // Typecheck against package sources, like the tests, so no build is needed first.
     "paths": {
+      "@builtiz/contracts": ["../../packages/contracts/src/index.ts"],
       "@builtiz/db": ["../../packages/db/src/index.ts"],
       "@builtiz/queue": ["../../packages/queue/src/index.ts"]
     }

@@ -1,0 +1,146 @@
+'use client';
+
+import { useSyncExternalStore } from 'react';
+import { isTurnedOff, listDrafts, type DraftSummary } from './drafts-api';
+
+/**
+ * The one list of drafts in the browser. The Write screen and the menu's count
+ * both read it, so they always agree, and a save changes one row here instead
+ * of reading the whole list again.
+ */
+export interface DraftsState {
+  status: 'loading' | 'ready' | 'failed' | 'turned_off';
+  drafts: DraftSummary[];
+  /** The words in the search field. */
+  search: string;
+  /** How many drafts there are in all, whatever the search. Null until known. */
+  total: number | null;
+  /** The mark for the next page of the list. Null when every draft is shown. */
+  next: string | null;
+  /** True while the next page is being read. */
+  loadingMore: boolean;
+  /** The time used for "2 hours ago". Moves once a minute so the words stay true. */
+  now: number;
+}
+
+const EXCERPT_CHARACTERS = 140;
+const SEARCH_AFTER_MS = 200;
+const TICK_MS = 60_000;
+
+let state: DraftsState = { status: 'loading', drafts: [], search: '', total: null, next: null, loadingMore: false, now: Date.now() };
+const SERVER_STATE = state;
+const listeners = new Set<() => void>();
+/** The newest request wins: an older answer that arrives late is ignored. */
+let asked = 0;
+let started = false;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+let ticker: ReturnType<typeof setInterval> | undefined;
+
+function set(change: Partial<DraftsState>): void {
+  state = { ...state, ...change };
+  for (const listener of listeners) listener();
+}
+
+/** The start of a text on one line, as the API cuts it for the list. */
+export function excerptOf(text: string): string {
+  const characters = Array.from(text.replace(/\s+/g, ' ').trim());
+  return characters.length > EXCERPT_CHARACTERS ? `${characters.slice(0, EXCERPT_CHARACTERS).join('').trimEnd()}…` : characters.join('');
+}
+
+/** Reads the list again. `quiet` keeps what is on screen until the answer is here. */
+export function loadDrafts(quiet = false): void {
+  const mine = ++asked;
+  if (!quiet) set({ status: 'loading' });
+  listDrafts(state.search).then(
+    ({ drafts, total, next }) => {
+      if (mine === asked) set({ status: 'ready', drafts, total, next, loadingMore: false });
+    },
+    (problem: unknown) => {
+      if (mine !== asked) return;
+      // A quiet reload that fails keeps the rows already shown: they are still the last known list.
+      if (quiet && state.status === 'ready') return;
+      set({ status: isTurnedOff(problem) ? 'turned_off' : 'failed' });
+    },
+  );
+}
+
+/** Reads the next page and adds it under the rows already shown. */
+export function loadMoreDrafts(): void {
+  if (state.next === null || state.loadingMore) return;
+  const mine = ++asked;
+  set({ loadingMore: true });
+  listDrafts(state.search, state.next).then(
+    ({ drafts, total, next }) => {
+      if (mine !== asked) return;
+      // A draft saved meanwhile may already be at the top: it is not shown twice.
+      const shown = new Set(state.drafts.map((draft) => draft.id));
+      set({ drafts: [...state.drafts, ...drafts.filter((draft) => !shown.has(draft.id))], total, next, loadingMore: false });
+    },
+    () => {
+      // The rows already shown stay. The button is there to try again.
+      if (mine === asked) set({ loadingMore: false });
+    },
+  );
+}
+
+/** For tests: start again from nothing. */
+export function resetDraftsStore(): void {
+  asked += 1;
+  started = false;
+  clearTimeout(searchTimer);
+  state = { status: 'loading', drafts: [], search: '', total: null, next: null, loadingMore: false, now: Date.now() };
+}
+
+/** Changes the search words. The list is read a moment after typing stops, not on every key. */
+export function searchDrafts(words: string): void {
+  set({ search: words });
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadDrafts(true), words === '' ? 0 : SEARCH_AFTER_MS);
+}
+
+/** A draft was saved: its row is changed (or added) at the top, with no request. */
+export function draftSaved(draft: { id: string; title: string; text: string; updatedAt: string }): void {
+  const row: DraftSummary = { id: draft.id, title: draft.title, excerpt: excerptOf(draft.text), updatedAt: draft.updatedAt };
+  const known = state.drafts.some((existing) => existing.id === draft.id);
+  // While searching, a draft that is not in the results may not match them, so it is not added.
+  if (!known && state.search.trim() !== '') return;
+  set({ drafts: [row, ...state.drafts.filter((existing) => existing.id !== draft.id)] });
+}
+
+/** A new draft got its place in the API: there is one more. */
+export function draftCreated(): void {
+  if (state.total !== null) set({ total: state.total + 1 });
+}
+
+/** A draft was deleted: its row goes and there is one fewer, with no request. Call it once for each delete. */
+export function draftDeleted(id: string): void {
+  set({ drafts: state.drafts.filter((draft) => draft.id !== id), ...(state.total === null ? {} : { total: Math.max(0, state.total - 1) }) });
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  if (!started) {
+    started = true;
+    loadDrafts();
+  }
+  ticker ??= setInterval(() => set({ now: Date.now() }), TICK_MS);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      clearInterval(ticker);
+      ticker = undefined;
+    }
+  };
+}
+
+/** For tests: the same two functions a screen uses through `useDrafts`. */
+export const subscribeForTest = subscribe;
+export const readForTest = (): DraftsState => state;
+
+export function useDrafts(): DraftsState {
+  return useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => SERVER_STATE,
+  );
+}

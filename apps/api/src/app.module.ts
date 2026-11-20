@@ -3,9 +3,11 @@ import { Module, type DynamicModule, type INestApplication } from '@nestjs/commo
 import { NestFactory } from '@nestjs/core';
 import type { Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
+import { DraftsController } from './drafts.controller.js';
 import { HealthController } from './health.controller.js';
 import { PostsController } from './posts.controller.js';
 import { ProxySecretGuard } from './proxy-secret.js';
+import { readBody } from './request-body.js';
 import { DB, QUEUE } from './tokens.js';
 
 export interface AppDeps {
@@ -20,7 +22,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, PostsController],
+      controllers: [HealthController, PostsController, DraftsController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },
@@ -31,7 +33,9 @@ export class AppModule {
 
 /** Builds the HTTP app. Shared by main.ts and the tests. */
 export async function createApp(deps: AppDeps): Promise<INestApplication> {
-  const app = await NestFactory.create(AppModule.register(deps), { logger: ['error', 'warn', 'log'] });
+  // The API reads request bodies itself, so a body it cannot read gets a plain sentence.
+  const app = await NestFactory.create(AppModule.register(deps), { logger: ['error', 'warn', 'log'], bodyParser: false });
+  app.use(readBody());
   app.setGlobalPrefix('api');
   if (deps.proxySecrets?.length) app.useGlobalGuards(new ProxySecretGuard(deps.proxySecrets));
   // Do not tell callers which server framework answers them.

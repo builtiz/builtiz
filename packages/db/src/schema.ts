@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 /** Quotes a list of words for a check constraint. The words are ours, never user input. */
 const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '));
@@ -86,6 +86,74 @@ export const jobRuns = pgTable('job_runs', {
   lastRunAt: timestamp('last_run_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** The longest title and text a draft can hold. The API refuses longer ones in plain words; these are the backstop. */
+export const DRAFT_TITLE_MAX = 120;
+export const DRAFT_TEXT_MAX = 10_000;
+
+/**
+ * One thing to say, before it is approved or has a time. Its words live in
+ * `draft_texts`. `revision` counts the saves: it goes up by one on every save,
+ * so a save made from an older copy is refused instead of silently replacing a
+ * newer one. It is not a history: earlier words are not kept. A deleted draft
+ * keeps its row (`deleted_at`) and is hidden everywhere.
+ */
+export const drafts = pgTable(
+  'drafts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Whose draft it is. Until sign-in exists every draft belongs to one local account, as posts do. */
+    accountId: text('account_id').notNull().default('local'),
+    title: text('title').notNull().default(''),
+    revision: integer('revision').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * Kept to the millisecond, the unit the API answers in. The list is ordered
+     * and paged by this time, so what the API reads back is exactly what is stored.
+     */
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('drafts_title_length_check', sql`char_length(${t.title}) <= ${sql.raw(String(DRAFT_TITLE_MAX))}`),
+    // The drafts list: one account's drafts that are not deleted, newest edit first, then by id so no two tie.
+    // `nullsFirst` is how Postgres reads a plain `ORDER BY … DESC`, so the list query walks this index and sorts nothing.
+    index('drafts_account_updated_idx')
+      .on(t.accountId, t.updatedAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+      .where(sql`${t.deletedAt} is null`),
+  ],
+  // Row-level security is on with no policy: only the role that owns the table reads or writes these rows.
+  // The app must connect as that role (docs/architecture.md, Known gaps).
+).enableRLS();
+
+/**
+ * A draft's words for one family of networks: networks that take the same kind
+ * of text. `short` (X, Bluesky) is the only family today, so every draft has
+ * one row here. A family added later is one more row per draft, not a new
+ * column. People see this as "the short version"; in the database it is a
+ * text, so that "version" never reads as "an earlier save".
+ */
+export const NETWORK_FAMILIES = ['short'] as const;
+export type NetworkFamily = (typeof NETWORK_FAMILIES)[number];
+
+export const draftTexts = pgTable(
+  'draft_texts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    networkFamily: text('network_family').$type<NetworkFamily>().notNull().default('short'),
+    text: text('text').notNull().default(''),
+  },
+  (t) => [
+    check('draft_texts_network_family_check', sql`${t.networkFamily} in (${oneOf(NETWORK_FAMILIES)})`),
+    check('draft_texts_text_length_check', sql`char_length(${t.text}) <= ${sql.raw(String(DRAFT_TEXT_MAX))}`),
+    uniqueIndex('draft_texts_draft_network_family_idx').on(t.draftId, t.networkFamily),
+  ],
+).enableRLS();
+
 export type Post = typeof posts.$inferSelect;
 export type NewPost = typeof posts.$inferInsert;
 export type PublishAttempt = typeof publishAttempts.$inferSelect;
+export type DraftRow = typeof drafts.$inferSelect;
+export type DraftTextRow = typeof draftTexts.$inferSelect;
