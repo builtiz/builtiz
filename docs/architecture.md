@@ -49,11 +49,11 @@ Only fake networks exist today: `fake-network.ts` in the same process (tests, sc
 | Worker queue | pg-boss, 4 | `builtiz-worker-queue` |
 | Migrations | 1, over `DIRECT_DATABASE_URL` when set | `builtiz-migrate` for the queue install |
 
-Every pool listens for its error event: a connection the database drops is logged and replaced, never a crash. On the hosted copy the worker and migrations use Supabase's direct host over its IPv4 add-on, and the API the transaction pooler (decided 19 Nov).
+Every pool listens for its error event: a connection the database drops is logged and replaced, never a crash. On the hosted copy the worker and migrations use Supabase's direct host over its IPv4 add-on, and the API Supabase's dedicated pooler in transaction mode (PgBouncer on the database's own machine, port 6543, reached over the same add-on), as Supabase advises once the add-on is on (decided 19 Nov; the dedicated pooler chosen 20 Nov).
 
 Time limits: every pool gives up waiting for a connection after 10 seconds (the API after 2) and for a reply after 15 (the API 12, pg-boss 60), and a connection whose statement timed out is destroyed, never reused. Inside `inTransaction`, the database itself stops a statement after 10 seconds and a lock wait after 5 (`SET LOCAL`, so it also works through a transaction pooler). Migrations have no statement limit. Pools turn on TCP keep-alive.
 
-TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Supabase's certificate), every pool, pg-boss's included, connects over TLS and checks the server against that certificate and the usual public roots; TLS options written into a connection string are ignored, so they cannot weaken the check. Unset (local, CI, self-host), the connection string is used as given. `connectionSettings` in `packages/db` holds the rule.
+TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Supabase's certificate), every pool, pg-boss's included, connects over TLS and checks the server against that certificate and the usual public roots; TLS options written into a connection string are ignored, so they cannot weaken the check. Unset (local, CI, self-host), the connection string is used as given. `connectionSettings` in `packages/db` holds the rule. The image carries Supabase's root certificate as `certs/supabase-ca.crt` (Supabase Root 2021 CA, the same for every Supabase project, valid until April 2031), and `render.yaml` points `DATABASE_CA_FILE` at it for the API, its migrations and the worker.
 
 ## Status check
 
@@ -74,7 +74,7 @@ There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API 
 - A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet.
 - If the connection freezes while a new post is being saved, the API cannot know whether it was saved, and answers with an error. Creating a post needs a key the caller can repeat safely; it comes with the composer's API.
 - Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
-- The API's pg-boss client connects through the transaction pooler and only sends jobs. Confirm on first deploy that sending works there.
+- The API's pg-boss client connects through the dedicated pooler in transaction mode and only sends jobs. Confirm on first deploy that sending works there.
 
 ## Hosting
 

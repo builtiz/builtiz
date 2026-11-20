@@ -26,6 +26,9 @@ COPY --from=build /app/packages/db/dist packages/db/dist
 COPY --from=build /app/packages/db/migrations packages/db/migrations
 COPY --from=build /app/packages/queue/dist packages/queue/dist
 COPY --from=build /app/apps/api/dist apps/api/dist
+# Supabase's root certificate, public and the same for every Supabase project. DATABASE_CA_FILE points
+# here on the hosted copy, so every database connection checks the server against it.
+COPY certs certs
 USER node
 EXPOSE 3000
 CMD ["node", "apps/api/dist/main.js"]

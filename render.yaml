@@ -11,10 +11,12 @@ services:
     # Migrations run before each deploy on their own session connection; if they fail, the old version keeps running.
     preDeployCommand: node apps/api/dist/migrate.js
     envVars:
-      - key: DATABASE_URL # Supabase transaction pooler URL (port 6543)
+      - key: DATABASE_URL # Supabase's dedicated pooler, transaction mode (the db host, port 6543), over the IPv4 add-on
         sync: false
-      - key: DIRECT_DATABASE_URL # For migrations: a session connection (Supabase session pooler or direct host, port 5432)
+      - key: DIRECT_DATABASE_URL # For migrations: Supabase's direct connection (the db host, port 5432)
         sync: false
+      - key: DATABASE_CA_FILE # Check the database's certificate against Supabase's root, shipped in the image
+        value: /app/certs/supabase-ca.crt
       - key: PROXY_SECRETS # The web app proxy's secret header value; without it the API answers only its health checks
         sync: false
       - key: PORT
@@ -30,5 +32,7 @@ services:
     # A stopping worker finishes posts it is sending; Render kills it after this many seconds.
     maxShutdownDelaySeconds: 90
     envVars:
-      - key: DATABASE_URL # A session connection on port 5432 (pg-boss needs one): Supabase direct host or session pooler
+      - key: DATABASE_URL # Supabase's direct connection (the db host, port 5432): pg-boss needs a session connection
         sync: false
+      - key: DATABASE_CA_FILE
+        value: /app/certs/supabase-ca.crt
