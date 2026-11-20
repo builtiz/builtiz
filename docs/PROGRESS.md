@@ -4,12 +4,13 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-Phase 3 (the engine) has started. The queue load test harness is built and its baseline run on today's skeleton: no post was ever sent twice, but the worker sends one post at a time (500 posts due in one minute post over about 8 minutes) and a post claimed by a worker that dies is never settled. The security and backup pass is done; its small fixes are in. No real networks, no sign-in, no drafting yet. Work lands on `dev`; `main` stays at the skeleton until v1.
+Phase 3 (the engine): the queue part of the v1 publishing core is built (attempt phases, the "checking" state and its check, the sweeper, one post at a time per account, 10 at once per worker) and passes the load test: 0 posts sent twice in every scenario, 500 posts due in one minute go out within 1 second of their time, and a killed worker's posts are settled by the sweeper and checks. A 2-hour soak is running. No real networks, no sign-in, no drafting yet. Work lands on `dev`; `main` stays at the skeleton until v1.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-11-20 | Queue part of the publishing core built (`docs/publishing-core.md`): claim with an attempt row, a shared HTTP client that tells "not sent" from "unknown", outcomes (posted, back-off, failed, unconfirmed), the check, the sweeper, `PUBLISHING_PAUSED`, `PUBLISH_CONCURRENCY`, v1 queue settings; migrations install the queue. First migration regenerated (status as text). 40 tests. Load test on it (`docs/load-test.md`): burst median 0.26 s, worst 1.0 s late; faults, kill, drop, Postgres restart and overlap all settle every post once |
 | 2026-11-19 | Queue load test: harness in `apps/api/loadtest/` (fake network in its own process with a ledger, faults: `kill -9`, Postgres restart, dropped connections, two workers), brief and baseline in `docs/load-test.md`. Baseline: 0 posts sent twice in every run; burst lateness median 227 s, worst 455 s; a killed worker leaves its post claimed; a dropped connection or a Postgres restart crashed the worker. After the fixes: both faults and a deploy overlap settle 150 of 150 posts once |
 | 2026-11-19 | Security pass (`docs/security.md`): no secrets in history (gitleaks, now on every pull request); read-only CI token, actions pinned; `PROXY_SECRETS` closes the API to all but health checks until sign-in exists; pools survive dropped connections; named connections; leaner image; migrations over `DIRECT_DATABASE_URL`. 17 tests |
 | 2026-11-19 | Backup pass (`docs/backup-and-restore.md`). Local restore drill (`scripts/restore-drill.sh`), Postgres 16.15: PASS on the test database and on the load test database (13 tables, 1,850 posts, 1,852 queue jobs, every count the same; dump 1 s, restore under 1 s). The hosted drill and a real restore are written step by step; 4 gaps listed |
@@ -30,12 +31,10 @@ Phase 3 (the engine) has started. The queue load test harness is built and its b
 ## Next
 
 1. Chintan, in GitHub settings: allow squash merges and merge commits (`dev` became the default branch on 19 Nov). Branch protection waits until launch: GitHub's free plan offers it on public repos only.
-2. Once the open questions below are answered: build the queue part of the v1 publishing core (attempt phases, the "checking" state and its check, the sweeper and late drain, the v1 queue settings, the publishing pause), test first, then run the full load test against it: burst, all faults, overlap and a 2-hour soak.
-3. Hosting: Supabase project (West US, Oregon), Render from the Blueprint linked to `dev`, Vercel for `apps/web`. Then move local and CI to the project's Postgres version, repeat the load test there (24-hour soak) and run the first hosted restore drill.
+2. Record the 2-hour soak in `docs/load-test.md`.
+3. Hosting (decided 19 Nov: the worker and migrations reach Supabase directly over its IPv4 add-on; the API through the transaction pooler): Supabase project (West US, Oregon), then SSL verification with Supabase's certificate, then Render from the Blueprint linked to `dev`, and Vercel for `apps/web`. Then move local and CI to the project's Postgres version, repeat the load test there (24-hour soak) and run the first hosted restore drill.
 4. Better Auth sign-in, then the connectors in this order: Bluesky, X, LinkedIn (19 Nov). Each starts with a research pass on that network's API.
 
 ## Open decisions
 
-- What the load test runs against: today's skeleton, the queue part of the v1 publishing core first, or the whole v1 core first.
-- How the worker reaches the hosted database (a direct connection or the session pooler).
 - Launch date.
