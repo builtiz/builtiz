@@ -3,6 +3,7 @@ import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
+import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { sweep } from './sweeper.js';
 
@@ -45,12 +46,16 @@ async function main(): Promise<void> {
   });
   await queue.startSweeper(async () => {
     const result = await sweep(deps);
+    await recordRun(db, 'sweep', SWEEP_SECONDS);
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
   });
+  // The status check reads this heartbeat to tell that the worker is alive.
+  const stopHeartbeat = startHeartbeat(db);
   console.log(`[worker] started: ${concurrency} at once${paused ? ', publishing paused' : ''}`);
 
   const shutdown = async (signal: string) => {
     console.log(`[worker] ${signal} received, finishing posts in flight`);
+    stopHeartbeat();
     await queue.stop();
     await pool.end();
     process.exit(0);

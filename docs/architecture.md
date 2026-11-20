@@ -53,9 +53,13 @@ Every pool listens for its error event: a connection the database drops is logge
 
 TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Supabase's certificate), every pool, pg-boss's included, connects over TLS and checks the server against that certificate and the usual public roots; TLS options written into a connection string are ignored, so they cannot weaken the check. Unset (local, CI, self-host), the connection string is used as given. `connectionSettings` in `packages/db` holds the rule.
 
+## Status check
+
+`GET /api/status` says whether posting is working, by the database clock. It answers 503 with plain sentences when the worker's heartbeat is over 2 minutes old (the worker writes one every 30 seconds to `job_runs`), when a scheduled post has waited more than 10 minutes past its time (back-off waits are not counted), or when the sweeper has not run for 10 minutes. It also reports how many posts are being posted and how many are being checked. It is open like the other health paths, for an uptime check and a container health check. `status.ts` holds the rules, `job-runs.ts` the heartbeat.
+
 ## Access
 
-There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz` and `/api/readyz`, which the host calls directly. It takes up to two values, so a rotation drops no request. A self-hosted copy leaves it unset.
+There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. It takes up to two values, so a rotation drops no request. A self-hosted copy leaves it unset.
 
 ## Load test
 
@@ -66,6 +70,7 @@ There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API 
 - The claim lives on `posts`; it moves to post targets (one per connected account) when sign-in and connections exist. The first migration was regenerated on 19 Nov, which is fine only because no database is deployed yet.
 - Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
 - A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet.
+- Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
 - The API's pg-boss client connects through the transaction pooler and only sends jobs. Confirm on first deploy that sending works there.
 
 ## Hosting
