@@ -16,7 +16,7 @@ import {
 } from '@nestjs/common';
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
-import { createDraft, deleteDraft, listDrafts, readDraft, updateDraft, type DraftSummary, type DraftView } from './drafts.js';
+import { createDraft, deleteDraft, listDrafts, readDraft, restoreDraft, updateDraft, type DraftSummary, type DraftView } from './drafts.js';
 import { DB } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -121,6 +121,15 @@ export class DraftsController {
       );
     }
     return result.draft;
+  }
+
+  /** Undoes a delete: the draft is back in the list as it was. */
+  @Post(':id/restore')
+  @HttpCode(200)
+  async restore(@Param('id') id: string): Promise<DraftView> {
+    const draft = UUID.test(id) ? await restoreDraft(this.db, currentAccount(), id) : undefined;
+    if (!draft) throw notFound();
+    return draft;
   }
 
   @Delete(':id')

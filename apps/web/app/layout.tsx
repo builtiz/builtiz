@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Schibsted_Grotesk } from 'next/font/google';
 import type { ReactNode } from 'react';
 import { SideMenu } from '../components/side-menu';
+import { Toaster } from '../components/ui/sonner';
 import './globals.css';
 
 // Served from the app's own address, so no browser calls a font service.
@@ -33,6 +34,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             {children}
           </main>
         </div>
+        <Toaster position="bottom-center" duration={10_000} />
       </body>
     </html>
   );

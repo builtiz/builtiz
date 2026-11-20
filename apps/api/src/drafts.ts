@@ -1,5 +1,5 @@
 import { draftVersions, drafts, inTransaction, type Database, type TxDatabase } from '@builtiz/db';
-import { and, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, isNotNull, isNull, or, sql } from 'drizzle-orm';
 
 /** A draft as the API answers it: its own shape, never a table row. */
 export interface DraftView {
@@ -179,4 +179,18 @@ export async function deleteDraft(db: Database, accountId: string, id: string): 
     .where(ownDraft(accountId, id))
     .returning({ id: drafts.id });
   return rows.length > 0;
+}
+
+/**
+ * Brings back a draft the account deleted, as it was. Its revision and its
+ * edit time do not change. Nothing comes back for a draft that is not deleted
+ * or is not the account's.
+ */
+export async function restoreDraft(db: Database, accountId: string, id: string): Promise<DraftView | undefined> {
+  const rows = await db
+    .update(drafts)
+    .set({ deletedAt: null })
+    .where(and(eq(drafts.id, id), eq(drafts.accountId, accountId), isNotNull(drafts.deletedAt)))
+    .returning({ id: drafts.id });
+  return rows.length > 0 ? readDraft(db, accountId, id) : undefined;
 }

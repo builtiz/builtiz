@@ -1,0 +1,432 @@
+/**
+ * Saves one draft as the person types, and never loses their text.
+ *
+ * This is plain code with no React and no browser calls of its own: the API,
+ * the place where unsaved text is kept, and the ids all come in through
+ * `SaverDeps`. That is what lets `draft-saver.test.ts` prove each rule below.
+ *
+ * The rules:
+ * - One save runs at a time. Text typed during a save is sent right after it.
+ * - Until the API has the text, it is also kept in the browser (`kept`).
+ * - A new draft gets an id chosen here, so the first save can be sent again
+ *   without making a second draft.
+ * - A save refused as stale, or a draft that is gone, stops saving until the
+ *   person chooses what to do. A newer text is never replaced silently.
+ * - A save that fails is tried again by itself a few times.
+ */
+
+export interface DraftData {
+  id: string;
+  title: string;
+  text: string;
+  revision: number;
+  updatedAt: string;
+}
+
+/** Unsaved text kept in the browser. `revision` is the save it was typed on top of. */
+export interface KeptText {
+  id: string | null;
+  title: string;
+  text: string;
+  revision: number | null;
+}
+
+export interface SaverDeps {
+  api: {
+    read(id: string): Promise<DraftData>;
+    /** `existed` is true when the API already had a draft with this id. */
+    create(draft: { id: string; title: string; text: string }): Promise<{ draft: DraftData; existed: boolean }>;
+    save(id: string, change: { title: string; text: string; revision: number }): Promise<DraftData>;
+    remove(id: string): Promise<void>;
+  };
+  /** Where unsaved text is kept. The key is a draft's id, or null for a draft the API does not have yet. */
+  kept: {
+    read(key: string | null): KeptText | null;
+    write(key: string | null, text: KeptText): void;
+    clear(key: string | null): void;
+  };
+  newId(): string;
+  /** True when the API said the draft does not exist. */
+  isNotFound(problem: unknown): boolean;
+  /** True when the API refused a save because a newer one exists (or, on create, the id is taken). */
+  isStale(problem: unknown): boolean;
+  /** Text in a form the API can hold. */
+  storable(text: string): string;
+  /** The length the API measures a text by. */
+  storedLength(text: string): number;
+  textMax: number;
+  /** Called after the API took a save, so lists on screen can show it. */
+  onSaved?(draft: DraftData): void;
+  /** Called once when a new draft gets its place in the API. */
+  onCreated?(id: string): void;
+  /** How long typing must stop before a save. */
+  saveAfterMs?: number;
+  /** Waits before a failed save is tried again by itself. After the last one, the person decides. */
+  retryAfterMs?: number[];
+}
+
+export type Phase = 'loading' | 'ready' | 'missing' | 'load_failed';
+/**
+ * waiting: typed, not sent yet. stale: saved somewhere else first. gone: the
+ * draft no longer exists. too_long: over what Builtiz stores.
+ */
+export type SaveState = 'idle' | 'waiting' | 'saving' | 'saved' | 'failed' | 'stale' | 'gone' | 'too_long';
+
+/** What the screen shows. A new object each time something changes. */
+export interface Snapshot {
+  phase: Phase;
+  saveState: SaveState;
+  id: string | null;
+  title: string;
+  text: string;
+  /** True once the API has the draft. */
+  exists: boolean;
+  /** After a failed load: unsaved text for this draft is kept in the browser. */
+  keptText: boolean;
+  /** After a stale save: the text the API holds, so the person can compare before choosing. */
+  other: { title: string; text: string } | null;
+  /** Goes up when the text was replaced from outside the editor, so the editor starts again with it. */
+  textVersion: number;
+}
+
+export interface DraftSaver {
+  snapshot(): Snapshot;
+  subscribe(listener: () => void): () => void;
+  /** Opens a draft by id, or with null starts a new one (bringing back text of a first save that never finished). */
+  open(id: string | null): Promise<void>;
+  change(next: { title?: string; text?: string }): void;
+  /** Sends what is not saved yet, now. */
+  flush(): Promise<void>;
+  /** After a stale save: keep this text, or take the other one. */
+  settle(keep: 'mine' | 'theirs'): Promise<void>;
+  /** The draft is gone, the text is still here: save it as a draft of its own. */
+  saveAsNew(): Promise<void>;
+  /** Deletes the draft. False when the API refused, and saving carries on. */
+  remove(): Promise<boolean>;
+}
+
+const DEFAULT_SAVE_AFTER_MS = 800;
+const DEFAULT_RETRY_AFTER_MS = [2_000, 5_000, 15_000];
+
+/** Drafts opened before, so opening one again shows its text at once while a fresh copy is read. */
+const opened = new Map<string, DraftData>();
+const OPENED_MAX = 30;
+
+function remember(draft: DraftData): void {
+  opened.delete(draft.id);
+  opened.set(draft.id, draft);
+  if (opened.size > OPENED_MAX) opened.delete(opened.keys().next().value as string);
+}
+
+/** For tests: forget every opened draft. */
+export function forgetOpenedDrafts(): void {
+  opened.clear();
+}
+
+export function createDraftSaver(deps: SaverDeps): DraftSaver {
+  const saveAfterMs = deps.saveAfterMs ?? DEFAULT_SAVE_AFTER_MS;
+  const retryAfterMs = deps.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS;
+
+  // The working state. `saved` is the title and text the API holds.
+  let id: string | null = null;
+  let created = false;
+  let revision: number | null = null;
+  let title = '';
+  let text = '';
+  let saved = { title: '', text: '' };
+  let busy = false;
+  /** Saving waits for the person: a newer save exists, the draft is gone, or it is being deleted. */
+  let blocked = false;
+  let deleting = false;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retries = 0;
+  /** Each `open` gets a number. An answer for an older open is ignored. */
+  let opening = 0;
+
+  let shown: Snapshot = {
+    phase: 'ready',
+    saveState: 'idle',
+    id: null,
+    title: '',
+    text: '',
+    exists: false,
+    keptText: false,
+    other: null,
+    textVersion: 0,
+  };
+  const listeners = new Set<() => void>();
+
+  function show(change: Partial<Snapshot> = {}): void {
+    shown = { ...shown, id, title, text, exists: created, ...change };
+    for (const listener of listeners) listener();
+  }
+
+  function keep(): void {
+    deps.kept.write(created ? id : null, { id, title, text, revision });
+  }
+
+  function adopt(draft: DraftData): void {
+    revision = draft.revision;
+    saved = { title: draft.title, text: draft.text };
+    remember(draft);
+  }
+
+  /** Puts a title and text on screen from outside the editor. */
+  function replaceText(next: { title: string; text: string }, change: Partial<Snapshot> = {}): void {
+    title = next.title;
+    text = next.text;
+    show({ textVersion: shown.textVersion + 1, ...change });
+  }
+
+  const isSaved = () => (created ? title === saved.title && text === saved.text : title === '' && text === '');
+
+  async function save(): Promise<void> {
+    if (busy || blocked) return;
+    clearTimeout(saveTimer);
+    clearTimeout(retryTimer);
+    if (isSaved()) {
+      show({ saveState: created ? 'saved' : 'idle' });
+      return;
+    }
+    if (deps.storedLength(text) > deps.textMax) {
+      show({ saveState: 'too_long' });
+      return;
+    }
+    busy = true;
+    show({ saveState: 'saving' });
+    // What was on screen when this save started, and the same text in a form the API can hold.
+    const typed = { title, text };
+    const sent = { title: deps.storable(typed.title), text: deps.storable(typed.text) };
+    try {
+      let answer: DraftData;
+      if (!created) {
+        id ??= deps.newId();
+        keep();
+        const { draft, existed } = await deps.api.create({ id, ...sent });
+        created = true;
+        revision = draft.revision;
+        deps.kept.clear(null);
+        keep();
+        deps.onCreated?.(id);
+        if (existed && (draft.title !== sent.title || draft.text !== sent.text)) {
+          // An earlier try already made this draft, and it has changed since. The person chooses which text stays.
+          saved = { title: draft.title, text: draft.text };
+          busy = false;
+          blocked = true;
+          show({ saveState: 'stale', other: { title: draft.title, text: draft.text } });
+          return;
+        }
+        answer = draft;
+      } else {
+        answer = await deps.api.save(id as string, { ...sent, revision: revision as number });
+        revision = answer.revision;
+      }
+      // Compared with what was typed, not with the API's answer, so a repaired character never starts a second save.
+      saved = typed;
+      remember({ ...answer, title: typed.title, text: typed.text });
+      deps.onSaved?.(answer);
+    } catch (problem) {
+      busy = false;
+      if (deps.isStale(problem) && !created) {
+        // Something else already uses the id chosen here. Choose another and send again.
+        id = null;
+        return save();
+      }
+      if (deps.isStale(problem)) {
+        blocked = true;
+        show({ saveState: 'stale', other: null });
+        // Best effort: show the other text so the choice is not made blind.
+        try {
+          const newest = await deps.api.read(id as string);
+          if (blocked && shown.saveState === 'stale') show({ other: { title: newest.title, text: newest.text } });
+        } catch {
+          // The choice still works without it.
+        }
+      } else if (deps.isNotFound(problem)) {
+        blocked = true;
+        if (id) opened.delete(id);
+        show({ saveState: 'gone' });
+      } else {
+        show({ saveState: 'failed' });
+        const wait = retryAfterMs[retries];
+        if (wait !== undefined) {
+          retries += 1;
+          retryTimer = setTimeout(() => void save(), wait);
+        }
+      }
+      return;
+    }
+    busy = false;
+    retries = 0;
+    if (isSaved()) {
+      deps.kept.clear(id);
+      show({ saveState: 'saved' });
+      return;
+    }
+    keep();
+    return save();
+  }
+
+  /** Text kept for a draft: under its own id, or from a first save whose answer never arrived. */
+  function keptFor(draftId: string): KeptText | null {
+    const own = deps.kept.read(draftId);
+    if (own) return own;
+    const fresh = deps.kept.read(null);
+    if (fresh?.id !== draftId) return null;
+    // It was typed on top of the first save, which is revision 1. From now on it is kept under the draft's id.
+    const moved = { ...fresh, revision: 1 };
+    deps.kept.write(draftId, moved);
+    deps.kept.clear(null);
+    return moved;
+  }
+
+  return {
+    snapshot: () => shown,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+
+    async open(draftId) {
+      const mine = ++opening;
+      if (draftId === null) {
+        if (created || title !== '' || text !== '') return;
+        const kept = deps.kept.read(null);
+        if (kept) {
+          id = kept.id;
+          replaceText(kept);
+          await save();
+        }
+        return;
+      }
+      if (created && id === draftId && revision !== null) return;
+      id = draftId;
+      created = true;
+      const cached = opened.get(draftId);
+      const hasKept = deps.kept.read(draftId) !== null || deps.kept.read(null)?.id === draftId;
+      if (cached && !hasKept) {
+        // Opened before: its text shows at once, and a fresh copy is read behind it.
+        adopt(cached);
+        replaceText(cached, { phase: 'ready', saveState: 'saved' });
+      } else {
+        show({ phase: 'loading' });
+      }
+      let draft: DraftData;
+      try {
+        draft = await deps.api.read(draftId);
+      } catch (problem) {
+        if (mine !== opening) return;
+        const kept = keptFor(draftId);
+        if (deps.isNotFound(problem)) opened.delete(draftId);
+        if (deps.isNotFound(problem) && kept) {
+          // The draft is gone, but text typed here was never saved. Show it, and offer to save it as a new draft.
+          blocked = true;
+          replaceText(kept, { phase: 'ready', saveState: 'gone' });
+          keep();
+          return;
+        }
+        if (cached && !deps.isNotFound(problem) && shown.phase === 'ready') return;
+        show({ phase: deps.isNotFound(problem) ? 'missing' : 'load_failed', keptText: kept !== null });
+        return;
+      }
+      if (mine !== opening) return;
+      // The person typed while the fresh copy was read: their text stays, and the API judges the save.
+      const typedMeanwhile = shown.phase === 'ready' && (title !== saved.title || text !== saved.text);
+      if (typedMeanwhile) {
+        remember(draft);
+        return;
+      }
+      const kept = keptFor(draftId);
+      adopt(draft);
+      if (kept && (kept.title !== draft.title || kept.text !== draft.text)) {
+        // The kept text was typed on top of an earlier save. The API decides whether it is still the newest.
+        if (kept.revision !== null) revision = kept.revision;
+        replaceText(kept, { phase: 'ready' });
+        keep();
+        await save();
+        return;
+      }
+      deps.kept.clear(draftId);
+      if (shown.phase === 'ready' && title === draft.title && text === draft.text) {
+        show({ saveState: 'saved' });
+      } else {
+        replaceText(draft, { phase: 'ready', saveState: 'saved' });
+      }
+    },
+
+    change(next) {
+      if ((next.title ?? title) === title && (next.text ?? text) === text) return;
+      if (next.title !== undefined) title = next.title;
+      if (next.text !== undefined) text = next.text;
+      keep();
+      if (blocked) {
+        show();
+        return;
+      }
+      retries = 0;
+      show({ saveState: deps.storedLength(text) > deps.textMax ? 'too_long' : 'waiting' });
+      clearTimeout(saveTimer);
+      clearTimeout(retryTimer);
+      saveTimer = setTimeout(() => void save(), saveAfterMs);
+    },
+
+    flush: () => save(),
+
+    async settle(keepWhich) {
+      if (!id) return;
+      let newest: DraftData;
+      try {
+        newest = await deps.api.read(id);
+      } catch (problem) {
+        show({ saveState: deps.isNotFound(problem) ? 'gone' : 'stale' });
+        return;
+      }
+      adopt(newest);
+      blocked = false;
+      if (keepWhich === 'theirs') {
+        deps.kept.clear(id);
+        replaceText(newest, { saveState: 'saved', other: null });
+        return;
+      }
+      show({ other: null });
+      await save();
+    },
+
+    async saveAsNew() {
+      deps.kept.clear(id);
+      if (id) opened.delete(id);
+      id = null;
+      created = false;
+      revision = null;
+      saved = { title: '', text: '' };
+      blocked = false;
+      show();
+      await save();
+    },
+
+    async remove() {
+      if (!id || deleting) return false;
+      const wasBlocked = blocked;
+      clearTimeout(saveTimer);
+      clearTimeout(retryTimer);
+      blocked = true;
+      deleting = true;
+      try {
+        await deps.api.remove(id);
+      } catch (problem) {
+        if (!deps.isNotFound(problem)) {
+          // The draft is still there. Saving carries on as before, with any text typed before the delete.
+          blocked = wasBlocked;
+          deleting = false;
+          void save();
+          return false;
+        }
+      }
+      deps.kept.clear(id);
+      if (deps.kept.read(null)?.id === id) deps.kept.clear(null);
+      opened.delete(id);
+      return true;
+    },
+  };
+}

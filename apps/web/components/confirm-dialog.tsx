@@ -43,7 +43,7 @@ export function ConfirmDialog({
       <AlertDialogContent className="rounded-2xl p-[22px]">
         <AlertDialogHeader>
           <AlertDialogTitle className="text-base font-bold">{title}</AlertDialogTitle>
-          <AlertDialogDescription className="text-[13px] text-ink-secondary">{description}</AlertDialogDescription>
+          <AlertDialogDescription className="text-body text-ink-secondary">{description}</AlertDialogDescription>
         </AlertDialogHeader>
         {problem ? (
           <p role="alert" className="text-not-posted-foreground">

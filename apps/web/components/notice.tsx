@@ -9,7 +9,7 @@ import { Alert } from '@/components/ui/alert';
 export function Notice({ tone = 'needs-you', children, actions }: { tone?: 'needs-you' | 'not-posted'; children: ReactNode; actions?: ReactNode }) {
   return (
     <Alert variant={tone} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      <span>{children}</span>
+      <span className="min-w-0 flex-1">{children}</span>
       {actions ? <span className="flex flex-wrap gap-2">{actions}</span> : null}
     </Alert>
   );

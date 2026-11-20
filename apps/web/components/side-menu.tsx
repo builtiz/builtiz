@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { listDrafts, onDraftsChanged } from '../lib/drafts';
+import { useEffect } from 'react';
+import { useDrafts } from '../lib/drafts-store';
 
 const ITEMS = [
   { href: '/', label: 'Write' },
@@ -30,8 +30,8 @@ const link =
 export function SideMenu() {
   const path = usePathname();
   const router = useRouter();
-  /** How many drafts there are, shown next to Write. Empty until known. */
-  const [draftCount, setDraftCount] = useState<number | null>(null);
+  /** How many drafts there are, shown next to Write. From the same list the Write screen shows. */
+  const draftCount = useDrafts().total;
 
   // N starts a new draft from anywhere, unless the person is typing or a dialog is open.
   useEffect(() => {
@@ -46,24 +46,13 @@ export function SideMenu() {
     return () => window.removeEventListener('keydown', onKey);
   }, [router]);
 
-  useEffect(() => {
-    const load = () => {
-      listDrafts().then(
-        (drafts) => setDraftCount(drafts.length),
-        () => setDraftCount(null),
-      );
-    };
-    load();
-    return onDraftsChanged(load);
-  }, []);
-
   return (
     <nav
       aria-label="Main"
-      className="flex shrink-0 items-center gap-2 overflow-x-auto px-3 pt-2.5 [scrollbar-width:none] md:w-[212px] md:flex-col md:items-stretch md:gap-[18px] md:overflow-visible md:px-3 md:py-[18px]"
+      className="flex shrink-0 items-center gap-2 overflow-x-auto px-3 pt-2.5 [scrollbar-width:none] md:w-menu md:flex-col md:items-stretch md:gap-[18px] md:overflow-visible md:px-3 md:py-[18px]"
     >
-      <Link href="/" className="flex items-center gap-[9px] rounded-md px-2 py-1 text-[15px] font-bold">
-        <span aria-hidden="true" className="flex size-[26px] items-center justify-center rounded-md bg-foreground text-[13px] text-card">
+      <Link href="/" className="flex items-center gap-[9px] rounded-md px-2 py-1 text-lead font-bold">
+        <span aria-hidden="true" className="flex size-[26px] items-center justify-center rounded-md bg-foreground text-body text-card">
           b
         </span>
         Builtiz
@@ -75,7 +64,7 @@ export function SideMenu() {
               href={item.href}
               data-slot="menu-link"
               aria-current={isCurrent(path, item.href) ? 'page' : undefined}
-              className={`${link} aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-card`}
+              className={`${link} transition-colors duration-150 aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-card`}
             >
               {item.label}
               {item.href === '/' && draftCount ? (

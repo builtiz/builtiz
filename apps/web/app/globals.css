@@ -79,6 +79,14 @@
   --color-not-posted: var(--not-posted);
   --color-not-posted-foreground: var(--not-posted-foreground);
   --color-destructive: var(--destructive);
+  /* Sizes with a name. A screen uses these, never a one-off pixel value. */
+  --text-body: 0.8125rem; /* 13px: everything unless said otherwise */
+  --text-lead: 0.9375rem; /* 15px: headings inside a pane */
+  --text-title: 1.0625rem; /* 17px: a place's name */
+  --container-column: 42.5rem; /* 680px: one comfortable column of writing */
+  --spacing-menu: 13.25rem; /* 212px: the side menu */
+  --spacing-list: 20rem; /* 320px: the list pane of a place */
+  --spacing-pane-header: 3.25rem; /* 52px: the strip at the top of a pane */
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8); /* 8px: small buttons */
   --radius-lg: var(--radius); /* 10px */
@@ -96,7 +104,7 @@
     -webkit-text-size-adjust: 100%;
   }
   body {
-    @apply bg-background text-foreground text-[13px] leading-[1.45] antialiased;
+    @apply bg-background text-foreground text-body leading-[1.45] antialiased;
   }
   h1,
   h2 {

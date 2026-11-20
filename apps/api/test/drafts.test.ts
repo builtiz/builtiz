@@ -317,6 +317,25 @@ describe('deleting a draft', () => {
     expect(version?.text).toBe('bye');
   });
 
+  it('can be undone: the draft comes back as it was, for its own account only', async () => {
+    const created = await http().post('/api/drafts').send({ title: 'Back again', text: 'still here' }).expect(201);
+    const id: string = created.body.id;
+    await http().post(`/api/drafts/${id}/restore`).expect(404);
+    await http().delete(`/api/drafts/${id}`).expect(204);
+
+    const restored = await http().post(`/api/drafts/${id}/restore`).expect(200);
+    expect(restored.body).toEqual(created.body);
+    expect((await http().get('/api/drafts')).body.drafts.map((d: { id: string }) => d.id)).toEqual([id]);
+    await http().post(`/api/drafts/${id}/restore`).expect(404);
+    await http().post('/api/drafts/not-an-id/restore').expect(404);
+
+    const theirs = await otherAccountsDraft();
+    await handle.db.update(drafts).set({ deletedAt: new Date() }).where(eq(drafts.id, theirs));
+    await http().post(`/api/drafts/${theirs}/restore`).expect(404);
+    const [row] = await handle.db.select().from(drafts).where(eq(drafts.id, theirs));
+    expect(row?.deletedAt).toBeInstanceOf(Date);
+  });
+
   it('does not let a deleted draft come back through a repeated create', async () => {
     const id = randomUUID();
     await http().post('/api/drafts').send({ id, text: 'x' }).expect(201);

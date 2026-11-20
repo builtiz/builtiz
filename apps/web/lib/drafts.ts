@@ -85,13 +85,17 @@ export async function createDraft(draft: { id: string; title: string; text: stri
 export const saveDraft = (id: string, change: { title: string; text: string; revision: number }) =>
   call<Draft>(`/${id}`, { method: 'PATCH', body: JSON.stringify(change) });
 export const deleteDraft = (id: string) => call<void>(`/${id}`, { method: 'DELETE' });
+/** Undoes a delete. */
+export const restoreDraft = (id: string) => call<Draft>(`/${id}/restore`, { method: 'POST', body: '{}' });
 
-/** Tells every list of drafts on screen (the side menu, the Write screen) that a draft was saved or deleted. */
-const CHANGED = 'builtiz:drafts-changed';
-export const announceDraftsChanged = () => window.dispatchEvent(new Event(CHANGED));
-export function onDraftsChanged(listener: () => void): () => void {
-  window.addEventListener(CHANGED, listener);
-  return () => window.removeEventListener(CHANGED, listener);
+/** A new id for a draft. `randomUUID` needs HTTPS or localhost, so a copy on a plain address builds one from random bytes. */
+export function newId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
@@ -126,13 +130,21 @@ export interface Backup {
   revision: number | null;
 }
 
+/** How long unsaved text is kept in the browser: 30 days. */
+const KEPT_FOR_MS = 30 * 24 * 60 * 60 * 1000;
+
 const backupKey = (id: string | null) => `builtiz:draft:${id ?? 'new'}`;
 
 export function readBackup(id: string | null): Backup | null {
   try {
     const raw = window.localStorage.getItem(backupKey(id));
-    const value = raw ? (JSON.parse(raw) as Partial<Backup>) : null;
+    const value = raw ? (JSON.parse(raw) as Partial<Backup> & { at?: number }) : null;
     if (!value || typeof value.title !== 'string' || typeof value.text !== 'string') return null;
+    // Old kept text is dropped, so nothing stays for good on a computer other people use.
+    if (typeof value.at === 'number' && Date.now() - value.at > KEPT_FOR_MS) {
+      window.localStorage.removeItem(backupKey(id));
+      return null;
+    }
     return {
       id: typeof value.id === 'string' ? value.id : null,
       title: value.title,
@@ -146,7 +158,7 @@ export function readBackup(id: string | null): Backup | null {
 
 export function writeBackup(key: string | null, backup: Backup): void {
   try {
-    window.localStorage.setItem(backupKey(key), JSON.stringify(backup));
+    window.localStorage.setItem(backupKey(key), JSON.stringify({ ...backup, at: Date.now() }));
   } catch {
     // A full or blocked store: the text is still on screen, and the save state says if it is not saved.
   }

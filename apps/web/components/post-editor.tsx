@@ -32,7 +32,8 @@ const THEME = {
   hashtag: 'text-primary',
   link: 'text-primary underline underline-offset-2 pointer-events-none',
   // Text past the limit.
-  characterLimit: 'rounded-xs bg-not-posted text-not-posted-foreground',
+  // A link past the limit keeps its underline.
+  characterLimit: 'rounded-xs bg-not-posted text-not-posted-foreground [&_a]:text-not-posted-foreground',
 };
 
 /** Puts plain text into the editor as one paragraph, with a line break for each new line. */
@@ -94,7 +95,7 @@ export function PostEditor({
               aria-describedby={describedBy}
               aria-placeholder={placeholder}
               placeholder={
-                <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 text-lg leading-[1.55] text-muted-foreground/70">
+                <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 text-lg leading-[1.55] text-muted-foreground">
                   {placeholder}
                 </div>
               }

@@ -24,9 +24,10 @@ function answer(status: number, message: string): Response {
 
 async function forward(request: NextRequest, context: { params: Promise<{ path?: string[] }> }): Promise<Response> {
   const { path = [] } = await context.params;
-  // Only the list and one draft by its id exist. Nothing else is passed on.
-  const [id, ...rest] = path;
-  if (rest.length > 0 || (id !== undefined && !UUID.test(id))) {
+  // Only the list, one draft by its id, and "restore" for one draft exist. Nothing else is passed on.
+  const [id, action, ...rest] = path;
+  const restoring = action === 'restore' && request.method === 'POST';
+  if (rest.length > 0 || (action !== undefined && !restoring) || (id !== undefined && !UUID.test(id))) {
     return answer(404, "Builtiz couldn't find this draft. It may have been deleted.");
   }
   // A page on another site may not use this proxy: a browser names the calling site in `origin`.
@@ -49,7 +50,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   if (secret) headers.set('x-builtiz-proxy-secret', secret);
   if (hasBody) headers.set('content-type', 'application/json');
 
-  const target = new URL(`/api/drafts${id ? `/${id}` : ''}`, base);
+  const target = new URL(`/api/drafts${id ? `/${id}` : ''}${restoring ? '/restore' : ''}`, base);
   // The list takes search words. No other part of the address is passed on.
   const search = request.nextUrl.searchParams.get('q');
   if (search && !id && request.method === 'GET') target.searchParams.set('q', search);
