@@ -2,7 +2,7 @@
 Everything here goes public at launch, with the repo's full history.
 Write for a stranger: no secrets, account or billing details, prices paid,
 legal notes, personal details, or links to private documents.
-Fill every section and delete these comments. Rules: CLAUDE.md, "Public on GitHub".
+Fill every section and delete these comments. Rules: docs/public-repo.md.
 -->
 
 ## What changes

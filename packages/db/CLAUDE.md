@@ -1,0 +1,11 @@
+# The database package
+
+This file loads when you work in `packages/db`.
+
+- **Name a table or column for what it holds,** so a person reading the database understands it without the code. Agree the names with Chintan before writing code (`docs/slice-recipe.md`, step 2).
+- **`pnpm db:generate` after changing `src/schema.ts`;** commit the generated migration. Do not touch another slice's tables.
+- **A migration may be made again only before it is merged.** After that, every change is a new migration. Local databases that ran an earlier form must be recreated.
+- **An index is not used for sorting unless its order matches the query's.** Drizzle's `.desc()` on an index writes `NULLS LAST`; a plain `ORDER BY … DESC` means `NULLS FIRST`, so write `.desc().nullsFirst()`. Check with `EXPLAIN` on thousands of rows: the query must walk the index and read only the rows it shows.
+- **Row-level security with no policy lets only the table's owner in.** New tables turn it on in their migration (`.enableRLS()`); the app must connect as the role that ran the migrations.
+- **A time the API answers is kept to the millisecond** (`precision: 3`), so what is read back is exactly what is stored, and paging by it is exact.
+- **Every table that holds a person's data carries the account** (`account_id`), and every query names it.
