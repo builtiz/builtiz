@@ -464,6 +464,7 @@ textarea {
   /* A thin line in place of the ring: a field you type in for minutes should stay calm. */
   outline: none;
   border-color: var(--action);
+  box-shadow: 0 0 0 1px var(--action);
 }
 
 .title-input::placeholder,

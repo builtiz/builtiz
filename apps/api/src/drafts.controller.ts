@@ -23,6 +23,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REVISION_MAX = 2_147_483_647;
 const TEXT_MAX_WORDS = DRAFT_TEXT_MAX.toLocaleString('en-US');
 
+/** Text the database can hold as it is: a string, well formed, with no NUL character. */
+function isStorableText(value: unknown): value is string {
+  // With the `u` flag a surrogate matches only when it stands alone, which is half a character.
+  return typeof value === 'string' && !/\p{Surrogate}/u.test(value) && !value.includes('\u0000');
+}
+
+/** Counted as the database counts them, so an emoji is 1 or more, never a half. */
+const characters = (value: string) => Array.from(value).length;
+
 function notFound(): NotFoundException {
   return new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
 }
@@ -36,13 +45,13 @@ function parseContent(body: unknown): { fields: Record<string, unknown>; title?:
   }
   const fields = body as Record<string, unknown>;
   const { title, text } = fields;
-  if ((title !== undefined && typeof title !== 'string') || (text !== undefined && typeof text !== 'string')) {
+  if ((title !== undefined && !isStorableText(title)) || (text !== undefined && !isStorableText(text))) {
     throw new BadRequestException("Builtiz couldn't read the draft, so nothing was saved. Send `title` and `text` as text.");
   }
-  if (title !== undefined && title.length > DRAFT_TITLE_MAX) {
+  if (title !== undefined && characters(title) > DRAFT_TITLE_MAX) {
     throw new BadRequestException(`The title can have at most ${DRAFT_TITLE_MAX} characters. Nothing was saved.`);
   }
-  if (text !== undefined && text.length > DRAFT_TEXT_MAX) {
+  if (text !== undefined && characters(text) > DRAFT_TEXT_MAX) {
     throw new BadRequestException(`The draft text can have at most ${TEXT_MAX_WORDS} characters. Nothing was saved.`);
   }
   return { fields, ...(title !== undefined ? { title } : {}), ...(text !== undefined ? { text } : {}) };
@@ -66,7 +75,7 @@ export class DraftsController {
     const { fields, title, text } = parseContent(body);
     const { id } = fields;
     if (id !== undefined && (typeof id !== 'string' || !UUID.test(id))) {
-      throw new BadRequestException("Builtiz couldn't read the draft's `id`, so nothing was saved. Send a UUID, or leave `id` out.");
+      throw new BadRequestException("Builtiz couldn't read the draft's `id`, so nothing was saved. Send a UUID, or send no `id`.");
     }
     const result = await createDraft(this.db, currentAccount(), {
       ...(id !== undefined ? { id: id.toLowerCase() } : {}),
@@ -74,7 +83,7 @@ export class DraftsController {
       ...(text !== undefined ? { text } : {}),
     });
     if (result.kind === 'taken') {
-      throw new ConflictException('Another draft already uses this `id`. Nothing was saved. Send a new `id`, or leave it out.');
+      throw new ConflictException('Another draft already uses this `id`. Nothing was saved. Send a new `id`, or send no `id`.');
     }
     if (result.kind === 'existing') response.status(200);
     return result.draft;

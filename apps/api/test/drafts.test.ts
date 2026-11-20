@@ -86,6 +86,8 @@ describe('creating and reading a draft', () => {
     const missing = await http().get(`/api/drafts/${randomUUID()}`).expect(404);
     expect(missing.body.message).toBe("Builtiz couldn't find this draft. It may have been deleted.");
     await http().get('/api/drafts/not-an-id').expect(404);
+    await http().patch('/api/drafts/not-an-id').send({ text: 'x', revision: 1 }).expect(404);
+    await http().delete('/api/drafts/not-an-id').expect(404);
   });
 });
 
@@ -126,6 +128,25 @@ describe('what a draft may hold', () => {
     await http().post('/api/drafts').send({ title: ['a'] }).expect(400);
     await http().post('/api/drafts').send({ id: 'not-an-id' }).expect(400);
     await http().post('/api/drafts').send([]).expect(400);
+  });
+
+  it('refuses text the database cannot hold, in plain words, and saves nothing', async () => {
+    const nul = await http().post('/api/drafts').send({ text: 'a\u0000b' }).expect(400);
+    expect(nul.body.message).toMatch(/nothing was saved/);
+    await http().post('/api/drafts').send({ title: 'half an emoji \ud83d' }).expect(400);
+    const created = await http().post('/api/drafts').send({ text: 'fine' }).expect(201);
+    await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'a\u0000b', revision: 1 }).expect(400);
+    await http()
+      .patch(`/api/drafts/${created.body.id}`)
+      .send({ title: 't'.repeat(DRAFT_TITLE_MAX + 1), revision: 1 })
+      .expect(400);
+    expect((await http().get(`/api/drafts/${created.body.id}`)).body).toMatchObject({ text: 'fine', title: '', revision: 1 });
+  });
+
+  it('counts an emoji as the database does, so a text of 10,000 emoji is saved', async () => {
+    const created = await http().post('/api/drafts').send({ text: '\u{1F44B}'.repeat(DRAFT_TEXT_MAX) }).expect(201);
+    expect(Array.from(created.body.text as string)).toHaveLength(DRAFT_TEXT_MAX);
+    await http().post('/api/drafts').send({ text: '\u{1F44B}'.repeat(DRAFT_TEXT_MAX + 1) }).expect(400);
   });
 
   it('the database itself refuses a text over the limit, whatever wrote it', async () => {
@@ -169,6 +190,8 @@ describe('saving changes', () => {
     expect(response.body.message).toMatch(/nothing was saved/i);
     await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y', revision: '1' }).expect(400);
     await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y', revision: 1.5 }).expect(400);
+    await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y', revision: 0 }).expect(400);
+    await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y', revision: -1 }).expect(400);
     await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y', revision: 2 ** 40 }).expect(400);
     expect((await http().get(`/api/drafts/${created.body.id}`)).body).toMatchObject({ text: 'x', revision: 1 });
   });
@@ -219,6 +242,17 @@ describe('the list of drafts', () => {
     expect(long.length).toBeLessThanOrEqual(141);
     expect(long.endsWith('…')).toBe(true);
     expect(second.body.text.startsWith(long.slice(0, -1))).toBe(true);
+  });
+});
+
+describe('the short piece of text in the list', () => {
+  it('is one line, and never cuts an emoji in half', async () => {
+    await http().post('/api/drafts').send({ text: '  first line\n\n  second\tline  ' }).expect(201);
+    await http().post('/api/drafts').send({ text: `${'a'.repeat(139)}\u{1F44B}\u{1F44B}` }).expect(201);
+    const list = await http().get('/api/drafts').expect(200);
+    const excerpts: string[] = list.body.drafts.map((d: { excerpt: string }) => d.excerpt);
+    expect(excerpts).toContain('first line second line');
+    expect(excerpts).toContain(`${'a'.repeat(139)}\u{1F44B}…`);
   });
 });
 

@@ -8,7 +8,7 @@ import './globals.css';
 const font = Schibsted_Grotesk({ subsets: ['latin'], display: 'swap', fallback: ['system-ui', 'sans-serif'] });
 
 export const metadata: Metadata = {
-  title: 'Builtiz',
+  title: { default: 'Builtiz', template: '%s, Builtiz' },
   description: 'The marketing platform for solo builders.',
 };
 

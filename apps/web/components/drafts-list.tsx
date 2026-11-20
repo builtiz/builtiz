@@ -2,10 +2,10 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { listDrafts, type DraftSummary } from '../lib/drafts';
+import { isTurnedOff, listDrafts, type DraftSummary } from '../lib/drafts';
 import { TopBar } from './top-bar';
 
-type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'ready'; drafts: DraftSummary[] };
+type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'turned_off' } | { kind: 'ready'; drafts: DraftSummary[] };
 
 export function DraftsList() {
   const [state, setState] = useState<State>({ kind: 'loading' });
@@ -14,7 +14,7 @@ export function DraftsList() {
     setState({ kind: 'loading' });
     listDrafts().then(
       (drafts) => setState({ kind: 'ready', drafts }),
-      () => setState({ kind: 'failed' }),
+      (problem: unknown) => setState({ kind: isTurnedOff(problem) ? 'turned_off' : 'failed' }),
     );
   }, []);
   useEffect(load, [load]);
@@ -43,6 +43,12 @@ export function DraftsList() {
             <button type="button" className="button" onClick={load}>
               Try again
             </button>
+          </div>
+        ) : null}
+        {state.kind === 'turned_off' ? (
+          <div className="empty">
+            <h2>Drafts are not turned on here yet</h2>
+            <p className="secondary">This copy of Builtiz can't save drafts yet. Nothing was changed.</p>
           </div>
         ) : null}
         {state.kind === 'ready' && count === 0 ? (

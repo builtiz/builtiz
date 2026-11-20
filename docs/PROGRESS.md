@@ -12,7 +12,7 @@ Under it sits phase 3, the engine: the queue part of the v1 publishing core is b
 
 | Date | What |
 |---|---|
-| 2026-11-20 | Slice 1, "Draft": tables `drafts` and `draft_versions` (migration 0002), the `/api/drafts` routes, and the first screens of the web app in the "Airy" look (side menu, top bar, the list of drafts, a composer that saves as you type). A save names the revision it changes, so of two saves at once one wins and the other is told; a failed save keeps the text in the browser. Deleting hides a draft and keeps its row. The web app reaches the API through its own proxy route, for drafts only. 87 tests |
+| 2026-11-20 | Slice 1, "Draft": tables `drafts` and `draft_versions` (migration 0002), the `/api/drafts` routes, and the first screens of the web app in the "Airy" look (side menu, top bar, the list of drafts, a composer that saves as you type). A save names the revision it changes, so of two saves at once one wins and the other is told; a failed save keeps the text in the browser. Deleting hides a draft and keeps its row. The web app reaches the API through its own proxy route, for drafts only. One independent code review, 11 findings, fixed in the same pull request. 90 tests |
 | 2026-11-20 | The private instance is live: API and worker on Render (Oregon) from `dev`, the web app on Vercel (Portland functions), Supabase in Oregon. Health and status checks answer ok; every database connection uses TLS. The worker's first start beat the API's migrations and crashed once; the worker now waits for the migrations and the queue before it starts. 63 tests |
 | 2026-11-20 | Local and CI moved to Postgres 17, the hosted project's version: all 59 tests pass on 17.12, and the local restore drill passes with `pg_dump` 17 (15 tables, every count the same). A `pg_dump` 16 refuses a 17 server, so backups use version 17 |
 | 2026-11-20 | Supabase project created: West US (Oregon), Postgres 17.12, IPv4 add-on on, SSL enforced, Data API off; security advisor clean. Supabase's root certificate ships in the image, and `render.yaml` sets `DATABASE_CA_FILE`; the API uses Supabase's dedicated pooler, the worker and migrations the direct host |
@@ -40,7 +40,7 @@ Under it sits phase 3, the engine: the queue part of the v1 publishing core is b
 ## Next
 
 1. The next slices, one pull request each: 2 Schedule and approve, 3 Week, 4 Connect Bluesky, 5 Sign-in, 6 More accounts and a version per network, 7 Results, 8 AI drafting.
-2. Drafts on the hosted copy: the web app's proxy stays off until `API_URL` and `PROXY_SECRET` are set on the web host. With no sign-in, turning it on opens the drafts to anyone who has the web app's address, so it waits for sign-in or for the web app's address being closed to others. New tables also need row-level security turned on there, as the first three have.
+2. Drafts on the hosted copy: the web app's proxy stays off until `API_URL` is set on the web host (with `PROXY_SECRET`, which the hosted API asks for). With no sign-in, turning it on opens the drafts to anyone who has the web app's address, so it waits for sign-in or for the web app's address being closed to others. New tables also need row-level security turned on there, as the first three have.
 3. On the hosted copy: the uptime alert on `/api/status` (Better Stack's free plan, decided 20 Nov; one monitor, email alerts), the load test (24-hour soak) and the first hosted restore drill.
 4. Branch protection on `dev` and `main` at launch: GitHub's free plan offers it on public repos only. (Squash and merge commits were allowed on 19 Nov.)
 

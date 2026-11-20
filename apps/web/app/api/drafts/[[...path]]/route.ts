@@ -29,6 +29,16 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   if (rest.length > 0 || (id !== undefined && !UUID.test(id))) {
     return answer(404, "Builtiz couldn't find this draft. It may have been deleted.");
   }
+  // A page on another site may not use this proxy: a browser names the calling site in `origin`.
+  const origin = request.headers.get('origin');
+  if (origin && origin !== request.nextUrl.origin && origin.replace(/^https?:\/\//, '') !== request.headers.get('host')) {
+    return answer(403, 'Builtiz answers this address only through its own app, so nothing was changed.');
+  }
+  const hasBody = request.method !== 'GET' && request.method !== 'DELETE';
+  // Only JSON is passed on. A form sent from another page never reaches the API as a draft.
+  if (hasBody && !/^application\/json\b/i.test(request.headers.get('content-type') ?? '')) {
+    return answer(415, 'The request had no draft in it, so nothing was saved. Send the draft as a JSON object.');
+  }
   const base = apiUrl();
   if (!base) {
     return answer(503, 'Drafts are not turned on for this copy of Builtiz yet. Nothing was saved.');
@@ -37,25 +47,23 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   const headers = new Headers({ accept: 'application/json' });
   const secret = process.env.PROXY_SECRET;
   if (secret) headers.set('x-builtiz-proxy-secret', secret);
-  const hasBody = request.method !== 'GET' && request.method !== 'DELETE';
   if (hasBody) headers.set('content-type', 'application/json');
 
-  let upstream: Response;
   try {
-    upstream = await fetch(new URL(`/api/drafts${id ? `/${id}` : ''}`, base), {
+    const upstream = await fetch(new URL(`/api/drafts${id ? `/${id}` : ''}`, base), {
       method: request.method,
       headers,
       ...(hasBody ? { body: await request.text() } : {}),
       cache: 'no-store',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    return new Response(upstream.status === 204 ? null : await upstream.text(), {
+      status: upstream.status,
+      headers: { 'content-type': upstream.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' },
+    });
   } catch {
     return answer(502, 'Builtiz did not answer in time. Try again in 1 minute.');
   }
-  return new Response(upstream.status === 204 ? null : await upstream.text(), {
-    status: upstream.status,
-    headers: { 'content-type': upstream.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' },
-  });
 }
 
 export { forward as GET, forward as POST, forward as PATCH, forward as DELETE };

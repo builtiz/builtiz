@@ -14,9 +14,12 @@ import {
   readDraft,
   saveDraft,
   SHORT_LIMIT,
+  storable,
+  storedLength,
   TEXT_MAX,
   TITLE_MAX,
   writeBackup,
+  type Backup,
   type Draft,
 } from '../lib/drafts';
 import { TopBar } from './top-bar';
@@ -45,6 +48,7 @@ interface Live {
   /** Saving waits for the person: a newer save exists, the draft is gone, or it is being deleted. */
   blocked: boolean;
   mounted: boolean;
+  deleting: boolean;
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
@@ -58,6 +62,8 @@ export function Composer({ draftId }: { draftId?: string }) {
   const [loadTry, setLoadTry] = useState(0);
   const [deleteFailed, setDeleteFailed] = useState(false);
   const [keptText, setKeptText] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const countId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const textId = useId();
@@ -73,6 +79,7 @@ export function Composer({ draftId }: { draftId?: string }) {
     busy: false,
     blocked: false,
     mounted: true,
+    deleting: false,
     timer: undefined,
   });
 
@@ -100,29 +107,43 @@ export function Composer({ draftId }: { draftId?: string }) {
       show(s.created ? 'saved' : 'idle');
       return;
     }
-    if (s.text.length > TEXT_MAX) {
+    if (storedLength(s.text) > TEXT_MAX) {
       show('too_long');
       return;
     }
     s.busy = true;
     show('saving');
-    const sent = { title: s.title, text: s.text };
+    // What was on screen when this save started, and the same text in a form the API can hold.
+    const typed = { title: s.title, text: s.text };
+    const sent = { title: storable(typed.title), text: storable(typed.text) };
     try {
       if (!s.created) {
         // The id is ours, and kept with the backup: sending the same request again never makes a second draft.
         s.id ??= crypto.randomUUID();
         backup();
-        adopt(await createDraft({ id: s.id, ...sent }));
+        const { draft, existed } = await createDraft({ id: s.id, ...sent });
         s.created = true;
+        s.revision = draft.revision;
         clearBackup(null);
+        backup();
         // The address now names the draft, so a reload opens it. The screen stays as it is.
         if (s.mounted) {
           window.history.replaceState(null, '', `/drafts/${s.id}`);
           setExists(true);
         }
+        if (existed && (draft.title !== sent.title || draft.text !== sent.text)) {
+          // An earlier try already made this draft, and it has changed since. The person chooses which text stays.
+          s.saved = { title: draft.title, text: draft.text };
+          s.busy = false;
+          s.blocked = true;
+          show('stale');
+          return;
+        }
       } else {
-        adopt(await saveDraft(s.id as string, { ...sent, revision: s.revision as number }));
+        s.revision = (await saveDraft(s.id as string, { ...sent, revision: s.revision as number })).revision;
       }
+      // Compared with what was typed, not with the API's answer, so a repaired character never starts a second save.
+      s.saved = typed;
     } catch (problem) {
       s.busy = false;
       if (isStale(problem) && !s.created) {
@@ -161,7 +182,7 @@ export function Composer({ draftId }: { draftId?: string }) {
       }
       backup();
       if (s.blocked) return;
-      show(s.text.length > TEXT_MAX ? 'too_long' : 'waiting');
+      show(storedLength(s.text) > TEXT_MAX ? 'too_long' : 'waiting');
       clearTimeout(s.timer);
       s.timer = setTimeout(() => void save(), SAVE_AFTER_MS);
     },
@@ -178,7 +199,9 @@ export function Composer({ draftId }: { draftId?: string }) {
       setTitle(kept.title);
       setText(kept.text);
     };
-    if (!draftId) {
+    // Going back in the browser can show this screen again under a draft's address, with no id handed in.
+    const openId = draftId ?? window.location.pathname.match(/^\/drafts\/([0-9a-f-]{36})$/i)?.[1];
+    if (!openId) {
       const kept = s.created ? null : readBackup(null);
       if (kept && s.title === '' && s.text === '') {
         s.id = kept.id;
@@ -187,19 +210,36 @@ export function Composer({ draftId }: { draftId?: string }) {
       }
       return;
     }
+    if (s.created && s.id === openId && s.revision !== null) return;
+    s.id = openId;
+    s.created = true;
+    setExists(true);
     setPhase('loading');
-    readDraft(draftId).then(
+    /** Text kept for this draft: under its own id, or from a first save whose answer never arrived. */
+    const keptFor = (): Backup | null => {
+      const own = readBackup(openId);
+      if (own) return own;
+      const fresh = readBackup(null);
+      if (fresh?.id !== openId) return null;
+      // It was typed on top of the first save, which is revision 1. From now on it is kept under the draft's id.
+      const moved = { ...fresh, revision: 1 };
+      writeBackup(openId, moved);
+      clearBackup(null);
+      return moved;
+    };
+    readDraft(openId).then(
       (draft) => {
         if (stopped) return;
         adopt(draft);
-        const kept = readBackup(draftId);
+        const kept = keptFor();
         if (kept && (kept.title !== draft.title || kept.text !== draft.text)) {
           // The kept text was typed on top of an earlier save. The API decides whether it is still the newest.
           if (kept.revision !== null) s.revision = kept.revision;
           restore(kept);
+          backup();
           void save();
         } else {
-          clearBackup(draftId);
+          clearBackup(openId);
           restore(draft);
           setSaveState('saved');
         }
@@ -207,7 +247,17 @@ export function Composer({ draftId }: { draftId?: string }) {
       },
       (problem: unknown) => {
         if (stopped) return;
-        setKeptText(readBackup(draftId) !== null);
+        const kept = keptFor();
+        if (isNotFound(problem) && kept) {
+          // The draft is gone, but text typed here was never saved. Show it, and offer to save it as a new draft.
+          restore(kept);
+          backup();
+          s.blocked = true;
+          setSaveState('gone');
+          setPhase('ready');
+          return;
+        }
+        setKeptText(kept !== null);
         setPhase(isNotFound(problem) ? 'missing' : 'load_failed');
       },
     );
@@ -277,22 +327,29 @@ export function Composer({ draftId }: { draftId?: string }) {
 
   const confirmDelete = useCallback(async () => {
     const s = live.current;
-    if (!s.id) return;
+    if (!s.id || s.deleting) return;
+    const wasBlocked = s.blocked;
     clearTimeout(s.timer);
     s.blocked = true;
+    s.deleting = true;
+    setDeleting(true);
     setDeleteFailed(false);
     try {
       await deleteDraft(s.id);
     } catch (problem) {
       if (!isNotFound(problem)) {
-        s.blocked = false;
+        // The draft is still there. Saving carries on as before, with any text typed before the click.
+        s.blocked = wasBlocked;
+        s.deleting = false;
+        setDeleting(false);
         setDeleteFailed(true);
+        void save();
         return;
       }
     }
     clearBackup(s.id);
     router.push('/');
-  }, [router]);
+  }, [router, save]);
 
   if (phase === 'missing' || phase === 'load_failed') {
     return (
@@ -367,7 +424,7 @@ export function Composer({ draftId }: { draftId?: string }) {
           ) : null}
           {saveState === 'stale' ? (
             <div className="notice" role="alert">
-              <span>This draft was changed in another window. Your text here was not saved.</span>
+              <span>This draft was changed somewhere else. Your text here was not saved.</span>
               <span className="notice-actions">
                 <button type="button" className="button" onClick={() => void settle('mine')}>
                   Save my text
@@ -402,7 +459,7 @@ export function Composer({ draftId }: { draftId?: string }) {
               type="text"
               value={title}
               maxLength={TITLE_MAX}
-              placeholder="Name this draft. Only you see the title."
+              placeholder="Only you see the title."
               autoComplete="off"
               onChange={(event) => change({ title: event.target.value })}
             />
@@ -417,12 +474,13 @@ export function Composer({ draftId }: { draftId?: string }) {
               value={text}
               placeholder="Write what you want to say."
               autoFocus={!draftId}
+              aria-describedby={countId}
               onChange={(event) => change({ text: event.target.value })}
             />
           </div>
         </div>
         <div className="card-foot">
-          <span className={over > 0 ? 'pill pill-needs-you' : 'pill'}>
+          <span id={countId} className={over > 0 ? 'pill pill-needs-you' : 'pill'}>
             {over > 0 ? `${used} of ${SHORT_LIMIT} characters, ${over} too many` : `${used} of ${SHORT_LIMIT} characters`}
           </span>
           <span className="muted">Builtiz saves as you type.</span>
@@ -437,7 +495,7 @@ export function Composer({ draftId }: { draftId?: string }) {
           <button type="button" className="button" autoFocus onClick={() => dialog.current?.close()}>
             Keep draft
           </button>
-          <button type="button" className="button button-risk" onClick={() => void confirmDelete()}>
+          <button type="button" className="button button-risk" disabled={deleting} onClick={() => void confirmDelete()}>
             Delete draft
           </button>
         </div>

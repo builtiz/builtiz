@@ -45,27 +45,49 @@ export class ApiProblem extends Error {
   }
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`/api/drafts${path}`, {
     ...init,
     headers: init?.body ? { 'content-type': 'application/json' } : undefined,
     cache: 'no-store',
+    // A save started as the tab closes is still delivered.
+    keepalive: Boolean(init?.body),
   });
   if (!response.ok) throw new ApiProblem(response.status);
+  return response;
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await send(path, init);
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
+/** What the API can hold: well-formed text with no NUL character. Anything else is repaired before it is sent. */
+export function storable(text: string): string {
+  return text.toWellFormed().replaceAll('\u0000', '');
+}
+
+/** Characters as the API counts them for its limit. */
+export const storedLength = (text: string) => Array.from(text).length;
+
 export const listDrafts = () => call<{ drafts: DraftSummary[] }>('').then((answer) => answer.drafts);
 export const readDraft = (id: string) => call<Draft>(`/${id}`);
-/** Safe to send again: the same `id` answers the first draft. */
-export const createDraft = (draft: { id: string; title: string; text: string }) =>
-  call<Draft>('', { method: 'POST', body: JSON.stringify(draft) });
+/**
+ * Safe to send again: the same `id` answers the first draft. `existed` is true
+ * when the API already had a draft with this id, so its text may differ from the one sent.
+ */
+export async function createDraft(draft: { id: string; title: string; text: string }): Promise<{ draft: Draft; existed: boolean }> {
+  const response = await send('', { method: 'POST', body: JSON.stringify(draft) });
+  return { draft: (await response.json()) as Draft, existed: response.status === 200 };
+}
 export const saveDraft = (id: string, change: { title: string; text: string; revision: number }) =>
   call<Draft>(`/${id}`, { method: 'PATCH', body: JSON.stringify(change) });
 export const deleteDraft = (id: string) => call<void>(`/${id}`, { method: 'DELETE' });
 
 /** True when the API said the draft does not exist (deleted, or never there). */
 export const isNotFound = (problem: unknown) => problem instanceof ApiProblem && problem.status === 404;
+/** True when this copy of Builtiz has no API to save drafts in (the proxy's API_URL is not set). */
+export const isTurnedOff = (problem: unknown) => problem instanceof ApiProblem && problem.status === 503;
 /** True when the draft was saved somewhere else after this copy was read. */
 export const isStale = (problem: unknown) => problem instanceof ApiProblem && problem.status === 409;
 
