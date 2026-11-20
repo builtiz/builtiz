@@ -21,7 +21,7 @@ Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix
 | --- | --- | --- |
 | `background` | `#F2F3F7` | The canvas behind everything |
 | `card` | `#FFFFFF` | Section cards, the top bar, fields |
-| `foreground`, `ink-secondary`, `muted-foreground` | `#1B1D22`, `#4B505C`, `#6B7080` | Text, secondary text, quiet text |
+| `foreground`, `ink-secondary`, `muted-foreground` | `#1B1D22`, `#4B505C`, `#676C7C` | Text, secondary text, quiet text. Quiet text was `#6B7080` in the 19 Nov direction; measured at 4.45 to 1 on the canvas, it was darkened a touch to pass 4.5 |
 | `primary` | `#2563EB` | The main action of a screen. One blue button per screen |
 | `secondary`, `accent` | `#F2F3F7`, `#E7E9F0` | Quiet buttons, hover |
 | `posted` | `#E5F5EC` / `#1E6B45` | State: posted |
@@ -35,6 +35,8 @@ Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix
 | Theme | Light only | Airy was designed as a light look. A dark one is an open decision, not built |
 
 State is always a pastel pair plus words. Color alone never carries meaning.
+
+Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary text 8.1 (7.3 on grey), quiet text 5.2 (4.7 on grey), white on the blue button 5.2, links 5.2, and the four state pairs between 5.7 and 6.7. All pass 4.5. Two things are below 3 to 1 on purpose and never carry meaning alone: the small peach dot beside "Saving…", and the edge of the search field, which is marked by its icon and its words.
 
 ## Product components
 
@@ -70,6 +72,7 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 - **Saving is quiet.** A small dot and one word in the top bar: "Saved", "Saving…", "Not saved yet". A notice appears only when the person must act.
 - **The menu holds places, never the person's content.** It is the same on every screen and for every account, so it can be used without looking: Write, Approvals, This week, Social accounts. A place may show a small count. A person's own things (drafts, posts, accounts) are never listed in it: with 200 of them the menu would be a different menu for everyone, and it would move while they work.
 - **The things you work on are one click away, inside their place.** A place with many items shows two panes on a wide window: the list stays on the left, the open item is on the right. The list has its own scroll and search, so it works with 5 items or 200. On a narrow window there is one pane at a time, with a way back.
+- **A long list comes in pages and groups.** 50 rows at a time with "Show more drafts", under the headings Today, This week and Older.
 - **A row says what and when, and holds its actions.** A list row shows the title, how long ago it was edited ("2 hours ago", which needs no time zone), the start of the text, and a "…" menu for its actions.
 - **One main action.** One blue button on a screen. Everything else is quiet.
 - **Undo, not a question.** An action that can be undone happens at once, with one sentence and "Undo" for 10 seconds. A dialog is only for what truly cannot be undone.

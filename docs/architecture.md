@@ -11,6 +11,7 @@ As of 20 Nov 2026. The decision and costs are in the Decision Register and Bluep
 | Worker | `apps/api/src/worker.ts` | Same code and image as the API, different command. Takes due jobs and publishes. |
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
 | Database | `packages/db` (Drizzle, Postgres) | Schema, client, migrations. |
+| Shared shapes | `packages/contracts` | The shapes and limits the API answers in and the web app reads, written once, with checks the web app runs on every answer. |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
 
 ## How a post goes out
@@ -39,7 +40,7 @@ A draft is one thing to say, before it is approved or has a time. Nothing here r
 | Route | Does |
 |---|---|
 | `POST /api/drafts {id?, title?, text?}` | Saves a new draft. The caller may choose the `id` (a UUID): the same request sent again answers the first draft (200) and makes no second one |
-| `GET /api/drafts?q=` | The account's drafts, newest edit first, each with the first 140 characters of its text. At most 200, no pages yet, with `total`, the count of all the account's drafts. With `q`, only drafts whose title or text holds those words, in any letter case; `%` and `_` are plain characters |
+| `GET /api/drafts?q=` | The account's drafts, newest edit first, each with the first 140 characters of its text. 50 to a page; `next` is the mark to send as `after` for the following page, and `total` counts all the account's drafts. With `q`, only drafts whose title or text holds those words, in any letter case; `%` and `_` are plain characters |
 | `GET /api/drafts/:id` | One draft: `id`, `title`, `text`, `revision`, `createdAt`, `updatedAt` |
 | `PATCH /api/drafts/:id {title?, text?, revision}` | Saves a change to the revision the caller read |
 | `DELETE /api/drafts/:id` | Sets `deleted_at`. The row stays and is hidden from every read |
@@ -91,7 +92,7 @@ TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Sup
 
 There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. It takes up to two values, so a rotation drops no request. A self-hosted copy leaves it unset.
 
-The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` (with its search words), `/api/drafts/<id>` and `POST /api/drafts/<id>/restore`, only JSON bodies, and only calls whose `Origin` (when a browser sends one) is the web app itself. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
+The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` (with its search words and page mark), `/api/drafts/<id>` and `POST /api/drafts/<id>/restore`, only JSON bodies, and only calls whose `Origin` (when a browser sends one) is the web app itself. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
 
 ## Request bodies
 
@@ -104,7 +105,7 @@ The API reads JSON bodies itself (`request-body.ts`, 100 KB at most), so a body 
 ## Known gaps
 
 - A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
-- The list of drafts has no pages (200 at most). The web app's tests cover the saving rules only; the screens themselves and the proxy's checks were checked by hand in a browser and with `curl`.
+- The web app's tests cover its plain code: the saving rules, the shared list, and the list's age groups and arrow-key moves. The screens themselves and the proxy's checks were checked by hand in a browser and with `curl`.
 - New tables are not given row-level security by their migration. On the hosted copy it is turned on by hand, as for the first three tables.
 - The claim lives on `posts`; it moves to post targets (one per connected account) when sign-in and connections exist. The first migration was regenerated on 19 Nov, which is fine only because no database is deployed yet.
 - Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.

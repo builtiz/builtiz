@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import * as contracts from '@builtiz/contracts';
 import { draftVersions, drafts, DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
@@ -7,7 +8,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.module.js';
 import { LOCAL_ACCOUNT } from '../src/account.js';
-import { createDraft, deleteDraft, listDrafts, readDraft, updateDraft } from '../src/drafts.js';
+import { createDraft, deleteDraft, LIST_PAGE, listDrafts, readDraft, updateDraft } from '../src/drafts.js';
 import { freshDb, testDatabaseUrl } from './helpers.js';
 
 let handle: DbHandle;
@@ -237,7 +238,7 @@ describe('saving changes', () => {
 describe('the list of drafts', () => {
   it('is empty at first', async () => {
     const list = await http().get('/api/drafts').expect(200);
-    expect(list.body).toEqual({ drafts: [], total: 0 });
+    expect(list.body).toEqual({ drafts: [], total: 0, next: null });
   });
 
   it('shows each draft with a short piece of its text, the newest edit first', async () => {
@@ -256,6 +257,83 @@ describe('the list of drafts', () => {
   });
 });
 
+describe('the list in pages', () => {
+  /** Many drafts written straight to the database, each edited one millisecond after the one before. */
+  async function seed(count: number, accountId = LOCAL_ACCOUNT): Promise<void> {
+    const start = Date.UTC(2026, 10, 1);
+    const rows = await handle.db
+      .insert(drafts)
+      .values(Array.from({ length: count }, (_, i) => ({ accountId, title: `Draft ${i + 1}`, updatedAt: new Date(start + i) })))
+      .returning({ id: drafts.id });
+    await handle.db.insert(draftVersions).values(rows.map((row) => ({ draftId: row.id, text: 'text' })));
+  }
+
+  it('gives every draft exactly once across the pages, newest edit first', async () => {
+    await seed(LIST_PAGE * 2 + 5);
+    const titles: string[] = [];
+    let after: string | null = null;
+    let pages = 0;
+    do {
+      const page: contracts.DraftList = (await http().get('/api/drafts').query(after ? { after } : {}).expect(200)).body;
+      expect(page.total).toBe(LIST_PAGE * 2 + 5);
+      expect(page.drafts.length).toBeLessThanOrEqual(LIST_PAGE);
+      titles.push(...page.drafts.map((d) => d.title));
+      after = page.next;
+      pages += 1;
+    } while (after && pages < 10);
+
+    expect(pages).toBe(3);
+    expect(titles).toEqual(Array.from({ length: LIST_PAGE * 2 + 5 }, (_, i) => `Draft ${LIST_PAGE * 2 + 5 - i}`));
+  });
+
+  it('keeps the pages exact when many drafts were edited in the same instant', async () => {
+    const same = new Date(Date.UTC(2026, 10, 2));
+    const rows = await handle.db
+      .insert(drafts)
+      .values(Array.from({ length: 7 }, (_, i) => ({ title: `Same ${i}`, updatedAt: same })))
+      .returning({ id: drafts.id });
+    const first = await listDrafts(handle.db, LOCAL_ACCOUNT, { limit: 3 });
+    const second = await http().get('/api/drafts').query({ after: first.next }).expect(200);
+    const seen = [...first.drafts.map((d) => d.id), ...second.body.drafts.map((d: { id: string }) => d.id)];
+    expect(new Set(seen).size).toBe(7);
+    expect(seen.sort()).toEqual(rows.map((row) => row.id).sort());
+    expect(second.body.next).toBeNull();
+  });
+
+  it('pages a search too, and says there is no next page on the last one', async () => {
+    await seed(LIST_PAGE + 2);
+    const first = await http().get('/api/drafts').query({ q: 'draft' }).expect(200);
+    expect(first.body.drafts).toHaveLength(LIST_PAGE);
+    const last = await http().get('/api/drafts').query({ q: 'draft', after: first.body.next }).expect(200);
+    expect(last.body.drafts).toHaveLength(2);
+    expect(last.body.next).toBeNull();
+  });
+
+  it("never pages into another account's drafts, and refuses a page mark it did not make", async () => {
+    await seed(3, OTHER_ACCOUNT);
+    await seed(2);
+    const theirs = await listDrafts(handle.db, OTHER_ACCOUNT, { limit: 1 });
+    const mine = await http().get('/api/drafts').query({ after: theirs.next }).expect(200);
+    expect(mine.body.drafts.every((d: { title: string }) => ['Draft 1', 'Draft 2'].includes(d.title))).toBe(true);
+    expect(mine.body.total).toBe(2);
+
+    const bad = await http().get('/api/drafts').query({ after: 'not-a-page-mark' }).expect(400);
+    expect(bad.body.message).toMatch(/couldn't read where the last page ended/);
+  });
+});
+
+describe('what the API and the web app share', () => {
+  it('holds the same limits as the database, and every answer has the shared shape', async () => {
+    expect(contracts.DRAFT_TEXT_MAX).toBe(DRAFT_TEXT_MAX);
+    expect(contracts.DRAFT_TITLE_MAX).toBe(DRAFT_TITLE_MAX);
+    const created = await http().post('/api/drafts').send({ title: 'T', text: 'x' }).expect(201);
+    expect(contracts.isDraftView(created.body)).toBe(true);
+    expect(contracts.isDraftList((await http().get('/api/drafts')).body)).toBe(true);
+    expect(contracts.isDraftView({ ...created.body, revision: '1' })).toBe(false);
+    expect(contracts.isDraftList({ drafts: [{}], total: 1, next: null })).toBe(false);
+  });
+});
+
 describe('searching the drafts', () => {
   it('finds drafts by words in the title or anywhere in the text, whatever the letter case', async () => {
     await http().post('/api/drafts').send({ title: 'CSV import launch', text: 'Shipped today.' }).expect(201);
@@ -265,7 +343,7 @@ describe('searching the drafts', () => {
     const found = await http().get('/api/drafts').query({ q: 'CSV' }).expect(200);
     expect(found.body.drafts.map((d: { title: string }) => d.title).sort()).toEqual(['CSV import launch', 'Pricing']);
     expect((await http().get('/api/drafts').query({ q: '  hiring ' })).body.drafts).toHaveLength(1);
-    expect((await http().get('/api/drafts').query({ q: 'no such words' })).body).toEqual({ drafts: [], total: 3 });
+    expect((await http().get('/api/drafts').query({ q: 'no such words' })).body).toEqual({ drafts: [], total: 3, next: null });
     expect(found.body.total).toBe(3);
     expect((await http().get('/api/drafts').query({ q: '   ' })).body.drafts).toHaveLength(3);
   });
@@ -284,8 +362,8 @@ describe('searching the drafts', () => {
     await otherAccountsDraft('secret csv plans');
     const gone = await http().post('/api/drafts').send({ text: 'csv, deleted' }).expect(201);
     await http().delete(`/api/drafts/${gone.body.id}`).expect(204);
-    expect((await http().get('/api/drafts').query({ q: 'csv' })).body).toEqual({ drafts: [], total: 0 });
-    expect((await listDrafts(handle.db, OTHER_ACCOUNT, 'csv')).map((d) => d.excerpt)).toEqual(['secret csv plans']);
+    expect((await http().get('/api/drafts').query({ q: 'csv' })).body).toEqual({ drafts: [], total: 0, next: null });
+    expect((await listDrafts(handle.db, OTHER_ACCOUNT, { search: 'csv' })).drafts.map((d) => d.excerpt)).toEqual(['secret csv plans']);
   });
 });
 
@@ -371,8 +449,8 @@ describe("another account's draft", () => {
     expect(await readDraft(handle.db, 'account-a', theirs.draft.id)).toBeUndefined();
     expect((await updateDraft(handle.db, 'account-b', mine.draft.id, { text: 'taken', revision: 1 })).kind).toBe('not_found');
     expect(await deleteDraft(handle.db, 'account-b', mine.draft.id)).toBe(false);
-    expect((await listDrafts(handle.db, 'account-a')).map((d) => d.id)).toEqual([mine.draft.id]);
-    expect((await listDrafts(handle.db, 'account-b')).map((d) => d.id)).toEqual([theirs.draft.id]);
+    expect((await listDrafts(handle.db, 'account-a')).drafts.map((d) => d.id)).toEqual([mine.draft.id]);
+    expect((await listDrafts(handle.db, 'account-b')).drafts.map((d) => d.id)).toEqual([theirs.draft.id]);
 
     expect(await readDraft(handle.db, 'account-a', mine.draft.id)).toMatchObject({ text: 'from a', revision: 1 });
   });

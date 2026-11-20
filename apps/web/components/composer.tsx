@@ -107,7 +107,7 @@ export function Composer({ draftId }: { draftId?: string }) {
   const used = text.length;
   const over = used - SHORT_LIMIT;
   return (
-    <Section aria-label="Your draft" className="flex-1">
+    <Section aria-label="Open draft" className="flex-1">
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
       <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-3 py-2">
         <Button variant="ghost" size="sm" asChild className="lg:invisible">

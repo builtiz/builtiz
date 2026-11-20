@@ -1,29 +1,12 @@
+import type { DraftList, DraftSummary, DraftView } from '@builtiz/contracts';
 import { draftVersions, drafts, inTransaction, type Database, type TxDatabase } from '@builtiz/db';
 import { and, count, desc, eq, ilike, isNotNull, isNull, or, sql } from 'drizzle-orm';
 
-/** A draft as the API answers it: its own shape, never a table row. */
-export interface DraftView {
-  id: string;
-  title: string;
-  /** The short version's text (X, Bluesky). The only version today. */
-  text: string;
-  /** Goes up by one on every save. A save names the revision it changes. */
-  revision: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface DraftSummary {
-  id: string;
-  title: string;
-  /** The start of the text, on one line. */
-  excerpt: string;
-  updatedAt: string;
-}
+export type { DraftList, DraftSummary, DraftView } from '@builtiz/contracts';
 
 const EXCERPT_CHARACTERS = 140;
-/** The list has no pages yet. This many drafts is far more than one person keeps open. */
-const LIST_LIMIT = 200;
+/** How many drafts one page of the list holds. */
+export const LIST_PAGE = 50;
 
 type Reader = Database | TxDatabase;
 
@@ -64,12 +47,43 @@ function containing(search: string): string {
 }
 
 /**
- * The account's drafts, newest edit first. With `search`, only the drafts whose
- * title or text holds those words, in any letter case.
+ * Where a page of the list ended: the edit time and id of its last draft. The
+ * time is kept to the millisecond, the unit the list is ordered by, so a page
+ * boundary is exact.
  */
-export async function listDrafts(db: Reader, accountId: string, search = ''): Promise<DraftSummary[]> {
-  const words = search.trim().slice(0, SEARCH_MAX);
+export function encodeCursor(row: { updatedAt: Date; id: string }): string {
+  return Buffer.from(`${row.updatedAt.toISOString()}|${row.id}`).toString('base64url');
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Reads a cursor made by `encodeCursor`. Undefined when it is not one. */
+export function decodeCursor(cursor: string): { updatedAt: Date; id: string } | undefined {
+  const [time, id, ...rest] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
+  const updatedAt = new Date(time ?? '');
+  if (rest.length > 0 || !id || !UUID.test(id) || Number.isNaN(updatedAt.getTime())) return undefined;
+  return { updatedAt, id };
+}
+
+/** The list is ordered by edit time to the millisecond, then by id, so two drafts never tie. */
+const editedAt = sql`date_trunc('milliseconds', ${drafts.updatedAt})`;
+
+/**
+ * One page of the account's drafts, newest edit first. With `search`, only the
+ * drafts whose title or text holds those words, in any letter case. With
+ * `after` (the `next` of the page before), the page that follows it.
+ */
+export async function listDrafts(
+  db: Reader,
+  accountId: string,
+  options: { search?: string; after?: { updatedAt: Date; id: string }; limit?: number } = {},
+): Promise<{ drafts: DraftSummary[]; next: string | null }> {
+  const limit = options.limit ?? LIST_PAGE;
+  const words = (options.search ?? '').trim().slice(0, SEARCH_MAX);
   const matches = words ? or(ilike(drafts.title, containing(words)), ilike(draftVersions.text, containing(words))) : undefined;
+  const older = options.after
+    ? sql`(${editedAt}, ${drafts.id}) < (${options.after.updatedAt.toISOString()}::timestamptz, ${options.after.id}::uuid)`
+    : undefined;
   const rows = await db
     .select({
       id: drafts.id,
@@ -80,16 +94,22 @@ export async function listDrafts(db: Reader, accountId: string, search = ''): Pr
     })
     .from(drafts)
     .leftJoin(draftVersions, and(eq(draftVersions.draftId, drafts.id), eq(draftVersions.family, 'short')))
-    .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt), matches))
-    .orderBy(desc(drafts.updatedAt), desc(drafts.id))
-    .limit(LIST_LIMIT);
-  return rows.map((row) => {
-    // By whole characters, so an emoji at the cut is never split in two.
-    const characters = Array.from(row.start ?? '');
-    const excerpt =
-      characters.length > EXCERPT_CHARACTERS ? `${characters.slice(0, EXCERPT_CHARACTERS).join('').trimEnd()}…` : characters.join('');
-    return { id: row.id, title: row.title, excerpt, updatedAt: row.updatedAt.toISOString() };
-  });
+    .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt), matches, older))
+    .orderBy(sql`${editedAt} desc`, desc(drafts.id))
+    // One more than a page, to know whether another page follows.
+    .limit(limit + 1);
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    drafts: page.map((row) => {
+      // By whole characters, so an emoji at the cut is never split in two.
+      const characters = Array.from(row.start ?? '');
+      const excerpt =
+        characters.length > EXCERPT_CHARACTERS ? `${characters.slice(0, EXCERPT_CHARACTERS).join('').trimEnd()}…` : characters.join('');
+      return { id: row.id, title: row.title, excerpt, updatedAt: row.updatedAt.toISOString() };
+    }),
+    next: rows.length > limit && last ? encodeCursor(last) : null,
+  };
 }
 
 export type CreateResult =

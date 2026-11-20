@@ -16,7 +16,8 @@ import {
 } from '@nestjs/common';
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
-import { countDrafts, createDraft, deleteDraft, listDrafts, readDraft, restoreDraft, updateDraft, type DraftSummary, type DraftView } from './drafts.js';
+import type { DraftList, DraftView } from '@builtiz/contracts';
+import { countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, updateDraft } from './drafts.js';
 import { DB } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -62,16 +63,24 @@ function parseContent(body: unknown): { fields: Record<string, unknown>; title?:
 export class DraftsController {
   constructor(@Inject(DB) private readonly db: Database) {}
 
-  /** Every draft, or with `?q=` only the drafts whose title or text holds those words. `total` counts them all either way. */
+  /**
+   * One page of the drafts, newest edit first. `?q=` keeps only drafts whose
+   * title or text holds those words. `?after=` (the `next` of the page before)
+   * reads the following page. `total` counts every draft either way.
+   */
   @Get()
-  async list(@Query('q') q: unknown): Promise<{ drafts: DraftSummary[]; total: number }> {
+  async list(@Query('q') q: unknown, @Query('after') after: unknown): Promise<DraftList> {
     const account = currentAccount();
-    const [found, total] = await Promise.all([
-      listDrafts(this.db, account, typeof q === 'string' ? q : ''),
+    const cursor = typeof after === 'string' && after !== '' ? decodeCursor(after) : undefined;
+    if (after !== undefined && after !== '' && !cursor) {
+      throw new BadRequestException("Builtiz couldn't read where the last page ended. Send `after` as the `next` value from the page before.");
+    }
+    const [page, total] = await Promise.all([
+      listDrafts(this.db, account, { search: typeof q === 'string' ? q : '', ...(cursor ? { after: cursor } : {}) }),
       // Every draft of the account, so a count on screen stays right while a search is shown.
       countDrafts(this.db, account),
     ]);
-    return { drafts: found, total };
+    return { ...page, total };
   }
 
   /**

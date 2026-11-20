@@ -11,7 +11,8 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { deleteWithUndo } from '../lib/delete-draft';
 import { createDraft, newId, readDraft, timeAgo, TITLE_MAX } from '../lib/drafts';
-import { loadDrafts, searchDrafts, useDrafts } from '../lib/drafts-store';
+import { ageGroup, rowAfterKey } from '../lib/draft-list';
+import { loadDrafts, loadMoreDrafts, searchDrafts, useDrafts } from '../lib/drafts-store';
 import { EmptyState } from './empty-state';
 import { Section } from './section';
 
@@ -30,7 +31,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
   const router = useRouter();
   const draftOpen = path.startsWith('/drafts/');
   const openId = draftOpen ? path.slice('/drafts/'.length) : null;
-  const { status, drafts, search, total, now } = useDrafts();
+  const { status, drafts, search, total, now, next, loadingMore } = useDrafts();
   const searching = search.trim() !== '';
   const list = useRef<HTMLUListElement>(null);
   /** The row the keyboard is on. The list is one Tab stop; arrow keys move inside it. */
@@ -46,16 +47,15 @@ export function WriteFrame({ children }: { children: ReactNode }) {
     (event: KeyboardEvent<HTMLUListElement>) => {
       // Only from a row itself. Keys pressed in a row's open menu belong to the menu.
       if (!(event.target as HTMLElement).matches('[data-row]')) return;
-      const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-      const edge = event.key === 'Home' ? 0 : event.key === 'End' ? drafts.length - 1 : null;
-      if (step === 0 && edge === null) return;
-      const from = drafts.findIndex((draft) => draft.id === tabRow);
-      const to = edge ?? Math.min(drafts.length - 1, Math.max(0, from + step));
-      const next = drafts[to];
-      if (!next) return;
+      const to = rowAfterKey(
+        drafts.map((draft) => draft.id),
+        tabRow ?? undefined,
+        event.key,
+      );
+      if (to === null) return;
       event.preventDefault();
-      setKeyRow(next.id);
-      list.current?.querySelector<HTMLElement>(`[data-row="${next.id}"]`)?.focus();
+      setKeyRow(to);
+      list.current?.querySelector<HTMLElement>(`[data-row="${to}"]`)?.focus();
     },
     [drafts, tabRow],
   );
@@ -94,7 +94,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
       <h1 className="sr-only">Write</h1>
       <div className="flex min-h-0 flex-1 gap-3">
         <Section
-          aria-label="Your drafts"
+          aria-label="Drafts"
           aria-busy={status === 'loading'}
           className={`${draftOpen ? 'hidden lg:flex' : 'flex'} w-full lg:sticky lg:top-3.5 lg:max-h-[calc(100dvh-28px)] lg:w-list lg:shrink-0 lg:self-start`}
         >
@@ -174,10 +174,19 @@ export function WriteFrame({ children }: { children: ReactNode }) {
           ) : null}
           {status === 'ready' && count > 0 ? (
             <ul ref={list} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
-              {drafts.map((draft) => {
+              {drafts.map((draft, index) => {
                 const open = draft.id === openId;
                 const inTabOrder = draft.id === tabRow ? 0 : -1;
-                return (
+                // Rows are grouped by age, so a long list can be scanned: a heading starts each group.
+                const group = ageGroup(draft.updatedAt, now);
+                const before = drafts[index - 1];
+                const startsGroup = !before || ageGroup(before.updatedAt, now) !== group;
+                return [
+                  startsGroup ? (
+                    <li key={`group-${group}`} role="presentation" className="px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
+                      {group}
+                    </li>
+                  ) : null,
                   <li
                     key={draft.id}
                     className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
@@ -214,9 +223,16 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
-                  </li>
-                );
+                  </li>,
+                ];
               })}
+              {next !== null ? (
+                <li className="p-1.5">
+                  <Button variant="secondary" className="w-full" disabled={loadingMore} onClick={loadMoreDrafts}>
+                    {loadingMore ? 'Loading more drafts…' : 'Show more drafts'}
+                  </Button>
+                </li>
+              ) : null}
             </ul>
           ) : null}
         </Section>

@@ -1,24 +1,12 @@
-/** A draft as the API answers it. */
-export interface Draft {
-  id: string;
-  title: string;
-  text: string;
-  /** Goes up by one on every save. A save names the revision it changes. */
-  revision: number;
-  createdAt: string;
-  updatedAt: string;
-}
+import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftList, isDraftView, type DraftList, type DraftSummary, type DraftView } from '@builtiz/contracts';
 
-export interface DraftSummary {
-  id: string;
-  title: string;
-  excerpt: string;
-  updatedAt: string;
-}
+/** The shapes the API answers in, shared with the API so the two cannot drift apart. */
+export type Draft = DraftView;
+export type { DraftList, DraftSummary };
 
 /** The longest text and title the API saves. */
-export const TEXT_MAX = 10_000;
-export const TITLE_MAX = 120;
+export const TEXT_MAX = DRAFT_TEXT_MAX;
+export const TITLE_MAX = DRAFT_TITLE_MAX;
 
 /**
  * The short version's limit, shown as a plain number. 280 is X's limit, the
@@ -57,9 +45,11 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await send(path, init);
-  return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
+/** An answer that does not have the shape the API promises is a failed call, caught here and not deep in a screen. */
+async function readAs<T>(response: Response, hasShape: (value: unknown) => value is T): Promise<T> {
+  const value: unknown = await response.json();
+  if (!hasShape(value)) throw new ApiProblem(502);
+  return value;
 }
 
 /** What the API can hold: well-formed text with no NUL character. Anything else is repaired before it is sent. */
@@ -70,23 +60,28 @@ export function storable(text: string): string {
 /** Characters as the API counts them for its limit. */
 export const storedLength = (text: string) => Array.from(text).length;
 
-/** Every draft, or only those whose title or text holds `search`. `total` counts every draft either way. */
-export const listDrafts = (search = '') =>
-  call<{ drafts: DraftSummary[]; total: number }>(search.trim() ? `?q=${encodeURIComponent(search.trim())}` : '');
-export const readDraft = (id: string) => call<Draft>(`/${id}`);
+/** One page of the drafts, or of those whose title or text holds `search`. `after` is the `next` of the page before. */
+export async function listDrafts(search = '', after: string | null = null): Promise<DraftList> {
+  const query = new URLSearchParams();
+  if (search.trim()) query.set('q', search.trim());
+  if (after) query.set('after', after);
+  const asked = query.toString();
+  return readAs(await send(asked ? `?${asked}` : ''), isDraftList);
+}
+export const readDraft = async (id: string) => readAs(await send(`/${id}`), isDraftView);
 /**
  * Safe to send again: the same `id` answers the first draft. `existed` is true
  * when the API already had a draft with this id, so its text may differ from the one sent.
  */
 export async function createDraft(draft: { id: string; title: string; text: string }): Promise<{ draft: Draft; existed: boolean }> {
   const response = await send('', { method: 'POST', body: JSON.stringify(draft) });
-  return { draft: (await response.json()) as Draft, existed: response.status === 200 };
+  return { draft: await readAs(response, isDraftView), existed: response.status === 200 };
 }
-export const saveDraft = (id: string, change: { title: string; text: string; revision: number }) =>
-  call<Draft>(`/${id}`, { method: 'PATCH', body: JSON.stringify(change) });
-export const deleteDraft = (id: string) => call<void>(`/${id}`, { method: 'DELETE' });
+export const saveDraft = async (id: string, change: { title: string; text: string; revision: number }) =>
+  readAs(await send(`/${id}`, { method: 'PATCH', body: JSON.stringify(change) }), isDraftView);
+export const deleteDraft = async (id: string): Promise<void> => void (await send(`/${id}`, { method: 'DELETE' }));
 /** Undoes a delete. */
-export const restoreDraft = (id: string) => call<Draft>(`/${id}/restore`, { method: 'POST', body: '{}' });
+export const restoreDraft = async (id: string) => readAs(await send(`/${id}/restore`, { method: 'POST', body: '{}' }), isDraftView);
 
 /** A new id for a draft. `randomUUID` needs HTTPS or localhost, so a copy on a plain address builds one from random bytes. */
 export function newId(): string {

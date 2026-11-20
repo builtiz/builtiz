@@ -15,6 +15,10 @@ export interface DraftsState {
   search: string;
   /** How many drafts there are in all, whatever the search. Null until known. */
   total: number | null;
+  /** The mark for the next page of the list. Null when every draft is shown. */
+  next: string | null;
+  /** True while the next page is being read. */
+  loadingMore: boolean;
   /** The time used for "2 hours ago". Moves once a minute so the words stay true. */
   now: number;
 }
@@ -23,7 +27,7 @@ const EXCERPT_CHARACTERS = 140;
 const SEARCH_AFTER_MS = 200;
 const TICK_MS = 60_000;
 
-let state: DraftsState = { status: 'loading', drafts: [], search: '', total: null, now: Date.now() };
+let state: DraftsState = { status: 'loading', drafts: [], search: '', total: null, next: null, loadingMore: false, now: Date.now() };
 const SERVER_STATE = state;
 const listeners = new Set<() => void>();
 /** The newest request wins: an older answer that arrives late is ignored. */
@@ -48,13 +52,40 @@ export function loadDrafts(quiet = false): void {
   const mine = ++asked;
   if (!quiet) set({ status: 'loading' });
   listDrafts(state.search).then(
-    ({ drafts, total }) => {
-      if (mine === asked) set({ status: 'ready', drafts, total });
+    ({ drafts, total, next }) => {
+      if (mine === asked) set({ status: 'ready', drafts, total, next, loadingMore: false });
     },
     (problem: unknown) => {
       if (mine === asked) set({ status: isTurnedOff(problem) ? 'turned_off' : 'failed' });
     },
   );
+}
+
+/** Reads the next page and adds it under the rows already shown. */
+export function loadMoreDrafts(): void {
+  if (state.next === null || state.loadingMore) return;
+  const mine = ++asked;
+  set({ loadingMore: true });
+  listDrafts(state.search, state.next).then(
+    ({ drafts, total, next }) => {
+      if (mine !== asked) return;
+      // A draft saved meanwhile may already be at the top: it is not shown twice.
+      const shown = new Set(state.drafts.map((draft) => draft.id));
+      set({ drafts: [...state.drafts, ...drafts.filter((draft) => !shown.has(draft.id))], total, next, loadingMore: false });
+    },
+    () => {
+      // The rows already shown stay. The button is there to try again.
+      if (mine === asked) set({ loadingMore: false });
+    },
+  );
+}
+
+/** For tests: start again from nothing. */
+export function resetDraftsStore(): void {
+  asked += 1;
+  started = false;
+  clearTimeout(searchTimer);
+  state = { status: 'loading', drafts: [], search: '', total: null, next: null, loadingMore: false, now: Date.now() };
 }
 
 /** Changes the search words. The list is read a moment after typing stops, not on every key. */
@@ -98,6 +129,10 @@ function subscribe(listener: () => void): () => void {
     }
   };
 }
+
+/** For tests: the same two functions a screen uses through `useDrafts`. */
+export const subscribeForTest = subscribe;
+export const readForTest = (): DraftsState => state;
 
 export function useDrafts(): DraftsState {
   return useSyncExternalStore(

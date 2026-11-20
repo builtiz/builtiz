@@ -20,7 +20,8 @@
   --popover-foreground: #1b1d22;
   --ink-secondary: #4b505c;
   --muted: #f2f3f7;
-  --muted-foreground: #6b7080;
+  /* 4.7 to 1 on the grey canvas, 5.2 on white. The first value, #6b7080, was 4.45 on the canvas: under the 4.5 floor. */
+  --muted-foreground: #676c7c;
   /* One blue, for the main action of a screen only. */
   --primary: #2563eb;
   --primary-foreground: #ffffff;

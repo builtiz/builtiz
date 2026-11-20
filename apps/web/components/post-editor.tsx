@@ -92,6 +92,7 @@ export function PostEditor({
           contentEditable={
             <ContentEditable
               aria-labelledby={labelledBy}
+              aria-multiline="true"
               aria-describedby={describedBy}
               aria-placeholder={placeholder}
               placeholder={

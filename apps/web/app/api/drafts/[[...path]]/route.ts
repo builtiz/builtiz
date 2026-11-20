@@ -51,9 +51,13 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   if (hasBody) headers.set('content-type', 'application/json');
 
   const target = new URL(`/api/drafts${id ? `/${id}` : ''}${restoring ? '/restore' : ''}`, base);
-  // The list takes search words. No other part of the address is passed on.
-  const search = request.nextUrl.searchParams.get('q');
-  if (search && !id && request.method === 'GET') target.searchParams.set('q', search);
+  // The list takes search words and a page mark. No other part of the address is passed on.
+  if (!id && request.method === 'GET') {
+    for (const name of ['q', 'after']) {
+      const value = request.nextUrl.searchParams.get(name);
+      if (value) target.searchParams.set(name, value);
+    }
+  }
 
   try {
     const upstream = await fetch(target, {
