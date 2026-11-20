@@ -34,4 +34,4 @@ As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dep
 | The proxy secret: set the same value on the web app proxy and in `PROXY_SECRETS` on the API host, from 1Password | When the hosted copy is set up |
 | Supabase's certificate expires in April 2031 | Replace `certs/supabase-ca.crt` before then, when Supabase publishes the next one |
 | Rate limits, sign-in, sessions, token encryption, the log redactor and its canary test | With sign-in and the first connector, as designed |
-| An uptime check with an alert on `/api/status` (built 20 Nov: it fails when the worker stops, a post is 10 minutes late or the sweeper is late) | With hosting |
+| An uptime check with an alert on `/api/status` (built 20 Nov: it fails when the worker stops, a post is 10 minutes late or the sweeper is late) | Better Stack's free plan (decided 20 Nov): one monitor, email alerts, every 3 minutes |

@@ -36,7 +36,7 @@ Phase 3 (the engine): the queue part of the v1 publishing core is built (attempt
 
 ## Next
 
-1. On the hosted copy: an uptime check with an alert on `/api/status`, the load test (24-hour soak) and the first hosted restore drill.
+1. On the hosted copy: the uptime alert on `/api/status` (Better Stack's free plan, decided 20 Nov; one monitor, email alerts), the load test (24-hour soak) and the first hosted restore drill.
 2. Better Auth sign-in, then the connectors in this order: Bluesky, X, LinkedIn (19 Nov). Each starts with a research pass on that network's API.
 3. Branch protection on `dev` and `main` at launch: GitHub's free plan offers it on public repos only. (Squash and merge commits were allowed on 19 Nov.)
 
