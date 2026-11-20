@@ -162,6 +162,32 @@ export function createDb(connectionString: string, max = 5, applicationName?: st
 
 export const migrationsFolder = fileURLToPath(new URL('../migrations', import.meta.url));
 
+/** The time stamp of the newest migration this build ships, from Drizzle's journal. */
+function newestMigration(): number {
+  const journal = JSON.parse(readFileSync(new URL('../migrations/meta/_journal.json', import.meta.url), 'utf8')) as {
+    entries: Array<{ when: number }>;
+  };
+  return Math.max(...journal.entries.map((entry) => entry.when));
+}
+
+/**
+ * Whether the database has every migration this build ships. The host runs migrations
+ * in the API's pre-deploy step while the worker starts on its own, so the worker asks
+ * this before it touches a table: new code never runs against older tables.
+ */
+export async function migrationsApplied(db: Database): Promise<boolean> {
+  // Two queries: Postgres resolves a table's name even in a branch that never runs.
+  const table = await db.$client.query<{ present: boolean }>(
+    `select to_regclass('drizzle.__drizzle_migrations') is not null as present`,
+  );
+  if (!table.rows[0]?.present) return false;
+  const { rows } = await db.$client.query<{ last: string | null }>(
+    'select max(created_at)::text as last from drizzle.__drizzle_migrations',
+  );
+  const last = rows[0]?.last;
+  return last != null && Number(last) >= newestMigration();
+}
+
 export async function runMigrations(connectionString: string): Promise<void> {
   // A migration may rightly take long, so it has no statement limit.
   const { db, pool } = createDb(connectionString, 1, 'builtiz-migrate', { queryTimeoutMs: 0 });

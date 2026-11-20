@@ -4,12 +4,13 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-Phase 3 (the engine): the queue part of the v1 publishing core is built (attempt phases, the "checking" state and its check, the sweeper, one post at a time per account, 10 at once per worker) and passes the load test: 0 posts sent twice in every scenario, 500 posts due in one minute go out within 1 second of their time, and a killed worker's posts are settled by the sweeper and checks; a 2-hour soak of 5,122 posts held steady. The database connection now checks Supabase's certificate when one is set. No real networks, no sign-in, no drafting yet. Work lands on `dev`; `main` stays at the skeleton until v1.
+Phase 3 (the engine): the queue part of the v1 publishing core is built (attempt phases, the "checking" state and its check, the sweeper, one post at a time per account, 10 at once per worker) and passes the load test: 0 posts sent twice in every scenario, 500 posts due in one minute go out within 1 second of their time, and a killed worker's posts are settled by the sweeper and checks; a 2-hour soak of 5,122 posts held steady. The private instance is live since 20 Nov: API and worker on Render, the web app on Vercel, Postgres 17 on Supabase, with checked TLS. No real networks, no sign-in, no drafting yet. Work lands on `dev`; `main` stays at the skeleton until v1.
 
 ## Done
 
 | Date | What |
 |---|---|
+| 2026-11-20 | The private instance is live: API and worker on Render (Oregon) from `dev`, the web app on Vercel (Portland functions), Supabase in Oregon. Health and status checks answer ok; every database connection uses TLS. The worker's first start beat the API's migrations and crashed once; the worker now waits for the migrations and the queue before it starts. 63 tests |
 | 2026-11-20 | Local and CI moved to Postgres 17, the hosted project's version: all 59 tests pass on 17.12, and the local restore drill passes with `pg_dump` 17 (15 tables, every count the same). A `pg_dump` 16 refuses a 17 server, so backups use version 17 |
 | 2026-11-20 | Supabase project created: West US (Oregon), Postgres 17.12, IPv4 add-on on, SSL enforced, Data API off; security advisor clean. Supabase's root certificate ships in the image, and `render.yaml` sets `DATABASE_CA_FILE`; the API uses Supabase's dedicated pooler, the worker and migrations the direct host |
 | 2026-11-20 | Database time limits: every pool gives up on a connection or a reply at a set limit, a connection that timed out is thrown away, and transactions carry lock and statement limits. A new `freeze` load test stops the worker's database connection without closing it: after a 45 s and a 150 s freeze all 150 posts went out once, with no crash. The 150 s run found that pg-boss can hand out a job after the worker stopped waiting for it, which left 4 posts 11 minutes late; publish jobs now run again (up to 3 times), and the rerun's worst was 259 s. Database error log lines no longer carry the statement and its values. 59 tests |
@@ -35,7 +36,7 @@ Phase 3 (the engine): the queue part of the v1 publishing core is built (attempt
 
 ## Next
 
-1. Hosting (decided 19 Nov: the worker and migrations reach Supabase directly over its IPv4 add-on; the API through its dedicated pooler): Render from the Blueprint linked to `dev`; Vercel for `apps/web`. Then repeat the load test there (24-hour soak) and run the first hosted restore drill.
+1. On the hosted copy: an uptime check with an alert on `/api/status`, the load test (24-hour soak) and the first hosted restore drill.
 2. Better Auth sign-in, then the connectors in this order: Bluesky, X, LinkedIn (19 Nov). Each starts with a research pass on that network's API.
 3. Branch protection on `dev` and `main` at launch: GitHub's free plan offers it on public repos only. (Squash and merge commits were allowed on 19 Nov.)
 

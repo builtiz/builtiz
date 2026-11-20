@@ -5,6 +5,7 @@ import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
+import { waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
 
 /**
@@ -23,12 +24,17 @@ async function main(): Promise<void> {
   // One connection per post in flight, plus two for the check and the sweeper.
   const { db, pool } = createDb(databaseUrl, concurrency + 2, 'builtiz-worker');
   const { connectionString, ssl } = connectionSettings(databaseUrl);
-  const queue = await createQueue(connectionString, {
-    role: 'worker',
-    ...(ssl ? { ssl } : {}),
-    pollingIntervalSeconds: 1,
-    publishConcurrency: concurrency,
-    applicationName: 'builtiz-worker-queue',
+  // The host may start this worker before the API's pre-deploy step has migrated the database.
+  const queue = await waitForDatabase({
+    db,
+    connect: () =>
+      createQueue(connectionString, {
+        role: 'worker',
+        ...(ssl ? { ssl } : {}),
+        pollingIntervalSeconds: 1,
+        publishConcurrency: concurrency,
+        applicationName: 'builtiz-worker-queue',
+      }),
   });
   // Only fake networks exist today. FAKE_NETWORK_URL points the worker at the
   // out-of-process fake network the load test runs.
