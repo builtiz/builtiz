@@ -10,6 +10,7 @@ Phase 3 (the engine): the queue part of the v1 publishing core is built (attempt
 
 | Date | What |
 |---|---|
+| 2026-11-20 | Supabase project created: West US (Oregon), Postgres 17.12, IPv4 add-on on, SSL enforced, Data API off; security advisor clean. Supabase's root certificate ships in the image, and `render.yaml` sets `DATABASE_CA_FILE`; the API uses Supabase's dedicated pooler, the worker and migrations the direct host |
 | 2026-11-20 | Database time limits: every pool gives up on a connection or a reply at a set limit, a connection that timed out is thrown away, and transactions carry lock and statement limits. A new `freeze` load test stops the worker's database connection without closing it: after a 45 s and a 150 s freeze all 150 posts went out once, with no crash. The 150 s run found that pg-boss can hand out a job after the worker stopped waiting for it, which left 4 posts 11 minutes late; publish jobs now run again (up to 3 times), and the rerun's worst was 259 s. Database error log lines no longer carry the statement and its values. 59 tests |
 | 2026-11-20 | Status check: `GET /api/status` fails (503, with plain sentences) when the worker's 30-second heartbeat is over 2 minutes old, a post is over 10 minutes late, or the sweeper is late. Checked end to end: it turned red 121 s after the worker was killed. New table `job_runs` (migration 0001). 53 tests |
 | 2026-11-20 | 2-hour soak on the queue core: 5,122 posts, all once, worst 1.84 s late, memory growth 3.4 MB an hour, at most 9 worker connections. `DATABASE_CA_FILE`: TLS with a certificate check on every database connection, checked against a local TLS-only Postgres. 44 tests |
@@ -33,7 +34,7 @@ Phase 3 (the engine): the queue part of the v1 publishing core is built (attempt
 
 ## Next
 
-1. Hosting (decided 19 Nov: the worker and migrations reach Supabase directly over its IPv4 add-on; the API through the transaction pooler): the Supabase project (West US, Oregon); Supabase's certificate into `certs/` with `DATABASE_CA_FILE` in `render.yaml`; Render from the Blueprint linked to `dev`; Vercel for `apps/web`. Then move local and CI to the project's Postgres version, repeat the load test there (24-hour soak) and run the first hosted restore drill.
+1. Hosting (decided 19 Nov: the worker and migrations reach Supabase directly over its IPv4 add-on; the API through its dedicated pooler): Render from the Blueprint linked to `dev`; Vercel for `apps/web`. Then move local and CI to Postgres 17, repeat the load test there (24-hour soak) and run the first hosted restore drill.
 2. Better Auth sign-in, then the connectors in this order: Bluesky, X, LinkedIn (19 Nov). Each starts with a research pass on that network's API.
 3. Branch protection on `dev` and `main` at launch: GitHub's free plan offers it on public repos only. (Squash and merge commits were allowed on 19 Nov.)
 
