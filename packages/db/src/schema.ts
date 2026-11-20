@@ -74,6 +74,18 @@ export const publishAttempts = pgTable(
   ],
 );
 
+/**
+ * When each background job last ran, so the status check can tell that the
+ * worker has stopped or a scheduled job is late. `worker` is the worker's
+ * 30-second heartbeat; `sweep` is the sweeper. `first_run_at` never changes.
+ */
+export const jobRuns = pgTable('job_runs', {
+  name: text('name').primaryKey(),
+  periodSeconds: integer('period_seconds').notNull(),
+  firstRunAt: timestamp('first_run_at', { withTimezone: true }).notNull().defaultNow(),
+  lastRunAt: timestamp('last_run_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type Post = typeof posts.$inferSelect;
 export type NewPost = typeof posts.$inferInsert;
 export type PublishAttempt = typeof publishAttempts.$inferSelect;

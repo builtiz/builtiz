@@ -33,5 +33,5 @@ As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dep
 | Supabase: Data API off, row-level security on with no policies, SSL enforced | When the Supabase project is created |
 | Supabase's certificate in the image (`certs/`) and `DATABASE_CA_FILE` in `render.yaml` | When the founder sends the certificate from the new project |
 | Rate limits, sign-in, sessions, token encryption, the log redactor and its canary test | With sign-in and the first connector, as designed |
-| Health check that sees a stopped worker (`/api/status`) | With the v1 publishing core |
+| An uptime check with an alert on `/api/status` (built 20 Nov: it fails when the worker stops, a post is 10 minutes late or the sweeper is late) | With hosting |
 | Postgres version: Supabase creates new projects on Postgres 17; local and CI use 16 | Move both to the version the project shows, once it exists |

@@ -10,7 +10,7 @@ import { ForbiddenException, type CanActivate, type ExecutionContext } from '@ne
 export const PROXY_SECRET_HEADER = 'x-builtiz-proxy-secret';
 
 /** The host calls these directly to see whether the service is up. */
-const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz']);
+const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status']);
 
 const MIN_LENGTH = 32;
 const MAX_SECRETS = 2;
