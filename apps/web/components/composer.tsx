@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { offerUndo } from '../lib/delete-draft';
-import { SHORT_LIMIT, TITLE_MAX } from '../lib/drafts';
+import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts';
 import { draftRemoved } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
 import { EmptyState } from './empty-state';
@@ -163,6 +163,7 @@ export function Composer({ draftId }: { draftId?: string }) {
             }
           >
             This draft was changed somewhere else. Your text here was not saved.
+            {draft.settleFailed ? <span className="mt-1 block font-semibold">Builtiz couldn't read the other text. Try again.</span> : null}
             {other ? (
               <span className="mt-2 block rounded-md bg-card/70 px-3 py-2 text-foreground">
                 <span className="block text-xs font-semibold text-ink-secondary">The other text</span>
@@ -184,7 +185,7 @@ export function Composer({ draftId }: { draftId?: string }) {
           </Notice>
         ) : null}
         {saveState === 'too_long' ? (
-          <Notice>Builtiz saves at most 10,000 characters in a draft. Shorten the text, and Builtiz saves it again.</Notice>
+          <Notice>{`Builtiz saves at most ${TEXT_MAX.toLocaleString('en-US')} characters in a draft. Shorten the text, and Builtiz saves it again.`}</Notice>
         ) : null}
 
         <div className={FIELD}>
@@ -230,7 +231,7 @@ export function Composer({ draftId }: { draftId?: string }) {
           )}
           {/* Read aloud once, at the moment the text passes the limit or comes back under it. */}
           <span role="status" className="sr-only">
-            {over > 0 ? 'The text is now longer than 280 characters.' : null}
+            {over > 0 ? `The text is now longer than ${SHORT_LIMIT} characters.` : null}
           </span>
         </div>
       </div>

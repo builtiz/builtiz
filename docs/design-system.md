@@ -30,7 +30,9 @@ Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix
 | `not-posted` | `#FDECEE` / `#A3222F` | State: not posted, not saved, and buttons that delete |
 | Radius | 10px controls, 14px top bar, 16px cards | |
 | Shadow | `0 1px 2px rgba(27,29,34,0.05)` | Cards only |
-| Type | Schibsted Grotesk, 13px base | Served from the app itself |
+| Type | Schibsted Grotesk; `text-body` 13px, `text-lead` 15px, `text-title` 17px | Served from the app itself |
+| Sizes | `max-w-column` 680px, `w-menu` 212px, `w-list` 320px, `min-h-pane-header` 52px | A screen uses a named size, not a one-off pixel value |
+| Theme | Light only | Airy was designed as a light look. A dark one is an open decision, not built |
 
 State is always a pastel pair plus words. Color alone never carries meaning.
 
@@ -44,7 +46,9 @@ State is always a pastel pair plus words. Color alone never carries meaning.
 | `Section`, `SectionHeader`, `SectionBody`, `SectionFooter` | `section.tsx` | Every white card |
 | `EmptyState` | `empty-state.tsx` | Nothing here yet, loading, or could not load: a heading, a sentence, one way forward |
 | `Notice` | `notice.tsx` | A message that needs the person, with the buttons that act on it |
-| `ConfirmDialog` | `confirm-dialog.tsx` | Before anything that can't be undone. A question that names the action, and two buttons that name what they do |
+| `ConfirmDialog` | `confirm-dialog.tsx` | Only before what truly can't be undone. A question that names the action, and two buttons that name what they do |
+| Toast (`sonner`) | `ui/sonner.tsx` | One sentence and one action, such as "Draft deleted." with "Undo" |
+| `Skeleton` | `ui/skeleton.tsx` | Loading, in the shape of what is coming |
 | `PostEditor` | `post-editor.tsx` | Wherever a post's text is written |
 | `NotReady` | `not-ready.tsx` | A menu item whose screen is not built yet |
 | `Badge` (`posted`, `scheduled`, `needs-you`, `not-posted`) | `ui/badge.tsx` | Every state label |
@@ -68,6 +72,12 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 - **The things you work on are one click away, inside their place.** A place with many items shows two panes on a wide window: the list stays on the left, the open item is on the right. The list has its own scroll and search, so it works with 5 items or 200. On a narrow window there is one pane at a time, with a way back.
 - **A row says what and when, and holds its actions.** A list row shows the title, how long ago it was edited ("2 hours ago", which needs no time zone), the start of the text, and a "…" menu for its actions.
 - **One main action.** One blue button on a screen. Everything else is quiet.
+- **Undo, not a question.** An action that can be undone happens at once, with one sentence and "Undo" for 10 seconds. A dialog is only for what truly cannot be undone.
+- **A first visit is never empty.** With nothing yet, the screen opens ready to start: Write opens a blank draft with the cursor in it.
+- **A list is one stop for the keyboard.** Tab enters a list once; arrow keys, Home and End move inside it. The fields of a boxless page show focus with a line at their left.
+- **Loading keeps the shape.** While something loads, grey shapes stand where the content will be, so nothing jumps. A thing opened before shows at once.
+- **When a third pane opens, the list folds.** Menu, list, text and a preview do not fit at 1280 pixels. A later preview is a panel the person opens, and the list pane folds away while it is open.
+- **Motion is small.** 120 to 200 ms, on color and opacity only, and none for a person who asked for less motion.
 - **Search looks everywhere it says.** A search field looks through the whole thing (every title and all of the text), on the API, never only through what is on screen. No result says so and offers "Clear search".
 - **A shortcut is one key, and is shown.** `N` starts a new draft from anywhere; the key is shown next to the action. A shortcut never fires while the person is typing or a dialog is open.
 

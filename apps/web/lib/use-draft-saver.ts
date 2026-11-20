@@ -17,7 +17,18 @@ import {
   TEXT_MAX,
   writeBackup,
 } from './drafts';
-import { draftSaved } from './drafts-store';
+import { draftCreated, draftSaved } from './drafts-store';
+
+/** The saver of the draft that is open on screen, so a delete from the list can go through it. */
+let onScreenSaver: DraftSaver | null = null;
+
+/**
+ * Deletes a draft through its open composer: what was typed is saved first and
+ * saving stops. Null when that draft is not the open one.
+ */
+export function removeOpenDraft(id: string): Promise<boolean> | null {
+  return onScreenSaver?.snapshot().id === id ? onScreenSaver.remove() : null;
+}
 
 /**
  * Connects the draft saver (plain code, tested by itself) to the browser: the
@@ -37,7 +48,8 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
       storedLength,
       textMax: TEXT_MAX,
       onSaved: draftSaved,
-      onCreated: (id) => {
+      onCreated: (id, existed) => {
+        if (!existed) draftCreated();
         // The address now names the draft, so a reload opens it. The screen stays as it is.
         if (onScreen.current) window.history.replaceState(null, '', `/drafts/${id}`);
       },
@@ -53,6 +65,7 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
 
   useEffect(() => {
     onScreen.current = true;
+    onScreenSaver = saver;
     const send = () => void saver.flush();
     window.addEventListener('pagehide', send);
     window.addEventListener('online', send);
@@ -60,6 +73,7 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
       window.removeEventListener('pagehide', send);
       window.removeEventListener('online', send);
       onScreen.current = false;
+      if (onScreenSaver === saver) onScreenSaver = null;
       // Leaving the screen sends what is not saved yet. The kept text stays until the API has it.
       send();
     };

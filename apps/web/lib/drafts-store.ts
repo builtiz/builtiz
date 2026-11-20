@@ -46,12 +46,10 @@ export function excerptOf(text: string): string {
 /** Reads the list again. `quiet` keeps what is on screen until the answer is here. */
 export function loadDrafts(quiet = false): void {
   const mine = ++asked;
-  const words = state.search;
   if (!quiet) set({ status: 'loading' });
-  listDrafts(words).then(
-    (drafts) => {
-      if (mine !== asked) return;
-      set({ status: 'ready', drafts, ...(words.trim() === '' ? { total: drafts.length } : {}) });
+  listDrafts(state.search).then(
+    ({ drafts, total }) => {
+      if (mine === asked) set({ status: 'ready', drafts, total });
     },
     (problem: unknown) => {
       if (mine === asked) set({ status: isTurnedOff(problem) ? 'turned_off' : 'failed' });
@@ -71,19 +69,17 @@ export function draftSaved(draft: { id: string; title: string; text: string; upd
   const row: DraftSummary = { id: draft.id, title: draft.title, excerpt: excerptOf(draft.text), updatedAt: draft.updatedAt };
   const known = state.drafts.some((existing) => existing.id === draft.id);
   // While searching, a draft that is not in the results may not match them, so it is not added.
-  if (!known && state.search.trim() !== '') {
-    if (state.total !== null) set({ total: state.total + 1 });
-    return;
-  }
-  set({
-    drafts: [row, ...state.drafts.filter((existing) => existing.id !== draft.id)],
-    ...(known || state.total === null ? {} : { total: state.total + 1 }),
-  });
+  if (!known && state.search.trim() !== '') return;
+  set({ drafts: [row, ...state.drafts.filter((existing) => existing.id !== draft.id)] });
 }
 
-/** A draft was deleted: its row goes, with no request. */
+/** A new draft got its place in the API: there is one more. */
+export function draftCreated(): void {
+  if (state.total !== null) set({ total: state.total + 1 });
+}
+
+/** A draft was deleted: its row goes and there is one fewer, with no request. Call it once for each delete. */
 export function draftRemoved(id: string): void {
-  if (!state.drafts.some((draft) => draft.id === id)) return;
   set({ drafts: state.drafts.filter((draft) => draft.id !== id), ...(state.total === null ? {} : { total: Math.max(0, state.total - 1) }) });
 }
 

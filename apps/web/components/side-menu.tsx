@@ -69,8 +69,7 @@ export function SideMenu() {
               {item.label}
               {item.href === '/' && draftCount ? (
                 <span className="ml-2 text-xs font-normal text-muted-foreground md:ml-auto">
-                  {/* The list holds 200 at most, so 200 may mean more. */}
-                  {draftCount >= 200 ? '200+' : draftCount}
+                  {draftCount}
                 </span>
               ) : null}
             </Link>

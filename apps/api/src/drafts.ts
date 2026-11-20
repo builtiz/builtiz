@@ -1,5 +1,5 @@
 import { draftVersions, drafts, inTransaction, type Database, type TxDatabase } from '@builtiz/db';
-import { and, desc, eq, ilike, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, isNotNull, isNull, or, sql } from 'drizzle-orm';
 
 /** A draft as the API answers it: its own shape, never a table row. */
 export interface DraftView {
@@ -169,6 +169,15 @@ export async function updateDraft(
     if (!draft) throw new Error('The saved draft could not be read back.');
     return { kind: 'saved', draft };
   });
+}
+
+/** How many drafts the account has, whatever a search shows. */
+export async function countDrafts(db: Reader, accountId: string): Promise<number> {
+  const [row] = await db
+    .select({ total: count() })
+    .from(drafts)
+    .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt)));
+  return row?.total ?? 0;
 }
 
 /** Marks the draft deleted. Its row stays, hidden from every read. False when there was nothing to delete. */

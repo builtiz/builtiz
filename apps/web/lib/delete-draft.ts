@@ -3,6 +3,7 @@
 import { toast } from 'sonner';
 import { deleteDraft, forgetBackups, isNotFound, restoreDraft } from './drafts';
 import { draftRemoved, loadDrafts } from './drafts-store';
+import { removeOpenDraft } from './use-draft-saver';
 
 /** After a delete: one sentence and Undo, for 10 seconds (docs/ui-copy.md, "Toast with Undo"). */
 export function offerUndo(id: string): void {
@@ -12,7 +13,7 @@ export function offerUndo(id: string): void {
       onClick: () => {
         restoreDraft(id).then(
           () => loadDrafts(true),
-          () => toast("Builtiz couldn't bring this draft back. Try again from the list."),
+          () => toast("Builtiz couldn't bring this draft back. Nothing was changed."),
         );
       },
     },
@@ -21,12 +22,21 @@ export function offerUndo(id: string): void {
 
 /** Deletes a draft from a list at once, with Undo. A delete can be undone, so it asks no question first. */
 export async function deleteWithUndo(id: string): Promise<boolean> {
-  try {
-    await deleteDraft(id);
-  } catch (problem) {
-    if (!isNotFound(problem)) {
+  // The open draft is deleted through its composer, which saves what was typed first.
+  const throughComposer = removeOpenDraft(id);
+  if (throughComposer) {
+    if (!(await throughComposer)) {
       toast("Builtiz couldn't delete this draft. Nothing was deleted.");
       return false;
+    }
+  } else {
+    try {
+      await deleteDraft(id);
+    } catch (problem) {
+      if (!isNotFound(problem)) {
+        toast("Builtiz couldn't delete this draft. Nothing was deleted.");
+        return false;
+      }
     }
   }
   forgetBackups(id);

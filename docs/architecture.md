@@ -39,10 +39,11 @@ A draft is one thing to say, before it is approved or has a time. Nothing here r
 | Route | Does |
 |---|---|
 | `POST /api/drafts {id?, title?, text?}` | Saves a new draft. The caller may choose the `id` (a UUID): the same request sent again answers the first draft (200) and makes no second one |
-| `GET /api/drafts?q=` | The account's drafts, newest edit first, each with the first 140 characters of its text. At most 200, no pages yet. With `q`, only drafts whose title or text holds those words, in any letter case; `%` and `_` are plain characters |
+| `GET /api/drafts?q=` | The account's drafts, newest edit first, each with the first 140 characters of its text. At most 200, no pages yet, with `total`, the count of all the account's drafts. With `q`, only drafts whose title or text holds those words, in any letter case; `%` and `_` are plain characters |
 | `GET /api/drafts/:id` | One draft: `id`, `title`, `text`, `revision`, `createdAt`, `updatedAt` |
 | `PATCH /api/drafts/:id {title?, text?, revision}` | Saves a change to the revision the caller read |
 | `DELETE /api/drafts/:id` | Sets `deleted_at`. The row stays and is hidden from every read |
+| `POST /api/drafts/:id/restore` | Undoes a delete: the draft is back as it was |
 
 Rules, each with a test (`apps/api/test/drafts.test.ts`):
 
@@ -50,7 +51,7 @@ Rules, each with a test (`apps/api/test/drafts.test.ts`):
 - **Two saves at once: a stale save is refused.** `revision` goes up by one on every save. A save runs `UPDATE … WHERE revision = $n` in a transaction, so of several saves made at the same moment one wins and the others answer 409 with a plain sentence. The API never replaces a newer text with an older copy. The composer then asks the person which text to keep; that part is checked by hand, not by a test.
 - **Limits.** A title holds 120 characters and a text 10,000, counted as the database counts them (an emoji is 1 or more). The API refuses more in plain words, and a check constraint on each column is the backstop. Text the database cannot hold (a NUL character, half of an emoji) is refused the same way. The 280 the composer counts against is a constant in `apps/web/lib/drafts.ts` until the network rules exist; the editor marks the text past it.
 
-The composer (`apps/web/components/composer.tsx`) saves 0.8 seconds after typing stops, one save at a time. Until the API has the text it is also kept in the browser's local storage, when the browser allows that, so a failed save, a reload or a closed tab keeps the text in that browser; it is sent again when the draft is next opened there. Kept text is sent with the revision it was typed on, so if the draft changed in between, the person is asked which text to keep. If the draft is gone, the kept text is shown with a button to save it as a new draft.
+The saving rules are plain code in `apps/web/lib/draft-saver.ts`, with their own tests (`draft-saver.test.ts`, run by `pnpm test`); the composer only shows what the saver says. One list of drafts lives in the browser (`drafts-store.ts`): the Write screen and the menu's count read it, and a save changes one row in it without reading the list again. The saver saves 0.8 seconds after typing stops, one save at a time, and tries a failed save again by itself after 2, 5 and 15 seconds. Until the API has the text it is also kept in the browser's local storage, when the browser allows that, so a failed save, a reload or a closed tab keeps the text in that browser; it is sent again when the draft is next opened there. Kept text is sent with the revision it was typed on, so if the draft changed in between, the person is asked which text to keep. If the draft is gone, the kept text is shown with a button to save it as a new draft.
 
 ## Queue
 
@@ -90,7 +91,7 @@ TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Sup
 
 There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. It takes up to two values, so a rotation drops no request. A self-hosted copy leaves it unset.
 
-The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` (with its search words) and `/api/drafts/<id>`, only JSON bodies, and only calls whose `Origin` (when a browser sends one) is the web app itself. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
+The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` (with its search words), `/api/drafts/<id>` and `POST /api/drafts/<id>/restore`, only JSON bodies, and only calls whose `Origin` (when a browser sends one) is the web app itself. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
 
 ## Request bodies
 
@@ -103,7 +104,7 @@ The API reads JSON bodies itself (`request-body.ts`, 100 KB at most), so a body 
 ## Known gaps
 
 - A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
-- The list of drafts has no pages (200 at most). The web app has no tests of its own: the composer's saving and the proxy's checks were checked by hand in a browser and with `curl`. A test runner for the web app is not in the stack yet.
+- The list of drafts has no pages (200 at most). The web app's tests cover the saving rules only; the screens themselves and the proxy's checks were checked by hand in a browser and with `curl`.
 - New tables are not given row-level security by their migration. On the hosted copy it is turned on by hand, as for the first three tables.
 - The claim lives on `posts`; it moves to post targets (one per connected account) when sign-in and connections exist. The first migration was regenerated on 19 Nov, which is fine only because no database is deployed yet.
 - Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.

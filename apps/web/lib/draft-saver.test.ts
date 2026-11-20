@@ -11,22 +11,35 @@ class Problem extends Error {
 function fakeApi() {
   const drafts = new Map<string, DraftData>();
   const calls: string[] = [];
-  let failNext: number | null = null;
+  let failNext: { status: number; call?: string } | null = null;
   let hold: Promise<void> | null = null;
-  const maybeFail = () => {
-    if (failNext !== null) {
-      const status = failNext;
+  let loseAnswer = false;
+  const maybeFail = (call: string) => {
+    if (failNext !== null && (failNext.call === undefined || failNext.call === call)) {
+      const { status } = failNext;
       failNext = null;
       throw new Problem(status);
     }
+  };
+  const maybeHold = async () => {
+    const mine = hold;
+    if (!mine) return;
+    // Taken by this call: the next call is not held unless the test asks again.
+    hold = null;
+    await mine;
   };
   let clock = 0;
   const stamp = () => new Date(Date.UTC(2026, 10, 20, 12, 0, clock++)).toISOString();
   return {
     drafts,
     calls,
-    failNextWith(status: number) {
-      failNext = status;
+    /** The next call fails. With `call`, the next call of that kind (read, create, save, remove). */
+    failNextWith(status: number, call?: string) {
+      failNext = { status, ...(call ? { call } : {}) };
+    },
+    /** The next create reaches the API, but its answer never arrives. */
+    loseNextCreateAnswer() {
+      loseAnswer = true;
     },
     /** The next call waits until the returned function is called. */
     holdNext() {
@@ -42,25 +55,30 @@ function fakeApi() {
     api: {
       async read(id: string) {
         calls.push(`read ${id}`);
-        maybeFail();
+        await maybeHold();
+        maybeFail('read');
         const draft = drafts.get(id);
         if (!draft) throw new Problem(404);
         return { ...draft };
       },
       async create(input: { id: string; title: string; text: string }) {
         calls.push(`create ${input.id}`);
-        if (hold) await hold.then(() => (hold = null));
-        maybeFail();
+        await maybeHold();
+        maybeFail('create');
         const existing = drafts.get(input.id);
         if (existing) return { draft: { ...existing }, existed: true };
         const draft = { ...input, revision: 1, updatedAt: stamp() };
         drafts.set(input.id, draft);
+        if (loseAnswer) {
+          loseAnswer = false;
+          throw new Problem(502);
+        }
         return { draft: { ...draft }, existed: false };
       },
       async save(id: string, change: { title: string; text: string; revision: number }) {
         calls.push(`save ${id} r${change.revision}`);
-        if (hold) await hold.then(() => (hold = null));
-        maybeFail();
+        await maybeHold();
+        maybeFail('save');
         const draft = drafts.get(id);
         if (!draft) throw new Problem(404);
         if (draft.revision !== change.revision) throw new Problem(409);
@@ -70,7 +88,7 @@ function fakeApi() {
       },
       async remove(id: string) {
         calls.push(`remove ${id}`);
-        maybeFail();
+        maybeFail('remove');
         if (!drafts.delete(id)) throw new Problem(404);
       },
     },
@@ -401,27 +419,175 @@ describe('limits and odd characters', () => {
 });
 
 describe('deleting', () => {
-  it('stops saving and forgets every kept copy', async () => {
+  it('sends what was typed first, so Undo brings back the newest text, then forgets every kept copy', async () => {
     const { saver, server, kept } = setup();
     server.put({ id: 'a', text: 'v1' });
     await saver.open('a');
-    saver.change({ text: 'v2, not saved yet' });
+    saver.change({ text: 'v2, typed a moment before delete' });
     expect(await saver.remove()).toBe(true);
-    await settle(5_000);
-    expect(server.drafts.has('a')).toBe(false);
+    expect(server.calls.slice(-2)).toEqual(['save a r1', 'remove a']);
     expect(kept.size).toBe(0);
-    expect(server.calls.filter((call) => call.startsWith('save'))).toHaveLength(0);
+
+    await settle(5_000);
+    expect(server.calls.filter((call) => call.startsWith('save'))).toHaveLength(1);
+  });
+
+  it('waits for a save that is running before it deletes', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    const release = server.holdNext();
+    saver.change({ text: 'v2' });
+    await settle(800);
+    const removing = saver.remove();
+    await settle();
+    expect(server.calls).not.toContain('remove a');
+    release();
+    expect(await removing).toBe(true);
+    expect(server.calls.slice(-2)).toEqual(['save a r1', 'remove a']);
+  });
+
+  it('forgets the kept copy of a first save, too', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'v1' });
+    kept.set('new', { id: 'a', title: '', text: 'v1', revision: null });
+    await saver.open('a');
+    kept.set('new', { id: 'a', title: '', text: 'left behind', revision: null });
+    expect(await saver.remove()).toBe(true);
+    expect(kept.size).toBe(0);
   });
 
   it('carries on saving when the delete fails', async () => {
     const { saver, server } = setup();
     server.put({ id: 'a', text: 'v1' });
     await saver.open('a');
-    saver.change({ text: 'v2' });
-    server.failNextWith(500);
+    server.failNextWith(500, 'remove');
     expect(await saver.remove()).toBe(false);
+    saver.change({ text: 'v2' });
     await settle(800);
     expect(server.drafts.get('a')).toMatchObject({ text: 'v2', revision: 2 });
+  });
+});
+
+describe('answers that arrive late or not at all', () => {
+  it('a first save whose answer is lost is not mistaken for a change made somewhere else', async () => {
+    const { saver, server, kept } = setup();
+    await saver.open(null);
+    server.loseNextCreateAnswer();
+    saver.change({ text: 'first words' });
+    await settle(800);
+    expect(saver.snapshot().saveState).toBe('failed');
+    // The id is kept with the text, so a reload would send the same request again.
+    expect(kept.get('new')).toMatchObject({ id: 'id-1', text: 'first words' });
+
+    saver.change({ text: 'first words, and more' });
+    await settle(800);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', other: null });
+    expect(server.drafts.size).toBe(1);
+    expect(server.drafts.get('id-1')).toMatchObject({ text: 'first words, and more', revision: 2 });
+  });
+
+  it('keeps the newest text in the browser while an older save is still running', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    const release = server.holdNext();
+    saver.change({ text: 'v2' });
+    await settle(800);
+    saver.change({ text: 'v3, typed during the save' });
+    release();
+    // The first save is done, the second has not answered: v3 must still be kept.
+    const second = server.holdNext();
+    await settle();
+    expect(kept.get('a')).toMatchObject({ text: 'v3, typed during the save' });
+    second();
+    await settle();
+    expect(kept.size).toBe(0);
+    expect(server.drafts.get('a')?.text).toBe('v3, typed during the save');
+  });
+
+  it('a slow fresh copy never replaces text typed and saved meanwhile', async () => {
+    const first = setup();
+    first.server.put({ id: 'a', text: 'v1' });
+    await first.saver.open('a');
+
+    const again = createDraftSaver({ ...setupDepsFrom(first), saveAfterMs: 10 });
+    const releaseRead = first.server.holdNext();
+    const opening = again.open('a');
+    expect(again.snapshot().text).toBe('v1');
+    again.change({ text: 'v1 and a new sentence' });
+    await settle(10);
+    // The save could not start: the held read came first. Let the read finish, then the save.
+    releaseRead();
+    await opening;
+    await settle(10);
+
+    expect(again.snapshot()).toMatchObject({ text: 'v1 and a new sentence', saveState: 'saved' });
+    expect(first.server.drafts.get('a')).toMatchObject({ text: 'v1 and a new sentence', revision: 2 });
+  });
+
+  it('opening the same draft twice in a row (as React does in development) still reads it once and shows it', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'v1' });
+    const first = saver.open('a');
+    const second = saver.open('a');
+    await Promise.all([first, second]);
+    expect(saver.snapshot()).toMatchObject({ phase: 'ready', text: 'v1' });
+    expect(server.calls.filter((call) => call === 'read a')).toHaveLength(1);
+  });
+
+  it('typing again after failed tries starts the tries over', async () => {
+    const { saver, server } = setup({ retryAfterMs: [100] });
+    server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    const realSave = server.api.save;
+    let tries = 0;
+    server.api.save = async () => {
+      tries += 1;
+      throw new Problem(500);
+    };
+    saver.change({ text: 'v2' });
+    await settle(800 + 100 + 5_000);
+    expect(tries).toBe(2);
+    saver.change({ text: 'v3' });
+    await settle(800 + 100 + 5_000);
+    expect(tries).toBe(4);
+    server.api.save = realSave;
+  });
+
+  it('says so when the newer text cannot be read for the stale choice, and the choice works later', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    server.put({ id: 'a', text: 'theirs', revision: 2 });
+    saver.change({ text: 'mine' });
+    await settle(800);
+    server.failNextWith(500, 'read');
+    await saver.settle('mine');
+    expect(saver.snapshot()).toMatchObject({ saveState: 'stale', settleFailed: true });
+    await saver.settle('mine');
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', settleFailed: false });
+    expect(server.drafts.get('a')?.text).toBe('mine');
+  });
+
+  it('gives up choosing new ids after a few are taken', async () => {
+    const { saver, server } = setup({ retryAfterMs: [] });
+    await saver.open(null);
+    server.api.create = async (input) => {
+      server.calls.push(`create ${input.id}`);
+      throw new Problem(409);
+    };
+    saver.change({ text: 'hi' });
+    await settle(800);
+    expect(server.calls).toEqual(['create id-1', 'create id-2', 'create id-3']);
+  });
+
+  it('a new draft emptied again leaves nothing kept', async () => {
+    const { saver, kept } = setup();
+    await saver.open(null);
+    saver.change({ text: 'x' });
+    saver.change({ text: '' });
+    expect(kept.size).toBe(0);
   });
 });
 

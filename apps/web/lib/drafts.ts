@@ -70,9 +70,9 @@ export function storable(text: string): string {
 /** Characters as the API counts them for its limit. */
 export const storedLength = (text: string) => Array.from(text).length;
 
-/** Every draft, or only those whose title or text holds `search`. */
+/** Every draft, or only those whose title or text holds `search`. `total` counts every draft either way. */
 export const listDrafts = (search = '') =>
-  call<{ drafts: DraftSummary[] }>(search.trim() ? `?q=${encodeURIComponent(search.trim())}` : '').then((answer) => answer.drafts);
+  call<{ drafts: DraftSummary[]; total: number }>(search.trim() ? `?q=${encodeURIComponent(search.trim())}` : '');
 export const readDraft = (id: string) => call<Draft>(`/${id}`);
 /**
  * Safe to send again: the same `id` answers the first draft. `existed` is true

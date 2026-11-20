@@ -13,6 +13,7 @@ Builtiz is the marketing platform for solo builders: it drafts posts in the buil
 Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`, then `cp .env.example .env`.
 
 - `pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`).
+- **Tests empty the tables they use.** Never run them on a database someone is trying the app on: give tests their own database, and the running app another.
 - `pnpm check:copy` checks the words people see against `docs/ui-copy.md`.
 - `pnpm db:generate` after changing `packages/db/src/schema.ts`; commit the generated migration.
 - `pnpm db:migrate` applies migrations (needs a build first).
@@ -24,12 +25,25 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - **Exactly once:** a post goes out once or is marked failed, never twice. Publishing claims a post with a conditional status update before calling a network; keep that claim, and add a test for any new path to a network.
 - **Queue behind one module:** only `packages/queue` imports pg-boss. Everything else calls its functions.
 - **One region:** API, worker and database run in the same region. The worker connects to Postgres directly; the API uses the pooler. Browsers upload media straight to object storage.
-- **Stack:** decided 18 Nov 2026; the register row and Blueprint section 3 hold it. Ask before adding a framework, a dependency or a service that is not in it.
+- **Stack:** decided 18 Nov 2026; the register row and Blueprint section 3 hold it. Ask before adding a framework, a dependency or a service that is not in it. The web app's base (20 Nov: Tailwind, shadcn/ui on Radix, Lexical) is in `docs/design-system.md`; inside the web app, use a maintained library before building a piece by hand, check its licence fits AGPL-3.0, and name it in the pull request.
 - **One product, one look:** every screen is built from the shared components and tokens in `docs/design-system.md`. A screen never writes its own colors or button styles; a missing piece is added there first.
 - **Plain words for users:** UI and email text, and API and MCP answers, follow `docs/ui-copy.md`: plain English for a busy reader with English as a second language, in its glossary words. Never show internal terms, error codes or a network's raw error text.
 - **Postiz** is a source of ideas and behaviour. All code here is written fresh. Never copy its code.
 - **Deep dive before building:** the design docs are a starting point, not a spec. Before building any screen or feature, research it again: the network's and vendors' current docs, how competitors behave, the failure cases, the words users see, and the completeness checklist. Write a short brief (what it does, its states and failures, its text, its tests, its connected pieces), bring Chintan the open questions, then build one component at a time, each with its tests. Fix the design docs where the deep dive proves them wrong.
 - **Connected pieces:** before building a feature, list what else it touches (landing page, public docs, self-host guide, MCP server, a listing), and bring the list to Chintan to approve. Build nothing connected until approved. If there are none, say "no connected pieces".
+
+## Building a screen
+
+Each rule here is a mistake already made once on slice 1. Follow them in order, and say in the pull request what was done for each.
+
+1. **Study before you design.** Look at 10 or more screens of the best products for the same job (Mobbin is connected). Write down the patterns they share and build from those. Say plainly what you studied; never call one quick search research. Choosing libraries is not design.
+2. **Look ahead.** List what later slices add to this screen, and check that all of it fits at 1280 pixels wide and at 375. Decide now where it will go.
+3. **Stress it before you build it.** Picture it with 0 items (the first visit), 1, and 200; with very long text; with the keyboard only; on a phone; with a save or a load that fails. A first visit must never be an empty screen with nothing to do.
+4. **The menu holds places, never the person's content.** The rest of how screens behave is in `docs/design-system.md`. A screen is built only from its components and tokens.
+5. **Rules that protect a person's work live in plain code with tests,** not inside a component (`apps/web/lib/draft-saver.ts` is the model). A component only shows what that code says.
+6. **Prefer Undo to a question.** If an action can be undone, do it at once and offer Undo. Ask first only when it truly cannot be undone.
+7. **Look at it in a browser, wide and narrow,** and use every path yourself before saying it is done. In the report, keep three lists apart: proven by a test, checked by hand, not checked.
+8. **Get other eyes on it.** After a large change to a screen, run the UX, design and frontend audits and one independent code review (a fresh agent, given the code and not your conclusions). Fix what they call must-fix before asking Chintan to look.
 
 ## Branches and deploys
 

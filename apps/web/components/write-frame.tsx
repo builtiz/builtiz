@@ -39,11 +39,13 @@ export function WriteFrame({ children }: { children: ReactNode }) {
 
   // Nobody should meet an empty screen: with no drafts at all, a blank draft is ready to type in.
   useEffect(() => {
-    if (status === 'ready' && total === 0 && path === '/') router.replace('/drafts/new');
-  }, [path, router, status, total]);
+    if (status === 'ready' && total === 0 && drafts.length === 0 && !searching && path === '/') router.replace('/drafts/new');
+  }, [drafts.length, path, router, searching, status, total]);
 
   const moveInList = useCallback(
     (event: KeyboardEvent<HTMLUListElement>) => {
+      // Only from a row itself. Keys pressed in a row's open menu belong to the menu.
+      if (!(event.target as HTMLElement).matches('[data-row]')) return;
       const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
       const edge = event.key === 'Home' ? 0 : event.key === 'End' ? drafts.length - 1 : null;
       if (step === 0 && edge === null) return;
@@ -78,9 +80,10 @@ export function WriteFrame({ children }: { children: ReactNode }) {
 
   const remove = useCallback(
     async (id: string) => {
-      // The open draft leaves the screen first, so it stops saving before it is deleted.
+      if (!(await deleteWithUndo(id))) return;
       if (id === openId) router.push('/');
-      await deleteWithUndo(id);
+      // The keyboard stays in the list: focus moves to the row that took the deleted one's place.
+      requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[data-row][tabindex="0"]')?.focus());
     },
     [openId, router],
   );
