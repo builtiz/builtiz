@@ -66,6 +66,8 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 - **The things you work on are one click away.** The newest drafts are in the side menu, so moving between them never needs the list first.
 - **A row says what and when, and holds its actions.** A list row shows the title, how long ago it was edited ("2 hours ago", which needs no time zone), the start of the text, and a "…" menu for its actions.
 - **One main action.** One blue button on a screen. Everything else is quiet.
+- **Search looks everywhere it says.** A search field looks through the whole thing (every title and all of the text), on the API, never only through what is on screen. No result says so and offers "Clear search".
+- **A shortcut is one key, and is shown.** `N` starts a new draft from anywhere; the key is shown next to the action. A shortcut never fires while the person is typing or a dialog is open.
 
 ## Adding a piece
 

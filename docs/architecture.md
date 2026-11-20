@@ -39,7 +39,7 @@ A draft is one thing to say, before it is approved or has a time. Nothing here r
 | Route | Does |
 |---|---|
 | `POST /api/drafts {id?, title?, text?}` | Saves a new draft. The caller may choose the `id` (a UUID): the same request sent again answers the first draft (200) and makes no second one |
-| `GET /api/drafts` | The account's drafts, newest edit first, each with the first 140 characters of its text. At most 200, no pages yet |
+| `GET /api/drafts?q=` | The account's drafts, newest edit first, each with the first 140 characters of its text. At most 200, no pages yet. With `q`, only drafts whose title or text holds those words, in any letter case; `%` and `_` are plain characters |
 | `GET /api/drafts/:id` | One draft: `id`, `title`, `text`, `revision`, `createdAt`, `updatedAt` |
 | `PATCH /api/drafts/:id {title?, text?, revision}` | Saves a change to the revision the caller read |
 | `DELETE /api/drafts/:id` | Sets `deleted_at`. The row stays and is hidden from every read |
@@ -90,7 +90,7 @@ TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Sup
 
 There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. It takes up to two values, so a rotation drops no request. A self-hosted copy leaves it unset.
 
-The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` and `/api/drafts/<id>`, only JSON bodies, and only calls whose `Origin` (when a browser sends one) is the web app itself. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
+The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` (with its search words) and `/api/drafts/<id>`, only JSON bodies, and only calls whose `Origin` (when a browser sends one) is the web app itself. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
 
 ## Request bodies
 

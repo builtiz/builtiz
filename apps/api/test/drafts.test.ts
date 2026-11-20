@@ -256,6 +256,38 @@ describe('the list of drafts', () => {
   });
 });
 
+describe('searching the drafts', () => {
+  it('finds drafts by words in the title or anywhere in the text, whatever the letter case', async () => {
+    await http().post('/api/drafts').send({ title: 'CSV import launch', text: 'Shipped today.' }).expect(201);
+    await http().post('/api/drafts').send({ title: 'Pricing', text: `${'filler '.repeat(60)}and a csv export at the very end` }).expect(201);
+    await http().post('/api/drafts').send({ title: 'Hiring', text: 'Nothing about files.' }).expect(201);
+
+    const found = await http().get('/api/drafts').query({ q: 'CSV' }).expect(200);
+    expect(found.body.drafts.map((d: { title: string }) => d.title).sort()).toEqual(['CSV import launch', 'Pricing']);
+    expect((await http().get('/api/drafts').query({ q: '  hiring ' })).body.drafts).toHaveLength(1);
+    expect((await http().get('/api/drafts').query({ q: 'no such words' })).body.drafts).toEqual([]);
+    expect((await http().get('/api/drafts').query({ q: '   ' })).body.drafts).toHaveLength(3);
+  });
+
+  it('reads %, _ and \\ as plain characters, not as wildcards', async () => {
+    await http().post('/api/drafts').send({ title: 'Up 50% this week' }).expect(201);
+    await http().post('/api/drafts').send({ title: 'snake_case names' }).expect(201);
+    await http().post('/api/drafts').send({ title: 'Plain title' }).expect(201);
+
+    expect((await http().get('/api/drafts').query({ q: '%' })).body.drafts.map((d: { title: string }) => d.title)).toEqual(['Up 50% this week']);
+    expect((await http().get('/api/drafts').query({ q: '_' })).body.drafts.map((d: { title: string }) => d.title)).toEqual(['snake_case names']);
+    expect((await http().get('/api/drafts').query({ q: '\\' })).body.drafts).toEqual([]);
+  });
+
+  it("never finds a deleted draft or another account's draft", async () => {
+    await otherAccountsDraft('secret csv plans');
+    const gone = await http().post('/api/drafts').send({ text: 'csv, deleted' }).expect(201);
+    await http().delete(`/api/drafts/${gone.body.id}`).expect(204);
+    expect((await http().get('/api/drafts').query({ q: 'csv' })).body.drafts).toEqual([]);
+    expect((await listDrafts(handle.db, OTHER_ACCOUNT, 'csv')).map((d) => d.excerpt)).toEqual(['secret csv plans']);
+  });
+});
+
 describe('the short piece of text in the list', () => {
   it('is one line, and never cuts an emoji in half', async () => {
     await http().post('/api/drafts').send({ text: '  first line\n\n  second\tline  ' }).expect(201);

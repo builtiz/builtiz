@@ -49,8 +49,13 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   if (secret) headers.set('x-builtiz-proxy-secret', secret);
   if (hasBody) headers.set('content-type', 'application/json');
 
+  const target = new URL(`/api/drafts${id ? `/${id}` : ''}`, base);
+  // The list takes search words. No other part of the address is passed on.
+  const search = request.nextUrl.searchParams.get('q');
+  if (search && !id && request.method === 'GET') target.searchParams.set('q', search);
+
   try {
-    const upstream = await fetch(new URL(`/api/drafts${id ? `/${id}` : ''}`, base), {
+    const upstream = await fetch(target, {
       method: request.method,
       headers,
       ...(hasBody ? { body: await request.text() } : {}),

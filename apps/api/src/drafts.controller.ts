@@ -11,6 +11,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Res,
 } from '@nestjs/common';
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
@@ -61,9 +62,10 @@ function parseContent(body: unknown): { fields: Record<string, unknown>; title?:
 export class DraftsController {
   constructor(@Inject(DB) private readonly db: Database) {}
 
+  /** Every draft, or with `?q=` only the drafts whose title or text holds those words. */
   @Get()
-  async list(): Promise<{ drafts: DraftSummary[] }> {
-    return { drafts: await listDrafts(this.db, currentAccount()) };
+  async list(@Query('q') q: unknown): Promise<{ drafts: DraftSummary[] }> {
+    return { drafts: await listDrafts(this.db, currentAccount(), typeof q === 'string' ? q : '') };
   }
 
   /**

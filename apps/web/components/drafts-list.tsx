@@ -1,21 +1,27 @@
 'use client';
 
-import { Ellipsis } from 'lucide-react';
+import { Ellipsis, Search } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import {
   announceDraftsChanged,
+  createDraft,
   deleteDraft,
+  forgetBackups,
   isNotFound,
   isTurnedOff,
   listDrafts,
+  readDraft,
+  TITLE_MAX,
   timeAgo,
   type DraftSummary,
 } from '../lib/drafts';
 import { ConfirmDialog } from './confirm-dialog';
 import { EmptyState } from './empty-state';
+import { Notice } from './notice';
 import { Section, SectionHeader } from './section';
 import { TopBar } from './top-bar';
 
@@ -28,14 +34,51 @@ export function DraftsList() {
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
 
-  const load = useCallback((quiet = false) => {
+  const [search, setSearch] = useState('');
+  const [duplicateFailed, setDuplicateFailed] = useState(false);
+  /** The newest request wins: an older answer that arrives late is ignored. */
+  const asked = useRef(0);
+  const searching = search.trim() !== '';
+
+  const load = useCallback((quiet = false, words = '') => {
+    const mine = ++asked.current;
     if (!quiet) setState({ kind: 'loading' });
-    listDrafts().then(
-      (drafts) => setState({ kind: 'ready', drafts }),
-      (problem: unknown) => setState({ kind: isTurnedOff(problem) ? 'turned_off' : 'failed' }),
+    listDrafts(words).then(
+      (drafts) => {
+        if (mine === asked.current) setState({ kind: 'ready', drafts });
+      },
+      (problem: unknown) => {
+        if (mine === asked.current) setState({ kind: isTurnedOff(problem) ? 'turned_off' : 'failed' });
+      },
     );
   }, []);
   useEffect(() => load(), [load]);
+
+  const changeSearch = useCallback(
+    (words: string) => {
+      setSearch(words);
+      load(true, words);
+    },
+    [load],
+  );
+
+  /** Makes a second draft with the same title and text. */
+  const duplicate = useCallback(
+    async (id: string) => {
+      setDuplicateFailed(false);
+      try {
+        const original = await readDraft(id);
+        const title = original.title ? `Copy of ${original.title}`.slice(0, TITLE_MAX) : '';
+        await createDraft({ id: crypto.randomUUID(), title, text: original.text });
+      } catch {
+        setDuplicateFailed(true);
+        return;
+      }
+      announceDraftsChanged();
+      load(true, search);
+    },
+    [load, search],
+  );
 
   const confirmDelete = useCallback(async () => {
     if (!doomed) return;
@@ -50,27 +93,42 @@ export function DraftsList() {
         return;
       }
     }
-    try {
-      window.localStorage.removeItem(`builtiz:draft:${doomed.id}`);
-    } catch {
-      // Nothing kept for it.
-    }
+    forgetBackups(doomed.id);
     setDeleting(false);
     setDoomed(null);
     announceDraftsChanged();
-    load(true);
-  }, [doomed, load]);
+    load(true, search);
+  }, [doomed, load, search]);
 
   const count = state.kind === 'ready' ? state.drafts.length : 0;
   return (
     <>
-      <TopBar title="Write" state={count > 0 ? <span className="text-muted-foreground">{count === 1 ? '1 draft' : `${count} drafts`}</span> : null}>
+      <TopBar title="Write" state={count > 0 && !searching ? <span className="text-muted-foreground">{count === 1 ? '1 draft' : `${count} drafts`}</span> : null}>
         <Button asChild>
           <Link href="/drafts/new">New draft</Link>
         </Button>
       </TopBar>
       <Section aria-label="Your drafts" aria-busy={state.kind === 'loading'}>
-        <SectionHeader title="Your drafts" />
+        <SectionHeader title="Your drafts">
+          {state.kind === 'ready' && (count > 0 || searching) ? (
+            <div className="relative w-full max-w-60">
+              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={search}
+                aria-label="Search your drafts"
+                placeholder="Search your drafts"
+                className="h-8 pl-8 text-[13px] md:text-[13px]"
+                onChange={(event) => changeSearch(event.target.value)}
+              />
+            </div>
+          ) : null}
+        </SectionHeader>
+        {duplicateFailed ? (
+          <div className="px-3 pt-3">
+            <Notice tone="not-posted">Builtiz couldn't duplicate this draft. Nothing was changed. Try again.</Notice>
+          </div>
+        ) : null}
         {state.kind === 'loading' ? (
           <EmptyState role="status">
             <p className="text-muted-foreground">Loading your drafts…</p>
@@ -81,7 +139,7 @@ export function DraftsList() {
             role="alert"
             title="Builtiz couldn't load your drafts"
             action={
-              <Button variant="secondary" onClick={() => load()}>
+              <Button variant="secondary" onClick={() => load(false, search)}>
                 Try again
               </Button>
             }
@@ -94,7 +152,19 @@ export function DraftsList() {
             <p>This copy of Builtiz can't save drafts yet. Nothing was changed.</p>
           </EmptyState>
         ) : null}
-        {state.kind === 'ready' && count === 0 ? (
+        {state.kind === 'ready' && count === 0 && searching ? (
+          <EmptyState
+            title="No draft has these words"
+            action={
+              <Button variant="secondary" onClick={() => changeSearch('')}>
+                Clear search
+              </Button>
+            }
+          >
+            <p>Builtiz looked in every title and text.</p>
+          </EmptyState>
+        ) : null}
+        {state.kind === 'ready' && count === 0 && !searching ? (
           <EmptyState
             title="Your drafts appear here"
             action={
@@ -127,6 +197,7 @@ export function DraftsList() {
                     <DropdownMenuItem asChild>
                       <Link href={`/drafts/${draft.id}`}>Open draft</Link>
                     </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void duplicate(draft.id)}>Duplicate draft</DropdownMenuItem>
                     <DropdownMenuItem variant="destructive" onSelect={() => setDoomed(draft)}>
                       Delete draft
                     </DropdownMenuItem>

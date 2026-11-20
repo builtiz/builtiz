@@ -70,7 +70,9 @@ export function storable(text: string): string {
 /** Characters as the API counts them for its limit. */
 export const storedLength = (text: string) => Array.from(text).length;
 
-export const listDrafts = () => call<{ drafts: DraftSummary[] }>('').then((answer) => answer.drafts);
+/** Every draft, or only those whose title or text holds `search`. */
+export const listDrafts = (search = '') =>
+  call<{ drafts: DraftSummary[] }>(search.trim() ? `?q=${encodeURIComponent(search.trim())}` : '').then((answer) => answer.drafts);
 export const readDraft = (id: string) => call<Draft>(`/${id}`);
 /**
  * Safe to send again: the same `id` answers the first draft. `existed` is true
@@ -148,6 +150,13 @@ export function writeBackup(key: string | null, backup: Backup): void {
   } catch {
     // A full or blocked store: the text is still on screen, and the save state says if it is not saved.
   }
+}
+
+/** After a draft is deleted: nothing kept in this browser may bring its text back. */
+export function forgetBackups(id: string): void {
+  clearBackup(id);
+  // A first save whose answer never arrived keeps its text under the "new" key, with the draft's id.
+  if (readBackup(null)?.id === id) clearBackup(null);
 }
 
 export function clearBackup(key: string | null): void {

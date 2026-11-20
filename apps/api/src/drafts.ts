@@ -1,5 +1,5 @@
 import { draftVersions, drafts, inTransaction, type Database, type TxDatabase } from '@builtiz/db';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
 
 /** A draft as the API answers it: its own shape, never a table row. */
 export interface DraftView {
@@ -55,7 +55,21 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
   };
 }
 
-export async function listDrafts(db: Reader, accountId: string): Promise<DraftSummary[]> {
+/** The longest search the list takes. Longer ones are cut, never refused. */
+const SEARCH_MAX = 100;
+
+/** Words to search for, as a pattern in which %, _ and the backslash are plain characters. */
+function containing(search: string): string {
+  return `%${search.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+}
+
+/**
+ * The account's drafts, newest edit first. With `search`, only the drafts whose
+ * title or text holds those words, in any letter case.
+ */
+export async function listDrafts(db: Reader, accountId: string, search = ''): Promise<DraftSummary[]> {
+  const words = search.trim().slice(0, SEARCH_MAX);
+  const matches = words ? or(ilike(drafts.title, containing(words)), ilike(draftVersions.text, containing(words))) : undefined;
   const rows = await db
     .select({
       id: drafts.id,
@@ -66,7 +80,7 @@ export async function listDrafts(db: Reader, accountId: string): Promise<DraftSu
     })
     .from(drafts)
     .leftJoin(draftVersions, and(eq(draftVersions.draftId, drafts.id), eq(draftVersions.family, 'short')))
-    .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt)))
+    .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt), matches))
     .orderBy(desc(drafts.updatedAt), desc(drafts.id))
     .limit(LIST_LIMIT);
   return rows.map((row) => {

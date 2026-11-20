@@ -2,7 +2,7 @@
 
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { listDrafts, onDraftsChanged, type DraftSummary } from '../lib/drafts';
 
@@ -27,7 +27,21 @@ const link =
 
 export function SideMenu() {
   const path = usePathname();
+  const router = useRouter();
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
+
+  // N starts a new draft from anywhere, unless the person is typing or a dialog is open.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'n' || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      event.preventDefault();
+      router.push('/drafts/new');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [router]);
 
   // The newest drafts sit in the menu, so moving between them is one click. A wide window only.
   useEffect(() => {
@@ -82,9 +96,12 @@ export function SideMenu() {
             );
           })}
         </ul>
-        <Link href="/drafts/new" className={`${link} h-[34px] gap-2`}>
+        <Link href="/drafts/new" aria-keyshortcuts="N" className={`${link} h-[34px] gap-2`}>
           <Plus aria-hidden="true" className="size-3.5" />
           New draft
+          <kbd aria-hidden="true" className="ml-auto rounded-sm bg-accent px-1.5 font-sans text-[11px] text-muted-foreground">
+            N
+          </kbd>
         </Link>
       </div>
     </nav>

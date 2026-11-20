@@ -7,6 +7,7 @@ import {
   clearBackup,
   createDraft,
   deleteDraft,
+  forgetBackups,
   isNotFound,
   isStale,
   readBackup,
@@ -360,7 +361,7 @@ export function Composer({ draftId }: { draftId?: string }) {
         return;
       }
     }
-    clearBackup(s.id);
+    forgetBackups(s.id);
     announceDraftsChanged();
     router.push('/');
   }, [router, save]);
@@ -420,7 +421,8 @@ export function Composer({ draftId }: { draftId?: string }) {
   const over = used - SHORT_LIMIT;
   return (
     <>
-      <TopBar title={title.trim() || (exists ? 'Untitled draft' : 'New draft')} state={<Badge variant="needs-you">Draft</Badge>}>
+      {/* The draft's own title is the large line below, so the bar only says what this screen is. */}
+      <TopBar title={exists ? 'Draft' : 'New draft'}>
         <span role="status" className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
           {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
           {saveState === 'saving' || saveState === 'waiting' ? (
