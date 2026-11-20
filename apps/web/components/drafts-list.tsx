@@ -1,9 +1,20 @@
 'use client';
 
+import { Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { isTurnedOff, listDrafts, type DraftSummary } from '../lib/drafts';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  announceDraftsChanged,
+  deleteDraft,
+  isNotFound,
+  isTurnedOff,
+  listDrafts,
+  timeAgo,
+  type DraftSummary,
+} from '../lib/drafts';
+import { ConfirmDialog } from './confirm-dialog';
 import { EmptyState } from './empty-state';
 import { Section, SectionHeader } from './section';
 import { TopBar } from './top-bar';
@@ -12,15 +23,43 @@ type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'turned_off' } |
 
 export function DraftsList() {
   const [state, setState] = useState<State>({ kind: 'loading' });
+  /** The draft the person asked to delete, while the question is open. */
+  const [doomed, setDoomed] = useState<DraftSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
 
-  const load = useCallback(() => {
-    setState({ kind: 'loading' });
+  const load = useCallback((quiet = false) => {
+    if (!quiet) setState({ kind: 'loading' });
     listDrafts().then(
       (drafts) => setState({ kind: 'ready', drafts }),
       (problem: unknown) => setState({ kind: isTurnedOff(problem) ? 'turned_off' : 'failed' }),
     );
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => load(), [load]);
+
+  const confirmDelete = useCallback(async () => {
+    if (!doomed) return;
+    setDeleting(true);
+    setDeleteFailed(false);
+    try {
+      await deleteDraft(doomed.id);
+    } catch (problem) {
+      if (!isNotFound(problem)) {
+        setDeleting(false);
+        setDeleteFailed(true);
+        return;
+      }
+    }
+    try {
+      window.localStorage.removeItem(`builtiz:draft:${doomed.id}`);
+    } catch {
+      // Nothing kept for it.
+    }
+    setDeleting(false);
+    setDoomed(null);
+    announceDraftsChanged();
+    load(true);
+  }, [doomed, load]);
 
   const count = state.kind === 'ready' ? state.drafts.length : 0;
   return (
@@ -42,7 +81,7 @@ export function DraftsList() {
             role="alert"
             title="Builtiz couldn't load your drafts"
             action={
-              <Button variant="secondary" onClick={load}>
+              <Button variant="secondary" onClick={() => load()}>
                 Try again
               </Button>
             }
@@ -59,7 +98,7 @@ export function DraftsList() {
           <EmptyState
             title="Your drafts appear here"
             action={
-              <Button variant="secondary" asChild>
+              <Button asChild>
                 <Link href="/drafts/new">Write a draft</Link>
               </Button>
             }
@@ -68,22 +107,53 @@ export function DraftsList() {
           </EmptyState>
         ) : null}
         {state.kind === 'ready' && count > 0 ? (
-          <ul className="flex flex-col gap-0.5 p-1.5">
+          <ul className="flex flex-col p-1.5">
             {state.drafts.map((draft) => (
-              <li key={draft.id}>
-                <Link
-                  href={`/drafts/${draft.id}`}
-                  className="flex flex-col gap-0.5 rounded-lg px-3 py-2.5 hover:bg-muted sm:flex-row sm:items-baseline sm:gap-2.5 sm:px-4"
-                >
-                  <span aria-hidden="true" className="hidden size-2 shrink-0 self-center rounded-full bg-needs-you-mark sm:block" />
-                  <span className="max-w-full shrink-0 truncate font-semibold sm:max-w-[45%]">{draft.title || 'Untitled draft'}</span>
-                  <span className="min-w-0 truncate text-muted-foreground">{draft.excerpt || 'No text yet'}</span>
+              <li key={draft.id} className="group flex items-center gap-1 rounded-lg pr-1.5 hover:bg-muted focus-within:bg-muted">
+                <Link href={`/drafts/${draft.id}`} className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-3 sm:px-4">
+                  <span className="flex items-baseline gap-2">
+                    <span className="truncate text-sm font-semibold">{draft.title || 'Untitled draft'}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">{`Edited ${timeAgo(draft.updatedAt)}`}</span>
+                  </span>
+                  <span className="truncate text-ink-secondary">{draft.excerpt || 'No text yet'}</span>
                 </Link>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label="More for this draft">
+                      <Ellipsis aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem asChild>
+                      <Link href={`/drafts/${draft.id}`}>Open draft</Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem variant="destructive" onSelect={() => setDoomed(draft)}>
+                      Delete draft
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </li>
             ))}
           </ul>
         ) : null}
       </Section>
+
+      <ConfirmDialog
+        open={doomed !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDoomed(null);
+            setDeleteFailed(false);
+          }
+        }}
+        title="Delete this draft?"
+        description="Builtiz removes it from your drafts. You can't undo this."
+        confirmLabel="Delete draft"
+        keepLabel="Keep draft"
+        busy={deleting}
+        onConfirm={() => void confirmDelete()}
+        problem={deleteFailed ? "Builtiz couldn't delete this draft. Nothing was deleted. Try again." : undefined}
+      />
     </>
   );
 }

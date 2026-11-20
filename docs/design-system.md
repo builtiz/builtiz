@@ -47,6 +47,7 @@ State is always a pastel pair plus words. Color alone never carries meaning.
 | `PostEditor` | `post-editor.tsx` | Wherever a post's text is written |
 | `NotReady` | `not-ready.tsx` | A menu item whose screen is not built yet |
 | `Badge` (`posted`, `scheduled`, `needs-you`, `not-posted`) | `ui/badge.tsx` | Every state label |
+| `DropdownMenu` | `ui/dropdown-menu.tsx` | The "…" menu on a row |
 | `Button` (`default`, `secondary`, `outline`, `destructive`) | `ui/button.tsx` | `default` is the blue main action. `secondary` is every other button. `outline` sits on a colored notice. `destructive` deletes |
 
 ## The post editor
@@ -54,6 +55,17 @@ State is always a pastel pair plus words. Color alone never carries meaning.
 Posts are plain text: X, LinkedIn and Bluesky take no bold or italic, so the editor offers none and what is typed is what posts. The stored text is a plain string.
 
 The editor is Lexical in plain-text mode. It adds marking, not formatting: links and hashtags are shown as a network shows them, and text past the limit is marked so the person sees what to cut. It grows with the text. Later pieces (a network's own counting rules, mentions, numbered sources from AI drafting, threads) are added to this one component, so every place a post is written gets them.
+
+## How Builtiz screens behave
+
+Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduling tools (Typefully, Buffer, Substack, Linear, Coda, X), and applied to the composer and the list of drafts first. Later screens follow the same rules.
+
+- **Writing has no boxes.** Where a person writes, the text sits on the page: a large title with no border, then the text. No field outlines and no visible "Title" or "Text" labels (the labels stay for screen readers). One calm column, about 680 pixels wide.
+- **Feedback sits where the eyes are.** The character count is right under the text, quiet until the limit is passed. Then it turns into a peach badge that says how many to cut, and the text past the limit is marked.
+- **Saving is quiet.** A small dot and one word in the top bar: "Saved", "Saving…", "Not saved yet". A notice appears only when the person must act.
+- **The things you work on are one click away.** The newest drafts are in the side menu, so moving between them never needs the list first.
+- **A row says what and when, and holds its actions.** A list row shows the title, how long ago it was edited ("2 hours ago", which needs no time zone), the start of the text, and a "…" menu for its actions.
+- **One main action.** One blue button on a screen. Everything else is quiet.
 
 ## Adding a piece
 

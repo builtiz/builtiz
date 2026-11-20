@@ -84,6 +84,28 @@ export const saveDraft = (id: string, change: { title: string; text: string; rev
   call<Draft>(`/${id}`, { method: 'PATCH', body: JSON.stringify(change) });
 export const deleteDraft = (id: string) => call<void>(`/${id}`, { method: 'DELETE' });
 
+/** Tells every list of drafts on screen (the side menu, the Write screen) that a draft was saved or deleted. */
+const CHANGED = 'builtiz:drafts-changed';
+export const announceDraftsChanged = () => window.dispatchEvent(new Event(CHANGED));
+export function onDraftsChanged(listener: () => void): () => void {
+  window.addEventListener(CHANGED, listener);
+  return () => window.removeEventListener(CHANGED, listener);
+}
+
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
+
+/**
+ * How long ago a draft was edited, in words: "2 hours ago". A length of time
+ * needs no time zone, so it is right for every reader.
+ */
+export function timeAgo(iso: string, now = Date.now()): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return 'less than 1 minute ago';
+  if (minutes < 60) return relative.format(-minutes, 'minute');
+  if (minutes < 60 * 24) return relative.format(-Math.floor(minutes / 60), 'hour');
+  return relative.format(-Math.floor(minutes / (60 * 24)), 'day');
+}
+
 /** True when the API said the draft does not exist (deleted, or never there). */
 export const isNotFound = (problem: unknown) => problem instanceof ApiProblem && problem.status === 404;
 /** True when this copy of Builtiz has no API to save drafts in (the proxy's API_URL is not set). */

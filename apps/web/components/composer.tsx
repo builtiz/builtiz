@@ -12,6 +12,7 @@ import {
   readBackup,
   readDraft,
   saveDraft,
+  announceDraftsChanged,
   SHORT_LIMIT,
   storable,
   storedLength,
@@ -23,13 +24,11 @@ import {
 } from '../lib/drafts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { ConfirmDialog } from './confirm-dialog';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { PostEditor } from './post-editor';
-import { Section, SectionBody, SectionFooter } from './section';
+import { Section } from './section';
 import { TopBar } from './top-bar';
 
 /** How long typing must stop before the draft is saved. */
@@ -153,6 +152,7 @@ export function Composer({ draftId }: { draftId?: string }) {
       }
       // Compared with what was typed, not with the API's answer, so a repaired character never starts a second save.
       s.saved = typed;
+      announceDraftsChanged();
     } catch (problem) {
       s.busy = false;
       if (isStale(problem) && !s.created) {
@@ -361,6 +361,7 @@ export function Composer({ draftId }: { draftId?: string }) {
       }
     }
     clearBackup(s.id);
+    announceDraftsChanged();
     router.push('/');
   }, [router, save]);
 
@@ -420,7 +421,11 @@ export function Composer({ draftId }: { draftId?: string }) {
   return (
     <>
       <TopBar title={title.trim() || (exists ? 'Untitled draft' : 'New draft')} state={<Badge variant="needs-you">Draft</Badge>}>
-        <span role="status" className="whitespace-nowrap text-muted-foreground">
+        <span role="status" className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+          {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
+          {saveState === 'saving' || saveState === 'waiting' ? (
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" />
+          ) : null}
           {saveState === 'saving' ? 'Saving…' : null}
           {saveState === 'saved' ? 'Saved' : null}
           {saveState === 'waiting' ? 'Not saved yet' : null}
@@ -433,7 +438,8 @@ export function Composer({ draftId }: { draftId?: string }) {
       </TopBar>
 
       <Section aria-label="Your draft" className="flex-1">
-        <SectionBody className="flex-1">
+        {/* One calm column, as wide as a comfortable line of text. */}
+        <div className="mx-auto flex w-full max-w-[680px] flex-1 flex-col gap-4 px-5 py-8 sm:px-8 sm:py-10">
           {saveState === 'failed' ? (
             <Notice
               tone="not-posted"
@@ -477,47 +483,46 @@ export function Composer({ draftId }: { draftId?: string }) {
             <Notice>Builtiz saves at most 10,000 characters in a draft. Shorten the text, and Builtiz saves it again.</Notice>
           ) : null}
 
-          <div className="flex max-w-[640px] flex-col gap-1.5">
-            <Label htmlFor={titleId} className="text-xs font-semibold text-ink-secondary">
-              Title
-            </Label>
-            <Input
-              id={titleId}
-              type="text"
-              value={title}
-              maxLength={TITLE_MAX}
-              placeholder="Only you see the title."
-              autoComplete="off"
-              className="font-semibold placeholder:font-normal"
-              onChange={(event) => change({ title: event.target.value })}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <span id={textId} className="text-xs font-semibold text-ink-secondary">
-              Text
-            </span>
-            <PostEditor
-              key={editorVersion}
-              initialText={text}
-              onChange={changeText}
-              limit={SHORT_LIMIT}
-              placeholder="Write what you want to say."
-              labelledBy={textId}
-              describedBy={countId}
-              autoFocus={!draftId && editorVersion === 0}
-            />
-          </div>
-        </SectionBody>
-        <SectionFooter>
-          <Badge id={countId} variant={over > 0 ? 'needs-you' : 'secondary'}>
-            {over > 0 ? `${used} of ${SHORT_LIMIT} characters, ${over} too many` : `${used} of ${SHORT_LIMIT} characters`}
-          </Badge>
-          {/* Read aloud once, at the moment the text passes the limit or comes back under it. */}
-          <span role="status" className="sr-only">
-            {over > 0 ? 'The text is now longer than 280 characters.' : null}
+          <input
+            type="text"
+            value={title}
+            maxLength={TITLE_MAX}
+            aria-label="Title"
+            aria-describedby={titleId}
+            placeholder="Untitled draft"
+            autoComplete="off"
+            className="w-full bg-transparent text-2xl font-bold tracking-[-0.01em] outline-none placeholder:text-muted-foreground/60"
+            onChange={(event) => change({ title: event.target.value })}
+          />
+          <span id={titleId} className="sr-only">
+            Only you see the title.
           </span>
-          <span className="text-muted-foreground">Builtiz saves as you type.</span>
-        </SectionFooter>
+          <span id={textId} className="sr-only">
+            Text
+          </span>
+          <PostEditor
+            key={editorVersion}
+            initialText={text}
+            onChange={changeText}
+            limit={SHORT_LIMIT}
+            placeholder="Write what you want to say."
+            labelledBy={textId}
+            describedBy={countId}
+            autoFocus={!draftId && editorVersion === 0}
+          />
+          {/* The count stays right under the text, where the eyes already are. */}
+          <div className="flex items-center justify-end border-t pt-3">
+            {over > 0 ? (
+              <Badge id={countId} variant="needs-you">{`${used} of ${SHORT_LIMIT} characters, ${over} too many`}</Badge>
+            ) : (
+              <span id={countId} className="text-xs text-muted-foreground tabular-nums">{`${used} of ${SHORT_LIMIT} characters`}</span>
+            )}
+            {/* Read aloud once, at the moment the text passes the limit or comes back under it. */}
+            <span role="status" className="sr-only">
+              {over > 0 ? 'The text is now longer than 280 characters.' : null}
+            </span>
+          </div>
+        </div>
       </Section>
 
       <ConfirmDialog

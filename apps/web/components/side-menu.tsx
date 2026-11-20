@@ -1,7 +1,10 @@
 'use client';
 
+import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { listDrafts, onDraftsChanged, type DraftSummary } from '../lib/drafts';
 
 const ITEMS = [
   { href: '/', label: 'Write' },
@@ -10,14 +13,31 @@ const ITEMS = [
   { href: '/social-accounts', label: 'Social accounts' },
 ] as const;
 
+/** How many drafts the menu shows. The Write screen lists them all. */
+const SHOWN = 8;
+
 /** True when `path` is this menu item's screen or a screen under it. */
 function isCurrent(path: string, href: string): boolean {
   if (href === '/') return path === '/' || path.startsWith('/drafts');
   return path === href || path.startsWith(`${href}/`);
 }
 
+const link =
+  'flex h-9 items-center rounded-lg px-2.5 whitespace-nowrap text-ink-secondary hover:bg-accent hover:text-foreground';
+
 export function SideMenu() {
   const path = usePathname();
+  const [drafts, setDrafts] = useState<DraftSummary[]>([]);
+
+  // The newest drafts sit in the menu, so moving between them is one click. A wide window only.
+  useEffect(() => {
+    const load = () => {
+      listDrafts().then(setDrafts, () => setDrafts([]));
+    };
+    load();
+    return onDraftsChanged(load);
+  }, []);
+
   return (
     <nav
       aria-label="Main"
@@ -36,13 +56,37 @@ export function SideMenu() {
               href={item.href}
               data-slot="menu-link"
               aria-current={isCurrent(path, item.href) ? 'page' : undefined}
-              className="flex h-9 items-center rounded-lg px-2.5 whitespace-nowrap text-ink-secondary hover:bg-accent hover:text-foreground aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-card"
+              className={`${link} aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-card`}
             >
               {item.label}
             </Link>
           </li>
         ))}
       </ul>
+      <div className="hidden flex-col gap-0.5 md:flex">
+        <h2 className="px-2.5 pb-1.5 text-xs font-semibold text-muted-foreground">Drafts</h2>
+        <ul className="flex flex-col gap-0.5">
+          {drafts.slice(0, SHOWN).map((draft) => {
+            const open = path === `/drafts/${draft.id}`;
+            return (
+              <li key={draft.id}>
+                <Link
+                  href={`/drafts/${draft.id}`}
+                  aria-current={open ? 'page' : undefined}
+                  className={`${link} h-[34px] gap-2 aria-[current=page]:bg-accent aria-[current=page]:text-foreground`}
+                >
+                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-needs-you-mark" />
+                  <span className="truncate">{draft.title || draft.excerpt || 'Untitled draft'}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+        <Link href="/drafts/new" className={`${link} h-[34px] gap-2`}>
+          <Plus aria-hidden="true" className="size-3.5" />
+          New draft
+        </Link>
+      </div>
     </nav>
   );
 }

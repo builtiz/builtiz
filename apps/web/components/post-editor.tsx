@@ -85,7 +85,8 @@ export function PostEditor({
         },
       }}
     >
-      <div className="relative max-w-[640px] rounded-lg border border-input bg-card focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
+      {/* No box: the text sits on the page, as in the best writing tools. The caret shows where typing goes. */}
+      <div className="relative">
         <PlainTextPlugin
           contentEditable={
             <ContentEditable
@@ -93,11 +94,11 @@ export function PostEditor({
               aria-describedby={describedBy}
               aria-placeholder={placeholder}
               placeholder={
-                <div aria-hidden="true" className="pointer-events-none absolute top-3 left-3.5 text-lg leading-[1.55] text-muted-foreground">
+                <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 text-lg leading-[1.55] text-muted-foreground/70">
                   {placeholder}
                 </div>
               }
-              className="min-h-60 px-3.5 py-3 text-lg leading-[1.55] whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
+              className="min-h-48 text-lg leading-[1.55] whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
             />
           }
           ErrorBoundary={LexicalErrorBoundary}
