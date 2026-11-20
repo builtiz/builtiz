@@ -1,0 +1,32 @@
+# The web app: building a screen
+
+This file loads when you work in `apps/web`. The order of a whole slice is in `docs/slice-recipe.md`; how screens look and behave is in `docs/design-system.md`.
+
+Each rule here is a mistake already made once on slice 1. `docs/slice-recipe.md` says when each one is done; say in the pull request what was done for each.
+
+1. **Study before you design.** Look at 10 or more screens of the best products for the same job. Write down the patterns they share and build from those. Say plainly what you studied; never call one quick search research. Choosing libraries is not design.
+2. **Look ahead.** List what later slices add to this screen, and check that all of it fits at 1280 pixels wide and at 375. Decide now where it will go.
+3. **Stress it before you build it.** Picture it with 0 items (the first visit), 1, and 200; with very long text; with the keyboard only; on a phone; with a save or a load that fails. A first visit must never be an empty screen with nothing to do.
+4. **The menu holds places, never the person's content.** The rest of how screens behave is in `docs/design-system.md`. A screen is built only from its components and tokens.
+5. **Rules that protect a person's work live in plain code with tests,** not inside a component (`apps/web/lib/draft-saver.ts` is the model). A component only shows what that code says.
+6. **Prefer Undo to a question.** If an action can be undone, do it at once and offer Undo. Ask first only when it truly cannot be undone.
+7. **Look at it in a browser, wide and narrow,** and use every path yourself before saying it is done. In the report, keep three lists apart: proven by a test, checked by hand, not checked.
+8. **Measure speed; do not assume it.** Every list and search query is checked with `EXPLAIN` on thousands of rows: it must walk an index and read only the rows it shows (an index whose sort order differs from the query's is not used for sorting). No request per keystroke, and no reading a whole list again after one change. The heaviest code of a screen loads after the page. Put the numbers in the pull request: query times, and the first JavaScript of each screen from a production build.
+9. **Get other eyes on it.** After a large change to a screen, run the UX, design and frontend audits and one independent code review (a fresh agent, given the code and not your conclusions). Fix what they call must-fix before asking Chintan to look.
+
+## Traps already hit here
+
+- **`history.replaceState` changes the address, not the screen.** Next.js keeps the old route's component; going back or to the same route again reuses it.
+- **A text field must not be typable before its code has loaded.** Show a stand-in that cannot be typed in.
+- **A shortcut that is one letter, or a letter with Alt or Option, takes a key away from someone.** None without a setting to change it.
+- **Anything kept in the browser belongs to an account:** local storage keys, and lists or drafts held in memory. List them in `docs/architecture.md` for sign-in.
+- **`pnpm check:copy` reads only text written in JSX and in API exceptions.** Words in toasts, in template strings and in plain `.ts` files are yours to check.
+- **Adding the styling pipeline or a new package while `next dev` runs** can loop reloads; restart the dev server.
+- **`pnpm dlx shadcn@latest add …` can wait for an answer;** run it with `</dev/null`.
+- **No request per keystroke, and no reading a whole list again after one change.** Wait for typing to stop; change the one row in the browser's list.
+
+## Commands here
+
+- `pnpm --filter @builtiz/web dev` runs the web app on port 3001; it calls the API at `API_URL` (in development, `http://localhost:3000`).
+- `pnpm --filter @builtiz/web test` runs the tests of the plain code in `lib/`. They need no database.
+- A new base component: `pnpm dlx shadcn@latest add <name> </dev/null`, then tune it to the tokens in `app/globals.css` and add a row to `docs/design-system.md`.
