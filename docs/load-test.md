@@ -38,6 +38,7 @@ Pass or fail, per scenario.
 | Scenario | Load | Fault |
 | --- | --- | --- |
 | `burst` | 500 posts due across one minute, 100 accounts, 1 worker | None |
+| `faults` | 500 posts due in one minute; 5% refused before storing, 5% stored with the reply lost, 2% stored after the worker's 20 s timeout | None on our side: every one is an unclear send that must end posted if the network has it, failed if not |
 | `kill` | 150 posts, network median 1.5 s so requests are in flight | `kill -9` the worker while it is sending; a new worker starts 3 s later, as the host would |
 | `pg-restart` | 150 posts | Postgres restarts (fast shutdown) 15 s in |
 | `drop` | 150 posts | Every database connection is terminated 15 s in |
@@ -119,6 +120,23 @@ The same code plus the pool error listeners, with the runner now settling leftov
 | `overlap` | 150 | 0 | 150 posted | 28 s / 74 s / 74 s | Two workers together (up to 2 requests in flight), then the old one stopped cleanly on SIGTERM |
 
 Lateness is still the one-post-at-a-time limit, not the faults. `kill` is unchanged: the claimed post still waits for a sweeper.
+
+### The v1 queue core, 19 and 20 Nov 2026
+
+The queue part of the publishing core (`docs/publishing-core.md`): 10 posts at once per worker, one at a time per account, attempt phases, the "checking" state, the sweeper. Same machine, Postgres 16.15, network median 300 ms and 99th percentile 2 s unless noted.
+
+| Scenario | Posts | Sent twice | Settled | Lateness median / 99th / worst | Target met | What happened |
+| --- | --- | --- | --- | --- | --- | --- |
+| `burst` | 500 in one minute, 100 accounts | 0 | 500 posted | 0.26 s / 0.87 s / 1.0 s | Yes (5 / 30 / 60 s) | 10 requests in flight, never more than 1 per account; backlog peaked at 2 jobs. Was 227 s / 450 s / 455 s |
+| `faults` | 500, 12% faulty creates | 0 | 470 posted, 30 failed | 13.6 s / 23 s / 24 s | Outcomes yes; median over the burst target | 69 sends were unclear. The check found 39 on the network (posted) and not the other 30 (failed). No post ended failed while the network had it. Slow replies hold a slot for 20 s, and a slot takes at most one post a second, so lateness rises |
+| `kill` (network median 1.5 s) | 150 | 0 | 150 posted | 0.17 s / 75 s / 76 s | Yes (settled in 11.5 min, under 15) | Killed with 5 requests in flight. 10 minutes later the sweeper marked those 5 "checking"; the checks found all 5: posted. Their accounts' next posts waited about 90 s for the dead worker's heartbeat to lapse |
+| `drop` | 150 | 0 | 150 posted | 0.23 s / 0.98 s / 0.99 s | Yes | 8 connections terminated; no crash, no pause |
+| `pg-restart` | 150 | 0 | 150 posted | 0.14 s / 0.73 s / 0.82 s | Yes | Postgres restarted in 0.2 s; no crash, no pause |
+| `overlap` | 150 | 0 | 150 posted | 0.22 s / 0.78 s / 0.89 s | Yes | Two workers, then the old one stopped cleanly; never more than 1 request per account |
+
+Worker memory stayed between 65 and 116 MB and the database never saw more than 14 connections from the test. One measurement note: in `faults`, the network saw up to 14 requests at once and 2 for one account. Those are replies slower than the worker's 20 s timeout: the worker had already given up on them (and checked them later) while the network was still holding them open.
+
+**Headroom.** Each worker takes at most about 10 posts a second (10 slots, one post a second each). That covers 500 posts due in one minute with 20% to spare, but not with many slow replies at once. The knobs are `PUBLISH_CONCURRENCY` and the polling interval; both cost database connections or queries, so they are set from the hosted test, not here.
 
 ### What the baseline says
 

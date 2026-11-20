@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { createDb, inTransaction, posts, runMigrations, type DbHandle } from '@builtiz/db';
-import { createQueue, type Queue } from '@builtiz/queue';
+import { createQueue, installQueue, type Queue } from '@builtiz/queue';
 import { check, exactlyOnceHolds, summarize, type CheckResult, type PostRow } from './check.ts';
 import type { LedgerRecord } from './fake-network-server.ts';
 
@@ -80,6 +80,9 @@ const allProcs: Proc[] = [];
 process.on('exit', () => {
   for (const p of allProcs) if (p.exitedAt === undefined) p.child.kill('SIGKILL');
 });
+// A stop signal skips the exit handler unless we exit ourselves.
+process.once('SIGTERM', () => process.exit(143));
+process.once('SIGINT', () => process.exit(130));
 
 function startProcess(name: string, args: string[], env: Record<string, string>, logFile: string): Proc {
   const out = createWriteStream(logFile, { flags: 'a' });
@@ -222,9 +225,9 @@ async function schedulePosts(
       await inTransaction(handle.db, async ({ db, executor }) => {
         const [post] = await db
           .insert(posts)
-          .values({ text: `${runTag} ${startIndex + i}`, publishAt: dueTimes[i]! })
+          .values({ text: `${runTag} ${startIndex + i}`, publishAt: dueTimes[i]!, accountId: `account-${(startIndex + i) % options.accounts}` })
           .returning();
-        await queue.schedulePublish(post!.id, post!.publishAt, executor);
+        await queue.schedulePublish(post!.id, post!.accountId, post!.publishAt, executor);
       });
     } catch (error) {
       failed += 1;
@@ -255,12 +258,12 @@ async function settleLeftovers(handle: DbHandle): Promise<number> {
   const rows = await q<{ n: number }>(
     handle,
     `with s as (update posts set status = 'failed', last_error = 'left over from an earlier load test run'
-                where status in ('scheduled', 'publishing') returning 1)
+                where status in ('scheduled', 'publishing', 'unconfirmed') returning 1)
      select count(*)::int as n from s`,
   );
   // Their queued jobs would still cost the worker a fetch and a poll each. The runner may touch
   // pg-boss's table here because this database holds nothing but load test posts (checked above).
-  await q(handle, `delete from pgboss.job where name = 'publish-post' and state in ('created', 'retry')`);
+  await q(handle, `delete from pgboss.job where name in ('publish-post', 'check-post') and state in ('created', 'retry')`);
   return rows[0]!.n;
 }
 
@@ -480,6 +483,15 @@ const killNow = (signal: NodeJS.Signals) => async (ctx: Ctx) => {
 
 const plans: Record<string, () => ScenarioPlan> = {
   burst: () => ({ name: 'burst', workers: 1, events: [] }),
+  // Network faults on 12% of creates: refused before storing (a 503), reply lost after storing,
+  // and a reply slower than the worker's 20 s timeout that is stored anyway. Every one of them is
+  // an unclear send, so it must end "posted" if the network has it and "failed" if not, never sent twice.
+  faults: () => ({
+    name: 'faults',
+    workers: 1,
+    network: { refuseRate: 0.05, lostReplyRate: 0.05, slowRate: 0.02 },
+    events: [],
+  }),
   kill: () => ({
     name: 'kill',
     workers: 1,
@@ -623,10 +635,13 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
 async function main() {
   mkdirSync(resultsDir, { recursive: true });
   await runMigrations(databaseUrl!);
+  await installQueue(databaseUrl!);
   const handle = createDb(databaseUrl!, 10);
   handle.pool.on('error', (error) => console.error('[run] pool error', error.message));
-  const queue = await createQueue(databaseUrl!);
-  const names = scenarioArg === 'all' ? ['burst', 'kill', 'drop', 'overlap', ...(pgRestartCmd ? ['pg-restart'] : [])] : [scenarioArg];
+  // The runner schedules posts the way the API does, so it uses the API's queue role.
+  const queue = await createQueue(databaseUrl!, { role: 'api' });
+  const names =
+    scenarioArg === 'all' ? ['burst', 'faults', 'kill', 'drop', 'overlap', ...(pgRestartCmd ? ['pg-restart'] : [])] : [scenarioArg];
   const summary: Array<{ scenario: string; exactlyOnce: boolean; result: CheckResult }> = [];
   for (const name of names) {
     if (name === 'soak') {

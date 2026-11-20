@@ -9,7 +9,8 @@ async function main(): Promise<void> {
   // Read first, so a bad value stops the start before anything connects.
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
   const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api');
-  const queue = await createQueue(databaseUrl, { applicationName: 'builtiz-api-queue' });
+  // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.
+  const queue = await createQueue(databaseUrl, { role: 'api', applicationName: 'builtiz-api-queue' });
   const app = await createApp({ db, queue, proxySecrets });
 
   const shutdown = async (signal: string) => {

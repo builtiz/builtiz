@@ -1,67 +1,176 @@
-import { posts, type DbHandle } from '@builtiz/db';
+import { posts, publishAttempts, type DbHandle } from '@builtiz/db';
+import { CHECK_QUEUE, createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
-import { publishPost, type NetworkAdapter } from '../src/publisher.js';
-import { freshDb } from './helpers.js';
+import { checkPost, claimPost, publishPost, sendClaimed, type PublisherDeps } from '../src/publisher.js';
+import { sweep } from '../src/sweeper.js';
+import { freshDb, queuedJobs, testDatabaseUrl } from './helpers.js';
 
 let handle: DbHandle;
+let queue: Queue;
 
 beforeAll(async () => {
   handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
 });
 
 afterAll(async () => {
+  await queue.stop();
   await handle.pool.end();
 });
 
-async function newPost(): Promise<string> {
-  const [post] = await handle.db
-    .insert(posts)
-    .values({ text: 'hello', publishAt: new Date() })
-    .returning();
+function deps(network: FakeNetwork, paused = false): PublisherDeps {
+  return { db: handle.db, network, queue, paused: () => paused };
+}
+
+async function newPost(publishAt = new Date(Date.now() - 1_000)): Promise<string> {
+  const [post] = await handle.db.insert(posts).values({ text: 'hello', publishAt, accountId: 'acct-1' }).returning();
   return post!.id;
 }
 
-describe('publishPost', () => {
-  it('publishes once even when ten deliveries race for the same post', async () => {
+async function row(id: string) {
+  const [r] = await handle.db.select().from(posts).where(eq(posts.id, id));
+  return r!;
+}
+
+async function attempts(id: string) {
+  return handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, id));
+}
+
+describe('the claim', () => {
+  it('lets one of ten racing deliveries post, once', async () => {
     const id = await newPost();
     const network = new FakeNetwork();
-
-    const results = await Promise.all(Array.from({ length: 10 }, () => publishPost(handle.db, network, id)));
-
+    const results = await Promise.all(Array.from({ length: 10 }, () => publishPost(deps(network), id)));
     expect(results.filter((r) => r === 'posted')).toHaveLength(1);
     expect(results.filter((r) => r === 'skipped')).toHaveLength(9);
-    expect(network.published.map((p) => p.postId)).toEqual([id]);
-    const [row] = await handle.db.select().from(posts).where(eq(posts.id, id));
-    expect(row?.status).toBe('posted');
-    expect(row?.postedAt).toBeInstanceOf(Date);
-    expect(row?.attempts).toBe(1);
+    expect(network.calls).toBe(1);
+    const r = await row(id);
+    expect(r.status).toBe('posted');
+    expect(r.externalId).toBe(`fake-${id}`);
+    const a = await attempts(id);
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ phase: 'done', outcome: 'posted' });
   });
 
   it('skips a post that was already posted', async () => {
     const id = await newPost();
     const network = new FakeNetwork();
-    expect(await publishPost(handle.db, network, id)).toBe('posted');
-    expect(await publishPost(handle.db, network, id)).toBe('skipped');
-    expect(network.published).toHaveLength(1);
+    expect(await publishPost(deps(network), id)).toBe('posted');
+    expect(await publishPost(deps(network), id)).toBe('skipped');
+    expect(network.calls).toBe(1);
   });
 
-  it('marks the post failed, and does not retry the network, when the network throws', async () => {
+  it('does not claim a post before its time, by the database clock', async () => {
+    const id = await newPost(new Date(Date.now() + 60_000));
+    expect(await publishPost(deps(new FakeNetwork()), id)).toBe('skipped');
+    expect((await row(id)).status).toBe('scheduled');
+  });
+
+  it('claims nothing while publishing is paused', async () => {
     const id = await newPost();
-    let calls = 0;
-    const broken: NetworkAdapter = {
-      name: 'broken',
-      async publish() {
-        calls += 1;
-        throw new Error('network down');
-      },
-    };
-    expect(await publishPost(handle.db, broken, id)).toBe('failed');
-    expect(await publishPost(handle.db, broken, id)).toBe('skipped');
-    expect(calls).toBe(1);
-    const [row] = await handle.db.select().from(posts).where(eq(posts.id, id));
-    expect(row?.status).toBe('failed');
-    expect(row?.lastError).toBe('network down');
+    const network = new FakeNetwork();
+    expect(await publishPost(deps(network, true), id)).toBe('paused');
+    expect(network.calls).toBe(0);
+    expect((await row(id)).status).toBe('scheduled');
+    expect(await attempts(id)).toHaveLength(0);
+  });
+});
+
+describe('outcomes', () => {
+  it('puts a post that was provably not sent back to scheduled, with a back-off and a fresh job', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork().next('not_sent');
+    const before = Date.now();
+    expect(await publishPost(deps(network), id)).toBe('not_sent');
+    const r = await row(id);
+    expect(r.status).toBe('scheduled');
+    // First back-off: 1 minute.
+    expect(r.notBefore!.getTime()).toBeGreaterThanOrEqual(before + 55_000);
+    expect(r.notBefore!.getTime()).toBeLessThanOrEqual(Date.now() + 65_000);
+    expect((await attempts(id))[0]).toMatchObject({ phase: 'done', outcome: 'not_sent' });
+    const jobs = await queuedJobs(handle, PUBLISH_QUEUE, id);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]!.startAfter.getTime()).toBe(r.notBefore!.getTime());
+    // Not claimable before its not-before time.
+    expect(await publishPost(deps(network), id)).toBe('skipped');
+  });
+
+  it('marks a definite refusal failed and never calls the network again', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork().next('rejected');
+    expect(await publishPost(deps(network), id)).toBe('failed');
+    expect(await publishPost(deps(network), id)).toBe('skipped');
+    expect(network.calls).toBe(1);
+    const r = await row(id);
+    expect(r.status).toBe('failed');
+    expect(r.lastError).toMatch(/400/);
+    expect((await attempts(id))[0]).toMatchObject({ phase: 'done', outcome: 'rejected' });
+  });
+
+  it('marks an unclear send unconfirmed and queues a check, never a second send', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork().next('lost_reply');
+    expect(await publishPost(deps(network), id)).toBe('unconfirmed');
+    expect(await publishPost(deps(network), id)).toBe('skipped');
+    expect(network.calls).toBe(1);
+    expect((await row(id)).status).toBe('unconfirmed');
+    expect(await queuedJobs(handle, CHECK_QUEUE, id)).toHaveLength(1);
+  });
+});
+
+describe('the check', () => {
+  it('finds a post whose reply was lost, and marks it posted', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork().next('lost_reply');
+    await publishPost(deps(network), id);
+    expect(await checkPost(deps(network), id)).toBe('posted');
+    expect((await row(id)).status).toBe('posted');
+    expect(network.records(id)).toBe(1);
+  });
+
+  it('marks failed a post the network never got', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork().next('unknown_unsent');
+    expect(await publishPost(deps(network), id)).toBe('unconfirmed');
+    expect(await checkPost(deps(network), id)).toBe('failed');
+    expect((await row(id)).status).toBe('failed');
+    expect(network.records(id)).toBe(0);
+  });
+
+  it('throws on a read error, so the queue retries it, and leaves the post unconfirmed', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork().next('lost_reply');
+    await publishPost(deps(network), id);
+    network.failReads(1);
+    await expect(checkPost(deps(network), id)).rejects.toThrow(/read failed/);
+    expect((await row(id)).status).toBe('unconfirmed');
+    expect(await checkPost(deps(network), id)).toBe('posted');
+  });
+
+  it('lets a confirmed success override a failed status set by an earlier check', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork().next('lost_reply');
+    await publishPost(deps(network), id);
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, id));
+    expect(await checkPost(deps(network), id, { includeFailed: true })).toBe('posted');
+    expect((await row(id)).status).toBe('posted');
+  });
+});
+
+describe('a claim the sweeper took back', () => {
+  it('cannot arm, so it never sends', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork();
+    const claimed = await claimPost(deps(network), id);
+    if (typeof claimed === 'string') throw new Error(`expected a claim, got ${claimed}`);
+    // The worker stalled for 11 minutes before arming; the sweeper took the post back.
+    await handle.pool.query(`update publish_attempts set claimed_at = now() - interval '11 minutes' where id = $1`, [claimed.attemptId]);
+    await sweep(deps(network));
+    expect((await row(id)).status).toBe('scheduled');
+    expect(await sendClaimed(deps(network), claimed)).toBe('abandoned');
+    expect(network.calls).toBe(0);
+    expect((await attempts(id))[0]).toMatchObject({ phase: 'abandoned' });
   });
 });

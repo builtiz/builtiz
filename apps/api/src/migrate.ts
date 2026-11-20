@@ -1,9 +1,14 @@
 import { runMigrations } from '@builtiz/db';
+import { installQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 
 // Migrations need a session connection. On the hosted copy DATABASE_URL is the
 // transaction pooler, so DIRECT_DATABASE_URL points at a session connection.
-runMigrations(process.env.DIRECT_DATABASE_URL || requireEnv('DATABASE_URL'))
+// The queue's own tables and settings are installed here too, before a deploy.
+const url = process.env.DIRECT_DATABASE_URL || requireEnv('DATABASE_URL');
+
+runMigrations(url)
+  .then(() => installQueue(url))
   .then(() => {
     console.log('[migrate] done');
   })

@@ -17,9 +17,9 @@ const network = new FakeNetwork();
 
 beforeAll(async () => {
   handle = await freshDb();
-  queue = await createQueue(testDatabaseUrl(), { pollingIntervalSeconds: 0.5 });
-  await queue.startPublishWorker(async ({ postId }) => {
-    await publishPost(handle.db, network, postId);
+  queue = await createQueue(testDatabaseUrl(), { role: 'worker', pollingIntervalSeconds: 0.5 });
+  await queue.startPublishWorker(async ({ postId }, signal) => {
+    await publishPost({ db: handle.db, network, queue }, postId, signal);
   });
   app = await createApp({ db: handle.db, queue });
   await app.init();
@@ -87,7 +87,7 @@ describe('scheduled publishing through the queue', () => {
     const id: string = created.body.id;
 
     // A duplicate delivery of the same job must not post twice.
-    await queue.schedulePublish(id, publishAt);
+    await queue.schedulePublish(id, 'local', publishAt);
 
     const row = await waitFor(async () => {
       const [r] = await handle.db.select().from(posts).where(eq(posts.id, id));
