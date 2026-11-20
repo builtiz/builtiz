@@ -94,6 +94,16 @@ function isClientTimeout(error: unknown): boolean {
   return false;
 }
 
+/**
+ * An error's text for a log line. Drizzle's query errors put the whole statement and its
+ * values (a post's text, for one) in their message; the cause underneath says what went
+ * wrong without them.
+ */
+export function logText(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return error.message.startsWith('Failed query:') && error.cause instanceof Error ? error.cause.message : error.message;
+}
+
 export interface ConnectionSettings {
   connectionString: string;
   ssl?: { ca: string[]; rejectUnauthorized: true };

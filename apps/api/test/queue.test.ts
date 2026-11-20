@@ -57,4 +57,22 @@ describe('the publish queue', () => {
     expect(maxPerAccount.get('busy-account')).toBe(1);
     expect(maxRunning).toBeGreaterThan(1);
   });
+
+  it('runs a job again when its run failed, so a lost run does not leave the post waiting', async () => {
+    // pg-boss fails a run that throws, and a run whose heartbeat lapsed, through the same path.
+    await Promise.all(queues.splice(0).map((q) => q.stop())); // the first test's workers would take the job
+    const q = await createQueue(testDatabaseUrl(), { role: 'worker', pollingIntervalSeconds: 0.5, publishConcurrency: 1 });
+    queues.push(q);
+    const postId = randomUUID();
+    const runs: number[] = [];
+    await q.startPublishWorker(async (data) => {
+      if (data.postId !== postId) return;
+      runs.push(Date.now());
+      if (runs.length === 1) throw new Error('the first run is lost');
+    });
+    await q.schedulePublish(postId, 'retry-account', new Date());
+
+    await waitFor(async () => (runs.length >= 2 ? true : undefined), 30_000);
+    expect(runs).toHaveLength(2);
+  }, 40_000);
 });

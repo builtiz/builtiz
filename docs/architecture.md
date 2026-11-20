@@ -33,7 +33,7 @@ Only fake networks exist today: `fake-network.ts` in the same process (tests, sc
 
 | Queue | Settings |
 |---|---|
-| `publish-post` | `singleton` per account, no retries, 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
+| `publish-post` | `singleton` per account; a run that throws or is lost runs again up to 3 times, 5, 10 and 20 s later (the claim makes a repeat harmless); 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
 | `check-post` | Retries with growing waits up to an hour apart, about 6 hours in all |
 | `sweep` | Every 5 minutes, one at a time |
 

@@ -42,7 +42,7 @@ Each attempt row has a phase: `preparing` (claimed, nothing sent), `sending` (th
 
 | Setting | Value | Why |
 | --- | --- | --- |
-| Retries on publish jobs | 0 | A create runs once; "not sent" schedules a fresh job instead |
+| Retries on publish jobs | 3, after 5, 10 and 20 s | A run that throws or is lost (its worker died, or the database handed out the job after the worker had stopped waiting for the reply) runs again, so its post does not wait for the sweeper. The claim lets only one run reach the network. "Not sent" does not use these: it schedules a fresh job with its back-off. Was 0 until the 20 Nov `freeze` test |
 | Heartbeat | 90 s window, refreshed every 15 s | A killed worker frees its job in about 90 s plus the monitor interval |
 | Supervise and monitor intervals | 15 s | So detection is about 105 s, not 150 s |
 | Hard limit per job | 5 minutes (`expireInSeconds`), enforced through `job.signal` | No run hangs forever |
@@ -65,7 +65,7 @@ None yet: there is no screen. The states map to the glossary words Scheduled, Po
 - Check: found becomes posted, absent becomes failed, a read error retries; a late success overrides failed.
 - Sweeper: an unarmed claim older than 10 minutes goes back to scheduled and cannot arm afterwards; an armed one becomes unconfirmed; an overdue scheduled post gets a fresh job; a fresh claim is left alone.
 - The shared HTTP client: connect refused is "not sent"; a reset after the body was written is "unknown".
-- Queue: one active job per account with two workers; the API's queue sends without supervising.
+- Queue: one active job per account with two workers; a run that fails runs again; the API's queue sends without supervising.
 
 ## Connected pieces
 
