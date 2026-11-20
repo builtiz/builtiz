@@ -38,8 +38,9 @@ State is always a pastel pair plus words. Color alone never carries meaning.
 
 | Component | File | Use it for |
 | --- | --- | --- |
-| `SideMenu` | `side-menu.tsx` | The menu. A row across the top on a narrow window |
-| `TopBar` | `top-bar.tsx` | The white bar on every screen: title, state, actions |
+| `SideMenu` | `side-menu.tsx` | The menu: places only. A row across the top on a narrow window |
+| `WriteFrame` | `write-frame.tsx` | The two panes of Write. The pattern for any later place with a list and an open item |
+| `TopBar` | `top-bar.tsx` | The white bar on every screen: the place's name and its one main action |
 | `Section`, `SectionHeader`, `SectionBody`, `SectionFooter` | `section.tsx` | Every white card |
 | `EmptyState` | `empty-state.tsx` | Nothing here yet, loading, or could not load: a heading, a sentence, one way forward |
 | `Notice` | `notice.tsx` | A message that needs the person, with the buttons that act on it |
@@ -63,7 +64,8 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 - **Writing has no boxes.** Where a person writes, the text sits on the page: a large title with no border, then the text. No field outlines and no visible "Title" or "Text" labels (the labels stay for screen readers). One calm column, about 680 pixels wide.
 - **Feedback sits where the eyes are.** The character count is right under the text, quiet until the limit is passed. Then it turns into a peach badge that says how many to cut, and the text past the limit is marked.
 - **Saving is quiet.** A small dot and one word in the top bar: "Saved", "Saving…", "Not saved yet". A notice appears only when the person must act.
-- **The things you work on are one click away.** The newest drafts are in the side menu, so moving between them never needs the list first.
+- **The menu holds places, never the person's content.** It is the same on every screen and for every account, so it can be used without looking: Write, Approvals, This week, Social accounts. A place may show a small count. A person's own things (drafts, posts, accounts) are never listed in it: with 200 of them the menu would be a different menu for everyone, and it would move while they work.
+- **The things you work on are one click away, inside their place.** A place with many items shows two panes on a wide window: the list stays on the left, the open item is on the right. The list has its own scroll and search, so it works with 5 items or 200. On a narrow window there is one pane at a time, with a way back.
 - **A row says what and when, and holds its actions.** A list row shows the title, how long ago it was edited ("2 hours ago", which needs no time zone), the start of the text, and a "…" menu for its actions.
 - **One main action.** One blue button on a screen. Everything else is quiet.
 - **Search looks everywhere it says.** A search field looks through the whole thing (every title and all of the text), on the API, never only through what is on screen. No result says so and offers "Clear search".

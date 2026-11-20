@@ -30,7 +30,7 @@ import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { PostEditor } from './post-editor';
 import { Section } from './section';
-import { TopBar } from './top-bar';
+import { ArrowLeft } from 'lucide-react';
 
 /** How long typing must stop before the draft is saved. */
 const SAVE_AFTER_MS = 800;
@@ -371,8 +371,7 @@ export function Composer({ draftId }: { draftId?: string }) {
   if (phase === 'missing' || phase === 'load_failed') {
     return (
       <>
-        <TopBar title="Draft" />
-        <Section aria-label="Draft">
+        <Section aria-label="Draft" className="flex-1 justify-center">
           {phase === 'missing' ? (
             <EmptyState
               title="Builtiz couldn't find this draft"
@@ -406,8 +405,7 @@ export function Composer({ draftId }: { draftId?: string }) {
   if (phase === 'loading') {
     return (
       <>
-        <TopBar title="Draft" />
-        <Section aria-label="Draft" aria-busy="true">
+        <Section aria-label="Draft" aria-busy="true" className="flex-1 justify-center">
           <EmptyState role="status">
             <p className="text-muted-foreground">Loading this draft…</p>
           </EmptyState>
@@ -421,25 +419,32 @@ export function Composer({ draftId }: { draftId?: string }) {
   const over = used - SHORT_LIMIT;
   return (
     <>
-      {/* The draft's own title is the large line below, so the bar only says what this screen is. */}
-      <TopBar title={exists ? 'Draft' : 'New draft'}>
-        <span role="status" className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-          {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
-          {saveState === 'saving' || saveState === 'waiting' ? (
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" />
-          ) : null}
-          {saveState === 'saving' ? 'Saving…' : null}
-          {saveState === 'saved' ? 'Saved' : null}
-          {saveState === 'waiting' ? 'Not saved yet' : null}
-        </span>
-        {exists ? (
-          <Button variant="secondary" onClick={() => setConfirming(true)}>
-            Delete draft
-          </Button>
-        ) : null}
-      </TopBar>
-
       <Section aria-label="Your draft" className="flex-1">
+        {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
+        <div className="flex min-h-[52px] items-center justify-between gap-3 border-b px-3 py-2">
+          <Button variant="ghost" size="sm" asChild className="lg:invisible">
+            <Link href="/">
+              <ArrowLeft aria-hidden="true" />
+              All drafts
+            </Link>
+          </Button>
+          <div className="flex items-center gap-3">
+            <span role="status" className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+              {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
+              {saveState === 'saving' || saveState === 'waiting' ? (
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" />
+              ) : null}
+              {saveState === 'saving' ? 'Saving…' : null}
+              {saveState === 'saved' ? 'Saved' : null}
+              {saveState === 'waiting' ? 'Not saved yet' : null}
+            </span>
+            {exists ? (
+              <Button variant="secondary" size="sm" onClick={() => setConfirming(true)}>
+                Delete draft
+              </Button>
+            ) : null}
+          </div>
+        </div>
         {/* One calm column, as wide as a comfortable line of text. */}
         <div className="mx-auto flex w-full max-w-[680px] flex-1 flex-col gap-4 px-5 py-8 sm:px-8 sm:py-10">
           {saveState === 'failed' ? (

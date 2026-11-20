@@ -1,10 +1,9 @@
 'use client';
 
-import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { listDrafts, onDraftsChanged, type DraftSummary } from '../lib/drafts';
+import { listDrafts, onDraftsChanged } from '../lib/drafts';
 
 const ITEMS = [
   { href: '/', label: 'Write' },
@@ -13,8 +12,11 @@ const ITEMS = [
   { href: '/social-accounts', label: 'Social accounts' },
 ] as const;
 
-/** How many drafts the menu shows. The Write screen lists them all. */
-const SHOWN = 8;
+/**
+ * The menu holds places, never the person's content: it is the same on every
+ * screen and for every account, so it can be used without looking. A place may
+ * show a small count.
+ */
 
 /** True when `path` is this menu item's screen or a screen under it. */
 function isCurrent(path: string, href: string): boolean {
@@ -28,7 +30,8 @@ const link =
 export function SideMenu() {
   const path = usePathname();
   const router = useRouter();
-  const [drafts, setDrafts] = useState<DraftSummary[]>([]);
+  /** How many drafts there are, shown next to Write. Empty until known. */
+  const [draftCount, setDraftCount] = useState<number | null>(null);
 
   // N starts a new draft from anywhere, unless the person is typing or a dialog is open.
   useEffect(() => {
@@ -43,10 +46,12 @@ export function SideMenu() {
     return () => window.removeEventListener('keydown', onKey);
   }, [router]);
 
-  // The newest drafts sit in the menu, so moving between them is one click. A wide window only.
   useEffect(() => {
     const load = () => {
-      listDrafts().then(setDrafts, () => setDrafts([]));
+      listDrafts().then(
+        (drafts) => setDraftCount(drafts.length),
+        () => setDraftCount(null),
+      );
     };
     load();
     return onDraftsChanged(load);
@@ -73,37 +78,16 @@ export function SideMenu() {
               className={`${link} aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-card`}
             >
               {item.label}
+              {item.href === '/' && draftCount ? (
+                <span className="ml-2 text-xs font-normal text-muted-foreground md:ml-auto">
+                  {/* The list holds 200 at most, so 200 may mean more. */}
+                  {draftCount >= 200 ? '200+' : draftCount}
+                </span>
+              ) : null}
             </Link>
           </li>
         ))}
       </ul>
-      <div className="hidden flex-col gap-0.5 md:flex">
-        <h2 className="px-2.5 pb-1.5 text-xs font-semibold text-muted-foreground">Drafts</h2>
-        <ul className="flex flex-col gap-0.5">
-          {drafts.slice(0, SHOWN).map((draft) => {
-            const open = path === `/drafts/${draft.id}`;
-            return (
-              <li key={draft.id}>
-                <Link
-                  href={`/drafts/${draft.id}`}
-                  aria-current={open ? 'page' : undefined}
-                  className={`${link} h-[34px] gap-2 aria-[current=page]:bg-accent aria-[current=page]:text-foreground`}
-                >
-                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-needs-you-mark" />
-                  <span className="truncate">{draft.title || draft.excerpt || 'Untitled draft'}</span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-        <Link href="/drafts/new" aria-keyshortcuts="N" className={`${link} h-[34px] gap-2`}>
-          <Plus aria-hidden="true" className="size-3.5" />
-          New draft
-          <kbd aria-hidden="true" className="ml-auto rounded-sm bg-accent px-1.5 font-sans text-[11px] text-muted-foreground">
-            N
-          </kbd>
-        </Link>
-      </div>
     </nav>
   );
 }

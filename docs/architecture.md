@@ -6,7 +6,7 @@ As of 20 Nov 2026. The decision and costs are in the Decision Register and Bluep
 
 | Piece | Where | What it does |
 |---|---|---|
-| Web app | `apps/web` (Next.js) | What users see. Hosted on Vercel. The app frame, the list of drafts and the composer; the other menu items open a page that says it is not ready. Every screen is built from shared components on one set of tokens (`docs/design-system.md`): Tailwind 4, shadcn/ui on Radix, and Lexical for the post editor. |
+| Web app | `apps/web` (Next.js) | What users see. Hosted on Vercel. The app frame and Write, which shows the list of drafts and the open draft side by side (one at a time on a narrow window); the other menu items open a page that says it is not ready. Every screen is built from shared components on one set of tokens (`docs/design-system.md`): Tailwind 4, shadcn/ui on Radix, and Lexical for the post editor. |
 | API | `apps/api/src/main.ts` (NestJS) | HTTP API under `/api`. Saves drafts; creates posts and schedules them. |
 | Worker | `apps/api/src/worker.ts` | Same code and image as the API, different command. Takes due jobs and publishes. |
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |

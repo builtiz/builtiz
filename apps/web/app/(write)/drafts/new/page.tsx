@@ -1,4 +1,4 @@
-import { Composer } from '../../../components/composer';
+import { Composer } from '@/components/composer';
 
 export const metadata = { title: 'New draft' };
 
