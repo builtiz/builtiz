@@ -36,4 +36,3 @@ As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dep
 | Supabase's certificate expires in April 2031 | Replace `certs/supabase-ca.crt` before then, when Supabase publishes the next one |
 | Rate limits, sign-in, sessions, token encryption, the log redactor and its canary test | With sign-in and the first connector, as designed |
 | An uptime check with an alert on `/api/status` (built 20 Nov: it fails when the worker stops, a post is 10 minutes late or the sweeper is late) | With hosting |
-| Postgres version: the Supabase project runs Postgres 17.12; local and CI use 16 | The next pull request moves both to 17 |

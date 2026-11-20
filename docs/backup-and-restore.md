@@ -28,7 +28,7 @@ TARGET_URL=postgresql://postgres:postgres@localhost:5432/restore_drill \
 scripts/restore-drill.sh
 ```
 
-`pg_dump` must be the same major version as the server, or newer. Results are recorded in `docs/PROGRESS.md`.
+`pg_dump` must be the same major version as the server, or newer: the hosted project runs Postgres 17, so the drill and the nightly dump use `pg_dump` 17 (`postgresql-client-17`). A `pg_dump` 16 refuses a 17 server ("aborting because of server version mismatch"). Results are recorded in `docs/PROGRESS.md`.
 
 ## The drill on the hosted copy
 
@@ -58,4 +58,3 @@ Run once Supabase has made its first daily backup (the day after the project is 
 | `PUBLISHING_PAUSED`, the settle step (5) and the release job are not built | Today a restore means suspending the worker and settling posts by hand with SQL. Fine while only the founder's data exists | With the v1 publishing core, before the first real network connector |
 | `deleted_accounts` lives in the same database it protects | An in-place restore loses deletions made after the backup unless they are exported first (step 2), and losing the database loses them for good | Proposed with account deletion: also append each deletion (account ID and time only) to a log outside the database, such as the backup storage |
 | Supabase's backups cannot be downloaded and live inside Supabase | Losing the project or the organization loses every backup | The nightly dump outside Supabase, a launch gate |
-| Supabase makes new projects on Postgres 17; local and CI run 16 | A `pg_dump` 16 cannot dump a 17 server | Move local, CI and the dump job to the project's version once it exists |
