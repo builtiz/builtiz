@@ -10,7 +10,7 @@
  * Results go to loadtest/results/ (not committed). See docs/load-test.md.
  */
 import { spawn, type ChildProcess, execSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync, createWriteStream } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync, createWriteStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -393,7 +393,10 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   let sampling = true;
   const sampler = (async () => {
     while (sampling) {
-      samples.push(await sample(base.handle, runTag, workers, network));
+      const s = await sample(base.handle, runTag, workers, network);
+      samples.push(s);
+      // On disk as it happens, so a crash or a restart keeps everything sampled so far.
+      appendFileSync(`${dir}samples.jsonl`, `${JSON.stringify(s)}\n`);
       await sleep(options.sampleSeconds * 1000);
     }
   })();
@@ -587,7 +590,9 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
     index += due.length;
     while (Date.now() < windowStart - 50_000) {
       if (Date.now() >= nextSample) {
-        samples.push(await sample(base.handle, runTag, workers, network));
+        const s = await sample(base.handle, runTag, workers, network);
+        samples.push(s);
+        appendFileSync(`${dir}samples.jsonl`, `${JSON.stringify(s)}\n`);
         nextSample += options.sampleSeconds * 1000;
       }
       await sleep(500);

@@ -48,8 +48,12 @@ export interface Queue {
  */
 export type QueueRole = 'api' | 'worker';
 
+/** TLS settings for the queue's own connections, the same as the app's (DATABASE_CA_FILE). */
+export type QueueSsl = ConstructorOptions['ssl'];
+
 export interface QueueOptions {
   role: QueueRole;
+  ssl?: QueueSsl;
   /** Names the queue's connections in pg_stat_activity, e.g. builtiz-worker-queue. */
   applicationName?: string;
   /** How often an idle worker checks for due jobs. pg-boss minimum is 0.5. */
@@ -81,10 +85,16 @@ export const SWEEP_CRON = '*/5 * * * *';
 /** Seconds a stopping worker waits for runs in flight; inside the host's 90 s window. */
 const STOP_TIMEOUT_MS = 80_000;
 
-function bossOptions(connectionString: string, applicationName: string | undefined, extra: Partial<ConstructorOptions>): ConstructorOptions {
+function bossOptions(
+  connectionString: string,
+  applicationName: string | undefined,
+  ssl: QueueSsl | undefined,
+  extra: Partial<ConstructorOptions>,
+): ConstructorOptions {
   return {
     connectionString,
     max: 4,
+    ...(ssl ? { ssl } : {}),
     ...(applicationName ? { application_name: applicationName } : {}),
     ...extra,
   };
@@ -103,8 +113,10 @@ function logErrors(boss: PgBoss): void {
  * Installs or upgrades pg-boss's tables and creates the queues with their settings.
  * Runs with the migrations, before a deploy, on a session connection.
  */
-export async function installQueue(connectionString: string): Promise<void> {
-  const boss = new PgBoss(bossOptions(connectionString, 'builtiz-migrate', { supervise: false, schedule: false, migrate: true }));
+export async function installQueue(connectionString: string, options: { ssl?: QueueSsl } = {}): Promise<void> {
+  const boss = new PgBoss(
+    bossOptions(connectionString, 'builtiz-migrate', options.ssl, { supervise: false, schedule: false, migrate: true }),
+  );
   logErrors(boss);
   await boss.start();
   try {
@@ -137,7 +149,7 @@ export async function installQueue(connectionString: string): Promise<void> {
 export async function createQueue(connectionString: string, options: QueueOptions): Promise<Queue> {
   const worker = options.role === 'worker';
   const boss = new PgBoss(
-    bossOptions(connectionString, options.applicationName, {
+    bossOptions(connectionString, options.applicationName, options.ssl, {
       migrate: false,
       supervise: worker,
       schedule: worker,

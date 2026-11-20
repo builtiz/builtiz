@@ -17,6 +17,7 @@ As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dep
 | Lost database connections | `packages/db` | The pool had no error listener, so a database restart or a dropped idle connection would crash the process | The pool logs the lost connection and opens a new one; a test terminates its connections and checks it still answers |
 | Connection names | API and worker | Connections had no name in `pg_stat_activity` | Named `builtiz-api`, `builtiz-worker` and `-queue` for each one's queue pool |
 | Docker image | `Dockerfile` | Runs as the unprivileged `node` user, app files are read-only to it, no secrets or `.env` inside. npm, yarn, corepack and a 23 MB download cache were left in the final image | Package managers and caches removed after install (image 424 MB to 395 MB); checked end to end: migrate, API health, a scheduled post posted by the worker |
+| Database TLS | `packages/db`, all pools | Nothing checked the database's certificate | `DATABASE_CA_FILE`: TLS on every connection, the server checked against Supabase's certificate and the public roots, address options that would weaken it ignored. Checked on a local TLS-only Postgres: the right certificate connects; a wrong one, or none, is refused |
 | Migrations | `apps/api/src/migrate.ts` | Ran over `DATABASE_URL`, which on the host is the transaction pooler | Uses `DIRECT_DATABASE_URL` when set, as the architecture says |
 | Input | `POST /api/posts`, `GET /api/posts/:id` | Text length checked (1 to 5,000), time parsed, IDs parsed as UUIDs, queries parameterized, 100 KB body limit (framework default), no CORS | None needed |
 | Errors | API | A server error answers with a fixed message and no stack trace | None needed |
@@ -30,6 +31,7 @@ As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dep
 | Dependabot alerts, CodeQL, secret scanning push protection | Repo settings, before the repo goes public; secret scanning is free once it is public |
 | The proxy secret: set the same value on the web app proxy and in `PROXY_SECRETS` on the API host, from 1Password | When the hosted copy is set up |
 | Supabase: Data API off, row-level security on with no policies, SSL enforced | When the Supabase project is created |
+| Supabase's certificate in the image (`certs/`) and `DATABASE_CA_FILE` in `render.yaml` | When the founder sends the certificate from the new project |
 | Rate limits, sign-in, sessions, token encryption, the log redactor and its canary test | With sign-in and the first connector, as designed |
 | Health check that sees a stopped worker (`/api/status`) | With the v1 publishing core |
 | Postgres version: Supabase creates new projects on Postgres 17; local and CI use 16 | Move both to the version the project shows, once it exists |

@@ -1,4 +1,4 @@
-import { createDb } from '@builtiz/db';
+import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
 import { port, requireEnv } from './config.js';
@@ -10,7 +10,8 @@ async function main(): Promise<void> {
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
   const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api');
   // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.
-  const queue = await createQueue(databaseUrl, { role: 'api', applicationName: 'builtiz-api-queue' });
+  const { connectionString, ssl } = connectionSettings(databaseUrl);
+  const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-api-queue', ...(ssl ? { ssl } : {}) });
   const app = await createApp({ db, queue, proxySecrets });
 
   const shutdown = async (signal: string) => {

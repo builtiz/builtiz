@@ -51,6 +51,8 @@ Only fake networks exist today: `fake-network.ts` in the same process (tests, sc
 
 Every pool listens for its error event: a connection the database drops is logged and replaced, never a crash. On the hosted copy the worker and migrations use Supabase's direct host over its IPv4 add-on, and the API the transaction pooler (decided 19 Nov).
 
+TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Supabase's certificate), every pool, pg-boss's included, connects over TLS and checks the server against that certificate and the usual public roots; TLS options written into a connection string are ignored, so they cannot weaken the check. Unset (local, CI, self-host), the connection string is used as given. `connectionSettings` in `packages/db` holds the rule.
+
 ## Access
 
 There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz` and `/api/readyz`, which the host calls directly. It takes up to two values, so a rotation drops no request. A self-hosted copy leaves it unset.
