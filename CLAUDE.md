@@ -35,9 +35,38 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - **Deep dive before building:** the design docs are a starting point, not a spec. Before building any screen or feature, research it again: the network's and vendors' current docs, how competitors behave, the failure cases, the words users see, and the completeness checklist. Write a short brief (what it does, its states and failures, its text, its tests, its connected pieces), bring Chintan the open questions, then build one component at a time, each with its tests. Fix the design docs where the deep dive proves them wrong.
 - **Connected pieces:** before building a feature, list what else it touches (landing page, public docs, self-host guide, MCP server, a listing), and bring the list to Chintan to approve. Build nothing connected until approved. If there are none, say "no connected pieces".
 
+## Building a slice: the order
+
+Slice 1 took about ten rounds with Chintan. Almost every round was a step below done late, or after the screen was already shown. Do them in this order, and do not show Chintan a screen before step 8.
+
+1. **Brief.** Half a page in the pull request: what a person can do when it is done, its states and failures, its words, what later slices add to the same screen, and connected pieces.
+2. **Data in plain words, before any code.** List every new table and column with one line on what it holds, and the API's names for the same things. Chintan reads the list and says yes. A name costs nothing to change here and a migration later. (Slice 1's first table name read as "save history" and was renamed after he opened the database.)
+3. **Decisions, asked once.** Everything only Chintan can decide, each with a recommendation, in one batch before building. On slice 1 these came up one at a time and late: Undo or a question on delete, a keyboard shortcut, keeping a history of edits, a dark look, what the side menu holds.
+4. **Study and stress** (rules 1 to 3 under "Building a screen"), then choose the patterns.
+5. **Build, tests first:** the database and API, then any rule that protects a person's work as plain code with tests, then the screen from the shared components.
+6. **Measure** (rule 8) on thousands of rows and a production build.
+7. **Use it yourself** (rule 7): every path, wide and narrow, with the keyboard only, with a failed save and a failed load.
+8. **Reviews until quiet** (rule 9). Run the three audits and a critical review of the whole pull request, docs and commit list included. Fix, then run the critical review again. Stop when a review returns no must-fix. Slice 1 needed four; each found real defects the author's own check missed.
+9. **Hand over running.** A demo database of its own with realistic data and at least 100 rows; the web app, the API and the table viewer up; the links; five things to try; and the three lists (proven by a test, checked by hand, not checked).
+
+Keep a slice thin. If it needs a new base (a library, a shared component, a change to how the API reads requests), that is a pull request of its own, first. Slice 1 carried the whole web base and grew to about 10,000 lines.
+
+### Traps already hit
+
+- **An index is not used for sorting unless its order matches the query's.** Drizzle's `.desc()` on an index writes `NULLS LAST`; a plain `ORDER BY … DESC` means `NULLS FIRST`. Check with `EXPLAIN` on thousands of rows.
+- **A migration may be made again only before it is merged.** After that, every change is a new migration. Local databases that ran an earlier form must be recreated.
+- **Row-level security with no policy lets only the table's owner in.** The app must connect as the role that ran the migrations.
+- **Anything kept in the browser belongs to an account:** local storage keys, and lists or drafts held in memory. List them in `docs/architecture.md` for sign-in.
+- **`history.replaceState` changes the address, not the screen.** Next.js keeps the old route's component; going back or to the same route again reuses it.
+- **A text field must not be typable before its code has loaded.** Show a stand-in that cannot be typed in.
+- **A shortcut that is one letter, or a letter with Alt or Option, takes a key away from someone.** None without a setting to change it.
+- **`pnpm check:copy` reads only text written in JSX and in API exceptions.** Words in toasts, in template strings and in plain `.ts` files are yours to check.
+- **Adding the styling pipeline or a new package while `next dev` runs** can loop reloads; restart the dev server.
+- **`pnpm dlx shadcn@latest add …` can wait for an answer;** run it with `</dev/null`.
+
 ## Building a screen
 
-Each rule here is a mistake already made once on slice 1. Follow them in order, and say in the pull request what was done for each.
+Each rule here is a mistake already made once on slice 1. "Building a slice" above says when each one is done; say in the pull request what was done for each.
 
 1. **Study before you design.** Look at 10 or more screens of the best products for the same job. Write down the patterns they share and build from those. Say plainly what you studied; never call one quick search research. Choosing libraries is not design.
 2. **Look ahead.** List what later slices add to this screen, and check that all of it fits at 1280 pixels wide and at 375. Decide now where it will go.
