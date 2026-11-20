@@ -105,15 +105,20 @@ export const drafts = pgTable(
     title: text('title').notNull().default(''),
     revision: integer('revision').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * Kept to the millisecond, the unit the API answers in. The list is ordered
+     * and paged by this time, so what the API reads back is exactly what is stored.
+     */
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (t) => [
     check('drafts_title_length_check', sql`char_length(${t.title}) <= ${sql.raw(String(DRAFT_TITLE_MAX))}`),
-    // The drafts list: one account's drafts that are not deleted, newest edit first.
-    index('drafts_account_updated_idx').on(t.accountId, t.updatedAt.desc()).where(sql`${t.deletedAt} is null`),
+    // The drafts list: one account's drafts that are not deleted, newest edit first, then by id so no two tie.
+    index('drafts_account_updated_idx').on(t.accountId, t.updatedAt.desc(), t.id.desc()).where(sql`${t.deletedAt} is null`),
   ],
-);
+  // Row-level security is on with no policy, as for every app table: only the app's own role, the owner, reads these rows.
+).enableRLS();
 
 /**
  * A draft's text for one family of networks. `short` (X, Bluesky) is the only
@@ -139,7 +144,7 @@ export const draftVersions = pgTable(
     check('draft_versions_text_length_check', sql`char_length(${t.text}) <= ${sql.raw(String(DRAFT_TEXT_MAX))}`),
     uniqueIndex('draft_versions_draft_family_idx').on(t.draftId, t.family),
   ],
-);
+).enableRLS();
 
 export type Post = typeof posts.$inferSelect;
 export type NewPost = typeof posts.$inferInsert;

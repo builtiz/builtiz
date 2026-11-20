@@ -286,6 +286,26 @@ describe('the list in pages', () => {
     expect(titles).toEqual(Array.from({ length: LIST_PAGE * 2 + 5 }, (_, i) => `Draft ${LIST_PAGE * 2 + 5 - i}`));
   });
 
+  it('stores the edit time to the millisecond, the unit the API answers and pages in', async () => {
+    await handle.db.execute(sql`insert into drafts (title, updated_at) values ('precise', '2026-11-02 10:00:00.123456+00')`);
+    const [row] = await handle.db.select().from(drafts).where(eq(drafts.title, 'precise'));
+    expect(row?.updatedAt.toISOString()).toBe('2026-11-02T10:00:00.123Z');
+    const list = await http().get('/api/drafts').expect(200);
+    expect(list.body.drafts[0].updatedAt).toBe('2026-11-02T10:00:00.123Z');
+  });
+
+  it('answers odd search words and page marks in plain words, never with a failure', async () => {
+    await seed(2);
+    const nul = await http().get('/api/drafts').query({ q: 'Dra\u0000ft' }).expect(200);
+    expect(nul.body.drafts).toHaveLength(2);
+    const mark = (text: string) => Buffer.from(text).toString('base64url');
+    const id = '00000000-0000-4000-8000-000000000000';
+    for (const after of [mark(`-000001-01-01T00:00:00.000Z|${id}`), mark(`2026-11-02|${id}`), mark('2026-11-02T10:00:00.000Z|not-an-id'), mark(`2026-13-45T10:00:00.000Z|${id}`)]) {
+      const bad = await http().get('/api/drafts').query({ after }).expect(400);
+      expect(bad.body.message).toMatch(/couldn't read where the last page ended/);
+    }
+  });
+
   it('keeps the pages exact when many drafts were edited in the same instant', async () => {
     const same = new Date(Date.UTC(2026, 10, 2));
     const rows = await handle.db
@@ -453,5 +473,17 @@ describe("another account's draft", () => {
     expect((await listDrafts(handle.db, 'account-b')).drafts.map((d) => d.id)).toEqual([theirs.draft.id]);
 
     expect(await readDraft(handle.db, 'account-a', mine.draft.id)).toMatchObject({ text: 'from a', revision: 1 });
+  });
+});
+
+describe('request bodies on older routes', () => {
+  it('still reads a form body, as before the API read bodies itself', async () => {
+    const response = await http()
+      .post('/api/posts')
+      .type('form')
+      .send({ text: 'from a form' })
+      .expect(400);
+    // The text was read (so the body was parsed): the refusal is about the missing time, not the text.
+    expect(response.body.message).toMatch(/time/);
   });
 });

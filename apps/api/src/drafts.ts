@@ -48,8 +48,8 @@ function containing(search: string): string {
 
 /**
  * Where a page of the list ended: the edit time and id of its last draft. The
- * time is kept to the millisecond, the unit the list is ordered by, so a page
- * boundary is exact.
+ * column holds the time to the millisecond, exactly what a JavaScript date
+ * holds, so a page boundary is exact.
  */
 export function encodeCursor(row: { updatedAt: Date; id: string }): string {
   return Buffer.from(`${row.updatedAt.toISOString()}|${row.id}`).toString('base64url');
@@ -57,16 +57,16 @@ export function encodeCursor(row: { updatedAt: Date; id: string }): string {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The one form `encodeCursor` writes a time in. Nothing else is accepted, so the database is never handed a date it refuses. */
+const CURSOR_TIME = /^[12]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
 /** Reads a cursor made by `encodeCursor`. Undefined when it is not one. */
 export function decodeCursor(cursor: string): { updatedAt: Date; id: string } | undefined {
   const [time, id, ...rest] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
-  const updatedAt = new Date(time ?? '');
-  if (rest.length > 0 || !id || !UUID.test(id) || Number.isNaN(updatedAt.getTime())) return undefined;
-  return { updatedAt, id };
+  if (rest.length > 0 || !time || !id || !CURSOR_TIME.test(time) || !UUID.test(id)) return undefined;
+  const updatedAt = new Date(time);
+  return Number.isNaN(updatedAt.getTime()) ? undefined : { updatedAt, id };
 }
-
-/** The list is ordered by edit time to the millisecond, then by id, so two drafts never tie. */
-const editedAt = sql`date_trunc('milliseconds', ${drafts.updatedAt})`;
 
 /**
  * One page of the account's drafts, newest edit first. With `search`, only the
@@ -79,10 +79,11 @@ export async function listDrafts(
   options: { search?: string; after?: { updatedAt: Date; id: string }; limit?: number } = {},
 ): Promise<{ drafts: DraftSummary[]; next: string | null }> {
   const limit = options.limit ?? LIST_PAGE;
-  const words = (options.search ?? '').trim().slice(0, SEARCH_MAX);
+  // A NUL character can be in no stored text, and the database refuses it in a question.
+  const words = (options.search ?? '').replaceAll('\u0000', '').trim().slice(0, SEARCH_MAX);
   const matches = words ? or(ilike(drafts.title, containing(words)), ilike(draftVersions.text, containing(words))) : undefined;
   const older = options.after
-    ? sql`(${editedAt}, ${drafts.id}) < (${options.after.updatedAt.toISOString()}::timestamptz, ${options.after.id}::uuid)`
+    ? sql`(${drafts.updatedAt}, ${drafts.id}) < (${options.after.updatedAt.toISOString()}::timestamptz, ${options.after.id}::uuid)`
     : undefined;
   const rows = await db
     .select({
@@ -95,7 +96,8 @@ export async function listDrafts(
     .from(drafts)
     .leftJoin(draftVersions, and(eq(draftVersions.draftId, drafts.id), eq(draftVersions.family, 'short')))
     .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt), matches, older))
-    .orderBy(sql`${editedAt} desc`, desc(drafts.id))
+    // Edit time, then id, so no two drafts tie. The list index is in this order.
+    .orderBy(desc(drafts.updatedAt), desc(drafts.id))
     // One more than a page, to know whether another page follows.
     .limit(limit + 1);
   const page = rows.slice(0, limit);

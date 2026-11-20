@@ -22,13 +22,17 @@ export function offerUndo(id: string): void {
 
 /** Deletes a draft from a list at once, with Undo. A delete can be undone, so it asks no question first. */
 export async function deleteWithUndo(id: string): Promise<boolean> {
-  // The open draft is deleted through its composer, which saves what was typed first.
+  // The open draft is deleted through its composer, which saves what was typed first and
+  // decides what kept text may be forgotten.
   const throughComposer = removeOpenDraft(id);
   if (throughComposer) {
     if (!(await throughComposer)) {
       toast("Builtiz couldn't delete this draft. Nothing was deleted.");
       return false;
     }
+    draftRemoved(id);
+    offerUndo(id);
+    return true;
   } else {
     try {
       await deleteDraft(id);

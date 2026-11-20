@@ -44,11 +44,10 @@ Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary tex
 | --- | --- | --- |
 | `SideMenu` | `side-menu.tsx` | The menu: places only. A row across the top on a narrow window |
 | `WriteFrame` | `write-frame.tsx` | The two panes of Write. The pattern for any later place with a list and an open item |
-| `TopBar` | `top-bar.tsx` | The white bar on every screen: the place's name and its one main action |
+| `TopBar` | `top-bar.tsx` | The white bar on a screen with one pane: the place's name and its one main action. A place with two panes (Write) has none: each pane has its own strip at the top |
 | `Section`, `SectionHeader`, `SectionBody`, `SectionFooter` | `section.tsx` | Every white card |
 | `EmptyState` | `empty-state.tsx` | Nothing here yet, loading, or could not load: a heading, a sentence, one way forward |
 | `Notice` | `notice.tsx` | A message that needs the person, with the buttons that act on it |
-| `ConfirmDialog` | `confirm-dialog.tsx` | Only before what truly can't be undone. A question that names the action, and two buttons that name what they do |
 | Toast (`sonner`) | `ui/sonner.tsx` | One sentence and one action, such as "Draft deleted." with "Undo" |
 | `Skeleton` | `ui/skeleton.tsx` | Loading, in the shape of what is coming |
 | `PostEditor` | `post-editor.tsx` | Wherever a post's text is written |
@@ -69,20 +68,20 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 
 - **Writing has no boxes.** Where a person writes, the text sits on the page: a large title with no border, then the text. No field outlines and no visible "Title" or "Text" labels (the labels stay for screen readers). One calm column, about 680 pixels wide.
 - **Feedback sits where the eyes are.** The character count is right under the text, quiet until the limit is passed. Then it turns into a peach badge that says how many to cut, and the text past the limit is marked.
-- **Saving is quiet.** A small dot and one word in the top bar: "Saved", "Saving…", "Not saved yet". A notice appears only when the person must act.
+- **Saving is quiet.** A small dot and one word at the top of the draft's pane: "Saved", "Saving…", "Not saved yet". It is seen, not read aloud, because it changes at every pause. A notice appears, and is read aloud, only when the person must act.
 - **The menu holds places, never the person's content.** It is the same on every screen and for every account, so it can be used without looking: Write, Approvals, This week, Social accounts. A place may show a small count. A person's own things (drafts, posts, accounts) are never listed in it: with 200 of them the menu would be a different menu for everyone, and it would move while they work.
 - **The things you work on are one click away, inside their place.** A place with many items shows two panes on a wide window: the list stays on the left, the open item is on the right. The list has its own scroll and search, so it works with 5 items or 200. On a narrow window there is one pane at a time, with a way back.
 - **A long list comes in pages and groups.** 50 rows at a time with "Show more drafts", under the headings Today, This week and Older.
 - **A row says what and when, and holds its actions.** A list row shows the title, how long ago it was edited ("2 hours ago", which needs no time zone), the start of the text, and a "…" menu for its actions.
 - **One main action.** One blue button on a screen. Everything else is quiet.
-- **Undo, not a question.** An action that can be undone happens at once, with one sentence and "Undo" for 10 seconds. A dialog is only for what truly cannot be undone.
+- **Undo, not a question.** An action that can be undone happens at once, with one sentence and "Undo" for 10 seconds. A dialog is only for what truly cannot be undone; none exists yet, and the first one is added as a shared component (`pnpm dlx shadcn@latest add alert-dialog`) with a question that names the action and two buttons that name what they do.
 - **A first visit is never empty.** With nothing yet, the screen opens ready to start: Write opens a blank draft with the cursor in it.
 - **A list is one stop for the keyboard.** Tab enters a list once; arrow keys, Home and End move inside it. The fields of a boxless page show focus with a line at their left.
 - **Loading keeps the shape.** While something loads, grey shapes stand where the content will be, so nothing jumps. A thing opened before shows at once.
 - **When a third pane opens, the list folds.** Menu, list, text and a preview do not fit at 1280 pixels. A later preview is a panel the person opens, and the list pane folds away while it is open.
 - **Motion is small.** 120 to 200 ms, on color and opacity only, and none for a person who asked for less motion.
 - **Search looks everywhere it says.** A search field looks through the whole thing (every title and all of the text), on the API, never only through what is on screen. No result says so and offers "Clear search".
-- **A shortcut is one key, and is shown.** `N` starts a new draft from anywhere; the key is shown next to the action. A shortcut never fires while the person is typing or a dialog is open.
+- **A shortcut has a modifier key, and is shown.** Alt+N (Option+N on a Mac) starts a new draft from anywhere; the keys are shown next to the action. A single letter is never a shortcut: it fires by accident for people who use voice or switch input.
 
 ## Adding a piece
 

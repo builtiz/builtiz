@@ -116,7 +116,7 @@ Every message about a post uses one of these, word for word:
 - **Waiting:** a verb ending in "…" ("Reading your page…"). After 10 seconds, say how long it usually takes and that the person can leave.
 - **Empty:** what will appear here, and one way to start. Never fake data.
 - **Confirmation:** a question that names the action and the count, one sentence on what happens, and buttons that name both choices ("Cancel post", "Keep post"). Never "OK", "Yes", "Submit" or a bare "Cancel". When it can't be undone, say "You can't undo this."
-- **Toast with Undo:** one sentence and one action. Undo stays at least 10 seconds and is also in the activity log.
+- **Toast with Undo:** one sentence and one action. Undo stays at least 10 seconds and, once the activity log exists, is also there.
 - **Banner:** at most 2 sentences and 1 button. It says what stopped and whether posts are safe.
 - **Limit:** the number used, the reset date, every way forward, and "Not now".
 - **Email:** the subject has at most 50 characters, states the fact and holds no draft text. The first sentence repeats the fact, says whether anything was posted, and gives the time with its city.

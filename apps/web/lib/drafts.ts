@@ -11,20 +11,11 @@ export const TITLE_MAX = DRAFT_TITLE_MAX;
 /**
  * The short version's limit, shown as a plain number. 280 is X's limit, the
  * smaller of the two short networks (Bluesky allows 300). X really counts a
- * link as 23 and some characters as 2; those rules arrive with the network
- * rules, and until then the count is of characters as a person sees them.
+ * link as 23; that rule arrives with the network rules. Until then the count
+ * is the text's length as JavaScript measures it, where most emoji are 2,
+ * which is close to how X counts them. The editor marks the same length.
  */
 export const SHORT_LIMIT = 280;
-
-const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
-
-/** Characters as a person counts them: an emoji or an accented letter is 1. */
-export function countCharacters(text: string): number {
-  if (!segmenter) return Array.from(text).length;
-  let count = 0;
-  for (const _ of segmenter.segment(text)) count++;
-  return count;
-}
 
 /** An answer from the API that was not a success. `status` tells the cases apart. */
 export class ApiProblem extends Error {
@@ -128,7 +119,14 @@ export interface Backup {
 /** How long unsaved text is kept in the browser: 30 days. */
 const KEPT_FOR_MS = 30 * 24 * 60 * 60 * 1000;
 
-const backupKey = (id: string | null) => `builtiz:draft:${id ?? 'new'}`;
+/**
+ * Whose text is kept. There is one account until sign-in exists; sign-in puts
+ * the signed-in account here, so one person's unsaved text is never offered to
+ * the next person on the same browser.
+ */
+const KEPT_FOR_ACCOUNT = 'local';
+
+const backupKey = (id: string | null) => `builtiz:draft:${KEPT_FOR_ACCOUNT}:${id ?? 'new'}`;
 
 export function readBackup(id: string | null): Backup | null {
   try {

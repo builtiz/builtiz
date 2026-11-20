@@ -8,7 +8,7 @@ export default function Write() {
   return (
     <Section aria-label="No draft is open" className="flex-1 justify-center">
       <EmptyState title="Choose a draft to keep writing">
-        <p>Or press N to start a new draft.</p>
+        <p>Or start a new draft.</p>
       </EmptyState>
     </Section>
   );

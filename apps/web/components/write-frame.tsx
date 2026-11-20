@@ -13,6 +13,7 @@ import { deleteWithUndo } from '../lib/delete-draft';
 import { createDraft, newId, readDraft, timeAgo, TITLE_MAX } from '../lib/drafts';
 import { ageGroup, rowAfterKey } from '../lib/draft-list';
 import { loadDrafts, loadMoreDrafts, searchDrafts, useDrafts } from '../lib/drafts-store';
+import { flushOpenDraft } from '../lib/use-draft-saver';
 import { EmptyState } from './empty-state';
 import { Section } from './section';
 
@@ -65,8 +66,11 @@ export function WriteFrame({ children }: { children: ReactNode }) {
     async (id: string) => {
       const copyId = newId();
       try {
+        // The copy is of the newest text, also what was typed a moment ago in the open draft.
+        await flushOpenDraft(id);
         const original = await readDraft(id);
-        const title = original.title ? `Copy of ${original.title}`.slice(0, TITLE_MAX) : '';
+        // Cut by whole characters, so an emoji at the end is never cut in half.
+        const title = original.title ? Array.from(`Copy of ${original.title}`).slice(0, TITLE_MAX).join('') : '';
         await createDraft({ id: copyId, title, text: original.text });
       } catch {
         toast("Builtiz couldn't duplicate this draft. Nothing was changed.");
@@ -102,11 +106,11 @@ export function WriteFrame({ children }: { children: ReactNode }) {
             <div className="flex items-center justify-between gap-2 pl-1.5">
               <h2 className="text-lead font-bold">Drafts</h2>
               <Button asChild>
-                <Link href="/drafts/new" aria-keyshortcuts="N">
+                <Link href="/drafts/new" aria-keyshortcuts="Alt+N">
                   <Plus aria-hidden="true" />
                   New draft
                   <kbd aria-hidden="true" className="hidden rounded-sm bg-primary-foreground/20 px-1.5 font-sans text-[11px] font-normal lg:inline">
-                    N
+                    Alt N
                   </kbd>
                 </Link>
               </Button>

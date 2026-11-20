@@ -33,12 +33,13 @@ export function SideMenu() {
   /** How many drafts there are, shown next to Write. From the same list the Write screen shows. */
   const draftCount = useDrafts().total;
 
-  // N starts a new draft from anywhere, unless the person is typing or a dialog is open.
+  // Alt+N (Option+N on a Mac) starts a new draft from anywhere, also while typing. A shortcut is never
+  // a single letter: a letter alone fires by accident for people who use voice or switch input.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'n' || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      if (event.code !== 'KeyN' || !event.altKey || event.metaKey || event.ctrlKey || event.repeat) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      if (target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
       event.preventDefault();
       router.push('/drafts/new');
     };

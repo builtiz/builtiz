@@ -1,5 +1,5 @@
 import { BadRequestException, PayloadTooLargeException, type HttpException } from '@nestjs/common';
-import { json, type NextFunction, type Request, type Response } from 'express';
+import { json, urlencoded, type NextFunction, type Request, type Response } from 'express';
 
 /** The largest request body the API reads. A draft's text is far below it. */
 const LIMIT = '100kb';
@@ -11,10 +11,12 @@ const LIMIT = '100kb';
  * (docs/ui-copy.md), in the same shape as every other refusal.
  */
 export function readJsonBody(): (request: Request, response: Response, next: NextFunction) => void {
-  const parse = json({ limit: LIMIT });
+  const parseJson = json({ limit: LIMIT });
+  // Form bodies are read as before this module existed, so no caller of an older route sees a change.
+  const parseForm = urlencoded({ extended: true, limit: LIMIT });
   return (request, response, next) => {
-    parse(request, response, (problem?: unknown) => {
-      if (!problem) return next();
+    parseJson(request, response, (problem?: unknown) => {
+      if (!problem) return parseForm(request, response, next);
       const tooLarge = (problem as { type?: unknown }).type === 'entity.too.large';
       const refusal: HttpException = tooLarge
         ? new PayloadTooLargeException('The request is too large, so nothing was changed. Send less than 100 KB.')

@@ -13,6 +13,7 @@ Builtiz is the marketing platform for solo builders: it drafts posts in the buil
 Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`, then `cp .env.example .env`.
 
 - `pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`).
+- `pnpm test` also runs the web app's tests, which need no database.
 - **Tests empty the tables they use.** Never run them on a database someone is trying the app on: give tests their own database, and the running app another.
 - `pnpm check:copy` checks the words people see against `docs/ui-copy.md`.
 - `pnpm db:generate` after changing `packages/db/src/schema.ts`; commit the generated migration.
@@ -36,7 +37,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 Each rule here is a mistake already made once on slice 1. Follow them in order, and say in the pull request what was done for each.
 
-1. **Study before you design.** Look at 10 or more screens of the best products for the same job (Mobbin is connected). Write down the patterns they share and build from those. Say plainly what you studied; never call one quick search research. Choosing libraries is not design.
+1. **Study before you design.** Look at 10 or more screens of the best products for the same job. Write down the patterns they share and build from those. Say plainly what you studied; never call one quick search research. Choosing libraries is not design.
 2. **Look ahead.** List what later slices add to this screen, and check that all of it fits at 1280 pixels wide and at 375. Decide now where it will go.
 3. **Stress it before you build it.** Picture it with 0 items (the first visit), 1, and 200; with very long text; with the keyboard only; on a phone; with a save or a load that fails. A first visit must never be an empty screen with nothing to do.
 4. **The menu holds places, never the person's content.** The rest of how screens behave is in `docs/design-system.md`. A screen is built only from its components and tokens.

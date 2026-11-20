@@ -265,14 +265,30 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
       }
       if (deps.isStale(problem) && created) {
         blocked = true;
-        show({ saveState: 'stale', other: null });
-        // Best effort: show the other text so the choice is not made blind.
+        let newest: DraftData | null = null;
         try {
-          const newest = await deps.api.read(id as string);
-          if (blocked && shown.saveState === 'stale') show({ other: { title: newest.title, text: newest.text } });
+          newest = await deps.api.read(id as string);
         } catch {
-          // The choice still works without it.
+          // The choice below still works without the other text.
         }
+        if (newest && newest.title === sent.title && newest.text === sent.text) {
+          // The API already holds exactly this text: an earlier save of it got there first (from a screen
+          // just left, or a save whose answer was lost). Nothing differs, so there is nothing to ask.
+          revision = newest.revision;
+          saved = typed;
+          edits += 1;
+          remember({ ...newest, title: typed.title, text: typed.text });
+          blocked = false;
+          if (isSaved()) {
+            deps.kept.clear(id);
+            show({ saveState: 'saved', other: null });
+            return;
+          }
+          keep();
+          return send();
+        }
+        // Shown with the other text when it could be read, so the choice is not made blind.
+        show({ saveState: 'stale', other: newest ? { title: newest.title, text: newest.text } : null });
       } else if (deps.isNotFound(problem)) {
         blocked = true;
         if (id) opened.delete(id);
@@ -352,9 +368,10 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
         if (deps.isNotFound(problem)) opened.delete(draftId);
         if (deps.isNotFound(problem) && kept) {
           // The draft is gone, but text typed here was never saved. Show it, and offer to save it as a new draft.
+          // The kept copy stays as it is, with the save it was typed on top of.
           blocked = true;
+          revision = kept.revision;
           replaceText(kept, { phase: 'ready', saveState: 'gone' });
-          keep();
           return;
         }
         if (cached && !deps.isNotFound(problem) && shown.phase === 'ready') return;
@@ -368,8 +385,14 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
       const kept = keptFor(draftId);
       adopt(draft);
       if (kept && (kept.title !== draft.title || kept.text !== draft.text)) {
+        if (kept.revision === null) {
+          // Nothing says which save this text was typed on top of, so it cannot be judged. The person chooses.
+          blocked = true;
+          replaceText(kept, { phase: 'ready', saveState: 'stale', other: { title: draft.title, text: draft.text } });
+          return;
+        }
         // The kept text was typed on top of an earlier save. The API decides whether it is still the newest.
-        if (kept.revision !== null) revision = kept.revision;
+        revision = kept.revision;
         replaceText(kept, { phase: 'ready' });
         keep();
         await save();
@@ -445,6 +468,8 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
       deleting = true;
       // What was typed is sent first, so Undo brings back the draft as the person last saw it.
       await save();
+      // False when that save did not land (the text is too long, a newer save exists, or the API did not answer).
+      const landed = isSaved();
       clearTimeout(saveTimer);
       clearTimeout(retryTimer);
       blocked = true;
@@ -459,8 +484,11 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
           return false;
         }
       }
-      deps.kept.clear(id);
-      if (deps.kept.read(null)?.id === id) deps.kept.clear(null);
+      if (landed) {
+        deps.kept.clear(id);
+        if (deps.kept.read(null)?.id === id) deps.kept.clear(null);
+      }
+      // Text the API never took stays kept in the browser: after Undo, opening the draft brings it back.
       opened.delete(id);
       return true;
     },

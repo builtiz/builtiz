@@ -117,7 +117,8 @@ export function Composer({ draftId }: { draftId?: string }) {
           </Link>
         </Button>
         <div className="flex items-center gap-3">
-          <span role="status" className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+          {/* Seen, not read aloud: it changes on every pause in typing. A save that fails is announced by its notice. */}
+          <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
             {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
             {saveState === 'saving' || saveState === 'waiting' ? (
               <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" />

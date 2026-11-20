@@ -591,6 +591,75 @@ describe('answers that arrive late or not at all', () => {
   });
 });
 
+describe('kept text at the edges', () => {
+  it('asks nothing when the API already holds exactly the text being saved', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    // The same text got there first: from a screen just left, or a save whose answer was lost.
+    server.put({ id: 'a', text: 'the same words', revision: 2 });
+    saver.change({ text: 'the same words' });
+    await settle(800);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', other: null });
+    expect(kept.size).toBe(0);
+
+    saver.change({ text: 'the same words, and more' });
+    await settle(800);
+    expect(server.drafts.get('a')).toMatchObject({ text: 'the same words, and more', revision: 3 });
+  });
+
+  it('keeps the save a kept text was typed on, also when its draft is gone for now', async () => {
+    const { saver, server, kept } = setup();
+    kept.set('a', { id: 'a', title: '', text: 'typed on top of save 2', revision: 2 });
+    await saver.open('a');
+    expect(saver.snapshot().saveState).toBe('gone');
+    expect(kept.get('a')).toMatchObject({ revision: 2 });
+
+    // The draft comes back (an Undo somewhere else) and has moved on. The kept text must not replace it silently.
+    server.put({ id: 'a', text: 'edited after it came back', revision: 4 });
+    const later = createDraftSaver(setupDepsFrom({ server, kept } as ReturnType<typeof setup>));
+    await later.open('a');
+    expect(later.snapshot()).toMatchObject({ saveState: 'stale', text: 'typed on top of save 2' });
+    expect(server.drafts.get('a')?.text).toBe('edited after it came back');
+  });
+
+  it('asks the person when nothing says which save a kept text was typed on', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'what the API holds', revision: 3 });
+    kept.set('a', { id: 'a', title: '', text: 'kept, origin not known', revision: null });
+    await saver.open('a');
+    expect(saver.snapshot()).toMatchObject({ saveState: 'stale', text: 'kept, origin not known', other: { text: 'what the API holds' } });
+    await settle(5_000);
+    expect(server.drafts.get('a')?.text).toBe('what the API holds');
+  });
+
+  it('a delete keeps text the API never took, so Undo and opening the draft bring it back', async () => {
+    const { saver, server, kept } = setup({ retryAfterMs: [] });
+    const original = server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    const realSave = server.api.save;
+    server.api.save = async () => {
+      throw new Problem(500);
+    };
+    saver.change({ text: 'v2, never reached the API' });
+    await settle(800);
+    expect(saver.snapshot().saveState).toBe('failed');
+
+    expect(await saver.remove()).toBe(true);
+    expect(server.drafts.has('a')).toBe(false);
+    expect(kept.get('a')).toMatchObject({ text: 'v2, never reached the API', revision: 1 });
+
+    // Undo, then open the draft again.
+    server.api.save = realSave;
+    server.put(original);
+    forgetOpenedDrafts();
+    const later = createDraftSaver(setupDepsFrom({ server, kept } as ReturnType<typeof setup>));
+    await later.open('a');
+    expect(server.drafts.get('a')).toMatchObject({ text: 'v2, never reached the API', revision: 2 });
+    expect(kept.size).toBe(0);
+  });
+});
+
 describe('what lists are told', () => {
   it('each save reports the saved draft once', async () => {
     const { saver, saved } = setup();

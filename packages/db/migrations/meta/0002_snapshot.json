@@ -1,5 +1,5 @@
 {
-  "id": "a19bda8e-bbb3-4717-8102-855fd9483820",
+  "id": "680c1a11-10d3-4912-b3d0-bcd87ebd16a1",
   "prevId": "c7c44364-3909-42a7-ba23-31e191e8c8e4",
   "version": "7",
   "dialect": "postgresql",
@@ -94,7 +94,7 @@
           "value": "char_length(\"draft_versions\".\"text\") <= 10000"
         }
       },
-      "isRLSEnabled": false
+      "isRLSEnabled": true
     },
     "public.drafts": {
       "name": "drafts",
@@ -137,7 +137,7 @@
         },
         "updated_at": {
           "name": "updated_at",
-          "type": "timestamp with time zone",
+          "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
@@ -164,6 +164,12 @@
               "isExpression": false,
               "asc": false,
               "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
             }
           ],
           "isUnique": false,
@@ -183,7 +189,7 @@
           "value": "char_length(\"drafts\".\"title\") <= 120"
         }
       },
-      "isRLSEnabled": false
+      "isRLSEnabled": true
     },
     "public.job_runs": {
       "name": "job_runs",
