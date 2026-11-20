@@ -9,3 +9,5 @@ This file loads when you work in `packages/db`.
 - **Row-level security with no policy lets only the table's owner in.** New tables turn it on in their migration (`.enableRLS()`); the app must connect as the role that ran the migrations.
 - **A time the API answers is kept to the millisecond** (`precision: 3`), so what is read back is exactly what is stored, and paging by it is exact.
 - **Every table that holds a person's data carries the account** (`account_id`), and every query names it.
+- **The `auth_` tables are the sign-in library's.** Their property names in `src/schema.ts` are the library's own (it reads them by name); their column names are ours. Do not rename a property there without changing the library's settings in `apps/api/src/sign-in/auth.ts`.
+- **One Drizzle for every package.** `.pnpmfile.cjs` removes Drizzle's optional link to Kysely, which the sign-in library brings; without it pnpm installs Drizzle twice and the two copies' types do not mix.

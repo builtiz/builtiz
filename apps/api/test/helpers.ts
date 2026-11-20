@@ -97,7 +97,7 @@ export async function testApp(
   };
   const mailer = memoryMailer();
   const signIn = createSignIn({ db: handle.db, config, mailer, log: () => undefined });
-  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}) });
+  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}) });
   await app.init();
   let people = 0;
 

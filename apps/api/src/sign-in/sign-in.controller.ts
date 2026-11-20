@@ -1,12 +1,17 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
 import type { Me, SignInOptions } from '@builtiz/contracts';
-import type { Database } from '@builtiz/db';
+import { authSignInMethods, type Database } from '@builtiz/db';
+import { eq } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { signedIn } from '../account.js';
-import { DB, SIGN_IN, SIGN_IN_CONFIG } from '../tokens.js';
+import { DB, MAILER, SIGN_IN, SIGN_IN_CONFIG } from '../tokens.js';
 import type { SignIn } from './auth.js';
 import { NETWORKS, type SignInConfig } from './config.js';
+import { emails, type Mailer } from './mailer.js';
 import { countPeople, isFirstPersonCode, issuePass, PASS_COOKIE, PASS_LIVES_SECONDS } from './first-person.js';
+
+/** A first password can be set for this long after signing in. */
+const SET_PASSWORD_WITHIN_MS = 10 * 60 * 1000;
 
 interface HttpRequest {
   headers: Record<string, string | string[] | undefined>;
@@ -22,6 +27,7 @@ export class SignInController {
     @Inject(DB) private readonly db: Database,
     @Inject(SIGN_IN) private readonly signIn: SignIn,
     @Inject(SIGN_IN_CONFIG) private readonly config: SignInConfig,
+    @Inject(MAILER) private readonly mailer: Mailer,
   ) {}
 
   /** Who is signed in, and which account they work in. */
@@ -61,18 +67,31 @@ export class SignInController {
     );
   }
 
-  /** A first password for someone who joined with a network. Someone who has a password changes it instead. */
+  /**
+   * A first password for someone who joined with a network. Someone who has a
+   * password changes it with their current one instead. A stolen cookie must
+   * not be enough to add a password, so this works only shortly after signing
+   * in, tells the owner by email, and signs out every other device.
+   */
   @Post('password')
   @HttpCode(204)
   async setPassword(@Req() request: HttpRequest, @Body() body: unknown): Promise<void> {
+    const who = signedIn(request);
     const password = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).password : undefined;
     if (typeof password !== 'string' || password.length < 10 || password.length > 128) {
       throw new BadRequestException('A password needs 10 to 128 characters. Nothing was changed.');
     }
-    try {
-      await this.signIn.api.setPassword({ body: { newPassword: password }, headers: fromNodeHeaders(request.headers) });
-    } catch {
+    const headers = fromNodeHeaders(request.headers);
+    const methods = await this.db.select({ method: authSignInMethods.providerId }).from(authSignInMethods).where(eq(authSignInMethods.userId, who.userId));
+    if (methods.some((row) => row.method === 'credential')) {
       throw new BadRequestException('This account already has a password, so nothing was changed. Change it with your current password.');
     }
+    const session = await this.signIn.api.getSession({ headers });
+    if (!session || Date.now() - new Date(session.session.createdAt).getTime() > SET_PASSWORD_WITHIN_MS) {
+      throw new ForbiddenException('Sign in again, then set a password. Nothing was changed.');
+    }
+    await this.signIn.api.setPassword({ body: { newPassword: password }, headers });
+    await this.signIn.api.revokeOtherSessions({ headers });
+    if (this.config.mail) await this.mailer.send(emails.passwordChanged(who.email));
   }
 }

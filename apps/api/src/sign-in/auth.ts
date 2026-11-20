@@ -7,7 +7,10 @@ import type { SignInConfig } from './config.js';
 import { cookieFrom, countPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Mailer } from './mailer.js';
 
-/** The header the web app's proxy names the caller's address in. Only the proxy can set it: it sits behind the proxy secret. */
+/**
+ * The header the caller's address travels in. Behind the web app's proxy, the proxy sets it and the API takes it
+ * only with the proxy's secret. With no proxy secret, the API overwrites it with the address the connection came from.
+ */
 export const CLIENT_ADDRESS_HEADER = 'x-builtiz-client-ip';
 
 /** Why an account was not created. The web app shows its own sentence for each. */
@@ -62,7 +65,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       disableOriginCheck: false,
       disableCSRFCheck: false,
       useSecureCookies: appUrl.startsWith('https://'),
-      ipAddress: { ipAddressHeaders: config.behindProxy ? [CLIENT_ADDRESS_HEADER] : ['x-forwarded-for'] },
+      // The caller's address is read from one header that the API sets itself (app.module.ts), never from one a caller can send.
+      ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS_HEADER] },
     },
     // A sign-in lasts 7 days and is renewed on a day it is used, so only 7 days away ends it.
     session: { expiresIn: 7 * DAY, updateAge: DAY },
@@ -137,8 +141,10 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       user: {
         create: {
           // Every person gets their account the moment they exist, so no request ever finds a person without one.
+          // In "first person only" a person exists only after the code from the log was used, so they run this copy
+          // and take the drafts written before sign-in existed. On any other setting nobody does.
           after: async (user) => {
-            await ensureAccountFor(db, user.id);
+            await ensureAccountFor(db, user.id, { takeEarlierDrafts: config.signUps === 'first-person' });
           },
         },
       },

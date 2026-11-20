@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   // With no mail settings nothing asks for an email to be sent, so the mailer that only keeps them is never used.
   const mailer = signInConfig.mail ? smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from) : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer });
-  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig });
+  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer });
   await announceFirstPersonCode({ db, config: signInConfig });
 
   const shutdown = async (signal: string) => {

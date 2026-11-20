@@ -19,6 +19,37 @@ services:
         value: /app/certs/supabase-ca.crt
       - key: PROXY_SECRETS # The web app proxy's secret header value; without it the API answers only its health checks
         sync: false
+      - key: APP_URL # The web app's address, with no path. Links in emails and the cookie's rules come from it
+        sync: false
+      - key: BETTER_AUTH_SECRET # Signs the cookie and the links in emails; 32 characters or more
+        sync: false
+      - key: SIGNUPS # first-person: one account, made with the one-time code the API writes to its log
+        value: first-person
+      - key: SMTP_URL # Email, through any service that speaks SMTP. Without it and MAIL_FROM no email is sent
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      # A network is offered on the sign-in screen only when both of its values are set.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: MICROSOFT_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_CLIENT_SECRET
+        sync: false
+      - key: X_CLIENT_ID
+        sync: false
+      - key: X_CLIENT_SECRET
+        sync: false
+      - key: LINKEDIN_CLIENT_ID
+        sync: false
+      - key: LINKEDIN_CLIENT_SECRET
+        sync: false
       - key: PORT
         value: "3000"
 

@@ -4,3 +4,4 @@ export const DB = Symbol('DB');
 export const QUEUE = Symbol('QUEUE');
 export const SIGN_IN = Symbol('SIGN_IN');
 export const SIGN_IN_CONFIG = Symbol('SIGN_IN_CONFIG');
+export const MAILER = Symbol('MAILER');

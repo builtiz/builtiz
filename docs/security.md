@@ -33,5 +33,31 @@ As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dep
 | Dependabot alerts, CodeQL, secret scanning push protection | Repo settings, before the repo goes public; secret scanning is free once it is public |
 | The proxy secret: set the same value on the web app proxy and in `PROXY_SECRETS` on the API host, from 1Password | When the hosted copy is set up |
 | Supabase's certificate expires in April 2031 | Replace `certs/supabase-ca.crt` before then, when Supabase publishes the next one |
-| Rate limits, sign-in, sessions, token encryption, the log redactor and its canary test | With sign-in and the first connector, as designed |
+| Token encryption for network connections, the log redactor and its canary test | With the first connector, as designed |
+| Limits per email on wrong passwords; a command to reset a password on a copy with no mail; our own words on the sign-in library's refusals | With the sign-in screens and the first AI assistant sign-in |
+| Keep Better Auth current: it is pinned to one exact version and had about 40 security advisories in 2026 | Read its advisories each month and raise the pin; at once for one that touches sign-in, sessions or the networks |
+| Rotate each network's sign-in secret (Microsoft's lasts at most 2 years) | Before each expires; the date goes in the password manager with the secret |
 | An uptime check with an alert on `/api/status` (built 20 Nov: it fails when the worker stops, a post is 10 minutes late or the sweeper is late) | Better Stack's free plan (decided 20 Nov): one monitor, email alerts, every 3 minutes |
+
+## Sign-in pass
+
+As of 20 Nov 2026, for the pull request that adds sign-in to the API. Each row has a test unless it says otherwise.
+
+| Area | What could go wrong | What was done |
+| --- | --- | --- |
+| A route left open | A new route answers without a signed-in person | Routes are closed by default: a guard refuses every route that is not on a short open list. A test calls every drafts and posts route with no cookie, and with a made-up cookie |
+| Another person's data | One person reads or changes another's drafts or posts | Every query names the account, which comes only from the cookie. A second signed-in person gets "not found" on every draft route, on search and page marks, and on a post |
+| Session fixation | An attacker plants a session the victim then signs in to | Each sign-in makes a new session with a new token; nothing a browser sends before signing in is kept. Tested: two sign-ins never share a token |
+| Signing out | A copied cookie keeps working | The cookie is checked against the database on every request. Signing out, "sign out everywhere", a reset and an ended session are all refused at the next request |
+| Cookie flags | Scripts read the cookie, or it travels in the clear or to other sites | `HttpOnly`, `SameSite=Lax`, and `Secure` with the `__Secure-` prefix when the app is on https |
+| Requests forged from another site | A page elsewhere makes the browser act as the person | Three layers: the cookie is not sent on a cross-site POST (`SameSite=Lax`); the sign-in library refuses a cookie call from another origin (turned on explicitly, because the library turns it off under a test runner); the proxy refuses another origin, a call the browser marks cross-site, a change without the app's own header, and any body that is not JSON |
+| Learning which emails have accounts | Different answers for known and unknown emails | The same body and the same time (about 106 ms, measured) for a wrong password and an unknown email; a sign-up for an existing email is answered like a new one; a reset request answers the same either way |
+| Guessing passwords | Unlimited tries | 5 sign-ins a minute per address, counted in Postgres. The address cannot be made up: the API fills the header itself. Passwords are 10 to 128 characters, hashed with scrypt. Not built: a limit per email |
+| Taking over a new copy | A stranger creates the first account | Sign-ups default to "first person only", and that account needs a code from the API's log. Of several people racing with the code, one gets in |
+| Sign-ups that should be closed | A network sign-in creates an account anyway | One check runs before any account is created, for email and every network |
+| Joining someone's account through a network | An unconfirmed address at a network is taken as proof | A network joins an existing account only when the network confirmed the email; Microsoft, which does not say, confirms with us. Not tested against the real networks: no keys exist yet |
+| A stolen cookie adds a password | An account that signs in with a network gets a password the thief knows | Setting a first password works only within 10 minutes of signing in, signs out the other devices and emails the owner |
+| Reset links | A copy of the database lets someone reset a password | Reset links are stored hashed, work once, and last 1 hour; a reset signs out every device |
+| The sign-in library's other doors | Routes Builtiz does not use are reachable | Six are turned off in the library; the proxy passes on only the calls it names |
+| Drafts from before sign-in | A stranger on an open copy is given them | Only the person who used the first-person code takes them |
+| Known and accepted | | The session token is stored unhashed (the library has no option): a database copy is a copy of every sign-in. Sign-in at X and LinkedIn is wired but untried |

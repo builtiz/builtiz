@@ -9,11 +9,13 @@ export async function accountOf(db: Database, userId: string): Promise<string | 
 
 /**
  * Gives a person their account, once. Run when a person is created; safe to
- * run again. The very first person takes the account that holds the drafts
- * written before sign-in existed, if the migration made one. Everyone else
- * gets a new, empty account.
+ * run again. Everyone gets a new, empty account, with one exception:
+ * `takeEarlierDrafts` lets the very first person take the account that holds
+ * the drafts written before sign-in existed, if the migration made one. It is
+ * passed only for the person who proved they run this copy (the first-person
+ * code), never on a copy where anyone may create an account.
  */
-export async function ensureAccountFor(db: Database, userId: string): Promise<string> {
+export async function ensureAccountFor(db: Database, userId: string, { takeEarlierDrafts = false } = {}): Promise<string> {
   return inTransaction(db, async ({ db: tx }) => {
     // One at a time, so two people created at the same moment never share the earlier drafts.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('builtiz.ensure-account'))`);
@@ -21,7 +23,7 @@ export async function ensureAccountFor(db: Database, userId: string): Promise<st
     if (mine) return mine.accountId;
     const [people] = await tx.select({ count: sql<number>`count(*)::int` }).from(authUsers);
     let accountId: string | undefined;
-    if ((people?.count ?? 0) <= 1) {
+    if (takeEarlierDrafts && (people?.count ?? 0) <= 1) {
       const [ownerless] = await tx
         .select({ id: accounts.id })
         .from(accounts)

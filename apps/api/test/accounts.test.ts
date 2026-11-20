@@ -1,0 +1,230 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { accounts, authSessions, authUsers, createDb, drafts, memberships, posts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { accountOf, ensureAccountFor } from '../src/sign-in/accounts.js';
+import { readSignInConfig } from '../src/sign-in/config.js';
+import { issuePass, readPass } from '../src/sign-in/first-person.js';
+import request from 'supertest';
+import { announceFirstPersonCode } from '../src/sign-in/auth.js';
+import { authSignInMethods } from '@builtiz/db';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp | undefined;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+});
+beforeEach(async () => {
+  await api?.close();
+  api = undefined;
+  await forgetEveryone(handle);
+});
+afterAll(async () => {
+  await api?.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+describe('a person and their account', () => {
+  it('each person gets one account of their own, once', async () => {
+    api = await testApp(handle, queue);
+    const one = await api.person();
+    const two = await api.person();
+    expect(one.accountId).not.toBe(two.accountId);
+    expect(await ensureAccountFor(handle.db, one.userId)).toBe(one.accountId);
+    expect(await handle.db.select().from(memberships)).toHaveLength(2);
+    expect(await handle.db.select().from(accounts)).toHaveLength(2);
+  });
+
+  it('in "first person only", the first person takes the account that holds the drafts written before sign-in existed', async () => {
+    const [earlier] = await handle.db.insert(accounts).values({}).returning();
+    await handle.db.insert(drafts).values({ accountId: earlier!.id, title: 'From before sign-in' });
+    api = await testApp(handle, queue, { signIn: { signUps: 'first-person' } });
+    const lines: string[] = [];
+    await announceFirstPersonCode({ db: handle.db, config: api.config, log: (line) => lines.push(line) });
+    const owner = api.browser();
+    await owner.post('/api/setup').send({ code: lines[0]!.match(/code: (\S+)$/)![1] }).expect(204);
+    await owner.post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
+    await owner.get(api.linkSentTo('owner@builtiz.test')).expect(302);
+    expect((await owner.get('/api/me').expect(200)).body.accountId).toBe(earlier!.id);
+    expect((await owner.get('/api/drafts').expect(200)).body.drafts.map((d: { title: string }) => d.title)).toEqual(['From before sign-in']);
+  });
+
+  it('where anyone may create an account, nobody is given the drafts written before sign-in existed', async () => {
+    const [earlier] = await handle.db.insert(accounts).values({}).returning();
+    await handle.db.insert(drafts).values({ accountId: earlier!.id, title: 'From before sign-in' });
+    api = await testApp(handle, queue, { signIn: { signUps: 'open' } });
+    const stranger = await api.person();
+    expect(stranger.accountId).not.toBe(earlier!.id);
+    expect((await stranger.agent.get('/api/drafts').expect(200)).body.drafts).toEqual([]);
+    // Nor does a later repair of a missing account hand them over.
+    expect(await ensureAccountFor(handle.db, stranger.userId)).toBe(stranger.accountId);
+  });
+
+  it('two people made at the same moment never share an account', async () => {
+    const people = await handle.db
+      .insert(authUsers)
+      .values([{ email: 'a@builtiz.test' }, { email: 'b@builtiz.test' }, { email: 'c@builtiz.test' }])
+      .returning();
+    const given = await Promise.all(people.flatMap((person) => [ensureAccountFor(handle.db, person.id), ensureAccountFor(handle.db, person.id)]));
+    expect(new Set(given).size).toBe(3);
+    for (const person of people) expect(await accountOf(handle.db, person.id)).toBeDefined();
+  });
+
+  it("deleting an account deletes its drafts, and deleting a person ends their sign-ins", async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person();
+    await person.agent.post('/api/drafts').send({ title: 'Goes with the account' }).expect(201);
+    await handle.db.delete(accounts).where(eq(accounts.id, person.accountId));
+    expect(await handle.db.select().from(drafts)).toHaveLength(0);
+    await handle.db.delete(authUsers).where(eq(authUsers.id, person.userId));
+    await person.agent.get('/api/me').expect(401);
+  });
+});
+
+describe('a first password, for someone who joined with a network', () => {
+  /** A person as a network sign-in leaves them: signed in, with no password. */
+  async function joinedWithANetwork() {
+    api = await testApp(handle, queue);
+    const person = await api.person();
+    await handle.db.update(authSignInMethods).set({ providerId: 'google', password: null }).where(eq(authSignInMethods.userId, person.userId));
+    return person;
+  }
+
+  it('is set shortly after signing in, signs out other devices and tells the owner', async () => {
+    const person = await joinedWithANetwork();
+    await person.agent.post('/api/password').send({ password: 'short' }).expect(400);
+    await person.agent.post('/api/password').send({ password: 'my first password' }).expect(204);
+    expect(api!.mailer.sent.at(-1)).toMatchObject({ to: person.email, subject: 'Your Builtiz password changed' });
+    await api!.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: 'my first password' }).expect(200);
+    // A second one is refused: a password is changed with the current one from then on.
+    await person.agent.post('/api/password').send({ password: 'another password' }).expect(400);
+  });
+
+  it('is refused when the sign-in is not recent, so a stolen cookie cannot add a password', async () => {
+    const person = await joinedWithANetwork();
+    await handle.db.update(authSessions).set({ createdAt: new Date(Date.now() - 11 * 60_000) }).where(eq(authSessions.userId, person.userId));
+    const answer = await person.agent.post('/api/password').send({ password: 'my first password' });
+    expect(answer.status).toBe(403);
+    expect(answer.body.message).toBe('Sign in again, then set a password. Nothing was changed.');
+    await api!.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: 'my first password' }).expect(401);
+  });
+
+  it('is refused for someone who already has a password', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person();
+    await person.agent.post('/api/password').send({ password: 'a different password' }).expect(400);
+    await api.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }).expect(200);
+  });
+});
+
+describe("another person's post", () => {
+  it('answers "not found", and a new post belongs to the person who scheduled it', async () => {
+    api = await testApp(handle, queue);
+    const one = await api.person();
+    const two = await api.person();
+    const body = { text: `mine ${randomUUID()}`, publishAt: new Date(Date.now() + 3_600_000).toISOString() };
+    const created = await one.agent.post('/api/posts').send(body).expect(201);
+    expect(created.body.accountId).toBe(one.accountId);
+    await one.agent.get(`/api/posts/${created.body.id}`).expect(200);
+    const refused = await two.agent.get(`/api/posts/${created.body.id}`).expect(404);
+    expect(JSON.stringify(refused.body)).not.toContain(body.text);
+    await handle.db.delete(posts).where(eq(posts.id, created.body.id));
+  });
+});
+
+describe('behind the web app proxy', () => {
+  it("the sign-in routes also need the proxy's secret", async () => {
+    const secret = 'k'.repeat(40);
+    api = await testApp(handle, queue, { proxySecrets: [secret] });
+    const direct = await request(api.app.getHttpServer()).post('/api/auth/sign-in/email').set('origin', api.config.appUrl).send({ email: 'x@builtiz.test', password: 'whatever it is' });
+    expect(direct.status).toBe(403);
+    expect(direct.body.message).toMatch(/only through its own app/);
+    const throughProxy = await api.browser().post('/api/auth/sign-in/email').send({ email: 'x@builtiz.test', password: 'whatever it is' });
+    expect(throughProxy.status).toBe(401);
+    await request(api.app.getHttpServer()).get('/api/sign-in-options').expect(403);
+  });
+});
+
+describe('the first-person pass', () => {
+  const secret = 's'.repeat(40);
+  it('is ours, names the code, and ends after 15 minutes', () => {
+    const now = Date.now();
+    const pass = issuePass(secret, 'abcd-efgh-ijkl', now);
+    expect(readPass(secret, pass, now + 14 * 60_000)).toMatch(/^[0-9a-f]{64}$/);
+    expect(readPass(secret, pass, now + 16 * 60_000)).toBeUndefined();
+    expect(readPass('another-secret'.repeat(4), pass, now)).toBeUndefined();
+    const [hash, until, signature] = pass.split('.');
+    expect(readPass(secret, `${hash}.${Number(until) + 1_000_000}.${signature}`, now)).toBeUndefined();
+    expect(readPass(secret, undefined, now)).toBeUndefined();
+    expect(readPass(secret, 'nonsense', now)).toBeUndefined();
+  });
+});
+
+describe('sign-in settings', () => {
+  const good = { APP_URL: 'https://app.builtiz.test', BETTER_AUTH_SECRET: 'x'.repeat(40) };
+  it('defaults to first person only, with no networks and no email', () => {
+    expect(readSignInConfig(good, true)).toMatchObject({ signUps: 'first-person', networks: {}, behindProxy: true, rateLimit: true });
+    expect(readSignInConfig(good, true).mail).toBeUndefined();
+  });
+  it('offers a network only when both of its values are set', () => {
+    const config = readSignInConfig({ ...good, GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret', X_CLIENT_ID: 'x', X_CLIENT_SECRET: 'y' }, false);
+    expect(Object.keys(config.networks).sort()).toEqual(['google', 'twitter']);
+    expect(() => readSignInConfig({ ...good, GITHUB_CLIENT_ID: 'id' }, false)).toThrow(/GITHUB_CLIENT_SECRET/);
+  });
+  it('stops the start on a short secret, a bad address, an unknown sign-up setting or half the mail settings', () => {
+    expect(() => readSignInConfig({ ...good, BETTER_AUTH_SECRET: 'short' }, false)).toThrow(/32 characters/);
+    expect(() => readSignInConfig({ ...good, APP_URL: 'https://app.builtiz.test/path' }, false)).toThrow(/APP_URL/);
+    expect(() => readSignInConfig({ ...good, SIGNUPS: 'maybe' }, false)).toThrow(/SIGNUPS/);
+    expect(() => readSignInConfig({ ...good, SMTP_URL: 'smtp://mail.test' }, false)).toThrow(/MAIL_FROM/);
+  });
+});
+
+describe('the migration that adds sign-in', () => {
+  const migrationsFolder = fileURLToPath(new URL('../../../packages/db/migrations/', import.meta.url));
+  const statementsOf = (file: string) => readFileSync(`${migrationsFolder}${file}`, 'utf8').split('--> statement-breakpoint');
+
+  async function withScratchDatabase(run: (client: DbHandle['pool']) => Promise<void>): Promise<void> {
+    const name = `builtiz_migration_${randomUUID().replaceAll('-', '')}`;
+    await handle.pool.query(`create database ${name}`);
+    const url = new URL(testDatabaseUrl());
+    url.pathname = `/${name}`;
+    const client = createDb(url.toString(), 1).pool;
+    try {
+      for (const file of ['0000_init.sql', '0001_job_runs.sql', '0002_drafts.sql']) {
+        for (const statement of statementsOf(file)) await client.query(statement);
+      }
+      await run(client);
+    } finally {
+      await client.end();
+      await handle.pool.query(`drop database ${name}`);
+    }
+  }
+
+  it("moves every 'local' draft to one new account that has no owner yet", async () => {
+    await withScratchDatabase(async (client) => {
+      await client.query(`insert into drafts (title) values ('one'), ('two'), ('three')`);
+      for (const statement of statementsOf('0003_sign_in.sql')) await client.query(statement);
+      const made = await client.query('select id from accounts');
+      expect(made.rows).toHaveLength(1);
+      const moved = await client.query('select distinct account_id from drafts');
+      expect(moved.rows).toEqual([{ account_id: made.rows[0].id }]);
+      expect((await client.query('select count(*)::int as n from memberships')).rows[0].n).toBe(0);
+      expect((await client.query(`select column_default from information_schema.columns where table_name = 'drafts' and column_name = 'account_id'`)).rows[0].column_default).toBeNull();
+    });
+  });
+
+  it('makes no account when there are no drafts', async () => {
+    await withScratchDatabase(async (client) => {
+      for (const statement of statementsOf('0003_sign_in.sql')) await client.query(statement);
+      expect((await client.query('select count(*)::int as n from accounts')).rows[0].n).toBe(0);
+    });
+  });
+});

@@ -10,11 +10,12 @@ import { HealthController } from './health.controller.js';
 import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
 import { readBody } from './request-body.js';
-import type { SignIn } from './sign-in/auth.js';
+import { CLIENT_ADDRESS_HEADER, type SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { SignInController } from './sign-in/sign-in.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
-import { DB, QUEUE, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
+import type { Mailer } from './sign-in/mailer.js';
+import { DB, MAILER, QUEUE, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
 
 export interface AppDeps {
   db: Database;
@@ -24,6 +25,7 @@ export interface AppDeps {
   /** Sign-in: who is asking, and the library's own routes under /api/auth. */
   signIn: SignIn;
   signInConfig: SignInConfig;
+  mailer: Mailer;
 }
 
 @Module({})
@@ -37,6 +39,7 @@ export class AppModule {
         { provide: QUEUE, useValue: deps.queue },
         { provide: SIGN_IN, useValue: deps.signIn },
         { provide: SIGN_IN_CONFIG, useValue: deps.signInConfig },
+        { provide: MAILER, useValue: deps.mailer },
       ],
     };
   }
@@ -51,6 +54,9 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   const signInRoutes = toNodeHandler(deps.signIn);
   const secrets = deps.proxySecrets ?? [];
   app.use((request: Request, response: Response, next: NextFunction) => {
+    // Without the proxy's secret nobody is trusted to name the caller's address: it is the connection's own.
+    // A header a caller sent is overwritten, so the limits on guessing cannot be dodged by making addresses up.
+    if (secrets.length === 0) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
     if (!request.path.startsWith('/api/auth/')) return next();
     if (secrets.length > 0 && !hasProxySecret(secrets, request.headers)) {
       response.status(403).json({ message: NOT_THROUGH_THE_APP });

@@ -1,0 +1,118 @@
+/**
+ * What the web app's proxy passes on to the API, as plain rules with tests.
+ * Browsers call the web app's own address; the proxy passes on only the calls
+ * named here, so the API has no address a browser can reach that is not on
+ * this list. The route file only does what these rules say.
+ */
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A network's name, or a one-time link's token: letters, digits and the few marks they use. */
+const WORD = /^[A-Za-z0-9._~-]{1,512}$/;
+
+/** A page of this app says so on every call that changes something. Another site cannot add a header to a form. */
+export const CLIENT_HEADER = 'x-builtiz-client';
+export const CLIENT_HEADER_VALUE = 'web';
+
+export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+
+export interface Call {
+  method: string;
+  /** The parts of the path after `/api/`. */
+  path: string[];
+  /** The calling site, when the browser names one. */
+  origin: string | null;
+  /** This app's own address, and the host the browser asked for. */
+  ownOrigin: string;
+  host: string | null;
+  contentType: string | null;
+  clientHeader: string | null;
+  /** How the browser describes where the call came from: `same-origin`, `same-site`, `cross-site` or `none`. */
+  fetchSite: string | null;
+}
+
+export type Plan =
+  | { kind: 'refuse'; status: number; message: string }
+  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'all' };
+
+const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
+const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this draft. It may have been deleted." };
+const OTHER_SITE: Plan = { kind: 'refuse', status: 403, message: 'Builtiz answers this address only through its own app, so nothing was changed.' };
+const NOT_JSON: Plan = { kind: 'refuse', status: 415, message: 'Builtiz reads only JSON here, so nothing was changed. Send the body as a JSON object.' };
+
+/** The sign-in library's own calls this app uses. Its other addresses are not passed on. */
+const SIGN_IN_POSTS = new Set([
+  'sign-in/email',
+  'sign-up/email',
+  'sign-in/social',
+  'sign-out',
+  'request-password-reset',
+  'reset-password',
+  'send-verification-email',
+  'change-password',
+  'revoke-session',
+  'revoke-sessions',
+  'revoke-other-sessions',
+  'link-social',
+  'unlink-account',
+]);
+const SIGN_IN_GETS = new Set(['get-session', 'list-sessions', 'list-accounts', 'verify-email', 'error']);
+
+/** Which API address a call may reach, if any. */
+function route(method: string, path: string[]): Plan {
+  const [area, ...rest] = path;
+  if (area === 'drafts') {
+    const [id, action, ...more] = rest;
+    const restoring = action === 'restore' && method === 'POST';
+    if (more.length > 0 || (action !== undefined && !restoring) || (id !== undefined && !UUID.test(id))) return DRAFT_NOT_FOUND;
+    if (!id) {
+      if (method === 'GET') return { kind: 'forward', path: '/api/drafts', hasBody: false, search: 'drafts-list' };
+      if (method === 'POST') return { kind: 'forward', path: '/api/drafts', hasBody: true, search: 'none' };
+      return DRAFT_NOT_FOUND;
+    }
+    if (restoring) return { kind: 'forward', path: `/api/drafts/${id}/restore`, hasBody: true, search: 'none' };
+    if (method === 'GET' || method === 'DELETE') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: false, search: 'none' };
+    if (method === 'PATCH') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: true, search: 'none' };
+    return DRAFT_NOT_FOUND;
+  }
+  if (rest.length === 0) {
+    if ((area === 'me' || area === 'sign-in-options') && method === 'GET') return { kind: 'forward', path: `/api/${area}`, hasBody: false, search: 'none' };
+    if ((area === 'setup' || area === 'password') && method === 'POST') return { kind: 'forward', path: `/api/${area}`, hasBody: true, search: 'none' };
+    return NOT_FOUND;
+  }
+  if (area === 'auth') {
+    const name = rest.join('/');
+    if (method === 'POST' && SIGN_IN_POSTS.has(name)) return { kind: 'forward', path: `/api/auth/${name}`, hasBody: true, search: 'none' };
+    if (method === 'GET' && SIGN_IN_GETS.has(name)) return { kind: 'forward', path: `/api/auth/${name}`, hasBody: false, search: 'all' };
+    // A network sends the person back here after they sign in there, and a reset link in an email opens here.
+    const [first, second, ...more] = rest;
+    if (method === 'GET' && more.length === 0 && second && WORD.test(second) && (first === 'callback' || first === 'reset-password')) {
+      return { kind: 'forward', path: `/api/auth/${first}/${second}`, hasBody: false, search: 'all' };
+    }
+  }
+  return NOT_FOUND;
+}
+
+export function planCall(call: Call): Plan {
+  const plan = route(call.method, call.path);
+  if (plan.kind === 'refuse') return plan;
+  // A page on another site may not use this proxy. A browser names the calling site in `origin`.
+  if (call.origin && call.origin !== call.ownOrigin && call.origin.replace(/^https?:\/\//, '') !== call.host) return OTHER_SITE;
+  if (call.method !== 'GET') {
+    // A call that changes something must come from this app's own pages: the browser must not call it
+    // cross-site, and the page must add the header that a form on another site cannot.
+    if (call.fetchSite === 'cross-site') return OTHER_SITE;
+    if (call.clientHeader !== CLIENT_HEADER_VALUE) return OTHER_SITE;
+  }
+  // Only JSON is passed on. A form sent from another page never reaches the API.
+  if (plan.hasBody && !/^application\/json\b/i.test(call.contentType ?? '')) return NOT_JSON;
+  return plan;
+}
+
+/**
+ * The caller's address as the host reports it. `x-real-ip` is set by the host
+ * itself; the first entry of `x-forwarded-for` is used only when there is none.
+ */
+export function clientAddress(realIp: string | null, forwardedFor: string | null): string | undefined {
+  const first = (realIp ?? forwardedFor?.split(',')[0])?.trim();
+  return first && /^[0-9a-fA-F.:]{3,45}$/.test(first) ? first : undefined;
+}

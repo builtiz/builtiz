@@ -267,10 +267,34 @@ describe('limits', () => {
     api = await testApp(handle, queue, { signIn: { rateLimit: true } });
     const statuses: number[] = [];
     for (let i = 0; i < 6; i += 1) {
-      const answer = await api.browser().set('x-forwarded-for', '203.0.113.9').post('/api/auth/sign-in/email').send({ email: 'someone@builtiz.test', password: 'guess number one' });
+      const answer = await api.browser().post('/api/auth/sign-in/email').send({ email: 'someone@builtiz.test', password: 'guess number one' });
       statuses.push(answer.status);
     }
-    expect(statuses.slice(0, 5)).toEqual([401, 401, 401, 401, 401]);
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+  });
+
+  it('cannot be dodged by making up an address in a header', async () => {
+    api = await testApp(handle, queue, { signIn: { rateLimit: true } });
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const answer = await api
+        .browser()
+        .set('x-forwarded-for', `203.0.113.${i}`)
+        .set('x-builtiz-client-ip', `198.51.100.${i}`)
+        .post('/api/auth/sign-in/email')
+        .send({ email: 'someone@builtiz.test', password: 'guess number one' });
+      statuses.push(answer.status);
+    }
     expect(statuses[5]).toBe(429);
+  });
+
+  it("behind the proxy, counts each caller the proxy names on their own", async () => {
+    const secret = 'r'.repeat(40);
+    api = await testApp(handle, queue, { signIn: { rateLimit: true, behindProxy: true }, proxySecrets: [secret] });
+    const guess = (address: string) =>
+      api.browser().set('x-builtiz-client-ip', address).post('/api/auth/sign-in/email').send({ email: 'someone@builtiz.test', password: 'guess number one' });
+    for (let i = 0; i < 5; i += 1) expect((await guess('203.0.113.7')).status).toBe(401);
+    expect((await guess('203.0.113.7')).status).toBe(429);
+    expect((await guess('203.0.113.8')).status).toBe(401);
   });
 });
