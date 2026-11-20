@@ -525,14 +525,13 @@ describe('a second signed-in person', () => {
   });
 });
 
-describe('request bodies on older routes', () => {
-  it('still reads a form body, as before the API read bodies itself', async () => {
+describe('request bodies', () => {
+  it('does not read a form body: the route sees no post in it', async () => {
     const response = await http()
       .post('/api/posts')
       .type('form')
-      .send({ text: 'from a form' })
+      .send({ text: 'from a form', publishAt: '2030-01-01T09:00:00Z' })
       .expect(400);
-    // The text was read (so the body was parsed): the refusal is about the missing time, not the text.
-    expect(response.body.message).toMatch(/time/);
+    expect(response.body.message).toMatch(/had no post in it/);
   });
 });

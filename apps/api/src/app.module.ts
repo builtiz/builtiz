@@ -56,7 +56,8 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   app.use((request: Request, response: Response, next: NextFunction) => {
     // Without the proxy's secret nobody is trusted to name the caller's address: it is the connection's own.
     // A header a caller sent is overwritten, so the limits on guessing cannot be dodged by making addresses up.
-    if (secrets.length === 0) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
+    // Behind the proxy, a call with no address named is counted by the connection's address as well.
+    if (secrets.length === 0 || !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
     if (!request.path.startsWith('/api/auth/')) return next();
     if (secrets.length > 0 && !hasProxySecret(secrets, request.headers)) {
       response.status(403).json({ message: NOT_THROUGH_THE_APP });
@@ -68,7 +69,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   app.setGlobalPrefix('api');
   // The proxy's secret first, then the signed-in person: every route but the open ones needs both.
   if (secrets.length > 0) app.useGlobalGuards(new ProxySecretGuard(secrets));
-  app.useGlobalGuards(new SignedInGuard(deps.signIn, deps.db));
+  app.useGlobalGuards(new SignedInGuard(deps.signIn, deps.db, deps.signInConfig.appUrl));
   // Do not tell callers which server framework answers them.
   (app.getHttpAdapter().getInstance() as { disable(setting: string): void }).disable('x-powered-by');
   return app;

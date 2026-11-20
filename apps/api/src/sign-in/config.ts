@@ -32,15 +32,13 @@ export interface SignInConfig {
   networks: Partial<Record<Network, NetworkKeys>>;
   /** Where email is sent through. Without it nobody is asked to confirm an email, and passwords are reset by a command. */
   mail?: { smtpUrl: string; from: string };
-  /** True when requests arrive through the web app's proxy, which names the caller's address in a header only it can set. */
-  behindProxy: boolean;
   /** Slows down guessing. Off only in tests that are not about it. */
   rateLimit: boolean;
 }
 
 const SECRET_MIN = 32;
 
-export function readSignInConfig(env: Record<string, string | undefined>, behindProxy: boolean): SignInConfig {
+export function readSignInConfig(env: Record<string, string | undefined>): SignInConfig {
   const appUrl = env.APP_URL;
   if (!appUrl || !/^https?:\/\/[^/]+$/.test(appUrl)) {
     throw new Error('APP_URL is not set or has a path. Set it to the web app\'s address, such as http://localhost:3001.');
@@ -73,7 +71,6 @@ export function readSignInConfig(env: Record<string, string | undefined>, behind
     signUps,
     networks,
     ...(smtpUrl && from ? { mail: { smtpUrl, from } } : {}),
-    behindProxy,
     rateLimit: true,
   };
 }

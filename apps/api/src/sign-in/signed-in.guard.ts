@@ -1,7 +1,9 @@
 import type { CanActivate, ExecutionContext } from '@nestjs/common';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Database } from '@builtiz/db';
+import { ForbiddenException } from '@nestjs/common';
 import { notSignedIn, SIGNED_IN, type SignedIn } from '../account.js';
+import { NOT_THROUGH_THE_APP } from '../proxy-secret.js';
 import { accountOf, ensureAccountFor } from './accounts.js';
 import type { SignIn } from './auth.js';
 
@@ -9,6 +11,7 @@ import type { SignIn } from './auth.js';
 export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup']);
 
 interface HttpRequest {
+  method: string;
   path: string;
   headers: Record<string, string | string[] | undefined>;
 }
@@ -25,11 +28,19 @@ export class SignedInGuard implements CanActivate {
   constructor(
     private readonly signIn: SignIn,
     private readonly db: Database,
+    /** The web app's own address. A call that changes something must come from there. */
+    private readonly appUrl: string,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const http = context.switchToHttp();
     const request = http.getRequest<HttpRequest>();
+    // A call that changes something must name the web app as where it came from. A browser always says where a
+    // POST came from, so a page on any other address, a sibling address or another port included, is refused here,
+    // whether or not the proxy stands in front. Reads change nothing and are not checked.
+    if (request.method !== 'GET' && request.method !== 'HEAD' && request.headers.origin !== this.appUrl) {
+      throw new ForbiddenException(NOT_THROUGH_THE_APP);
+    }
     if (OPEN_PATHS.has(request.path)) return true;
     const found = await this.signIn.api.getSession({ headers: fromNodeHeaders(request.headers), returnHeaders: true });
     const session = found.response;

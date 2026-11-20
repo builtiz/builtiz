@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clientAddress, planCall, type Call } from './proxy-rules';
+import { clientAddress, isJson, planCall, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -46,7 +46,7 @@ describe('what the proxy passes on', () => {
   });
 
   it("does not pass on the sign-in library's other addresses, or any other API address", () => {
-    for (const path of ['auth/update-user', 'auth/delete-user', 'auth/change-email', 'auth/get-access-token', 'auth/admin/list-users', 'auth/callback/google/extra', 'auth/callback/..%2Fme']) {
+    for (const path of ['auth/update-user', 'auth/delete-user', 'auth/change-email', 'auth/get-access-token', 'auth/admin/list-users', 'auth/error', 'auth/callback/google/extra', 'auth/callback/..%2Fme', 'auth/callback/..', 'auth/reset-password/.', 'auth/callback/a.b']) {
       expect([path, forwarded('POST', path)]).toEqual([path, 'refused 404']);
       expect([path, forwarded('GET', path)]).toEqual([path, 'refused 404']);
     }
@@ -85,11 +85,28 @@ describe('a call from another site', () => {
 });
 
 describe("the caller's address", () => {
-  it("is the host's own report first, then the first address listed, and nothing that is not an address", () => {
-    expect(clientAddress('198.51.100.4', '203.0.113.9, 10.0.0.1')).toBe('198.51.100.4');
-    expect(clientAddress(null, '203.0.113.9, 10.0.0.1')).toBe('203.0.113.9');
-    expect(clientAddress(null, '2001:db8::1')).toBe('2001:db8::1');
-    expect(clientAddress(null, null)).toBeUndefined();
-    expect(clientAddress(null, 'not an address; drop table')).toBeUndefined();
+  it('is the one the outermost trusted proxy saw, never one the caller wrote', () => {
+    // One proxy in front (the default): it adds what it saw at the end. Anything before that, the caller wrote.
+    expect(clientAddress('203.0.113.9', 1)).toBe('203.0.113.9');
+    expect(clientAddress('1.2.3.4, 203.0.113.9', 1)).toBe('203.0.113.9');
+    // Two proxies in front: the last entry is the first proxy, the one before it is the caller.
+    expect(clientAddress('1.2.3.4, 203.0.113.9, 10.0.0.1', 2)).toBe('203.0.113.9');
+    expect(clientAddress('2001:db8::1', 1)).toBe('2001:db8::1');
+  });
+
+  it('is nothing when no proxy is in front, when the list is too short, or when it is not an address', () => {
+    expect(clientAddress('203.0.113.9', 0)).toBeUndefined();
+    expect(clientAddress('203.0.113.9', 2)).toBeUndefined();
+    expect(clientAddress(null, 1)).toBeUndefined();
+    expect(clientAddress('not an address; drop table', 1)).toBeUndefined();
+    expect(clientAddress('203.0.113.9', Number.NaN)).toBeUndefined();
+  });
+});
+
+describe('answers passed back', () => {
+  it('are JSON only', () => {
+    expect(isJson('application/json; charset=utf-8')).toBe(true);
+    expect(isJson('text/html')).toBe(false);
+    expect(isJson(null)).toBe(false);
   });
 });

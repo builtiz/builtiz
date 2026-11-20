@@ -70,6 +70,9 @@ describe('signing in and out', () => {
     await api.browser().post('/api/auth/sign-in/email').send({ email: 'sam@builtiz.test', password: TEST_PASSWORD }).expect(403);
 
     await browser.get(api.linkSentTo('sam@builtiz.test')).expect(302);
+    // Opening the link confirms the email. It does not sign anyone in.
+    await browser.get('/api/me').expect(401);
+    await browser.post('/api/auth/sign-in/email').send({ email: 'sam@builtiz.test', password: TEST_PASSWORD }).expect(200);
     const me = await browser.get('/api/me').expect(200);
     expect(me.body.user.email).toBe('sam@builtiz.test');
     expect(me.body.accountId).toMatch(/^[0-9a-f-]{36}$/);
@@ -113,12 +116,12 @@ describe('signing in and out', () => {
   });
 
   it('marks the cookie Secure when the web app is on https', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person('https@builtiz.test');
+    await api.close();
     api = await testApp(handle, queue, { signIn: { appUrl: 'https://app.builtiz.test' } });
-    const browser = api.browser();
-    const answer = await browser.post('/api/auth/sign-up/email').send({ email: 'https@builtiz.test', password: TEST_PASSWORD, name: '' });
-    expect(answer.status).toBe(200);
-    const confirmed = await browser.get(api.linkSentTo('https@builtiz.test'));
-    const cookie = (confirmed.headers['set-cookie'] as unknown as string[]).find((c) => c.includes('session_token='))!;
+    const answer = await api.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }).expect(200);
+    const cookie = (answer.headers['set-cookie'] as unknown as string[]).find((c) => c.includes('session_token='))!;
     expect(cookie).toMatch(/^__Secure-/);
     expect(cookie).toMatch(/; Secure/i);
   });
@@ -162,6 +165,79 @@ describe('signing in and out', () => {
   });
 });
 
+describe('a call that changes something, from anywhere but the web app', () => {
+  it('is refused on our own routes too: another site, a sibling address, another port, or no origin at all', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person();
+    const draft = await person.agent.post('/api/drafts').send({ title: 'Mine' }).expect(201);
+    for (const origin of ['https://evil.example', 'http://other.builtiz.test', `${api.config.appUrl}:8080`, 'null']) {
+      const calls = [
+        person.agent.post('/api/drafts').set('origin', origin).send({ title: 'planted' }),
+        person.agent.patch(`/api/drafts/${draft.body.id}`).set('origin', origin).send({ title: 'changed', revision: 1 }),
+        person.agent.delete(`/api/drafts/${draft.body.id}`).set('origin', origin),
+        person.agent.post('/api/posts').set('origin', origin).send({ text: 'planted', publishAt: new Date(Date.now() + 3_600_000).toISOString() }),
+        person.agent.post('/api/password').set('origin', origin).send({ password: 'attacker-chosen-pw' }),
+        person.agent.post('/api/setup').set('origin', origin).send({ code: 'aaaa-bbbb-cccc' }),
+      ];
+      for (const answer of await Promise.all(calls)) expect([origin, answer.status]).toEqual([origin, 403]);
+    }
+    const noOrigin = await person.agent.post('/api/drafts').unset('origin').send({ title: 'planted' });
+    expect(noOrigin.status).toBe(403);
+    const list = await person.agent.get('/api/drafts').expect(200);
+    expect(list.body.drafts.map((d: { title: string }) => d.title)).toEqual(['Mine']);
+  });
+
+  it('a form body is never read, so a form from another page cannot plant a draft, a post or a password', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person();
+    const post = await person.agent.post('/api/posts').type('form').send({ text: 'planted', publishAt: '2030-01-01T09:00:00Z' });
+    expect(post.status).toBe(400);
+    const password = await person.agent.post('/api/password').type('form').send({ password: 'attacker-chosen-pw' });
+    expect(password.status).toBe(400);
+    await person.agent.post('/api/drafts').type('form').send({ title: 'planted' });
+    const list = await person.agent.get('/api/drafts').expect(200);
+    expect(list.body.drafts.map((d: { title: string }) => d.title)).not.toContain('planted');
+  });
+});
+
+describe('an answer that does not wait for the mail service', () => {
+  it('takes the same time for an email that has an account as for one that has none', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person('slow-mail@builtiz.test');
+    // A mail service that takes 400 ms. Only an email with an account is ever sent anything.
+    const quick = api.mailer.send.bind(api.mailer);
+    api.mailer.send = async (email) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await quick(email);
+    };
+    const timed = async (path: string, body: object) => {
+      const started = performance.now();
+      await api.browser().post(path).send(body);
+      return performance.now() - started;
+    };
+    const resetKnown = await timed('/api/auth/request-password-reset', { email: person.email, redirectTo: '/new-password' });
+    const resetUnknown = await timed('/api/auth/request-password-reset', { email: 'nobody@builtiz.test', redirectTo: '/new-password' });
+    expect(resetKnown).toBeLessThan(300);
+    expect(resetUnknown).toBeLessThan(300);
+    const signUpKnown = await timed('/api/auth/sign-up/email', { email: person.email, password: TEST_PASSWORD, name: '' });
+    expect(signUpKnown).toBeLessThan(350);
+  });
+});
+
+describe('with no mail settings', () => {
+  it('answers a sign-up the same way for a new email and for one that has an account, and signs nobody in', async () => {
+    api = await testApp(handle, queue, { signIn: { mail: undefined } });
+    const fresh = await api.browser().post('/api/auth/sign-up/email').send({ email: 'first@builtiz.test', password: TEST_PASSWORD, name: '' });
+    const again = await api.browser().post('/api/auth/sign-up/email').send({ email: 'first@builtiz.test', password: 'another password!', name: '' });
+    expect(again.status).toBe(fresh.status);
+    expect(Object.keys(again.body).sort()).toEqual(Object.keys(fresh.body).sort());
+    expect(fresh.headers['set-cookie']).toBeUndefined();
+    // With no email to confirm, the new account signs in with its password at once.
+    await api.browser().post('/api/auth/sign-in/email').send({ email: 'first@builtiz.test', password: TEST_PASSWORD }).expect(200);
+    await api.browser().post('/api/auth/sign-in/email').send({ email: 'first@builtiz.test', password: 'another password!' }).expect(401);
+  });
+});
+
 describe('passwords', () => {
   it('resets a forgotten password from an emailed link that works once, and signs out every device', async () => {
     api = await testApp(handle, queue);
@@ -188,7 +264,8 @@ describe('passwords', () => {
     const other = api.browser();
     await other.post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }).expect(200);
     await person.agent.post('/api/auth/change-password').send({ currentPassword: 'wrong one here', newPassword: 'the next password', revokeOtherSessions: true }).expect(400);
-    await person.agent.post('/api/auth/change-password').send({ currentPassword: TEST_PASSWORD, newPassword: 'the next password', revokeOtherSessions: true }).expect(200);
+    // The caller does not ask for the other devices to be signed out. They are, all the same.
+    await person.agent.post('/api/auth/change-password').send({ currentPassword: TEST_PASSWORD, newPassword: 'the next password' }).expect(200);
     await other.get('/api/me').expect(401);
     await person.agent.get('/api/me').expect(200);
     expect(api.mailer.sent.at(-1)).toMatchObject({ to: person.email, subject: 'Your Builtiz password changed' });
@@ -204,8 +281,11 @@ describe('passwords', () => {
 describe('who may create an account', () => {
   it('closed: nobody can', async () => {
     api = await testApp(handle, queue, { signIn: { signUps: 'closed' } });
-    await api.browser().post('/api/auth/sign-up/email').send({ email: 'new@builtiz.test', password: TEST_PASSWORD, name: '' });
+    const refused = await api.browser().post('/api/auth/sign-up/email').send({ email: 'new@builtiz.test', password: TEST_PASSWORD, name: '' });
     expect(await people()).toEqual([]);
+    // Answered like any sign-up, so the answer says nothing; and it signs nobody in.
+    expect(refused.status).toBe(200);
+    expect(refused.headers['set-cookie']).toBeUndefined();
     expect(api.mailer.sent).toEqual([]);
     expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('closed');
   });
@@ -229,6 +309,7 @@ describe('who may create an account', () => {
     await owner.post('/api/setup').send({ code }).expect(204);
     await owner.post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
     await owner.get(api.linkSentTo('owner@builtiz.test')).expect(302);
+    await owner.post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD }).expect(200);
     await owner.get('/api/me').expect(200);
 
     // Closed from now on, even for a browser that typed the code.
@@ -290,7 +371,7 @@ describe('limits', () => {
 
   it("behind the proxy, counts each caller the proxy names on their own", async () => {
     const secret = 'r'.repeat(40);
-    api = await testApp(handle, queue, { signIn: { rateLimit: true, behindProxy: true }, proxySecrets: [secret] });
+    api = await testApp(handle, queue, { signIn: { rateLimit: true }, proxySecrets: [secret] });
     const guess = (address: string) =>
       api.browser().set('x-builtiz-client-ip', address).post('/api/auth/sign-in/email').send({ email: 'someone@builtiz.test', password: 'guess number one' });
     for (let i = 0; i < 5; i += 1) expect((await guess('203.0.113.7')).status).toBe(401);

@@ -27,16 +27,17 @@ export async function countPeople(db: Database): Promise<number> {
 }
 
 /**
- * Makes a new code when nobody has an account and no code is waiting, and
+ * Makes a new code when nobody has an account and no code is waiting (or `replace` is set), and
  * answers it so the caller can write it to the log. Answers nothing otherwise.
  */
-export async function makeFirstPersonCode(db: Database, now = new Date()): Promise<string | undefined> {
+export async function makeFirstPersonCode(db: Database, { replace = false, now = new Date() } = {}): Promise<string | undefined> {
   if ((await countPeople(db)) > 0) return undefined;
   const waiting = await db
     .select({ id: authOneTimeCodes.id })
     .from(authOneTimeCodes)
     .where(and(eq(authOneTimeCodes.identifier, PURPOSE), gt(authOneTimeCodes.expiresAt, now)));
-  if (waiting.length > 0) return undefined;
+  // `replace` throws a waiting code away for a new one. Without it a waiting code stays the code.
+  if (waiting.length > 0 && !replace) return undefined;
   await db.delete(authOneTimeCodes).where(eq(authOneTimeCodes.identifier, PURPOSE));
   // 12 letters and digits a person can type, in three groups.
   const code = randomBytes(9).toString('base64url').replace(/[-_]/g, 'x').match(/.{4}/g)!.join('-');

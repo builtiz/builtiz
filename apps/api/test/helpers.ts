@@ -91,7 +91,6 @@ export async function testApp(
     signUps: 'open',
     networks: {},
     mail: { smtpUrl: 'smtp://unused.test', from: 'Builtiz <hello@builtiz.test>' },
-    behindProxy: false,
     rateLimit: false,
     ...options.signIn,
   };
@@ -125,6 +124,8 @@ export async function testApp(
       const agent = browser();
       await agent.post('/api/auth/sign-up/email').send({ email, password: TEST_PASSWORD, name: '' }).expect(200);
       if (config.mail) await agent.get(linkSentTo(email)).expect(302);
+      // Creating an account, and confirming its email, never sign in by themselves.
+      await agent.post('/api/auth/sign-in/email').send({ email, password: TEST_PASSWORD }).expect(200);
       const me = await agent.get('/api/me').expect(200);
       return { agent, email, userId: me.body.user.id, accountId: me.body.accountId };
     },

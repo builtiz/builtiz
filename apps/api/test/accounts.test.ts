@@ -53,6 +53,7 @@ describe('a person and their account', () => {
     await owner.post('/api/setup').send({ code: lines[0]!.match(/code: (\S+)$/)![1] }).expect(204);
     await owner.post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
     await owner.get(api.linkSentTo('owner@builtiz.test')).expect(302);
+    await owner.post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD }).expect(200);
     expect((await owner.get('/api/me').expect(200)).body.accountId).toBe(earlier!.id);
     expect((await owner.get('/api/drafts').expect(200)).body.drafts.map((d: { title: string }) => d.title)).toEqual(['From before sign-in']);
   });
@@ -100,8 +101,19 @@ describe('a first password, for someone who joined with a network', () => {
 
   it('is set shortly after signing in, signs out other devices and tells the owner', async () => {
     const person = await joinedWithANetwork();
+    const otherDevice = api!.browser();
+    const [session] = await handle.db.select().from(authSessions).where(eq(authSessions.userId, person.userId));
+    const [copy] = await handle.db
+      .insert(authSessions)
+      .values({ userId: person.userId, token: `other-device-${randomUUID()}`, expiresAt: session!.expiresAt })
+      .returning();
+    expect(await handle.db.select().from(authSessions).where(eq(authSessions.userId, person.userId))).toHaveLength(2);
     await person.agent.post('/api/password').send({ password: 'short' }).expect(400);
     await person.agent.post('/api/password').send({ password: 'my first password' }).expect(204);
+    // The other device's sign-in is gone; this one stays.
+    expect((await handle.db.select().from(authSessions).where(eq(authSessions.id, copy!.id)))).toHaveLength(0);
+    await person.agent.get('/api/me').expect(200);
+    void otherDevice;
     expect(api!.mailer.sent.at(-1)).toMatchObject({ to: person.email, subject: 'Your Builtiz password changed' });
     await api!.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: 'my first password' }).expect(200);
     // A second one is refused: a password is changed with the current one from then on.
@@ -171,19 +183,19 @@ describe('the first-person pass', () => {
 describe('sign-in settings', () => {
   const good = { APP_URL: 'https://app.builtiz.test', BETTER_AUTH_SECRET: 'x'.repeat(40) };
   it('defaults to first person only, with no networks and no email', () => {
-    expect(readSignInConfig(good, true)).toMatchObject({ signUps: 'first-person', networks: {}, behindProxy: true, rateLimit: true });
-    expect(readSignInConfig(good, true).mail).toBeUndefined();
+    expect(readSignInConfig(good)).toMatchObject({ signUps: 'first-person', networks: {}, rateLimit: true });
+    expect(readSignInConfig(good).mail).toBeUndefined();
   });
   it('offers a network only when both of its values are set', () => {
-    const config = readSignInConfig({ ...good, GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret', X_CLIENT_ID: 'x', X_CLIENT_SECRET: 'y' }, false);
+    const config = readSignInConfig({ ...good, GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret', X_CLIENT_ID: 'x', X_CLIENT_SECRET: 'y' });
     expect(Object.keys(config.networks).sort()).toEqual(['google', 'twitter']);
-    expect(() => readSignInConfig({ ...good, GITHUB_CLIENT_ID: 'id' }, false)).toThrow(/GITHUB_CLIENT_SECRET/);
+    expect(() => readSignInConfig({ ...good, GITHUB_CLIENT_ID: 'id' })).toThrow(/GITHUB_CLIENT_SECRET/);
   });
   it('stops the start on a short secret, a bad address, an unknown sign-up setting or half the mail settings', () => {
-    expect(() => readSignInConfig({ ...good, BETTER_AUTH_SECRET: 'short' }, false)).toThrow(/32 characters/);
-    expect(() => readSignInConfig({ ...good, APP_URL: 'https://app.builtiz.test/path' }, false)).toThrow(/APP_URL/);
-    expect(() => readSignInConfig({ ...good, SIGNUPS: 'maybe' }, false)).toThrow(/SIGNUPS/);
-    expect(() => readSignInConfig({ ...good, SMTP_URL: 'smtp://mail.test' }, false)).toThrow(/MAIL_FROM/);
+    expect(() => readSignInConfig({ ...good, BETTER_AUTH_SECRET: 'short' })).toThrow(/32 characters/);
+    expect(() => readSignInConfig({ ...good, APP_URL: 'https://app.builtiz.test/path' })).toThrow(/APP_URL/);
+    expect(() => readSignInConfig({ ...good, SIGNUPS: 'maybe' })).toThrow(/SIGNUPS/);
+    expect(() => readSignInConfig({ ...good, SMTP_URL: 'smtp://mail.test' })).toThrow(/MAIL_FROM/);
   });
 });
 

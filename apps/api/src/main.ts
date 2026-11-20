@@ -11,7 +11,7 @@ async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
   // Read first, so a bad value stops the start before anything connects.
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
-  const signInConfig = readSignInConfig(process.env, proxySecrets.length > 0);
+  const signInConfig = readSignInConfig(process.env);
   // A person is waiting on the API, so it gives up sooner than the worker does.
   const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api', { connectionTimeoutMs: 2_000, queryTimeoutMs: 12_000 });
   // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.
@@ -21,7 +21,9 @@ async function main(): Promise<void> {
   const mailer = signInConfig.mail ? smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from) : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer });
   const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer });
-  await announceFirstPersonCode({ db, config: signInConfig });
+  await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
+  // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
+  setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();
 
   const shutdown = async (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);

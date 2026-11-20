@@ -41,7 +41,7 @@ As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dep
 
 ## Sign-in pass
 
-As of 20 Nov 2026, for the pull request that adds sign-in to the API. Each row has a test unless it says otherwise.
+As of 20 Nov 2026, for the pull request that adds sign-in to the API. Each row has a test unless it says otherwise. Three reviews ran on it: two automated passes (6 findings) and one independent review that ran its own probes (1 must-fix, 5 should-fix). All are fixed or listed below as not fixed.
 
 | Area | What could go wrong | What was done |
 | --- | --- | --- |
@@ -50,14 +50,15 @@ As of 20 Nov 2026, for the pull request that adds sign-in to the API. Each row h
 | Session fixation | An attacker plants a session the victim then signs in to | Each sign-in makes a new session with a new token; nothing a browser sends before signing in is kept. Tested: two sign-ins never share a token |
 | Signing out | A copied cookie keeps working | The cookie is checked against the database on every request. Signing out, "sign out everywhere", a reset and an ended session are all refused at the next request |
 | Cookie flags | Scripts read the cookie, or it travels in the clear or to other sites | `HttpOnly`, `SameSite=Lax`, and `Secure` with the `__Secure-` prefix when the app is on https |
-| Requests forged from another site | A page elsewhere makes the browser act as the person | Three layers: the cookie is not sent on a cross-site POST (`SameSite=Lax`); the sign-in library refuses a cookie call from another origin (turned on explicitly, because the library turns it off under a test runner); the proxy refuses another origin, a call the browser marks cross-site, a change without the app's own header, and any body that is not JSON |
+| Requests forged from another site | A page elsewhere makes the browser act as the person | In the API itself, so it holds with or without the proxy: every call that is not a read must name the web app in `origin`, on our routes (the signed-in guard) and on the library's (its origin check, turned on explicitly because the library turns it off under a test runner); only JSON bodies are read. On top: the cookie is `SameSite=Lax`, and the proxy refuses another origin, a call the browser marks cross-site, a change without the app's own header, and any body that is not JSON. An independent review found the first version checked only the library's routes and the proxy: a form posted from a sibling address could then plant a draft or set a password. Fixed, with a test for each route |
 | Learning which emails have accounts | Different answers for known and unknown emails | The same body and the same time (about 106 ms, measured) for a wrong password and an unknown email; a sign-up for an existing email is answered like a new one; a reset request answers the same either way |
 | Guessing passwords | Unlimited tries | 5 sign-ins a minute per address, counted in Postgres. The address cannot be made up: the API fills the header itself. Passwords are 10 to 128 characters, hashed with scrypt. Not built: a limit per email |
 | Taking over a new copy | A stranger creates the first account | Sign-ups default to "first person only", and that account needs a code from the API's log. Of several people racing with the code, one gets in |
 | Sign-ups that should be closed | A network sign-in creates an account anyway | One check runs before any account is created, for email and every network |
-| Joining someone's account through a network | An unconfirmed address at a network is taken as proof | A network joins an existing account only when the network confirmed the email; Microsoft, which does not say, confirms with us. Not tested against the real networks: no keys exist yet |
+| Joining someone's account through a network | An unconfirmed address at a network is taken as proof | A network joins an existing account only when the network confirmed the email and the account's own email is confirmed; Microsoft, which does not say, confirms with us. Read from the library's code, not tested: no network keys or stand-in network exist yet |
 | A stolen cookie adds a password | An account that signs in with a network gets a password the thief knows | Setting a first password works only within 10 minutes of signing in, signs out the other devices and emails the owner |
 | Reset links | A copy of the database lets someone reset a password | Reset links are stored hashed, work once, and last 1 hour; a reset signs out every device |
-| The sign-in library's other doors | Routes Builtiz does not use are reachable | Six are turned off in the library; the proxy passes on only the calls it names |
+| The sign-in library's other doors | Routes Builtiz does not use are reachable | Six are turned off in the library; the proxy passes on only the calls it names, takes no dot in a path part, and passes back only JSON, so the library's own pages never show on our address |
+| The caller's address | A caller writes its own into `x-forwarded-for` to dodge the limits | The web app takes only the entry the outermost trusted proxy added (`TRUSTED_PROXY_HOPS`); the API takes it only with the proxy's secret, and otherwise uses the connection's address |
 | Drafts from before sign-in | A stranger on an open copy is given them | Only the person who used the first-person code takes them |
 | Known and accepted | | The session token is stored unhashed (the library has no option): a database copy is a copy of every sign-in. Sign-in at X and LinkedIn is wired but untried |

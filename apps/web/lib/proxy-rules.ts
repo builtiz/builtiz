@@ -6,8 +6,8 @@
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** A network's name, or a one-time link's token: letters, digits and the few marks they use. */
-const WORD = /^[A-Za-z0-9._~-]{1,512}$/;
+/** A network's name, or a one-time link's token: letters, digits, `-` and `_`. No dot, so a path can never climb with `..`. */
+const WORD = /^[A-Za-z0-9_-]{1,512}$/;
 
 /** A page of this app says so on every call that changes something. Another site cannot add a header to a form. */
 export const CLIENT_HEADER = 'x-builtiz-client';
@@ -55,7 +55,7 @@ const SIGN_IN_POSTS = new Set([
   'link-social',
   'unlink-account',
 ]);
-const SIGN_IN_GETS = new Set(['get-session', 'list-sessions', 'list-accounts', 'verify-email', 'error']);
+const SIGN_IN_GETS = new Set(['get-session', 'list-sessions', 'list-accounts', 'verify-email']);
 
 /** Which API address a call may reach, if any. */
 function route(method: string, path: string[]): Plan {
@@ -86,7 +86,7 @@ function route(method: string, path: string[]): Plan {
     // A network sends the person back here after they sign in there, and a reset link in an email opens here.
     const [first, second, ...more] = rest;
     if (method === 'GET' && more.length === 0 && second && WORD.test(second) && (first === 'callback' || first === 'reset-password')) {
-      return { kind: 'forward', path: `/api/auth/${first}/${second}`, hasBody: false, search: 'all' };
+      return { kind: 'forward', path: `/api/auth/${first}/${encodeURIComponent(second)}`, hasBody: false, search: 'all' };
     }
   }
   return NOT_FOUND;
@@ -109,10 +109,21 @@ export function planCall(call: Call): Plan {
 }
 
 /**
- * The caller's address as the host reports it. `x-real-ip` is set by the host
- * itself; the first entry of `x-forwarded-for` is used only when there is none.
+ * The caller's address, for the API's limits on guessing. A caller can write
+ * anything into `x-forwarded-for`, so nothing a caller wrote is believed: each
+ * proxy in front of the web app adds the address it saw to the END of the
+ * list, and `trustedHops` says how many such proxies there are. The address
+ * taken is the one the outermost of them added. With 0 (nothing in front),
+ * no address can be believed and none is passed on.
  */
-export function clientAddress(realIp: string | null, forwardedFor: string | null): string | undefined {
-  const first = (realIp ?? forwardedFor?.split(',')[0])?.trim();
-  return first && /^[0-9a-fA-F.:]{3,45}$/.test(first) ? first : undefined;
+export function clientAddress(forwardedFor: string | null, trustedHops: number): string | undefined {
+  if (!Number.isInteger(trustedHops) || trustedHops < 1) return undefined;
+  const listed = (forwardedFor ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+  const seen = listed[listed.length - trustedHops];
+  return seen && /^[0-9a-fA-F.:]{3,45}$/.test(seen) ? seen : undefined;
+}
+
+/** Only JSON answers are passed back to the browser, so nothing the API or its libraries answer can run as a page on this site. */
+export function isJson(contentType: string | null): boolean {
+  return /^application\/json\b/i.test(contentType ?? '');
 }

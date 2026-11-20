@@ -5,7 +5,7 @@ import { createAuthMiddleware } from 'better-auth/api';
 import { ensureAccountFor } from './accounts.js';
 import type { SignInConfig } from './config.js';
 import { cookieFrom, countPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
-import { emails, type Mailer } from './mailer.js';
+import { emails, type Email, type Mailer } from './mailer.js';
 
 /**
  * The header the caller's address travels in. Behind the web app's proxy, the proxy sets it and the API takes it
@@ -35,9 +35,17 @@ export interface SignInDeps {
  * place: who may create an account, how long a sign-in lasts, which of the
  * library's addresses are open.
  */
-export function createSignIn({ db, config, mailer, log = console.log }: SignInDeps) {
+export function createSignIn({ db, config, mailer, log = console.log }: SignInDeps): SignIn {
   const { appUrl, networks } = config;
   const withMail = Boolean(config.mail);
+
+  /**
+   * Emails are sent without making the caller wait. An answer that waited for the mail service would take longer
+   * for an email that has an account than for one that has none, and that difference tells a stranger which exist.
+   */
+  const send = (email: Email): void => {
+    void mailer.send(email).catch(() => log(`[api] An email could not be sent: ${email.subject}`));
+  };
 
   /** After the first-person code is used with nobody created, a new one is made, so a failed first try is not a dead end. */
   const offerNewCode = () => {
@@ -47,7 +55,7 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
     timer.unref();
   };
 
-  return betterAuth({
+  const library = betterAuth({
     appName: 'Builtiz',
     baseURL: appUrl,
     basePath: '/api/auth',
@@ -77,19 +85,27 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // With mail, a new account confirms its email before the first sign-in. The library then also
       // answers a sign-up the same way whether or not the email has an account.
       requireEmailVerification: withMail,
-      autoSignIn: !withMail,
+      // Creating an account never signs in by itself. The library then answers every sign-up the same way, with or
+      // without mail settings, so the answer never says whether the email already has an account.
+      autoSignIn: false,
       resetPasswordTokenExpiresIn: 60 * 60,
       revokeSessionsOnPasswordReset: true,
-      sendResetPassword: async ({ user, url }) => mailer.send(emails.resetPassword(user.email, url)),
-      onPasswordReset: async ({ user }) => mailer.send(emails.passwordChanged(user.email)),
-      onExistingUserSignUp: async ({ user }) => mailer.send(emails.alreadyHaveAccount(user.email, `${appUrl}/sign-in`)),
+      sendResetPassword: async ({ user, url }) => send(emails.resetPassword(user.email, url)),
+      onPasswordReset: async ({ user }) => {
+        if (withMail) send(emails.passwordChanged(user.email));
+      },
+      onExistingUserSignUp: async ({ user }) => {
+        if (withMail) send(emails.alreadyHaveAccount(user.email, `${appUrl}/sign-in`));
+      },
     },
     emailVerification: {
       sendOnSignUp: withMail,
       sendOnSignIn: withMail,
-      autoSignInAfterVerification: true,
+      // Opening a confirmation link confirms the email and nothing more. If it also signed in, a link sent by a
+      // stranger could sign a person in to the stranger's account without their noticing.
+      autoSignInAfterVerification: false,
       expiresIn: DAY,
-      sendVerificationEmail: async ({ user, url }) => mailer.send(emails.confirm(user.email, url)),
+      sendVerificationEmail: async ({ user, url }) => send(emails.confirm(user.email, url)),
     },
     socialProviders: {
       ...(networks.google ? { google: networks.google } : {}),
@@ -121,6 +137,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       },
     },
     disabledPaths: UNUSED_PATHS,
+    // A sign-in that fails at a network comes back to our own sign-in screen with a code, never to the library's own page.
+    onAPIError: { errorURL: `${appUrl}/sign-in` },
     user: {
       /**
        * The one place that decides who may create an account, for email and
@@ -150,23 +168,36 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       },
     },
     hooks: {
+      // Changing a password always signs out the other devices, whatever the caller asked for.
+      before: createAuthMiddleware(async (context) => {
+        if (context.path !== '/change-password') return;
+        return { context: { ...context, body: { ...(context.body as Record<string, unknown>), revokeOtherSessions: true } } };
+      }),
       after: createAuthMiddleware(async (context) => {
         // A changed password is told to its owner, who may not be the one who changed it.
         if (context.path === '/change-password' && withMail && !(context.context.returned instanceof Error)) {
           const email = context.context.session?.user.email;
-          if (email) await mailer.send(emails.passwordChanged(email));
+          if (email) send(emails.passwordChanged(email));
         }
       }),
     },
   });
+  // The library's own type names files deep inside it, which a build cannot refer to. Its plain form says the same routes.
+  return library as unknown as SignIn;
 }
 
-export type SignIn = ReturnType<typeof createSignIn>;
+export type SignIn = ReturnType<typeof betterAuth>;
 
-/** Writes the first-person code to the log when one is needed. Run at start. */
-export async function announceFirstPersonCode({ db, config, log = console.log }: Omit<SignInDeps, 'mailer'>): Promise<void> {
+/**
+ * Writes the first-person code to the log when one is needed. At start it is run with `replace`, so every start of
+ * a copy with nobody on it writes a fresh code: the person who runs it never has to find an old line or wait out an old code.
+ */
+export async function announceFirstPersonCode(
+  { db, config, log = console.log }: Omit<SignInDeps, 'mailer'>,
+  { replace = false } = {},
+): Promise<void> {
   if (config.signUps !== 'first-person') return;
-  const code = await makeFirstPersonCode(db);
+  const code = await makeFirstPersonCode(db, { replace });
   if (code) {
     log(`[api] Nobody has an account on this copy of Builtiz yet. To create the first one, open ${config.appUrl}/set-up and enter this code: ${code}`);
   }
