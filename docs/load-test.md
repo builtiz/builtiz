@@ -42,6 +42,7 @@ Pass or fail, per scenario.
 | `kill` | 150 posts, network median 1.5 s so requests are in flight | `kill -9` the worker while it is sending; a new worker starts 3 s later, as the host would |
 | `pg-restart` | 150 posts | Postgres restarts (fast shutdown) 15 s in |
 | `drop` | 150 posts | Every database connection is terminated 15 s in |
+| `freeze` | 150 posts | 15 s in, the worker's database connection stops passing bytes without closing, for 45 s or 150 s, then resumes |
 | `overlap` | 150 posts | A second worker starts 5 s in; the first gets SIGTERM 25 s in, as in a deploy |
 | `soak` | 30 posts a minute, plus 200 due in one minute every 15 minutes, for 2 hours here and 24 hours on the hosted copy | None |
 
@@ -69,7 +70,7 @@ Each run writes `loadtest/results/<run>/report.json` (not committed), with every
 
 - **Real networks.** Their speed, limits, what their errors mean, and whether Bluesky refuses a reused record key. Each connector's research pass and recorded fixtures cover those.
 - **The hosted stack.** The Supabase pooler, TLS, a 1 GB database, a 0.5 CPU worker, and the host's own deploy timing. The test is repeated there (below).
-- **Hangs.** A database that freezes without dropping connections, or a half-open connection. Testing that needs a fault proxy such as Toxiproxy, which is a new tool and is not used here.
+- **Other slow failures.** A frozen database connection is covered by the `freeze` scenario (a small relay in `loadtest/freezable-proxy.ts`, no new tool). Not covered: a slow database that still answers, lost packets, and a freeze on the network's side.
 - **Months of data.** pg-boss keeps finished jobs 7 days; a 2-hour soak shows the growth rate, not the steady state.
 - **The API and the web app under load,** and many people signing in.
 - **Clocks on different machines.** Everything here runs on one machine and one clock.

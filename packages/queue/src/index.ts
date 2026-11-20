@@ -91,7 +91,11 @@ function bossOptions(
   ssl: QueueSsl | undefined,
   extra: Partial<ConstructorOptions>,
 ): ConstructorOptions {
+  // pg-boss hands its options to node-postgres as they are. These two bound a call on a
+  // frozen connection (pg-boss carries on at its next poll) and let the system notice a dead peer.
+  const passedThrough: Record<string, unknown> = { query_timeout: 60_000, keepAlive: true, keepAliveInitialDelayMillis: 10_000 };
   return {
+    ...passedThrough,
     connectionString,
     max: 4,
     ...(ssl ? { ssl } : {}),

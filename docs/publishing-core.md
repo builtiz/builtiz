@@ -50,6 +50,7 @@ Each attempt row has a phase: `preparing` (claimed, nothing sent), `sending` (th
 | One post at a time per account | `singleton` policy keyed by account | Enforced by a unique index, even with two workers |
 | Graceful stop | 80 s | Finishes sends inside the host's 90 s window |
 | Database pool | posts at once + 2; pg-boss 4 | The architecture's connection budget |
+| Database time limits | 10 s to get a connection (API 2 s); 15 s for a reply (API 12 s, pg-boss 60 s); inside a transaction 5 s for a lock and 10 s for a statement | A frozen database or a dead network path fails at the limit instead of holding a posting slot forever; the connection is then thrown away |
 
 The API only sends jobs: it neither migrates nor supervises the queue. Migrations (`migrate.js`) install pg-boss's schema and create the queues.
 
