@@ -3,6 +3,7 @@ import { Module, type DynamicModule, type INestApplication } from '@nestjs/commo
 import { NestFactory } from '@nestjs/core';
 import type { Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
+import { DraftsController } from './drafts.controller.js';
 import { HealthController } from './health.controller.js';
 import { PostsController } from './posts.controller.js';
 import { ProxySecretGuard } from './proxy-secret.js';
@@ -20,7 +21,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, PostsController],
+      controllers: [HealthController, PostsController, DraftsController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },

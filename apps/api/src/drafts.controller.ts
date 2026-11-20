@@ -1,0 +1,119 @@
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Res,
+} from '@nestjs/common';
+import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
+import { currentAccount } from './account.js';
+import { createDraft, deleteDraft, listDrafts, readDraft, updateDraft, type DraftSummary, type DraftView } from './drafts.js';
+import { DB } from './tokens.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TEXT_MAX_WORDS = DRAFT_TEXT_MAX.toLocaleString('en-US');
+
+function notFound(): NotFoundException {
+  return new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
+}
+
+/** Reads `title` and `text` from a request. Both are optional; a wrong type or an over-long value is refused. */
+function parseContent(body: unknown): { fields: Record<string, unknown>; title?: string; text?: string } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new BadRequestException(
+      'The request had no draft in it, so nothing was saved. Send the draft as a JSON object with `title` and `text`.',
+    );
+  }
+  const fields = body as Record<string, unknown>;
+  const { title, text } = fields;
+  if ((title !== undefined && typeof title !== 'string') || (text !== undefined && typeof text !== 'string')) {
+    throw new BadRequestException("Builtiz couldn't read the draft, so nothing was saved. Send `title` and `text` as text.");
+  }
+  if (title !== undefined && title.length > DRAFT_TITLE_MAX) {
+    throw new BadRequestException(`The title can have at most ${DRAFT_TITLE_MAX} characters. Nothing was saved.`);
+  }
+  if (text !== undefined && text.length > DRAFT_TEXT_MAX) {
+    throw new BadRequestException(`The draft text can have at most ${TEXT_MAX_WORDS} characters. Nothing was saved.`);
+  }
+  return { fields, ...(title !== undefined ? { title } : {}), ...(text !== undefined ? { text } : {}) };
+}
+
+@Controller('drafts')
+export class DraftsController {
+  constructor(@Inject(DB) private readonly db: Database) {}
+
+  @Get()
+  async list(): Promise<{ drafts: DraftSummary[] }> {
+    return { drafts: await listDrafts(this.db, currentAccount()) };
+  }
+
+  /**
+   * Saves a new draft. The caller may send its own `id` (a UUID): sending the
+   * same request again then answers the first draft instead of making a second.
+   */
+  @Post()
+  async create(@Body() body: unknown, @Res({ passthrough: true }) response: { status(code: number): unknown }): Promise<DraftView> {
+    const { fields, title, text } = parseContent(body);
+    const { id } = fields;
+    if (id !== undefined && (typeof id !== 'string' || !UUID.test(id))) {
+      throw new BadRequestException("Builtiz couldn't read the draft's `id`, so nothing was saved. Send a UUID, or leave `id` out.");
+    }
+    const result = await createDraft(this.db, currentAccount(), {
+      ...(id !== undefined ? { id: id.toLowerCase() } : {}),
+      ...(title !== undefined ? { title } : {}),
+      ...(text !== undefined ? { text } : {}),
+    });
+    if (result.kind === 'taken') {
+      throw new ConflictException('Another draft already uses this `id`. Nothing was saved. Send a new `id`, or leave it out.');
+    }
+    if (result.kind === 'existing') response.status(200);
+    return result.draft;
+  }
+
+  @Get(':id')
+  async read(@Param('id') id: string): Promise<DraftView> {
+    const draft = UUID.test(id) ? await readDraft(this.db, currentAccount(), id) : undefined;
+    if (!draft) throw notFound();
+    return draft;
+  }
+
+  /** Saves a new title, a new text, or both. `revision` is the number from the caller's last read of the draft. */
+  @Patch(':id')
+  async update(@Param('id') id: string, @Body() body: unknown): Promise<DraftView> {
+    const { fields, title, text } = parseContent(body);
+    const { revision } = fields;
+    if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) {
+      throw new BadRequestException(
+        'The request did not say which save of the draft it changes, so nothing was saved. Send `revision` as the number from your last read.',
+      );
+    }
+    if (!UUID.test(id)) throw notFound();
+    const result = await updateDraft(this.db, currentAccount(), id, {
+      revision,
+      ...(title !== undefined ? { title } : {}),
+      ...(text !== undefined ? { text } : {}),
+    });
+    if (result.kind === 'not_found') throw notFound();
+    if (result.kind === 'stale') {
+      throw new ConflictException(
+        'This draft was changed somewhere else after you opened it. Your changes were not saved. Read the draft again, then save.',
+      );
+    }
+    return result.draft;
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  async remove(@Param('id') id: string): Promise<void> {
+    const deleted = UUID.test(id) && (await deleteDraft(this.db, currentAccount(), id));
+    if (!deleted) throw notFound();
+  }
+}

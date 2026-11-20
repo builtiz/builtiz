@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 /** Quotes a list of words for a check constraint. The words are ours, never user input. */
 const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '));
@@ -86,6 +86,63 @@ export const jobRuns = pgTable('job_runs', {
   lastRunAt: timestamp('last_run_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** The longest title and text a draft can hold. The API refuses longer ones in plain words; these are the backstop. */
+export const DRAFT_TITLE_MAX = 120;
+export const DRAFT_TEXT_MAX = 10_000;
+
+/**
+ * One thing to say, before it is approved or has a time. The words live in
+ * `draft_versions`. `revision` goes up by one on every save, so a save made
+ * from an older copy is refused instead of silently replacing a newer one.
+ * A deleted draft keeps its row (`deleted_at`) and is hidden everywhere.
+ */
+export const drafts = pgTable(
+  'drafts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Whose draft it is. Until sign-in exists every draft belongs to one local account, as posts do. */
+    accountId: text('account_id').notNull().default('local'),
+    title: text('title').notNull().default(''),
+    revision: integer('revision').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('drafts_title_length_check', sql`char_length(${t.title}) <= ${sql.raw(String(DRAFT_TITLE_MAX))}`),
+    // The drafts list: one account's drafts that are not deleted, newest edit first.
+    index('drafts_account_updated_idx').on(t.accountId, t.updatedAt.desc()).where(sql`${t.deletedAt} is null`),
+  ],
+);
+
+/**
+ * A draft's text for one family of networks. `short` (X, Bluesky) is the only
+ * family today, so every draft has one row here. More families are more rows,
+ * not more columns.
+ */
+export const DRAFT_FAMILIES = ['short'] as const;
+export type DraftFamily = (typeof DRAFT_FAMILIES)[number];
+
+export const draftVersions = pgTable(
+  'draft_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    family: text('family').$type<DraftFamily>().notNull().default('short'),
+    text: text('text').notNull().default(''),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('draft_versions_family_check', sql`${t.family} in (${oneOf(DRAFT_FAMILIES)})`),
+    check('draft_versions_text_length_check', sql`char_length(${t.text}) <= ${sql.raw(String(DRAFT_TEXT_MAX))}`),
+    uniqueIndex('draft_versions_draft_family_idx').on(t.draftId, t.family),
+  ],
+);
+
 export type Post = typeof posts.$inferSelect;
 export type NewPost = typeof posts.$inferInsert;
 export type PublishAttempt = typeof publishAttempts.$inferSelect;
+export type Draft = typeof drafts.$inferSelect;
+export type DraftVersion = typeof draftVersions.$inferSelect;

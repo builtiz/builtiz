@@ -1,0 +1,279 @@
+import { randomUUID } from 'node:crypto';
+import { draftVersions, drafts, DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import type { INestApplication } from '@nestjs/common';
+import { eq, sql } from 'drizzle-orm';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../src/app.module.js';
+import { LOCAL_ACCOUNT } from '../src/account.js';
+import { createDraft, deleteDraft, listDrafts, readDraft, updateDraft } from '../src/drafts.js';
+import { freshDb, testDatabaseUrl } from './helpers.js';
+
+let handle: DbHandle;
+let queue: Queue;
+let app: INestApplication;
+
+const OTHER_ACCOUNT = 'someone-else';
+const http = () => request(app.getHttpServer());
+
+/** A draft that belongs to another account, written straight to the database. */
+async function otherAccountsDraft(text = 'not yours'): Promise<string> {
+  const [row] = await handle.db.insert(drafts).values({ accountId: OTHER_ACCOUNT, title: 'Private' }).returning();
+  await handle.db.insert(draftVersions).values({ draftId: row!.id, text });
+  return row!.id;
+}
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  app = await createApp({ db: handle.db, queue });
+  await app.init();
+});
+
+beforeEach(async () => {
+  await handle.db.execute(sql`truncate table ${drafts} cascade`);
+});
+
+afterAll(async () => {
+  await app.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+describe('creating and reading a draft', () => {
+  it('saves a title and a text and reads them back in its own shape', async () => {
+    const created = await http().post('/api/drafts').send({ title: 'CSV import', text: 'Shipped CSV import today.' }).expect(201);
+    expect(Object.keys(created.body).sort()).toEqual(['createdAt', 'id', 'revision', 'text', 'title', 'updatedAt']);
+    expect(created.body).toMatchObject({ title: 'CSV import', text: 'Shipped CSV import today.', revision: 1 });
+
+    const read = await http().get(`/api/drafts/${created.body.id}`).expect(200);
+    expect(read.body).toEqual(created.body);
+  });
+
+  it('belongs to the local account and keeps its text as the short version', async () => {
+    const created = await http().post('/api/drafts').send({ text: 'hello' }).expect(201);
+    const [row] = await handle.db.select().from(drafts).where(eq(drafts.id, created.body.id));
+    expect(row?.accountId).toBe(LOCAL_ACCOUNT);
+    const versions = await handle.db.select().from(draftVersions).where(eq(draftVersions.draftId, created.body.id));
+    expect(versions.map((v) => [v.family, v.text])).toEqual([['short', 'hello']]);
+  });
+
+  it('saves an empty draft', async () => {
+    const created = await http().post('/api/drafts').send({}).expect(201);
+    expect(created.body).toMatchObject({ title: '', text: '' });
+  });
+
+  it('creates once when the same `id` is sent twice, and keeps the first text', async () => {
+    const id = randomUUID();
+    const first = await http().post('/api/drafts').send({ id, text: 'first' }).expect(201);
+    const second = await http().post('/api/drafts').send({ id, text: 'a repeat of the same request' }).expect(200);
+    expect(second.body).toEqual(first.body);
+    const list = await http().get('/api/drafts').expect(200);
+    expect(list.body.drafts).toHaveLength(1);
+  });
+
+  it("refuses an `id` that another account's draft already uses, and changes nothing", async () => {
+    const id = await otherAccountsDraft('not yours');
+    const response = await http().post('/api/drafts').send({ id, text: 'mine now' }).expect(409);
+    expect(response.body.message).toMatch(/Nothing was saved/);
+    expect(response.body.message).not.toMatch(/not yours/);
+    const [version] = await handle.db.select().from(draftVersions).where(eq(draftVersions.draftId, id));
+    expect(version?.text).toBe('not yours');
+  });
+
+  it('answers "not found" for an id that is not a draft, in plain words', async () => {
+    const missing = await http().get(`/api/drafts/${randomUUID()}`).expect(404);
+    expect(missing.body.message).toBe("Builtiz couldn't find this draft. It may have been deleted.");
+    await http().get('/api/drafts/not-an-id').expect(404);
+  });
+});
+
+describe('what a draft may hold', () => {
+  it('refuses a text that is too long with a plain sentence, and saves nothing', async () => {
+    const response = await http()
+      .post('/api/drafts')
+      .send({ text: 'a'.repeat(DRAFT_TEXT_MAX + 1) })
+      .expect(400);
+    expect(response.body.message).toBe('The draft text can have at most 10,000 characters. Nothing was saved.');
+    expect((await http().get('/api/drafts')).body.drafts).toHaveLength(0);
+  });
+
+  it('accepts a text exactly at the limit', async () => {
+    await http().post('/api/drafts').send({ text: 'a'.repeat(DRAFT_TEXT_MAX) }).expect(201);
+  });
+
+  it('refuses a too-long text on a save and keeps the earlier text', async () => {
+    const created = await http().post('/api/drafts').send({ text: 'short' }).expect(201);
+    await http()
+      .patch(`/api/drafts/${created.body.id}`)
+      .send({ text: 'a'.repeat(DRAFT_TEXT_MAX + 1), revision: 1 })
+      .expect(400);
+    const read = await http().get(`/api/drafts/${created.body.id}`).expect(200);
+    expect(read.body).toMatchObject({ text: 'short', revision: 1 });
+  });
+
+  it('refuses a title that is too long', async () => {
+    const response = await http()
+      .post('/api/drafts')
+      .send({ title: 't'.repeat(DRAFT_TITLE_MAX + 1) })
+      .expect(400);
+    expect(response.body.message).toBe('The title can have at most 120 characters. Nothing was saved.');
+  });
+
+  it('refuses a title or text that is not text, and a body that is not an object', async () => {
+    await http().post('/api/drafts').send({ text: 42 }).expect(400);
+    await http().post('/api/drafts').send({ title: ['a'] }).expect(400);
+    await http().post('/api/drafts').send({ id: 'not-an-id' }).expect(400);
+    await http().post('/api/drafts').send([]).expect(400);
+  });
+
+  it('the database itself refuses a text over the limit, whatever wrote it', async () => {
+    const [row] = await handle.db.insert(drafts).values({}).returning();
+    await expect(
+      handle.db.insert(draftVersions).values({ draftId: row!.id, text: 'a'.repeat(DRAFT_TEXT_MAX + 1) }),
+    ).rejects.toThrow();
+    await expect(handle.db.insert(drafts).values({ title: 't'.repeat(DRAFT_TITLE_MAX + 1) })).rejects.toThrow();
+  });
+
+  it('the database holds one text for each family of a draft', async () => {
+    const [row] = await handle.db.insert(drafts).values({}).returning();
+    await handle.db.insert(draftVersions).values({ draftId: row!.id, text: 'one' });
+    await expect(handle.db.insert(draftVersions).values({ draftId: row!.id, text: 'two' })).rejects.toThrow();
+  });
+});
+
+describe('saving changes', () => {
+  it('changes the title and the text, and counts the save', async () => {
+    const created = await http().post('/api/drafts').send({ title: 'Old', text: 'old text' }).expect(201);
+    const saved = await http()
+      .patch(`/api/drafts/${created.body.id}`)
+      .send({ title: 'New', text: 'new text', revision: 1 })
+      .expect(200);
+    expect(saved.body).toMatchObject({ id: created.body.id, title: 'New', text: 'new text', revision: 2 });
+    expect(Date.parse(saved.body.updatedAt)).toBeGreaterThanOrEqual(Date.parse(created.body.updatedAt));
+    expect((await http().get(`/api/drafts/${created.body.id}`)).body).toEqual(saved.body);
+  });
+
+  it('changes only what was sent', async () => {
+    const created = await http().post('/api/drafts').send({ title: 'Keep me', text: 'keep me too' }).expect(201);
+    const titleOnly = await http().patch(`/api/drafts/${created.body.id}`).send({ title: 'Changed', revision: 1 }).expect(200);
+    expect(titleOnly.body).toMatchObject({ title: 'Changed', text: 'keep me too', revision: 2 });
+    const textOnly = await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'changed', revision: 2 }).expect(200);
+    expect(textOnly.body).toMatchObject({ title: 'Changed', text: 'changed', revision: 3 });
+  });
+
+  it('needs the number of the save it changes', async () => {
+    const created = await http().post('/api/drafts').send({ text: 'x' }).expect(201);
+    const response = await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y' }).expect(400);
+    expect(response.body.message).toMatch(/nothing was saved/i);
+    await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y', revision: '1' }).expect(400);
+  });
+
+  it('refuses a save made from an older copy, says so, and keeps the newer text', async () => {
+    const created = await http().post('/api/drafts').send({ text: 'v1' }).expect(201);
+    const id: string = created.body.id;
+    await http().patch(`/api/drafts/${id}`).send({ text: 'v2, from the phone', revision: 1 }).expect(200);
+
+    const stale = await http().patch(`/api/drafts/${id}`).send({ text: 'v2, from the laptop', revision: 1 }).expect(409);
+    expect(stale.body.message).toBe(
+      'This draft was changed somewhere else after you opened it. Your changes were not saved. Read the draft again, then save.',
+    );
+    expect((await http().get(`/api/drafts/${id}`)).body).toMatchObject({ text: 'v2, from the phone', revision: 2 });
+  });
+
+  it('lets exactly one of several saves made at the same moment win, and tells the others', async () => {
+    const created = await http().post('/api/drafts').send({ text: 'start' }).expect(201);
+    const id: string = created.body.id;
+    const texts = Array.from({ length: 8 }, (_, i) => `racing save ${i}`);
+    const answers = await Promise.all(texts.map((text) => http().patch(`/api/drafts/${id}`).send({ text, revision: 1 })));
+
+    const won = answers.filter((a) => a.status === 200);
+    expect(won).toHaveLength(1);
+    expect(answers.filter((a) => a.status === 409)).toHaveLength(texts.length - 1);
+
+    const read = await http().get(`/api/drafts/${id}`).expect(200);
+    expect(read.body).toMatchObject({ text: won[0]!.body.text, revision: 2 });
+  });
+});
+
+describe('the list of drafts', () => {
+  it('is empty at first', async () => {
+    const list = await http().get('/api/drafts').expect(200);
+    expect(list.body).toEqual({ drafts: [] });
+  });
+
+  it('shows each draft with a short piece of its text, the newest edit first', async () => {
+    const first = await http().post('/api/drafts').send({ title: 'First', text: 'one' }).expect(201);
+    const second = await http().post('/api/drafts').send({ title: 'Second', text: `${'word '.repeat(60)}end` }).expect(201);
+    await http().patch(`/api/drafts/${first.body.id}`).send({ text: 'one, edited', revision: 1 }).expect(200);
+
+    const list = await http().get('/api/drafts').expect(200);
+    expect(list.body.drafts.map((d: { title: string }) => d.title)).toEqual(['First', 'Second']);
+    expect(Object.keys(list.body.drafts[0]).sort()).toEqual(['excerpt', 'id', 'title', 'updatedAt']);
+    expect(list.body.drafts[0]).toMatchObject({ id: first.body.id, excerpt: 'one, edited' });
+    const long: string = list.body.drafts[1].excerpt;
+    expect(long.length).toBeLessThanOrEqual(141);
+    expect(long.endsWith('…')).toBe(true);
+    expect(second.body.text.startsWith(long.slice(0, -1))).toBe(true);
+  });
+});
+
+describe('deleting a draft', () => {
+  it('hides the draft from reading, saving and the list, and keeps its row', async () => {
+    const kept = await http().post('/api/drafts').send({ title: 'Kept' }).expect(201);
+    const gone = await http().post('/api/drafts').send({ title: 'Gone', text: 'bye' }).expect(201);
+    await http().delete(`/api/drafts/${gone.body.id}`).expect(204);
+
+    await http().get(`/api/drafts/${gone.body.id}`).expect(404);
+    await http().patch(`/api/drafts/${gone.body.id}`).send({ text: 'back?', revision: 1 }).expect(404);
+    await http().delete(`/api/drafts/${gone.body.id}`).expect(404);
+    const list = await http().get('/api/drafts').expect(200);
+    expect(list.body.drafts.map((d: { id: string }) => d.id)).toEqual([kept.body.id]);
+
+    const [row] = await handle.db.select().from(drafts).where(eq(drafts.id, gone.body.id));
+    expect(row?.deletedAt).toBeInstanceOf(Date);
+    const [version] = await handle.db.select().from(draftVersions).where(eq(draftVersions.draftId, gone.body.id));
+    expect(version?.text).toBe('bye');
+  });
+
+  it('does not let a deleted draft come back through a repeated create', async () => {
+    const id = randomUUID();
+    await http().post('/api/drafts').send({ id, text: 'x' }).expect(201);
+    await http().delete(`/api/drafts/${id}`).expect(204);
+    await http().post('/api/drafts').send({ id, text: 'x' }).expect(409);
+    await http().get(`/api/drafts/${id}`).expect(404);
+  });
+});
+
+describe("another account's draft", () => {
+  it('cannot be read, changed, deleted or listed over HTTP, and stays as it was', async () => {
+    const id = await otherAccountsDraft('not yours');
+
+    const read = await http().get(`/api/drafts/${id}`).expect(404);
+    expect(read.body.message).toBe("Builtiz couldn't find this draft. It may have been deleted.");
+    await http().patch(`/api/drafts/${id}`).send({ text: 'mine now', revision: 1 }).expect(404);
+    await http().delete(`/api/drafts/${id}`).expect(404);
+    expect((await http().get('/api/drafts')).body.drafts).toEqual([]);
+
+    const [row] = await handle.db.select().from(drafts).where(eq(drafts.id, id));
+    expect(row).toMatchObject({ title: 'Private', revision: 1, deletedAt: null });
+    const [version] = await handle.db.select().from(draftVersions).where(eq(draftVersions.draftId, id));
+    expect(version?.text).toBe('not yours');
+  });
+
+  it('is kept apart in both directions by every draft function', async () => {
+    const mine = await createDraft(handle.db, 'account-a', { title: 'A', text: 'from a' });
+    const theirs = await createDraft(handle.db, 'account-b', { title: 'B', text: 'from b' });
+    if (mine.kind !== 'created' || theirs.kind !== 'created') throw new Error('expected two new drafts');
+
+    expect(await readDraft(handle.db, 'account-b', mine.draft.id)).toBeUndefined();
+    expect(await readDraft(handle.db, 'account-a', theirs.draft.id)).toBeUndefined();
+    expect((await updateDraft(handle.db, 'account-b', mine.draft.id, { text: 'taken', revision: 1 })).kind).toBe('not_found');
+    expect(await deleteDraft(handle.db, 'account-b', mine.draft.id)).toBe(false);
+    expect((await listDrafts(handle.db, 'account-a')).map((d) => d.id)).toEqual([mine.draft.id]);
+    expect((await listDrafts(handle.db, 'account-b')).map((d) => d.id)).toEqual([theirs.draft.id]);
+
+    expect(await readDraft(handle.db, 'account-a', mine.draft.id)).toMatchObject({ text: 'from a', revision: 1 });
+  });
+});
