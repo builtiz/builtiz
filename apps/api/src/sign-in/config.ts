@@ -43,6 +43,8 @@ export function readSignInConfig(env: Record<string, string | undefined>): SignI
   if (!appUrl || !/^https?:\/\/[^/]+$/.test(appUrl)) {
     throw new Error('APP_URL is not set or has a path. Set it to the web app\'s address, such as http://localhost:3001.');
   }
+  // Written the way a browser writes an origin (lower case, no default port), because calls are matched against it exactly.
+  const origin = new URL(appUrl).origin;
   const secret = env.BETTER_AUTH_SECRET ?? '';
   if (secret.length < SECRET_MIN) {
     throw new Error(`BETTER_AUTH_SECRET needs at least ${SECRET_MIN} characters. Make one with: openssl rand -base64 32`);
@@ -66,7 +68,7 @@ export function readSignInConfig(env: Record<string, string | undefined>): SignI
     throw new Error('Set both SMTP_URL and MAIL_FROM, or neither.');
   }
   return {
-    appUrl,
+    appUrl: origin,
     secret,
     signUps,
     networks,

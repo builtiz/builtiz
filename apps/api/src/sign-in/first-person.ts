@@ -21,17 +21,30 @@ export const PASS_LIVES_SECONDS = PASS_LIVES_MS / 1000;
 
 const hashOf = (code: string) => createHash('sha256').update(code).digest('hex');
 
-export async function countPeople(db: Database): Promise<number> {
-  const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(authUsers);
+/**
+ * How many people have an account. With `confirmedOnly` (a copy that sends email), a person counts only once
+ * their email is confirmed: someone who mistyped their email can never sign in, so they must not close the copy.
+ */
+export async function countPeople(db: Database, { confirmedOnly = false } = {}): Promise<number> {
+  const counted = db.select({ count: sql<number>`count(*)::int` }).from(authUsers);
+  const [row] = await (confirmedOnly ? counted.where(eq(authUsers.emailVerified, true)) : counted);
   return row?.count ?? 0;
+}
+
+/** Removes accounts whose email was never confirmed. Run when the first-person code is used again, so a mistyped first try leaves nothing behind. */
+export async function forgetUnconfirmedPeople(db: Database): Promise<void> {
+  await db.delete(authUsers).where(eq(authUsers.emailVerified, false));
 }
 
 /**
  * Makes a new code when nobody has an account and no code is waiting (or `replace` is set), and
  * answers it so the caller can write it to the log. Answers nothing otherwise.
  */
-export async function makeFirstPersonCode(db: Database, { replace = false, now = new Date() } = {}): Promise<string | undefined> {
-  if ((await countPeople(db)) > 0) return undefined;
+export async function makeFirstPersonCode(
+  db: Database,
+  { replace = false, confirmedOnly = false, now = new Date() } = {},
+): Promise<string | undefined> {
+  if ((await countPeople(db, { confirmedOnly })) > 0) return undefined;
   const waiting = await db
     .select({ id: authOneTimeCodes.id })
     .from(authOneTimeCodes)
@@ -46,7 +59,8 @@ export async function makeFirstPersonCode(db: Database, { replace = false, now =
 }
 
 /** True when `code` is the waiting code. Does not use it up. */
-export async function isFirstPersonCode(db: Database, code: string, now = new Date()): Promise<boolean> {
+export async function isFirstPersonCode(db: Database, code: string, { confirmedOnly = false, now = new Date() } = {}): Promise<boolean> {
+  if ((await countPeople(db, { confirmedOnly })) > 0) return false;
   const rows = await db
     .select({ value: authOneTimeCodes.value })
     .from(authOneTimeCodes)
@@ -79,8 +93,8 @@ export function readPass(secret: string, pass: string | undefined, now = Date.no
  * Uses the code up. True for exactly one caller: the row is deleted, and a
  * second request finds nothing to delete. Also false once anyone has an account.
  */
-export async function useFirstPersonCode(db: Database, codeHash: string, now = new Date()): Promise<boolean> {
-  if ((await countPeople(db)) > 0) return false;
+export async function useFirstPersonCode(db: Database, codeHash: string, { confirmedOnly = false, now = new Date() } = {}): Promise<boolean> {
+  if ((await countPeople(db, { confirmedOnly })) > 0) return false;
   const used = await db
     .delete(authOneTimeCodes)
     .where(and(eq(authOneTimeCodes.identifier, PURPOSE), eq(authOneTimeCodes.value, codeHash), gt(authOneTimeCodes.expiresAt, now)))

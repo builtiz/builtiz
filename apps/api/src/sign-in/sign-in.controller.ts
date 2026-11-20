@@ -41,7 +41,7 @@ export class SignInController {
   @Get('sign-in-options')
   async options(): Promise<SignInOptions> {
     const { signUps } = this.config;
-    const nobodyYet = signUps === 'first-person' && (await countPeople(this.db)) === 0;
+    const nobodyYet = signUps === 'first-person' && (await countPeople(this.db, { confirmedOnly: Boolean(this.config.mail) })) === 0;
     return {
       signUps: signUps === 'open' ? 'open' : nobodyYet ? 'set_up' : 'closed',
       networks: NETWORKS.filter((network) => this.config.networks[network]),
@@ -57,7 +57,7 @@ export class SignInController {
   @HttpCode(204)
   async setup(@Body() body: unknown, @Res({ passthrough: true }) response: HttpResponse): Promise<void> {
     const code = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).code : undefined;
-    if (typeof code !== 'string' || code.length > 100 || !(await isFirstPersonCode(this.db, code))) {
+    if (typeof code !== 'string' || code.length > 100 || !(await isFirstPersonCode(this.db, code, { confirmedOnly: Boolean(this.config.mail) }))) {
       throw new BadRequestException("That code doesn't match the one in the log, so nothing was changed. Send `code` as it is written there.");
     }
     const secure = this.config.appUrl.startsWith('https://') ? '; Secure' : '';
@@ -92,6 +92,7 @@ export class SignInController {
     }
     await this.signIn.api.setPassword({ body: { newPassword: password }, headers });
     await this.signIn.api.revokeOtherSessions({ headers });
-    if (this.config.mail) await this.mailer.send(emails.passwordChanged(who.email));
+    // Not waited for: the password is set whether or not the mail service answers.
+    if (this.config.mail) void this.mailer.send(emails.passwordChanged(who.email)).catch(() => undefined);
   }
 }

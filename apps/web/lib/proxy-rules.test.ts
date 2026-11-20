@@ -36,7 +36,7 @@ describe('what the proxy passes on', () => {
   it('passes on the sign-in calls this app uses, by name', () => {
     expect(forwarded('POST', 'auth/sign-in/email')).toBe('/api/auth/sign-in/email');
     expect(forwarded('POST', 'auth/sign-out')).toBe('/api/auth/sign-out');
-    expect(forwarded('GET', 'auth/list-sessions')).toBe('/api/auth/list-sessions');
+    expect(forwarded('GET', 'auth/list-accounts')).toBe('/api/auth/list-accounts');
     expect(forwarded('GET', 'auth/callback/google')).toBe('/api/auth/callback/google');
     expect(forwarded('GET', 'auth/reset-password/some-token_1')).toBe('/api/auth/reset-password/some-token_1');
     expect(forwarded('GET', 'me')).toBe('/api/me');
@@ -46,7 +46,7 @@ describe('what the proxy passes on', () => {
   });
 
   it("does not pass on the sign-in library's other addresses, or any other API address", () => {
-    for (const path of ['auth/update-user', 'auth/delete-user', 'auth/change-email', 'auth/get-access-token', 'auth/admin/list-users', 'auth/error', 'auth/callback/google/extra', 'auth/callback/..%2Fme', 'auth/callback/..', 'auth/reset-password/.', 'auth/callback/a.b']) {
+    for (const path of ['auth/list-sessions', 'auth/get-session', 'auth/revoke-session', 'auth/update-user', 'auth/delete-user', 'auth/change-email', 'auth/get-access-token', 'auth/admin/list-users', 'auth/error', 'auth/callback/google/extra', 'auth/callback/..%2Fme', 'auth/callback/..', 'auth/reset-password/.', 'auth/callback/a.b']) {
       expect([path, forwarded('POST', path)]).toEqual([path, 'refused 404']);
       expect([path, forwarded('GET', path)]).toEqual([path, 'refused 404']);
     }

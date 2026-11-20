@@ -4,7 +4,7 @@ import { betterAuth } from 'better-auth';
 import { createAuthMiddleware } from 'better-auth/api';
 import { ensureAccountFor } from './accounts.js';
 import type { SignInConfig } from './config.js';
-import { cookieFrom, countPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
+import { cookieFrom, countPeople, forgetUnconfirmedPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Email, type Mailer } from './mailer.js';
 
 /**
@@ -149,9 +149,14 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         if (source.action !== 'create-user') return;
         if (config.signUps === 'open') return;
         if (config.signUps === 'closed') return { error: SIGN_UPS_CLOSED };
-        if ((await countPeople(db)) > 0) return { error: SIGN_UPS_CLOSED };
+        // On a copy that sends email, the copy closes once someone has confirmed their email. Until then the
+        // code can be used again, so a first try with a mistyped email is not the end of the road.
+        const confirmedOnly = withMail;
+        if ((await countPeople(db, { confirmedOnly })) > 0) return { error: SIGN_UPS_CLOSED };
         const pass = readPass(config.secret, cookieFrom(context.headers?.get('cookie'), PASS_COOKIE));
-        if (!pass || !(await useFirstPersonCode(db, pass))) return { error: NEEDS_SETUP_CODE };
+        if (!pass || !(await useFirstPersonCode(db, pass, { confirmedOnly }))) return { error: NEEDS_SETUP_CODE };
+        // Whoever holds the code runs this copy. Any earlier try that was never confirmed is removed.
+        await forgetUnconfirmedPeople(db);
         offerNewCode();
       },
     },
@@ -170,8 +175,16 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
     hooks: {
       // Changing a password always signs out the other devices, whatever the caller asked for.
       before: createAuthMiddleware(async (context) => {
-        if (context.path !== '/change-password') return;
-        return { context: { ...context, body: { ...(context.body as Record<string, unknown>), revokeOtherSessions: true } } };
+        const body = (context.body ?? {}) as Record<string, unknown>;
+        // Changing a password always signs out the other devices, whatever the caller asked for.
+        if (context.path === '/change-password') return { context: { body: { ...body, revokeOtherSessions: true } } };
+        // Where an emailed link leads is ours to say, never the caller's: a stranger must not be able to send a
+        // real Builtiz email whose link opens anywhere they choose.
+        if (context.path === '/request-password-reset') return { context: { body: { ...body, redirectTo: `${appUrl}/new-password` } } };
+        if (context.path === '/sign-up/email' || context.path === '/send-verification-email') {
+          return { context: { body: { ...body, callbackURL: `${appUrl}/sign-in?confirmed=1` } } };
+        }
+        return;
       }),
       after: createAuthMiddleware(async (context) => {
         // A changed password is told to its owner, who may not be the one who changed it.
@@ -197,7 +210,7 @@ export async function announceFirstPersonCode(
   { replace = false } = {},
 ): Promise<void> {
   if (config.signUps !== 'first-person') return;
-  const code = await makeFirstPersonCode(db, { replace });
+  const code = await makeFirstPersonCode(db, { replace, confirmedOnly: Boolean(config.mail) });
   if (code) {
     log(`[api] Nobody has an account on this copy of Builtiz yet. To create the first one, open ${config.appUrl}/set-up and enter this code: ${code}`);
   }

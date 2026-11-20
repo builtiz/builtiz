@@ -49,13 +49,14 @@ const SIGN_IN_POSTS = new Set([
   'reset-password',
   'send-verification-email',
   'change-password',
-  'revoke-session',
   'revoke-sessions',
   'revoke-other-sessions',
   'link-social',
   'unlink-account',
 ]);
-const SIGN_IN_GETS = new Set(['get-session', 'list-sessions', 'list-accounts', 'verify-email']);
+// Not passed on: the library's lists of signed-in devices. They answer each device's cookie value, which a page's
+// scripts must never hold. The signed-in devices screen gets its own route, without those values.
+const SIGN_IN_GETS = new Set(['list-accounts', 'verify-email']);
 
 /** Which API address a call may reach, if any. */
 function route(method: string, path: string[]): Plan {

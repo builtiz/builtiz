@@ -45,6 +45,9 @@ export class AppModule {
   }
 }
 
+/** The largest body the sign-in routes take, the same as every other route. */
+const BODY_LIMIT_BYTES = 100_000;
+
 /** Builds the HTTP app. Shared by main.ts and the tests. */
 export async function createApp(deps: AppDeps): Promise<INestApplication> {
   // The API reads request bodies itself, so a body it cannot read gets a plain sentence.
@@ -53,17 +56,35 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   // It sits outside the guards below, so the proxy's secret is checked for it here.
   const signInRoutes = toNodeHandler(deps.signIn);
   const secrets = deps.proxySecrets ?? [];
+  const appUrl = deps.signInConfig.appUrl;
+  const refuse = (response: Response, status: number, message: string) => {
+    if (!response.headersSent) response.status(status).json({ message });
+  };
   app.use((request: Request, response: Response, next: NextFunction) => {
     // Without the proxy's secret nobody is trusted to name the caller's address: it is the connection's own.
     // A header a caller sent is overwritten, so the limits on guessing cannot be dodged by making addresses up.
     // Behind the proxy, a call with no address named is counted by the connection's address as well.
     if (secrets.length === 0 || !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
     if (!request.path.startsWith('/api/auth/')) return next();
-    if (secrets.length > 0 && !hasProxySecret(secrets, request.headers)) {
-      response.status(403).json({ message: NOT_THROUGH_THE_APP });
-      return;
+    if (secrets.length > 0 && !hasProxySecret(secrets, request.headers)) return refuse(response, 403, NOT_THROUGH_THE_APP);
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      // The same rules as our own routes, checked here because the library checks where a call came from only
+      // when it carries a cookie: a call that changes something names the web app as its origin, is JSON, and is small.
+      if (request.headers.origin !== appUrl) return refuse(response, 403, NOT_THROUGH_THE_APP);
+      const size = request.headers['content-length'];
+      // A body must say its size. (No size and no body is fine: a sign-out sends none.)
+      if (request.headers['transfer-encoding'] !== undefined || Number(size ?? 0) > BODY_LIMIT_BYTES) {
+        return refuse(response, 413, 'The request is too large or does not say its size, so nothing was changed. Send less than 100 KB.');
+      }
+      if (Number(size ?? 0) > 0 && !/^application\/json\b/i.test(request.headers['content-type'] ?? '')) {
+        return refuse(response, 415, "Builtiz couldn't read the request, so nothing was changed. Send the body as JSON.");
+      }
     }
-    void signInRoutes(request, response);
+    // The library answers by itself. If it fails instead (a request it cannot read, a database that does not
+    // answer), the failure is caught here: left alone it would stop the whole API.
+    Promise.resolve()
+      .then(() => signInRoutes(request, response))
+      .catch(() => refuse(response, 503, 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.'));
   });
   app.use(readBody());
   app.setGlobalPrefix('api');

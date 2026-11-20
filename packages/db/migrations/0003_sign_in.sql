@@ -77,7 +77,7 @@ CREATE TABLE "memberships" (
 ALTER TABLE "memberships" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 -- Written by hand: drafts made before sign-in existed all belong to the text 'local'.
 -- They move to one new account that has no owner yet; the first person set up becomes its owner
--- (apps/api/src/accounts.ts). With no such drafts, no account is made.
+-- (apps/api/src/sign-in/accounts.ts). With no such drafts, no account is made.
 ALTER TABLE "drafts" ALTER COLUMN "account_id" DROP DEFAULT;--> statement-breakpoint
 WITH first_account AS (
 	INSERT INTO "accounts" ("id")

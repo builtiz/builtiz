@@ -1,6 +1,7 @@
 import { authSessions, authUsers, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
+import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { announceFirstPersonCode } from '../src/sign-in/auth.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
@@ -200,6 +201,60 @@ describe('a call that changes something, from anywhere but the web app', () => {
   });
 });
 
+describe("the sign-in library's own routes", () => {
+  it('refuse a change from another site even with no cookie, so a page elsewhere cannot make Builtiz send email', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person('target@builtiz.test');
+    const before = api.mailer.sent.length;
+    for (const origin of ['https://evil.example', 'null', undefined]) {
+      for (const [path, body] of [
+        ['/api/auth/request-password-reset', { email: person.email }],
+        ['/api/auth/send-verification-email', { email: person.email }],
+        ['/api/auth/sign-out', {}],
+        ['/api/auth/sign-in/email', { email: person.email, password: TEST_PASSWORD }],
+      ] as const) {
+        const call = request(api.app.getHttpServer()).post(path);
+        const answer = await (origin ? call.set('origin', origin) : call).send(body);
+        expect([origin, path, answer.status]).toEqual([origin, path, 403]);
+        expect(answer.headers['set-cookie']).toBeUndefined();
+      }
+    }
+    expect(api.mailer.sent.length).toBe(before);
+  });
+
+  it('read only JSON, and only a small body that says its size', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person();
+    const form = await api.browser().post('/api/auth/sign-in/email').type('form').send({ email: person.email, password: TEST_PASSWORD });
+    expect(form.status).toBe(415);
+    expect(form.headers['set-cookie']).toBeUndefined();
+    const large = await api.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD, padding: 'x'.repeat(200_000) });
+    expect(large.status).toBe(413);
+    expect(large.body.message).toMatch(/too large/);
+  });
+
+  it('answer in our words, and keep the API running, when a request cannot be read at all', async () => {
+    api = await testApp(handle, queue);
+    // A forwarded-protocol header with a space in it makes the library fail before it can answer.
+    const answer = await api.browser().get('/api/auth/ok').set('x-forwarded-proto', 'a b');
+    expect([200, 503]).toContain(answer.status);
+    if (answer.status === 503) expect(answer.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+    // The API still answers afterwards.
+    await api.browser().get('/api/healthz').expect(200);
+  });
+
+  it('send a reset link that opens our own new-password screen, whatever the caller asked for', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person('reset-target@builtiz.test');
+    await api.browser().post('/api/auth/request-password-reset').send({ email: person.email, redirectTo: '/api/drafts' }).expect(200);
+    const link = api.linkSentTo(person.email);
+    expect(decodeURIComponent(link)).toContain(`callbackURL=${api.config.appUrl}/new-password`);
+    expect(decodeURIComponent(link)).not.toContain('/api/drafts');
+    await api.browser().post('/api/auth/request-password-reset').send({ email: person.email }).expect(200);
+    expect(decodeURIComponent(api.linkSentTo(person.email))).toContain('/new-password');
+  });
+});
+
 describe('an answer that does not wait for the mail service', () => {
   it('takes the same time for an email that has an account as for one that has none', async () => {
     api = await testApp(handle, queue);
@@ -217,10 +272,14 @@ describe('an answer that does not wait for the mail service', () => {
     };
     const resetKnown = await timed('/api/auth/request-password-reset', { email: person.email, redirectTo: '/new-password' });
     const resetUnknown = await timed('/api/auth/request-password-reset', { email: 'nobody@builtiz.test', redirectTo: '/new-password' });
-    expect(resetKnown).toBeLessThan(300);
-    expect(resetUnknown).toBeLessThan(300);
+    // Had the answer waited for the mail service, the known email would take 400 ms longer than the unknown one.
+    expect(resetKnown - resetUnknown).toBeLessThan(200);
+    const confirmKnown = await timed('/api/auth/send-verification-email', { email: person.email });
+    const confirmUnknown = await timed('/api/auth/send-verification-email', { email: 'nobody@builtiz.test' });
+    expect(confirmKnown - confirmUnknown).toBeLessThan(200);
     const signUpKnown = await timed('/api/auth/sign-up/email', { email: person.email, password: TEST_PASSWORD, name: '' });
-    expect(signUpKnown).toBeLessThan(350);
+    const signUpNew = await timed('/api/auth/sign-up/email', { email: 'brand-new@builtiz.test', password: TEST_PASSWORD, name: '' });
+    expect(Math.abs(signUpKnown - signUpNew)).toBeLessThan(200);
   });
 });
 
@@ -321,6 +380,29 @@ describe('who may create an account', () => {
     // No second code is ever offered once somebody exists.
     await announceFirstPersonCode({ db: handle.db, config: api.config, log: (line) => lines.push(line) });
     expect(lines).toHaveLength(1);
+  });
+
+  it('first person only: a first try with a mistyped email does not close the copy', async () => {
+    api = await testApp(handle, queue, { signIn: { signUps: 'first-person' } });
+    const lines: string[] = [];
+    const announce = () => announceFirstPersonCode({ db: handle.db, config: api.config, log: (line) => lines.push(line) });
+    const codeIn = (line: string) => line.match(/code: (\S+)$/)![1]!;
+    await announce();
+    const owner = api.browser();
+    await owner.post('/api/setup').send({ code: codeIn(lines[0]!) }).expect(204);
+    await owner.post('/api/auth/sign-up/email').send({ email: 'tpyo@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
+    // The link went to an address nobody reads. The copy is still waiting to be set up, and a new code can be made.
+    expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('set_up');
+    await announce();
+    expect(lines).toHaveLength(2);
+    await owner.post('/api/setup').send({ code: codeIn(lines[1]!) }).expect(204);
+    await owner.post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
+    expect(await people()).toEqual(['owner@builtiz.test']);
+    await owner.get(api.linkSentTo('owner@builtiz.test')).expect(302);
+    // Confirmed: now the copy is closed, and no further code is offered.
+    expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('closed');
+    await announce();
+    expect(lines).toHaveLength(2);
   });
 
   it('first person only: of two people racing with the code, one gets in', async () => {

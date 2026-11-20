@@ -120,6 +120,15 @@ describe('a first password, for someone who joined with a network', () => {
     await person.agent.post('/api/password').send({ password: 'another password' }).expect(400);
   });
 
+  it('is set even when the mail service fails, and answers in our own words', async () => {
+    const person = await joinedWithANetwork();
+    api!.mailer.send = async () => {
+      throw new Error('mail service is down');
+    };
+    await person.agent.post('/api/password').send({ password: 'my first password' }).expect(204);
+    await api!.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: 'my first password' }).expect(200);
+  });
+
   it('is refused when the sign-in is not recent, so a stolen cookie cannot add a password', async () => {
     const person = await joinedWithANetwork();
     await handle.db.update(authSessions).set({ createdAt: new Date(Date.now() - 11 * 60_000) }).where(eq(authSessions.userId, person.userId));
@@ -182,6 +191,10 @@ describe('the first-person pass', () => {
 
 describe('sign-in settings', () => {
   const good = { APP_URL: 'https://app.builtiz.test', BETTER_AUTH_SECRET: 'x'.repeat(40) };
+  it('writes the address the way a browser writes an origin, because calls are matched against it exactly', () => {
+    expect(readSignInConfig({ ...good, APP_URL: 'https://App.Builtiz.test:443' }).appUrl).toBe('https://app.builtiz.test');
+    expect(readSignInConfig({ ...good, APP_URL: 'http://localhost:3001' }).appUrl).toBe('http://localhost:3001');
+  });
   it('defaults to first person only, with no networks and no email', () => {
     expect(readSignInConfig(good)).toMatchObject({ signUps: 'first-person', networks: {}, rateLimit: true });
     expect(readSignInConfig(good).mail).toBeUndefined();
