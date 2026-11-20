@@ -1,4 +1,4 @@
-import { createDb } from '@builtiz/db';
+import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 import { FakeNetwork } from './fake-network.js';
@@ -21,8 +21,10 @@ async function main(): Promise<void> {
 
   // One connection per post in flight, plus two for the check and the sweeper.
   const { db, pool } = createDb(databaseUrl, concurrency + 2, 'builtiz-worker');
-  const queue = await createQueue(databaseUrl, {
+  const { connectionString, ssl } = connectionSettings(databaseUrl);
+  const queue = await createQueue(connectionString, {
     role: 'worker',
+    ...(ssl ? { ssl } : {}),
     pollingIntervalSeconds: 1,
     publishConcurrency: concurrency,
     applicationName: 'builtiz-worker-queue',

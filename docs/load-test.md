@@ -108,6 +108,7 @@ The code as it was before this pass (one worker loop, pg-boss defaults, no sweep
 | `drop` | 150 | 0 | 15 posted, 135 never sent | 5 s / 9 s / 9 s | The worker crashed: its database pool had no error listener, so the terminated idle connection killed the process. The host would restart it; here nothing did. pg-boss's own pool logged the error and carried on |
 | `overlap` | 150 | 0 | 150 posted | 122 s / 170 s / 170 s | Two workers ran together, then the old one stopped cleanly. Up to 2 requests in flight. The run also picked up the 135 posts the `drop` run left behind (285 requests in all), which inflates its lateness; the runner now settles leftovers before each run |
 | `pg-restart` | 150 | not counted | not counted | not counted | The worker crashed when Postgres restarted, for the same reason as `drop`. The runner then stopped on its own bug (two output streams closing one log file), now fixed, so this run has no final count |
+| `soak`, 1 hour | 2,562 | 0 | 2,562 posted | 34 s / 202 s / 219 s | Each 200-post burst took about 7 minutes to clear at one post a second. Memory 64 to 107 MB, growing 6.6 MB an hour; 4 to 10 connections |
 
 ### After this pass's fixes, same day
 
@@ -133,8 +134,9 @@ The queue part of the publishing core (`docs/publishing-core.md`): 10 posts at o
 | `drop` | 150 | 0 | 150 posted | 0.23 s / 0.98 s / 0.99 s | Yes | 8 connections terminated; no crash, no pause |
 | `pg-restart` | 150 | 0 | 150 posted | 0.14 s / 0.73 s / 0.82 s | Yes | Postgres restarted in 0.2 s; no crash, no pause |
 | `overlap` | 150 | 0 | 150 posted | 0.22 s / 0.78 s / 0.89 s | Yes | Two workers, then the old one stopped cleanly; never more than 1 request per account |
+| `soak`, 2 hours | 5,122 (30 a minute plus 200 in one minute every 15 minutes) | 0 | 5,122 posted | 0.1 s / 0.71 s / 1.84 s | Yes | Worker memory 75 to 108 MB, growing 3.4 MB an hour after warm-up (target under 5). The worker used at most 9 connections (5 from its pool, 4 from the queue). The backlog never passed 2 jobs, so every burst cleared at once. pg-boss's tables grew 2.9 MB; finished jobs are kept 7 days |
 
-Worker memory stayed between 65 and 116 MB and the database never saw more than 14 connections from the test. One measurement note: in `faults`, the network saw up to 14 requests at once and 2 for one account. Those are replies slower than the worker's 20 s timeout: the worker had already given up on them (and checked them later) while the network was still holding them open.
+Worker memory stayed between 65 and 116 MB and the database never saw more than 14 connections from the test (worker and runner together). A first 2-hour soak was cut short by a machine restart after 31 minutes; the runner now writes every sample to disk as it goes, and the run was repeated. One measurement note: in `faults`, the network saw up to 14 requests at once and 2 for one account. Those are replies slower than the worker's 20 s timeout: the worker had already given up on them (and checked them later) while the network was still holding them open.
 
 **Headroom.** Each worker takes at most about 10 posts a second (10 slots, one post a second each). That covers 500 posts due in one minute with 20% to spare, but not with many slow replies at once. The knobs are `PUBLISH_CONCURRENCY` and the polling interval; both cost database connections or queries, so they are set from the hosted test, not here.
 

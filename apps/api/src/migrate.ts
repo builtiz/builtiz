@@ -1,4 +1,4 @@
-import { runMigrations } from '@builtiz/db';
+import { connectionSettings, runMigrations } from '@builtiz/db';
 import { installQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 
@@ -8,7 +8,10 @@ import { requireEnv } from './config.js';
 const url = process.env.DIRECT_DATABASE_URL || requireEnv('DATABASE_URL');
 
 runMigrations(url)
-  .then(() => installQueue(url))
+  .then(() => {
+    const { connectionString, ssl } = connectionSettings(url);
+    return installQueue(connectionString, ssl ? { ssl } : {});
+  })
   .then(() => {
     console.log('[migrate] done');
   })
