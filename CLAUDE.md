@@ -18,6 +18,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - `pnpm check:copy` checks the words people see against `docs/ui-copy.md`.
 - `pnpm db:generate` after changing `packages/db/src/schema.ts`; commit the generated migration.
 - `pnpm db:migrate` applies migrations (needs a build first).
+- `pnpm db:studio` opens a viewer for the tables of the database `DATABASE_URL` names. If its port is taken, run `pnpm --filter @builtiz/db exec drizzle-kit studio --port <another>`.
 
 ## Code rules
 
@@ -44,7 +45,8 @@ Each rule here is a mistake already made once on slice 1. Follow them in order, 
 5. **Rules that protect a person's work live in plain code with tests,** not inside a component (`apps/web/lib/draft-saver.ts` is the model). A component only shows what that code says.
 6. **Prefer Undo to a question.** If an action can be undone, do it at once and offer Undo. Ask first only when it truly cannot be undone.
 7. **Look at it in a browser, wide and narrow,** and use every path yourself before saying it is done. In the report, keep three lists apart: proven by a test, checked by hand, not checked.
-8. **Get other eyes on it.** After a large change to a screen, run the UX, design and frontend audits and one independent code review (a fresh agent, given the code and not your conclusions). Fix what they call must-fix before asking Chintan to look.
+8. **Measure speed; do not assume it.** Every list and search query is checked with `EXPLAIN` on thousands of rows: it must walk an index and read only the rows it shows (an index whose sort order differs from the query's is not used for sorting). No request per keystroke, and no reading a whole list again after one change. The heaviest code of a screen loads after the page. Put the numbers in the pull request: query times, and the first JavaScript of each screen from a production build.
+9. **Get other eyes on it.** After a large change to a screen, run the UX, design and frontend audits and one independent code review (a fresh agent, given the code and not your conclusions). Fix what they call must-fix before asking Chintan to look.
 
 ## Branches and deploys
 
@@ -60,6 +62,7 @@ This repo goes public at launch with its full history: every branch, commit, pul
 - **Never on GitHub:** secrets or keys; account, billing or vendor-trial details; prices paid; legal notes; personal details about Chintan (employer, location, plans, other businesses); user data; links to private documents (claude.ai Projects and artifacts, the Decision Register). Those belong in the Project and the register. The `Co-Authored-By` and `Claude-Session` lines are fine: a session link opens only for its owner.
 - **Decisions:** name them by date and what they say ("the 18 Nov stack decision: the queue lives in Postgres"), never by a private link.
 - **Branch names:** `claude/<topic>` from sessions, otherwise the topic in plain words. No names of people or customers.
+- **Commit address:** commits carry GitHub's noreply address (`<id>+<login>@users.noreply.github.com`), never a personal one. This repo's git config is set to it; check `git log --format='%ae %ce' origin/dev..HEAD` before every push.
 - **Commits:** an imperative subject under 72 characters that says what changes ("Claim a post before calling the network"), and a body when the reason is not obvious.
 - **Pull requests:** the title follows the commit rule, because it becomes the commit on `dev`. The body follows `.github/pull_request_template.md`: fill every section, delete its comments. Open as a draft; mark ready when CI is green.
 - **Review comments and issues:** the same rules. Comment on the code, not the person.
@@ -83,5 +86,6 @@ This repo goes public at launch with its full history: every branch, commit, pul
 - Do everything you can yourself. Ask Chintan only for what only he can do, and ask for the smallest step that unblocks you; take it from there.
 - When he must act, give numbered steps anyone could follow: where to click, what to type, what he should see.
 - For every change, say in one line what it means for a user.
+- When a change can be seen, leave it running and give the links: the web app, the API, and the database viewer (`pnpm db:studio`). Use a demo database of its own, never the one tests run on.
 - Never drop a risk or cost that bears on a decision; say it in one line.
 - Code, commands and numbers stay exact.

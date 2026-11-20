@@ -3,7 +3,7 @@
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useId, useState } from 'react';
+import { lazy, Suspense, useCallback, useId, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -13,8 +13,17 @@ import { draftRemoved } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
-import { PostEditor } from './post-editor';
 import { Section } from './section';
+
+/**
+ * The editor is the heaviest piece of the screen (about 84 KB), so it is not
+ * part of the page's first code. It starts loading as soon as this file runs,
+ * beside the request for the draft, and until it is here the draft's text is
+ * shown as plain text in the same place and size: nothing jumps.
+ */
+const loadEditor = () => import('./post-editor').then((module) => ({ default: module.PostEditor }));
+const PostEditor = lazy(loadEditor);
+if (typeof window !== 'undefined') void loadEditor();
 
 /** A quiet line at the left of the field being typed in: the focus sign of a page with no boxes. */
 const FIELD = '-ml-3.5 border-l-2 border-transparent pl-3 transition-colors duration-150 focus-within:border-primary';
@@ -209,6 +218,13 @@ export function Composer({ draftId }: { draftId?: string }) {
           <span id={textId} className="sr-only">
             Text
           </span>
+          <Suspense
+            fallback={
+              <p aria-hidden="true" className={`min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] ${text ? '' : 'text-muted-foreground'}`}>
+                {text || 'Write what you want to say.'}
+              </p>
+            }
+          >
           <PostEditor
             key={draft.textVersion}
             initialText={text}
@@ -219,6 +235,7 @@ export function Composer({ draftId }: { draftId?: string }) {
             describedBy={countId}
             autoFocus={!draftId && draft.textVersion === 0}
           />
+          </Suspense>
         </div>
         {/* The count stays right under the text, where the eyes already are, and says whose limit it is. */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">

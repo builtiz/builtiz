@@ -115,7 +115,10 @@ export const drafts = pgTable(
   (t) => [
     check('drafts_title_length_check', sql`char_length(${t.title}) <= ${sql.raw(String(DRAFT_TITLE_MAX))}`),
     // The drafts list: one account's drafts that are not deleted, newest edit first, then by id so no two tie.
-    index('drafts_account_updated_idx').on(t.accountId, t.updatedAt.desc(), t.id.desc()).where(sql`${t.deletedAt} is null`),
+    // `nullsFirst` is how Postgres reads a plain `ORDER BY … DESC`, so the list query walks this index and sorts nothing.
+    index('drafts_account_updated_idx')
+      .on(t.accountId, t.updatedAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+      .where(sql`${t.deletedAt} is null`),
   ],
   // Row-level security is on with no policy, as for every app table: only the app's own role, the owner, reads these rows.
 ).enableRLS();

@@ -94,6 +94,18 @@ There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API 
 
 The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` (with its search words and page mark), `/api/drafts/<id>` and `POST /api/drafts/<id>/restore`, only JSON bodies, and only calls whose `Origin` (when a browser sends one) is the web app itself. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
 
+## Speed
+
+Measured 20 Nov 2026 on a laptop, against 100,000 drafts with 10,000 in one account. The numbers are the middle of 5 runs.
+
+| What | Time | How |
+|---|---|---|
+| A page of the list | 3 ms | Walks `drafts_account_updated_idx` and reads 51 rows. Before the index's sort order matched the query's, it sorted all 10,000 (10 ms) |
+| A search | 30 ms | Reads every draft of the account (`ILIKE`). Fine for thousands of drafts; an account with far more needs a trigram index |
+| Read one draft, save one draft | 1 ms, 2 ms | By primary key; a save updates one row and one version |
+
+The web app, from a production build (gzip): 200 KB of JavaScript on any screen (React, Next.js, the shared components), 246 KB on Write, 250 KB with a draft open. The editor (84 KB) is not in that: it loads beside the request for the draft, and the text shows as plain text until it is there. A save changes one row in the browser's list and reads nothing again; search waits 200 ms after the last key.
+
 ## Request bodies
 
 The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), so a body it cannot read, or one that is too large, is answered with a Builtiz sentence in the usual shape, for every route.
