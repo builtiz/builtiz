@@ -107,12 +107,9 @@ export function WriteFrame({ children }: { children: ReactNode }) {
             <div className="flex items-center justify-between gap-2 pl-1.5">
               <h2 className="text-lead font-bold">Drafts</h2>
               <Button asChild>
-                <Link href="/drafts/new" aria-keyshortcuts="Alt+N">
+                <Link href="/drafts/new">
                   <Plus aria-hidden="true" />
                   New draft
-                  <kbd aria-hidden="true" className="hidden rounded-sm bg-primary-foreground/20 px-1.5 font-sans text-[11px] font-normal lg:inline">
-                    Alt N
-                  </kbd>
                 </Link>
               </Button>
             </div>

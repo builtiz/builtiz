@@ -663,6 +663,53 @@ describe('kept text at the edges', () => {
   });
 });
 
+describe('what a saver shows before anything is read', () => {
+  it('an existing draft starts as loading, never as a blank draft', () => {
+    const made = setup();
+    const saver = createDraftSaver(setupDepsFrom(made), 'a');
+    expect(saver.snapshot()).toMatchObject({ phase: 'loading', id: 'a', exists: true, text: '' });
+  });
+
+  it('a draft opened before starts with its text, and a new draft starts blank and ready', async () => {
+    const made = setup();
+    made.server.put({ id: 'a', title: 'T', text: 'seen before' });
+    await made.saver.open('a');
+    const again = createDraftSaver(setupDepsFrom(made), 'a');
+    expect(again.snapshot()).toMatchObject({ phase: 'ready', title: 'T', text: 'seen before', saveState: 'saved' });
+    expect(createDraftSaver(setupDepsFrom(made)).snapshot()).toMatchObject({ phase: 'ready', text: '', exists: false });
+  });
+
+  it('a draft with kept text starts as loading even if it was opened before', async () => {
+    const made = setup();
+    made.server.put({ id: 'a', text: 'seen before' });
+    await made.saver.open('a');
+    made.kept.set('a', { id: 'a', title: '', text: 'typed, not saved', revision: 1 });
+    expect(createDraftSaver(setupDepsFrom(made), 'a').snapshot().phase).toBe('loading');
+  });
+});
+
+describe('a first save picked up again after a reload', () => {
+  it('carries on from a draft that is still at its first save, with no notice', async () => {
+    const { saver, server, kept } = setup();
+    // Before the reload: "Hello" reached the API, its answer was lost, and " world" was typed.
+    server.put({ id: 'lost-1', text: 'Hello', revision: 1 });
+    kept.set('new', { id: 'lost-1', title: '', text: 'Hello world', revision: null });
+    await saver.open(null);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', text: 'Hello world', other: null });
+    expect(server.drafts.get('lost-1')).toMatchObject({ text: 'Hello world', revision: 2 });
+    expect(server.drafts.size).toBe(1);
+  });
+
+  it('still asks when that draft was saved again since', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'lost-1', text: 'Hello, edited on the phone', revision: 2 });
+    kept.set('new', { id: 'lost-1', title: '', text: 'Hello world', revision: null });
+    await saver.open(null);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'changed_elsewhere', text: 'Hello world' });
+    expect(server.drafts.get('lost-1')?.text).toBe('Hello, edited on the phone');
+  });
+});
+
 describe('what lists are told', () => {
   it('each save reports the saved draft once', async () => {
     const { saver, saved } = setup();

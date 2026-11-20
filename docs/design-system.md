@@ -81,7 +81,7 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 - **When a third pane opens, the list folds.** Menu, list, text and a preview do not fit at 1280 pixels. A later preview is a panel the person opens, and the list pane folds away while it is open.
 - **Motion is small.** 120 to 200 ms, on color and opacity only, and none for a person who asked for less motion.
 - **Search looks everywhere it says.** A search field looks through the whole thing (every title and all of the text), on the API, never only through what is on screen. No result says so and offers "Clear search".
-- **A shortcut has a modifier key, and is shown.** Alt+N (Option+N on a Mac) starts a new draft from anywhere; the keys are shown next to the action. A single letter is never a shortcut: it fires by accident for people who use voice or switch input.
+- **No shortcut until it can be changed.** A single letter fires by accident for people who use voice or switch input, and a letter with Alt or Option is how many keyboards type a character (Option+N is ñ on a Mac). A shortcut is added only together with a setting to change it or turn it off, and it is then shown next to its action.
 
 ## Adding a piece
 

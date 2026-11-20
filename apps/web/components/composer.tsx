@@ -3,7 +3,7 @@
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { lazy, Suspense, useCallback, useId, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -37,6 +37,10 @@ export function Composer({ draftId }: { draftId?: string }) {
   const { saver, draft } = useDraftSaver(draftId);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
+  // The editor is shown only once the page runs in the browser. Before that the text is a stand-in that
+  // cannot be typed in, so nothing typed early can be lost.
+  const [inBrowser, setInBrowser] = useState(false);
+  useEffect(() => setInBrowser(true), []);
   const titleId = useId();
   const textId = useId();
   const countId = useId();
@@ -111,6 +115,13 @@ export function Composer({ draftId }: { draftId?: string }) {
       </Section>
     );
   }
+
+  /** The draft's text as plain text, in the editor's place and size, until the editor is there. */
+  const standIn = (
+    <p aria-hidden="true" className={`min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] ${text ? '' : 'text-muted-foreground'}`}>
+      {text || 'Write what you want to say.'}
+    </p>
+  );
 
   // Counted as the editor marks it, and close to how X counts: most emoji are 2.
   const used = text.length;
@@ -218,13 +229,8 @@ export function Composer({ draftId }: { draftId?: string }) {
           <span id={textId} className="sr-only">
             Text
           </span>
-          <Suspense
-            fallback={
-              <p aria-hidden="true" className={`min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] ${text ? '' : 'text-muted-foreground'}`}>
-                {text || 'Write what you want to say.'}
-              </p>
-            }
-          >
+          {inBrowser ? (
+            <Suspense fallback={standIn}>
           <PostEditor
             key={draft.textReplacements}
             initialText={text}
@@ -235,7 +241,10 @@ export function Composer({ draftId }: { draftId?: string }) {
             describedBy={countId}
             autoFocus={!draftId && draft.textReplacements === 0}
           />
-          </Suspense>
+            </Suspense>
+          ) : (
+            standIn
+          )}
         </div>
         {/* The count stays right under the text, where the eyes already are, and says whose limit it is. */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">

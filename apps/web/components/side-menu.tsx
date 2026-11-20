@@ -1,8 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { useDrafts } from '../lib/drafts-store';
 
 const ITEMS = [
@@ -29,23 +28,8 @@ const link =
 
 export function SideMenu() {
   const path = usePathname();
-  const router = useRouter();
   /** How many drafts there are, shown next to Write. From the same list the Write screen shows. */
   const draftCount = useDrafts().total;
-
-  // Alt+N (Option+N on a Mac) starts a new draft from anywhere, also while typing. A shortcut is never
-  // a single letter: a letter alone fires by accident for people who use voice or switch input.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.code !== 'KeyN' || !event.altKey || event.metaKey || event.ctrlKey || event.repeat) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
-      event.preventDefault();
-      router.push('/drafts/new');
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [router]);
 
   return (
     <nav

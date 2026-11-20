@@ -121,7 +121,8 @@ export const drafts = pgTable(
       .on(t.accountId, t.updatedAt.desc().nullsFirst(), t.id.desc().nullsFirst())
       .where(sql`${t.deletedAt} is null`),
   ],
-  // Row-level security is on with no policy, as for every app table: only the app's own role, the owner, reads these rows.
+  // Row-level security is on with no policy: only the role that owns the table reads or writes these rows.
+  // The app must connect as that role (docs/architecture.md, Known gaps).
 ).enableRLS();
 
 /**

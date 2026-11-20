@@ -127,6 +127,23 @@ describe('the shared list of drafts', () => {
     w.unsubscribe();
   });
 
+  it('keeps the rows shown when a quiet reload fails, and shows the failure when nothing was shown yet', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [row('a')], total: 1, next: null });
+    await flush();
+    store.loadDrafts(true);
+    calls[1]!.fail(500);
+    await flush();
+    expect(w.state).toMatchObject({ status: 'ready' });
+    expect(w.state.drafts).toHaveLength(1);
+
+    store.loadDrafts();
+    calls[2]!.fail(500);
+    await flush();
+    expect(w.state.status).toBe('failed');
+    w.unsubscribe();
+  });
+
   it('keeps the rows shown when the next page cannot be read', async () => {
     const w = watch();
     calls[0]!.answer({ drafts: [row('a')], total: 3, next: 'mark-1' });

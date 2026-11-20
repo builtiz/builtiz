@@ -119,7 +119,12 @@ export function forgetOpenedDrafts(): void {
   opened.clear();
 }
 
-export function createDraftSaver(deps: SaverDeps): DraftSaver {
+/**
+ * `startWith` is the id of the draft this saver is for, or null for a new
+ * draft. With an id, the very first thing shown is that draft loading (or its
+ * text, if it was opened before), never a blank draft that could be typed in.
+ */
+export function createDraftSaver(deps: SaverDeps, startWith: string | null = null): DraftSaver {
   const saveAfterMs = deps.saveAfterMs ?? DEFAULT_SAVE_AFTER_MS;
   const retryAfterMs = deps.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS;
 
@@ -147,6 +152,11 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
   let idTries = 0;
   /** The save that is running, so a delete can wait for it. */
   let running: Promise<void> | null = null;
+  /**
+   * True when this new draft began from kept text that already had an id: its first save was sent
+   * before (in a session that ended) and may have reached the API.
+   */
+  let resumedFirstSave = false;
 
   let shown: Snapshot = {
     phase: 'ready',
@@ -161,6 +171,14 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
     textReplacements: 0,
   };
   const listeners = new Set<() => void>();
+  if (startWith !== null) {
+    const cached = opened.get(startWith);
+    const hasKept = deps.kept.read(startWith) !== null || deps.kept.read(null)?.id === startWith;
+    shown =
+      cached && !hasKept
+        ? { ...shown, id: startWith, exists: true, title: cached.title, text: cached.text, saveState: 'saved' }
+        : { ...shown, id: startWith, exists: true, phase: 'loading' };
+  }
 
   function show(change: Partial<Snapshot> = {}): void {
     shown = { ...shown, id, title, text, exists: created, ...change };
@@ -227,8 +245,13 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
         if (existed && (draft.title !== sent.title || draft.text !== sent.text)) {
           saved = { title: draft.title, text: draft.text };
           busy = false;
-          if (firstSaves.some((earlier) => earlier.title === draft.title && earlier.text === draft.text)) {
-            // An earlier try from this screen did reach the API. Its text is ours: carry on from it.
+          const ours =
+            firstSaves.some((earlier) => earlier.title === draft.title && earlier.text === draft.text) ||
+            // After a reload nothing remembers what the first try sent. A draft still at its first save
+            // was changed by nobody since, so it is that try's text.
+            (resumedFirstSave && draft.revision === 1);
+          if (ours) {
+            // An earlier try from this browser did reach the API. Its text is ours: carry on from it.
             firstSaves = [];
             return send();
           }
@@ -334,6 +357,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
         const kept = deps.kept.read(null);
         if (kept) {
           id = kept.id;
+          resumedFirstSave = kept.id !== null;
           replaceText(kept);
           await save();
         }

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createDraftSaver, type DraftSaver, type Snapshot } from './draft-saver';
 import { createDraft, deleteDraft, isNotFound, isConflict, newId, readDraft, saveDraft, storable, storedLength, TEXT_MAX } from './drafts-api';
 import { clearKept, readKept, writeKept } from './kept-text';
-import { draftCreated, draftSaved } from './drafts-store';
+import { draftCreated, draftSaved, loadDrafts } from './drafts-store';
 
 /** The saver of the draft that is open on screen, so a delete from the list can go through it. */
 let onScreenSaver: DraftSaver | null = null;
@@ -30,7 +30,8 @@ export async function flushOpenDraft(id: string): Promise<void> {
 export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver; draft: Snapshot } {
   const onScreen = useRef(true);
   const [saver] = useState(() =>
-    createDraftSaver({
+    createDraftSaver(
+      {
       api: { read: readDraft, create: createDraft, save: saveDraft, delete: deleteDraft },
       kept: { read: readKept, write: writeKept, clear: clearKept },
       newId,
@@ -41,11 +42,15 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
       textMax: TEXT_MAX,
       onSaved: draftSaved,
       onCreated: (id, existed) => {
-        if (!existed) draftCreated();
+        // An earlier try may or may not have been counted: when the draft was already there, the count is read again.
+        if (existed) loadDrafts(true);
+        else draftCreated();
         // The address now names the draft, so a reload opens it. The screen stays as it is.
         if (onScreen.current) window.history.replaceState(null, '', `/drafts/${id}`);
       },
-    }),
+      },
+      draftId ?? null,
+    ),
   );
   const draft = useSyncExternalStore(saver.subscribe, saver.snapshot, saver.snapshot);
 

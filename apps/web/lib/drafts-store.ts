@@ -56,7 +56,10 @@ export function loadDrafts(quiet = false): void {
       if (mine === asked) set({ status: 'ready', drafts, total, next, loadingMore: false });
     },
     (problem: unknown) => {
-      if (mine === asked) set({ status: isTurnedOff(problem) ? 'turned_off' : 'failed' });
+      if (mine !== asked) return;
+      // A quiet reload that fails keeps the rows already shown: they are still the last known list.
+      if (quiet && state.status === 'ready') return;
+      set({ status: isTurnedOff(problem) ? 'turned_off' : 'failed' });
     },
   );
 }
