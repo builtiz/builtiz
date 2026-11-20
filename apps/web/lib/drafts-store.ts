@@ -1,7 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-import { isTurnedOff, listDrafts, type DraftSummary } from './drafts';
+import { isTurnedOff, listDrafts, type DraftSummary } from './drafts-api';
 
 /**
  * The one list of drafts in the browser. The Write screen and the menu's count
@@ -110,7 +110,7 @@ export function draftCreated(): void {
 }
 
 /** A draft was deleted: its row goes and there is one fewer, with no request. Call it once for each delete. */
-export function draftRemoved(id: string): void {
+export function draftDeleted(id: string): void {
   set({ drafts: state.drafts.filter((draft) => draft.id !== id), ...(state.total === null ? {} : { total: Math.max(0, state.total - 1) }) });
 }
 

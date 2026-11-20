@@ -8,8 +8,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { offerUndo } from '../lib/delete-draft';
-import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts';
-import { draftRemoved } from '../lib/drafts-store';
+import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
+import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
@@ -44,13 +44,13 @@ export function Composer({ draftId }: { draftId?: string }) {
 
   const changeText = useCallback((next: string) => saver.change({ text: next }), [saver]);
 
-  const remove = useCallback(async () => {
+  const onDelete = useCallback(async () => {
     const id = saver.snapshot().id;
     if (!id) return;
     setDeleting(true);
     setDeleteFailed(false);
-    if (await saver.remove()) {
-      draftRemoved(id);
+    if (await saver.delete()) {
+      draftDeleted(id);
       offerUndo(id);
       router.push('/');
       return;
@@ -129,15 +129,15 @@ export function Composer({ draftId }: { draftId?: string }) {
           {/* Seen, not read aloud: it changes on every pause in typing. A save that fails is announced by its notice. */}
           <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
             {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
-            {saveState === 'saving' || saveState === 'waiting' ? (
+            {saveState === 'saving' || saveState === 'unsaved' ? (
               <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" />
             ) : null}
             {saveState === 'saving' ? 'Saving…' : null}
             {saveState === 'saved' ? 'Saved' : null}
-            {saveState === 'waiting' ? 'Not saved yet' : null}
+            {saveState === 'unsaved' ? 'Not saved yet' : null}
           </span>
           {exists ? (
-            <Button variant="secondary" size="sm" disabled={deleting} onClick={() => void remove()}>
+            <Button variant="secondary" size="sm" disabled={deleting} onClick={() => void onDelete()}>
               Delete draft
             </Button>
           ) : null}
@@ -159,7 +159,7 @@ export function Composer({ draftId }: { draftId?: string }) {
             Builtiz couldn't save this draft. Your text is kept in this browser.
           </Notice>
         ) : null}
-        {saveState === 'stale' ? (
+        {saveState === 'changed_elsewhere' ? (
           <Notice
             actions={
               <>
@@ -226,14 +226,14 @@ export function Composer({ draftId }: { draftId?: string }) {
             }
           >
           <PostEditor
-            key={draft.textVersion}
+            key={draft.textReplacements}
             initialText={text}
             onChange={changeText}
             limit={SHORT_LIMIT}
             placeholder="Write what you want to say."
             labelledBy={textId}
             describedBy={countId}
-            autoFocus={!draftId && draft.textVersion === 0}
+            autoFocus={!draftId && draft.textReplacements === 0}
           />
           </Suspense>
         </div>

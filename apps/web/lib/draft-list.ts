@@ -37,3 +37,17 @@ export function rowAfterKey(ids: readonly string[], current: string | undefined,
             : null;
   return to === null ? null : (ids[to] ?? null);
 }
+
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
+
+/**
+ * How long ago a draft was edited, in words: "2 hours ago". A length of time
+ * needs no time zone, so it is right for every reader.
+ */
+export function timeAgo(iso: string, now = Date.now()): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return 'less than 1 minute ago';
+  if (minutes < 60) return relative.format(-minutes, 'minute');
+  if (minutes < 60 * 24) return relative.format(-Math.floor(minutes / 60), 'hour');
+  return relative.format(-Math.floor(minutes / (60 * 24)), 'day');
+}

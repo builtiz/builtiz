@@ -10,7 +10,7 @@ const LIMIT = '100kb';
  * answers through an AI assistant, so they get a Builtiz sentence instead
  * (docs/ui-copy.md), in the same shape as every other refusal.
  */
-export function readJsonBody(): (request: Request, response: Response, next: NextFunction) => void {
+export function readBody(): (request: Request, response: Response, next: NextFunction) => void {
   const parseJson = json({ limit: LIMIT });
   // Form bodies are read as before this module existed, so no caller of an older route sees a change.
   const parseForm = urlencoded({ extended: true, limit: LIMIT });

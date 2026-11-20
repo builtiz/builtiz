@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DraftList } from './drafts';
+import type { DraftPage } from './drafts-api';
 
 /** The API calls the store makes, in order, each answered by hand in the test. */
-const calls: Array<{ search: string; after: string | null; answer: (list: DraftList) => void; fail: (status: number) => void }> = [];
+const calls: Array<{ search: string; after: string | null; answer: (list: DraftPage) => void; fail: (status: number) => void }> = [];
 
-vi.mock('./drafts', () => ({
+vi.mock('./drafts-api', () => ({
   isTurnedOff: (problem: unknown) => (problem as { status?: number }).status === 503,
   listDrafts: (search = '', after: string | null = null) =>
-    new Promise<DraftList>((resolve, reject) => {
+    new Promise<DraftPage>((resolve, reject) => {
       calls.push({ search, after, answer: resolve, fail: (status) => reject({ status }) });
     }),
 }));
@@ -84,7 +84,7 @@ describe('the shared list of drafts', () => {
     expect(w.state.total).toBe(2);
     expect(w.state.drafts).toEqual([]);
 
-    store.draftRemoved('a');
+    store.draftDeleted('a');
     expect(w.state.total).toBe(1);
     w.unsubscribe();
   });

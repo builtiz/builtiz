@@ -10,7 +10,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { deleteWithUndo } from '../lib/delete-draft';
-import { createDraft, newId, readDraft, timeAgo, TITLE_MAX } from '../lib/drafts';
+import { createDraft, newId, readDraft, TITLE_MAX } from '../lib/drafts-api';
+import { timeAgo } from '../lib/draft-list';
 import { ageGroup, rowAfterKey } from '../lib/draft-list';
 import { loadDrafts, loadMoreDrafts, searchDrafts, useDrafts } from '../lib/drafts-store';
 import { flushOpenDraft } from '../lib/use-draft-saver';
@@ -82,7 +83,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
     [router],
   );
 
-  const remove = useCallback(
+  const onDelete = useCallback(
     async (id: string) => {
       if (!(await deleteWithUndo(id))) return;
       if (id === openId) router.push('/');
@@ -222,7 +223,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem onSelect={() => void duplicate(draft.id)}>Duplicate draft</DropdownMenuItem>
-                        <DropdownMenuItem variant="destructive" onSelect={() => void remove(draft.id)}>
+                        <DropdownMenuItem variant="destructive" onSelect={() => void onDelete(draft.id)}>
                           Delete draft
                         </DropdownMenuItem>
                       </DropdownMenuContent>

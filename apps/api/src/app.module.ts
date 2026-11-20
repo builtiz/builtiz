@@ -7,7 +7,7 @@ import { DraftsController } from './drafts.controller.js';
 import { HealthController } from './health.controller.js';
 import { PostsController } from './posts.controller.js';
 import { ProxySecretGuard } from './proxy-secret.js';
-import { readJsonBody } from './request-body.js';
+import { readBody } from './request-body.js';
 import { DB, QUEUE } from './tokens.js';
 
 export interface AppDeps {
@@ -35,7 +35,7 @@ export class AppModule {
 export async function createApp(deps: AppDeps): Promise<INestApplication> {
   // The API reads request bodies itself, so a body it cannot read gets a plain sentence.
   const app = await NestFactory.create(AppModule.register(deps), { logger: ['error', 'warn', 'log'], bodyParser: false });
-  app.use(readJsonBody());
+  app.use(readBody());
   app.setGlobalPrefix('api');
   if (deps.proxySecrets?.length) app.useGlobalGuards(new ProxySecretGuard(deps.proxySecrets));
   // Do not tell callers which server framework answers them.

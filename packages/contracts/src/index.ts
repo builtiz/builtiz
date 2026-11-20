@@ -9,10 +9,10 @@ export const DRAFT_TITLE_MAX = 120;
 export const DRAFT_TEXT_MAX = 10_000;
 
 /** A draft as the API answers it: its own shape, never a table row. */
-export interface DraftView {
+export interface Draft {
   id: string;
   title: string;
-  /** The short version's text (X, Bluesky). The only version today. */
+  /** The words for the short network family (X, Bluesky), the only family today. People see it as "the short version". */
   text: string;
   /** Goes up by one on every save. A save names the revision it changes. */
   revision: number;
@@ -30,7 +30,7 @@ export interface DraftSummary {
 }
 
 /** One page of the list of drafts. */
-export interface DraftList {
+export interface DraftPage {
   drafts: DraftSummary[];
   /** How many drafts the account has, whatever the search and the page. */
   total: number;
@@ -42,7 +42,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isText = (value: unknown): value is string => typeof value === 'string';
 
 /** True when an answer has the shape of a draft. Read at the edge, so a wrong answer is caught where it arrives. */
-export function isDraftView(value: unknown): value is DraftView {
+export function isDraft(value: unknown): value is Draft {
   return (
     isRecord(value) &&
     isText(value.id) &&
@@ -58,7 +58,7 @@ export function isDraftSummary(value: unknown): value is DraftSummary {
   return isRecord(value) && isText(value.id) && isText(value.title) && isText(value.excerpt) && isText(value.updatedAt);
 }
 
-export function isDraftList(value: unknown): value is DraftList {
+export function isDraftPage(value: unknown): value is DraftPage {
   return (
     isRecord(value) &&
     Array.isArray(value.drafts) &&

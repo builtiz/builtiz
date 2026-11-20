@@ -34,8 +34,8 @@ A draft is one thing to say, before it is approved or has a time. Nothing here r
 
 | Table | Holds |
 |---|---|
-| `drafts` | `account_id` (default `local`, as on `posts`), `title`, `revision`, `created_at`, `updated_at` (to the millisecond), `deleted_at`. Indexed by account, edit time and id for the list |
-| `draft_versions` | The text for one family of networks: `draft_id`, `family`, `text`. One row per draft and family. Only `short` (X, Bluesky) exists today, so a draft has one row; more families are more rows and a wider check constraint |
+| `drafts` | `account_id` (default `local`, as on `posts`), `title`, `revision` (the count of saves), `created_at`, `updated_at` (to the millisecond), `deleted_at`. Indexed by account, edit time and id for the list |
+| `draft_texts` | The words for one family of networks (networks that take the same kind of text): `draft_id`, `network_family`, `text`. One row per draft and family. Only `short` (X, Bluesky) exists today, so a draft has one row; more families are more rows and a wider check constraint |
 
 | Route | Does |
 |---|---|
@@ -49,7 +49,7 @@ A draft is one thing to say, before it is approved or has a time. Nothing here r
 Rules, each with a test (`apps/api/test/drafts.test.ts`):
 
 - **Account.** `currentAccount()` (`account.ts`) answers `local` until sign-in exists. Every draft query (`drafts.ts`) takes the account and puts it in its `WHERE`, so an id that is not the account's answers "not found", the same as a deleted or missing one.
-- **Two saves at once: a stale save is refused.** `revision` goes up by one on every save. A save runs `UPDATE … WHERE revision = $n` in a transaction, so of several saves made at the same moment one wins and the others answer 409 with a plain sentence. The API never replaces a newer text with an older copy. The composer then asks the person which text to keep, showing the other text; the saver's tests cover that choice.
+- **Two saves at once: a save from an older copy is refused.** `revision` counts the saves and goes up by one on each. It is not a history: earlier words are not kept. A save runs `UPDATE … WHERE revision = $n` in a transaction, so of several saves made at the same moment one wins and the others answer 409 with a plain sentence. The API never replaces a newer text with an older copy. The composer then asks the person which text to keep, showing the other text; the saver's tests cover that choice.
 - **Limits.** A title holds 120 characters and a text 10,000, counted as the database counts them (an emoji is 1 or more). The API refuses more in plain words, and a check constraint on each column is the backstop. Text the database cannot hold (a NUL character, half of an emoji) is refused the same way. The 280 the composer counts against is a constant in `apps/web/lib/drafts.ts` until the network rules exist; the editor marks the text past it.
 
 The saving rules are plain code in `apps/web/lib/draft-saver.ts`, with their own tests (`draft-saver.test.ts`, run by `pnpm test`); the composer only shows what the saver says. One list of drafts lives in the browser (`drafts-store.ts`): the Write screen and the menu's count read it, and a save changes one row in it without reading the list again. The saver saves 0.8 seconds after typing stops, one save at a time, and tries a failed save again by itself after 2, 5 and 15 seconds. Until the API has the text it is also kept in the browser's local storage under the account's name, when the browser allows that, so a failed save, a reload or a closed tab keeps the text in that browser; it is sent again when the draft is next opened there. Kept text is sent with the revision it was typed on, so if the draft changed in between, the person is asked which text to keep. If the draft is gone, the kept text is shown with a button to save it as a new draft.

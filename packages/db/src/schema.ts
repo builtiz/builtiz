@@ -91,10 +91,11 @@ export const DRAFT_TITLE_MAX = 120;
 export const DRAFT_TEXT_MAX = 10_000;
 
 /**
- * One thing to say, before it is approved or has a time. The words live in
- * `draft_versions`. `revision` goes up by one on every save, so a save made
- * from an older copy is refused instead of silently replacing a newer one.
- * A deleted draft keeps its row (`deleted_at`) and is hidden everywhere.
+ * One thing to say, before it is approved or has a time. Its words live in
+ * `draft_texts`. `revision` counts the saves: it goes up by one on every save,
+ * so a save made from an older copy is refused instead of silently replacing a
+ * newer one. It is not a history: earlier words are not kept. A deleted draft
+ * keeps its row (`deleted_at`) and is hidden everywhere.
  */
 export const drafts = pgTable(
   'drafts',
@@ -124,33 +125,34 @@ export const drafts = pgTable(
 ).enableRLS();
 
 /**
- * A draft's text for one family of networks. `short` (X, Bluesky) is the only
- * family today, so every draft has one row here. More families are more rows,
- * not more columns.
+ * A draft's words for one family of networks: networks that take the same kind
+ * of text. `short` (X, Bluesky) is the only family today, so every draft has
+ * one row here. A family added later is one more row per draft, not a new
+ * column. People see this as "the short version"; in the database it is a
+ * text, so that "version" never reads as "an earlier save".
  */
-export const DRAFT_FAMILIES = ['short'] as const;
-export type DraftFamily = (typeof DRAFT_FAMILIES)[number];
+export const NETWORK_FAMILIES = ['short'] as const;
+export type NetworkFamily = (typeof NETWORK_FAMILIES)[number];
 
-export const draftVersions = pgTable(
-  'draft_versions',
+export const draftTexts = pgTable(
+  'draft_texts',
   {
     id: uuid('id').primaryKey().defaultRandom(),
     draftId: uuid('draft_id')
       .notNull()
       .references(() => drafts.id, { onDelete: 'cascade' }),
-    family: text('family').$type<DraftFamily>().notNull().default('short'),
+    networkFamily: text('network_family').$type<NetworkFamily>().notNull().default('short'),
     text: text('text').notNull().default(''),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('draft_versions_family_check', sql`${t.family} in (${oneOf(DRAFT_FAMILIES)})`),
-    check('draft_versions_text_length_check', sql`char_length(${t.text}) <= ${sql.raw(String(DRAFT_TEXT_MAX))}`),
-    uniqueIndex('draft_versions_draft_family_idx').on(t.draftId, t.family),
+    check('draft_texts_network_family_check', sql`${t.networkFamily} in (${oneOf(NETWORK_FAMILIES)})`),
+    check('draft_texts_text_length_check', sql`char_length(${t.text}) <= ${sql.raw(String(DRAFT_TEXT_MAX))}`),
+    uniqueIndex('draft_texts_draft_network_family_idx').on(t.draftId, t.networkFamily),
   ],
 ).enableRLS();
 
 export type Post = typeof posts.$inferSelect;
 export type NewPost = typeof posts.$inferInsert;
 export type PublishAttempt = typeof publishAttempts.$inferSelect;
-export type Draft = typeof drafts.$inferSelect;
-export type DraftVersion = typeof draftVersions.$inferSelect;
+export type DraftRow = typeof drafts.$inferSelect;
+export type DraftTextRow = typeof draftTexts.$inferSelect;

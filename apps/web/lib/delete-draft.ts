@@ -1,9 +1,10 @@
 'use client';
 
 import { toast } from 'sonner';
-import { deleteDraft, forgetBackups, isNotFound, restoreDraft } from './drafts';
-import { draftRemoved, loadDrafts } from './drafts-store';
-import { removeOpenDraft } from './use-draft-saver';
+import { deleteDraft, isNotFound, restoreDraft } from './drafts-api';
+import { forgetKept } from './kept-text';
+import { draftDeleted, loadDrafts } from './drafts-store';
+import { deleteOpenDraft } from './use-draft-saver';
 
 /** After a delete: one sentence and Undo, for 10 seconds (docs/ui-copy.md, "Toast with Undo"). */
 export function offerUndo(id: string): void {
@@ -24,13 +25,13 @@ export function offerUndo(id: string): void {
 export async function deleteWithUndo(id: string): Promise<boolean> {
   // The open draft is deleted through its composer, which saves what was typed first and
   // decides what kept text may be forgotten.
-  const throughComposer = removeOpenDraft(id);
+  const throughComposer = deleteOpenDraft(id);
   if (throughComposer) {
     if (!(await throughComposer)) {
       toast("Builtiz couldn't delete this draft. Nothing was deleted.");
       return false;
     }
-    draftRemoved(id);
+    draftDeleted(id);
     offerUndo(id);
     return true;
   } else {
@@ -43,8 +44,8 @@ export async function deleteWithUndo(id: string): Promise<boolean> {
       }
     }
   }
-  forgetBackups(id);
-  draftRemoved(id);
+  forgetKept(id);
+  draftDeleted(id);
   offerUndo(id);
   return true;
 }

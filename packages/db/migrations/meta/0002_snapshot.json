@@ -1,11 +1,11 @@
 {
-  "id": "945a76ee-a72b-4cf0-b460-7a83e5d5d9ad",
+  "id": "ce710165-08c2-45b2-8c97-61897f228f5d",
   "prevId": "c7c44364-3909-42a7-ba23-31e191e8c8e4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
-    "public.draft_versions": {
-      "name": "draft_versions",
+    "public.draft_texts": {
+      "name": "draft_texts",
       "schema": "",
       "columns": {
         "id": {
@@ -21,8 +21,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "family": {
-          "name": "family",
+        "network_family": {
+          "name": "network_family",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -34,18 +34,11 @@
           "primaryKey": false,
           "notNull": true,
           "default": "''"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
         }
       },
       "indexes": {
-        "draft_versions_draft_family_idx": {
-          "name": "draft_versions_draft_family_idx",
+        "draft_texts_draft_network_family_idx": {
+          "name": "draft_texts_draft_network_family_idx",
           "columns": [
             {
               "expression": "draft_id",
@@ -54,7 +47,7 @@
               "nulls": "last"
             },
             {
-              "expression": "family",
+              "expression": "network_family",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -67,9 +60,9 @@
         }
       },
       "foreignKeys": {
-        "draft_versions_draft_id_drafts_id_fk": {
-          "name": "draft_versions_draft_id_drafts_id_fk",
-          "tableFrom": "draft_versions",
+        "draft_texts_draft_id_drafts_id_fk": {
+          "name": "draft_texts_draft_id_drafts_id_fk",
+          "tableFrom": "draft_texts",
           "tableTo": "drafts",
           "columnsFrom": [
             "draft_id"
@@ -85,13 +78,13 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "draft_versions_family_check": {
-          "name": "draft_versions_family_check",
-          "value": "\"draft_versions\".\"family\" in ('short')"
+        "draft_texts_network_family_check": {
+          "name": "draft_texts_network_family_check",
+          "value": "\"draft_texts\".\"network_family\" in ('short')"
         },
-        "draft_versions_text_length_check": {
-          "name": "draft_versions_text_length_check",
-          "value": "char_length(\"draft_versions\".\"text\") <= 10000"
+        "draft_texts_text_length_check": {
+          "name": "draft_texts_text_length_check",
+          "value": "char_length(\"draft_texts\".\"text\") <= 10000"
         }
       },
       "isRLSEnabled": true

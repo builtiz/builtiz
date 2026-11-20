@@ -1,12 +1,12 @@
-import type { DraftList, DraftSummary, DraftView } from '@builtiz/contracts';
-import { draftVersions, drafts, inTransaction, type Database, type TxDatabase } from '@builtiz/db';
+import type { DraftPage, DraftSummary, Draft } from '@builtiz/contracts';
+import { draftTexts, drafts, inTransaction, type Database, type TxDatabase } from '@builtiz/db';
 import { and, count, desc, eq, ilike, isNotNull, isNull, or, sql } from 'drizzle-orm';
 
-export type { DraftList, DraftSummary, DraftView } from '@builtiz/contracts';
+export type { DraftPage, DraftSummary, Draft } from '@builtiz/contracts';
 
 const EXCERPT_CHARACTERS = 140;
 /** How many drafts one page of the list holds. */
-export const LIST_PAGE = 50;
+export const PAGE_SIZE = 50;
 
 type Reader = Database | TxDatabase;
 
@@ -14,18 +14,18 @@ type Reader = Database | TxDatabase;
 const ownDraft = (accountId: string, id: string) =>
   and(eq(drafts.id, id), eq(drafts.accountId, accountId), isNull(drafts.deletedAt));
 
-export async function readDraft(db: Reader, accountId: string, id: string): Promise<DraftView | undefined> {
+export async function readDraft(db: Reader, accountId: string, id: string): Promise<Draft | undefined> {
   const [row] = await db
     .select({
       id: drafts.id,
       title: drafts.title,
-      text: draftVersions.text,
+      text: draftTexts.text,
       revision: drafts.revision,
       createdAt: drafts.createdAt,
       updatedAt: drafts.updatedAt,
     })
     .from(drafts)
-    .leftJoin(draftVersions, and(eq(draftVersions.draftId, drafts.id), eq(draftVersions.family, 'short')))
+    .leftJoin(draftTexts, and(eq(draftTexts.draftId, drafts.id), eq(draftTexts.networkFamily, 'short')))
     .where(ownDraft(accountId, id));
   if (!row) return undefined;
   return {
@@ -78,10 +78,10 @@ export async function listDrafts(
   accountId: string,
   options: { search?: string; after?: { updatedAt: Date; id: string }; limit?: number } = {},
 ): Promise<{ drafts: DraftSummary[]; next: string | null }> {
-  const limit = options.limit ?? LIST_PAGE;
+  const limit = options.limit ?? PAGE_SIZE;
   // A NUL character can be in no stored text, and the database refuses it in a question.
   const words = (options.search ?? '').replaceAll('\u0000', '').trim().slice(0, SEARCH_MAX);
-  const matches = words ? or(ilike(drafts.title, containing(words)), ilike(draftVersions.text, containing(words))) : undefined;
+  const matches = words ? or(ilike(drafts.title, containing(words)), ilike(draftTexts.text, containing(words))) : undefined;
   const older = options.after
     ? sql`(${drafts.updatedAt}, ${drafts.id}) < (${options.after.updatedAt.toISOString()}::timestamptz, ${options.after.id}::uuid)`
     : undefined;
@@ -90,11 +90,11 @@ export async function listDrafts(
       id: drafts.id,
       title: drafts.title,
       // One more character than the excerpt holds, so we can tell that the text goes on.
-      start: sql<string | null>`left(btrim(regexp_replace(${draftVersions.text}, '\\s+', ' ', 'g')), ${EXCERPT_CHARACTERS + 1})`,
+      start: sql<string | null>`left(btrim(regexp_replace(${draftTexts.text}, '\\s+', ' ', 'g')), ${EXCERPT_CHARACTERS + 1})`,
       updatedAt: drafts.updatedAt,
     })
     .from(drafts)
-    .leftJoin(draftVersions, and(eq(draftVersions.draftId, drafts.id), eq(draftVersions.family, 'short')))
+    .leftJoin(draftTexts, and(eq(draftTexts.draftId, drafts.id), eq(draftTexts.networkFamily, 'short')))
     .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt), matches, older))
     // Edit time, then id, so no two drafts tie. The list index is in this order.
     .orderBy(desc(drafts.updatedAt), desc(drafts.id))
@@ -115,14 +115,14 @@ export async function listDrafts(
 }
 
 export type CreateResult =
-  | { kind: 'created'; draft: DraftView }
+  | { kind: 'created'; draft: Draft }
   /** The same `id` was sent before: the first draft is answered again and nothing changes. */
-  | { kind: 'existing'; draft: DraftView }
+  | { kind: 'existing'; draft: Draft }
   /** The `id` is used by a draft this account cannot see (deleted, or not its own). */
   | { kind: 'taken' };
 
 /**
- * Saves a new draft with its short version, in one transaction. The caller may
+ * Saves a new draft with its text for the short network family, in one transaction. The caller may
  * choose the `id`, so a request whose answer was lost can be sent again safely.
  */
 export async function createDraft(
@@ -140,18 +140,18 @@ export async function createDraft(
       const existing = input.id ? await readDraft(tx, accountId, input.id) : undefined;
       return existing ? { kind: 'existing', draft: existing } : { kind: 'taken' };
     }
-    await tx.insert(draftVersions).values({ draftId: row.id, family: 'short', text: input.text ?? '' });
+    await tx.insert(draftTexts).values({ draftId: row.id, networkFamily: 'short', text: input.text ?? '' });
     const draft = await readDraft(tx, accountId, row.id);
     if (!draft) throw new Error('The new draft could not be read back.');
     return { kind: 'created', draft };
   });
 }
 
-export type UpdateResult =
-  | { kind: 'saved'; draft: DraftView }
+export type SaveResult =
+  | { kind: 'saved'; draft: Draft }
   | { kind: 'not_found' }
   /** The draft was saved by someone else after the caller read it. Nothing was changed. */
-  | { kind: 'stale' };
+  | { kind: 'changed_elsewhere' };
 
 /**
  * Saves a change only if the draft is still at the revision the caller read.
@@ -159,12 +159,12 @@ export type UpdateResult =
  * same moment one wins and the others find a newer revision and are refused:
  * a newer text is never replaced without the person being told.
  */
-export async function updateDraft(
+export async function saveDraft(
   db: Database,
   accountId: string,
   id: string,
   change: { title?: string; text?: string; revision: number },
-): Promise<UpdateResult> {
+): Promise<SaveResult> {
   return inTransaction(db, async ({ db: tx }) => {
     const [row] = await tx
       .update(drafts)
@@ -176,15 +176,15 @@ export async function updateDraft(
       .where(and(ownDraft(accountId, id), eq(drafts.revision, change.revision)))
       .returning({ id: drafts.id });
     if (!row) {
-      return (await readDraft(tx, accountId, id)) ? { kind: 'stale' } : { kind: 'not_found' };
+      return (await readDraft(tx, accountId, id)) ? { kind: 'changed_elsewhere' } : { kind: 'not_found' };
     }
     if (change.text !== undefined) {
       await tx
-        .insert(draftVersions)
-        .values({ draftId: id, family: 'short', text: change.text })
+        .insert(draftTexts)
+        .values({ draftId: id, networkFamily: 'short', text: change.text })
         .onConflictDoUpdate({
-          target: [draftVersions.draftId, draftVersions.family],
-          set: { text: change.text, updatedAt: sql`now()` },
+          target: [draftTexts.draftId, draftTexts.networkFamily],
+          set: { text: change.text },
         });
     }
     const draft = await readDraft(tx, accountId, id);
@@ -217,7 +217,7 @@ export async function deleteDraft(db: Database, accountId: string, id: string): 
  * edit time do not change. Nothing comes back for a draft that is not deleted
  * or is not the account's.
  */
-export async function restoreDraft(db: Database, accountId: string, id: string): Promise<DraftView | undefined> {
+export async function restoreDraft(db: Database, accountId: string, id: string): Promise<Draft | undefined> {
   const rows = await db
     .update(drafts)
     .set({ deletedAt: null })

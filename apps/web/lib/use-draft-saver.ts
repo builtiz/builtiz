@@ -2,21 +2,8 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createDraftSaver, type DraftSaver, type Snapshot } from './draft-saver';
-import {
-  clearBackup,
-  createDraft,
-  deleteDraft,
-  isNotFound,
-  isStale,
-  newId,
-  readBackup,
-  readDraft,
-  saveDraft,
-  storable,
-  storedLength,
-  TEXT_MAX,
-  writeBackup,
-} from './drafts';
+import { createDraft, deleteDraft, isNotFound, isConflict, newId, readDraft, saveDraft, storable, storedLength, TEXT_MAX } from './drafts-api';
+import { clearKept, readKept, writeKept } from './kept-text';
 import { draftCreated, draftSaved } from './drafts-store';
 
 /** The saver of the draft that is open on screen, so a delete from the list can go through it. */
@@ -26,8 +13,8 @@ let onScreenSaver: DraftSaver | null = null;
  * Deletes a draft through its open composer: what was typed is saved first and
  * saving stops. Null when that draft is not the open one.
  */
-export function removeOpenDraft(id: string): Promise<boolean> | null {
-  return onScreenSaver?.snapshot().id === id ? onScreenSaver.remove() : null;
+export function deleteOpenDraft(id: string): Promise<boolean> | null {
+  return onScreenSaver?.snapshot().id === id ? onScreenSaver.delete() : null;
 }
 
 /** Sends what is typed in the open draft, if it is this one, so an action on it works on the newest text. */
@@ -44,11 +31,11 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
   const onScreen = useRef(true);
   const [saver] = useState(() =>
     createDraftSaver({
-      api: { read: readDraft, create: createDraft, save: saveDraft, remove: deleteDraft },
-      kept: { read: readBackup, write: writeBackup, clear: clearBackup },
+      api: { read: readDraft, create: createDraft, save: saveDraft, delete: deleteDraft },
+      kept: { read: readKept, write: writeKept, clear: clearKept },
       newId,
       isNotFound,
-      isStale,
+      isConflict,
       storable,
       storedLength,
       textMax: TEXT_MAX,

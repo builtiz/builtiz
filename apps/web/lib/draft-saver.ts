@@ -10,18 +10,12 @@
  * - Until the API has the text, it is also kept in the browser (`kept`).
  * - A new draft gets an id chosen here, so the first save can be sent again
  *   without making a second draft.
- * - A save refused as stale, or a draft that is gone, stops saving until the
+ * - A save refused because the draft was changed elsewhere, or a draft that is gone, stops saving until the
  *   person chooses what to do. A newer text is never replaced silently.
  * - A save that fails is tried again by itself a few times.
  */
 
-export interface DraftData {
-  id: string;
-  title: string;
-  text: string;
-  revision: number;
-  updatedAt: string;
-}
+import type { Draft } from '@builtiz/contracts';
 
 /** Unsaved text kept in the browser. `revision` is the save it was typed on top of. */
 export interface KeptText {
@@ -33,11 +27,11 @@ export interface KeptText {
 
 export interface SaverDeps {
   api: {
-    read(id: string): Promise<DraftData>;
+    read(id: string): Promise<Draft>;
     /** `existed` is true when the API already had a draft with this id. */
-    create(draft: { id: string; title: string; text: string }): Promise<{ draft: DraftData; existed: boolean }>;
-    save(id: string, change: { title: string; text: string; revision: number }): Promise<DraftData>;
-    remove(id: string): Promise<void>;
+    create(draft: { id: string; title: string; text: string }): Promise<{ draft: Draft; existed: boolean }>;
+    save(id: string, change: { title: string; text: string; revision: number }): Promise<Draft>;
+    delete(id: string): Promise<void>;
   };
   /** Where unsaved text is kept. The key is a draft's id, or null for a draft the API does not have yet. */
   kept: {
@@ -49,14 +43,14 @@ export interface SaverDeps {
   /** True when the API said the draft does not exist. */
   isNotFound(problem: unknown): boolean;
   /** True when the API refused a save because a newer one exists (or, on create, the id is taken). */
-  isStale(problem: unknown): boolean;
+  isConflict(problem: unknown): boolean;
   /** Text in a form the API can hold. */
   storable(text: string): string;
   /** The length the API measures a text by. */
   storedLength(text: string): number;
   textMax: number;
   /** Called after the API took a save, so lists on screen can show it. */
-  onSaved?(draft: DraftData): void;
+  onSaved?(draft: Draft): void;
   /** Called once when a new draft gets its place in the API. `existed` is true when an earlier try had already made it. */
   onCreated?(id: string, existed: boolean): void;
   /** How long typing must stop before a save. */
@@ -67,10 +61,10 @@ export interface SaverDeps {
 
 export type Phase = 'loading' | 'ready' | 'missing' | 'load_failed';
 /**
- * waiting: typed, not sent yet. stale: saved somewhere else first. gone: the
+ * unsaved: typed, not sent yet. changed_elsewhere: saved somewhere else first. gone: the
  * draft no longer exists. too_long: over what Builtiz stores.
  */
-export type SaveState = 'idle' | 'waiting' | 'saving' | 'saved' | 'failed' | 'stale' | 'gone' | 'too_long';
+export type SaveState = 'idle' | 'unsaved' | 'saving' | 'saved' | 'failed' | 'changed_elsewhere' | 'gone' | 'too_long';
 
 /** What the screen shows. A new object each time something changes. */
 export interface Snapshot {
@@ -83,12 +77,12 @@ export interface Snapshot {
   exists: boolean;
   /** After a failed load: unsaved text for this draft is kept in the browser. */
   keptText: boolean;
-  /** After a stale save: the text the API holds, so the person can compare before choosing. */
+  /** When the draft was changed elsewhere: the text the API holds, so the person can compare before choosing. */
   other: { title: string; text: string } | null;
-  /** After a stale save: the newer text could not be read just now, so the choice did not happen. */
+  /** When the draft was changed elsewhere: the newer text could not be read just now, so the choice did not happen. */
   settleFailed: boolean;
   /** Goes up when the text was replaced from outside the editor, so the editor starts again with it. */
-  textVersion: number;
+  textReplacements: number;
 }
 
 export interface DraftSaver {
@@ -99,22 +93,22 @@ export interface DraftSaver {
   change(next: { title?: string; text?: string }): void;
   /** Sends what is not saved yet, now. */
   flush(): Promise<void>;
-  /** After a stale save: keep this text, or take the other one. */
+  /** When the draft was changed elsewhere: keep this text, or take the other one. */
   settle(keep: 'mine' | 'theirs'): Promise<void>;
   /** The draft is gone, the text is still here: save it as a draft of its own. */
   saveAsNew(): Promise<void>;
   /** Deletes the draft. False when the API refused, and saving carries on. */
-  remove(): Promise<boolean>;
+  delete(): Promise<boolean>;
 }
 
 const DEFAULT_SAVE_AFTER_MS = 800;
 const DEFAULT_RETRY_AFTER_MS = [2_000, 5_000, 15_000];
 
 /** Drafts opened before, so opening one again shows its text at once while a fresh copy is read. */
-const opened = new Map<string, DraftData>();
+const opened = new Map<string, Draft>();
 const OPENED_MAX = 30;
 
-function remember(draft: DraftData): void {
+function remember(draft: Draft): void {
   opened.delete(draft.id);
   opened.set(draft.id, draft);
   if (opened.size > OPENED_MAX) opened.delete(opened.keys().next().value as string);
@@ -164,7 +158,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
     keptText: false,
     other: null,
     settleFailed: false,
-    textVersion: 0,
+    textReplacements: 0,
   };
   const listeners = new Set<() => void>();
 
@@ -177,7 +171,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
     deps.kept.write(created ? id : null, { id, title, text, revision });
   }
 
-  function adopt(draft: DraftData): void {
+  function adopt(draft: Draft): void {
     revision = draft.revision;
     saved = { title: draft.title, text: draft.text };
     remember(draft);
@@ -187,7 +181,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
   function replaceText(next: { title: string; text: string }, change: Partial<Snapshot> = {}): void {
     title = next.title;
     text = next.text;
-    show({ textVersion: shown.textVersion + 1, ...change });
+    show({ textReplacements: shown.textReplacements + 1, ...change });
   }
 
   const isSaved = () => (created ? title === saved.title && text === saved.text : title === '' && text === '');
@@ -219,7 +213,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
     const typed = { title, text };
     const sent = { title: deps.storable(typed.title), text: deps.storable(typed.text) };
     try {
-      let answer: DraftData;
+      let answer: Draft;
       if (!created) {
         id ??= deps.newId();
         keep();
@@ -240,7 +234,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
           }
           // The draft has changed since it was made here. The person chooses which text stays.
           blocked = true;
-          show({ saveState: 'stale', other: { title: draft.title, text: draft.text } });
+          show({ saveState: 'changed_elsewhere', other: { title: draft.title, text: draft.text } });
           return;
         }
         firstSaves = [];
@@ -256,16 +250,16 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
       deps.onSaved?.(answer);
     } catch (problem) {
       busy = false;
-      if (deps.isStale(problem) && !created && idTries < 2) {
+      if (deps.isConflict(problem) && !created && idTries < 2) {
         // Something else already uses the id chosen here. Choose another and send again, a few times at most.
         idTries += 1;
         id = null;
         firstSaves = [];
         return send();
       }
-      if (deps.isStale(problem) && created) {
+      if (deps.isConflict(problem) && created) {
         blocked = true;
-        let newest: DraftData | null = null;
+        let newest: Draft | null = null;
         try {
           newest = await deps.api.read(id as string);
         } catch {
@@ -288,7 +282,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
           return send();
         }
         // Shown with the other text when it could be read, so the choice is not made blind.
-        show({ saveState: 'stale', other: newest ? { title: newest.title, text: newest.text } : null });
+        show({ saveState: 'changed_elsewhere', other: newest ? { title: newest.title, text: newest.text } : null });
       } else if (deps.isNotFound(problem)) {
         blocked = true;
         if (id) opened.delete(id);
@@ -359,7 +353,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
       } else {
         show({ phase: 'loading' });
       }
-      let draft: DraftData;
+      let draft: Draft;
       try {
         draft = await deps.api.read(draftId);
       } catch (problem) {
@@ -388,7 +382,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
         if (kept.revision === null) {
           // Nothing says which save this text was typed on top of, so it cannot be judged. The person chooses.
           blocked = true;
-          replaceText(kept, { phase: 'ready', saveState: 'stale', other: { title: draft.title, text: draft.text } });
+          replaceText(kept, { phase: 'ready', saveState: 'changed_elsewhere', other: { title: draft.title, text: draft.text } });
           return;
         }
         // The kept text was typed on top of an earlier save. The API decides whether it is still the newest.
@@ -419,7 +413,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
         return;
       }
       retries = 0;
-      show({ saveState: deps.storedLength(text) > deps.textMax ? 'too_long' : 'waiting' });
+      show({ saveState: deps.storedLength(text) > deps.textMax ? 'too_long' : 'unsaved' });
       clearTimeout(saveTimer);
       clearTimeout(retryTimer);
       saveTimer = setTimeout(() => void save(), saveAfterMs);
@@ -429,11 +423,11 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
 
     async settle(keepWhich) {
       if (!id) return;
-      let newest: DraftData;
+      let newest: Draft;
       try {
         newest = await deps.api.read(id);
       } catch (problem) {
-        show(deps.isNotFound(problem) ? { saveState: 'gone', settleFailed: false } : { saveState: 'stale', settleFailed: true });
+        show(deps.isNotFound(problem) ? { saveState: 'gone', settleFailed: false } : { saveState: 'changed_elsewhere', settleFailed: true });
         return;
       }
       adopt(newest);
@@ -462,7 +456,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
       await save();
     },
 
-    async remove() {
+    async delete() {
       if (!id || deleting) return false;
       const wasBlocked = blocked;
       deleting = true;
@@ -474,7 +468,7 @@ export function createDraftSaver(deps: SaverDeps): DraftSaver {
       clearTimeout(retryTimer);
       blocked = true;
       try {
-        await deps.api.remove(id);
+        await deps.api.delete(id);
       } catch (problem) {
         if (!deps.isNotFound(problem)) {
           // The draft is still there. Saving carries on as before, with any text typed before the delete.
