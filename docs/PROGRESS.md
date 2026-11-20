@@ -10,6 +10,7 @@ Phase 3 (the engine): the queue part of the v1 publishing core is built (attempt
 
 | Date | What |
 |---|---|
+| 2026-11-20 | Connector research and brief (`docs/connectors.md`, a draft awaiting approval): what Bluesky, X and LinkedIn personal profiles do today, the contract designed against all three (six outcomes, rules as data, a media step before arming, the check, limits, refresh, plain words), the shared test suite, and connected accounts with encrypted secrets. No code yet |
 | 2026-11-20 | The private instance is live: API and worker on Render (Oregon) from `dev`, the web app on Vercel (Portland functions), Supabase in Oregon. Health and status checks answer ok; every database connection uses TLS. The worker's first start beat the API's migrations and crashed once; the worker now waits for the migrations and the queue before it starts. 63 tests |
 | 2026-11-20 | Local and CI moved to Postgres 17, the hosted project's version: all 59 tests pass on 17.12, and the local restore drill passes with `pg_dump` 17 (15 tables, every count the same). A `pg_dump` 16 refuses a 17 server, so backups use version 17 |
 | 2026-11-20 | Supabase project created: West US (Oregon), Postgres 17.12, IPv4 add-on on, SSL enforced, Data API off; security advisor clean. Supabase's root certificate ships in the image, and `render.yaml` sets `DATABASE_CA_FILE`; the API uses Supabase's dedicated pooler, the worker and migrations the direct host |
@@ -37,9 +38,10 @@ Phase 3 (the engine): the queue part of the v1 publishing core is built (attempt
 ## Next
 
 1. On the hosted copy: the uptime alert on `/api/status` (Better Stack's free plan, decided 20 Nov; one monitor, email alerts), the load test (24-hour soak) and the first hosted restore drill.
-2. Better Auth sign-in, then the connectors in this order: Bluesky, X, LinkedIn (19 Nov). Each starts with a research pass on that network's API.
+2. The Bluesky connector, once the brief is approved, in five pieces: the contract and shared tests, connections and encryption, the Bluesky adapter, the connect route and a post on the hosted copy, the live check. Then X and LinkedIn (19 Nov order), and Better Auth sign-in.
 3. Branch protection on `dev` and `main` at launch: GitHub's free plan offers it on public repos only. (Squash and merge commits were allowed on 19 Nov.)
 
 ## Open decisions
 
+- The connector brief's questions: which Bluesky sign-in method is built first, and how far the first build goes.
 - Launch date.
