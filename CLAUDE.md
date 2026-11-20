@@ -48,7 +48,7 @@ This repo goes public at launch with its full history: every branch, commit, pul
 - **Pull requests:** the title follows the commit rule, because it becomes the commit on `dev`. The body follows `.github/pull_request_template.md`: fill every section, delete its comments. Open as a draft; mark ready when CI is green.
 - **Review comments and issues:** the same rules. Comment on the code, not the person.
 - **CI logs** go public too: never print environment variables, connection strings or tokens.
-- **Before launch:** a secret scan of the full history and a read of every commit message, pull request and issue. Fix what it finds before the repo goes public; if something cannot be fixed, Chintan decides whether to launch from a fresh repo instead.
+- **Before launch:** a secret scan of the full history and a read of every commit message, pull request and issue, with what apps added to them: bot comments, commit statuses and deployments. A hosting app can write an account's name into those (Vercel's comments and statuses named its team address until 20 Nov). Fix what it finds before the repo goes public; if something cannot be fixed, Chintan decides whether to launch from a fresh repo instead.
 
 ## Standing rules
 
