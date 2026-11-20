@@ -1,5 +1,11 @@
-import { createDb, posts, runMigrations, type DbHandle } from '@builtiz/db';
-import { installQueue } from '@builtiz/queue';
+import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, posts, runMigrations, type DbHandle } from '@builtiz/db';
+import { installQueue, type Queue } from '@builtiz/queue';
+import type { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { createApp } from '../src/app.module.js';
+import { createSignIn } from '../src/sign-in/auth.js';
+import type { SignInConfig } from '../src/sign-in/config.js';
+import { memoryMailer } from '../src/sign-in/mailer.js';
 import { sql } from 'drizzle-orm';
 
 export function testDatabaseUrl(): string {
@@ -40,4 +46,88 @@ export async function queuedJobs(handle: DbHandle, queue: string, postId: string
     [queue, postId],
   );
   return result.rows.map((r: { state: string; start_after: Date }) => ({ state: r.state, startAfter: r.start_after }));
+}
+
+// ---- Sign-in ----
+
+export const TEST_APP_URL = 'http://builtiz.test';
+export const TEST_PASSWORD = 'correct horse battery';
+
+export interface TestPerson {
+  /** Keeps this person's cookie, like their browser does. */
+  agent: ReturnType<typeof request.agent>;
+  email: string;
+  userId: string;
+  accountId: string;
+}
+
+export interface TestApp {
+  app: INestApplication;
+  mailer: ReturnType<typeof memoryMailer>;
+  config: SignInConfig;
+  /** A browser with no cookie yet. Sends the web app's own address as `origin`, as a real browser does. */
+  browser(): ReturnType<typeof request.agent>;
+  /** Creates an account through the API, confirms its email from the emailed link, and answers the signed-in person. */
+  person(email?: string): Promise<TestPerson>;
+  /** The newest link emailed to an address, as a path the API can be asked for. */
+  linkSentTo(email: string): string;
+  close(): Promise<void>;
+}
+
+/** Empties every sign-in table, and with them every account's drafts. */
+export async function forgetEveryone(handle: DbHandle): Promise<void> {
+  await handle.db.execute(sql`truncate table ${authUsers}, ${accounts}, ${authOneTimeCodes}, ${authRateLimits} cascade`);
+}
+
+/** The API as the tests use it: sign-ups open, email on (kept in memory), no limits unless a test turns them on. */
+export async function testApp(
+  handle: DbHandle,
+  queue: Queue,
+  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[] } = {},
+): Promise<TestApp> {
+  const config: SignInConfig = {
+    appUrl: TEST_APP_URL,
+    secret: 'a-secret-for-tests-only-0123456789abcdef',
+    signUps: 'open',
+    networks: {},
+    mail: { smtpUrl: 'smtp://unused.test', from: 'Builtiz <hello@builtiz.test>' },
+    behindProxy: false,
+    rateLimit: false,
+    ...options.signIn,
+  };
+  const mailer = memoryMailer();
+  const signIn = createSignIn({ db: handle.db, config, mailer, log: () => undefined });
+  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}) });
+  await app.init();
+  let people = 0;
+
+  const browser = () => {
+    const agent = request.agent(app.getHttpServer());
+    agent.set('origin', config.appUrl);
+    for (const secret of options.proxySecrets?.slice(0, 1) ?? []) agent.set('x-builtiz-proxy-secret', secret);
+    return agent;
+  };
+  const linkSentTo = (email: string) => {
+    const mail = mailer.sent.filter((sent) => sent.to === email).at(-1);
+    const link = mail?.text.match(/https?:\/\/\S+/)?.[0];
+    if (!link) throw new Error(`No link was emailed to ${email}.`);
+    const url = new URL(link);
+    return `${url.pathname}${url.search}`;
+  };
+
+  return {
+    app,
+    mailer,
+    config,
+    browser,
+    linkSentTo,
+    async person(email = `person-${++people}-${Date.now()}@builtiz.test`) {
+      const agent = browser();
+      await agent.post('/api/auth/sign-up/email').send({ email, password: TEST_PASSWORD, name: '' }).expect(200);
+      if (config.mail) await agent.get(linkSentTo(email)).expect(302);
+      const me = await agent.get('/api/me').expect(200);
+      return { agent, email, userId: me.body.user.id, accountId: me.body.accountId };
+    },
+    close: () => app.close(),
+  };
 }

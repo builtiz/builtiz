@@ -5,9 +5,8 @@ import type { INestApplication } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createApp } from '../src/app.module.js';
 import { PROXY_SECRET_HEADER, parseProxySecrets } from '../src/proxy-secret.js';
-import { freshDb, testDatabaseUrl } from './helpers.js';
+import { freshDb, testApp, testDatabaseUrl, type TestPerson } from './helpers.js';
 
 const current = 'c'.repeat(40);
 const previous = 'p'.repeat(40);
@@ -15,12 +14,15 @@ const previous = 'p'.repeat(40);
 let handle: DbHandle;
 let queue: Queue;
 let app: INestApplication;
+/** A signed-in person: with the secret on, a route needs the proxy's secret and a signed-in person. */
+let me: TestPerson;
 
 beforeAll(async () => {
   handle = await freshDb();
   queue = await createQueue(testDatabaseUrl(), { role: 'api' });
-  app = await createApp({ db: handle.db, queue, proxySecrets: [current, previous] });
-  await app.init();
+  const api = await testApp(handle, queue, { proxySecrets: [current, previous] });
+  app = api.app;
+  me = await api.person();
 });
 
 afterAll(async () => {
@@ -53,8 +55,8 @@ describe('requests that did not come through the web app proxy', () => {
   });
 
   it('accepts the current secret and the previous one, so a rotation drops no request', async () => {
-    await request(app.getHttpServer()).post('/api/posts').set(PROXY_SECRET_HEADER, current).send(newPost()).expect(201);
-    await request(app.getHttpServer()).post('/api/posts').set(PROXY_SECRET_HEADER, previous).send(newPost()).expect(201);
+    await me.agent.post('/api/posts').set(PROXY_SECRET_HEADER, current).send(newPost()).expect(201);
+    await me.agent.post('/api/posts').set(PROXY_SECRET_HEADER, previous).send(newPost()).expect(201);
   });
 });
 

@@ -8,10 +8,12 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Req,
 } from '@nestjs/common';
 import { inTransaction, posts, type Database, type Post as PostRow } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
+import { currentAccount } from './account.js';
 import { DB, QUEUE } from './tokens.js';
 
 const MAX_TEXT = 5000;
@@ -46,8 +48,9 @@ export class PostsController {
    * transaction, so a post is never saved without the job that publishes it.
    */
   @Post()
-  async create(@Body() body: unknown): Promise<PostRow> {
-    const input = parseCreate(body);
+  async create(@Req() request: object, @Body() body: unknown): Promise<PostRow> {
+    // The post belongs to the signed-in person's account. The column stays text until posts are reworked.
+    const input = { ...parseCreate(body), accountId: currentAccount(request) };
     return inTransaction(this.db, async ({ db, executor }) => {
       const [post] = await db.insert(posts).values(input).returning();
       if (!post) throw new Error('Insert returned no row.');
@@ -57,8 +60,12 @@ export class PostsController {
   }
 
   @Get(':id')
-  async get(@Param('id', new ParseUUIDPipe()) id: string): Promise<PostRow> {
-    const [post] = await this.db.select().from(posts).where(eq(posts.id, id));
+  async get(@Req() request: object, @Param('id', new ParseUUIDPipe()) id: string): Promise<PostRow> {
+    // Another account's post answers "not found", the same as a missing one.
+    const [post] = await this.db
+      .select()
+      .from(posts)
+      .where(and(eq(posts.id, id), eq(posts.accountId, currentAccount(request))));
     if (!post) throw new NotFoundException();
     return post;
   }

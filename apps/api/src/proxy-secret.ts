@@ -30,26 +30,28 @@ export function parseProxySecrets(value: string | undefined): string[] {
   return secrets;
 }
 
-export class ProxySecretGuard implements CanActivate {
-  private readonly expected: Buffer[];
+export const NOT_THROUGH_THE_APP = 'Builtiz answers this address only through its own app, so nothing was changed.';
 
-  constructor(secrets: string[]) {
-    this.expected = secrets.map((s) => Buffer.from(s, 'utf8'));
+/** True when a request carries one of the proxy's secrets. */
+export function hasProxySecret(secrets: string[], headers: Record<string, string | string[] | undefined>): boolean {
+  const header = headers[PROXY_SECRET_HEADER];
+  const given = Buffer.from(typeof header === 'string' ? header : '', 'utf8');
+  // Compare against every secret, in constant time for equal lengths, so timing reveals nothing.
+  let ok = false;
+  for (const secret of secrets) {
+    const expected = Buffer.from(secret, 'utf8');
+    if (expected.length === given.length && timingSafeEqual(expected, given)) ok = true;
   }
+  return ok;
+}
+
+export class ProxySecretGuard implements CanActivate {
+  constructor(private readonly secrets: string[]) {}
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<{ path: string; headers: Record<string, string | string[] | undefined> }>();
     if (OPEN_PATHS.has(request.path)) return true;
-    const header = request.headers[PROXY_SECRET_HEADER];
-    const given = Buffer.from(typeof header === 'string' ? header : '', 'utf8');
-    // Compare against every secret, in constant time for equal lengths, so timing reveals nothing.
-    let ok = false;
-    for (const secret of this.expected) {
-      if (secret.length === given.length && timingSafeEqual(secret, given)) ok = true;
-    }
-    if (!ok) {
-      throw new ForbiddenException('Builtiz answers this address only through its own app, so nothing was changed.');
-    }
+    if (!hasProxySecret(this.secrets, request.headers)) throw new ForbiddenException(NOT_THROUGH_THE_APP);
     return true;
   }
 }
