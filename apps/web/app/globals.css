@@ -1,0 +1,610 @@
+/*
+ * The "Airy" look, decided 19 Nov 2026. Every color, radius and shadow is named
+ * here once; components use the names, never a raw value.
+ */
+:root {
+  --canvas: #f2f3f7;
+  --card: #ffffff;
+  --text: #1b1d22;
+  --text-secondary: #4b505c;
+  --text-muted: #6b7080;
+  --line: #eef0f4;
+  --fill: #f2f3f7;
+  --fill-strong: #e7e9f0;
+  /* One blue, for the main action of a screen only. */
+  --action: #2563eb;
+  --action-text: #ffffff;
+  /* Soft pastels carry state: a background and its text color. */
+  --posted-bg: #e5f5ec;
+  --posted-text: #1e6b45;
+  --scheduled-bg: #edecff;
+  --scheduled-text: #4a42b0;
+  --needs-you-bg: #fff1e6;
+  --needs-you-text: #8a4a12;
+  --not-posted-bg: #fdecee;
+  --not-posted-text: #a3222f;
+
+  --radius-card: 16px;
+  --radius-bar: 14px;
+  --radius-control: 10px;
+  --radius-small: 8px;
+  --shadow-card: 0 1px 2px rgba(27, 29, 34, 0.05);
+  --menu-width: 212px;
+  --font-size: 13px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: var(--font-size);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2 {
+  margin: 0;
+  text-wrap: balance;
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+a {
+  color: inherit;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* Frame: side menu and page */
+
+.frame {
+  display: flex;
+  min-height: 100dvh;
+}
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -48px;
+  z-index: 10;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--text);
+  color: var(--card);
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+.menu {
+  width: var(--menu-width);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 12px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 8px;
+  font-weight: 700;
+  font-size: 15px;
+  text-decoration: none;
+  border-radius: var(--radius-small);
+}
+
+.brand-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-small);
+  background: var(--text);
+  color: var(--card);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.menu-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menu-link {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.menu-link:hover {
+  background: var(--fill-strong);
+  color: var(--text);
+}
+
+.menu-link[aria-current='page'] {
+  background: var(--card);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
+}
+
+.page {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px 4px;
+}
+
+/* Cards */
+
+.top-bar {
+  min-height: 56px;
+  background: var(--card);
+  border-radius: var(--radius-bar);
+  box-shadow: var(--shadow-card);
+  padding: 10px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.top-bar-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.top-bar-title h1 {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.top-bar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.card {
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.card-head {
+  padding: 14px 22px 12px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.card-head h2 {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.card-body {
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card-foot {
+  padding: 12px 22px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.secondary {
+  color: var(--text-secondary);
+}
+
+/* Pills carry state */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--fill);
+  color: var(--text-secondary);
+}
+
+.pill-needs-you {
+  background: var(--needs-you-bg);
+  color: var(--needs-you-text);
+}
+
+.pill-posted {
+  background: var(--posted-bg);
+  color: var(--posted-text);
+}
+
+.pill-not-posted {
+  background: var(--not-posted-bg);
+  color: var(--not-posted-text);
+}
+
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--fill);
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: scale 150ms ease-out;
+}
+
+.button:hover {
+  background: var(--fill-strong);
+}
+
+.button:active {
+  scale: 0.97;
+}
+
+.button-main {
+  padding: 0 16px;
+  background: var(--action);
+  color: var(--action-text);
+  font-weight: 600;
+}
+
+.button-main:hover {
+  background: var(--action);
+  filter: brightness(0.94);
+}
+
+.button-risk {
+  background: var(--not-posted-bg);
+  color: var(--not-posted-text);
+  font-weight: 600;
+}
+
+.button-risk:hover {
+  background: var(--not-posted-bg);
+  filter: brightness(0.97);
+}
+
+.button-quiet {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+/* The list of drafts */
+
+.draft-list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.draft-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: var(--radius-control);
+  text-decoration: none;
+}
+
+.draft-row:hover {
+  background: var(--fill);
+}
+
+.draft-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: #f2a15a;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.draft-row-title {
+  font-weight: 600;
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-row-excerpt {
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty {
+  padding: 48px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.empty h2 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.empty .button {
+  margin-top: 8px;
+}
+
+/* The composer */
+
+.composer {
+  flex: 1;
+}
+
+.composer .card-body {
+  flex: 1;
+  padding: 18px 26px;
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-text {
+  flex: 1;
+}
+
+.title-input,
+.text-input {
+  width: 100%;
+  max-width: 640px;
+  border: 1px solid var(--fill-strong);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  padding: 10px 12px;
+}
+
+.title-input {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.text-input {
+  flex: 1;
+  min-height: 260px;
+  font-size: 18px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.title-input:focus-visible,
+.text-input:focus-visible {
+  /* A thin line in place of the ring: a field you type in for minutes should stay calm. */
+  outline: none;
+  border-color: var(--action);
+}
+
+.title-input::placeholder,
+.text-input::placeholder {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px 10px 16px;
+  border-radius: var(--radius-control);
+  background: var(--needs-you-bg);
+  color: var(--needs-you-text);
+}
+
+.notice-not-posted {
+  background: var(--not-posted-bg);
+  color: var(--not-posted-text);
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.notice .button {
+  height: 30px;
+  background: var(--card);
+  color: var(--text);
+}
+
+.save-state {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* The confirmation dialog */
+
+.dialog {
+  width: min(400px, calc(100vw - 32px));
+  border: 0;
+  border-radius: var(--radius-card);
+  padding: 22px;
+  color: var(--text);
+  background: var(--card);
+  box-shadow: 0 12px 40px rgba(27, 29, 34, 0.18);
+}
+
+.dialog::backdrop {
+  background: rgba(27, 29, 34, 0.32);
+}
+
+.dialog h2 {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.dialog p {
+  margin-top: 8px;
+  color: var(--text-secondary);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+/* A narrow window: the menu becomes a row across the top */
+
+@media (max-width: 760px) {
+  .frame {
+    flex-direction: column;
+  }
+
+  .menu {
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .menu-items {
+    flex-direction: row;
+  }
+
+  .page {
+    padding: 10px 12px 12px;
+  }
+
+  .card-head,
+  .card-foot {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .composer .card-body {
+    padding: 14px 16px;
+  }
+
+  .draft-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 10px 12px;
+  }
+
+  .draft-dot {
+    display: none;
+  }
+
+  .draft-row-title,
+  .draft-row-excerpt {
+    max-width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .button,
+  .menu-link {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    transition: none;
+  }
+
+  .button:active {
+    scale: 1;
+  }
+}

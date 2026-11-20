@@ -168,6 +168,9 @@ describe('saving changes', () => {
     const response = await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y' }).expect(400);
     expect(response.body.message).toMatch(/nothing was saved/i);
     await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y', revision: '1' }).expect(400);
+    await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y', revision: 1.5 }).expect(400);
+    await http().patch(`/api/drafts/${created.body.id}`).send({ text: 'y', revision: 2 ** 40 }).expect(400);
+    expect((await http().get(`/api/drafts/${created.body.id}`)).body).toMatchObject({ text: 'x', revision: 1 });
   });
 
   it('refuses a save made from an older copy, says so, and keeps the newer text', async () => {

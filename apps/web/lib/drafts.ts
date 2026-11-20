@@ -1,0 +1,115 @@
+/** A draft as the API answers it. */
+export interface Draft {
+  id: string;
+  title: string;
+  text: string;
+  /** Goes up by one on every save. A save names the revision it changes. */
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DraftSummary {
+  id: string;
+  title: string;
+  excerpt: string;
+  updatedAt: string;
+}
+
+/** The longest text and title the API saves. */
+export const TEXT_MAX = 10_000;
+export const TITLE_MAX = 120;
+
+/**
+ * The short version's limit, shown as a plain number. 280 is X's limit, the
+ * smaller of the two short networks (Bluesky allows 300). X really counts a
+ * link as 23 and some characters as 2; those rules arrive with the network
+ * rules, and until then the count is of characters as a person sees them.
+ */
+export const SHORT_LIMIT = 280;
+
+const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/** Characters as a person counts them: an emoji or an accented letter is 1. */
+export function countCharacters(text: string): number {
+  if (!segmenter) return Array.from(text).length;
+  let count = 0;
+  for (const _ of segmenter.segment(text)) count++;
+  return count;
+}
+
+/** An answer from the API that was not a success. `status` tells the cases apart. */
+export class ApiProblem extends Error {
+  constructor(readonly status: number) {
+    super(`The drafts API answered ${status}.`);
+  }
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api/drafts${path}`, {
+    ...init,
+    headers: init?.body ? { 'content-type': 'application/json' } : undefined,
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new ApiProblem(response.status);
+  return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
+}
+
+export const listDrafts = () => call<{ drafts: DraftSummary[] }>('').then((answer) => answer.drafts);
+export const readDraft = (id: string) => call<Draft>(`/${id}`);
+/** Safe to send again: the same `id` answers the first draft. */
+export const createDraft = (draft: { id: string; title: string; text: string }) =>
+  call<Draft>('', { method: 'POST', body: JSON.stringify(draft) });
+export const saveDraft = (id: string, change: { title: string; text: string; revision: number }) =>
+  call<Draft>(`/${id}`, { method: 'PATCH', body: JSON.stringify(change) });
+export const deleteDraft = (id: string) => call<void>(`/${id}`, { method: 'DELETE' });
+
+/** True when the API said the draft does not exist (deleted, or never there). */
+export const isNotFound = (problem: unknown) => problem instanceof ApiProblem && problem.status === 404;
+/** True when the draft was saved somewhere else after this copy was read. */
+export const isStale = (problem: unknown) => problem instanceof ApiProblem && problem.status === 409;
+
+/**
+ * Unsaved text, kept in this browser so a failed save or a closed tab loses
+ * nothing. `revision` is the save the text was typed on top of.
+ */
+export interface Backup {
+  id: string | null;
+  title: string;
+  text: string;
+  revision: number | null;
+}
+
+const backupKey = (id: string | null) => `builtiz:draft:${id ?? 'new'}`;
+
+export function readBackup(id: string | null): Backup | null {
+  try {
+    const raw = window.localStorage.getItem(backupKey(id));
+    const value = raw ? (JSON.parse(raw) as Partial<Backup>) : null;
+    if (!value || typeof value.title !== 'string' || typeof value.text !== 'string') return null;
+    return {
+      id: typeof value.id === 'string' ? value.id : null,
+      title: value.title,
+      text: value.text,
+      revision: typeof value.revision === 'number' ? value.revision : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeBackup(key: string | null, backup: Backup): void {
+  try {
+    window.localStorage.setItem(backupKey(key), JSON.stringify(backup));
+  } catch {
+    // A full or blocked store: the text is still on screen, and the save state says if it is not saved.
+  }
+}
+
+export function clearBackup(key: string | null): void {
+  try {
+    window.localStorage.removeItem(backupKey(key));
+  } catch {
+    // Nothing to clear.
+  }
+}

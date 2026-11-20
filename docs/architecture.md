@@ -1,13 +1,13 @@
 # Architecture
 
-As of 19 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
+As of 20 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
 
 ## Pieces
 
 | Piece | Where | What it does |
 |---|---|---|
-| Web app | `apps/web` (Next.js) | What users see. Hosted on Vercel. Placeholder page today. |
-| API | `apps/api/src/main.ts` (NestJS) | HTTP API under `/api`. Creates posts and schedules them. |
+| Web app | `apps/web` (Next.js) | What users see. Hosted on Vercel. The app frame, the list of drafts and the composer; the other menu items open a page that says it is not ready. |
+| API | `apps/api/src/main.ts` (NestJS) | HTTP API under `/api`. Saves drafts; creates posts and schedules them. |
 | Worker | `apps/api/src/worker.ts` | Same code and image as the API, different command. Takes due jobs and publishes. |
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
 | Database | `packages/db` (Drizzle, Postgres) | Schema, client, migrations. |
@@ -26,6 +26,31 @@ The queue part of the v1 publishing pipeline, on the `posts` table (one network 
 7. `sweep` (`sweeper.ts`, every 5 minutes, one run at a time): a claim that never armed within 10 minutes goes back to `scheduled`; a send with no outcome after 10 minutes becomes `unconfirmed`; a `scheduled` post more than 10 minutes late gets a fresh job; an `unconfirmed` post with no check in the last hour gets one.
 
 Only fake networks exist today: `fake-network.ts` in the same process (tests, scripted outcomes), and `http-fake-network.ts`, which calls the load test's fake network server over HTTP when `FAKE_NETWORK_URL` is set.
+
+## Drafts
+
+A draft is one thing to say, before it is approved or has a time. Nothing here reaches the publishing pipeline yet.
+
+| Table | Holds |
+|---|---|
+| `drafts` | `account_id` (default `local`, as on `posts`), `title`, `revision`, `created_at`, `updated_at`, `deleted_at` |
+| `draft_versions` | The text for one family of networks: `draft_id`, `family`, `text`. One row per draft and family. Only `short` (X, Bluesky) exists today, so a draft has one row; more families are more rows and a wider check constraint |
+
+| Route | Does |
+|---|---|
+| `POST /api/drafts {id?, title?, text?}` | Saves a new draft. The caller may choose the `id` (a UUID): the same request sent again answers the first draft (200) and makes no second one |
+| `GET /api/drafts` | The account's drafts, newest edit first, each with the first 140 characters of its text. At most 200, no pages yet |
+| `GET /api/drafts/:id` | One draft: `id`, `title`, `text`, `revision`, `createdAt`, `updatedAt` |
+| `PATCH /api/drafts/:id {title?, text?, revision}` | Saves a change to the revision the caller read |
+| `DELETE /api/drafts/:id` | Sets `deleted_at`. The row stays and is hidden from every read |
+
+Rules, each with a test (`apps/api/test/drafts.test.ts`):
+
+- **Account.** `currentAccount()` (`account.ts`) answers `local` until sign-in exists. Every draft query (`drafts.ts`) takes the account and puts it in its `WHERE`, so an id that is not the account's answers "not found", the same as a deleted or missing one.
+- **Two saves at once: a stale save is refused.** `revision` goes up by one on every save. A save runs `UPDATE … WHERE revision = $n` in a transaction, so of several saves made at the same moment one wins and the others answer 409 with a plain sentence. The composer then asks the person which text to keep. A newer text is never replaced without the person being told.
+- **Limits.** A title holds 120 characters and a text 10,000. The API refuses more in plain words, and a check constraint on each column is the backstop. The 280 the composer counts against is a constant in `apps/web/lib/drafts.ts` until the network rules exist.
+
+The composer (`apps/web/components/composer.tsx`) saves 0.8 seconds after typing stops, one save at a time. Until the API has the text it is also kept in the browser's local storage, so a failed save, a reload or a closed tab loses nothing; the kept text is sent again when the draft is next opened.
 
 ## Queue
 
@@ -65,12 +90,17 @@ TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Sup
 
 There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. It takes up to two values, so a rotation drops no request. A self-hosted copy leaves it unset.
 
+The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` and `/api/drafts/<id>`, adds the secret header from `PROXY_SECRET`, and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
+
 ## Load test
 
 `apps/api/loadtest/` runs the compiled worker against real Postgres and an out-of-process fake network that keeps a ledger, with faults (`kill -9`, Postgres restart, dropped connections, two workers at once). Brief, targets and results: `docs/load-test.md`.
 
 ## Known gaps
 
+- A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
+- The list of drafts has no pages (200 at most) and the web app has no tests of its own; its rules live in the API, which is tested.
+- New tables are not given row-level security by their migration. On the hosted copy it is turned on by hand, as for the first three tables.
 - The claim lives on `posts`; it moves to post targets (one per connected account) when sign-in and connections exist. The first migration was regenerated on 19 Nov, which is fine only because no database is deployed yet.
 - Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
 - A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet.

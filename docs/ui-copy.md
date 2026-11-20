@@ -59,6 +59,10 @@ Every message about a post uses one of these, word for word:
 | Product | What the person markets | project, workspace |
 | Source | Where drafts come from, named in sentences: "your GitHub repository" | feed, input |
 | Draft | Text not approved yet | suggestion |
+| Title | A draft's name. Only the person sees it | name, subject |
+| Untitled draft | A draft with no title yet | (blank), no name |
+| Saving…, Saved, Not saved yet | Whether Builtiz has the draft's newest text | synced, stored, autosaved |
+| Delete draft, Keep draft | Remove a draft from the person's drafts, or leave it | discard, remove, trash |
 | Post | An approved item with a time. "The X version" is its text for X | target, job, tweet |
 | post (verb) | Put it on a network | publish, go out, go live, send |
 | Approve | Say yes to a draft. It then gets a time | accept, OK |

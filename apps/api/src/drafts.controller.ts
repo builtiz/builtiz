@@ -19,6 +19,8 @@ import { createDraft, deleteDraft, listDrafts, readDraft, updateDraft, type Draf
 import { DB } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The largest number the `revision` column holds. A larger one cannot name a real save. */
+const REVISION_MAX = 2_147_483_647;
 const TEXT_MAX_WORDS = DRAFT_TEXT_MAX.toLocaleString('en-US');
 
 function notFound(): NotFoundException {
@@ -90,7 +92,7 @@ export class DraftsController {
   async update(@Param('id') id: string, @Body() body: unknown): Promise<DraftView> {
     const { fields, title, text } = parseContent(body);
     const { revision } = fields;
-    if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) {
+    if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1 || revision > REVISION_MAX) {
       throw new BadRequestException(
         'The request did not say which save of the draft it changes, so nothing was saved. Send `revision` as the number from your last read.',
       );
