@@ -1,4 +1,4 @@
-import { jobRuns, type Database } from '@builtiz/db';
+import { jobRuns, logText, type Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 
 /** How often the worker says it is alive. The status check fails after 2 minutes of silence. */
@@ -21,7 +21,7 @@ export async function recordRun(db: Database, name: string, periodSeconds: numbe
 export function startHeartbeat(db: Database, intervalMs = HEARTBEAT_SECONDS * 1000): () => void {
   const beat = () => {
     recordRun(db, 'worker', HEARTBEAT_SECONDS).catch((error: unknown) => {
-      console.error(`[worker] heartbeat failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`[worker] heartbeat failed: ${logText(error)}`);
     });
   };
   beat();

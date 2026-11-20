@@ -1,4 +1,5 @@
-import { createDb } from '@builtiz/db';
+import { createDb, logText } from '@builtiz/db';
+import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { testDatabaseUrl } from './helpers.js';
 
@@ -24,6 +25,23 @@ describe('database pool', () => {
     } finally {
       await handle.pool.end();
       await admin.pool.end();
+    }
+  });
+});
+
+describe('log lines for database errors', () => {
+  it('say what went wrong without the statement or its values', async () => {
+    const { db, pool } = createDb(testDatabaseUrl(), 1);
+    try {
+      const error = await db
+        .execute(sql`select ${'a private post'}::text, 1 / 0`)
+        .then(() => undefined, (e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('a private post');
+      const line = logText(error);
+      expect(line).toBe('division by zero');
+    } finally {
+      await pool.end();
     }
   });
 });

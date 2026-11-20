@@ -1,4 +1,4 @@
-import { inTransaction, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus } from '@builtiz/db';
+import { inTransaction, logText, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { SendError } from './http-client.js';
@@ -151,7 +151,7 @@ async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
       return await write();
     } catch (error) {
       if (Date.now() + wait > deadline) throw error;
-      console.error(`[publish] could not record an outcome, retrying in ${wait / 1000} s: ${(error as Error).message}`);
+      console.error(`[publish] could not record an outcome, retrying in ${wait / 1000} s: ${logText(error)}`);
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }

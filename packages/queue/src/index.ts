@@ -65,7 +65,14 @@ export interface QueueOptions {
 /** Heartbeat, expiry and the 5-minute ceiling for publish jobs. */
 const PUBLISH_SETTINGS = {
   policy: 'singleton', // one active job per singletonKey (the account), enforced by a unique index
-  retryLimit: 0, // a create runs once; a "not sent" outcome schedules a fresh job instead
+  // A run that throws, or whose worker lost it (it died, or the database handed out the job after
+  // the worker had stopped waiting for the reply), runs again after 5, 10, then 20 s. A repeat is
+  // harmless: the post's claim lets only one run reach the network. A "not sent" outcome does not
+  // throw; it schedules a fresh job with its back-off instead.
+  retryLimit: 3,
+  retryDelay: 5,
+  retryBackoff: true,
+  retryDelayMax: 60,
   expireInSeconds: 300, // the hard ceiling for one run; pg-boss aborts job.signal at it
   heartbeatSeconds: 90, // a run whose worker stopped beating is failed after this, plus the monitor interval
 } as const;
@@ -91,7 +98,11 @@ function bossOptions(
   ssl: QueueSsl | undefined,
   extra: Partial<ConstructorOptions>,
 ): ConstructorOptions {
+  // pg-boss hands its options to node-postgres as they are. These two bound a call on a
+  // frozen connection (pg-boss carries on at its next poll) and let the system notice a dead peer.
+  const passedThrough: Record<string, unknown> = { query_timeout: 60_000, keepAlive: true, keepAliveInitialDelayMillis: 10_000 };
   return {
+    ...passedThrough,
     connectionString,
     max: 4,
     ...(ssl ? { ssl } : {}),

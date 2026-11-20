@@ -42,6 +42,7 @@ Pass or fail, per scenario.
 | `kill` | 150 posts, network median 1.5 s so requests are in flight | `kill -9` the worker while it is sending; a new worker starts 3 s later, as the host would |
 | `pg-restart` | 150 posts | Postgres restarts (fast shutdown) 15 s in |
 | `drop` | 150 posts | Every database connection is terminated 15 s in |
+| `freeze` | 150 posts | 15 s in, the worker's database connection stops passing bytes without closing, for 45 s or 150 s, then resumes |
 | `overlap` | 150 posts | A second worker starts 5 s in; the first gets SIGTERM 25 s in, as in a deploy |
 | `soak` | 30 posts a minute, plus 200 due in one minute every 15 minutes, for 2 hours here and 24 hours on the hosted copy | None |
 
@@ -69,7 +70,7 @@ Each run writes `loadtest/results/<run>/report.json` (not committed), with every
 
 - **Real networks.** Their speed, limits, what their errors mean, and whether Bluesky refuses a reused record key. Each connector's research pass and recorded fixtures cover those.
 - **The hosted stack.** The Supabase pooler, TLS, a 1 GB database, a 0.5 CPU worker, and the host's own deploy timing. The test is repeated there (below).
-- **Hangs.** A database that freezes without dropping connections, or a half-open connection. Testing that needs a fault proxy such as Toxiproxy, which is a new tool and is not used here.
+- **Other slow failures.** A frozen database connection is covered by the `freeze` scenario (a small relay in `loadtest/freezable-proxy.ts`, no new tool). Not covered: a slow database that still answers, lost packets, and a freeze on the network's side.
 - **Months of data.** pg-boss keeps finished jobs 7 days; a 2-hour soak shows the growth rate, not the steady state.
 - **The API and the web app under load,** and many people signing in.
 - **Clocks on different machines.** Everything here runs on one machine and one clock.
@@ -135,8 +136,11 @@ The queue part of the publishing core (`docs/publishing-core.md`): 10 posts at o
 | `pg-restart` | 150 | 0 | 150 posted | 0.14 s / 0.73 s / 0.82 s | Yes | Postgres restarted in 0.2 s; no crash, no pause |
 | `overlap` | 150 | 0 | 150 posted | 0.22 s / 0.78 s / 0.89 s | Yes | Two workers, then the old one stopped cleanly; never more than 1 request per account |
 | `soak`, 2 hours | 5,122 (30 a minute plus 200 in one minute every 15 minutes) | 0 | 5,122 posted | 0.1 s / 0.71 s / 1.84 s | Yes | Worker memory 75 to 108 MB, growing 3.4 MB an hour after warm-up (target under 5). The worker used at most 9 connections (5 from its pool, 4 from the queue). The backlog never passed 2 jobs, so every burst cleared at once. pg-boss's tables grew 2.9 MB; finished jobs are kept 7 days |
+| `freeze`, 45 s | 150, 50 accounts | 0 | 150 posted | 21.9 s / 44.6 s / 45.0 s | Yes (no crash, none twice) | The worker's database connection stopped passing bytes for 45 s. Calls gave up at their limits and tried again; posting went on within a second of the freeze ending. The lateness is the freeze itself |
+| `freeze`, 150 s, before the retry fix | 150, 50 accounts | 0 | 150 posted | 128.6 s / 667 s / 668 s | None twice, no crash; 4 posts 11 minutes late | 4 job pick-ups sent during the freeze reached the database after the worker's 60 s reply limit, so the database handed out 4 jobs nobody was running. With no retries, pg-boss failed them when their heartbeat lapsed, 102 s later, and the 4 posts waited for the sweeper's 10-minute late drain (sent once each). Their accounts' next posts waited about 4 minutes for those jobs |
+| `freeze`, 150 s, with retries | 150, 50 accounts | 0 | 150 posted | 127.5 s / 259 s / 259 s | Yes | The same 4 jobs were lost; each ran again once, 5 s after its heartbeat lapsed, and its post went out 259 s late instead of 668 s, with no sweeper needed. The lateness is the freeze plus the 90 s heartbeat window. Publish jobs now retry up to 3 times (`docs/publishing-core.md`) |
 
-Worker memory stayed between 65 and 116 MB and the database never saw more than 14 connections from the test (worker and runner together). A first 2-hour soak was cut short by a machine restart after 31 minutes; the runner now writes every sample to disk as it goes, and the run was repeated. One measurement note: in `faults`, the network saw up to 14 requests at once and 2 for one account. Those are replies slower than the worker's 20 s timeout: the worker had already given up on them (and checked them later) while the network was still holding them open.
+Worker memory stayed between 65 and 116 MB and the database never saw more than 14 connections from the test (worker and runner together), 16 in the 150 s freeze while timed-out connections were replaced, inside the worker's budget of 12 plus 4 for its queue. A first 2-hour soak was cut short by a machine restart after 31 minutes; the runner now writes every sample to disk as it goes, and the run was repeated. One measurement note: in `faults`, the network saw up to 14 requests at once and 2 for one account. Those are replies slower than the worker's 20 s timeout: the worker had already given up on them (and checked them later) while the network was still holding them open.
 
 **Headroom.** Each worker takes at most about 10 posts a second (10 slots, one post a second each). That covers 500 posts due in one minute with 20% to spare, but not with many slow replies at once. The knobs are `PUBLISH_CONCURRENCY` and the polling interval; both cost database connections or queries, so they are set from the hosted test, not here.
 

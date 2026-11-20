@@ -6,7 +6,7 @@
  *   pnpm build
  *   DATABASE_URL=... node loadtest/run.ts <scenario> [--posts 500] [--accounts 100] ...
  *
- * Scenarios: burst, soak, kill, pg-restart, drop, overlap, all.
+ * Scenarios: burst, faults, kill, pg-restart, drop, freeze, overlap, soak, all.
  * Results go to loadtest/results/ (not committed). See docs/load-test.md.
  */
 import { spawn, type ChildProcess, execSync } from 'node:child_process';
@@ -18,6 +18,7 @@ import { createDb, inTransaction, posts, runMigrations, type DbHandle } from '@b
 import { createQueue, installQueue, type Queue } from '@builtiz/queue';
 import { check, exactlyOnceHolds, summarize, type CheckResult, type PostRow } from './check.ts';
 import type { LedgerRecord } from './fake-network-server.ts';
+import { startFreezableProxy, type FreezableProxy } from './freezable-proxy.ts';
 
 const apiDir = fileURLToPath(new URL('..', import.meta.url));
 const resultsDir = fileURLToPath(new URL('./results/', import.meta.url));
@@ -48,6 +49,8 @@ const options = {
   soakBurstPosts: opt('soak-burst-posts', 200),
   /** How long after the last due time to wait for everything to settle. */
   settleSeconds: opt('settle-seconds', 600),
+  /** How long the `freeze` scenario holds the database connection frozen. */
+  freezeSeconds: opt('freeze-seconds', 45),
   port: opt('port', 4100),
 };
 
@@ -303,6 +306,8 @@ interface ScenarioPlan {
   /** Things to do while posts are due, in seconds after the first due time. */
   events: Array<{ atSeconds: number; label: string; run: (ctx: Ctx) => Promise<void> }>;
   network?: Partial<{ latencyMedianMs: number; latencyP99Ms: number; lostReplyRate: number; refuseRate: number; slowRate: number }>;
+  /** Workers reach Postgres through a relay the scenario can freeze. */
+  viaProxy?: boolean;
 }
 
 interface Ctx {
@@ -311,6 +316,7 @@ interface Ctx {
   network: Network;
   startWorker: (name: string) => Proc;
   log: (line: string) => void;
+  proxy: FreezableProxy | null;
 }
 
 /** Waits for the fake network this run started. Another process on the port would mix two runs' ledgers. */
@@ -362,8 +368,10 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   const workers: Proc[] = [];
   let stopping = false;
   let restarts = 0;
+  const proxy = plan.viaProxy ? await startFreezableProxy(databaseUrl!) : null;
+  const workerDatabaseUrl = proxy?.url ?? databaseUrl!;
   const startWorker = (name: string): Proc => {
-    const p = startProcess(name, ['dist/worker.js'], { DATABASE_URL: databaseUrl!, FAKE_NETWORK_URL: network.url }, `${dir}${name}.log`);
+    const p = startProcess(name, ['dist/worker.js'], { DATABASE_URL: workerDatabaseUrl, FAKE_NETWORK_URL: network.url }, `${dir}${name}.log`);
     workers.push(p);
     log(`started ${name} (pid ${p.child.pid})`);
     // A worker that exits on its own (a crash) is restarted after 5 s, as the host would.
@@ -402,7 +410,7 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   })();
 
   // Events
-  const ctx: Ctx = { handle: base.handle, workers, network, startWorker, log };
+  const ctx: Ctx = { handle: base.handle, workers, network, startWorker, log, proxy };
   for (const e of [...plan.events].sort((a, b) => a.atSeconds - b.atSeconds)) {
     const wait = t0 + e.atSeconds * 1000 - Date.now();
     if (wait > 0) await sleep(wait);
@@ -440,6 +448,7 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   for (const w of workers) if (w.exitedAt === undefined) stop(w, 'SIGTERM');
   await sleep(1_500);
   stop(networkProc, 'SIGTERM');
+  await proxy?.close();
 
   const report = {
     runId,
@@ -535,6 +544,25 @@ const plans: Record<string, () => ScenarioPlan> = {
           );
           ctx.log(`terminated ${rows[0]?.n ?? 0} connections`);
         },
+      },
+    ],
+  }),
+  // The database stops answering without closing anything, as a hung server or a dead network
+  // path does, then comes back. The worker reaches it through a relay the runner can freeze.
+  freeze: () => ({
+    name: 'freeze',
+    workers: 1,
+    viaProxy: true,
+    events: [
+      {
+        atSeconds: 15,
+        label: `freeze the database connection for ${options.freezeSeconds} s`,
+        run: async (ctx) => ctx.proxy?.freeze(),
+      },
+      {
+        atSeconds: 15 + options.freezeSeconds,
+        label: 'unfreeze the database connection',
+        run: async (ctx) => ctx.proxy?.unfreeze(),
       },
     ],
   }),
@@ -646,7 +674,7 @@ async function main() {
   // The runner schedules posts the way the API does, so it uses the API's queue role.
   const queue = await createQueue(databaseUrl!, { role: 'api' });
   const names =
-    scenarioArg === 'all' ? ['burst', 'faults', 'kill', 'drop', 'overlap', ...(pgRestartCmd ? ['pg-restart'] : [])] : [scenarioArg];
+    scenarioArg === 'all' ? ['burst', 'faults', 'kill', 'drop', 'freeze', 'overlap', ...(pgRestartCmd ? ['pg-restart'] : [])] : [scenarioArg];
   const summary: Array<{ scenario: string; exactlyOnce: boolean; result: CheckResult }> = [];
   for (const name of names) {
     if (name === 'soak') {

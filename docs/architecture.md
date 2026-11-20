@@ -33,7 +33,7 @@ Only fake networks exist today: `fake-network.ts` in the same process (tests, sc
 
 | Queue | Settings |
 |---|---|
-| `publish-post` | `singleton` per account, no retries, 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
+| `publish-post` | `singleton` per account; a run that throws or is lost runs again up to 3 times, 5, 10 and 20 s later (the claim makes a repeat harmless); 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
 | `check-post` | Retries with growing waits up to an hour apart, about 6 hours in all |
 | `sweep` | Every 5 minutes, one at a time |
 
@@ -50,6 +50,8 @@ Only fake networks exist today: `fake-network.ts` in the same process (tests, sc
 | Migrations | 1, over `DIRECT_DATABASE_URL` when set | `builtiz-migrate` for the queue install |
 
 Every pool listens for its error event: a connection the database drops is logged and replaced, never a crash. On the hosted copy the worker and migrations use Supabase's direct host over its IPv4 add-on, and the API the transaction pooler (decided 19 Nov).
+
+Time limits: every pool gives up waiting for a connection after 10 seconds (the API after 2) and for a reply after 15 (the API 12, pg-boss 60), and a connection whose statement timed out is destroyed, never reused. Inside `inTransaction`, the database itself stops a statement after 10 seconds and a lock wait after 5 (`SET LOCAL`, so it also works through a transaction pooler). Migrations have no statement limit. Pools turn on TCP keep-alive.
 
 TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Supabase's certificate), every pool, pg-boss's included, connects over TLS and checks the server against that certificate and the usual public roots; TLS options written into a connection string are ignored, so they cannot weaken the check. Unset (local, CI, self-host), the connection string is used as given. `connectionSettings` in `packages/db` holds the rule.
 
@@ -70,6 +72,7 @@ There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API 
 - The claim lives on `posts`; it moves to post targets (one per connected account) when sign-in and connections exist. The first migration was regenerated on 19 Nov, which is fine only because no database is deployed yet.
 - Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
 - A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet.
+- If the connection freezes while a new post is being saved, the API cannot know whether it was saved, and answers with an error. Creating a post needs a key the caller can repeat safely; it comes with the composer's API.
 - Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
 - The API's pg-boss client connects through the transaction pooler and only sends jobs. Confirm on first deploy that sending works there.
 

@@ -8,7 +8,8 @@ async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
   // Read first, so a bad value stops the start before anything connects.
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
-  const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api');
+  // A person is waiting on the API, so it gives up sooner than the worker does.
+  const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api', { connectionTimeoutMs: 2_000, queryTimeoutMs: 12_000 });
   // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.
   const { connectionString, ssl } = connectionSettings(databaseUrl);
   const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-api-queue', ...(ssl ? { ssl } : {}) });
