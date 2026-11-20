@@ -111,6 +111,16 @@ function bossOptions(
   };
 }
 
+/**
+ * True when pg-boss refused to start because its tables are missing or older than this
+ * build: the migrations have not run yet. Any other error (the database is unreachable,
+ * a wrong password) is not something waiting fixes.
+ */
+export function isQueueNotReady(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : '';
+  return message === 'pg-boss is not installed' || message === 'pg-boss database requires migrations';
+}
+
 function logErrors(boss: PgBoss): void {
   // pg-boss reports lost connections and failed polls here and carries on.
   // Log the message and code only: the full error holds connection internals.
@@ -171,7 +181,13 @@ export async function createQueue(connectionString: string, options: QueueOption
     }),
   );
   logErrors(boss);
-  await boss.start();
+  try {
+    await boss.start();
+  } catch (error) {
+    // Close what start() opened, so a caller that waits and tries again leaks no connections.
+    await boss.stop({ graceful: false }).catch(() => {});
+    throw error;
+  }
 
   const pollingIntervalSeconds = options.pollingIntervalSeconds ?? 1;
 

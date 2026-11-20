@@ -39,6 +39,8 @@ Only fake networks exist today: `fake-network.ts` in the same process (tests, sc
 
 `migrate.js` runs the Drizzle migrations and `installQueue` (pg-boss's tables, the queues and the sweep schedule). The API's queue client only sends; the worker's supervises, with 15-second supervise and monitor intervals, and stops gracefully within 80 seconds.
 
+On the host the API's pre-deploy step runs `migrate.js`, while the worker starts on its own. The worker waits (`startup.ts`) until every migration it ships is applied and the queue is installed, checking every 5 seconds for up to 15 minutes, so new worker code never runs against older tables. A database it cannot reach is not waited out: the host restarts the worker. While it waits it writes no heartbeat, so `/api/status` reports that posting has stopped.
+
 ## Connections
 
 | Service | Pool | Name in `pg_stat_activity` |
