@@ -149,6 +149,17 @@ describe('what a draft may hold', () => {
     await http().post('/api/drafts').send({ text: '\u{1F44B}'.repeat(DRAFT_TEXT_MAX + 1) }).expect(400);
   });
 
+  it('answers a body it cannot read, or one that is too large, in plain words', async () => {
+    const broken = await http().post('/api/drafts').set('content-type', 'application/json').send('{"text": oops').expect(400);
+    expect(broken.body.message).toBe("Builtiz couldn't read the request, so nothing was changed. Send the body as JSON.");
+    const huge = await http()
+      .post('/api/drafts')
+      .send({ text: 'a'.repeat(150_000) })
+      .expect(413);
+    expect(huge.body.message).toBe('The request is too large, so nothing was changed. Send less than 100 KB.');
+    expect((await http().get('/api/drafts')).body.drafts).toHaveLength(0);
+  });
+
   it('the database itself refuses a text over the limit, whatever wrote it', async () => {
     const [row] = await handle.db.insert(drafts).values({}).returning();
     await expect(

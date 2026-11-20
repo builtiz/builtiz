@@ -1,0 +1,63 @@
+# Design system: how every screen is built
+
+As of 20 Nov 2026. Builtiz should feel like one product. That comes from one rule: **a screen is built only from the pieces below.** A screen never writes its own colors, shadows or button styles. If a screen needs something new, the piece is added here first and then used.
+
+The look is "Airy" (decided 19 Nov): a light grey canvas, white cards, one blue for the main action, and soft pastels for state. Three words: fast, calm, honest.
+
+## The layers
+
+| Layer | Where | What it is |
+| --- | --- | --- |
+| Tokens | `apps/web/app/globals.css` | Every color, radius and shadow, named once. Tailwind reads them, so a class like `bg-card` or `text-needs-you-foreground` is a token |
+| Base components | `apps/web/components/ui/` | Buttons, fields, badges, dialogs. They come from shadcn/ui (built on Radix, which handles the keyboard, focus and screen readers) and are tuned to the tokens. The code is in this repo and is ours to change |
+| Product components | `apps/web/components/` | The pieces a Builtiz screen is made of. They carry the product's rules, such as the wording pattern of a confirmation |
+| Screens | `apps/web/app/` | Arrange product components. No styling decisions of their own |
+
+Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix for base components, Lexical for the post editor. All are MIT, ISC or Apache licensed, which fits AGPL-3.0.
+
+## Tokens
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `background` | `#F2F3F7` | The canvas behind everything |
+| `card` | `#FFFFFF` | Section cards, the top bar, fields |
+| `foreground`, `ink-secondary`, `muted-foreground` | `#1B1D22`, `#4B505C`, `#6B7080` | Text, secondary text, quiet text |
+| `primary` | `#2563EB` | The main action of a screen. One blue button per screen |
+| `secondary`, `accent` | `#F2F3F7`, `#E7E9F0` | Quiet buttons, hover |
+| `posted` | `#E5F5EC` / `#1E6B45` | State: posted |
+| `scheduled` | `#EDECFF` / `#4A42B0` | State: scheduled |
+| `needs-you` | `#FFF1E6` / `#8A4A12` | State: a draft, or something only the person can settle |
+| `not-posted` | `#FDECEE` / `#A3222F` | State: not posted, not saved, and buttons that delete |
+| Radius | 10px controls, 14px top bar, 16px cards | |
+| Shadow | `0 1px 2px rgba(27,29,34,0.05)` | Cards only |
+| Type | Schibsted Grotesk, 13px base | Served from the app itself |
+
+State is always a pastel pair plus words. Color alone never carries meaning.
+
+## Product components
+
+| Component | File | Use it for |
+| --- | --- | --- |
+| `SideMenu` | `side-menu.tsx` | The menu. A row across the top on a narrow window |
+| `TopBar` | `top-bar.tsx` | The white bar on every screen: title, state, actions |
+| `Section`, `SectionHeader`, `SectionBody`, `SectionFooter` | `section.tsx` | Every white card |
+| `EmptyState` | `empty-state.tsx` | Nothing here yet, loading, or could not load: a heading, a sentence, one way forward |
+| `Notice` | `notice.tsx` | A message that needs the person, with the buttons that act on it |
+| `ConfirmDialog` | `confirm-dialog.tsx` | Before anything that can't be undone. A question that names the action, and two buttons that name what they do |
+| `PostEditor` | `post-editor.tsx` | Wherever a post's text is written |
+| `NotReady` | `not-ready.tsx` | A menu item whose screen is not built yet |
+| `Badge` (`posted`, `scheduled`, `needs-you`, `not-posted`) | `ui/badge.tsx` | Every state label |
+| `Button` (`default`, `secondary`, `outline`, `destructive`) | `ui/button.tsx` | `default` is the blue main action. `secondary` is every other button. `outline` sits on a colored notice. `destructive` deletes |
+
+## The post editor
+
+Posts are plain text: X, LinkedIn and Bluesky take no bold or italic, so the editor offers none and what is typed is what posts. The stored text is a plain string.
+
+The editor is Lexical in plain-text mode. It adds marking, not formatting: links and hashtags are shown as a network shows them, and text past the limit is marked so the person sees what to cut. It grows with the text. Later pieces (a network's own counting rules, mentions, numbered sources from AI drafting, threads) are added to this one component, so every place a post is written gets them.
+
+## Adding a piece
+
+1. Check the tables above. Use what exists.
+2. A new base component: `pnpm dlx shadcn@latest add <name>` in `apps/web`, then tune it to the tokens.
+3. A new product component: put it in `apps/web/components/`, build it from base components and tokens, and add a row here.
+4. Words follow `docs/ui-copy.md`. Keyboard focus is visible, it works at 375 pixels wide, and reduced motion is respected.

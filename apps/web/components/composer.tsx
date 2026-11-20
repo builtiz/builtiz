@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   clearBackup,
-  countCharacters,
   createDraft,
   deleteDraft,
   isNotFound,
@@ -22,6 +21,15 @@ import {
   type Backup,
   type Draft,
 } from '../lib/drafts';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { ConfirmDialog } from './confirm-dialog';
+import { EmptyState } from './empty-state';
+import { Notice } from './notice';
+import { PostEditor } from './post-editor';
+import { Section, SectionBody, SectionFooter } from './section';
 import { TopBar } from './top-bar';
 
 /** How long typing must stop before the draft is saved. */
@@ -64,10 +72,11 @@ export function Composer({ draftId }: { draftId?: string }) {
   const [keptText, setKeptText] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const countId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [confirming, setConfirming] = useState(false);
+  /** Goes up when the text is replaced from outside the editor, so the editor starts again with it. */
+  const [editorVersion, setEditorVersion] = useState(0);
   const titleId = useId();
   const textId = useId();
-  const dialogTitleId = useId();
 
   const live = useRef<Live>({
     id: draftId ?? null,
@@ -172,6 +181,8 @@ export function Composer({ draftId }: { draftId?: string }) {
   const change = useCallback(
     (next: { title?: string; text?: string }) => {
       const s = live.current;
+      // The editor also reports when nothing was typed (its first render, a click). That is not a change.
+      if ((next.title ?? s.title) === s.title && (next.text ?? s.text) === s.text) return;
       if (next.title !== undefined) {
         s.title = next.title;
         setTitle(next.title);
@@ -198,6 +209,7 @@ export function Composer({ draftId }: { draftId?: string }) {
       s.text = kept.text;
       setTitle(kept.title);
       setText(kept.text);
+      setEditorVersion((n) => n + 1);
     };
     // Going back in the browser can show this screen again under a draft's address, with no id handed in.
     const openId = draftId ?? window.location.pathname.match(/^\/drafts\/([0-9a-f-]{36})$/i)?.[1];
@@ -301,6 +313,7 @@ export function Composer({ draftId }: { draftId?: string }) {
         s.text = newest.text;
         setTitle(newest.title);
         setText(newest.text);
+        setEditorVersion((n) => n + 1);
         clearBackup(s.id);
         show('saved');
         return;
@@ -351,30 +364,39 @@ export function Composer({ draftId }: { draftId?: string }) {
     router.push('/');
   }, [router, save]);
 
+  const changeText = useCallback((next: string) => change({ text: next }), [change]);
+
   if (phase === 'missing' || phase === 'load_failed') {
     return (
       <>
         <TopBar title="Draft" />
-        <section className="card" aria-label="Draft">
+        <Section aria-label="Draft">
           {phase === 'missing' ? (
-            <div className="empty">
-              <h2>Builtiz couldn't find this draft</h2>
-              <p className="secondary">It may have been deleted.</p>
-              <Link href="/" className="button">
-                See your drafts
-              </Link>
-            </div>
+            <EmptyState
+              title="Builtiz couldn't find this draft"
+              action={
+                <Button variant="secondary" asChild>
+                  <Link href="/">See your drafts</Link>
+                </Button>
+              }
+            >
+              <p>It may have been deleted.</p>
+            </EmptyState>
           ) : (
-            <div className="empty" role="alert">
-              <h2>Builtiz couldn't load this draft</h2>
-              <p className="secondary">Nothing was changed. Check your connection, then try again.</p>
-              {keptText ? <p className="secondary">Your text that was not saved is kept in this browser.</p> : null}
-              <button type="button" className="button" onClick={() => setLoadTry((n) => n + 1)}>
-                Try again
-              </button>
-            </div>
+            <EmptyState
+              role="alert"
+              title="Builtiz couldn't load this draft"
+              action={
+                <Button variant="secondary" onClick={() => setLoadTry((n) => n + 1)}>
+                  Try again
+                </Button>
+              }
+            >
+              <p>Nothing was changed. Check your connection, then try again.</p>
+              {keptText ? <p>Your text that was not saved is kept in this browser.</p> : null}
+            </EmptyState>
           )}
-        </section>
+        </Section>
       </>
     );
   }
@@ -383,123 +405,135 @@ export function Composer({ draftId }: { draftId?: string }) {
     return (
       <>
         <TopBar title="Draft" />
-        <section className="card" aria-label="Draft" aria-busy="true">
-          <div className="empty" role="status">
-            <p className="muted">Loading this draft…</p>
-          </div>
-        </section>
+        <Section aria-label="Draft" aria-busy="true">
+          <EmptyState role="status">
+            <p className="text-muted-foreground">Loading this draft…</p>
+          </EmptyState>
+        </Section>
       </>
     );
   }
 
-  const used = countCharacters(text);
+  // Counted as the editor marks it, and close to how X counts: most emoji are 2.
+  const used = text.length;
   const over = used - SHORT_LIMIT;
   return (
     <>
-      <TopBar
-        title={title.trim() || (exists ? 'Untitled draft' : 'New draft')}
-        state={<span className="pill pill-needs-you">Draft</span>}
-      >
-        <span className="save-state" role="status">
+      <TopBar title={title.trim() || (exists ? 'Untitled draft' : 'New draft')} state={<Badge variant="needs-you">Draft</Badge>}>
+        <span role="status" className="whitespace-nowrap text-muted-foreground">
           {saveState === 'saving' ? 'Saving…' : null}
           {saveState === 'saved' ? 'Saved' : null}
           {saveState === 'waiting' ? 'Not saved yet' : null}
         </span>
         {exists ? (
-          <button type="button" className="button" onClick={() => dialog.current?.showModal()}>
+          <Button variant="secondary" onClick={() => setConfirming(true)}>
             Delete draft
-          </button>
+          </Button>
         ) : null}
       </TopBar>
 
-      <section className="card composer" aria-label="Your draft">
-        <div className="card-body">
+      <Section aria-label="Your draft" className="flex-1">
+        <SectionBody className="flex-1">
           {saveState === 'failed' ? (
-            <div className="notice notice-not-posted" role="alert">
-              <span>Builtiz couldn't save this draft. Your text is kept in this browser.</span>
-              <button type="button" className="button" onClick={tryAgain}>
-                Try again
-              </button>
-            </div>
+            <Notice
+              tone="not-posted"
+              actions={
+                <Button variant="outline" size="sm" onClick={tryAgain}>
+                  Try again
+                </Button>
+              }
+            >
+              Builtiz couldn't save this draft. Your text is kept in this browser.
+            </Notice>
           ) : null}
           {saveState === 'stale' ? (
-            <div className="notice" role="alert">
-              <span>This draft was changed somewhere else. Your text here was not saved.</span>
-              <span className="notice-actions">
-                <button type="button" className="button" onClick={() => void settle('mine')}>
-                  Save my text
-                </button>
-                <button type="button" className="button" onClick={() => void settle('theirs')}>
-                  Use the other text
-                </button>
-              </span>
-            </div>
+            <Notice
+              actions={
+                <>
+                  <Button variant="outline" size="sm" onClick={() => void settle('mine')}>
+                    Save my text
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => void settle('theirs')}>
+                    Use the other text
+                  </Button>
+                </>
+              }
+            >
+              This draft was changed somewhere else. Your text here was not saved.
+            </Notice>
           ) : null}
           {saveState === 'gone' ? (
-            <div className="notice" role="alert">
-              <span>Builtiz couldn't find this draft. It may have been deleted. Your text is still here.</span>
-              <button type="button" className="button" onClick={saveAsNew}>
-                Save as a new draft
-              </button>
-            </div>
+            <Notice
+              actions={
+                <Button variant="outline" size="sm" onClick={saveAsNew}>
+                  Save as a new draft
+                </Button>
+              }
+            >
+              Builtiz couldn't find this draft. It may have been deleted. Your text is still here.
+            </Notice>
           ) : null}
           {saveState === 'too_long' ? (
-            <div className="notice" role="alert">
-              <span>Builtiz saves at most 10,000 characters in a draft. Shorten the text, and Builtiz saves it again.</span>
-            </div>
+            <Notice>Builtiz saves at most 10,000 characters in a draft. Shorten the text, and Builtiz saves it again.</Notice>
           ) : null}
 
-          <div className="field">
-            <label className="field-label" htmlFor={titleId}>
+          <div className="flex max-w-[640px] flex-col gap-1.5">
+            <Label htmlFor={titleId} className="text-xs font-semibold text-ink-secondary">
               Title
-            </label>
-            <input
+            </Label>
+            <Input
               id={titleId}
-              className="title-input"
               type="text"
               value={title}
               maxLength={TITLE_MAX}
               placeholder="Only you see the title."
               autoComplete="off"
+              className="font-semibold placeholder:font-normal"
               onChange={(event) => change({ title: event.target.value })}
             />
           </div>
-          <div className="field field-text">
-            <label className="field-label" htmlFor={textId}>
+          <div className="flex flex-col gap-1.5">
+            <span id={textId} className="text-xs font-semibold text-ink-secondary">
               Text
-            </label>
-            <textarea
-              id={textId}
-              className="text-input"
-              value={text}
+            </span>
+            <PostEditor
+              key={editorVersion}
+              initialText={text}
+              onChange={changeText}
+              limit={SHORT_LIMIT}
               placeholder="Write what you want to say."
-              autoFocus={!draftId}
-              aria-describedby={countId}
-              onChange={(event) => change({ text: event.target.value })}
+              labelledBy={textId}
+              describedBy={countId}
+              autoFocus={!draftId && editorVersion === 0}
             />
           </div>
-        </div>
-        <div className="card-foot">
-          <span id={countId} className={over > 0 ? 'pill pill-needs-you' : 'pill'}>
+        </SectionBody>
+        <SectionFooter>
+          <Badge id={countId} variant={over > 0 ? 'needs-you' : 'secondary'}>
             {over > 0 ? `${used} of ${SHORT_LIMIT} characters, ${over} too many` : `${used} of ${SHORT_LIMIT} characters`}
+          </Badge>
+          {/* Read aloud once, at the moment the text passes the limit or comes back under it. */}
+          <span role="status" className="sr-only">
+            {over > 0 ? 'The text is now longer than 280 characters.' : null}
           </span>
-          <span className="muted">Builtiz saves as you type.</span>
-        </div>
-      </section>
+          <span className="text-muted-foreground">Builtiz saves as you type.</span>
+        </SectionFooter>
+      </Section>
 
-      <dialog ref={dialog} className="dialog" aria-labelledby={dialogTitleId} onClose={() => setDeleteFailed(false)}>
-        <h2 id={dialogTitleId}>Delete this draft?</h2>
-        <p>Builtiz removes it from your drafts. You can't undo this.</p>
-        {deleteFailed ? <p role="alert">Builtiz couldn't delete this draft. Nothing was deleted. Try again.</p> : null}
-        <div className="dialog-actions">
-          <button type="button" className="button" autoFocus onClick={() => dialog.current?.close()}>
-            Keep draft
-          </button>
-          <button type="button" className="button button-risk" disabled={deleting} onClick={() => void confirmDelete()}>
-            Delete draft
-          </button>
-        </div>
-      </dialog>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={(open) => {
+          setConfirming(open);
+          if (!open) setDeleteFailed(false);
+        }}
+        title="Delete this draft?"
+        description="Builtiz removes it from your drafts. You can't undo this."
+        confirmLabel="Delete draft"
+        keepLabel="Keep draft"
+        busy={deleting}
+        onConfirm={() => void confirmDelete()}
+        problem={deleteFailed ? "Builtiz couldn't delete this draft. Nothing was deleted. Try again." : undefined}
+      />
     </>
   );
 }
