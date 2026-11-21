@@ -158,7 +158,7 @@ describe('signed-in devices', () => {
 
     const list = await person.agent.get('/api/devices').expect(200);
     expect(list.body).toHaveLength(2);
-    expect(Object.keys(list.body[0]).sort()).toEqual(['browser', 'current', 'id', 'signedInAt', 'system']);
+    expect(Object.keys(list.body[0]).sort()).toEqual(['browser', 'current', 'id', 'lastUsedAt', 'signedInAt', 'system']);
     expect(JSON.stringify(list.body)).not.toMatch(/token/i);
     const mine = list.body.find((d: { current: boolean }) => d.current);
     const other = list.body.find((d: { current: boolean }) => !d.current);

@@ -111,6 +111,12 @@ export function createSession(deps: SessionDeps): Session {
       return null;
     }
   };
+  /**
+   * False when the browser cannot keep anything (storage switched off, blocked or full). The app must still work
+   * then: drafts open and save, only text is not kept for later, and the browser's storage is not asked who is
+   * signed in, because it cannot say.
+   */
+  let storageWorks = true;
   const writeAccount = (accountId: string | null) => {
     try {
       if (accountId === null) deps.storage?.removeItem(ACCOUNT_KEY);
@@ -118,6 +124,7 @@ export function createSession(deps: SessionDeps): Session {
     } catch {
       // A blocked store: kept text is then not offered, and nothing is lost that was not already on screen.
     }
+    storageWorks = readAccount() === accountId;
   };
 
   /** Removes every kept text of one account from this browser. */
@@ -153,7 +160,8 @@ export function createSession(deps: SessionDeps): Session {
     account: () => state.me?.accountId ?? readAccount(),
     // Asked of the browser as well as of this tab: another tab may have signed someone else in, or signed out,
     // and this tab may not have heard yet. Both must still say the owner.
-    stillSignedInAs: (owner) => Boolean(owner) && state.status !== 'signed_out' && readAccount() === owner && (state.me?.accountId ?? owner) === owner,
+    stillSignedInAs: (owner) =>
+      Boolean(owner) && state.status !== 'signed_out' && (!storageWorks || readAccount() === owner) && (state.me?.accountId ?? owner) === owner,
     unsavedTitles: () => keptTitles(deps.storage, state.me?.accountId ?? readAccount()),
 
     async check() {
@@ -169,6 +177,13 @@ export function createSession(deps: SessionDeps): Session {
       }
       if (asked !== signOuts) return;
       if (!me) {
+        // Nobody is signed in. If the browser no longer remembers an account either, someone signed out in another
+        // tab and already answered for any unsaved text: this tab forgets too. Otherwise the sign-in only ended.
+        if (state.status === 'signed_in' && storageWorks && readAccount() === null) {
+          deps.forgetDrafts();
+          work = null;
+          return set({ status: 'signed_out', me: null });
+        }
         if (state.status === 'signed_in') return session.refused();
         if (state.status !== 'ended') set({ status: 'signed_out', me: null });
         return;
@@ -184,7 +199,9 @@ export function createSession(deps: SessionDeps): Session {
       }
       // The browser's other tabs are told when the account changes here, however the sign-in happened (a password
       // in this tab, or coming back from another account's sign-in page, which is a fresh page load).
-      const changedForBrowser = readAccount() !== me.accountId;
+      // Where the browser cannot keep anything, "changed" is judged by this tab alone, so two tabs never keep
+      // telling each other about a change that is none.
+      const changedForBrowser = (storageWorks ? readAccount() : state.me?.accountId) !== me.accountId;
       writeAccount(me.accountId);
       const again = state.status === 'ended' && samePerson;
       set({ status: 'signed_in', me });
@@ -217,6 +234,8 @@ export function createSession(deps: SessionDeps): Session {
         // Still signed in at the API, so nothing here is emptied: the person can try again.
         return 'failed';
       }
+      // Again, for a check that was asked while the sign-out itself was on its way.
+      signOuts += 1;
       forgetEverything();
       work = null;
       set({ status: 'signed_out', me: null });
@@ -242,6 +261,8 @@ export function createSession(deps: SessionDeps): Session {
     // An answer still on its way from before this sign-out is no longer true, whatever this tab was doing.
     if (state.status !== 'signed_in' && state.status !== 'ended') {
       signOuts += 1;
+      // A tab that was still asking has its answer dropped, so it is told here: nobody is signed in.
+      if (state.status === 'checking') set({ status: 'signed_out', me: null });
       return;
     }
     // Signed out in another tab. That tab asked before deleting any unsaved text, of every draft and every tab,

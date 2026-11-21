@@ -373,6 +373,152 @@ describe('a draft opened by one person, after another person signs in on the bro
   });
 });
 
+describe('when asked whether a draft is still its owner\'s to send', () => {
+  async function samsTab() {
+    const b = browser();
+    b.signIn(sam);
+    const tab = b.tab();
+    await tab.session.check();
+    return { b, tab };
+  }
+  it('says no when the browser remembers someone else, though this tab has not heard', async () => {
+    const { b, tab } = await samsTab();
+    b.storage.setItem(ACCOUNT_KEY, 'acct-kim');
+    expect(tab.session.state().me).toEqual(sam);
+    expect(tab.session.stillSignedInAs('acct-sam')).toBe(false);
+  });
+  it('says no when this tab knows someone else is signed in, whatever the browser remembers', async () => {
+    const { b, tab } = await samsTab();
+    b.signIn(kim);
+    await tab.session.check();
+    b.storage.setItem(ACCOUNT_KEY, 'acct-sam');
+    expect(tab.session.stillSignedInAs('acct-sam')).toBe(false);
+  });
+  it('says no after a sign-out heard from another tab, even if the browser still remembers the account', async () => {
+    const { b, tab } = await samsTab();
+    const other = b.tab();
+    await other.session.check();
+    await other.session.signOut();
+    b.storage.setItem(ACCOUNT_KEY, 'acct-sam');
+    expect(tab.session.state().status).toBe('signed_out');
+    expect(tab.session.stillSignedInAs('acct-sam')).toBe(false);
+  });
+  it('after another tab signed out, the open draft is no longer asked to save', async () => {
+    const { b, tab } = await samsTab();
+    const held = work(true);
+    tab.session.watchUnsaved(held);
+    const other = b.tab();
+    await other.session.check();
+    await other.session.signOut({ deleteUnsaved: true });
+    b.signIn(sam);
+    await tab.session.check();
+    // Signed in again later: the earlier draft's work is gone from this tab, so nothing of it is flushed at a sign-out.
+    expect(await tab.session.signOut()).toBe('signed_out');
+    expect(held.flushed).toBe(0);
+  });
+});
+
+describe('a browser that cannot keep anything', () => {
+  function blocked() {
+    let signedIn: Me | null = sam;
+    const hearers: Array<(message: SessionMessage) => void> = [];
+    let asked = 0;
+    const tab = () => {
+      let mine: ((message: SessionMessage) => void) | undefined;
+      return createSession({
+        fetchMe: async () => {
+          asked += 1;
+          return signedIn;
+        },
+        endSession: async () => {
+          signedIn = null;
+        },
+        // Storage that throws on every use, as a browser with it switched off does.
+        storage: {
+          getItem: () => {
+            throw new Error('blocked');
+          },
+          setItem: () => {
+            throw new Error('blocked');
+          },
+          removeItem: () => {
+            throw new Error('blocked');
+          },
+          key: () => null,
+          length: 0,
+        },
+        channel: {
+          post: (message) => {
+            for (const hear of hearers) if (hear !== mine) hear(message);
+          },
+          listen: (hear) => {
+            mine = hear;
+            hearers.push(hear);
+          },
+        },
+        forgetDrafts: () => undefined,
+      });
+    };
+    return { tab, asked: () => asked };
+  }
+
+  it('still lets a person work: their drafts are theirs to open and save', async () => {
+    const { tab } = blocked();
+    const session = tab();
+    await session.check();
+    expect(session.state().status).toBe('signed_in');
+    expect(session.stillSignedInAs('acct-sam')).toBe(true);
+    expect(session.stillSignedInAs('acct-kim')).toBe(false);
+    expect(await session.signOut()).toBe('signed_out');
+    expect(session.stillSignedInAs('acct-sam')).toBe(false);
+  });
+
+  it('two tabs do not keep asking each other who is signed in', async () => {
+    const { tab, asked } = blocked();
+    const one = tab();
+    const two = tab();
+    await one.check();
+    await two.check();
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
+    // Each tab tells the other once that someone signed in, and then it is quiet.
+    const settled = asked();
+    expect(settled).toBeLessThanOrEqual(6);
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
+    expect(asked()).toBe(settled);
+  });
+});
+
+describe('with no way for tabs to talk', () => {
+  it('a tab that finds nobody signed in, and the browser remembering nobody, forgets like the tab that signed out', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const tab = b.tab();
+    await tab.session.check();
+    // Another tab signed out: the cookie is gone and the browser's memory of the account with it.
+    b.signIn(null);
+    b.storage.removeItem(ACCOUNT_KEY);
+    await tab.session.check();
+    expect(tab.session.state()).toEqual({ status: 'signed_out', me: null });
+    expect(tab.forgotten()).toBe(1);
+  });
+});
+
+describe('a tab that was still asking who is signed in', () => {
+  it('is told when another tab signs out, instead of waiting for an answer that is dropped', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const one = b.tab();
+    await one.session.check();
+    const two = b.tab();
+    const letGo = b.holdAnswers();
+    const asking = two.session.check();
+    await one.session.signOut();
+    letGo();
+    await asking;
+    expect(two.session.state()).toEqual({ status: 'signed_out', me: null });
+  });
+});
+
 describe('the next person on the same browser', () => {
   it("never sees the last person's drafts from memory, and is never offered their kept text", async () => {
     const b = browser();

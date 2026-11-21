@@ -15,6 +15,13 @@ export const CLIENT_HEADER_VALUE = 'web';
 
 export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
+/**
+ * What the proxy passes on from the browser's call: the signed-in person's cookie, where the call came from, the
+ * browser's description of itself (for the devices list), and the account the call is meant for. The last one
+ * matters: without it the API cannot refuse a call a stale tab sends under another person's cookie.
+ */
+export const PASSED_ON = ['cookie', 'origin', 'user-agent', 'x-builtiz-account'] as const;
+
 export interface Call {
   method: string;
   /** The parts of the path after `/api/`. */

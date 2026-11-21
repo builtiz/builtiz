@@ -3,6 +3,7 @@
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftPage, isDraft, type DraftPage, type DraftSummary, type Draft } from '@builtiz/contracts';
 
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
+import { currentAccount } from './current-account';
 import { refusedForNotSignedIn } from './refused';
 
 /** The shapes the API answers in, shared with the API so the two cannot drift apart. */
@@ -29,9 +30,9 @@ export class ApiProblem extends Error {
 }
 
 /** The header in which a call names the account it is meant for. The API refuses a call meant for another account. */
-const ACCOUNT_HEADER = 'x-builtiz-account';
+export const ACCOUNT_HEADER = 'x-builtiz-account';
 
-async function send(path: string, init?: RequestInit, account?: string | null): Promise<Response> {
+async function send(path: string, init?: RequestInit, account: string | null = currentAccount()): Promise<Response> {
   const response = await fetch(`/api/drafts${path}`, {
     ...init,
     // Every call that changes something says it comes from this app's own pages (lib/proxy-rules.ts).

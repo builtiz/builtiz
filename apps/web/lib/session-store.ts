@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import { forgetOpenedDrafts } from './draft-saver';
 import { resetDraftsStore } from './drafts-store';
 import { ACCOUNT_KEY } from './browser-keys';
+import { readAccountWith } from './current-account';
 import { createSession, type Session, type SessionMessage, type SessionState } from './session';
 import { endSession, fetchMe } from './sign-in-api';
 
@@ -35,6 +36,7 @@ function build(): Session {
   });
   // Another tab signing in or out changes what the browser remembers. This tab asks again, even if the message
   // between tabs did not arrive.
+  readAccountWith(() => made.account());
   window.addEventListener('storage', (event) => {
     if (event.key === ACCOUNT_KEY) void made.check();
   });

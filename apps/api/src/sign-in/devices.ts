@@ -20,11 +20,11 @@ export function nameDevice(userAgent: string | null): { browser: string; system:
  */
 export async function listDevices(db: Database, userId: string, currentToken: string, now = new Date()): Promise<Device[]> {
   const rows = await db
-    .select({ id: authSessions.id, token: authSessions.token, userAgent: authSessions.userAgent, createdAt: authSessions.createdAt })
+    .select({ id: authSessions.id, token: authSessions.token, userAgent: authSessions.userAgent, createdAt: authSessions.createdAt, updatedAt: authSessions.updatedAt })
     .from(authSessions)
     .where(and(eq(authSessions.userId, userId), gt(authSessions.expiresAt, now)))
     .orderBy(desc(authSessions.createdAt));
-  return rows.map((row) => ({ id: row.id, ...nameDevice(row.userAgent), signedInAt: row.createdAt.toISOString(), current: row.token === currentToken }));
+  return rows.map((row) => ({ id: row.id, ...nameDevice(row.userAgent), signedInAt: row.createdAt.toISOString(), lastUsedAt: row.updatedAt.toISOString(), current: row.token === currentToken }));
 }
 
 /** Signs one other device out. False when it is not this person's, is this device, or is already gone. */

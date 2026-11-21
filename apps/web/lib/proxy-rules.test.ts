@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clientAddress, isJson, planCall, type Call } from './proxy-rules';
+import { clientAddress, isJson, PASSED_ON, planCall, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -103,6 +103,12 @@ describe("the caller's address", () => {
     expect(clientAddress(null, 1)).toBeUndefined();
     expect(clientAddress('not an address; drop table', 1)).toBeUndefined();
     expect(clientAddress('203.0.113.9', Number.NaN)).toBeUndefined();
+  });
+});
+
+describe('what is passed on with a call', () => {
+  it('includes the cookie and the account the call is meant for, which the API checks against each other', () => {
+    expect([...PASSED_ON].sort()).toEqual(['cookie', 'origin', 'user-agent', 'x-builtiz-account']);
   });
 });
 

@@ -18,6 +18,12 @@ import { CardMessage, Field, PasswordInput, useSignInOptions } from './sign-in/p
 
 const PASSWORD_MIN = 10;
 
+/** When a device was last used, as exactly as it is known: a sign-in is marked as used once a day. */
+function lastUsed(time: string): string {
+  const days = Math.floor((Date.now() - new Date(time).getTime()) / (24 * 60 * 60 * 1000));
+  return days < 2 ? 'Used in the last 2 days.' : `Last used about ${days} days ago.`;
+}
+
 /** Settings, Security: the password, the signed-in devices, and the ways to sign in. One column, one section each. */
 export function SettingsSecurity() {
   const { me } = useSession();
@@ -145,7 +151,7 @@ function DevicesSection({ devices, onChanged }: { devices: Device[] | null | und
             <li key={device.id} className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b py-2 last:border-b-0">
               <span className="text-body">
                 {device.browser} on {device.system}
-                <span className="ml-2 text-muted-foreground">Signed in {ago(device.signedInAt)}</span>
+                <span className="ml-2 text-muted-foreground">Signed in {ago(device.signedInAt)}. {lastUsed(device.lastUsedAt)}</span>
               </span>
               {device.current ? (
                 <Badge variant="posted">This device</Badge>

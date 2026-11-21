@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server';
-import { CLIENT_HEADER, clientAddress, isJson, planCall } from '../../../lib/proxy-rules';
+import { CLIENT_HEADER, clientAddress, isJson, PASSED_ON, planCall } from '../../../lib/proxy-rules';
 
 /**
  * The web app's proxy to the API. Browsers call the web app's own address, so
@@ -73,9 +73,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   const secret = process.env.PROXY_SECRET;
   if (secret) headers.set('x-builtiz-proxy-secret', secret);
   if (plan.hasBody) headers.set('content-type', 'application/json');
-  // The signed-in person's cookie, and where the call came from, so the API can check both itself.
-  // Also the account a call is meant for, which the API checks against the signed-in person (lib/owned-work.ts).
-  for (const name of ['cookie', 'origin', 'user-agent', 'x-builtiz-account']) {
+  for (const name of PASSED_ON) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }

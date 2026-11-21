@@ -515,9 +515,10 @@ describe('a second signed-in person', () => {
     // What a tab left open by the first person would send after the second person signed in on the same browser.
     const stale = (call: ReturnType<typeof someoneElse.agent.post>) => call.set('x-builtiz-account', me.accountId);
     const planted = await stale(someoneElse.agent.post('/api/drafts')).send({ id: randomUUID(), title: "the first person's unsaved words" });
-    expect(planted.status).toBe(409);
+    expect(planted.status).toBe(403);
     expect(planted.body.message).toBe('This was meant for another account than the one signed in now, so nothing was changed.');
-    expect((await stale(someoneElse.agent.get('/api/drafts')).send()).status).toBe(409);
+    expect((await stale(someoneElse.agent.get('/api/drafts')).send()).status).toBe(403);
+    expect((await stale(someoneElse.agent.delete(`/api/drafts/${randomUUID()}`)).send()).status).toBe(403);
     expect((await someoneElse.agent.get('/api/drafts').expect(200)).body.drafts).toEqual([]);
     // Named rightly, the same call works; and naming no account is as before.
     await someoneElse.agent.post('/api/drafts').set('x-builtiz-account', someoneElse.accountId).send({ title: 'mine' }).expect(201);

@@ -1,7 +1,7 @@
 import type { CanActivate, ExecutionContext } from '@nestjs/common';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Database } from '@builtiz/db';
-import { ConflictException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { notSignedIn, SIGNED_IN, type SignedIn } from '../account.js';
 import { NOT_THROUGH_THE_APP } from '../proxy-secret.js';
 import { accountOf, ensureAccountFor } from './accounts.js';
@@ -61,7 +61,7 @@ export class SignedInGuard implements CanActivate {
     // whatever the tab believes.
     const meantFor = request.headers[ACCOUNT_HEADER];
     if (meantFor !== undefined && meantFor !== accountId) {
-      throw new ConflictException('This was meant for another account than the one signed in now, so nothing was changed.');
+      throw new ForbiddenException('This was meant for another account than the one signed in now, so nothing was changed.');
     }
     const who: SignedIn = { userId: session.user.id, accountId, email: session.user.email, name: session.user.name, sessionToken: session.session.token };
     (request as unknown as Record<symbol, SignedIn>)[SIGNED_IN] = who;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { KeptText } from './draft-saver';
-import { keptStore } from './kept-text';
+import { keptStore, keptTitles } from './kept-text';
 import { NotThisAccount, ownedBy } from './owned-work';
 
 function storage() {
@@ -76,6 +76,19 @@ describe('kept text is kept for the account that typed it', () => {
     sams.write('d1', words('typed while signed in'));
     sams.write(null, words('a new draft'));
     expect(store.items.size).toBe(0);
+  });
+
+  it('lists only text a person could get back, and removes what is too old or cannot be read', () => {
+    const store = storage();
+    const full = { ...store, key: (i: number) => [...store.items.keys()][i] ?? null, get length() { return store.items.size; } };
+    keptStore('acct-sam', store).write('d1', { ...words('still good'), title: 'Launch post' });
+    keptStore('acct-sam', store).write(null, { ...words('no title yet'), title: '' });
+    store.items.set('builtiz:draft:acct-sam:old', JSON.stringify({ id: 'old', title: 'Old', text: 'x', revision: 1, at: Date.now() - 31 * 24 * 60 * 60 * 1000 }));
+    store.items.set('builtiz:draft:acct-sam:broken', 'not what the saver writes');
+    store.items.set('builtiz:draft:acct-kim:d9', JSON.stringify({ id: 'd9', title: "Kim's", text: 'x', revision: 1, at: Date.now() }));
+    expect(keptTitles(full, 'acct-sam').sort()).toEqual(['Launch post', 'Untitled draft']);
+    expect([...store.items.keys()].sort()).toEqual(['builtiz:draft:acct-kim:d9', 'builtiz:draft:acct-sam:d1', 'builtiz:draft:acct-sam:new']);
+    expect(keptTitles(full, null)).toEqual([]);
   });
 
   it('with nobody signed in, keeps nothing and offers nothing', () => {
