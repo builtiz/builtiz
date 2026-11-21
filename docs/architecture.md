@@ -7,7 +7,7 @@ As of 20 Nov 2026. The decision and costs are in the Decision Register and Bluep
 | Piece | Where | What it does |
 |---|---|---|
 | Web app | `apps/web` (Next.js) | What users see. Hosted on Vercel. The app frame and Write, which shows the list of drafts and the open draft side by side (one at a time on a narrow window); the other menu items open a page that says it is not ready. Every screen is built from shared components on one set of tokens (`docs/design-system.md`): Tailwind 4, shadcn/ui on Radix, and Lexical for the post editor. |
-| API | `apps/api/src/main.ts` (NestJS) | HTTP API under `/api`. Saves drafts; creates posts and schedules them. |
+| API | `apps/api/src/main.ts` (NestJS) | HTTP API under `/api`. Signs people in; saves drafts; creates posts and schedules them. |
 | Worker | `apps/api/src/worker.ts` | Same code and image as the API, different command. Takes due jobs and publishes. |
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
 | Database | `packages/db` (Drizzle, Postgres) | Schema, client, migrations. |
@@ -34,7 +34,7 @@ A draft is one thing to say, before it is approved or has a time. Nothing here r
 
 | Table | Holds |
 |---|---|
-| `drafts` | `account_id` (default `local`, as on `posts`), `title`, `revision` (the count of saves), `created_at`, `updated_at` (to the millisecond), `deleted_at`. Indexed by account, edit time and id for the list |
+| `drafts` | `account_id` (a link to `accounts`, with no default, so a draft saved with no account fails loudly), `title`, `revision` (the count of saves), `created_at`, `updated_at` (to the millisecond), `deleted_at`. Indexed by account, edit time and id for the list |
 | `draft_texts` | The words for one family of networks (networks that take the same kind of text): `draft_id`, `network_family`, `text`. One row per draft and family. Only `short` (X, Bluesky) exists today, so a draft has one row; more families are more rows and a wider check constraint |
 
 | Route | Does |
@@ -48,7 +48,7 @@ A draft is one thing to say, before it is approved or has a time. Nothing here r
 
 Rules, each with a test (`apps/api/test/drafts.test.ts`):
 
-- **Account.** `currentAccount()` (`account.ts`) answers `local` until sign-in exists. Every draft query (`drafts.ts`) takes the account and puts it in its `WHERE`, so an id that is not the account's answers "not found", the same as a deleted or missing one.
+- **Account.** `currentAccount(request)` (`account.ts`) answers the signed-in person's account. Every draft query (`drafts.ts`) takes the account and puts it in its `WHERE`, so an id that is not the account's answers "not found", the same as a deleted or missing one.
 - **Two saves at once: a save from an older copy is refused.** `revision` counts the saves and goes up by one on each. It is not a history: earlier words are not kept. A save runs `UPDATE … WHERE revision = $n` in a transaction, so of several saves made at the same moment one wins and the others answer 409 with a plain sentence. The API never replaces a newer text with an older copy. The composer then asks the person which text to keep, showing the other text; the saver's tests cover that choice.
 - **Limits.** A title holds 120 characters and a text 10,000, counted as the database counts them (an emoji is 1 or more). The API refuses more in plain words, and a check constraint on each column is the backstop. Text the database cannot hold (a NUL character, half of an emoji) is refused the same way. The 280 the composer counts against is a constant in `apps/web/lib/drafts-api.ts` until the network rules exist; the editor marks the text past it.
 
@@ -88,11 +88,54 @@ TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Sup
 
 `GET /api/status` says whether posting is working, by the database clock. It answers 503 with plain sentences when the worker's heartbeat is over 2 minutes old (the worker writes one every 30 seconds to `job_runs`), when a scheduled post has waited more than 10 minutes past its time (back-off waits are not counted), or when the sweeper has not run for 10 minutes. It also reports how many posts are being posted and how many are being checked. It is open like the other health paths, for an uptime check and a container health check. `status.ts` holds the rules, `job-runs.ts` the heartbeat.
 
+## Sign-in
+
+Sign-in is built on Better Auth (1.7.27, pinned, core only), which runs inside the API (`apps/api/src/sign-in/`). It was built on 20 Nov 2026 after comparing about 20 libraries and services: every one that needs less code is a hosted service or a separate server, and a self-hosted copy must need only the app container and Postgres.
+
+| Table | Holds |
+|---|---|
+| `auth_users` | A person who can sign in: `name`, `email` (one per person), `email_confirmed`, `image` |
+| `auth_sessions` | One signed-in browser: `user_id`, `token`, `expires_at`, `ip_address`, `user_agent`. Deleting the row signs that browser out at once |
+| `auth_sign_in_methods` | One way a person signs in: a password (hashed), or a network. `method` is `credential` or the network's name, `method_user_id` the person's id there. Better Auth calls this table `account`; here that word means whose data it is |
+| `auth_one_time_codes` | A code or link that works once and expires: the first-person code and password-reset links, stored hashed |
+| `auth_rate_limits` | How many times an address tried something lately |
+| `accounts` | Whose data it is. Drafts and posts belong to an account, so a team can share one later |
+| `memberships` | Which person may use which account: `user_id`, `account_id`, `role` (`owner`). One account per person today |
+
+The `auth_` tables are Better Auth's. In `packages/db/src/schema.ts` their property names are the library's, because it reads them by those names; their column names are ours.
+
+| Route | Does |
+|---|---|
+| `/api/auth/…` | Better Auth's own routes: sign in and out, create an account, confirm an email, reset or change a password, the signed-in devices, the networks. Six it has that Builtiz does not use are turned off (`UNUSED_PATHS`) |
+| `GET /api/me` | Who is signed in and their account: `{ user: { id, email, name }, accountId }` |
+| `GET /api/sign-in-options` | What the sign-in screen shows: `signUps` (`open`, `set_up`, `closed`), `networks`, `email`. Open to anyone |
+| `POST /api/setup {code}` | Checks the first-person code and gives the browser 15 minutes to create the first account. Open to anyone |
+| `POST /api/password {password}` | A first password for someone who joined with a network. Only within 10 minutes of signing in; it signs out the other devices and emails the owner |
+
+Rules, each with a test (`apps/api/test/sign-in.test.ts`, `accounts.test.ts`, and the drafts tests):
+
+- **Every route needs a signed-in person,** except `/api/healthz`, `/api/readyz`, `/api/status`, `/api/sign-in-options`, `/api/setup` and Better Auth's own. `SignedInGuard` reads the cookie, checks it against `auth_sessions` on every request, and keeps who is asking on the request. Signing out, a session that ended, or a deleted device is refused at the next request. `currentAccount(request)` is the one place a route asks whose data it works on.
+- **One account per person, made when the person is.** `ensureAccountFor` runs when Better Auth creates a person. A second person cannot read, change, delete, restore, list or page into the first person's drafts, or read their posts: each answers "not found".
+- **Who may create an account is one setting,** `SIGNUPS`: `open`, `closed` or `first-person` (the default). It is checked in one place for email and for every network (`validateUserInfo` in `auth.ts`). In `first-person`, one account can be made and then sign-ups close. That account also needs a one-time code that the API writes to its log at every start while nobody has an account that can sign in (a code lasts 24 hours, and a waiting copy gets a new one each hour once it has run out), so only someone who can read the host's log becomes the owner. Typing the code gives the browser a signed pass; creating the account deletes the code's row, and only one request can delete a row, so of several people racing with the code one gets in.
+- **The same answer for a known and an unknown email,** in body and in time: a wrong password and an unknown email, a sign-up for an email that has an account (with or without mail settings), and a reset request. Emails are sent without making the caller wait, so a slow mail service does not show which emails exist. Creating an account never signs in by itself, and opening a confirmation link only confirms: the person then signs in. (The owner of an address gets an email that says they already have an account.)
+- **With mail settings, a new email-and-password account confirms its email before the first sign-in.** Google and GitHub say whether an email is confirmed; Microsoft does not, so a Microsoft sign-in confirms with us. A network joins an account that already has that email only when the network confirmed it. With no mail settings (`SMTP_URL`, `MAIL_FROM`) nobody is asked to confirm, and "Forgot password?" is not offered.
+- **A network is offered only when both of its values are set** (`GOOGLE_`, `GITHUB_`, `MICROSOFT_`, `X_`, `LINKEDIN_` with `CLIENT_ID` and `CLIENT_SECRET`). What a network gives at sign-in is stored encrypted and is not used to post: posting has its own connections.
+- **A sign-in lasts 7 days and is renewed on a day it is used.** The cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` when `APP_URL` is `https`.
+- **A call that changes something must name the web app as where it came from.** Every route that is not a read refuses a call whose `origin` is not `APP_URL` (kept the way a browser writes it): `SignedInGuard` for our own routes, and the same rule in front of Better Auth's routes (`app.module.ts`), because the library itself checks only calls that carry a cookie. Better Auth's own check stays on as well (said out loud in `auth.ts`, because the library turns it off under a test runner). So a page on another site, a sibling address or another port cannot act as the person, with or without the proxy in front. Only JSON bodies are read, on every route, the library's included, and none over 100 KB; a form is never taken for a draft, a post, a password or a sign-in.
+- **A failure inside the sign-in library is caught** and answered in our words (503), on its own routes and when a route of ours asks it who is signed in. Its log lines are cut to their own message, because they would otherwise carry a session's cookie value or an email. Left alone, one request it cannot read, or a database that does not answer, would stop the API.
+- **Where an emailed link leads is ours to say.** A reset link opens `/new-password` and a confirmation link returns to `/sign-in`, whatever the caller asked for.
+- **Changing a password always signs out the other devices,** whatever the caller asks for, and so does a reset.
+- **Guessing is slowed down** in Postgres (`auth_rate_limits`), so both API copies share the count: 5 sign-ins, 5 sign-ups and 5 password changes a minute, 3 reset or confirmation emails a minute, per caller's address. The address comes from one header that the API fills itself: behind the proxy from the proxy (taken only with the proxy's secret), otherwise from the connection. A header a caller sends is overwritten. Callers who share an address share a count: on a self-hosted copy with the web app in front and no proxy secret, that is everyone, so 5 wrong sign-ins a minute from anyone make everyone wait a minute.
+- **Drafts written before sign-in existed** belonged to the text `local`. Migration `0003_sign_in` moves them to one account with no owner. In `first-person`, the first person takes that account; on any other setting nobody does.
+- **`posts.account_id` is still text** with the default `local`, so the publishing engine and its tests did not change. The two post routes need a signed-in person, write that person's account into it and read only that account's posts. It becomes a link when posts are reworked.
+
+Email goes through one SMTP path (`mailer.ts`, nodemailer): Resend on the hosted copy, a self-hoster's own mail service elsewhere. Four emails exist, all plain text: confirm your email, reset your password, your password changed, you already have an account.
+
 ## Access
 
-There is no sign-in yet. When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. It takes up to two values, so a rotation drops no request. A self-hosted copy leaves it unset.
+When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. Better Auth's routes are behind it too. It takes up to two values, so a rotation drops no request. A self-hosted copy may leave it unset; the limits on guessing then count by the connection's address, which is the web app's own when the web app sits in front.
 
-The web app's proxy is the route `apps/web/app/api/drafts/[[...path]]/route.ts`. Browsers call the web app's own address; the route passes on only `/api/drafts` (with its search words and page mark), `/api/drafts/<id>` and `POST /api/drafts/<id>/restore`, only JSON bodies, and only calls whose `Origin` (when a browser sends one) is the web app itself. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set. It is not set on the hosted copy: with no sign-in, setting it would open the drafts to anyone who has the web app's address.
+The web app's proxy is the route `apps/web/app/api/[[...path]]/route.ts`, and what it passes on is plain code with tests (`apps/web/lib/proxy-rules.ts`). Browsers call the web app's own address, so the cookie belongs to one site. The proxy passes on only: the drafts calls (with the list's search words and page mark), `/api/me`, `/api/sign-in-options`, `/api/setup`, `/api/password`, and the Better Auth calls this app uses, by name. Nothing else under `/api` can be reached through it. It passes the cookie, the `origin` and the caller's address (the one the outermost trusted proxy added to `x-forwarded-for`, never one the caller wrote; `TRUSTED_PROXY_HOPS` says how many proxies stand in front; the default is 0, which believes no address, and the hosted web app sets 1); it passes back only JSON answers, redirects and cookies; a call whose `origin` is another site is refused; a call that changes something must also carry the header `x-builtiz-client: web`, which a form on another site cannot add, and must not be marked cross-site by the browser; only JSON bodies are passed on. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set.
 
 ## Speed
 
@@ -103,6 +146,8 @@ Measured 20 Nov 2026 on a laptop, against 100,000 drafts with 10,000 in one acco
 | A page of the list | 3 ms | Walks `drafts_account_updated_idx` and reads 51 rows. Before the index's sort order matched the query's, it sorted all 10,000 (10 ms) |
 | A search | 30 ms | Reads every draft of the account (`ILIKE`). Fine for thousands of drafts; an account with far more needs a trigram index |
 | Read one draft, save one draft | 1 ms, 2 ms | By primary key; a save updates one draft row and its one text row |
+| Checking who is signed in | about 3 ms added to each call | Measured 20 Nov on a laptop, the middle of 40 calls: a route with no check 1.0 ms, `/api/me` 3.7 ms, the drafts list 4.4 ms. The cookie's session is read with its person, then the membership |
+| Signing in with a password | about 106 ms | Nearly all of it is hashing the password, on purpose. An unknown email takes the same 106 ms, so timing does not say which emails have accounts |
 
 The web app, from a production build (gzip): 200 KB of JavaScript on any screen (React, Next.js, the shared components), 246 KB on Write, 250 KB with a draft open. The editor (84 KB) is not in that: it loads beside the request for the draft, and the text shows as plain text until it is there. A save changes one row in the browser's list and reads nothing again; search waits 200 ms after the last key.
 
@@ -116,10 +161,20 @@ The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), s
 
 ## Known gaps
 
-- Sign-in must do five things for drafts: answer the real account in `currentAccount()`; drop the `local` default on `drafts.account_id` so a forgotten account fails loudly; put the signed-in account in the browser's kept-text key (`KEPT_FOR_ACCOUNT` in `apps/web/lib/kept-text.ts`) and clear it at sign-out; and empty the two places the browser remembers drafts in memory at sign-out, the list (`apps/web/lib/drafts-store.ts`) and the drafts opened before (`opened` in `apps/web/lib/draft-saver.ts`), so the next person never sees a flash of the last person's text.
+- The web app has no sign-in screen yet: the API and the proxy are closed and ready, and the screens come in the next pull request. Until then Write shows "could not load" on a copy with this API. Two browser to-dos go with the screens: put the signed-in account in the browser's kept-text key (`KEPT_FOR_ACCOUNT` in `apps/web/lib/kept-text.ts`) and clear it at sign-out; and empty the two places the browser remembers drafts in memory at sign-out, the list (`apps/web/lib/drafts-store.ts`) and the drafts opened before (`opened` in `apps/web/lib/draft-saver.ts`), so the next person never sees a flash of the last person's text.
+- Better Auth's own routes answer refusals in Better Auth's words, with a code. The web app shows its own sentence for each code and never the library's text; a person reading those answers through an AI assistant would see the library's words. Ours replace them when AI assistants can sign in.
+- A refused sign-up is answered like a new one (so nobody learns which emails exist). So in `first-person`, a person whose 15 minutes ran out, who lost a race for the code, or whose code was replaced by a restart of the API, sees "check your email" and no email comes. Every start of the API with nobody on it writes a fresh code, so a code from an earlier start no longer works; with two API copies starting at once, both of their codes work.
+- In `first-person` on a copy that sends email, the copy closes when someone has confirmed their email or has ever been signed in. Until then the code can be used again, and using it removes any earlier try that was never confirmed and never signed in. So a mistyped email on the first try is not a dead end. One case is left: an owner who made their account before email was turned on, and whose every sign-in has since ended, no longer counts; the copy then offers set-up again to whoever can read the log. Sign in once after turning email on.
+- On a copy with `SIGNUPS=closed`, a sign-up by email is answered "check your email" like any other, and no email comes. The web app does not offer "Create account" there.
+- A confirmation link that has run out returns to `/sign-in?confirmed=1&error=…`; the screen must read `error` first. The origin rule matches one address, so a preview address of the web app, or `127.0.0.1` in place of `localhost`, cannot change anything.
+- The library's lists of signed-in devices answer each device's cookie value, so the proxy does not pass them on. The signed-in devices screen needs its own route that leaves those values out; it comes with the screens.
+- Better Auth keeps the session token in `auth_sessions` as it is, not hashed. A copy of the database is a copy of every sign-in until those rows are deleted. Sign-in at the networks X and LinkedIn is wired but untried: no keys exist yet, and X gives an email only when its app asks for that permission.
+- The limits on guessing count by address only. Limits per email (a wait that grows after wrong passwords) are not built, and `POST /api/setup` has no limit of its own (the code has about 70 bits, so guessing it is not practical).
+- No test signs in through a real or a stand-in network, so these are read from the library's code and not proven here: that the sign-up gate runs for a network sign-up, that a network joins an account only with a confirmed email, and Microsoft's confirmation. With no mail settings a Microsoft address is not confirmed by anyone. A draft row whose account is neither `local` nor a UUID would stop migration 0003; no copy has one.
+- A password reset on a copy with no mail settings needs a command, and none is written yet.
 - If a delete follows a save that did not land, the unsaved text stays in the browser for up to 30 days so Undo can bring it back.
 - Both draft tables have row-level security on with no policy, set by their migration. With no policy, only the role that owns the tables (the one that ran the migration) and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner today; no test covers another role yet. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
-- The web app's tests cover its plain code: the saving rules, the shared list, and the list's age groups and arrow-key moves. The screens themselves and the proxy's checks were checked by hand in a browser and with `curl`.
+- The web app's tests cover its plain code: the saving rules, the shared list, the list's age groups and arrow-key moves, and what the proxy passes on. The screens themselves, and the proxy's route file, were checked by hand in a browser and with `curl`.
 - The claim lives on `posts`; it moves to post targets (one per connected account) when sign-in and connections exist. The first migration was regenerated on 19 Nov, which is fine only because no database is deployed yet.
 - Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
 - A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet.

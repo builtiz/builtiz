@@ -23,12 +23,17 @@ pnpm --filter @builtiz/api worker   # worker
 pnpm test
 ```
 
-Schedule a post:
+The web app (`pnpm --filter @builtiz/web dev`, on :3001) calls the API at `API_URL`.
 
-```sh
-curl -X POST localhost:3000/api/posts -H 'content-type: application/json' \
-  -d '{"text":"hello","publishAt":"2030-01-01T09:00:00Z"}'
-```
+### The first account
+
+A new copy lets one person create an account, and then closes sign-ups by itself (`SIGNUPS=first-person`, the default). That first account needs a one-time code, so a stranger who finds the address first cannot become the owner:
+
+1. Set `APP_URL` and `BETTER_AUTH_SECRET` in `.env` (`.env.example` says how).
+2. Start the API. With nobody signed up yet, it writes a line to its log that ends with the code.
+3. Enter the code on the set-up screen, then create the account.
+
+Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. Email (`SMTP_URL`, `MAIL_FROM`) and each sign-in network are optional and are set the same way.
 
 ## Layout
 

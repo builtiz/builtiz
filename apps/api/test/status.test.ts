@@ -4,9 +4,8 @@ import type { INestApplication } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createApp } from '../src/app.module.js';
 import { recordRun, startHeartbeat } from '../src/job-runs.js';
-import { freshDb, testDatabaseUrl, waitFor } from './helpers.js';
+import { freshDb, testApp, testDatabaseUrl, waitFor } from './helpers.js';
 
 let handle: DbHandle;
 let queue: Queue;
@@ -16,8 +15,7 @@ beforeAll(async () => {
   handle = await freshDb();
   queue = await createQueue(testDatabaseUrl(), { role: 'api' });
   // With the proxy secret on, as on the hosted copy: the status check must stay reachable.
-  app = await createApp({ db: handle.db, queue, proxySecrets: ['s'.repeat(40)] });
-  await app.init();
+  app = (await testApp(handle, queue, { proxySecrets: ['s'.repeat(40)] })).app;
 });
 
 afterAll(async () => {

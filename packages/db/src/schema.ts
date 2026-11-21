@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 /** Quotes a list of words for a check constraint. The words are ours, never user input. */
 const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '));
@@ -86,6 +86,139 @@ export const jobRuns = pgTable('job_runs', {
   lastRunAt: timestamp('last_run_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * Whose data it is. Drafts, posts and later social accounts and the plan belong
+ * to an account, not to a person, so a team can share one later. A person
+ * reaches an account through `memberships`.
+ */
+export const accounts = pgTable('accounts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
+
+/**
+ * The tables below whose names start with `auth_` belong to Better Auth, the
+ * sign-in library. Their property names here are the library's own, because it
+ * reads them by those names. Their column names in the database are ours, so a
+ * person reading the database understands them without the library's docs.
+ */
+
+/** A person who can sign in. */
+export const authUsers = pgTable('auth_users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull().default(''),
+  email: text('email').notNull().unique('auth_users_email_unique'),
+  /** True once the person showed the address is theirs: by our emailed link, or a network that confirms addresses said so. */
+  emailVerified: boolean('email_confirmed').notNull().default(false),
+  image: text('image'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
+
+/** One signed-in browser. Deleting the row signs that browser out at once. */
+export const authSessions = pgTable(
+  'auth_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsers.id, { onDelete: 'cascade' }),
+    /** What the browser's cookie carries. Whoever holds it is signed in, so this table is never shown or logged. */
+    token: text('token').notNull().unique('auth_sessions_token_unique'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    ipAddress: text('ip_address'),
+    userAgent: text('user_agent'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('auth_sessions_user_id_idx').on(t.userId)],
+).enableRLS();
+
+/**
+ * One way a person signs in: a password (stored hashed, never as typed), or a
+ * network such as Google. The library calls this table `account`; here that
+ * word means whose data it is, so the table is named for what it holds.
+ */
+export const authSignInMethods = pgTable(
+  'auth_sign_in_methods',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsers.id, { onDelete: 'cascade' }),
+    /** `credential` for a password, or the network's name: `google`, `github`, `microsoft`, `twitter`, `linkedin`. */
+    providerId: text('method').notNull(),
+    /** The person's id at that method. For a password it is their own user id. */
+    accountId: text('method_user_id').notNull(),
+    password: text('password_hash'),
+    /** What the network gave us at sign-in. Stored encrypted. Builtiz does not post with these: posting has its own connections. */
+    accessToken: text('access_token'),
+    refreshToken: text('refresh_token'),
+    idToken: text('id_token'),
+    accessTokenExpiresAt: timestamp('access_token_expires_at', { withTimezone: true }),
+    refreshTokenExpiresAt: timestamp('refresh_token_expires_at', { withTimezone: true }),
+    scope: text('scope'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('auth_sign_in_methods_user_id_idx').on(t.userId),
+    uniqueIndex('auth_sign_in_methods_method_user_idx').on(t.providerId, t.accountId),
+  ],
+).enableRLS();
+
+/**
+ * A code or link that works once and expires: the code for the first account
+ * on a new copy, a password-reset link, a network sign-in in progress.
+ */
+export const authOneTimeCodes = pgTable(
+  'auth_one_time_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** What the code is for and whose it is, stored hashed where the library allows. */
+    identifier: text('purpose_and_owner').notNull(),
+    value: text('value').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('auth_one_time_codes_purpose_and_owner_idx').on(t.identifier)],
+).enableRLS();
+
+/** How many times an address tried something lately, to slow down guessing. Both copies of the API share it. */
+export const authRateLimits = pgTable('auth_rate_limits', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  key: text('key').notNull().unique('auth_rate_limits_key_unique'),
+  count: integer('count').notNull(),
+  /** When the address last tried, in milliseconds. */
+  lastRequest: bigint('last_request', { mode: 'number' }).notNull(),
+}).enableRLS();
+
+/** Which person may use which account, and as what. One owner per account today. */
+export const MEMBERSHIP_ROLES = ['owner'] as const;
+export type MembershipRole = (typeof MEMBERSHIP_ROLES)[number];
+
+export const memberships = pgTable(
+  'memberships',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsers.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    role: text('role').$type<MembershipRole>().notNull().default('owner'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.accountId] }),
+    check('memberships_role_check', sql`${t.role} in (${oneOf(MEMBERSHIP_ROLES)})`),
+    // One account per person today. Dropped when a person can belong to several.
+    uniqueIndex('memberships_user_id_idx').on(t.userId),
+    index('memberships_account_id_idx').on(t.accountId),
+  ],
+).enableRLS();
+
 /** The longest title and text a draft can hold. The API refuses longer ones in plain words; these are the backstop. */
 export const DRAFT_TITLE_MAX = 120;
 export const DRAFT_TEXT_MAX = 10_000;
@@ -101,8 +234,10 @@ export const drafts = pgTable(
   'drafts',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    /** Whose draft it is. Until sign-in exists every draft belongs to one local account, as posts do. */
-    accountId: text('account_id').notNull().default('local'),
+    /** Whose draft it is. No default: a draft saved with no account fails loudly. Deleted with its account. */
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
     title: text('title').notNull().default(''),
     revision: integer('revision').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -157,3 +292,5 @@ export type NewPost = typeof posts.$inferInsert;
 export type PublishAttempt = typeof publishAttempts.$inferSelect;
 export type DraftRow = typeof drafts.$inferSelect;
 export type DraftTextRow = typeof draftTexts.$inferSelect;
+export type AuthUser = typeof authUsers.$inferSelect;
+export type Account = typeof accounts.$inferSelect;

@@ -2,6 +2,8 @@
 
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftPage, isDraft, type DraftPage, type DraftSummary, type Draft } from '@builtiz/contracts';
 
+import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
+
 /** The shapes the API answers in, shared with the API so the two cannot drift apart. */
 export type { Draft, DraftPage, DraftSummary };
 
@@ -28,7 +30,8 @@ export class ApiProblem extends Error {
 async function send(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`/api/drafts${path}`, {
     ...init,
-    headers: init?.body ? { 'content-type': 'application/json' } : undefined,
+    // Every call that changes something says it comes from this app's own pages (lib/proxy-rules.ts).
+    headers: { ...(init?.body ? { 'content-type': 'application/json' } : {}), ...(init?.method ? { [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}) },
     cache: 'no-store',
     // A save started as the tab closes is still delivered.
     keepalive: Boolean(init?.body),

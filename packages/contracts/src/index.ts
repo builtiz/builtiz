@@ -67,3 +67,37 @@ export function isDraftPage(value: unknown): value is DraftPage {
     (value.next === null || isText(value.next))
   );
 }
+
+/** Who is signed in, and the account they work in. */
+export interface Me {
+  user: { id: string; email: string; name: string };
+  accountId: string;
+}
+
+/** The networks a person can sign in with. X is `twitter`, the sign-in library's name for it. */
+export const SIGN_IN_NETWORKS = ['google', 'github', 'microsoft', 'twitter', 'linkedin'] as const;
+export type SignInNetwork = (typeof SIGN_IN_NETWORKS)[number];
+
+/** What the sign-in screen needs to know before anyone is signed in. */
+export interface SignInOptions {
+  /** `open`: anyone may create an account. `set_up`: nobody has one yet, and the first needs the code from the log. `closed`: nobody may. */
+  signUps: 'open' | 'set_up' | 'closed';
+  /** The networks this copy is set up for, in the order to show them. */
+  networks: SignInNetwork[];
+  /** True when this copy can send email: confirming an email and "Forgot password?" exist only then. */
+  email: boolean;
+}
+
+export function isMe(value: unknown): value is Me {
+  return isRecord(value) && isRecord(value.user) && isText(value.user.id) && isText(value.user.email) && isText(value.user.name) && isText(value.accountId);
+}
+
+export function isSignInOptions(value: unknown): value is SignInOptions {
+  return (
+    isRecord(value) &&
+    (value.signUps === 'open' || value.signUps === 'set_up' || value.signUps === 'closed') &&
+    Array.isArray(value.networks) &&
+    value.networks.every((network) => (SIGN_IN_NETWORKS as readonly unknown[]).includes(network)) &&
+    typeof value.email === 'boolean'
+  );
+}

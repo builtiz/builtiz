@@ -12,6 +12,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   Res,
 } from '@nestjs/common';
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
@@ -69,8 +70,8 @@ export class DraftsController {
    * reads the following page. `total` counts every draft either way.
    */
   @Get()
-  async list(@Query('q') q: unknown, @Query('after') after: unknown): Promise<DraftPage> {
-    const account = currentAccount();
+  async list(@Req() request: object, @Query('q') q: unknown, @Query('after') after: unknown): Promise<DraftPage> {
+    const account = currentAccount(request);
     const cursor = typeof after === 'string' && after !== '' ? decodeCursor(after) : undefined;
     if (after !== undefined && after !== '' && !cursor) {
       throw new BadRequestException("Builtiz couldn't read where the last page ended. Send `after` as the `next` value from the page before.");
@@ -88,13 +89,13 @@ export class DraftsController {
    * same request again then answers the first draft instead of making a second.
    */
   @Post()
-  async create(@Body() body: unknown, @Res({ passthrough: true }) response: { status(code: number): unknown }): Promise<Draft> {
+  async create(@Req() request: object, @Body() body: unknown, @Res({ passthrough: true }) response: { status(code: number): unknown }): Promise<Draft> {
     const { fields, title, text } = parseContent(body);
     const { id } = fields;
     if (id !== undefined && (typeof id !== 'string' || !UUID.test(id))) {
       throw new BadRequestException("Builtiz couldn't read the draft's `id`, so nothing was saved. Send a UUID, or send no `id`.");
     }
-    const result = await createDraft(this.db, currentAccount(), {
+    const result = await createDraft(this.db, currentAccount(request), {
       ...(id !== undefined ? { id: id.toLowerCase() } : {}),
       ...(title !== undefined ? { title } : {}),
       ...(text !== undefined ? { text } : {}),
@@ -107,15 +108,15 @@ export class DraftsController {
   }
 
   @Get(':id')
-  async read(@Param('id') id: string): Promise<Draft> {
-    const draft = UUID.test(id) ? await readDraft(this.db, currentAccount(), id) : undefined;
+  async read(@Req() request: object, @Param('id') id: string): Promise<Draft> {
+    const draft = UUID.test(id) ? await readDraft(this.db, currentAccount(request), id) : undefined;
     if (!draft) throw notFound();
     return draft;
   }
 
   /** Saves a new title, a new text, or both. `revision` is the number from the caller's last read of the draft. */
   @Patch(':id')
-  async update(@Param('id') id: string, @Body() body: unknown): Promise<Draft> {
+  async update(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<Draft> {
     const { fields, title, text } = parseContent(body);
     const { revision } = fields;
     if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1 || revision > REVISION_MAX) {
@@ -124,7 +125,7 @@ export class DraftsController {
       );
     }
     if (!UUID.test(id)) throw notFound();
-    const result = await saveDraft(this.db, currentAccount(), id, {
+    const result = await saveDraft(this.db, currentAccount(request), id, {
       revision,
       ...(title !== undefined ? { title } : {}),
       ...(text !== undefined ? { text } : {}),
@@ -141,16 +142,16 @@ export class DraftsController {
   /** Undoes a delete: the draft is back in the list as it was. */
   @Post(':id/restore')
   @HttpCode(200)
-  async restore(@Param('id') id: string): Promise<Draft> {
-    const draft = UUID.test(id) ? await restoreDraft(this.db, currentAccount(), id) : undefined;
+  async restore(@Req() request: object, @Param('id') id: string): Promise<Draft> {
+    const draft = UUID.test(id) ? await restoreDraft(this.db, currentAccount(request), id) : undefined;
     if (!draft) throw notFound();
     return draft;
   }
 
   @Delete(':id')
   @HttpCode(204)
-  async delete(@Param('id') id: string): Promise<void> {
-    const deleted = UUID.test(id) && (await deleteDraft(this.db, currentAccount(), id));
+  async delete(@Req() request: object, @Param('id') id: string): Promise<void> {
+    const deleted = UUID.test(id) && (await deleteDraft(this.db, currentAccount(request), id));
     if (!deleted) throw notFound();
   }
 }

@@ -1,0 +1,59 @@
+import type { CanActivate, ExecutionContext } from '@nestjs/common';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Database } from '@builtiz/db';
+import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { notSignedIn, SIGNED_IN, type SignedIn } from '../account.js';
+import { NOT_THROUGH_THE_APP } from '../proxy-secret.js';
+import { accountOf, ensureAccountFor } from './accounts.js';
+import type { SignIn } from './auth.js';
+
+/** Routes anyone may call: the host's health checks, and what the sign-in screen needs before anyone is signed in. */
+export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup']);
+
+interface HttpRequest {
+  method: string;
+  path: string;
+  headers: Record<string, string | string[] | undefined>;
+}
+interface HttpResponse {
+  append(name: string, value: string): unknown;
+}
+
+/**
+ * Every route but the open ones needs a signed-in person. The cookie is checked
+ * against the database on each request, so signing out, or deleting a
+ * signed-in device, takes effect at once.
+ */
+export class SignedInGuard implements CanActivate {
+  constructor(
+    private readonly signIn: SignIn,
+    private readonly db: Database,
+    /** The web app's own address. A call that changes something must come from there. */
+    private readonly appUrl: string,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const http = context.switchToHttp();
+    const request = http.getRequest<HttpRequest>();
+    // A call that changes something must name the web app as where it came from. A browser always says where a
+    // POST came from, so a page on any other address, a sibling address or another port included, is refused here,
+    // whether or not the proxy stands in front. Reads change nothing and are not checked.
+    if (request.method !== 'GET' && request.method !== 'HEAD' && request.headers.origin !== this.appUrl) {
+      throw new ForbiddenException(NOT_THROUGH_THE_APP);
+    }
+    if (OPEN_PATHS.has(request.path)) return true;
+    // If the sign-in library fails instead of answering (a database that does not answer), the caller gets our
+    // sentence, never the library's, and is not told they are signed out: their sign-in may be fine.
+    const found = await this.signIn.api.getSession({ headers: fromNodeHeaders(request.headers), returnHeaders: true }).catch(() => {
+      throw new ServiceUnavailableException('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+    });
+    const session = found.response;
+    if (!session) throw notSignedIn();
+    // On a day the sign-in is used it is renewed, and the browser's cookie is renewed with it.
+    for (const cookie of found.headers.getSetCookie()) http.getResponse<HttpResponse>().append('set-cookie', cookie);
+    const accountId = (await accountOf(this.db, session.user.id)) ?? (await ensureAccountFor(this.db, session.user.id));
+    const who: SignedIn = { userId: session.user.id, accountId, email: session.user.email, name: session.user.name };
+    (request as unknown as Record<symbol, SignedIn>)[SIGNED_IN] = who;
+    return true;
+  }
+}

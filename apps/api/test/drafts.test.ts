@@ -6,21 +6,22 @@ import type { INestApplication } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createApp } from '../src/app.module.js';
-import { LOCAL_ACCOUNT } from '../src/account.js';
 import { createDraft, deleteDraft, PAGE_SIZE, listDrafts, readDraft, saveDraft } from '../src/drafts.js';
-import { freshDb, testDatabaseUrl } from './helpers.js';
+import { freshDb, testApp, testDatabaseUrl, type TestPerson } from './helpers.js';
 
 let handle: DbHandle;
 let queue: Queue;
 let app: INestApplication;
 
-const OTHER_ACCOUNT = 'someone-else';
-const http = () => request(app.getHttpServer());
+/** The signed-in person these tests act as, and a second person whose drafts must stay out of reach. */
+let me: TestPerson;
+let someoneElse: TestPerson;
+/** Calls the API as the first person, with their cookie. */
+const http = () => me.agent;
 
 /** A draft that belongs to another account, written straight to the database. */
 async function otherAccountsDraft(text = 'not yours'): Promise<string> {
-  const [row] = await handle.db.insert(drafts).values({ accountId: OTHER_ACCOUNT, title: 'Private' }).returning();
+  const [row] = await handle.db.insert(drafts).values({ accountId: someoneElse.accountId, title: 'Private' }).returning();
   await handle.db.insert(draftTexts).values({ draftId: row!.id, text });
   return row!.id;
 }
@@ -28,8 +29,10 @@ async function otherAccountsDraft(text = 'not yours'): Promise<string> {
 beforeAll(async () => {
   handle = await freshDb();
   queue = await createQueue(testDatabaseUrl(), { role: 'api' });
-  app = await createApp({ db: handle.db, queue });
-  await app.init();
+  const api = await testApp(handle, queue);
+  app = api.app;
+  me = await api.person();
+  someoneElse = await api.person();
 });
 
 beforeEach(async () => {
@@ -52,10 +55,10 @@ describe('creating and reading a draft', () => {
     expect(read.body).toEqual(created.body);
   });
 
-  it('belongs to the local account and keeps its words as the text for the short network family', async () => {
+  it('belongs to the signed-in person and keeps its words as the text for the short network family', async () => {
     const created = await http().post('/api/drafts').send({ text: 'hello' }).expect(201);
     const [row] = await handle.db.select().from(drafts).where(eq(drafts.id, created.body.id));
-    expect(row?.accountId).toBe(LOCAL_ACCOUNT);
+    expect(row?.accountId).toBe(me.accountId);
     const texts = await handle.db.select().from(draftTexts).where(eq(draftTexts.draftId, created.body.id));
     expect(texts.map((t) => [t.networkFamily, t.text])).toEqual([['short', 'hello']]);
   });
@@ -162,15 +165,15 @@ describe('what a draft may hold', () => {
   });
 
   it('the database itself refuses a text over the limit, whatever wrote it', async () => {
-    const [row] = await handle.db.insert(drafts).values({}).returning();
+    const [row] = await handle.db.insert(drafts).values({ accountId: me.accountId }).returning();
     await expect(
       handle.db.insert(draftTexts).values({ draftId: row!.id, text: 'a'.repeat(DRAFT_TEXT_MAX + 1) }),
     ).rejects.toThrow();
-    await expect(handle.db.insert(drafts).values({ title: 't'.repeat(DRAFT_TITLE_MAX + 1) })).rejects.toThrow();
+    await expect(handle.db.insert(drafts).values({ accountId: me.accountId, title: 't'.repeat(DRAFT_TITLE_MAX + 1) })).rejects.toThrow();
   });
 
   it('the database holds one text for each network family of a draft', async () => {
-    const [row] = await handle.db.insert(drafts).values({}).returning();
+    const [row] = await handle.db.insert(drafts).values({ accountId: me.accountId }).returning();
     await handle.db.insert(draftTexts).values({ draftId: row!.id, text: 'one' });
     await expect(handle.db.insert(draftTexts).values({ draftId: row!.id, text: 'two' })).rejects.toThrow();
   });
@@ -259,7 +262,7 @@ describe('the list of drafts', () => {
 
 describe('the list in pages', () => {
   /** Many drafts written straight to the database, each edited one millisecond after the one before. */
-  async function seed(count: number, accountId = LOCAL_ACCOUNT): Promise<void> {
+  async function seed(count: number, accountId = me.accountId): Promise<void> {
     const start = Date.UTC(2026, 10, 1);
     const rows = await handle.db
       .insert(drafts)
@@ -287,7 +290,7 @@ describe('the list in pages', () => {
   });
 
   it('stores the edit time to the millisecond, the unit the API answers and pages in', async () => {
-    await handle.db.execute(sql`insert into drafts (title, updated_at) values ('precise', '2026-11-02 10:00:00.123456+00')`);
+    await handle.db.execute(sql`insert into drafts (account_id, title, updated_at) values (${me.accountId}, 'precise', '2026-11-02 10:00:00.123456+00')`);
     const [row] = await handle.db.select().from(drafts).where(eq(drafts.title, 'precise'));
     expect(row?.updatedAt.toISOString()).toBe('2026-11-02T10:00:00.123Z');
     const list = await http().get('/api/drafts').expect(200);
@@ -310,9 +313,9 @@ describe('the list in pages', () => {
     const same = new Date(Date.UTC(2026, 10, 2));
     const rows = await handle.db
       .insert(drafts)
-      .values(Array.from({ length: 7 }, (_, i) => ({ title: `Same ${i}`, updatedAt: same })))
+      .values(Array.from({ length: 7 }, (_, i) => ({ accountId: me.accountId, title: `Same ${i}`, updatedAt: same })))
       .returning({ id: drafts.id });
-    const first = await listDrafts(handle.db, LOCAL_ACCOUNT, { limit: 3 });
+    const first = await listDrafts(handle.db, me.accountId, { limit: 3 });
     const second = await http().get('/api/drafts').query({ after: first.next }).expect(200);
     const seen = [...first.drafts.map((d) => d.id), ...second.body.drafts.map((d: { id: string }) => d.id)];
     expect(new Set(seen).size).toBe(7);
@@ -330,9 +333,9 @@ describe('the list in pages', () => {
   });
 
   it("never pages into another account's drafts, and refuses a page mark it did not make", async () => {
-    await seed(3, OTHER_ACCOUNT);
+    await seed(3, someoneElse.accountId);
     await seed(2);
-    const theirs = await listDrafts(handle.db, OTHER_ACCOUNT, { limit: 1 });
+    const theirs = await listDrafts(handle.db, someoneElse.accountId, { limit: 1 });
     const mine = await http().get('/api/drafts').query({ after: theirs.next }).expect(200);
     expect(mine.body.drafts.every((d: { title: string }) => ['Draft 1', 'Draft 2'].includes(d.title))).toBe(true);
     expect(mine.body.total).toBe(2);
@@ -383,7 +386,7 @@ describe('searching the drafts', () => {
     const gone = await http().post('/api/drafts').send({ text: 'csv, deleted' }).expect(201);
     await http().delete(`/api/drafts/${gone.body.id}`).expect(204);
     expect((await http().get('/api/drafts').query({ q: 'csv' })).body).toEqual({ drafts: [], total: 0, next: null });
-    expect((await listDrafts(handle.db, OTHER_ACCOUNT, { search: 'csv' })).drafts.map((d) => d.excerpt)).toEqual(['secret csv plans']);
+    expect((await listDrafts(handle.db, someoneElse.accountId, { search: 'csv' })).drafts.map((d) => d.excerpt)).toEqual(['secret csv plans']);
   });
 });
 
@@ -461,29 +464,74 @@ describe("another account's draft", () => {
   });
 
   it('is kept apart in both directions by every draft function', async () => {
-    const mine = await createDraft(handle.db, 'account-a', { title: 'A', text: 'from a' });
-    const theirs = await createDraft(handle.db, 'account-b', { title: 'B', text: 'from b' });
+    const mine = await createDraft(handle.db, me.accountId, { title: 'A', text: 'from a' });
+    const theirs = await createDraft(handle.db, someoneElse.accountId, { title: 'B', text: 'from b' });
     if (mine.kind !== 'created' || theirs.kind !== 'created') throw new Error('expected two new drafts');
 
-    expect(await readDraft(handle.db, 'account-b', mine.draft.id)).toBeUndefined();
-    expect(await readDraft(handle.db, 'account-a', theirs.draft.id)).toBeUndefined();
-    expect((await saveDraft(handle.db, 'account-b', mine.draft.id, { text: 'taken', revision: 1 })).kind).toBe('not_found');
-    expect(await deleteDraft(handle.db, 'account-b', mine.draft.id)).toBe(false);
-    expect((await listDrafts(handle.db, 'account-a')).drafts.map((d) => d.id)).toEqual([mine.draft.id]);
-    expect((await listDrafts(handle.db, 'account-b')).drafts.map((d) => d.id)).toEqual([theirs.draft.id]);
+    expect(await readDraft(handle.db, someoneElse.accountId, mine.draft.id)).toBeUndefined();
+    expect(await readDraft(handle.db, me.accountId, theirs.draft.id)).toBeUndefined();
+    expect((await saveDraft(handle.db, someoneElse.accountId, mine.draft.id, { text: 'taken', revision: 1 })).kind).toBe('not_found');
+    expect(await deleteDraft(handle.db, someoneElse.accountId, mine.draft.id)).toBe(false);
+    expect((await listDrafts(handle.db, me.accountId)).drafts.map((d) => d.id)).toEqual([mine.draft.id]);
+    expect((await listDrafts(handle.db, someoneElse.accountId)).drafts.map((d) => d.id)).toEqual([theirs.draft.id]);
 
-    expect(await readDraft(handle.db, 'account-a', mine.draft.id)).toMatchObject({ text: 'from a', revision: 1 });
+    expect(await readDraft(handle.db, me.accountId, mine.draft.id)).toMatchObject({ text: 'from a', revision: 1 });
   });
 });
 
-describe('request bodies on older routes', () => {
-  it('still reads a form body, as before the API read bodies itself', async () => {
+describe('a second signed-in person', () => {
+  it("cannot read, change, delete, restore, list or page into the first person's drafts", async () => {
+    const mine = await http().post('/api/drafts').send({ title: 'Mine', text: 'only for me' }).expect(201);
+    const id = mine.body.id as string;
+    const them = someoneElse.agent;
+
+    const refusals = await Promise.all([
+      them.get(`/api/drafts/${id}`),
+      them.patch(`/api/drafts/${id}`).send({ text: 'taken', revision: 1 }),
+      them.delete(`/api/drafts/${id}`),
+      them.post(`/api/drafts/${id}/restore`).send({}),
+    ]);
+    expect(refusals.map((answer) => answer.status)).toEqual([404, 404, 404, 404]);
+    for (const answer of refusals) expect(JSON.stringify(answer.body)).not.toMatch(/only for me|Mine/);
+
+    const list = await them.get('/api/drafts').expect(200);
+    expect(list.body).toMatchObject({ drafts: [], total: 0, next: null });
+    expect((await them.get('/api/drafts?q=only').expect(200)).body.drafts).toEqual([]);
+    // A page mark made from the first person's list reads nothing of theirs.
+    for (const title of ['One', 'Two', 'Three']) await http().post('/api/drafts').send({ title }).expect(201);
+    const firstPage = await listDrafts(handle.db, me.accountId, { limit: 1 });
+    const paged = await them.get(`/api/drafts?after=${encodeURIComponent(firstPage.next!)}`).expect(200);
+    expect(paged.body.drafts).toEqual([]);
+
+    // A deleted draft of the first person cannot be brought back by the second.
+    await http().delete(`/api/drafts/${id}`).expect(204);
+    await them.post(`/api/drafts/${id}/restore`).send({}).expect(404);
+    // And the first person's draft is as they left it.
+    await http().post(`/api/drafts/${id}/restore`).send({}).expect(200);
+    expect((await http().get(`/api/drafts/${id}`).expect(200)).body).toMatchObject({ title: 'Mine', text: 'only for me', revision: 1 });
+  });
+
+  it('cannot take an id the first person already uses', async () => {
+    const id = randomUUID();
+    await http().post('/api/drafts').send({ id, text: 'first' }).expect(201);
+    const answer = await someoneElse.agent.post('/api/drafts').send({ id, text: 'second' });
+    expect(answer.status).toBe(409);
+    expect(JSON.stringify(answer.body)).not.toMatch(/first/);
+  });
+
+  it('a draft saved with no account fails loudly, in the database itself', async () => {
+    await expect(handle.db.execute(sql`insert into drafts (title) values ('nobody')`)).rejects.toThrow();
+    await expect(handle.db.execute(sql`insert into drafts (account_id, title) values (${randomUUID()}, 'no such account')`)).rejects.toThrow();
+  });
+});
+
+describe('request bodies', () => {
+  it('does not read a form body: the route sees no post in it', async () => {
     const response = await http()
       .post('/api/posts')
       .type('form')
-      .send({ text: 'from a form' })
+      .send({ text: 'from a form', publishAt: '2030-01-01T09:00:00Z' })
       .expect(400);
-    // The text was read (so the body was parsed): the refusal is about the missing time, not the text.
-    expect(response.body.message).toMatch(/time/);
+    expect(response.body.message).toMatch(/had no post in it/);
   });
 });
