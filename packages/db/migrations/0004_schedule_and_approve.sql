@@ -35,4 +35,5 @@ ALTER TABLE "posts" ADD CONSTRAINT "posts_account_id_accounts_id_fk" FOREIGN KEY
 ALTER TABLE "posts" ADD CONSTRAINT "posts_draft_id_drafts_id_fk" FOREIGN KEY ("draft_id") REFERENCES "public"."drafts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "posts_draft_live_idx" ON "posts" USING btree ("draft_id") WHERE "posts"."status" <> 'canceled';--> statement-breakpoint
 CREATE INDEX "posts_account_publish_at_idx" ON "posts" USING btree ("account_id","publish_at","id");--> statement-breakpoint
+CREATE INDEX "posts_account_status_idx" ON "posts" USING btree ("account_id","status");--> statement-breakpoint
 ALTER TABLE "posts" ADD CONSTRAINT "posts_status_check" CHECK ("posts"."status" in ('scheduled', 'publishing', 'posted', 'failed', 'unconfirmed', 'canceled'));

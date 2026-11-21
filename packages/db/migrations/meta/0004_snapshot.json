@@ -1,5 +1,5 @@
 {
-  "id": "dc3cd9b9-874c-4faa-b7e5-7eafa4a42aeb",
+  "id": "fa305399-c90d-4e36-b3a1-6cdbabd74e96",
   "prevId": "d123c404-d80a-4727-ba97-67d4d37e40e9",
   "version": "7",
   "dialect": "postgresql",
@@ -970,6 +970,27 @@
             },
             {
               "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "posts_account_status_idx": {
+          "name": "posts_account_status_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
