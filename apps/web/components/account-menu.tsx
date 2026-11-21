@@ -41,7 +41,7 @@ export function AccountMenu() {
       <DropdownMenu>
         <DropdownMenuTrigger
           aria-label={`Account: ${email}`}
-          className="ml-auto flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:mt-auto md:ml-0 md:px-2"
+          className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:mt-auto md:ml-0 md:px-2"
         >
           <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-foreground uppercase">
             {email.slice(0, 1)}
@@ -61,7 +61,7 @@ export function AccountMenu() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out and delete unsaved text?</AlertDialogTitle>
-            <AlertDialogDescription>{"This draft is not saved yet. Signing out deletes its text from this browser. You can't undo this."}</AlertDialogDescription>
+            <AlertDialogDescription>{"Some of your text is not saved yet. Signing out deletes it from this browser. You can't undo this."}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Stay signed in</AlertDialogCancel>

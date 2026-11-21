@@ -1,6 +1,11 @@
 /**
  * Unsaved text, kept in this browser's local storage so a failed save or a
  * closed tab loses nothing. One name for it everywhere: kept text.
+ *
+ * Kept text belongs to an account, and a store of kept text is made for one
+ * account and stays that account's. It never asks "who is signed in now":
+ * a draft opened by one person is kept under that person's account even if
+ * someone else has signed in on the browser since.
  */
 
 import type { KeptText } from './draft-saver';
@@ -9,67 +14,86 @@ import { ACCOUNT_KEY, KEPT_PREFIX } from './session';
 /** How long unsaved text is kept in the browser: 30 days. */
 const KEPT_FOR_MS = 30 * 24 * 60 * 60 * 1000;
 
-/**
- * Whose text is kept: the account signed in on this browser (`session.ts` remembers it). One person's unsaved
- * text is never offered to the next person on the same browser, and with nobody signed in nothing is kept or offered.
- */
-function keptFor(): string | null {
+type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+export interface KeptStore {
+  read(id: string | null): KeptText | null;
+  write(key: string | null, kept: KeptText): void;
+  clear(key: string | null): void;
+  /** After a draft is deleted: nothing kept in this browser may bring its text back. */
+  forget(id: string): void;
+}
+
+/** The kept text of one account. With no account (nobody signed in), nothing is kept and nothing is offered. */
+export function keptStore(account: string | null, storage: Storage | null): KeptStore {
+  const keyOf = (id: string | null) => (account ? `${KEPT_PREFIX}${account}:${id ?? 'new'}` : null);
+  const store: KeptStore = {
+    read(id) {
+      try {
+        const key = keyOf(id);
+        if (!key || !storage) return null;
+        const raw = storage.getItem(key);
+        const value = raw ? (JSON.parse(raw) as Partial<KeptText> & { at?: number }) : null;
+        if (!value || typeof value.title !== 'string' || typeof value.text !== 'string') return null;
+        // Old kept text is dropped, so nothing stays for good on a computer other people use.
+        if (typeof value.at === 'number' && Date.now() - value.at > KEPT_FOR_MS) {
+          storage.removeItem(key);
+          return null;
+        }
+        return {
+          id: typeof value.id === 'string' ? value.id : null,
+          title: value.title,
+          text: value.text,
+          revision: typeof value.revision === 'number' ? value.revision : null,
+        };
+      } catch {
+        return null;
+      }
+    },
+    write(id, kept) {
+      try {
+        const key = keyOf(id);
+        if (key) storage?.setItem(key, JSON.stringify({ ...kept, at: Date.now() }));
+      } catch {
+        // A full or blocked store: the text is still on screen, and the save state says if it is not saved.
+      }
+    },
+    clear(id) {
+      try {
+        const key = keyOf(id);
+        if (key) storage?.removeItem(key);
+      } catch {
+        // Nothing to clear.
+      }
+    },
+    forget(id) {
+      store.clear(id);
+      // A first save whose answer never arrived keeps its text under the "new" key, with the draft's id.
+      if (store.read(null)?.id === id) store.clear(null);
+    },
+  };
+  return store;
+}
+
+/** This browser's storage, or nothing when the browser blocks it. */
+export function browserStorage(): globalThis.Storage | null {
   try {
-    return window.localStorage.getItem(ACCOUNT_KEY);
+    return window.localStorage;
   } catch {
     return null;
   }
 }
 
-const keptKey = (id: string | null) => {
-  const account = keptFor();
-  return account ? `${KEPT_PREFIX}${account}:${id ?? 'new'}` : null;
-};
-
-export function readKept(id: string | null): KeptText | null {
+/** The account this browser is signed in as, as `session.ts` remembers it. */
+export function rememberedAccount(): string | null {
   try {
-    const key = keptKey(id);
-    if (!key) return null;
-    const raw = window.localStorage.getItem(key);
-    const value = raw ? (JSON.parse(raw) as Partial<KeptText> & { at?: number }) : null;
-    if (!value || typeof value.title !== 'string' || typeof value.text !== 'string') return null;
-    // Old kept text is dropped, so nothing stays for good on a computer other people use.
-    if (typeof value.at === 'number' && Date.now() - value.at > KEPT_FOR_MS) {
-      window.localStorage.removeItem(key);
-      return null;
-    }
-    return {
-      id: typeof value.id === 'string' ? value.id : null,
-      title: value.title,
-      text: value.text,
-      revision: typeof value.revision === 'number' ? value.revision : null,
-    };
+    return browserStorage()?.getItem(ACCOUNT_KEY) ?? null;
   } catch {
     return null;
   }
 }
 
-export function writeKept(key: string | null, kept: KeptText): void {
-  try {
-    const storeKey = keptKey(key);
-    if (storeKey) window.localStorage.setItem(storeKey, JSON.stringify({ ...kept, at: Date.now() }));
-  } catch {
-    // A full or blocked store: the text is still on screen, and the save state says if it is not saved.
-  }
-}
-
-/** After a draft is deleted: nothing kept in this browser may bring its text back. */
+/** After a draft is deleted from a list: forget its kept text, for the account signed in now. */
 export function forgetKept(id: string): void {
-  clearKept(id);
-  // A first save whose answer never arrived keeps its text under the "new" key, with the draft's id.
-  if (readKept(null)?.id === id) clearKept(null);
-}
-
-export function clearKept(key: string | null): void {
-  try {
-    const storeKey = keptKey(key);
-    if (storeKey) window.localStorage.removeItem(storeKey);
-  } catch {
-    // Nothing to clear.
-  }
+  keptStore(rememberedAccount(), browserStorage()).forget(id);
 }

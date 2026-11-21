@@ -7,6 +7,7 @@ import { Notice } from '@/components/notice';
 import { Section, SectionBody } from '@/components/section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { fetchSignInOptions, networkSignInAddress } from '@/lib/sign-in-api';
 import { UNREACHABLE } from '@/lib/sign-in-words';
 import { NETWORK_NAMES, NetworkMark } from './network-marks';
@@ -22,8 +23,9 @@ export function SignInCard({ title, children }: { title: string; children: React
     if (placed.current) return;
     const first = card.current?.querySelector<HTMLElement>('[data-first-field]');
     if (!first) return;
-    placed.current = true;
     first.focus();
+    // A field that is not shown yet cannot take the cursor. It is tried again when the card next changes.
+    placed.current = document.activeElement === first;
   });
   return (
     <Section ref={card}>
@@ -142,13 +144,13 @@ export function useSignInOptions(): SignInOptions | null | undefined {
   return options;
 }
 
-/** The grey shapes of a card while its options are being asked, so nothing jumps. */
+/** The grey shapes of a card while its options are being asked. They stand where the form will be, so nothing jumps. */
 export function CardLoading() {
   return (
-    <div aria-hidden="true" className="flex flex-col gap-3">
-      <div className="h-10 animate-pulse rounded-lg bg-secondary motion-reduce:animate-none" />
-      <div className="h-10 animate-pulse rounded-lg bg-secondary motion-reduce:animate-none" />
-      <div className="h-10 animate-pulse rounded-lg bg-secondary motion-reduce:animate-none" />
+    <div aria-hidden="true" className="flex flex-col gap-3.5">
+      <Skeleton className="h-10 w-full" />
+      <Skeleton className="h-10 w-full" />
+      <Skeleton className="h-10 w-full" />
     </div>
   );
 }

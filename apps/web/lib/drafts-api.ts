@@ -3,6 +3,7 @@
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftPage, isDraft, type DraftPage, type DraftSummary, type Draft } from '@builtiz/contracts';
 
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
+import { refusedForNotSignedIn } from './refused';
 
 /** The shapes the API answers in, shared with the API so the two cannot drift apart. */
 export type { Draft, DraftPage, DraftSummary };
@@ -27,12 +28,6 @@ export class ApiProblem extends Error {
   }
 }
 
-let onRefused: (() => void) | undefined;
-/** The session asks to be told when a call is refused for not being signed in. */
-export function tellWhenRefused(tell: () => void): void {
-  onRefused = tell;
-}
-
 async function send(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`/api/drafts${path}`, {
     ...init,
@@ -43,7 +38,7 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
     keepalive: Boolean(init?.body),
   });
   // Refused for not being signed in: the session decides what that means (signed out, or ended while working).
-  if (response.status === 401) onRefused?.();
+  if (response.status === 401) refusedForNotSignedIn();
   if (!response.ok) throw new ApiProblem(response.status);
   return response;
 }

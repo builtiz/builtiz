@@ -12,8 +12,10 @@
  *   text, the list of drafts, and the drafts opened before.
  * - A sign-in that ended while working is not a sign-out: nothing is emptied.
  *   The draft stays on screen, and after signing in again the save is sent.
- * - Other tabs hear a sign-out at once. A tab with unsaved text keeps it on
- *   screen and asks the person to sign in again; any other tab forgets.
+ * - Unsaved text is any text of the account kept in this browser: the open
+ *   draft's, another draft's, another tab's. Sign-out asks before deleting any.
+ * - Other tabs hear a sign-out at once and forget too.
+ * - A draft's saver belongs to the account that opened it (owned-work.ts).
  */
 
 import type { Me } from '@builtiz/contracts';
@@ -88,6 +90,8 @@ export function createSession(deps: SessionDeps): Session {
   const listeners = new Set<() => void>();
   const againListeners = new Set<() => void>();
   let work: UnsavedWork | null = null;
+  /** Goes up at each sign-out. An answer to a check that was asked before it is no longer true, and is dropped. */
+  let signOuts = 0;
 
   const set = (next: SessionState) => {
     state = next;
@@ -126,6 +130,20 @@ export function createSession(deps: SessionDeps): Session {
     }
   };
 
+  /** True when any text of the account is still kept here: unsaved text of any draft, in this tab or another. */
+  const hasKept = (accountId: string | null): boolean => {
+    const storage = deps.storage;
+    if (!storage || !accountId) return false;
+    try {
+      for (let i = 0; i < storage.length; i += 1) {
+        if (storage.key(i)?.startsWith(`${KEPT_PREFIX}${accountId}:`)) return true;
+      }
+    } catch {
+      // A store that cannot be read holds nothing that could be lost by signing out.
+    }
+    return false;
+  };
+
   /** Empties what this browser remembers of the signed-in account. */
   const forgetEverything = () => {
     const accountId = state.me?.accountId ?? readAccount();
@@ -143,24 +161,33 @@ export function createSession(deps: SessionDeps): Session {
     account: () => state.me?.accountId ?? readAccount(),
 
     async check() {
+      const asked = signOuts;
       let me: Me | null;
       try {
         me = await deps.fetchMe();
       } catch {
+        if (asked !== signOuts) return;
         // Not knowing is not being signed out: nothing is emptied, and the person may try again.
         if (state.status === 'checking') set({ status: 'unreachable', me: null });
         return;
       }
+      if (asked !== signOuts) return;
       if (!me) {
         if (state.status === 'signed_in') return session.refused();
         if (state.status !== 'ended') set({ status: 'signed_out', me: null });
         return;
       }
-      // Another person signed in on this browser since: the earlier person's drafts in memory are not theirs to see.
-      const before = readAccount();
-      if (before && before !== me.accountId) deps.forgetDrafts();
+      // Another person signed in on this browser since. The earlier person's drafts in memory are not theirs to
+      // see, and a save the earlier person was holding is not theirs to send: it would put that person's text
+      // into the new person's account. The held work is dropped here (its text stays kept for its own account).
+      const before = state.me?.accountId ?? readAccount();
+      const samePerson = !before || before === me.accountId;
+      if (!samePerson) {
+        deps.forgetDrafts();
+        work = null;
+      }
       writeAccount(me.accountId);
-      const again = state.status === 'ended';
+      const again = state.status === 'ended' && samePerson;
       set({ status: 'signed_in', me });
       if (again) for (const run of againListeners) run();
     },
@@ -177,10 +204,13 @@ export function createSession(deps: SessionDeps): Session {
     },
 
     async signOut({ deleteUnsaved = false } = {}) {
-      if (!deleteUnsaved && work) {
-        await work.flush().catch(() => undefined);
-        if (work.hasUnsaved()) return 'unsaved';
+      if (!deleteUnsaved) {
+        await work?.flush().catch(() => undefined);
+        // Unsaved text is not only what is on this screen: a draft left "not saved", or open in another tab, has
+        // its text kept in the browser. Signing out would delete it, so it stops and asks, whichever draft it is.
+        if (work?.hasUnsaved() || hasKept(state.me?.accountId ?? readAccount())) return 'unsaved';
       }
+      signOuts += 1;
       try {
         await deps.endSession();
       } catch {
@@ -209,13 +239,10 @@ export function createSession(deps: SessionDeps): Session {
       void session.check();
       return;
     }
-    if (state.status !== 'signed_in') return;
-    // Signed out in another tab. Text on this screen that is not saved stays on screen, and the person is asked
-    // to sign in again. With nothing unsaved, this tab forgets like the tab that signed out.
-    if (work?.hasUnsaved()) {
-      set({ status: 'ended', me: state.me });
-      return;
-    }
+    if (state.status !== 'signed_in' && state.status !== 'ended') return;
+    // Signed out in another tab. That tab asked before deleting any unsaved text, of every draft and every tab,
+    // so nothing is kept any more and this tab forgets too: it must not go on showing a draft it cannot save.
+    signOuts += 1;
     deps.forgetDrafts();
     work = null;
     set({ status: 'signed_out', me: null });

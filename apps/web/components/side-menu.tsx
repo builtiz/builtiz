@@ -35,7 +35,7 @@ export function SideMenu() {
   return (
     <nav
       aria-label="Main"
-      className="flex shrink-0 items-center gap-2 overflow-x-auto px-3 pt-2.5 [scrollbar-width:none] md:sticky md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-[18px] md:overflow-visible md:px-3 md:py-[18px]"
+      className="flex shrink-0 items-center gap-2 px-3 pt-2.5 md:sticky md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-[18px] md:overflow-visible md:px-3 md:py-[18px]"
     >
       <Link href="/" className="flex items-center gap-[9px] rounded-md px-2 py-1 text-lead font-bold">
         <span aria-hidden="true" className="flex size-[26px] items-center justify-center rounded-md bg-foreground text-body text-card">
@@ -43,7 +43,7 @@ export function SideMenu() {
         </span>
         Builtiz
       </Link>
-      <ul className="flex gap-0.5 md:flex-col">
+      <ul className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none] md:flex-none md:flex-col md:overflow-visible">
         {ITEMS.map((item) => (
           <li key={item.href}>
             <Link

@@ -49,6 +49,10 @@
   --shadow-card: 0 1px 2px rgba(27, 29, 34, 0.05);
 }
 
+/* Builtiz is light only. The base components carry `dark:` styles, which would otherwise switch on with the
+   computer's own dark setting and turn fields grey on a light screen. They apply only under a `.dark` class, which nothing sets. */
+@custom-variant dark (&:is(.dark *));
+
 @theme inline {
   --font-sans: var(--font-schibsted), system-ui, sans-serif;
   --font-heading: var(--font-sans);
@@ -128,6 +132,10 @@
 /* A phone or tablet: every control is tall enough for a finger. */
 @media (pointer: coarse) {
   [data-slot='button'],
+  [data-slot='input'],
+  [data-slot='dropdown-menu-item'],
+  [data-slot='dropdown-menu-trigger'],
+  [data-slot='quiet-link'],
   [data-slot='menu-link'] {
     min-height: 44px;
   }

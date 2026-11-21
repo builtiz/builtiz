@@ -2,6 +2,7 @@
 
 import { isDevices, isMe, isSignInOptions, type Device, type Me, type SignInNetwork, type SignInOptions } from '@builtiz/contracts';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
+import { refusedForNotSignedIn } from './refused';
 
 export type Outcome =
   | { kind: 'ok' }
@@ -46,6 +47,13 @@ async function outcomeOf(response: Response | null): Promise<Outcome> {
 
 const post = async (path: string, body?: object) => outcomeOf(await call('POST', path, body));
 
+/** For calls only a signed-in person makes: a "not signed in" answer is told to the session, which shows the way back in. */
+function whileSignedIn(response: Response | null): Response | null {
+  if (response?.status === 401) refusedForNotSignedIn();
+  return response;
+}
+const postSignedIn = async (path: string, body?: object) => outcomeOf(whileSignedIn(await call('POST', path, body)));
+
 /** Who is signed in. `null` when nobody is. Throws when Builtiz did not answer. */
 export async function fetchMe(): Promise<Me | null> {
   const response = await call('GET', 'me');
@@ -70,10 +78,10 @@ export const createAccount = (email: string, password: string) => post('auth/sig
 export const sendConfirmation = (email: string) => post('auth/send-verification-email', { email });
 export const requestReset = (email: string) => post('auth/request-password-reset', { email });
 export const saveNewPassword = (token: string, newPassword: string) => post('auth/reset-password', { token, newPassword });
-export const changePassword = (currentPassword: string, newPassword: string) => post('auth/change-password', { currentPassword, newPassword });
-export const setFirstPassword = (password: string) => post('password', { password });
+export const changePassword = (currentPassword: string, newPassword: string) => postSignedIn('auth/change-password', { currentPassword, newPassword });
+export const setFirstPassword = (password: string) => postSignedIn('password', { password });
 export const enterSetupCode = (code: string) => post('setup', { code });
-export const signOutEverywhereElse = () => post('auth/revoke-other-sessions');
+export const signOutEverywhereElse = () => postSignedIn('auth/revoke-other-sessions');
 
 /** Ends this browser's sign-in. Throws when Builtiz did not answer, so nothing is emptied on a guess. */
 export async function endSession(): Promise<void> {
@@ -91,7 +99,7 @@ export async function networkSignInAddress(network: SignInNetwork, comeBackTo: s
 
 /** The browsers this person is signed in on. `null` when Builtiz did not answer. */
 export async function fetchDevices(): Promise<Device[] | null> {
-  const response = await call('GET', 'devices');
+  const response = whileSignedIn(await call('GET', 'devices'));
   if (!response?.ok) return null;
   const devices: unknown = await response.json().catch(() => null);
   return isDevices(devices) ? devices : null;
@@ -101,7 +109,7 @@ export async function fetchDevices(): Promise<Device[] | null> {
 export async function signOutDevice(id: string): Promise<Outcome> {
   try {
     const response = await fetch(`/api/devices/${id}`, { method: 'DELETE', cache: 'no-store', headers: { [CLIENT_HEADER]: CLIENT_HEADER_VALUE } });
-    return outcomeOf(response);
+    return outcomeOf(whileSignedIn(response));
   } catch {
     return { kind: 'unreachable' };
   }
@@ -109,7 +117,7 @@ export async function signOutDevice(id: string): Promise<Outcome> {
 
 /** The ways this person signs in: `credential` for a password, or a network's name. `null` when Builtiz did not answer. */
 export async function fetchSignInMethods(): Promise<string[] | null> {
-  const response = await call('GET', 'auth/list-accounts');
+  const response = whileSignedIn(await call('GET', 'auth/list-accounts'));
   if (!response?.ok) return null;
   const rows: unknown = await response.json().catch(() => null);
   if (!Array.isArray(rows)) return null;
@@ -118,7 +126,7 @@ export async function fetchSignInMethods(): Promise<string[] | null> {
 
 /** Where to send the browser to add a network to this account. `null` when it could not be started. */
 export async function connectNetworkAddress(network: SignInNetwork): Promise<string | null> {
-  const response = await call('POST', 'auth/link-social', { provider: network, callbackURL: '/settings', errorCallbackURL: '/settings' });
+  const response = whileSignedIn(await call('POST', 'auth/link-social', { provider: network, callbackURL: '/settings', errorCallbackURL: '/settings' }));
   if (!response?.ok) return null;
   const answer = (await response.json().catch(() => null)) as { url?: unknown } | null;
   return typeof answer?.url === 'string' ? answer.url : null;

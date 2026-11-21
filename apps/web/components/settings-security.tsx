@@ -3,6 +3,7 @@
 import { SIGN_IN_NETWORKS, type Device, type SignInNetwork } from '@builtiz/contracts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
+import { EmptyState } from '@/components/empty-state';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ago } from '@/lib/ago';
 import { useSession } from '@/lib/session-store';
 import { changePassword, connectNetworkAddress, fetchDevices, fetchSignInMethods, setFirstPassword, signOutDevice, signOutEverywhereElse } from '@/lib/sign-in-api';
+import type { Outcome } from '@/lib/sign-in-api';
 import { problemOf, UNREACHABLE } from '@/lib/sign-in-words';
 import { NETWORK_NAMES, NetworkMark } from './sign-in/network-marks';
 import { CardMessage, Field, PasswordInput, useSignInOptions } from './sign-in/pieces';
@@ -29,10 +31,31 @@ export function SettingsSecurity() {
     setDevices(d);
   }, []);
   useEffect(() => void load(), [load]);
+  // Adding another account to sign in with can come back unfinished. The address says so.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('error')) toast('Connecting was not finished. Try again.');
+  }, []);
 
+  if (methods === null && devices === null) {
+    return (
+      <Section className="mx-auto w-full max-w-column">
+        <EmptyState
+          role="alert"
+          title="Builtiz did not answer"
+          action={
+            <Button size="lg" onClick={() => void load()}>
+              Try again
+            </Button>
+          }
+        >
+          Nothing was changed. Try again in 1 minute.
+        </EmptyState>
+      </Section>
+    );
+  }
   return (
     <div className="mx-auto flex w-full max-w-column flex-col gap-3">
-      <PasswordSection hasPassword={methods === undefined || methods === null ? undefined : methods.includes('credential')} onChanged={load} />
+      <PasswordSection hasPassword={methods ? methods.includes('credential') : undefined} onChanged={load} />
       <DevicesSection devices={devices} onChanged={load} />
       <MethodsSection email={me?.user.email ?? ''} methods={methods} offered={options?.networks ?? []} />
     </div>
@@ -73,7 +96,7 @@ function PasswordSection({ hasPassword, onChanged }: { hasPassword: boolean | un
             {hasPassword ? (
               <Field label="Current password">{(id) => <PasswordInput id={id} name="current" autoComplete="current-password" required />}</Field>
             ) : (
-              <p className="text-body text-ink-secondary">You sign in with a network. Set a password to sign in with your email too.</p>
+              <p className="text-body text-ink-secondary">You sign in with another account, such as Google. Set a password to sign in with your email too.</p>
             )}
             <Field label="New password" hint="At least 10 characters. Saving it signs out your other devices.">
               {(id) => <PasswordInput id={id} name="new" autoComplete="new-password" minLength={PASSWORD_MIN} required />}
@@ -94,11 +117,12 @@ function DevicesSection({ devices, onChanged }: { devices: Device[] | null | und
   const [busy, setBusy] = useState(false);
   const others = devices?.filter((device) => !device.current).length ?? 0;
 
-  const act = async (run: () => Promise<{ kind: string }>, done: string) => {
+  const act = async (run: () => Promise<Outcome>, done: string) => {
     setBusy(true);
     const outcome = await run();
     setBusy(false);
-    toast(outcome.kind === 'ok' ? done : UNREACHABLE);
+    // A device that is no longer in the list was signed out already: the list is read again either way.
+    toast(problemOf(outcome, 'That device was already signed out.') ?? done);
     await onChanged();
   };
 
@@ -147,7 +171,7 @@ function MethodsSection({ email, methods, offered }: { email: string; methods: s
       toast(UNREACHABLE);
     }
   };
-  // A network this copy is not set up for is shown only when the person already signs in with it.
+  // An account this copy is not set up for is shown only when the person already signs in with it.
   const networks = SIGN_IN_NETWORKS.filter((network) => offered.includes(network) || methods?.includes(network));
 
   return (

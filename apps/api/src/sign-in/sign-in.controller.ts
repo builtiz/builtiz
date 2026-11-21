@@ -11,6 +11,8 @@ import { listDevices, signOutDevice } from './devices.js';
 import { emails, type Mailer } from './mailer.js';
 import { countPeople, isFirstPersonCode, issuePass, PASS_COOKIE, PASS_LIVES_SECONDS } from './first-person.js';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** A first password can be set for this long after signing in. */
 const SET_PASSWORD_WITHIN_MS = 10 * 60 * 1000;
 
@@ -50,7 +52,7 @@ export class SignInController {
   @HttpCode(204)
   async signOutDevice(@Req() request: object, @Param('id') id: string): Promise<void> {
     const who = signedIn(request);
-    const gone = /^[0-9a-f-]{36}$/i.test(id) && (await signOutDevice(this.db, who.userId, id, who.sessionToken));
+    const gone = UUID.test(id) && (await signOutDevice(this.db, who.userId, id, who.sessionToken));
     if (!gone) throw new NotFoundException("Builtiz couldn't find this device. It may already be signed out.");
   }
 

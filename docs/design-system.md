@@ -31,8 +31,8 @@ Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix
 | Radius | 10px controls, 14px top bar, 16px cards | |
 | Shadow | `0 1px 2px rgba(27,29,34,0.05)` | Cards only |
 | Type | Schibsted Grotesk; `text-body` 13px, `text-lead` 15px, `text-title` 17px | Served from the app itself |
-| Sizes | `max-w-column` 680px, `w-menu` 212px, `w-list` 320px, `min-h-pane-header` 52px | A screen uses a named size, not a one-off pixel value |
-| Theme | Light only | Airy was designed as a light look. A dark one is an open decision, not built |
+| Sizes | `max-w-column` 680px, `max-w-card` 360px (the one card of a sign-in screen, and a dialog), `w-menu` 212px, `w-list` 320px, `min-h-pane-header` 52px | A screen uses a named size, not a one-off pixel value |
+| Theme | Light only | Airy was designed as a light look. A dark one is an open decision, not built. The base components' `dark:` styles apply only under a `.dark` class, which nothing sets, so a computer's own dark setting changes nothing |
 
 State is always a pastel pair plus words. Color alone never carries meaning.
 
@@ -52,6 +52,14 @@ Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary tex
 | `Skeleton` | `ui/skeleton.tsx` | Loading, in the shape of what is coming |
 | `PostEditor` | `post-editor.tsx` | Wherever a post's text is written |
 | `NotReady` | `not-ready.tsx` | A menu item whose screen is not built yet |
+| `SessionGate` | `session-gate.tsx` | Stands in front of every place: nothing of anyone's is drawn before Builtiz knows who is asking |
+| `AccountMenu` | `account-menu.tsx` | The signed-in person at the foot of the menu: their email, Settings, Sign out. The same control for everyone, so the menu stays a menu of places |
+| `SignInCard`, `Field`, `PasswordInput`, `MainButton`, `CardMessage`, `NetworkButtons` | `sign-in/pieces.tsx` | The one card of a sign-in screen and what goes in it. A later form in a card (billing, a connect form) starts from these |
+| `NetworkMark` | `sign-in/network-marks.tsx` | Each sign-in account's own mark in its own colors, beside its name. Decoration: the words say which it is |
+| `SignInAgainDialog` | `sign-in/sign-in-again.tsx` | Over a screen when the sign-in ended while working. The first use of `Dialog` |
+| `Input` | `ui/input.tsx` | Every one-line field, always with a visible label above it |
+| `Dialog` | `ui/dialog.tsx` | Something the person must settle before going on, over the screen. Fades only, 150 ms, 360 px wide |
+| `AlertDialog` | `ui/alert-dialog.tsx` | A question before something that cannot be undone, with two buttons that name what they do |
 | `Badge` (`posted`, `scheduled`, `needs-you`, `not-posted`) | `ui/badge.tsx` | Every state label |
 | `DropdownMenu` | `ui/dropdown-menu.tsx` | The "…" menu on a row |
 | `Button` (`default`, `secondary`, `outline`, `destructive`) | `ui/button.tsx` | `default` is the blue main action. `secondary` is every other button. `outline` sits on a colored notice. `destructive` deletes |
@@ -74,7 +82,7 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 - **A long list comes in pages and groups.** 50 rows at a time with "Show more drafts", under the headings Today, This week and Older.
 - **A row says what and when, and holds its actions.** A list row shows the title, how long ago it was edited ("2 hours ago", which needs no time zone), the start of the text, and a "…" menu for its actions.
 - **One main action.** One blue button on a screen. Everything else is quiet.
-- **Undo, not a question.** An action that can be undone happens at once, with one sentence and "Undo" for 10 seconds. A dialog is only for what truly cannot be undone; none exists yet, and the first one is added as a shared component (`pnpm dlx shadcn@latest add alert-dialog`) with a question that names the action and two buttons that name what they do.
+- **Undo, not a question.** An action that can be undone happens at once, with one sentence and "Undo" for 10 seconds. A dialog is only for what truly cannot be undone. The first is signing out with unsaved text: the question names the action, and its two buttons name what they do ("Sign out and delete", "Stay signed in").
 - **A first visit is never empty.** With nothing yet, the screen opens ready to start: Write opens a blank draft with the cursor in it.
 - **A list is one stop for the keyboard.** Tab enters a list once; arrow keys, Home and End move inside it. The fields of a boxless page show focus with a line at their left.
 - **Loading keeps the shape.** While something loads, grey shapes stand where the content will be, so nothing jumps. A thing opened before shows at once.
@@ -89,3 +97,15 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 2. A new base component: `pnpm dlx shadcn@latest add <name>` in `apps/web`, then tune it to the tokens.
 3. A new product component: put it in `apps/web/components/`, build it from base components and tokens, and add a row here.
 4. Words follow `docs/ui-copy.md`. Keyboard focus is visible, it works at 375 pixels wide, and reduced motion is respected.
+
+## Forms in a card
+
+From a study of 76 sign-in and settings screens (20 Nov 2026), applied to the sign-in screens first:
+
+- **One narrow card in the middle,** with the name above it and one short heading.
+- **Other accounts first, then "or", then email and password.** Each button carries the account's own mark and says "Continue with …".
+- **A label is always visible above its field.** Grey hint text is an example, never the label.
+- **A password field can show what was typed.**
+- **A problem is one message inside the card,** read aloud, in a sentence that says what to do. What was typed stays, except a wrong password, which is emptied and takes the cursor.
+- **The cursor starts in the first field.**
+- **While a card waits to learn what to show, grey shapes stand where the form will be.**

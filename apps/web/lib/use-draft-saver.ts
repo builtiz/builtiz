@@ -4,7 +4,8 @@ import { theSession } from './session-store';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createDraftSaver, type DraftSaver, type Snapshot } from './draft-saver';
 import { createDraft, deleteDraft, isNotFound, isConflict, newId, readDraft, saveDraft, storable, storedLength, TEXT_MAX } from './drafts-api';
-import { clearKept, readKept, writeKept } from './kept-text';
+import { browserStorage, keptStore } from './kept-text';
+import { ownedBy } from './owned-work';
 import { draftCreated, draftSaved, loadDrafts } from './drafts-store';
 
 /** The saver of the draft that is open on screen, so a delete from the list can go through it. */
@@ -30,11 +31,15 @@ export async function flushOpenDraft(id: string): Promise<void> {
  */
 export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver; draft: Snapshot } {
   const onScreen = useRef(true);
-  const [saver] = useState(() =>
-    createDraftSaver(
+  const [saver] = useState(() => {
+    // This draft belongs to the account signed in when it was opened. Its saver sends nothing, and keeps text
+    // nowhere else, once another account is signed in on this browser (lib/owned-work.ts).
+    const owner = theSession().account();
+    const kept = keptStore(owner, browserStorage());
+    return createDraftSaver(
       {
-      api: { read: readDraft, create: createDraft, save: saveDraft, delete: deleteDraft },
-      kept: { read: readKept, write: writeKept, clear: clearKept },
+      api: ownedBy(owner, () => theSession().account(), { read: readDraft, create: createDraft, save: saveDraft, delete: deleteDraft }),
+      kept: { read: kept.read, write: kept.write, clear: kept.clear },
       newId,
       isNotFound,
       isConflict,
@@ -51,8 +56,8 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
       },
       },
       draftId ?? null,
-    ),
-  );
+    );
+  });
   const draft = useSyncExternalStore(saver.subscribe, saver.snapshot, saver.snapshot);
 
   useEffect(() => {

@@ -40,11 +40,16 @@ export function problemOf(outcome: Outcome, refused: string): string | null {
   }
 }
 
+/** A confirmation link that has run out or was used. */
+export const CONFIRM_LINK_DEAD = 'This link no longer works. Sign in to get a new one.';
+/** Create account, refused for something about the email or the password. */
+export const CANNOT_CREATE = "Builtiz couldn't create the account. Use an email address and a password of 10 to 128 characters.";
+
 /** A sign-in at a network that came back unfinished. The address carries a code; the person sees a sentence. */
 export function returnProblem(code: string | null): string | null {
   if (!code) return null;
   if (code === 'sign_ups_closed' || code === 'signup_disabled') return 'This copy of Builtiz is not taking new accounts.';
   if (code === 'needs_setup_code') return 'Enter the set-up code first, then create the first account.';
-  if (code === 'account_not_linked') return 'This email already has an account. Sign in with your password, then connect the network in Settings.';
+  if (code === 'account_not_linked') return 'This email already has an account. Sign in with your password, then connect the other account in Settings.';
   return 'Sign-in was not finished. Try again.';
 }

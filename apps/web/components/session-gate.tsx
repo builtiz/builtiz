@@ -1,11 +1,11 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, type ReactNode } from 'react';
+import { Fragment, useEffect, type ReactNode } from 'react';
 import { EmptyState } from '@/components/empty-state';
 import { Section } from '@/components/section';
 import { Button } from '@/components/ui/button';
-import { tellWhenRefused } from '@/lib/drafts-api';
+import { tellWhenRefused } from '@/lib/refused';
 import { theSession, useSession } from '@/lib/session-store';
 import { SignInAgainDialog } from './sign-in/sign-in-again';
 
@@ -17,22 +17,33 @@ import { SignInAgainDialog } from './sign-in/sign-in-again';
 export function SessionGate({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
-  const { status } = useSession();
+  const { status, me } = useSession();
 
   useEffect(() => {
     // Any call the API refuses for not being signed in is told to the session, which decides what it means.
     tellWhenRefused(() => theSession().refused());
     void theSession().check();
+    // A page brought back by the browser's back button is as it was left. Who is signed in is asked again.
+    const again = (event: PageTransitionEvent) => {
+      if (event.persisted) void theSession().check();
+    };
+    window.addEventListener('pageshow', again);
+    return () => window.removeEventListener('pageshow', again);
   }, []);
 
   useEffect(() => {
-    if (status === 'signed_out') router.replace(path === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(path)}`);
+    if (status !== 'signed_out') return;
+    // Back to the same place afterwards, search words included.
+    const here = `${path}${window.location.search}`;
+    router.replace(here === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(here)}`);
   }, [status, router, path]);
 
   if (status === 'signed_in' || status === 'ended') {
     return (
       <>
-        {children}
+        {/* Everything on screen belongs to one account. If another person signs in here, it is all built again
+            from nothing, so nothing of the last person stays on screen. */}
+        <Fragment key={me?.accountId}>{children}</Fragment>
         {status === 'ended' ? <SignInAgainDialog /> : null}
       </>
     );
