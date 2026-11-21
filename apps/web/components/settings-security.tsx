@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ago } from '@/lib/ago';
-import { useSession } from '@/lib/session-store';
+import { theSession, useSession } from '@/lib/session-store';
 import { changePassword, connectNetworkAddress, fetchDevices, fetchSignInMethods, setFirstPassword, signOutDevice, signOutEverywhereElse } from '@/lib/sign-in-api';
 import type { Outcome } from '@/lib/sign-in-api';
 import { problemOf, UNREACHABLE } from '@/lib/sign-in-words';
@@ -31,6 +31,8 @@ export function SettingsSecurity() {
     setDevices(d);
   }, []);
   useEffect(() => void load(), [load]);
+  // A sign-in that ended while this page was open: after signing in again, everything here is read again.
+  useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
   // Adding another account to sign in with can come back unfinished. The address says so.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('error')) toast('Connecting was not finished. Try again.');
@@ -143,7 +145,7 @@ function DevicesSection({ devices, onChanged }: { devices: Device[] | null | und
             <li key={device.id} className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b py-2 last:border-b-0">
               <span className="text-body">
                 {device.browser} on {device.system}
-                <span className="ml-2 text-muted-foreground">{device.current ? '' : `Last used ${ago(device.lastUsedAt)}`}</span>
+                <span className="ml-2 text-muted-foreground">Signed in {ago(device.signedInAt)}</span>
               </span>
               {device.current ? (
                 <Badge variant="posted">This device</Badge>

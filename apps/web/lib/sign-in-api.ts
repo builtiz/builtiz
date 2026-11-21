@@ -86,7 +86,8 @@ export const signOutEverywhereElse = () => postSignedIn('auth/revoke-other-sessi
 /** Ends this browser's sign-in. Throws when Builtiz did not answer, so nothing is emptied on a guess. */
 export async function endSession(): Promise<void> {
   const outcome = await post('auth/sign-out');
-  if (outcome.kind === 'unreachable') throw new Error('Builtiz did not answer.');
+  // Anything but a plain yes leaves the cookie as it was, so nothing in the browser is emptied on a guess.
+  if (outcome.kind !== 'ok') throw new Error('Builtiz did not sign out.');
 }
 
 /** Where to send the browser to sign in at a network. `null` when Builtiz did not answer or the network is not set up. */

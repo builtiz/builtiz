@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { forgetOpenedDrafts } from './draft-saver';
 import { resetDraftsStore } from './drafts-store';
+import { ACCOUNT_KEY } from './browser-keys';
 import { createSession, type Session, type SessionMessage, type SessionState } from './session';
 import { endSession, fetchMe } from './sign-in-api';
 
@@ -15,7 +16,7 @@ function build(): Session {
     // A blocked store: kept text is not offered, nothing else changes.
   }
   const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('builtiz:session') : null;
-  return createSession({
+  const made = createSession({
     fetchMe,
     endSession,
     storage,
@@ -32,6 +33,12 @@ function build(): Session {
       forgetOpenedDrafts();
     },
   });
+  // Another tab signing in or out changes what the browser remembers. This tab asks again, even if the message
+  // between tabs did not arrive.
+  window.addEventListener('storage', (event) => {
+    if (event.key === ACCOUNT_KEY) void made.check();
+  });
+  return made;
 }
 
 let session: Session | undefined;

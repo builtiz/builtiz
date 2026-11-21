@@ -511,6 +511,18 @@ describe('a second signed-in person', () => {
     expect((await http().get(`/api/drafts/${id}`).expect(200)).body).toMatchObject({ title: 'Mine', text: 'only for me', revision: 1 });
   });
 
+  it("a call meant for the first person's account is refused when the second person's cookie carries it", async () => {
+    // What a tab left open by the first person would send after the second person signed in on the same browser.
+    const stale = (call: ReturnType<typeof someoneElse.agent.post>) => call.set('x-builtiz-account', me.accountId);
+    const planted = await stale(someoneElse.agent.post('/api/drafts')).send({ id: randomUUID(), title: "the first person's unsaved words" });
+    expect(planted.status).toBe(409);
+    expect(planted.body.message).toBe('This was meant for another account than the one signed in now, so nothing was changed.');
+    expect((await stale(someoneElse.agent.get('/api/drafts')).send()).status).toBe(409);
+    expect((await someoneElse.agent.get('/api/drafts').expect(200)).body.drafts).toEqual([]);
+    // Named rightly, the same call works; and naming no account is as before.
+    await someoneElse.agent.post('/api/drafts').set('x-builtiz-account', someoneElse.accountId).send({ title: 'mine' }).expect(201);
+  });
+
   it('cannot take an id the first person already uses', async () => {
     const id = randomUUID();
     await http().post('/api/drafts').send({ id, text: 'first' }).expect(201);

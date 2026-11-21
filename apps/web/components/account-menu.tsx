@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -23,17 +22,16 @@ import { UNREACHABLE } from '@/lib/sign-in-words';
  * everyone, so the menu stays a menu of places. Signing out saves first; only text that could not be saved asks a question.
  */
 export function AccountMenu() {
-  const router = useRouter();
   const { me } = useSession();
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<string[] | null>(null);
   if (!me) return null;
   const email = me.user.email;
 
   const signOut = async (deleteUnsaved = false) => {
     const result = await theSession().signOut({ deleteUnsaved });
-    if (result === 'unsaved') return setAsking(true);
+    if (result === 'unsaved') return setAsking(theSession().unsavedTitles());
     if (result === 'failed') return void toast(UNREACHABLE);
-    router.replace('/sign-in');
+    // Signed out: the gate loads the sign-in screen as a fresh page.
   };
 
   return (
@@ -57,11 +55,14 @@ export function AccountMenu() {
           <DropdownMenuItem onSelect={() => void signOut()}>Sign out</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <AlertDialog open={asking} onOpenChange={setAsking}>
+      <AlertDialog open={asking !== null} onOpenChange={(open) => (open ? undefined : setAsking(null))}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out and delete unsaved text?</AlertDialogTitle>
-            <AlertDialogDescription>{"Some of your text is not saved yet. Signing out deletes it from this browser. You can't undo this."}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {"Some of your text is not saved yet. Signing out deletes it from this browser. You can't undo this."}
+              {asking && asking.length > 0 ? <span className="mt-2 block text-foreground">Not saved yet: {asking.join(', ')}</span> : null}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Stay signed in</AlertDialogCancel>

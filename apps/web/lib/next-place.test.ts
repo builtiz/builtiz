@@ -7,11 +7,10 @@ describe('where to go after signing in', () => {
     expect(nextPlace('/settings')).toBe('/settings');
     expect(nextPlace('/week?x=1')).toBe('/week?x=1');
     expect(nextPlace('/')).toBe('/');
-    // Read the way a browser reads it: the dots are resolved, and it is still a place here.
-    expect(nextPlace('/drafts/../settings')).toBe('/settings');
+
   });
   it('is the start for anything else', () => {
-    for (const asked of [null, undefined, '', 'https://evil.example', '//evil.example', '/\\evil.example', 'drafts', '/api/drafts', '/sign-in', '/sign-in?next=/x', '/set-up', '/new-password?token=t', '/\t/evil.example', '/\n/evil.example', ' //evil.example', '/./api/drafts', '/x/../api/drafts', '/x/../sign-in', 'javascript:alert(1)', '/%2F%2Fevil.example/..//evil.example\\x']) {
+    for (const asked of [null, undefined, '', 'https://evil.example', '//evil.example', '/\\evil.example', 'drafts', '/api/drafts', '/sign-in', '/sign-in?next=/x', '/set-up', '/new-password?token=t', '/\t/evil.example', '/\n/evil.example', ' //evil.example', '/./api/drafts', '/x/../api/drafts', '/x/../sign-in', 'javascript:alert(1)', '/.//evil.example', '/..//evil.example/x?y=1', '/a/..//evil.example', '/%2e//evil.example', '/%2E%2e//evil.example', '/drafts/..//evil.example', '/drafts/../settings', '/a b', '/%2F%2Fevil.example/..//evil.example\\x']) {
       expect([asked, nextPlace(asked)]).toEqual([asked, '/']);
     }
   });

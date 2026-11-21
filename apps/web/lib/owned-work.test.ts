@@ -65,6 +65,19 @@ describe('kept text is kept for the account that typed it', () => {
     expect(sams.read('d1')?.text).toBe("sam's words");
   });
 
+  it('writes nothing more once the browser is no longer theirs, so text they chose to delete stays deleted', () => {
+    const store = storage();
+    let theirs = true;
+    const sams = keptStore('acct-sam', store, () => theirs);
+    sams.write('d1', words('typed while signed in'));
+    // They sign out and choose to delete the text. A save still on its way then tries to keep it again.
+    store.items.clear();
+    theirs = false;
+    sams.write('d1', words('typed while signed in'));
+    sams.write(null, words('a new draft'));
+    expect(store.items.size).toBe(0);
+  });
+
   it('with nobody signed in, keeps nothing and offers nothing', () => {
     const store = storage();
     const nobody = keptStore(null, store);

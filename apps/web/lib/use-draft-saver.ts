@@ -31,14 +31,25 @@ export async function flushOpenDraft(id: string): Promise<void> {
  */
 export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver; draft: Snapshot } {
   const onScreen = useRef(true);
+  /** The account this draft was opened for. */
+  const owned = useRef<string | null>(null);
   const [saver] = useState(() => {
     // This draft belongs to the account signed in when it was opened. Its saver sends nothing, and keeps text
     // nowhere else, once another account is signed in on this browser (lib/owned-work.ts).
     const owner = theSession().account();
-    const kept = keptStore(owner, browserStorage());
+    owned.current = owner;
+    const stillTheirs = () => theSession().stillSignedInAs(owner);
+    // Kept text is written only while the browser is still the owner's, so text they chose to delete stays deleted.
+    const kept = keptStore(owner, browserStorage(), stillTheirs);
     return createDraftSaver(
       {
-      api: ownedBy(owner, () => theSession().account(), { read: readDraft, create: createDraft, save: saveDraft, delete: deleteDraft }),
+      // Checked twice: here in the browser, and by the API, which is told the account each call is meant for.
+      api: ownedBy(owner, () => (stillTheirs() ? owner : null), {
+        read: (id: string) => readDraft(id, owner),
+        create: (draft: { id: string; title: string; text: string }) => createDraft(draft, owner),
+        save: (id: string, change: { title: string; text: string; revision: number }) => saveDraft(id, change, owner),
+        delete: (id: string) => deleteDraft(id, owner),
+      }),
       kept: { read: kept.read, write: kept.write, clear: kept.clear },
       newId,
       isNotFound,
@@ -86,8 +97,9 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
         onScreenSaver = null;
         theSession().watchUnsaved(null);
       }
-      // Leaving the screen sends what is not saved yet. The kept text stays until the API has it.
-      send();
+      // Leaving the screen sends what is not saved yet. The kept text stays until the API has it. Not after a
+      // sign-out, or once someone else is signed in: then there is nothing of this person's left to send.
+      if (theSession().stillSignedInAs(owned.current)) send();
     };
   }, [saver]);
 

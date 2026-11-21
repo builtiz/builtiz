@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { Fragment, useEffect, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { EmptyState } from '@/components/empty-state';
 import { Section } from '@/components/section';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
   const { status, me } = useSession();
+  const wasSignedIn = useRef(false);
 
   useEffect(() => {
     // Any call the API refuses for not being signed in is told to the session, which decides what it means.
@@ -32,7 +33,11 @@ export function SessionGate({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (status === 'signed_in' || status === 'ended') wasSignedIn.current = true;
     if (status !== 'signed_out') return;
+    // After a sign-out the sign-in screen is loaded as a fresh page, so nothing of the last person is left in
+    // this tab: no draft in memory, no toast, no place to come back to that was theirs.
+    if (wasSignedIn.current) return void window.location.replace('/sign-in');
     // Back to the same place afterwards, search words included.
     const here = `${path}${window.location.search}`;
     router.replace(here === '/' ? '/sign-in' : `/sign-in?next=${encodeURIComponent(here)}`);

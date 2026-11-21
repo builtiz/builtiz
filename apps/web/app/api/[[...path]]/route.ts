@@ -74,7 +74,8 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   if (secret) headers.set('x-builtiz-proxy-secret', secret);
   if (plan.hasBody) headers.set('content-type', 'application/json');
   // The signed-in person's cookie, and where the call came from, so the API can check both itself.
-  for (const name of ['cookie', 'origin', 'user-agent']) {
+  // Also the account a call is meant for, which the API checks against the signed-in person (lib/owned-work.ts).
+  for (const name of ['cookie', 'origin', 'user-agent', 'x-builtiz-account']) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }

@@ -19,6 +19,8 @@
  */
 
 import type { Me } from '@builtiz/contracts';
+import { ACCOUNT_KEY, KEPT_PREFIX } from './browser-keys';
+import { keptTitles } from './kept-text';
 
 export type SessionStatus =
   /** Not known yet: the first check has not answered. */
@@ -51,10 +53,7 @@ export interface SessionDeps {
 
 export type SessionMessage = { kind: 'signed_out' } | { kind: 'signed_in' };
 
-/** Where this browser remembers whose kept text it holds, so it is known before the API has answered. */
-export const ACCOUNT_KEY = 'builtiz:account';
-/** Every kept text of an account starts with this, then the account's id. */
-export const KEPT_PREFIX = 'builtiz:draft:';
+export { ACCOUNT_KEY, KEPT_PREFIX };
 
 export interface Session {
   state(): SessionState;
@@ -63,6 +62,10 @@ export interface Session {
   check(): Promise<void>;
   /** The account whose kept text this browser holds, or null when nobody is signed in here. */
   account(): string | null;
+  /** True while this tab and the browser both still say `owner` is signed in. A draft's saver asks before every call. */
+  stillSignedInAs(owner: string | null): boolean;
+  /** The titles of the drafts whose unsaved text signing out would delete, in this tab or another. */
+  unsavedTitles(): string[];
   /** An API call was refused for not being signed in. */
   refused(): void;
   /** The person signed in (again). Sends whatever waited. */
@@ -84,6 +87,9 @@ export interface UnsavedWork {
   /** True while something typed has not reached the API. */
   hasUnsaved(): boolean;
 }
+
+/** How long sign-out waits for the open draft's save. */
+const FLUSH_WITHIN_MS = 5_000;
 
 export function createSession(deps: SessionDeps): Session {
   let state: SessionState = { status: 'checking', me: null };
@@ -130,20 +136,6 @@ export function createSession(deps: SessionDeps): Session {
     }
   };
 
-  /** True when any text of the account is still kept here: unsaved text of any draft, in this tab or another. */
-  const hasKept = (accountId: string | null): boolean => {
-    const storage = deps.storage;
-    if (!storage || !accountId) return false;
-    try {
-      for (let i = 0; i < storage.length; i += 1) {
-        if (storage.key(i)?.startsWith(`${KEPT_PREFIX}${accountId}:`)) return true;
-      }
-    } catch {
-      // A store that cannot be read holds nothing that could be lost by signing out.
-    }
-    return false;
-  };
-
   /** Empties what this browser remembers of the signed-in account. */
   const forgetEverything = () => {
     const accountId = state.me?.accountId ?? readAccount();
@@ -159,6 +151,10 @@ export function createSession(deps: SessionDeps): Session {
       return () => listeners.delete(listener);
     },
     account: () => state.me?.accountId ?? readAccount(),
+    // Asked of the browser as well as of this tab: another tab may have signed someone else in, or signed out,
+    // and this tab may not have heard yet. Both must still say the owner.
+    stillSignedInAs: (owner) => Boolean(owner) && state.status !== 'signed_out' && readAccount() === owner && (state.me?.accountId ?? owner) === owner,
+    unsavedTitles: () => keptTitles(deps.storage, state.me?.accountId ?? readAccount()),
 
     async check() {
       const asked = signOuts;
@@ -186,9 +182,13 @@ export function createSession(deps: SessionDeps): Session {
         deps.forgetDrafts();
         work = null;
       }
+      // The browser's other tabs are told when the account changes here, however the sign-in happened (a password
+      // in this tab, or coming back from another account's sign-in page, which is a fresh page load).
+      const changedForBrowser = readAccount() !== me.accountId;
       writeAccount(me.accountId);
       const again = state.status === 'ended' && samePerson;
       set({ status: 'signed_in', me });
+      if (changedForBrowser) deps.channel?.post({ kind: 'signed_in' });
       if (again) for (const run of againListeners) run();
     },
 
@@ -200,15 +200,15 @@ export function createSession(deps: SessionDeps): Session {
 
     async signedIn() {
       await session.check();
-      if (state.status === 'signed_in') deps.channel?.post({ kind: 'signed_in' });
     },
 
     async signOut({ deleteUnsaved = false } = {}) {
       if (!deleteUnsaved) {
-        await work?.flush().catch(() => undefined);
+        // The save gets a few seconds. A save that hangs must not make Sign out do nothing.
+        await Promise.race([work?.flush().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, FLUSH_WITHIN_MS))]);
         // Unsaved text is not only what is on this screen: a draft left "not saved", or open in another tab, has
         // its text kept in the browser. Signing out would delete it, so it stops and asks, whichever draft it is.
-        if (work?.hasUnsaved() || hasKept(state.me?.accountId ?? readAccount())) return 'unsaved';
+        if (work?.hasUnsaved() || session.unsavedTitles().length > 0) return 'unsaved';
       }
       signOuts += 1;
       try {
@@ -239,7 +239,11 @@ export function createSession(deps: SessionDeps): Session {
       void session.check();
       return;
     }
-    if (state.status !== 'signed_in' && state.status !== 'ended') return;
+    // An answer still on its way from before this sign-out is no longer true, whatever this tab was doing.
+    if (state.status !== 'signed_in' && state.status !== 'ended') {
+      signOuts += 1;
+      return;
+    }
     // Signed out in another tab. That tab asked before deleting any unsaved text, of every draft and every tab,
     // so nothing is kept any more and this tab forgets too: it must not go on showing a draft it cannot save.
     signOuts += 1;

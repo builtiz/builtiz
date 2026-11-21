@@ -109,7 +109,8 @@ export interface Device {
   browser: string;
   /** "Mac", "iPhone", or "a device" when it does not say. */
   system: string;
-  lastUsedAt: string;
+  /** When this browser signed in. (When it was last used is not known to the minute, so it is not shown.) */
+  signedInAt: string;
   /** True for the browser that asked. */
   current: boolean;
 }
@@ -117,6 +118,6 @@ export interface Device {
 export function isDevices(value: unknown): value is Device[] {
   return (
     Array.isArray(value) &&
-    value.every((d) => isRecord(d) && isText(d.id) && isText(d.browser) && isText(d.system) && isText(d.lastUsedAt) && typeof d.current === 'boolean')
+    value.every((d) => isRecord(d) && isText(d.id) && isText(d.browser) && isText(d.system) && isText(d.signedInAt) && typeof d.current === 'boolean')
   );
 }

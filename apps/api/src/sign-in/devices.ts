@@ -15,16 +15,16 @@ export function nameDevice(userAgent: string | null): { browser: string; system:
 }
 
 /**
- * The browsers a person is signed in on, newest use first. Never the cookie's value: a page's scripts must not
+ * The browsers a person is signed in on, newest sign-in first. Never the cookie's value: a page's scripts must not
  * hold what signs a device in.
  */
 export async function listDevices(db: Database, userId: string, currentToken: string, now = new Date()): Promise<Device[]> {
   const rows = await db
-    .select({ id: authSessions.id, token: authSessions.token, userAgent: authSessions.userAgent, updatedAt: authSessions.updatedAt })
+    .select({ id: authSessions.id, token: authSessions.token, userAgent: authSessions.userAgent, createdAt: authSessions.createdAt })
     .from(authSessions)
     .where(and(eq(authSessions.userId, userId), gt(authSessions.expiresAt, now)))
-    .orderBy(desc(authSessions.updatedAt));
-  return rows.map((row) => ({ id: row.id, ...nameDevice(row.userAgent), lastUsedAt: row.updatedAt.toISOString(), current: row.token === currentToken }));
+    .orderBy(desc(authSessions.createdAt));
+  return rows.map((row) => ({ id: row.id, ...nameDevice(row.userAgent), signedInAt: row.createdAt.toISOString(), current: row.token === currentToken }));
 }
 
 /** Signs one other device out. False when it is not this person's, is this device, or is already gone. */

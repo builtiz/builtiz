@@ -26,13 +26,17 @@ function browser() {
   const hearers: Array<{ tab: object; hear: (message: SessionMessage) => void }> = [];
   let signedIn: Me | null = null;
   let apiDown = false;
+  /** When set, an answer to "who is signed in" waits until it is let go. */
+  let hold: Promise<void> | null = null;
   function tab() {
     const self = {};
     let forgotten = 0;
     const deps: SessionDeps = {
       fetchMe: async () => {
         if (apiDown) throw new Error('no answer');
-        return signedIn;
+        const answer = signedIn;
+        if (hold) await hold;
+        return answer;
       },
       endSession: async () => {
         if (apiDown) throw new Error('no answer');
@@ -60,8 +64,23 @@ function browser() {
     apiDown: (down: boolean) => {
       apiDown = down;
     },
+    /** Makes the next answers to "who is signed in" wait. Call the result to let them go. */
+    holdAnswers: () => {
+      let release = () => {};
+      hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        hold = null;
+        release();
+      };
+    },
   };
 }
+
+/** A kept text as the saver writes it. */
+const kept = (text: string, at = Date.now()) => JSON.stringify({ id: null, title: text, text, revision: null, at });
+const textOf = (b: ReturnType<typeof browser>, key: string) => (JSON.parse(b.storage.items.get(key) ?? 'null') as { text?: string } | null)?.text;
 
 const work = (unsaved: boolean, flushSaves = false): UnsavedWork & { flushed: number } => {
   const self = {
@@ -102,12 +121,12 @@ describe('who is signed in', () => {
     b.signIn(sam);
     const first = b.tab();
     await first.session.check();
-    b.storage.setItem('builtiz:draft:acct-sam:d1', 'kept');
+    b.storage.setItem('builtiz:draft:acct-sam:d1', kept('kept'));
     b.apiDown(true);
     const tab = b.tab();
     await tab.session.check();
     expect(tab.session.state().status).toBe('unreachable');
-    expect(b.storage.items.get('builtiz:draft:acct-sam:d1')).toBe('kept');
+    expect(textOf(b, 'builtiz:draft:acct-sam:d1')).toBe('kept');
     expect(tab.forgotten()).toBe(0);
     // And a tab that was signed in stays as it is.
     await first.session.check();
@@ -121,10 +140,10 @@ describe('a sign-in that ended while working', () => {
     b.signIn(sam);
     const tab = b.tab();
     await tab.session.check();
-    b.storage.setItem('builtiz:draft:acct-sam:d1', 'unsaved words');
+    b.storage.setItem('builtiz:draft:acct-sam:d1', kept('unsaved words'));
     tab.session.refused();
     expect(tab.session.state()).toEqual({ status: 'ended', me: sam });
-    expect(b.storage.items.get('builtiz:draft:acct-sam:d1')).toBe('unsaved words');
+    expect(textOf(b, 'builtiz:draft:acct-sam:d1')).toBe('unsaved words');
     expect(tab.session.account()).toBe('acct-sam');
     expect(tab.forgotten()).toBe(0);
   });
@@ -166,9 +185,9 @@ describe('signing out', () => {
     b.signIn(sam);
     const tab = b.tab();
     await tab.session.check();
-    b.storage.setItem('builtiz:draft:acct-sam:d1', 'mine');
-    b.storage.setItem('builtiz:draft:acct-sam:new', 'mine too');
-    b.storage.setItem('builtiz:draft:acct-kim:d9', "someone else's");
+    b.storage.setItem('builtiz:draft:acct-sam:d1', kept('mine'));
+    b.storage.setItem('builtiz:draft:acct-sam:new', kept('mine too'));
+    b.storage.setItem('builtiz:draft:acct-kim:d9', kept("someone else's"));
     b.storage.setItem('unrelated', 'stays');
     return { b, tab };
   }
@@ -204,13 +223,13 @@ describe('signing out', () => {
     tab.session.watchUnsaved(work(true));
     expect(await tab.session.signOut()).toBe('unsaved');
     expect(tab.session.state().status).toBe('signed_in');
-    expect(b.storage.items.get('builtiz:draft:acct-sam:d1')).toBe('mine');
+    expect(textOf(b, 'builtiz:draft:acct-sam:d1')).toBe('mine');
     expect(tab.forgotten()).toBe(0);
     // The person chose to sign out and delete the text.
     expect(await tab.session.signOut({ deleteUnsaved: true })).toBe('signed_out');
     expect(b.storage.items.has('builtiz:draft:acct-sam:d1')).toBe(false);
     expect(b.storage.items.has('builtiz:draft:acct-sam:new')).toBe(false);
-    expect(b.storage.items.get('builtiz:draft:acct-kim:d9')).toBe("someone else's");
+    expect(textOf(b, 'builtiz:draft:acct-kim:d9')).toBe("someone else's");
   });
 
   it('stops for unsaved text of a draft that is not on screen, or is open in another tab', async () => {
@@ -218,7 +237,7 @@ describe('signing out', () => {
     // Nothing is on this screen (Settings, say), but two drafts still have text kept in the browser.
     tab.session.watchUnsaved(null);
     expect(await tab.session.signOut()).toBe('unsaved');
-    expect(b.storage.items.get('builtiz:draft:acct-sam:d1')).toBe('mine');
+    expect(textOf(b, 'builtiz:draft:acct-sam:d1')).toBe('mine');
     expect(tab.session.state().status).toBe('signed_in');
   });
 
@@ -227,7 +246,7 @@ describe('signing out', () => {
     b.apiDown(true);
     expect(await tab.session.signOut({ deleteUnsaved: true })).toBe('failed');
     expect(tab.session.state().status).toBe('signed_in');
-    expect(b.storage.items.get('builtiz:draft:acct-sam:d1')).toBe('mine');
+    expect(textOf(b, 'builtiz:draft:acct-sam:d1')).toBe('mine');
     expect(tab.forgotten()).toBe(0);
   });
 
@@ -236,13 +255,29 @@ describe('signing out', () => {
     b.signIn(sam);
     const tab = b.tab();
     await tab.session.check();
-    // A check is on its way when the person signs out.
+    // A check is asked, and its answer ("Sam") is still on its way when the person signs out.
+    const letGo = b.holdAnswers();
     const late = tab.session.check();
-    b.signIn(sam);
-    const out = tab.session.signOut();
-    await Promise.all([late, out]);
+    expect(await tab.session.signOut()).toBe('signed_out');
+    letGo();
+    await late;
     expect(tab.session.state()).toEqual({ status: 'signed_out', me: null });
     expect(tab.session.account()).toBeNull();
+  });
+
+  it('text that is too old, or cannot be read, never stops a sign-out', async () => {
+    const { b, tab } = await signedInTab();
+    b.storage.removeItem('builtiz:draft:acct-sam:d1');
+    b.storage.removeItem('builtiz:draft:acct-sam:new');
+    b.storage.setItem('builtiz:draft:acct-sam:old', kept('from long ago', Date.now() - 31 * 24 * 60 * 60 * 1000));
+    b.storage.setItem('builtiz:draft:acct-sam:broken', 'not what the saver writes');
+    expect(tab.session.unsavedTitles()).toEqual([]);
+    expect(await tab.session.signOut()).toBe('signed_out');
+  });
+
+  it('names the drafts whose text signing out would delete', async () => {
+    const { tab } = await signedInTab();
+    expect(tab.session.unsavedTitles().sort()).toEqual(['mine', 'mine too']);
   });
 });
 
@@ -268,7 +303,7 @@ describe('other tabs', () => {
     await two.session.check();
     // The other tab has a draft with text the API does not have yet.
     two.session.watchUnsaved(work(true));
-    b.storage.setItem('builtiz:draft:acct-sam:d7', 'typed in the other tab');
+    b.storage.setItem('builtiz:draft:acct-sam:d7', kept('typed in the other tab'));
     expect(await one.session.signOut()).toBe('unsaved');
     expect(two.session.state().status).toBe('signed_in');
     expect(await one.session.signOut({ deleteUnsaved: true })).toBe('signed_out');
@@ -302,13 +337,49 @@ describe('other tabs', () => {
   });
 });
 
+describe('a draft opened by one person, after another person signs in on the browser', () => {
+  it('is no longer theirs to send: the tab that held it says so, even before it has heard', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const one = b.tab();
+    await one.session.check();
+    expect(one.session.stillSignedInAs('acct-sam')).toBe(true);
+    one.session.refused();
+    // Still Sam's while the sign-in has only ended: the kept text and a later save are Sam's.
+    expect(one.session.stillSignedInAs('acct-sam')).toBe(true);
+
+    // Kim arrives signed in on a second tab, as after another account's sign-in page: a fresh page that only checks.
+    b.signIn(kim);
+    const two = b.tab();
+    // Tab one has not heard anything yet (no message has been handled). The browser already says Kim.
+    const checking = two.session.check();
+    await checking;
+    expect(one.session.stillSignedInAs('acct-sam')).toBe(false);
+    // And it is told, so it stops showing Sam's draft.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(one.session.state().me).toEqual(kim);
+    expect(one.forgotten()).toBe(1);
+  });
+
+  it('is not theirs to send after they signed out either', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const tab = b.tab();
+    await tab.session.check();
+    await tab.session.signOut();
+    expect(tab.session.stillSignedInAs('acct-sam')).toBe(false);
+    expect(tab.session.stillSignedInAs(null)).toBe(false);
+  });
+});
+
 describe('the next person on the same browser', () => {
   it("never sees the last person's drafts from memory, and is never offered their kept text", async () => {
     const b = browser();
     b.signIn(sam);
     const tab = b.tab();
     await tab.session.check();
-    b.storage.setItem('builtiz:draft:acct-sam:d1', "sam's words");
+    b.storage.setItem('builtiz:draft:acct-sam:d1', kept("sam's words"));
     // Sam's sign-in ended (not a sign-out), then Kim signs in on the same browser.
     let sent = 0;
     tab.session.onSignedInAgain(() => {
@@ -326,8 +397,8 @@ describe('the next person on the same browser', () => {
     expect(tab.session.account()).toBe('acct-kim');
     expect(tab.forgotten()).toBe(1);
     // Sam's kept text stays for Sam, under Sam's account, through Kim's sign-in and sign-out.
-    expect(b.storage.items.get('builtiz:draft:acct-sam:d1')).toBe("sam's words");
+    expect(textOf(b, 'builtiz:draft:acct-sam:d1')).toBe("sam's words");
     expect(await tab.session.signOut()).toBe('signed_out');
-    expect(b.storage.items.get('builtiz:draft:acct-sam:d1')).toBe("sam's words");
+    expect(textOf(b, 'builtiz:draft:acct-sam:d1')).toBe("sam's words");
   });
 });
