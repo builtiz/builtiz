@@ -78,7 +78,7 @@ This repo goes public at launch with its full history. The full rules are in `do
 - Start every reply with a TLDR of one to three short lines.
 - Keep the rest short and precise. Plain words, no jargon.
 - Do everything you can yourself. Ask Chintan only for what only he can do, and ask for the smallest step that unblocks you; take it from there.
-- When he must act, give numbered steps anyone could follow: where to click, what to type, what he should see.
+- When he must act outside the repo (hosting, DNS, sign-in apps, email, merges), give him one complete prompt to paste into Claude.ai, which drives his browser. The prompt stands on its own: the addresses, the 1Password item names, what to check and what to report. It keeps the guard rails: Claude.ai never types a secret (it places the cursor and he pastes), and it asks for his "yes" before any final Save, Create, Merge or Publish. Save the prompt in the session's notes folder too. Steps he follows by hand are only for what Claude.ai cannot do.
 - For every change, say in one line what it means for a user.
 - When a change can be seen, leave it running and give the links: the web app, the API, and the database viewer (`pnpm db:studio`). Use a demo database of its own, never the one tests run on.
 - Never drop a risk or cost that bears on a decision; say it in one line.
