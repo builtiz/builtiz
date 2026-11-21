@@ -19,7 +19,7 @@
  */
 
 import type { Me } from '@builtiz/contracts';
-import { ACCOUNT_KEY, KEPT_PREFIX } from './browser-keys';
+import { ACCOUNT_KEY, KEPT_PREFIX, NOBODY } from './browser-keys';
 import { keptTitles } from './kept-text';
 
 export type SessionStatus =
@@ -104,13 +104,20 @@ export function createSession(deps: SessionDeps): Session {
     for (const listener of listeners) listener();
   };
 
-  const readAccount = (): string | null => {
+  /** What the browser's storage says, as written: an account's id, "nobody" after a sign-out, or nothing at all. */
+  const readRaw = (): string | null => {
     try {
       return deps.storage?.getItem(ACCOUNT_KEY) ?? null;
     } catch {
       return null;
     }
   };
+  const readAccount = (): string | null => {
+    const raw = readRaw();
+    return raw === NOBODY ? null : raw;
+  };
+  /** True when someone signed out on this browser, in this tab or another. Cleared storage does not say this. */
+  const signedOutHere = () => readRaw() === NOBODY;
   /**
    * False when the browser cannot keep anything (storage switched off, blocked or full). The app must still work
    * then: drafts open and save, only text is not kept for later, and the browser's storage is not asked who is
@@ -119,12 +126,11 @@ export function createSession(deps: SessionDeps): Session {
   let storageWorks = true;
   const writeAccount = (accountId: string | null) => {
     try {
-      if (accountId === null) deps.storage?.removeItem(ACCOUNT_KEY);
-      else deps.storage?.setItem(ACCOUNT_KEY, accountId);
+      deps.storage?.setItem(ACCOUNT_KEY, accountId ?? NOBODY);
     } catch {
       // A blocked store: kept text is then not offered, and nothing is lost that was not already on screen.
     }
-    storageWorks = readAccount() === accountId;
+    storageWorks = readRaw() === (accountId ?? NOBODY);
   };
 
   /** Removes every kept text of one account from this browser. */
@@ -161,7 +167,12 @@ export function createSession(deps: SessionDeps): Session {
     // Asked of the browser as well as of this tab: another tab may have signed someone else in, or signed out,
     // and this tab may not have heard yet. Both must still say the owner.
     stillSignedInAs: (owner) =>
-      Boolean(owner) && state.status !== 'signed_out' && (!storageWorks || readAccount() === owner) && (state.me?.accountId ?? owner) === owner,
+      Boolean(owner) &&
+      state.status !== 'signed_out' &&
+      // The browser must not say someone else, or a sign-out. Storage that was cleared says nothing, and a person
+      // whose storage was cleared can still save: the API checks every call against the cookie anyway.
+      (!storageWorks || readRaw() === null || readRaw() === owner) &&
+      (state.me?.accountId ?? owner) === owner,
     unsavedTitles: () => keptTitles(deps.storage, state.me?.accountId ?? readAccount()),
 
     async check() {
@@ -177,9 +188,10 @@ export function createSession(deps: SessionDeps): Session {
       }
       if (asked !== signOuts) return;
       if (!me) {
-        // Nobody is signed in. If the browser no longer remembers an account either, someone signed out in another
-        // tab and already answered for any unsaved text: this tab forgets too. Otherwise the sign-in only ended.
-        if (state.status === 'signed_in' && storageWorks && readAccount() === null) {
+        // Nobody is signed in. If the browser says someone signed out here, that was another tab, which already
+        // asked about any unsaved text: this tab forgets too. Otherwise the sign-in only ended, and nothing is
+        // emptied. Storage that was merely cleared is not a sign-out.
+        if (state.status === 'signed_in' && storageWorks && signedOutHere()) {
           deps.forgetDrafts();
           work = null;
           return set({ status: 'signed_out', me: null });
@@ -205,7 +217,8 @@ export function createSession(deps: SessionDeps): Session {
       writeAccount(me.accountId);
       const again = state.status === 'ended' && samePerson;
       set({ status: 'signed_in', me });
-      if (changedForBrowser) deps.channel?.post({ kind: 'signed_in' });
+      // Also after signing in again where a sign-in had ended, so another tab showing the same dialog closes it.
+      if (changedForBrowser || again) deps.channel?.post({ kind: 'signed_in' });
       if (again) for (const run of againListeners) run();
     },
 

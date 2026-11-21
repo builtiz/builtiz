@@ -9,7 +9,7 @@
  */
 
 import type { KeptText } from './draft-saver';
-import { ACCOUNT_KEY, KEPT_PREFIX } from './browser-keys';
+import { ACCOUNT_KEY, KEPT_PREFIX, NOBODY } from './browser-keys';
 
 /** How long unsaved text is kept in the browser: 30 days. */
 const KEPT_FOR_MS = 30 * 24 * 60 * 60 * 1000;
@@ -91,7 +91,8 @@ export function browserStorage(): globalThis.Storage | null {
 /** The account this browser is signed in as, as `session.ts` remembers it. */
 export function rememberedAccount(): string | null {
   try {
-    return browserStorage()?.getItem(ACCOUNT_KEY) ?? null;
+    const raw = browserStorage()?.getItem(ACCOUNT_KEY) ?? null;
+    return raw === NOBODY ? null : raw;
   } catch {
     return null;
   }

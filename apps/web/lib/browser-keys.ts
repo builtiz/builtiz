@@ -2,5 +2,10 @@
 
 /** The id of the account signed in on this browser, so kept text is found before the API has answered. */
 export const ACCOUNT_KEY = 'builtiz:account';
+/**
+ * What is written there at a sign-out. A key that says "nobody" means someone signed out on this browser. A key
+ * that is simply missing means the browser's storage was cleared, which is not a sign-out and must not be read as one.
+ */
+export const NOBODY = 'nobody';
 /** Every kept text of an account starts with this, then the account's id, then a colon. */
 export const KEPT_PREFIX = 'builtiz:draft:';

@@ -1,5 +1,6 @@
 import type { Me } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
+import { NOBODY } from './browser-keys';
 import { ACCOUNT_KEY, createSession, type SessionDeps, type SessionMessage, type UnsavedWork } from './session';
 
 const sam: Me = { user: { id: 'u-sam', email: 'sam@builtiz.test', name: '' }, accountId: 'acct-sam' };
@@ -198,7 +199,9 @@ describe('signing out', () => {
     b.storage.removeItem('builtiz:draft:acct-sam:new');
     expect(await tab.session.signOut()).toBe('signed_out');
     expect(tab.session.state()).toEqual({ status: 'signed_out', me: null });
-    expect([...b.storage.items.keys()].sort()).toEqual(['builtiz:draft:acct-kim:d9', 'unrelated']);
+    // What is left: another account's kept text, things that are not ours, and the note that someone signed out here.
+    expect([...b.storage.items.keys()].sort()).toEqual(['builtiz:account', 'builtiz:draft:acct-kim:d9', 'unrelated']);
+    expect(b.storage.items.get(ACCOUNT_KEY)).toBe(NOBODY);
     expect(tab.forgotten()).toBe(1);
     expect(tab.session.account()).toBeNull();
   });
@@ -423,14 +426,18 @@ describe('a browser that cannot keep anything', () => {
     let signedIn: Me | null = sam;
     const hearers: Array<(message: SessionMessage) => void> = [];
     let asked = 0;
+    let ended = 0;
     const tab = () => {
       let mine: ((message: SessionMessage) => void) | undefined;
       return createSession({
         fetchMe: async () => {
           asked += 1;
+          // A test must fail, not hang, if tabs ever ask each other without end.
+          if (asked > 200) throw new Error('the tabs keep asking each other who is signed in');
           return signedIn;
         },
         endSession: async () => {
+          ended += 1;
           signedIn = null;
         },
         // Storage that throws on every use, as a browser with it switched off does.
@@ -459,7 +466,7 @@ describe('a browser that cannot keep anything', () => {
         forgetDrafts: () => undefined,
       });
     };
-    return { tab, asked: () => asked };
+    return { tab, asked: () => asked, ended: () => ended };
   }
 
   it('still lets a person work: their drafts are theirs to open and save', async () => {
@@ -471,6 +478,16 @@ describe('a browser that cannot keep anything', () => {
     expect(session.stillSignedInAs('acct-kim')).toBe(false);
     expect(await session.signOut()).toBe('signed_out');
     expect(session.stillSignedInAs('acct-sam')).toBe(false);
+  });
+
+  it('still stops a sign-out for text on this screen that is not saved, the only place it is known', async () => {
+    const { tab, ended } = blocked();
+    const session = tab();
+    await session.check();
+    session.watchUnsaved(work(true));
+    expect(await session.signOut()).toBe('unsaved');
+    expect(ended()).toBe(0);
+    expect(session.state().status).toBe('signed_in');
   });
 
   it('two tabs do not keep asking each other who is signed in', async () => {
@@ -494,12 +511,55 @@ describe('with no way for tabs to talk', () => {
     b.signIn(sam);
     const tab = b.tab();
     await tab.session.check();
-    // Another tab signed out: the cookie is gone and the browser's memory of the account with it.
+    // Another tab signed out: the cookie is gone, and the browser says so.
     b.signIn(null);
-    b.storage.removeItem(ACCOUNT_KEY);
+    b.storage.setItem(ACCOUNT_KEY, NOBODY);
     await tab.session.check();
     expect(tab.session.state()).toEqual({ status: 'signed_out', me: null });
     expect(tab.forgotten()).toBe(1);
+  });
+
+  it('a tab that finds nobody signed in, with no sign-out on this browser, keeps everything and asks to sign in again', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const tab = b.tab();
+    await tab.session.check();
+    b.signIn(null);
+    await tab.session.check();
+    expect(tab.session.state()).toEqual({ status: 'ended', me: sam });
+    expect(tab.forgotten()).toBe(0);
+  });
+
+  it("cleared browser storage is not a sign-out: the person's draft stays theirs to save, and nothing is emptied", async () => {
+    const b = browser();
+    b.signIn(sam);
+    const tab = b.tab();
+    await tab.session.check();
+    b.storage.items.clear();
+    expect(tab.session.stillSignedInAs('acct-sam')).toBe(true);
+    // And if the sign-in has ended as well, the tab asks to sign in again. It does not throw the screen away.
+    b.signIn(null);
+    await tab.session.check();
+    expect(tab.session.state().status).toBe('ended');
+    expect(tab.forgotten()).toBe(0);
+  });
+});
+
+describe('two tabs whose sign-in ended', () => {
+  it('signing in again in one closes the dialog in the other', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const one = b.tab();
+    const two = b.tab();
+    await one.session.check();
+    await two.session.check();
+    b.signIn(null);
+    one.session.refused();
+    two.session.refused();
+    b.signIn(sam);
+    await one.session.signedIn();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect(two.session.state().status).toBe('signed_in');
   });
 });
 
