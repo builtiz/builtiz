@@ -6,6 +6,8 @@ export const UNREACHABLE = 'Builtiz did not answer, so nothing was changed. Try 
 
 /** The password was right, but this browser did not keep the sign-in (cookies blocked for this site). */
 export const NOT_KEPT = 'Your password is right, but this browser did not keep the sign-in. Allow cookies for this site, then try again.';
+/** The same, right after creating an account. */
+export const MADE_NOT_KEPT = 'Your account is made, but this browser did not keep the sign-in. Allow cookies for this site, then sign in.';
 
 /** A call refused because the page was not opened at Builtiz's own address. Not a wrong password. */
 export const NOT_HERE = 'Builtiz did not accept this from this address, so nothing was changed. Open Builtiz at its usual address and try again.';

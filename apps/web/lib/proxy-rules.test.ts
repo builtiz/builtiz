@@ -1,3 +1,4 @@
+import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
 import { clientAddress, isJson, PASSED_ON, planCall, type Call } from './proxy-rules';
 
@@ -73,6 +74,10 @@ describe('a call from another site', () => {
     expect(forwarded('POST', 'drafts', { clientHeader: null })).toBe('refused 403');
     expect(forwarded('DELETE', `drafts/${ID}`, { clientHeader: null })).toBe('refused 403');
     expect(forwarded('POST', 'auth/sign-in/email', { clientHeader: 'something-else' })).toBe('refused 403');
+  });
+
+  it('says it in the API\'s own sentence, which the sign-in screens recognise as "opened at another address"', () => {
+    expect(planCall(call('POST', 'auth/sign-in/email', { origin: null, fetchSite: 'cross-site' }))).toMatchObject({ kind: 'refuse', status: 403, message: NOT_THROUGH_THE_APP });
   });
 
   it('lets a network send the person back, which is a cross-site visit that changes nothing here by itself', () => {

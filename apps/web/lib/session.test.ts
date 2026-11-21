@@ -618,6 +618,22 @@ describe('two tabs whose sign-in ended', () => {
   });
 });
 
+describe('what a check learned', () => {
+  it('says signed in, nobody, or no answer, whatever this tab showed before', async () => {
+    const b = browser();
+    const tab = b.tab();
+    await tab.session.check();
+    expect(tab.session.state().status).toBe('signed_out');
+    // The sign-in screen: already "signed out", so the status alone cannot tell "nobody" from "no answer".
+    b.apiDown(true);
+    expect(await tab.session.signedIn()).toBe('unreachable');
+    b.apiDown(false);
+    expect(await tab.session.signedIn()).toBe('nobody');
+    b.signIn(sam);
+    expect(await tab.session.signedIn()).toBe('signed_in');
+  });
+});
+
 describe('whether anything would be lost', () => {
   it('says no with nothing typed, and yes for text on screen or kept for another draft', async () => {
     const b = browser();

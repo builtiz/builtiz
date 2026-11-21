@@ -5,6 +5,8 @@
  * this list. The route file only does what these rules say.
  */
 
+import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A network's name, or a one-time link's token: letters, digits, `-` and `_`. No dot, so a path can never climb with `..`. */
 const WORD = /^[A-Za-z0-9_-]{1,512}$/;
@@ -43,7 +45,8 @@ export type Plan =
 
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
 const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this draft. It may have been deleted." };
-const OTHER_SITE: Plan = { kind: 'refuse', status: 403, message: 'Builtiz answers this address only through its own app, so nothing was changed.' };
+// The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
+const OTHER_SITE: Plan = { kind: 'refuse', status: 403, message: NOT_THROUGH_THE_APP };
 const NOT_JSON: Plan = { kind: 'refuse', status: 415, message: 'Builtiz reads only JSON here, so nothing was changed. Send the body as a JSON object.' };
 
 /** The sign-in library's own calls this app uses. Its other addresses are not passed on. */

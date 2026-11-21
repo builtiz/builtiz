@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, requestReset, saveNewPassword, sendConfirmation, signIn } from '@/lib/sign-in-api';
-import { CANNOT_CREATE, CONFIRM_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
+import { CANNOT_CREATE, CONFIRM_LINK_DEAD, MADE_NOT_KEPT, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
 const PASSWORD_MIN = 10;
@@ -61,11 +61,11 @@ export function SignInScreen() {
     setProblem(null);
     const outcome = await signIn(email, password);
     if (outcome.kind === 'ok') {
-      await theSession().signedIn();
-      if (theSession().state().status === 'signed_in') return router.replace(next);
-      // Signed in, but Builtiz did not answer who is signed in: going on would bounce back here with no word.
+      const learned = await theSession().signedIn();
+      if (learned === 'signed_in') return router.replace(next);
+      // Going on would bounce back here with no word, so it is said here: no answer, or a sign-in not kept.
       setWaiting(false);
-      return setProblem(theSession().state().status === 'signed_out' ? NOT_KEPT : UNREACHABLE);
+      return setProblem(learned === 'nobody' ? NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
     if (outcome.kind === 'unconfirmed') return router.push(`/check-email?email=${encodeURIComponent(email)}`);
@@ -142,10 +142,10 @@ export function CreateAccountScreen() {
     if (options?.email) return router.push(`/check-email?email=${encodeURIComponent(email)}`);
     const outcome = await signIn(email, password);
     if (outcome.kind === 'ok') {
-      await theSession().signedIn();
-      if (theSession().state().status === 'signed_in') return router.replace('/');
+      const learned = await theSession().signedIn();
+      if (learned === 'signed_in') return router.replace('/');
       setWaiting(false);
-      return setProblem(theSession().state().status === 'signed_out' ? NOT_KEPT : UNREACHABLE);
+      return setProblem(learned === 'nobody' ? MADE_NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
     // The account was not made. On a new copy that means the set-up code ran out or was used.

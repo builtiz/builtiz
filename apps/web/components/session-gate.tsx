@@ -17,9 +17,24 @@ import { theSession, useSession, whenForgettingDrafts } from '@/lib/session-stor
 const loadDialog = () => import('./sign-in/sign-in-again');
 const SignInAgainDialog = dynamic(() => loadDialog().then((piece) => piece.SignInAgainDialog), {
   ssr: false,
-  // Until it is there, nothing behind it can be typed in.
-  loading: () => <div aria-busy="true" className="fixed inset-0 z-50 bg-black/10" />,
+  // Until it is there, nothing behind it can be typed in, by mouse or keyboard.
+  loading: () => <DialogLoading />,
 });
+
+function DialogLoading() {
+  useEffect(() => {
+    const main = document.querySelector('main');
+    if (main) main.inert = true;
+    return () => {
+      if (main) main.inert = false;
+    };
+  }, []);
+  return (
+    <div role="status" className="fixed inset-0 z-50 bg-black/10">
+      <span className="sr-only">Loading…</span>
+    </div>
+  );
+}
 
 // What this tab holds of an account: the list of drafts, the drafts opened before, and any message about one of
 // them ("Draft deleted. Undo" would otherwise stay on screen for the next person).
@@ -54,7 +69,8 @@ export function SessionGate({ children }: { children: ReactNode }) {
     };
     window.addEventListener('pageshow', again);
     document.addEventListener('visibilitychange', back);
-    const idle = window.setTimeout(() => void loadDialog(), 2_000);
+    // A preload that fails is tried again when the dialog is needed.
+    const idle = window.setTimeout(() => void loadDialog().catch(() => undefined), 2_000);
     return () => {
       window.removeEventListener('pageshow', again);
       document.removeEventListener('visibilitychange', back);

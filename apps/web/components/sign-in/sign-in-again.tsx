@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { theSession, useSession } from '@/lib/session-store';
 import { signIn } from '@/lib/sign-in-api';
-import { signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
+import { NOT_KEPT, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, useSignInOptions } from './pieces';
 
 /**
@@ -50,10 +50,10 @@ export function SignInAgainDialog() {
     const outcome = await signIn(email, typed);
     if (outcome.kind === 'ok') {
       // Signing in again sends whatever was held. The dialog closes when the session says signed in.
-      await theSession().signedIn();
-      if (theSession().state().status === 'signed_in') return;
+      const learned = await theSession().signedIn();
+      if (learned === 'signed_in') return;
       setWaiting(false);
-      return setProblem(UNREACHABLE);
+      return setProblem(learned === 'nobody' ? NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
     setProblem(signInProblem(outcome) ?? "That email and password don't match.");

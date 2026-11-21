@@ -39,6 +39,12 @@ export interface SessionState {
 
 export type SignOutResult = 'signed_out' | 'unsaved' | 'failed';
 
+/**
+ * What one check learned. A screen that was already "signed out" cannot tell "nobody" from "no answer" by the
+ * status alone. `dropped` is an answer asked before a sign-out, which no longer counts.
+ */
+export type CheckResult = 'signed_in' | 'nobody' | 'unreachable' | 'dropped';
+
 export interface SessionDeps {
   /** Asks the API who is signed in. `null` when nobody is. Throws when the API did not answer. */
   fetchMe(): Promise<Me | null>;
@@ -59,7 +65,7 @@ export interface Session {
   state(): SessionState;
   subscribe(listener: () => void): () => void;
   /** Asks the API who is signed in. Safe to call again. */
-  check(): Promise<void>;
+  check(): Promise<CheckResult>;
   /** The account whose kept text this browser holds, or null when nobody is signed in here. */
   account(): string | null;
   /** True while this tab and the browser both still say `owner` is signed in. A draft's saver asks before every call. */
@@ -73,7 +79,7 @@ export interface Session {
   /** An API call was refused for not being signed in. */
   refused(): void;
   /** The person signed in (again). Sends whatever waited. */
-  signedIn(): Promise<void>;
+  signedIn(): Promise<CheckResult>;
   /**
    * Signs out. Saves first; if text is still not saved it answers `unsaved`
    * and changes nothing, unless `deleteUnsaved` says to go on.
@@ -190,12 +196,12 @@ export function createSession(deps: SessionDeps): Session {
       try {
         me = await deps.fetchMe();
       } catch {
-        if (asked !== signOuts) return;
+        if (asked !== signOuts) return 'dropped';
         // Not knowing is not being signed out: nothing is emptied, and the person may try again.
         if (state.status === 'checking') set({ status: 'unreachable', me: null });
-        return;
+        return 'unreachable';
       }
-      if (asked !== signOuts) return;
+      if (asked !== signOuts) return 'dropped';
       if (!me) {
         // Nobody is signed in. If the browser says someone signed out here, that was another tab, which already
         // asked about any unsaved text: this tab forgets too. Otherwise the sign-in only ended, and nothing is
@@ -203,11 +209,12 @@ export function createSession(deps: SessionDeps): Session {
         if (state.status === 'signed_in' && storageWorks && signedOutHere()) {
           deps.forgetDrafts();
           work = null;
-          return set({ status: 'signed_out', me: null });
+          set({ status: 'signed_out', me: null });
+          return 'nobody';
         }
-        if (state.status === 'signed_in') return session.refused();
-        if (state.status !== 'ended') set({ status: 'signed_out', me: null });
-        return;
+        if (state.status === 'signed_in') session.refused();
+        else if (state.status !== 'ended') set({ status: 'signed_out', me: null });
+        return 'nobody';
       }
       // Another person signed in on this browser since. The earlier person's drafts in memory are not theirs to
       // see, and a save the earlier person was holding is not theirs to send: it would put that person's text
@@ -232,6 +239,7 @@ export function createSession(deps: SessionDeps): Session {
       // Tabs already signed in as this account ignore it, so tabs never keep asking each other.
       if (changedForBrowser || newHere) deps.channel?.post({ kind: 'signed_in', accountId: me.accountId });
       if (again) for (const run of againListeners) run();
+      return 'signed_in';
     },
 
     refused() {
@@ -240,9 +248,7 @@ export function createSession(deps: SessionDeps): Session {
       else if (state.status === 'checking' || state.status === 'unreachable') set({ status: 'signed_out', me: null });
     },
 
-    async signedIn() {
-      await session.check();
-    },
+    signedIn: () => session.check(),
 
     async signOut({ deleteUnsaved = false } = {}) {
       if (!deleteUnsaved) {
