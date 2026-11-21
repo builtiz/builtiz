@@ -151,7 +151,10 @@ export class DraftsController {
   @Delete(':id')
   @HttpCode(204)
   async delete(@Req() request: object, @Param('id') id: string): Promise<void> {
-    const deleted = UUID.test(id) && (await deleteDraft(this.db, currentAccount(request), id));
-    if (!deleted) throw notFound();
+    const result = UUID.test(id) ? await deleteDraft(this.db, currentAccount(request), id) : 'not_found';
+    if (result === 'not_found') throw notFound();
+    if (result === 'scheduled') {
+      throw new ConflictException('This draft is scheduled, so it was not deleted. Move it to drafts first, then delete it.');
+    }
   }
 }

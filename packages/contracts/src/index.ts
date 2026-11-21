@@ -18,6 +18,8 @@ export interface Draft {
   revision: number;
   createdAt: string;
   updatedAt: string;
+  /** The post approved from this draft, while it is not canceled. Null for a draft that is not scheduled. */
+  post: Post | null;
 }
 
 /** A draft as a row in a list. */
@@ -38,6 +40,67 @@ export interface DraftPage {
   next: string | null;
 }
 
+/**
+ * The longest text the short network family takes (X and Bluesky count 280 and 300; the smaller wins until
+ * each network's own counting rules exist). A post longer than this is not scheduled.
+ */
+export const SHORT_TEXT_LIMIT = 280;
+
+/** The earliest a post can be scheduled, from now, and the latest. */
+export const SCHEDULE_EARLIEST_SECONDS = 60;
+export const SCHEDULE_LATEST_DAYS = 366;
+/** How long after a "Move to drafts" Undo can put the post back. */
+export const UNDO_SECONDS = 30;
+
+/**
+ * Where a post is, in the words people see (docs/ui-copy.md): Scheduled, Posting now, Posted, Checking, Failed.
+ * The API answers these, never the database's own names for them.
+ */
+export const POST_STATES = ['scheduled', 'posting', 'posted', 'checking', 'failed'] as const;
+export type PostState = (typeof POST_STATES)[number];
+
+/** A post as the API answers it: what was approved from a draft, and when it posts. */
+export interface Post {
+  id: string;
+  draftId: string;
+  /** The draft's title, which only the person sees. */
+  title: string;
+  /** The words as approved. Edits to the draft change them only with Update post. */
+  text: string;
+  state: PostState;
+  publishAt: string;
+  postedAt: string | null;
+  /** Until a social account is connected every post goes to Builtiz's test network, and nothing appears on X, LinkedIn or Bluesky. */
+  network: 'test';
+  /** True when the draft's words differ from the post's: the person has changes they have not approved yet. */
+  changed: boolean;
+}
+
+/** A post as a row in a list. */
+export interface PostSummary {
+  id: string;
+  draftId: string;
+  title: string;
+  /** The start of the text, on one line. */
+  excerpt: string;
+  state: PostState;
+  publishAt: string;
+  postedAt: string | null;
+  network: 'test';
+  changed: boolean;
+}
+
+/** `scheduled`: every post not posted yet, soonest first (Scheduled, Posting now, Checking, Failed). `posted`: posted, newest first. */
+export const POST_VIEWS = ['scheduled', 'posted'] as const;
+export type PostView = (typeof POST_VIEWS)[number];
+
+export interface PostPage {
+  posts: PostSummary[];
+  /** How many posts this view holds, whatever the page. */
+  total: number;
+  next: string | null;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const isText = (value: unknown): value is string => typeof value === 'string';
 
@@ -50,7 +113,51 @@ export function isDraft(value: unknown): value is Draft {
     isText(value.text) &&
     typeof value.revision === 'number' &&
     isText(value.createdAt) &&
-    isText(value.updatedAt)
+    isText(value.updatedAt) &&
+    (value.post === null || isPost(value.post))
+  );
+}
+
+const isState = (value: unknown): value is PostState => typeof value === 'string' && (POST_STATES as readonly string[]).includes(value);
+const isTimeOrNull = (value: unknown) => value === null || typeof value === 'string';
+
+export function isPost(value: unknown): value is Post {
+  return (
+    isRecord(value) &&
+    isText(value.id) &&
+    isText(value.draftId) &&
+    isText(value.title) &&
+    isText(value.text) &&
+    isState(value.state) &&
+    isText(value.publishAt) &&
+    isTimeOrNull(value.postedAt) &&
+    value.network === 'test' &&
+    typeof value.changed === 'boolean'
+  );
+}
+
+export function isPostSummary(value: unknown): value is PostSummary {
+  return (
+    isRecord(value) &&
+    isText(value.id) &&
+    isText(value.draftId) &&
+    isText(value.title) &&
+    isText(value.excerpt) &&
+    isState(value.state) &&
+    isText(value.publishAt) &&
+    isTimeOrNull(value.postedAt) &&
+    value.network === 'test' &&
+    typeof value.changed === 'boolean'
+  );
+}
+
+export function isPostPage(value: unknown): value is PostPage {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.posts) &&
+    value.posts.every(isPostSummary) &&
+    typeof value.total === 'number' &&
+    (value.next === null || isText(value.next))
   );
 }
 
@@ -72,6 +179,8 @@ export function isDraftPage(value: unknown): value is DraftPage {
 export interface Me {
   user: { id: string; email: string; name: string };
   accountId: string;
+  /** The account's time zone as a city name (`America/Los_Angeles`). Null until the first post is scheduled. */
+  timeZone: string | null;
 }
 
 /** The networks a person can sign in with. X is `twitter`, the sign-in library's name for it. */
@@ -89,7 +198,7 @@ export interface SignInOptions {
 }
 
 export function isMe(value: unknown): value is Me {
-  return isRecord(value) && isRecord(value.user) && isText(value.user.id) && isText(value.user.email) && isText(value.user.name) && isText(value.accountId);
+  return isRecord(value) && isRecord(value.user) && isText(value.user.id) && isText(value.user.email) && isText(value.user.name) && isText(value.accountId) && (value.timeZone === null || isText(value.timeZone));
 }
 
 export function isSignInOptions(value: unknown): value is SignInOptions {

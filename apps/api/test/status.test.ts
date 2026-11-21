@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { recordRun, startHeartbeat } from '../src/job-runs.js';
-import { freshDb, testApp, testDatabaseUrl, waitFor } from './helpers.js';
+import { freshDb, seedPost, testApp, testDatabaseUrl, waitFor } from './helpers.js';
 
 let handle: DbHandle;
 let queue: Queue;
@@ -39,11 +39,12 @@ async function ran(name: string, secondsAgo: number, firstSecondsAgo = secondsAg
 }
 
 async function post(dueSecondsAgo: number, status = 'scheduled', notBeforeSecondsAhead?: number) {
+  const { id } = await seedPost(handle, { text: 'status test', publishAt: new Date() });
   await handle.pool.query(
-    `insert into posts (text, status, publish_at, not_before)
-     values ('status test', $1, now() - make_interval(secs => $2),
-             case when $3::int is null then null else now() + make_interval(secs => $3::int) end)`,
-    [status, dueSecondsAgo, notBeforeSecondsAhead ?? null],
+    `update posts set status = $1, publish_at = now() - make_interval(secs => $2),
+       not_before = case when $3::int is null then null else now() + make_interval(secs => $3::int) end
+     where id = $4`,
+    [status, dueSecondsAgo, notBeforeSecondsAhead ?? null, id],
   );
 }
 

@@ -1,0 +1,473 @@
+import { randomUUID } from 'node:crypto';
+import { SHORT_TEXT_LIMIT } from '@builtiz/contracts';
+import { accounts, drafts, posts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import type { INestApplication } from '@nestjs/common';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { claimPost, publishPost } from '../src/publisher.js';
+import { freshDb, queuedJobs, schedulePost, testApp, waitFor, type TestApp, type TestPerson } from './helpers.js';
+
+/**
+ * Schedule and approve: a person picks a time for a draft, and pressing Schedule is the approval
+ * (decided 19 Nov). The rules that keep a post from going out twice, or at a time the person did not
+ * choose, are proven here against real Postgres.
+ */
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let app: INestApplication;
+let me: TestPerson;
+let other: TestPerson;
+const network = new FakeNetwork();
+
+const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+
+async function newDraft(person: TestPerson, text = 'Shipped the export button today.', title = 'Export') {
+  const response = await person.agent.post('/api/drafts').send({ title, text }).expect(201);
+  return response.body as { id: string; revision: number };
+}
+
+async function postRow(id: string) {
+  const [row] = await handle.db.select().from(posts).where(eq(posts.id, id));
+  return row!;
+}
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(process.env.DATABASE_URL!, { role: 'api' });
+  api = await testApp(handle, queue);
+  app = api.app;
+  me = await api.person();
+  other = await api.person();
+});
+
+afterAll(async () => {
+  await app.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+beforeEach(async () => {
+  await handle.db.execute(sql`truncate table ${posts} cascade`);
+});
+
+describe('pressing Schedule', () => {
+  it('copies the draft into a post with that time, queues its job and answers the post', async () => {
+    const draft = await newDraft(me);
+    const publishAt = inMinutes(30);
+    const response = await me.agent
+      .post(`/api/drafts/${draft.id}/schedule`)
+      .send({ revision: draft.revision, publishAt: publishAt.toISOString() })
+      .expect(201);
+    expect(response.body).toMatchObject({
+      draftId: draft.id,
+      title: 'Export',
+      text: 'Shipped the export button today.',
+      state: 'scheduled',
+      publishAt: publishAt.toISOString(),
+      postedAt: null,
+      network: 'test',
+      changed: false,
+    });
+    const row = await postRow(response.body.id);
+    expect(row.accountId).toBe(me.accountId);
+    expect(row.status).toBe('scheduled');
+    const jobs = await queuedJobs(handle, 'publish-post', row.id);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]!.startAfter.getTime()).toBe(publishAt.getTime());
+  });
+
+  it('makes one post when Schedule is pressed twice, and answers the first again', async () => {
+    const draft = await newDraft(me);
+    const body = { revision: draft.revision, publishAt: inMinutes(30).toISOString() };
+    const first = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send(body).expect(201);
+    const second = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send(body).expect(200);
+    expect(second.body.id).toBe(first.body.id);
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(rows).toHaveLength(1);
+  });
+
+  it('makes one post when two tabs press Schedule at the same moment', async () => {
+    const draft = await newDraft(me);
+    const body = { revision: draft.revision, publishAt: inMinutes(30).toISOString() };
+    const answers = await Promise.all(Array.from({ length: 5 }, () => me.agent.post(`/api/drafts/${draft.id}/schedule`).send(body)));
+    expect(answers.every((a) => a.status === 201 || a.status === 200)).toBe(true);
+    expect(new Set(answers.map((a) => a.body.id)).size).toBe(1);
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(1);
+  });
+
+  it('refuses a draft that was saved again since the caller read it, and schedules nothing', async () => {
+    const draft = await newDraft(me);
+    await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, text: 'Newer words' }).expect(200);
+    const response = await me.agent
+      .post(`/api/drafts/${draft.id}/schedule`)
+      .send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() })
+      .expect(409);
+    expect(response.body.message).toMatch(/Nothing was scheduled/);
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
+  });
+
+  it.each([
+    ['an empty draft', '   ', inMinutes(30), /Write something/],
+    ['text over the limit', 'x'.repeat(SHORT_TEXT_LIMIT + 12), inMinutes(30), /Cut 12 characters/],
+    ['a time that has passed', 'Hello', inMinutes(-5), /That time has passed/],
+    ['a time less than a minute away', 'Hello', new Date(Date.now() + 10_000), /That time has passed|at least/],
+    ['a time more than a year away', 'Hello', inMinutes(60 * 24 * 400), /a year/],
+  ])('refuses %s in plain words, and schedules nothing', async (_case, text, publishAt, message) => {
+    const draft = await newDraft(me, text);
+    const response = await me.agent
+      .post(`/api/drafts/${draft.id}/schedule`)
+      .send({ revision: draft.revision, publishAt: publishAt.toISOString() })
+      .expect(400);
+    expect(response.body.message).toMatch(message);
+    expect(response.body.message).toMatch(/Nothing was scheduled/);
+    expect(await handle.db.select().from(posts)).toHaveLength(0);
+  });
+
+  it('refuses a body it cannot read in plain words', async () => {
+    const draft = await newDraft(me);
+    for (const body of [{}, { revision: draft.revision }, { revision: draft.revision, publishAt: 'next tuesday' }, { revision: 'one', publishAt: inMinutes(30).toISOString() }]) {
+      const response = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send(body).expect(400);
+      expect(response.body.message).toMatch(/Nothing was scheduled/);
+    }
+  });
+
+  it("answers another account's draft as not found, and schedules nothing", async () => {
+    const theirs = await newDraft(other);
+    await me.agent
+      .post(`/api/drafts/${theirs.id}/schedule`)
+      .send({ revision: theirs.revision, publishAt: inMinutes(30).toISOString() })
+      .expect(404);
+    expect(await handle.db.select().from(posts)).toHaveLength(0);
+  });
+
+  it('refuses a deleted draft', async () => {
+    const draft = await newDraft(me);
+    await me.agent.delete(`/api/drafts/${draft.id}`).expect(204);
+    await me.agent
+      .post(`/api/drafts/${draft.id}/schedule`)
+      .send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() })
+      .expect(404);
+  });
+
+  it('leaves no post behind when its job cannot be queued', async () => {
+    const failingQueue: Queue = {
+      ...queue,
+      schedulePublish: async () => {
+        throw new Error('queue unavailable');
+      },
+    };
+    const failing = await testApp(handle, failingQueue);
+    try {
+      const person = await failing.person();
+      const draft = await newDraft(person);
+      await person.agent
+        .post(`/api/drafts/${draft.id}/schedule`)
+        .send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() })
+        .expect(500);
+      expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
+    } finally {
+      await failing.close();
+    }
+  });
+
+  it('takes the draft out of the Drafts list and its count, and the draft says it is scheduled', async () => {
+    const draft = await newDraft(me, 'Leaving the list', 'Scheduled one');
+    const before = await me.agent.get('/api/drafts').expect(200);
+    await me.agent
+      .post(`/api/drafts/${draft.id}/schedule`)
+      .send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() })
+      .expect(201);
+    const after = await me.agent.get('/api/drafts').expect(200);
+    expect(after.body.total).toBe(before.body.total - 1);
+    expect(after.body.drafts.map((d: { id: string }) => d.id)).not.toContain(draft.id);
+    const read = await me.agent.get(`/api/drafts/${draft.id}`).expect(200);
+    expect(read.body.post).toMatchObject({ state: 'scheduled', draftId: draft.id });
+  });
+
+  it('refuses to delete a scheduled draft until it is moved to drafts', async () => {
+    const draft = await newDraft(me);
+    await me.agent
+      .post(`/api/drafts/${draft.id}/schedule`)
+      .send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() })
+      .expect(201);
+    const response = await me.agent.delete(`/api/drafts/${draft.id}`).expect(409);
+    expect(response.body.message).toMatch(/Move it to drafts/);
+    const [row] = await handle.db.select().from(drafts).where(eq(drafts.id, draft.id));
+    expect(row!.deletedAt).toBeNull();
+  });
+});
+
+describe('Change time', () => {
+  it('moves the post to the new time with a fresh job; the old job finds nothing to claim', async () => {
+    const post = await schedulePost(me, { text: 'Later please', publishAt: inMinutes(30) });
+    const later = inMinutes(90);
+    const response = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: later.toISOString() }).expect(200);
+    expect(response.body.publishAt).toBe(later.toISOString());
+    const jobs = await queuedJobs(handle, 'publish-post', post.id);
+    expect(jobs.map((j) => j.startAfter.getTime())).toContain(later.getTime());
+    // The old job, run at the old time (simulated now: the post is not due), claims nothing.
+    expect(await claimPost({ db: handle.db, network, queue }, post.id)).toBe('skipped');
+  });
+
+  it('can move a post earlier, and it posts once at the earlier time', async () => {
+    const post = await schedulePost(me, { text: 'Sooner', publishAt: inMinutes(30) });
+    await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: inMinutes(5).toISOString() }).expect(200);
+    // Make it due now, as the clock would.
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
+    expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('posted');
+    expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('skipped');
+    expect(network.records(post.id)).toBe(1);
+  });
+
+  it('refuses once posting has started, and changes nothing', async () => {
+    const post = await schedulePost(me, { text: 'Too late', publishAt: inMinutes(30) });
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
+    const response = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: inMinutes(60).toISOString() }).expect(409);
+    expect(response.body.message).toBe('Builtiz is posting this now. Nothing was changed.');
+  });
+
+  it('refuses a past time in plain words', async () => {
+    const post = await schedulePost(me, { text: 'Past', publishAt: inMinutes(30) });
+    const response = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: inMinutes(-1).toISOString() }).expect(400);
+    expect(response.body.message).toMatch(/That time has passed/);
+    expect((await postRow(post.id)).publishAt.getTime()).toBe(new Date(post.publishAt).getTime());
+  });
+
+  it("answers another account's post as not found", async () => {
+    const post = await schedulePost(me, { text: 'Mine', publishAt: inMinutes(30) });
+    await other.agent.patch(`/api/posts/${post.id}`).send({ publishAt: inMinutes(60).toISOString() }).expect(404);
+    await other.agent.get(`/api/posts/${post.id}`).expect(404);
+    await other.agent.post(`/api/posts/${post.id}/cancel`).expect(404);
+  });
+});
+
+describe('Move to drafts, and Undo', () => {
+  it('cancels the post, puts the draft back in Drafts, and the job finds nothing to claim', async () => {
+    const post = await schedulePost(me, { text: 'Not yet', publishAt: inMinutes(30) });
+    await me.agent.post(`/api/posts/${post.id}/cancel`).expect(200);
+    const row = await postRow(post.id);
+    expect(row.status).toBe('canceled');
+    expect(row.canceledAt).not.toBeNull();
+    const list = await me.agent.get('/api/drafts').expect(200);
+    expect(list.body.drafts.map((d: { id: string }) => d.id)).toContain(post.draftId);
+    expect((await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body.post).toBeNull();
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
+    expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('skipped');
+    expect(network.records(post.id)).toBe(0);
+  });
+
+  it('a cancel and a claim at the same moment: exactly one wins', async () => {
+    for (let i = 0; i < 10; i += 1) {
+      const post = await schedulePost(me, { text: `Race ${i} ${randomUUID()}`, publishAt: inMinutes(30) });
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
+      const [claim, cancel] = await Promise.all([
+        claimPost({ db: handle.db, network, queue }, post.id),
+        me.agent.post(`/api/posts/${post.id}/cancel`),
+      ]);
+      const claimed = typeof claim === 'object';
+      expect(claimed !== (cancel.status === 200)).toBe(true);
+      expect((await postRow(post.id)).status).toBe(claimed ? 'publishing' : 'canceled');
+    }
+  });
+
+  it('refuses once posting has started', async () => {
+    const post = await schedulePost(me, { text: 'Going', publishAt: inMinutes(30) });
+    for (const status of ['publishing', 'unconfirmed', 'posted'] as const) {
+      await handle.db.update(posts).set({ status }).where(eq(posts.id, post.id));
+      const response = await me.agent.post(`/api/posts/${post.id}/cancel`).expect(409);
+      expect(response.body.message).toMatch(/Nothing was changed/);
+    }
+  });
+
+  it('moves a failed post back to drafts', async () => {
+    const post = await schedulePost(me, { text: 'Refused', publishAt: inMinutes(30) });
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, post.id));
+    await me.agent.post(`/api/posts/${post.id}/cancel`).expect(200);
+    expect((await postRow(post.id)).status).toBe('canceled');
+  });
+
+  it('Undo puts the post back as it was, with a fresh job', async () => {
+    const post = await schedulePost(me, { text: 'Oops, keep it', publishAt: inMinutes(30) });
+    await me.agent.post(`/api/posts/${post.id}/cancel`).expect(200);
+    const restored = await me.agent.post(`/api/posts/${post.id}/restore`).expect(200);
+    expect(restored.body.state).toBe('scheduled');
+    const row = await postRow(post.id);
+    expect(row.status).toBe('scheduled');
+    expect(row.canceledAt).toBeNull();
+    expect((await queuedJobs(handle, 'publish-post', post.id)).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('Undo is refused once its time has passed, or the draft was scheduled again', async () => {
+    const post = await schedulePost(me, { text: 'Old cancel', publishAt: inMinutes(30) });
+    await me.agent.post(`/api/posts/${post.id}/cancel`).expect(200);
+    await handle.db.update(posts).set({ canceledAt: new Date(Date.now() - 5 * 60_000) }).where(eq(posts.id, post.id));
+    await me.agent.post(`/api/posts/${post.id}/restore`).expect(409);
+
+    const again = await schedulePost(me, { text: 'Second cancel', publishAt: inMinutes(30) });
+    await me.agent.post(`/api/posts/${again.id}/cancel`).expect(200);
+    const draft = (await me.agent.get(`/api/drafts/${again.draftId}`).expect(200)).body;
+    await me.agent.post(`/api/drafts/${again.draftId}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(40).toISOString() }).expect(201);
+    await me.agent.post(`/api/posts/${again.id}/restore`).expect(409);
+  });
+
+  it('Undo is refused when the post time has passed meanwhile', async () => {
+    const post = await schedulePost(me, { text: 'Missed', publishAt: inMinutes(30) });
+    await me.agent.post(`/api/posts/${post.id}/cancel`).expect(200);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
+    const response = await me.agent.post(`/api/posts/${post.id}/restore`).expect(400);
+    expect(response.body.message).toMatch(/That time has passed/);
+    expect((await postRow(post.id)).status).toBe('canceled');
+  });
+});
+
+describe('Update post (editing a scheduled post in place)', () => {
+  it('a saved edit marks the post as changed; Update post copies the words and keeps the time', async () => {
+    const post = await schedulePost(me, { text: 'First words', publishAt: inMinutes(30) });
+    const draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
+    const saved = await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'Better words' }).expect(200);
+    expect(saved.body.post).toMatchObject({ text: 'First words', changed: true });
+    expect((await postRow(post.id)).text).toBe('First words');
+
+    const updated = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: saved.body.revision }).expect(200);
+    expect(updated.body).toMatchObject({ text: 'Better words', changed: false, publishAt: post.publishAt, state: 'scheduled' });
+    const row = await postRow(post.id);
+    expect(row.text).toBe('Better words');
+    expect(row.approvedAt.getTime()).toBeGreaterThan(new Date(0).getTime());
+  });
+
+  it('refuses words the person has not seen: the draft changed after the revision named', async () => {
+    const post = await schedulePost(me, { text: 'One', publishAt: inMinutes(30) });
+    const draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
+    await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'Two' }).expect(200);
+    const response = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: draft.revision }).expect(409);
+    expect(response.body.message).toMatch(/The post was not changed/);
+    expect((await postRow(post.id)).text).toBe('One');
+  });
+
+  it('refuses words past the limit, and an empty text', async () => {
+    const post = await schedulePost(me, { text: 'Fine', publishAt: inMinutes(30) });
+    let draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
+    draft = (await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'y'.repeat(SHORT_TEXT_LIMIT + 1) }).expect(200)).body;
+    await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: draft.revision }).expect(400);
+    draft = (await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: '' }).expect(200)).body;
+    await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: draft.revision }).expect(400);
+    expect((await postRow(post.id)).text).toBe('Fine');
+  });
+
+  it('says the earlier version was posted when the edit came too late', async () => {
+    const post = await schedulePost(me, { text: 'Original', publishAt: inMinutes(30) });
+    const draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
+    const saved = await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'Too late edit' }).expect(200);
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
+    const response = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: saved.body.revision }).expect(409);
+    expect(response.body.message).toMatch(/The earlier version was posted\. Your changes were not\.|Builtiz is posting this now/);
+    expect((await postRow(post.id)).text).toBe('Original');
+  });
+});
+
+describe('the Scheduled and Posted lists', () => {
+  it('lists posts not yet posted soonest first, and posted ones newest first, each of one account', async () => {
+    const late = await schedulePost(me, { text: 'Third', publishAt: inMinutes(300) });
+    const soon = await schedulePost(me, { text: 'First', publishAt: inMinutes(10) });
+    const mid = await schedulePost(me, { text: 'Second', publishAt: inMinutes(100) });
+    const posted = await schedulePost(me, { text: 'Already out', publishAt: inMinutes(20) });
+    await handle.db.update(posts).set({ status: 'posted', postedAt: new Date() }).where(eq(posts.id, posted.id));
+    await schedulePost(other, { text: 'Not mine', publishAt: inMinutes(15) });
+
+    const scheduled = await me.agent.get('/api/posts?view=scheduled').expect(200);
+    expect(scheduled.body.posts.map((p: { id: string }) => p.id)).toEqual([soon.id, mid.id, late.id]);
+    expect(scheduled.body.total).toBe(3);
+    expect(scheduled.body.posts[0]).toMatchObject({ excerpt: 'First', state: 'scheduled', network: 'test', changed: false });
+
+    const out = await me.agent.get('/api/posts?view=posted').expect(200);
+    expect(out.body.posts.map((p: { id: string }) => p.id)).toEqual([posted.id]);
+    expect(out.body.posts[0].state).toBe('posted');
+  });
+
+  it('shows the states in the words people see, and leaves canceled posts out', async () => {
+    const states = { publishing: 'posting', unconfirmed: 'checking', failed: 'failed' } as const;
+    for (const [status, state] of Object.entries(states)) {
+      const post = await schedulePost(me, { text: status, publishAt: inMinutes(30) });
+      await handle.db.update(posts).set({ status: status as keyof typeof states }).where(eq(posts.id, post.id));
+      const one = await me.agent.get(`/api/posts/${post.id}`).expect(200);
+      expect(one.body.state).toBe(state);
+    }
+    const gone = await schedulePost(me, { text: 'gone', publishAt: inMinutes(30) });
+    await me.agent.post(`/api/posts/${gone.id}/cancel`).expect(200);
+    const list = await me.agent.get('/api/posts?view=scheduled').expect(200);
+    expect(list.body.posts.map((p: { id: string }) => p.id)).not.toContain(gone.id);
+    expect(list.body.total).toBe(3);
+    await me.agent.get(`/api/posts/${gone.id}`).expect(404);
+  });
+
+  it('comes in pages of 50 that join exactly', async () => {
+    const draftIds: string[] = [];
+    const base = Date.now() + 3_600_000;
+    for (let i = 0; i < 120; i += 1) draftIds.push((await newDraft(me, `Post ${i}`)).id);
+    // Several posts at the same time: the id breaks the tie, so no post is shown twice or skipped.
+    await handle.db.insert(posts).values(
+      draftIds.map((draftId, i) => ({ accountId: me.accountId, draftId, text: `Post ${i}`, publishAt: new Date(base + Math.floor(i / 3) * 60_000) })),
+    );
+    const seen: string[] = [];
+    let after = '';
+    for (let page = 0; page < 5; page += 1) {
+      const response = await me.agent.get(`/api/posts?view=scheduled${after ? `&after=${after}` : ''}`).expect(200);
+      seen.push(...response.body.posts.map((p: { id: string }) => p.id));
+      expect(response.body.total).toBe(120);
+      if (!response.body.next) break;
+      after = response.body.next;
+    }
+    expect(seen).toHaveLength(120);
+    expect(new Set(seen).size).toBe(120);
+  });
+
+  it('refuses an unknown view or a broken page mark in plain words', async () => {
+    const a = await me.agent.get('/api/posts?view=everything').expect(400);
+    expect(a.body.message).toMatch(/Send `view`/);
+    const b = await me.agent.get('/api/posts?view=scheduled&after=not-a-mark').expect(400);
+    expect(b.body.message).toMatch(/where the last page ended/);
+  });
+});
+
+describe('the account time zone', () => {
+  it('is empty at first, can be set to a city name, and is refused when Builtiz does not know it', async () => {
+    const person = await api.person();
+    expect((await person.agent.get('/api/me').expect(200)).body.timeZone).toBeNull();
+    await person.agent.patch('/api/account').send({ timeZone: 'America/Los_Angeles' }).expect(200);
+    expect((await person.agent.get('/api/me').expect(200)).body.timeZone).toBe('America/Los_Angeles');
+    const refused = await person.agent.patch('/api/account').send({ timeZone: 'Mars/Olympus' }).expect(400);
+    expect(refused.body.message).toMatch(/time zone/);
+    const [row] = await handle.db.select().from(accounts).where(eq(accounts.id, person.accountId));
+    expect(row!.timeZone).toBe('America/Los_Angeles');
+  });
+});
+
+describe('end to end', () => {
+  it('a scheduled post is posted on time, once, by the worker', async () => {
+    const worker = await createQueue(process.env.DATABASE_URL!, { role: 'worker', pollingIntervalSeconds: 0.5 });
+    await worker.startPublishWorker(async ({ postId }, signal) => {
+      await publishPost({ db: handle.db, network, queue: worker }, postId, signal);
+    });
+    try {
+      const post = await schedulePost(me, { text: 'On time', publishAt: inMinutes(5) });
+      // Bring its time forward to now + 2 s, as Change time would, without waiting minutes.
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() + 2000) }).where(eq(posts.id, post.id));
+      await worker.schedulePublish(post.id, me.accountId, new Date(Date.now() + 2000));
+      const row = await waitFor(async () => {
+        const r = await postRow(post.id);
+        return r.status === 'posted' ? r : undefined;
+      }, 20_000);
+      expect(row.postedAt).not.toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(network.records(post.id)).toBe(1);
+      const out = await me.agent.get('/api/posts?view=posted').expect(200);
+      expect(out.body.posts.map((p: { id: string }) => p.id)).toContain(post.id);
+    } finally {
+      await worker.stop();
+    }
+  });
+});

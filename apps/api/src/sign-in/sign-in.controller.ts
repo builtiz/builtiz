@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
 import type { Device, Me, SignInOptions } from '@builtiz/contracts';
-import { authSignInMethods, type Database } from '@builtiz/db';
+import { accounts, authSignInMethods, type Database } from '@builtiz/db';
 import { eq } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { signedIn } from '../account.js';
@@ -35,9 +35,10 @@ export class SignInController {
 
   /** Who is signed in, and which account they work in. */
   @Get('me')
-  me(@Req() request: object): Me {
+  async me(@Req() request: object): Promise<Me> {
     const who = signedIn(request);
-    return { user: { id: who.userId, email: who.email, name: who.name }, accountId: who.accountId };
+    const [account] = await this.db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, who.accountId));
+    return { user: { id: who.userId, email: who.email, name: who.name }, accountId: who.accountId, timeZone: account?.timeZone ?? null };
   }
 
   /** The browsers this person is signed in on. */

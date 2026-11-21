@@ -2,7 +2,7 @@ import { createDb, inTransaction, posts, type DbHandle } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFreezableProxy, type FreezableProxy } from '../loadtest/freezable-proxy.js';
-import { freshDb, testDatabaseUrl } from './helpers.js';
+import { freshDb, seedPost, testDatabaseUrl } from './helpers.js';
 
 let direct: DbHandle;
 let proxy: FreezableProxy;
@@ -71,7 +71,7 @@ describe('database time limits', () => {
   });
 
   it('stops waiting for a locked row after the limit, inside a transaction', async () => {
-    const [post] = await direct.db.insert(posts).values({ text: 'locked', publishAt: new Date() }).returning();
+    const post = await seedPost(direct, { text: 'locked', publishAt: new Date() });
     const waiter = createDb(testDatabaseUrl(), 1, 'limits-lock', fast);
     const holder = await direct.pool.connect();
     try {

@@ -10,20 +10,31 @@ const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`)
  * moving it out of `scheduled` in one conditional UPDATE, so a second delivery of
  * the same job finds nothing to claim. Text with a check constraint, not an enum:
  * a new state is then an ordinary migration (docs/publishing-core.md).
+ * `canceled` (moved back to drafts, or undone) is written only from `scheduled`
+ * or `failed` with a conditional UPDATE, so a cancel and a claim never both win.
  */
-export const POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed'] as const;
+export const POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed', 'canceled'] as const;
+/** The states in which a post still belongs to its draft: everything but `canceled`. A draft has at most one such post. */
+export const LIVE_POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed'] as const;
 export type PostStatus = (typeof POST_STATUSES)[number];
 
 export const posts = pgTable(
   'posts',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    /** Whose post it is. Until sign-in exists every post belongs to one local account. */
-    accountId: text('account_id').notNull().default('local'),
+    /** Whose post it is. */
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** The draft this post was approved from. Its text is copied here at approval; later edits to the draft change the post only when the person presses Update post. */
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
     text: text('text').notNull(),
     network: text('network').notNull().default('fake'),
     status: text('status').$type<PostStatus>().notNull().default('scheduled'),
-    publishAt: timestamp('publish_at', { withTimezone: true }).notNull(),
+    /** Kept to the millisecond, so a page of the Scheduled list ends exactly where the next begins. */
+    publishAt: timestamp('publish_at', { withTimezone: true, precision: 3 }).notNull(),
     /** After a "not sent" outcome, the claim waits until this time (the back-off). */
     notBefore: timestamp('not_before', { withTimezone: true }),
     /** When the sweeper last queued a fresh job for this post. */
@@ -33,10 +44,18 @@ export const posts = pgTable(
     attempts: integer('attempts').notNull().default(0),
     lastError: text('last_error'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When the person pressed Schedule, or last pressed Update post. */
+    approvedAt: timestamp('approved_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    /** When it was moved back to drafts or undone. Set with the status `canceled`. */
+    canceledAt: timestamp('canceled_at', { withTimezone: true, precision: 3 }),
   },
   (t) => [
     check('posts_status_check', sql`${t.status} in (${oneOf(POST_STATUSES)})`),
     index('posts_status_publish_at_idx').on(t.status, t.publishAt),
+    // Pressing Schedule twice, or in two tabs, makes one post: a draft has at most one post that is not canceled.
+    uniqueIndex('posts_draft_live_idx').on(t.draftId).where(sql`${t.status} <> 'canceled'`),
+    // The Scheduled and Posted lists: one account's posts by time, then by id so no two tie.
+    index('posts_account_publish_at_idx').on(t.accountId, t.publishAt, t.id),
   ],
 );
 
@@ -93,6 +112,8 @@ export const jobRuns = pgTable('job_runs', {
  */
 export const accounts = pgTable('accounts', {
   id: uuid('id').primaryKey().defaultRandom(),
+  /** The account's time zone, as a city name such as `America/Los_Angeles`. Empty until the first post is scheduled, when the browser's zone is taken. */
+  timeZone: text('time_zone'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 

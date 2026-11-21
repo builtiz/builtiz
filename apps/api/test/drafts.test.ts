@@ -48,7 +48,7 @@ afterAll(async () => {
 describe('creating and reading a draft', () => {
   it('saves a title and a text and reads them back in its own shape', async () => {
     const created = await http().post('/api/drafts').send({ title: 'CSV import', text: 'Shipped CSV import today.' }).expect(201);
-    expect(Object.keys(created.body).sort()).toEqual(['createdAt', 'id', 'revision', 'text', 'title', 'updatedAt']);
+    expect(Object.keys(created.body).sort()).toEqual(['createdAt', 'id', 'post', 'revision', 'text', 'title', 'updatedAt']);
     expect(created.body).toMatchObject({ title: 'CSV import', text: 'Shipped CSV import today.', revision: 1 });
 
     const read = await http().get(`/api/drafts/${created.body.id}`).expect(200);
@@ -471,7 +471,7 @@ describe("another account's draft", () => {
     expect(await readDraft(handle.db, someoneElse.accountId, mine.draft.id)).toBeUndefined();
     expect(await readDraft(handle.db, me.accountId, theirs.draft.id)).toBeUndefined();
     expect((await saveDraft(handle.db, someoneElse.accountId, mine.draft.id, { text: 'taken', revision: 1 })).kind).toBe('not_found');
-    expect(await deleteDraft(handle.db, someoneElse.accountId, mine.draft.id)).toBe(false);
+    expect(await deleteDraft(handle.db, someoneElse.accountId, mine.draft.id)).toBe('not_found');
     expect((await listDrafts(handle.db, me.accountId)).drafts.map((d) => d.id)).toEqual([mine.draft.id]);
     expect((await listDrafts(handle.db, someoneElse.accountId)).drafts.map((d) => d.id)).toEqual([theirs.draft.id]);
 
@@ -541,10 +541,10 @@ describe('a second signed-in person', () => {
 describe('request bodies', () => {
   it('does not read a form body: the route sees no post in it', async () => {
     const response = await http()
-      .post('/api/posts')
+      .post('/api/drafts')
       .type('form')
-      .send({ text: 'from a form', publishAt: '2030-01-01T09:00:00Z' })
+      .send({ title: 'from a form' })
       .expect(400);
-    expect(response.body.message).toMatch(/had no post in it/);
+    expect(response.body.message).toMatch(/had no draft in it/);
   });
 });

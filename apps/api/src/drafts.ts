@@ -1,5 +1,6 @@
 import type { DraftPage, DraftSummary, Draft } from '@builtiz/contracts';
-import { draftTexts, drafts, inTransaction, type Database, type TxDatabase } from '@builtiz/db';
+import { draftTexts, drafts, inTransaction, posts, type Database, type TxDatabase } from '@builtiz/db';
+import { readPostOfDraft } from './posts.js';
 import { and, count, desc, eq, ilike, isNotNull, isNull, or, sql } from 'drizzle-orm';
 
 export type { DraftPage, DraftSummary, Draft } from '@builtiz/contracts';
@@ -13,6 +14,9 @@ type Reader = Database | TxDatabase;
 /** Every query here names the account, so one account can never reach another's draft. */
 const ownDraft = (accountId: string, id: string) =>
   and(eq(drafts.id, id), eq(drafts.accountId, accountId), isNull(drafts.deletedAt));
+
+/** A draft that was scheduled (its post is not canceled) is no longer in Drafts: it shows under Scheduled or Posted. */
+const notScheduled = sql`not exists (select 1 from ${posts} where ${posts.draftId} = ${drafts.id} and ${posts.status} <> 'canceled')`;
 
 export async function readDraft(db: Reader, accountId: string, id: string): Promise<Draft | undefined> {
   const [row] = await db
@@ -35,6 +39,7 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
     revision: row.revision,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+    post: await readPostOfDraft(db, accountId, id),
   };
 }
 
@@ -95,7 +100,7 @@ export async function listDrafts(
     })
     .from(drafts)
     .leftJoin(draftTexts, and(eq(draftTexts.draftId, drafts.id), eq(draftTexts.networkFamily, 'short')))
-    .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt), matches, older))
+    .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt), notScheduled, matches, older))
     // Edit time, then id, so no two drafts tie. The list index is in this order.
     .orderBy(desc(drafts.updatedAt), desc(drafts.id))
     // One more than a page, to know whether another page follows.
@@ -198,18 +203,22 @@ export async function countDrafts(db: Reader, accountId: string): Promise<number
   const [row] = await db
     .select({ total: count() })
     .from(drafts)
-    .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt)));
+    .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt), notScheduled));
   return row?.total ?? 0;
 }
 
-/** Marks the draft deleted. Its row stays, hidden from every read. False when there was nothing to delete. */
-export async function deleteDraft(db: Database, accountId: string, id: string): Promise<boolean> {
+/**
+ * Marks the draft deleted. Its row stays, hidden from every read. 'not_found' when there was nothing to
+ * delete; 'scheduled' when it has a post that is not canceled, which must be moved to drafts first.
+ */
+export async function deleteDraft(db: Database, accountId: string, id: string): Promise<'deleted' | 'not_found' | 'scheduled'> {
   const rows = await db
     .update(drafts)
     .set({ deletedAt: sql`now()` })
-    .where(ownDraft(accountId, id))
+    .where(and(ownDraft(accountId, id), notScheduled))
     .returning({ id: drafts.id });
-  return rows.length > 0;
+  if (rows.length > 0) return 'deleted';
+  return (await readDraft(db, accountId, id)) ? 'scheduled' : 'not_found';
 }
 
 /**

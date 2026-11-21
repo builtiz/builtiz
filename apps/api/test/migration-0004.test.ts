@@ -1,0 +1,78 @@
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createDb, migrationsFolder, runMigrations } from '@builtiz/db';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { testDatabaseUrl } from './helpers.js';
+
+/**
+ * Migration 0004 (Schedule and approve) on a database that already holds posts: posts saved before it
+ * name their account as text and come from no draft. It must keep every one, give each a real account
+ * and a draft of its own, and leave posts that already name an account where they are.
+ */
+
+const name = `builtiz_migration_${Date.now()}`;
+let url: string;
+let folder: string;
+
+beforeAll(async () => {
+  const admin = createDb(testDatabaseUrl(), 1, 'migration-test-admin');
+  await admin.pool.query(`create database ${name}`);
+  await admin.pool.end();
+  const target = new URL(testDatabaseUrl());
+  target.pathname = `/${name}`;
+  url = target.toString();
+
+  // The migrations as they stood before 0004.
+  folder = mkdtempSync(join(tmpdir(), 'builtiz-migrations-'));
+  cpSync(migrationsFolder, folder, { recursive: true });
+  const journalPath = join(folder, 'meta', '_journal.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: Array<{ idx: number }> };
+  journal.entries = journal.entries.filter((entry) => entry.idx < 4);
+  writeFileSync(journalPath, JSON.stringify(journal));
+  const { db, pool } = createDb(url, 1, 'migration-test');
+  await migrate(db, { migrationsFolder: folder });
+  await pool.end();
+});
+
+afterAll(async () => {
+  rmSync(folder, { recursive: true, force: true });
+  const admin = createDb(testDatabaseUrl(), 1, 'migration-test-admin');
+  await admin.pool.query(`drop database if exists ${name} with (force)`);
+  await admin.pool.end();
+});
+
+describe('migration 0004', () => {
+  it('keeps every earlier post, each with an account and a draft holding its text', async () => {
+    const { pool: client } = createDb(url, 1, 'migration-test');
+    try {
+      const [{ id: owned }] = (await client.query(`insert into accounts default values returning id`)).rows;
+      await client.query(
+        `insert into posts (account_id, text, status, publish_at) values
+           ('local', 'from before sign-in', 'posted', now() - interval '1 day'),
+           ('account-7', 'from a load test', 'scheduled', now() + interval '1 day'),
+           ($1, 'already an account', 'failed', now())`,
+        [owned],
+      );
+      await runMigrations(url);
+
+      const { rows } = await client.query(
+        `select p.text, p.account_id::text as account, d.account_id::text as draft_account, t.text as draft_text, p.approved_at is not null as approved
+           from posts p join drafts d on d.id = p.draft_id join draft_texts t on t.draft_id = d.id order by p.text`,
+      );
+      expect(rows).toHaveLength(3);
+      for (const row of rows as Array<Record<string, unknown>>) {
+        expect(row.draft_text).toBe(row.text);
+        expect(row.draft_account).toBe(row.account);
+        expect(row.approved).toBe(true);
+      }
+      // The only account there is takes the posts that named none.
+      expect(new Set(rows.map((r: { account: string }) => r.account))).toEqual(new Set([owned]));
+      const zone = await client.query(`select time_zone from accounts`);
+      expect(zone.rows[0].time_zone).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+});
