@@ -150,7 +150,8 @@
   [data-slot='quiet-link']::after {
     content: '';
     position: absolute;
-    inset: -12px -4px;
+    /* Not into the field 6px below it. */
+    inset: -6px -4px;
   }
 }
 

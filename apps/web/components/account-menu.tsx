@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   AlertDialog,
@@ -31,6 +31,7 @@ export function AccountMenu() {
   const { me } = useSession();
   const [asking, setAsking] = useState<string[] | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   if (!me) return null;
   const email = me.user.email;
 
@@ -44,6 +45,7 @@ export function AccountMenu() {
     if (result === 'signed_out') return; // The gate loads the sign-in screen as a fresh page.
     setSigningOut(false);
     setPageInert(false);
+    trigger.current?.focus();
     if (result === 'unsaved') return setAsking(theSession().unsavedTitles());
     toast(UNREACHABLE);
   };
@@ -53,9 +55,10 @@ export function AccountMenu() {
       <DropdownMenu>
         <DropdownMenuTrigger
           aria-label={signingOut ? 'Signing out…' : `Account: ${email}`}
+          ref={trigger}
           aria-busy={signingOut || undefined}
-          disabled={signingOut}
-          className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70 md:mt-auto md:ml-0 md:px-2"
+          aria-disabled={signingOut || undefined}
+          className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-disabled:opacity-70 md:mt-auto md:ml-0 md:px-2"
         >
           <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-foreground uppercase">
             {email.slice(0, 1)}

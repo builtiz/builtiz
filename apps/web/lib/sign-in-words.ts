@@ -4,6 +4,9 @@ import type { Outcome } from './sign-in-api';
 
 export const UNREACHABLE = 'Builtiz did not answer, so nothing was changed. Try again in 1 minute.';
 
+/** The password was right, but this browser did not keep the sign-in (cookies blocked for this site). */
+export const NOT_KEPT = 'Your password is right, but this browser did not keep the sign-in. Allow cookies for this site, then try again.';
+
 /** A call refused because the page was not opened at Builtiz's own address. Not a wrong password. */
 export const NOT_HERE = 'Builtiz did not accept this from this address, so nothing was changed. Open Builtiz at its usual address and try again.';
 
@@ -57,6 +60,6 @@ export function returnProblem(code: string | null): string | null {
   if (!code) return null;
   if (code === 'sign_ups_closed' || code === 'signup_disabled') return 'This copy of Builtiz is not taking new accounts.';
   if (code === 'needs_setup_code') return 'Enter the set-up code first, then create the first account.';
-  if (code === 'account_not_linked') return 'This email already has an account. Sign in with your password, then add it as a way to sign in, in Settings.';
+  if (code === 'account_not_linked') return 'This email already has an account. Sign in with your password. Then, in Settings, add this account as a way to sign in.';
   return 'Sign-in was not finished. Try again.';
 }

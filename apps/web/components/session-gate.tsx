@@ -13,7 +13,13 @@ import { tellWhenRefused } from '@/lib/refused';
 import { theSession, useSession, whenForgettingDrafts } from '@/lib/session-store';
 
 // Shown only when a sign-in ends while working, so it loads then, not with every page.
-const SignInAgainDialog = dynamic(() => import('./sign-in/sign-in-again').then((piece) => piece.SignInAgainDialog), { ssr: false });
+// It is fetched once the page is idle, so a deploy between page load and a sign-in ending cannot leave it missing.
+const loadDialog = () => import('./sign-in/sign-in-again');
+const SignInAgainDialog = dynamic(() => loadDialog().then((piece) => piece.SignInAgainDialog), {
+  ssr: false,
+  // Until it is there, nothing behind it can be typed in.
+  loading: () => <div aria-busy="true" className="fixed inset-0 z-50 bg-black/10" />,
+});
 
 // What this tab holds of an account: the list of drafts, the drafts opened before, and any message about one of
 // them ("Draft deleted. Undo" would otherwise stay on screen for the next person).
@@ -48,9 +54,11 @@ export function SessionGate({ children }: { children: ReactNode }) {
     };
     window.addEventListener('pageshow', again);
     document.addEventListener('visibilitychange', back);
+    const idle = window.setTimeout(() => void loadDialog(), 2_000);
     return () => {
       window.removeEventListener('pageshow', again);
       document.removeEventListener('visibilitychange', back);
+      window.clearTimeout(idle);
     };
   }, []);
 

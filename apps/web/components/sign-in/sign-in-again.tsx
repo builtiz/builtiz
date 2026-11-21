@@ -24,7 +24,8 @@ export function SignInAgainDialog() {
   const options = useSignInOptions();
   const [problem, setProblem] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
-  const [leaving, setLeaving] = useState(false);
+  /** The drafts signing out would delete, read when "Sign out" is pressed. `null` while not asking. */
+  const [leaving, setLeaving] = useState<string[] | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const password = useRef<HTMLInputElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
@@ -32,12 +33,12 @@ export function SignInAgainDialog() {
   const session = theSession();
   const unsaved = session.hasUnsaved();
   const keepsText = session.keepsText();
-  const titles = session.unsavedTitles();
 
+  const asking = leaving !== null;
   // The cursor follows the step: the question's safe answer when asking, the password field otherwise.
   useEffect(() => {
-    (leaving ? keep.current : password.current)?.focus();
-  }, [leaving]);
+    (asking ? keep.current : password.current)?.focus();
+  }, [asking]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -69,7 +70,7 @@ export function SignInAgainDialog() {
     // Signed out: the gate loads the sign-in screen as a fresh page.
     if (result === 'failed') {
       setSigningOut(false);
-      setLeaving(false);
+      setLeaving(null);
       setProblem(UNREACHABLE);
     }
   };
@@ -104,10 +105,10 @@ export function SignInAgainDialog() {
           <>
             <div role="alert" className="flex flex-col gap-2 text-body text-ink-secondary">
               <p>{"Sign out and delete the text that is not saved? You can't undo this."}</p>
-              {titles.length > 0 ? <p className="text-foreground">Not saved yet: {titles.join(', ')}</p> : null}
+              {leaving.length > 0 ? <p className="text-foreground">Not saved yet: {leaving.join(', ')}</p> : null}
             </div>
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button ref={keep} variant="secondary" onClick={() => setLeaving(false)}>
+              <Button ref={keep} variant="secondary" onClick={() => setLeaving(null)}>
                 Keep text
               </Button>
               <Button variant="destructive" aria-disabled={signingOut || undefined} onClick={() => void signOut()}>
@@ -122,7 +123,7 @@ export function SignInAgainDialog() {
             ) : null}
             <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
               {/* For password managers: the saved sign-in is found by this email. */}
-              <input type="email" name="email" autoComplete="username" value={email} readOnly hidden />
+              <input type="email" name="email" autoComplete="username" value={email} readOnly tabIndex={-1} aria-hidden="true" className="sr-only" />
               <Field
                 label="Password"
                 aside={
@@ -143,7 +144,11 @@ export function SignInAgainDialog() {
             </form>
             <p className="text-center text-body text-ink-secondary">
               Not you?{' '}
-              <button type="button" className={quietLink} data-slot="quiet-link" onClick={() => (unsaved ? setLeaving(true) : void signOut())}>
+              <button type="button" className={quietLink} data-slot="quiet-link" onClick={() => {
+                  // Asked now, not when the dialog opened: another tab may have kept text since.
+                  if (theSession().hasUnsaved()) setLeaving(theSession().unsavedTitles());
+                  else void signOut();
+                }}>
                 {signingOut ? 'Signing out…' : 'Sign out'}
               </button>
             </p>

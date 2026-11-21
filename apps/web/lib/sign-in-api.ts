@@ -1,6 +1,6 @@
 /** Calls to the sign-in routes through the web app's proxy. Each answers a plain outcome, never the library's own words. */
 
-import { isDevices, isMe, isSignInOptions, type Device, type Me, type SignInNetwork, type SignInOptions } from '@builtiz/contracts';
+import { isDevices, isMe, NOT_THROUGH_THE_APP, isSignInOptions, type Device, type Me, type SignInNetwork, type SignInOptions } from '@builtiz/contracts';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
 
@@ -41,8 +41,11 @@ async function outcomeOf(response: Response | null): Promise<Outcome> {
   }
   if (response.status === 401) return { kind: 'wrong' };
   if (response.status === 403) {
-    const answer = (await response.json().catch(() => null)) as { code?: unknown } | null;
-    return answer?.code === 'EMAIL_NOT_VERIFIED' ? { kind: 'unconfirmed' } : { kind: 'not_here' };
+    const answer = (await response.json().catch(() => null)) as { code?: unknown; message?: unknown } | null;
+    if (answer?.code === 'EMAIL_NOT_VERIFIED') return { kind: 'unconfirmed' };
+    // Only this one refusal means "opened at another address". Every other refusal keeps the screen's own words.
+    if (answer?.message === NOT_THROUGH_THE_APP) return { kind: 'not_here' };
+    return { kind: 'refused' };
   }
   return { kind: 'refused' };
 }

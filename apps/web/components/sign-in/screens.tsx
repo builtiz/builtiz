@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, requestReset, saveNewPassword, sendConfirmation, signIn } from '@/lib/sign-in-api';
-import { CANNOT_CREATE, CONFIRM_LINK_DEAD, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
+import { CANNOT_CREATE, CONFIRM_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
 const PASSWORD_MIN = 10;
@@ -65,7 +65,7 @@ export function SignInScreen() {
       if (theSession().state().status === 'signed_in') return router.replace(next);
       // Signed in, but Builtiz did not answer who is signed in: going on would bounce back here with no word.
       setWaiting(false);
-      return setProblem(UNREACHABLE);
+      return setProblem(theSession().state().status === 'signed_out' ? NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
     if (outcome.kind === 'unconfirmed') return router.push(`/check-email?email=${encodeURIComponent(email)}`);
@@ -145,7 +145,7 @@ export function CreateAccountScreen() {
       await theSession().signedIn();
       if (theSession().state().status === 'signed_in') return router.replace('/');
       setWaiting(false);
-      return setProblem(UNREACHABLE);
+      return setProblem(theSession().state().status === 'signed_out' ? NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
     // The account was not made. On a new copy that means the set-up code ran out or was used.

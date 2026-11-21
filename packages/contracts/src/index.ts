@@ -123,3 +123,6 @@ export function isDevices(value: unknown): value is Device[] {
     value.every((d) => isRecord(d) && isText(d.id) && isText(d.browser) && isText(d.system) && isText(d.signedInAt) && isText(d.lastUsedAt) && typeof d.current === 'boolean')
   );
 }
+
+/** The API's answer (403, `{ message }`) to a call that did not come through the web app at its own address. */
+export const NOT_THROUGH_THE_APP = 'Builtiz answers this address only through its own app, so nothing was changed.';
