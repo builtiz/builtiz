@@ -1,13 +1,27 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { Fragment, useEffect, useRef, type ReactNode } from 'react';
+import { toast } from 'sonner';
 import { EmptyState } from '@/components/empty-state';
 import { Section } from '@/components/section';
 import { Button } from '@/components/ui/button';
+import { forgetOpenedDrafts } from '@/lib/draft-saver';
+import { resetDraftsStore } from '@/lib/drafts-store';
 import { tellWhenRefused } from '@/lib/refused';
-import { theSession, useSession } from '@/lib/session-store';
-import { SignInAgainDialog } from './sign-in/sign-in-again';
+import { theSession, useSession, whenForgettingDrafts } from '@/lib/session-store';
+
+// Shown only when a sign-in ends while working, so it loads then, not with every page.
+const SignInAgainDialog = dynamic(() => import('./sign-in/sign-in-again').then((piece) => piece.SignInAgainDialog), { ssr: false });
+
+// What this tab holds of an account: the list of drafts, the drafts opened before, and any message about one of
+// them ("Draft deleted. Undo" would otherwise stay on screen for the next person).
+whenForgettingDrafts(() => {
+  resetDraftsStore();
+  forgetOpenedDrafts();
+  toast.dismiss();
+});
 
 /**
  * Stands in front of every place in the app. Nobody sees a place before Builtiz knows who they are: a person
@@ -28,8 +42,16 @@ export function SessionGate({ children }: { children: ReactNode }) {
     const again = (event: PageTransitionEvent) => {
       if (event.persisted) void theSession().check();
     };
+    // Coming back to a tab whose sign-in ended: the person may have signed in again elsewhere meanwhile.
+    const back = () => {
+      if (document.visibilityState === 'visible' && theSession().state().status === 'ended') void theSession().check();
+    };
     window.addEventListener('pageshow', again);
-    return () => window.removeEventListener('pageshow', again);
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      window.removeEventListener('pageshow', again);
+      document.removeEventListener('visibilitychange', back);
+    };
   }, []);
 
   useEffect(() => {

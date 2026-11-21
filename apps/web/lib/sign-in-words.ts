@@ -4,6 +4,9 @@ import type { Outcome } from './sign-in-api';
 
 export const UNREACHABLE = 'Builtiz did not answer, so nothing was changed. Try again in 1 minute.';
 
+/** A call refused because the page was not opened at Builtiz's own address. Not a wrong password. */
+export const NOT_HERE = 'Builtiz did not accept this from this address, so nothing was changed. Open Builtiz at its usual address and try again.';
+
 /** "Try again in 1 minute." or "in 5 minutes.", from the seconds the API gave. */
 export function tooMany(seconds: number | null): string {
   const minutes = Math.max(1, Math.ceil((seconds ?? 60) / 60));
@@ -19,6 +22,8 @@ export function signInProblem(outcome: Outcome): string | null {
     case 'wrong':
     case 'refused':
       return "That email and password don't match.";
+    case 'not_here':
+      return NOT_HERE;
     case 'too_many':
       return tooMany(outcome.seconds);
     case 'unreachable':
@@ -35,6 +40,8 @@ export function problemOf(outcome: Outcome, refused: string): string | null {
       return tooMany(outcome.seconds);
     case 'unreachable':
       return UNREACHABLE;
+    case 'not_here':
+      return NOT_HERE;
     default:
       return refused;
   }
@@ -50,6 +57,6 @@ export function returnProblem(code: string | null): string | null {
   if (!code) return null;
   if (code === 'sign_ups_closed' || code === 'signup_disabled') return 'This copy of Builtiz is not taking new accounts.';
   if (code === 'needs_setup_code') return 'Enter the set-up code first, then create the first account.';
-  if (code === 'account_not_linked') return 'This email already has an account. Sign in with your password, then connect the other account in Settings.';
+  if (code === 'account_not_linked') return 'This email already has an account. Sign in with your password, then add it as a way to sign in, in Settings.';
   return 'Sign-in was not finished. Try again.';
 }

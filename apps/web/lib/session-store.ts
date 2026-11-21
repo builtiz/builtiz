@@ -1,8 +1,6 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-import { forgetOpenedDrafts } from './draft-saver';
-import { resetDraftsStore } from './drafts-store';
 import { ACCOUNT_KEY } from './browser-keys';
 import { readAccountWith } from './current-account';
 import { createSession, type Session, type SessionMessage, type SessionState } from './session';
@@ -29,10 +27,7 @@ function build(): Session {
           },
         }
       : null,
-    forgetDrafts: () => {
-      resetDraftsStore();
-      forgetOpenedDrafts();
-    },
+    forgetDrafts: () => forgetDrafts(),
   });
   // Another tab signing in or out changes what the browser remembers. This tab asks again, even if the message
   // between tabs did not arrive.
@@ -45,6 +40,15 @@ function build(): Session {
 
 let session: Session | undefined;
 
+/**
+ * How to empty the drafts this tab holds in memory. Set by the app's own screens (`SessionGate`), so the sign-in
+ * screens, which hold no drafts, do not load the drafts code at all.
+ */
+let forgetDrafts: () => void = () => undefined;
+export function whenForgettingDrafts(run: () => void): void {
+  forgetDrafts = run;
+}
+
 /** The one session of this tab. Made on first use, in the browser only. */
 export function theSession(): Session {
   session ??= build();
@@ -53,9 +57,11 @@ export function theSession(): Session {
 
 const SERVER_STATE: SessionState = { status: 'checking', me: null };
 
+const subscribe = (listener: () => void) => theSession().subscribe(listener);
+
 export function useSession(): SessionState {
   return useSyncExternalStore(
-    (listener) => theSession().subscribe(listener),
+    subscribe,
     () => theSession().state(),
     () => SERVER_STATE,
   );

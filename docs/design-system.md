@@ -23,7 +23,8 @@ Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix
 | `card` | `#FFFFFF` | Section cards, the top bar, fields |
 | `foreground`, `ink-secondary`, `muted-foreground` | `#1B1D22`, `#4B505C`, `#676C7C` | Text, secondary text, quiet text. Quiet text was `#6B7080` in the 19 Nov direction; measured at 4.45 to 1 on the canvas, it was darkened a touch to pass 4.5 |
 | `primary` | `#2563EB` | The main action of a screen. One blue button per screen |
-| `secondary`, `accent` | `#F2F3F7`, `#E7E9F0` | Quiet buttons, hover |
+| `secondary`, `accent` | `#F2F3F7`, `#E7E9F0` | Quiet buttons, hover, and the grey of plain news (`Notice tone="note"`) |
+| `input-edge` | `#8B90A0` | The edge of a field: 3.3 to 1 on white, so a field can be found without its label |
 | `posted` | `#E5F5EC` / `#1E6B45` | State: posted |
 | `scheduled` | `#EDECFF` / `#4A42B0` | State: scheduled |
 | `needs-you` | `#FFF1E6` / `#8A4A12` | State: a draft, or something only the person can settle |
@@ -36,7 +37,7 @@ Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix
 
 State is always a pastel pair plus words. Color alone never carries meaning.
 
-Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary text 8.1 (7.3 on grey), quiet text 5.2 (4.7 on grey), white on the blue button 5.2, links 5.2, and the four state pairs between 5.7 and 6.7. All pass 4.5. Two things are below 3 to 1 on purpose and never carry meaning alone: the small peach dot beside "Saving…", and the edge of the search field, which is marked by its icon and its words.
+Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary text 8.1 (7.3 on grey), quiet text 5.2 (4.7 on grey), white on the blue button 5.2, links 5.2, and the four state pairs between 5.7 and 6.7. All pass 4.5. A field's edge is 3.3 to 1 (it was `#E7E9F0`, 1.2 to 1, until the 21 Nov audits). Keyboard focus is one pattern everywhere: a 2px blue ring with a 2px gap, so it shows on the blue button too, and a menu's highlighted item has a blue inset ring. Two things are below 3 to 1 on purpose and never carry meaning alone: the small peach dot beside "Saving…", and the edge of the search field, which is marked by its icon and its words.
 
 ## Product components
 
@@ -47,7 +48,7 @@ Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary tex
 | `TopBar` | `top-bar.tsx` | The white bar on a screen with one pane: the place's name and its one main action. A place with two panes (Write) has none: each pane has its own strip at the top |
 | `Section`, `SectionHeader`, `SectionBody`, `SectionFooter` | `section.tsx` | Every white card |
 | `EmptyState` | `empty-state.tsx` | Nothing here yet, loading, or could not load: a heading, a sentence, one way forward |
-| `Notice` | `notice.tsx` | A message that needs the person, with the buttons that act on it |
+| `Notice` | `notice.tsx` | A message that needs the person, with the buttons that act on it. Peach when the person must choose, rose when something was not saved, grey for plain news. Read at once (`role="alert"`) or, for news, when the reader is free (`role="status"`) |
 | Toast (`sonner`) | `ui/sonner.tsx` | One sentence and one action, such as "Draft deleted." with "Undo" |
 | `Skeleton` | `ui/skeleton.tsx` | Loading, in the shape of what is coming |
 | `PostEditor` | `post-editor.tsx` | Wherever a post's text is written |
@@ -59,7 +60,7 @@ Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary tex
 | `SignInAgainDialog` | `sign-in/sign-in-again.tsx` | Over a screen when the sign-in ended while working. The first use of `Dialog` |
 | `Input` | `ui/input.tsx` | Every one-line field, always with a visible label above it |
 | `Dialog` | `ui/dialog.tsx` | Something the person must settle before going on, over the screen. Fades only, 150 ms, 360 px wide |
-| `AlertDialog` | `ui/alert-dialog.tsx` | A question before something that cannot be undone, with two buttons that name what they do |
+| `AlertDialog` | `ui/alert-dialog.tsx` | A question before something that cannot be undone, with two buttons that name what they do. The card's width and padding, a `text-title` question, the quiet button for staying and the rose one for going on |
 | `Badge` (`posted`, `scheduled`, `needs-you`, `not-posted`) | `ui/badge.tsx` | Every state label |
 | `DropdownMenu` | `ui/dropdown-menu.tsx` | The "…" menu on a row |
 | `Button` (`default`, `secondary`, `outline`, `destructive`) | `ui/button.tsx` | `default` is the blue main action. `secondary` is every other button. `outline` sits on a colored notice. `destructive` deletes |
@@ -106,6 +107,8 @@ From a study of 76 sign-in and settings screens (20 Nov 2026), applied to the si
 - **Other accounts first, then "or", then email and password.** Each button carries the account's own mark and says "Continue with …".
 - **A label is always visible above its field.** Grey hint text is an example, never the label.
 - **A password field can show what was typed.**
-- **A problem is one message inside the card,** read aloud, in a sentence that says what to do. What was typed stays, except a wrong password, which is emptied and takes the cursor.
+- **A problem is one message inside the form, just above its button,** read aloud, in a sentence that says what to do. The fields above it do not move. What was typed stays, except a wrong password, which is emptied and takes the cursor.
+- **A field's hint is read with the field** (`aria-describedby`), and a link beside a label ("Forgot password?") comes after the field in Tab order.
+- **A button that waits says what it is doing and keeps the keyboard's place:** it refuses a second press instead of being switched off, since a switched-off button sends the keyboard to the top of the page.
 - **The cursor starts in the first field.**
 - **While a card waits to learn what to show, grey shapes stand where the form will be.**

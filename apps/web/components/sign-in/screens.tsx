@@ -62,7 +62,10 @@ export function SignInScreen() {
     const outcome = await signIn(email, password);
     if (outcome.kind === 'ok') {
       await theSession().signedIn();
-      return router.replace(next);
+      if (theSession().state().status === 'signed_in') return router.replace(next);
+      // Signed in, but Builtiz did not answer who is signed in: going on would bounce back here with no word.
+      setWaiting(false);
+      return setProblem(UNREACHABLE);
     }
     setWaiting(false);
     if (outcome.kind === 'unconfirmed') return router.push(`/check-email?email=${encodeURIComponent(email)}`);
@@ -77,14 +80,13 @@ export function SignInScreen() {
 
   return (
     <SignInCard title="Sign in to Builtiz">
-      {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
       {note ? <CardMessage tone="note">{note}</CardMessage> : null}
       {options === null ? <CardMessage tone="problem">{UNREACHABLE}</CardMessage> : null}
       {options ? <NetworkButtons networks={options.networks} comeBackTo={next} onProblem={setProblem} /> : null}
       {/* Until it is known what this copy offers, grey shapes stand where the form will be. */}
       {options === undefined ? <CardLoading /> : null}
       <form className={options === undefined ? 'hidden' : 'flex flex-col gap-3.5'} noValidate onSubmit={(event) => void submit(event)}>
-        <Field label="Email">{(id) => <Input id={id} name="email" type="email" autoComplete="username" inputMode="email" data-first-field required />}</Field>
+        <Field label="Email">{(field) => <Input {...field} name="email" type="email" autoComplete="username" inputMode="email" data-first-field required />}</Field>
         <Field
           label="Password"
           aside={
@@ -95,8 +97,9 @@ export function SignInScreen() {
             ) : null
           }
         >
-          {(id) => <PasswordInput id={id} name="password" autoComplete="current-password" required />}
+          {(field) => <PasswordInput {...field} name="password" autoComplete="current-password" required />}
         </Field>
+        {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
         <MainButton waiting={waiting} waitingWords="Signing in…">
           Sign in
         </MainButton>
@@ -140,7 +143,9 @@ export function CreateAccountScreen() {
     const outcome = await signIn(email, password);
     if (outcome.kind === 'ok') {
       await theSession().signedIn();
-      return router.replace('/');
+      if (theSession().state().status === 'signed_in') return router.replace('/');
+      setWaiting(false);
+      return setProblem(UNREACHABLE);
     }
     setWaiting(false);
     // The account was not made. On a new copy that means the set-up code ran out or was used.
@@ -167,7 +172,6 @@ export function CreateAccountScreen() {
   }
   return (
     <SignInCard title={options.signUps === 'set_up' ? 'Create the first account' : 'Create your account'}>
-      {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
       {problem && options.signUps === 'set_up' ? (
         <Link href="/set-up" className={`${quietLink} text-center`} data-slot="quiet-link">
           Enter the set-up code
@@ -175,10 +179,11 @@ export function CreateAccountScreen() {
       ) : null}
       <NetworkButtons networks={options.networks} comeBackTo="/" onProblem={setProblem} />
       <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
-        <Field label="Email">{(id) => <Input id={id} name="email" type="email" autoComplete="username" inputMode="email" placeholder="name@company.com" data-first-field required />}</Field>
+        <Field label="Email">{(field) => <Input {...field} name="email" type="email" autoComplete="username" inputMode="email" placeholder="name@company.com" data-first-field required />}</Field>
         <Field label="Password" hint="At least 10 characters.">
-          {(id) => <PasswordInput id={id} name="password" autoComplete="new-password" minLength={PASSWORD_MIN} required />}
+          {(field) => <PasswordInput {...field} name="password" autoComplete="new-password" minLength={PASSWORD_MIN} required />}
         </Field>
+        {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
         <MainButton waiting={waiting} waitingWords="Creating your account…">
           Create account
         </MainButton>
@@ -285,10 +290,10 @@ export function ForgotPasswordScreen() {
   }
   return (
     <SignInCard title="Reset your password">
-      {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
       <p className="text-body text-ink-secondary">Enter your email. We send a link to choose a new password.</p>
       <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
-        <Field label="Email">{(id) => <Input id={id} name="email" type="email" autoComplete="username" inputMode="email" data-first-field required />}</Field>
+        <Field label="Email">{(field) => <Input {...field} name="email" type="email" autoComplete="username" inputMode="email" data-first-field required />}</Field>
+        {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
         <MainButton waiting={waiting} waitingWords="Sending…">
           Send reset link
         </MainButton>
@@ -329,16 +334,19 @@ export function NewPasswordScreen() {
         <Button asChild size="lg" className="h-10 w-full font-semibold">
           <Link href="/forgot-password">Send a new link</Link>
         </Button>
+        <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
+          Back to sign in
+        </Link>
       </SignInCard>
     );
   }
   return (
     <SignInCard title="Choose a new password">
-      {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
       <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
         <Field label="New password" hint="At least 10 characters. Saving it signs out your other devices.">
-          {(id) => <PasswordInput id={id} name="password" autoComplete="new-password" minLength={PASSWORD_MIN} data-first-field required />}
+          {(field) => <PasswordInput {...field} name="password" autoComplete="new-password" minLength={PASSWORD_MIN} data-first-field required />}
         </Field>
+        {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
         <MainButton waiting={waiting} waitingWords="Saving…">
           Save password
         </MainButton>
@@ -372,14 +380,14 @@ export function SetUpScreen() {
 
   return (
     <SignInCard title="Set up Builtiz">
-      {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
       <p className="text-body text-ink-secondary">
         Nobody has an account on this copy of Builtiz yet. To create the first one, enter the set-up code. Builtiz writes it to its log each time it starts.
       </p>
       <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
         <Field label="Set-up code" hint="12 letters and digits, in 3 groups.">
-          {(id) => <Input id={id} name="code" autoComplete="off" autoCapitalize="off" spellCheck={false} data-first-field required className="font-mono" />}
+          {(field) => <Input {...field} name="code" autoComplete="off" autoCapitalize="off" spellCheck={false} data-first-field required className="font-mono" />}
         </Field>
+        {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
         <MainButton waiting={waiting} waitingWords="Checking…">
           Continue
         </MainButton>

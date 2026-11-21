@@ -11,6 +11,8 @@
  * screen is built from those components, so the whole product changes together.
  */
 :root {
+  /* Light only: native scrollbars, autofill and controls follow this, not the computer's dark setting. */
+  color-scheme: light;
   /* Surfaces and text */
   --background: #f2f3f7; /* the light grey canvas */
   --foreground: #1b1d22;
@@ -32,6 +34,8 @@
   --accent-foreground: #1b1d22;
   --border: #eef0f4;
   --input: #e7e9f0;
+  /* The edge of a field: 3.3 to 1 on white, so a field can be found without its label (WCAG 1.4.11). */
+  --input-edge: #8b90a0;
   --ring: #2563eb;
   /* Soft pastels carry state: a background and its text color. */
   --posted: #e5f5ec;
@@ -73,6 +77,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-edge: var(--input-edge);
   --color-ring: var(--ring);
   --color-posted: var(--posted);
   --color-posted-foreground: var(--posted-foreground);
@@ -135,9 +140,17 @@
   [data-slot='input'],
   [data-slot='dropdown-menu-item'],
   [data-slot='dropdown-menu-trigger'],
-  [data-slot='quiet-link'],
   [data-slot='menu-link'] {
     min-height: 44px;
+  }
+  /* A link inside a line of text: a taller place to tap, without moving the line. */
+  [data-slot='quiet-link'] {
+    position: relative;
+  }
+  [data-slot='quiet-link']::after {
+    content: '';
+    position: absolute;
+    inset: -12px -4px;
   }
 }
 

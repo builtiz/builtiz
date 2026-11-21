@@ -206,6 +206,18 @@ describe('signing out', () => {
     expect(tab.session.account()).toBeNull();
   });
 
+  it('records that nobody is signed in before it deletes kept text, so a keystroke in another tab cannot write it back', async () => {
+    const { b, tab } = await signedInTab();
+    const remove = b.storage.removeItem;
+    const accountWhenDeleting: Array<string | null> = [];
+    b.storage.removeItem = (key: string) => {
+      if (key.startsWith('builtiz:draft:acct-sam:')) accountWhenDeleting.push(b.storage.getItem(ACCOUNT_KEY));
+      remove(key);
+    };
+    expect(await tab.session.signOut({ deleteUnsaved: true })).toBe('signed_out');
+    expect(accountWhenDeleting).toEqual([NOBODY, NOBODY]);
+  });
+
   it('saves first', async () => {
     const { b, tab } = await signedInTab();
     const saving = work(true, true);
@@ -480,6 +492,13 @@ describe('a browser that cannot keep anything', () => {
     expect(session.stillSignedInAs('acct-sam')).toBe(false);
   });
 
+  it('says it keeps no text, so no screen promises the text is kept', async () => {
+    const { tab } = blocked();
+    const session = tab();
+    await session.check();
+    expect(session.keepsText()).toBe(false);
+  });
+
   it('still stops a sign-out for text on this screen that is not saved, the only place it is known', async () => {
     const { tab, ended } = blocked();
     const session = tab();
@@ -560,6 +579,68 @@ describe('two tabs whose sign-in ended', () => {
     await one.session.signedIn();
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
     expect(two.session.state().status).toBe('signed_in');
+  });
+
+  it('a sign-in made on a fresh page by the same person closes the dialog too, and sends the held save', async () => {
+    // The person reset their password in a new tab, or came back from Google: that is a fresh page, not this tab.
+    const b = browser();
+    b.signIn(sam);
+    const working = b.tab();
+    await working.session.check();
+    b.signIn(null);
+    working.session.refused();
+    let sent = 0;
+    working.session.onSignedInAgain(() => {
+      sent += 1;
+    });
+    b.signIn(sam);
+    const fresh = b.tab();
+    await fresh.session.check();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect(working.session.state().status).toBe('signed_in');
+    expect(sent).toBe(1);
+  });
+
+  it('tabs already signed in as that person are not asked again', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const one = b.tab();
+    await one.session.check();
+    let asked = 0;
+    const listener = one.session.subscribe(() => {
+      asked += 1;
+    });
+    const fresh = b.tab();
+    await fresh.session.check();
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    expect(asked).toBe(0);
+    listener();
+  });
+});
+
+describe('whether anything would be lost', () => {
+  it('says no with nothing typed, and yes for text on screen or kept for another draft', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const tab = b.tab();
+    await tab.session.check();
+    expect(tab.session.hasUnsaved()).toBe(false);
+    tab.session.watchUnsaved(work(true));
+    expect(tab.session.hasUnsaved()).toBe(true);
+    tab.session.watchUnsaved(work(false));
+    expect(tab.session.hasUnsaved()).toBe(false);
+    b.storage.setItem('builtiz:draft:acct-sam:d1', kept('mine'));
+    expect(tab.session.hasUnsaved()).toBe(true);
+  });
+});
+
+describe('whether this browser can keep text', () => {
+  it('says yes once storage is known to work', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const tab = b.tab();
+    await tab.session.check();
+    expect(tab.session.keepsText()).toBe(true);
   });
 });
 

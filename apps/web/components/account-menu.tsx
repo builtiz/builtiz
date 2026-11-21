@@ -17,6 +17,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { theSession, useSession } from '@/lib/session-store';
 import { UNREACHABLE } from '@/lib/sign-in-words';
 
+/** The place's content, which cannot be typed in or clicked while signing out. */
+function setPageInert(inert: boolean): void {
+  const main = document.querySelector('main');
+  if (main) main.inert = inert;
+}
+
 /**
  * The signed-in person, at the foot of the menu: their email, Settings, and Sign out. It is the same control for
  * everyone, so the menu stays a menu of places. Signing out saves first; only text that could not be saved asks a question.
@@ -24,27 +30,37 @@ import { UNREACHABLE } from '@/lib/sign-in-words';
 export function AccountMenu() {
   const { me } = useSession();
   const [asking, setAsking] = useState<string[] | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   if (!me) return null;
   const email = me.user.email;
 
+  // Signing out first saves, which can take a few seconds. Until it is done, the menu button says so, and the
+  // page cannot be typed in: text typed now would only be asked about too late.
   const signOut = async (deleteUnsaved = false) => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setPageInert(true);
     const result = await theSession().signOut({ deleteUnsaved });
+    if (result === 'signed_out') return; // The gate loads the sign-in screen as a fresh page.
+    setSigningOut(false);
+    setPageInert(false);
     if (result === 'unsaved') return setAsking(theSession().unsavedTitles());
-    if (result === 'failed') return void toast(UNREACHABLE);
-    // Signed out: the gate loads the sign-in screen as a fresh page.
+    toast(UNREACHABLE);
   };
 
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger
-          aria-label={`Account: ${email}`}
-          className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:mt-auto md:ml-0 md:px-2"
+          aria-label={signingOut ? 'Signing out…' : `Account: ${email}`}
+          aria-busy={signingOut || undefined}
+          disabled={signingOut}
+          className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70 md:mt-auto md:ml-0 md:px-2"
         >
           <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-foreground uppercase">
             {email.slice(0, 1)}
           </span>
-          <span className="hidden min-w-0 truncate text-body md:block">{email}</span>
+          <span className="hidden min-w-0 truncate text-body md:block">{signingOut ? 'Signing out…' : email}</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top" className="min-w-52">
           <DropdownMenuLabel className="truncate font-normal text-muted-foreground">{email}</DropdownMenuLabel>
@@ -59,10 +75,8 @@ export function AccountMenu() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out and delete unsaved text?</AlertDialogTitle>
-            <AlertDialogDescription>
-              {"Some of your text is not saved yet. Signing out deletes it from this browser. You can't undo this."}
-              {asking && asking.length > 0 ? <span className="mt-2 block text-foreground">Not saved yet: {asking.join(', ')}</span> : null}
-            </AlertDialogDescription>
+            <AlertDialogDescription>{"Some of your text is not saved yet. Signing out deletes it from this browser. You can't undo this."}</AlertDialogDescription>
+            {asking && asking.length > 0 ? <p className="text-body text-foreground">Not saved yet: {asking.join(', ')}</p> : null}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Stay signed in</AlertDialogCancel>

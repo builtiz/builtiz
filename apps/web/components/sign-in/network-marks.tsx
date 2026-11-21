@@ -48,5 +48,5 @@ export const NETWORK_NAMES: Record<SignInNetwork, string> = {
 };
 
 export function NetworkMark({ network }: { network: SignInNetwork }) {
-  return <span className="flex size-[18px] items-center justify-center [&_svg]:size-[18px]">{MARKS[network]}</span>;
+  return <span className="flex size-[18px] items-center justify-center [&_svg]:size-[18px]!">{MARKS[network]}</span>;
 }

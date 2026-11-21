@@ -14,6 +14,8 @@ export type Outcome =
   | { kind: 'too_many'; seconds: number | null }
   /** A link that has run out or was used, or a password the API does not take. */
   | { kind: 'refused' }
+  /** Refused before the password was looked at: the call did not come from Builtiz's own address. */
+  | { kind: 'not_here' }
   /** Builtiz did not answer. */
   | { kind: 'unreachable' };
 
@@ -40,7 +42,7 @@ async function outcomeOf(response: Response | null): Promise<Outcome> {
   if (response.status === 401) return { kind: 'wrong' };
   if (response.status === 403) {
     const answer = (await response.json().catch(() => null)) as { code?: unknown } | null;
-    return answer?.code === 'EMAIL_NOT_VERIFIED' ? { kind: 'unconfirmed' } : { kind: 'refused' };
+    return answer?.code === 'EMAIL_NOT_VERIFIED' ? { kind: 'unconfirmed' } : { kind: 'not_here' };
   }
   return { kind: 'refused' };
 }
@@ -94,7 +96,7 @@ export async function endSession(): Promise<void> {
 
 /** Where to send the browser to sign in at a network. `null` when Builtiz did not answer or the network is not set up. */
 export async function networkSignInAddress(network: SignInNetwork, comeBackTo: string): Promise<string | null> {
-  const response = await call('POST', 'auth/sign-in/social', { provider: network, callbackURL: comeBackTo, errorCallbackURL: '/sign-in' });
+  const response = await call('POST', 'auth/sign-in/social', { provider: network, callbackURL: comeBackTo, errorCallbackURL: `/sign-in?next=${encodeURIComponent(comeBackTo)}` });
   if (!response?.ok) return null;
   const answer = (await response.json().catch(() => null)) as { url?: unknown } | null;
   return typeof answer?.url === 'string' ? answer.url : null;
