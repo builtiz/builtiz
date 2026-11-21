@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Schibsted_Grotesk } from 'next/font/google';
 import type { ReactNode } from 'react';
-import { SideMenu } from '../components/side-menu';
 import { Toaster } from '../components/ui/sonner';
 import './globals.css';
 
@@ -28,12 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         >
           Skip to the page
         </a>
-        <div className="flex min-h-dvh flex-col md:flex-row">
-          <SideMenu />
-          <main id="main" className="flex min-w-0 flex-1 flex-col gap-3 p-3 md:py-3.5 md:pr-4 md:pl-1">
-            {children}
-          </main>
-        </div>
+        {children}
         <Toaster position="bottom-center" duration={10_000} />
       </body>
     </html>

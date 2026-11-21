@@ -11,6 +11,8 @@
  * screen is built from those components, so the whole product changes together.
  */
 :root {
+  /* Light only: native scrollbars, autofill and controls follow this, not the computer's dark setting. */
+  color-scheme: light;
   /* Surfaces and text */
   --background: #f2f3f7; /* the light grey canvas */
   --foreground: #1b1d22;
@@ -32,6 +34,8 @@
   --accent-foreground: #1b1d22;
   --border: #eef0f4;
   --input: #e7e9f0;
+  /* The edge of a field: 3.3 to 1 on white, so a field can be found without its label (WCAG 1.4.11). */
+  --input-edge: #8b90a0;
   --ring: #2563eb;
   /* Soft pastels carry state: a background and its text color. */
   --posted: #e5f5ec;
@@ -48,6 +52,10 @@
   --radius: 0.625rem; /* 10px: buttons and fields */
   --shadow-card: 0 1px 2px rgba(27, 29, 34, 0.05);
 }
+
+/* Builtiz is light only. The base components carry `dark:` styles, which would otherwise switch on with the
+   computer's own dark setting and turn fields grey on a light screen. They apply only under a `.dark` class, which nothing sets. */
+@custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --font-sans: var(--font-schibsted), system-ui, sans-serif;
@@ -69,6 +77,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-edge: var(--input-edge);
   --color-ring: var(--ring);
   --color-posted: var(--posted);
   --color-posted-foreground: var(--posted-foreground);
@@ -85,6 +94,7 @@
   --text-lead: 0.9375rem; /* 15px: headings inside a pane */
   --text-title: 1.0625rem; /* 17px: a place's name */
   --container-column: 42.5rem; /* 680px: one comfortable column of writing */
+  --container-card: 22.5rem; /* 360px: the one card of a sign-in screen */
   --spacing-menu: 13.25rem; /* 212px: the side menu */
   --spacing-list: 20rem; /* 320px: the list pane of a place */
   --spacing-pane-header: 3.25rem; /* 52px: the strip at the top of a pane */
@@ -127,8 +137,21 @@
 /* A phone or tablet: every control is tall enough for a finger. */
 @media (pointer: coarse) {
   [data-slot='button'],
+  [data-slot='input'],
+  [data-slot='dropdown-menu-item'],
+  [data-slot='dropdown-menu-trigger'],
   [data-slot='menu-link'] {
     min-height: 44px;
+  }
+  /* A link inside a line of text: a taller place to tap, without moving the line. */
+  [data-slot='quiet-link'] {
+    position: relative;
+  }
+  [data-slot='quiet-link']::after {
+    content: '';
+    position: absolute;
+    /* Not into the field 6px below it. */
+    inset: -6px -4px;
   }
 }
 

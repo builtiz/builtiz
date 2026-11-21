@@ -1,0 +1,67 @@
+/** The sentences the sign-in screens show for each outcome. One place, so every screen says the same thing the same way. */
+
+import type { Outcome } from './sign-in-api';
+
+export const UNREACHABLE = 'Builtiz did not answer, so nothing was changed. Try again in 1 minute.';
+
+/** The password was right, but this browser did not keep the sign-in (cookies blocked for this site). */
+export const NOT_KEPT = 'Your password is right, but this browser did not keep the sign-in. Allow cookies for this site, then try again.';
+/** The same, right after creating an account. */
+export const MADE_NOT_KEPT = 'Your account is made, but this browser did not keep the sign-in. Allow cookies for this site, then sign in.';
+
+/** A call refused because the page was not opened at Builtiz's own address. Not a wrong password. */
+export const NOT_HERE = 'Builtiz did not accept this from this address, so nothing was changed. Open Builtiz at its usual address and try again.';
+
+/** "Try again in 1 minute." or "in 5 minutes.", from the seconds the API gave. */
+export function tooMany(seconds: number | null): string {
+  const minutes = Math.max(1, Math.ceil((seconds ?? 60) / 60));
+  return minutes === 1 ? 'Too many tries. Try again in 1 minute.' : `Too many tries. Try again in ${minutes} minutes.`;
+}
+
+/** What to show after a sign-in try that did not work. */
+export function signInProblem(outcome: Outcome): string | null {
+  switch (outcome.kind) {
+    case 'ok':
+    case 'unconfirmed':
+      return null;
+    case 'wrong':
+    case 'refused':
+      return "That email and password don't match.";
+    case 'not_here':
+      return NOT_HERE;
+    case 'too_many':
+      return tooMany(outcome.seconds);
+    case 'unreachable':
+      return 'Builtiz did not answer, so you are not signed in. Try again in 1 minute.';
+  }
+}
+
+/** What to show for anything else that did not work. `refused` is the sentence for that screen's own refusal. */
+export function problemOf(outcome: Outcome, refused: string): string | null {
+  switch (outcome.kind) {
+    case 'ok':
+      return null;
+    case 'too_many':
+      return tooMany(outcome.seconds);
+    case 'unreachable':
+      return UNREACHABLE;
+    case 'not_here':
+      return NOT_HERE;
+    default:
+      return refused;
+  }
+}
+
+/** A confirmation link that has run out or was used. */
+export const CONFIRM_LINK_DEAD = 'This link no longer works. Sign in to get a new one.';
+/** Create account, refused for something about the email or the password. */
+export const CANNOT_CREATE = "Builtiz couldn't create the account. Use an email address and a password of 10 to 128 characters.";
+
+/** A sign-in at a network that came back unfinished. The address carries a code; the person sees a sentence. */
+export function returnProblem(code: string | null): string | null {
+  if (!code) return null;
+  if (code === 'sign_ups_closed' || code === 'signup_disabled') return 'This copy of Builtiz is not taking new accounts.';
+  if (code === 'needs_setup_code') return 'Enter the set-up code first, then create the first account.';
+  if (code === 'account_not_linked') return 'This email already has an account. Sign in with your password. Then, in Settings, add this account as a way to sign in.';
+  return 'Sign-in was not finished. Try again.';
+}

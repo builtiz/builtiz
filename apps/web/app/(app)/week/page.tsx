@@ -1,4 +1,4 @@
-import { NotReady } from '../../components/not-ready';
+import { NotReady } from '@/components/not-ready';
 
 export const metadata = { title: 'This week' };
 

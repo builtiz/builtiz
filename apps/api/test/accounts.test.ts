@@ -6,6 +6,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { accountOf, ensureAccountFor } from '../src/sign-in/accounts.js';
+import { nameDevice } from '../src/sign-in/devices.js';
 import { SignedInGuard } from '../src/sign-in/signed-in.guard.js';
 import { readSignInConfig } from '../src/sign-in/config.js';
 import { issuePass, readPass } from '../src/sign-in/first-person.js';
@@ -144,6 +145,41 @@ describe('a first password, for someone who joined with a network', () => {
     const person = await api.person();
     await person.agent.post('/api/password').send({ password: 'a different password' }).expect(400);
     await api.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }).expect(200);
+  });
+});
+
+describe('signed-in devices', () => {
+  it("lists a person's own devices without any cookie value, and signs one other device out", async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person();
+    const stranger = await api.person();
+    const phone = api.browser().set('user-agent', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1');
+    await phone.post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }).expect(200);
+
+    const list = await person.agent.get('/api/devices').expect(200);
+    expect(list.body).toHaveLength(2);
+    expect(Object.keys(list.body[0]).sort()).toEqual(['browser', 'current', 'id', 'lastUsedAt', 'signedInAt', 'system']);
+    expect(JSON.stringify(list.body)).not.toMatch(/token/i);
+    const mine = list.body.find((d: { current: boolean }) => d.current);
+    const other = list.body.find((d: { current: boolean }) => !d.current);
+    expect(other).toMatchObject({ browser: 'Safari', system: 'iPhone' });
+
+    // A stranger cannot sign the device out, and nobody signs out the device they are on this way.
+    await stranger.agent.delete(`/api/devices/${other.id}`).expect(404);
+    await person.agent.delete(`/api/devices/${mine.id}`).expect(404);
+    await phone.get('/api/me').expect(200);
+
+    await person.agent.delete(`/api/devices/${other.id}`).expect(204);
+    await phone.get('/api/me').expect(401);
+    await person.agent.get('/api/me').expect(200);
+    expect((await stranger.agent.get('/api/devices').expect(200)).body).toHaveLength(1);
+  });
+
+  it('names a browser and a system from what the browser says of itself', () => {
+    expect(nameDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36')).toEqual({ browser: 'Chrome', system: 'Mac' });
+    expect(nameDevice('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0')).toEqual({ browser: 'Edge', system: 'Windows' });
+    expect(nameDevice('Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0')).toEqual({ browser: 'Firefox', system: 'Linux' });
+    expect(nameDevice(null)).toEqual({ browser: 'A browser', system: 'a device' });
   });
 });
 

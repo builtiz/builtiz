@@ -11,6 +11,8 @@ const alertVariants = cva(
         // Only the person can settle it, or something was not saved or posted.
         "needs-you": "bg-needs-you text-needs-you-foreground",
         "not-posted": "bg-not-posted text-not-posted-foreground",
+        // Plain news: nothing to do, nothing went wrong.
+        note: "bg-secondary text-foreground",
         destructive:
           "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-current",
       },

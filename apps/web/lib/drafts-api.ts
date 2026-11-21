@@ -3,6 +3,8 @@
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftPage, isDraft, type DraftPage, type DraftSummary, type Draft } from '@builtiz/contracts';
 
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
+import { currentAccount } from './current-account';
+import { refusedForNotSignedIn } from './refused';
 
 /** The shapes the API answers in, shared with the API so the two cannot drift apart. */
 export type { Draft, DraftPage, DraftSummary };
@@ -27,15 +29,20 @@ export class ApiProblem extends Error {
   }
 }
 
-async function send(path: string, init?: RequestInit): Promise<Response> {
+/** The header in which a call names the account it is meant for. The API refuses a call meant for another account. */
+export const ACCOUNT_HEADER = 'x-builtiz-account';
+
+async function send(path: string, init?: RequestInit, account: string | null = currentAccount()): Promise<Response> {
   const response = await fetch(`/api/drafts${path}`, {
     ...init,
     // Every call that changes something says it comes from this app's own pages (lib/proxy-rules.ts).
-    headers: { ...(init?.body ? { 'content-type': 'application/json' } : {}), ...(init?.method ? { [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}) },
+    headers: { ...(init?.body ? { 'content-type': 'application/json' } : {}), ...(init?.method ? { [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}), ...(account ? { [ACCOUNT_HEADER]: account } : {}) },
     cache: 'no-store',
     // A save started as the tab closes is still delivered.
     keepalive: Boolean(init?.body),
   });
+  // Refused for not being signed in: the session decides what that means (signed out, or ended while working).
+  if (response.status === 401) refusedForNotSignedIn();
   if (!response.ok) throw new ApiProblem(response.status);
   return response;
 }
@@ -63,18 +70,18 @@ export async function listDrafts(search = '', after: string | null = null): Prom
   const asked = query.toString();
   return readAs(await send(asked ? `?${asked}` : ''), isDraftPage);
 }
-export const readDraft = async (id: string) => readAs(await send(`/${id}`), isDraft);
+export const readDraft = async (id: string, account?: string | null) => readAs(await send(`/${id}`, undefined, account), isDraft);
 /**
  * Safe to send again: the same `id` answers the first draft. `existed` is true
  * when the API already had a draft with this id, so its text may differ from the one sent.
  */
-export async function createDraft(draft: { id: string; title: string; text: string }): Promise<{ draft: Draft; existed: boolean }> {
-  const response = await send('', { method: 'POST', body: JSON.stringify(draft) });
+export async function createDraft(draft: { id: string; title: string; text: string }, account?: string | null): Promise<{ draft: Draft; existed: boolean }> {
+  const response = await send('', { method: 'POST', body: JSON.stringify(draft) }, account);
   return { draft: await readAs(response, isDraft), existed: response.status === 200 };
 }
-export const saveDraft = async (id: string, change: { title: string; text: string; revision: number }) =>
-  readAs(await send(`/${id}`, { method: 'PATCH', body: JSON.stringify(change) }), isDraft);
-export const deleteDraft = async (id: string): Promise<void> => void (await send(`/${id}`, { method: 'DELETE' }));
+export const saveDraft = async (id: string, change: { title: string; text: string; revision: number }, account?: string | null) =>
+  readAs(await send(`/${id}`, { method: 'PATCH', body: JSON.stringify(change) }, account), isDraft);
+export const deleteDraft = async (id: string, account?: string | null): Promise<void> => void (await send(`/${id}`, { method: 'DELETE' }, account));
 /** Undoes a delete. */
 export const restoreDraft = async (id: string) => readAs(await send(`/${id}/restore`, { method: 'POST', body: '{}' }), isDraft);
 

@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { ForbiddenException, type CanActivate, type ExecutionContext } from '@nestjs/common';
 
 /**
@@ -30,7 +31,8 @@ export function parseProxySecrets(value: string | undefined): string[] {
   return secrets;
 }
 
-export const NOT_THROUGH_THE_APP = 'Builtiz answers this address only through its own app, so nothing was changed.';
+// The sentence lives in the contracts, so the web app can tell this refusal from every other one.
+export { NOT_THROUGH_THE_APP };
 
 /** True when a request carries one of the proxy's secrets. */
 export function hasProxySecret(secrets: string[], headers: Record<string, string | string[] | undefined>): boolean {

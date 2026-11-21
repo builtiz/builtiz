@@ -101,3 +101,28 @@ export function isSignInOptions(value: unknown): value is SignInOptions {
     typeof value.email === 'boolean'
   );
 }
+
+/** One browser a person is signed in on, as the Settings screen lists it. */
+export interface Device {
+  id: string;
+  /** "Chrome", "Safari", or "A browser" when it does not say. */
+  browser: string;
+  /** "Mac", "iPhone", or "a device" when it does not say. */
+  system: string;
+  /** When this browser signed in. */
+  signedInAt: string;
+  /** When it was last used, to within a day: a sign-in is marked as used once a day, not at every call. */
+  lastUsedAt: string;
+  /** True for the browser that asked. */
+  current: boolean;
+}
+
+export function isDevices(value: unknown): value is Device[] {
+  return (
+    Array.isArray(value) &&
+    value.every((d) => isRecord(d) && isText(d.id) && isText(d.browser) && isText(d.system) && isText(d.signedInAt) && isText(d.lastUsedAt) && typeof d.current === 'boolean')
+  );
+}
+
+/** The API's answer (403, `{ message }`) to a call that did not come through the web app at its own address. */
+export const NOT_THROUGH_THE_APP = 'Builtiz answers this address only through its own app, so nothing was changed.';

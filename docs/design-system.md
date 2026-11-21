@@ -23,7 +23,8 @@ Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix
 | `card` | `#FFFFFF` | Section cards, the top bar, fields |
 | `foreground`, `ink-secondary`, `muted-foreground` | `#1B1D22`, `#4B505C`, `#676C7C` | Text, secondary text, quiet text. Quiet text was `#6B7080` in the 19 Nov direction; measured at 4.45 to 1 on the canvas, it was darkened a touch to pass 4.5 |
 | `primary` | `#2563EB` | The main action of a screen. One blue button per screen |
-| `secondary`, `accent` | `#F2F3F7`, `#E7E9F0` | Quiet buttons, hover |
+| `secondary`, `accent` | `#F2F3F7`, `#E7E9F0` | Quiet buttons, hover, and the grey of plain news (`Notice tone="note"`) |
+| `input-edge` | `#8B90A0` | The edge of a field: 3.3 to 1 on white, so a field can be found without its label |
 | `posted` | `#E5F5EC` / `#1E6B45` | State: posted |
 | `scheduled` | `#EDECFF` / `#4A42B0` | State: scheduled |
 | `needs-you` | `#FFF1E6` / `#8A4A12` | State: a draft, or something only the person can settle |
@@ -31,12 +32,12 @@ Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix
 | Radius | 10px controls, 14px top bar, 16px cards | |
 | Shadow | `0 1px 2px rgba(27,29,34,0.05)` | Cards only |
 | Type | Schibsted Grotesk; `text-body` 13px, `text-lead` 15px, `text-title` 17px | Served from the app itself |
-| Sizes | `max-w-column` 680px, `w-menu` 212px, `w-list` 320px, `min-h-pane-header` 52px | A screen uses a named size, not a one-off pixel value |
-| Theme | Light only | Airy was designed as a light look. A dark one is an open decision, not built |
+| Sizes | `max-w-column` 680px, `max-w-card` 360px (the one card of a sign-in screen, and a dialog), `w-menu` 212px, `w-list` 320px, `min-h-pane-header` 52px | A screen uses a named size, not a one-off pixel value |
+| Theme | Light only | Airy was designed as a light look. A dark one is an open decision, not built. The base components' `dark:` styles apply only under a `.dark` class, which nothing sets, so a computer's own dark setting changes nothing |
 
 State is always a pastel pair plus words. Color alone never carries meaning.
 
-Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary text 8.1 (7.3 on grey), quiet text 5.2 (4.7 on grey), white on the blue button 5.2, links 5.2, and the four state pairs between 5.7 and 6.7. All pass 4.5. Two things are below 3 to 1 on purpose and never carry meaning alone: the small peach dot beside "Saving…", and the edge of the search field, which is marked by its icon and its words.
+Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary text 8.1 (7.3 on grey), quiet text 5.2 (4.7 on grey), white on the blue button 5.2, links 5.2, and the four state pairs between 5.7 and 6.7. All pass 4.5. A field's edge is 3.3 to 1 (it was `#E7E9F0`, 1.2 to 1, until the 21 Nov audits). Keyboard focus is one pattern everywhere: a 2px blue ring with a 2px gap, so it shows on the blue button too, and a menu's highlighted item has a blue inset ring. Two things are below 3 to 1 on purpose and never carry meaning alone: the small peach dot beside "Saving…", and the edge of the search field, which is marked by its icon and its words.
 
 ## Product components
 
@@ -47,11 +48,19 @@ Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary tex
 | `TopBar` | `top-bar.tsx` | The white bar on a screen with one pane: the place's name and its one main action. A place with two panes (Write) has none: each pane has its own strip at the top |
 | `Section`, `SectionHeader`, `SectionBody`, `SectionFooter` | `section.tsx` | Every white card |
 | `EmptyState` | `empty-state.tsx` | Nothing here yet, loading, or could not load: a heading, a sentence, one way forward |
-| `Notice` | `notice.tsx` | A message that needs the person, with the buttons that act on it |
+| `Notice` | `notice.tsx` | A message that needs the person, with the buttons that act on it. Peach when the person must choose, rose when something was not saved, grey for plain news. Read at once (`role="alert"`) or, for news, when the reader is free (`role="status"`) |
 | Toast (`sonner`) | `ui/sonner.tsx` | One sentence and one action, such as "Draft deleted." with "Undo" |
 | `Skeleton` | `ui/skeleton.tsx` | Loading, in the shape of what is coming |
 | `PostEditor` | `post-editor.tsx` | Wherever a post's text is written |
 | `NotReady` | `not-ready.tsx` | A menu item whose screen is not built yet |
+| `SessionGate` | `session-gate.tsx` | Stands in front of every place: nothing of anyone's is drawn before Builtiz knows who is asking |
+| `AccountMenu` | `account-menu.tsx` | The signed-in person at the foot of the menu: their email, Settings, Sign out. The same control for everyone, so the menu stays a menu of places |
+| `SignInCard`, `Field`, `PasswordInput`, `MainButton`, `CardMessage`, `NetworkButtons` | `sign-in/pieces.tsx` | The one card of a sign-in screen and what goes in it. A later form in a card (billing, a connect form) starts from these |
+| `NetworkMark` | `sign-in/network-marks.tsx` | Each sign-in account's own mark in its own colors, beside its name. Decoration: the words say which it is |
+| `SignInAgainDialog` | `sign-in/sign-in-again.tsx` | Over a screen when the sign-in ended while working. The first use of `Dialog` |
+| `Input` | `ui/input.tsx` | Every one-line field, always with a visible label above it |
+| `Dialog` | `ui/dialog.tsx` | Something the person must settle before going on, over the screen. Fades only, 150 ms, 360 px wide |
+| `AlertDialog` | `ui/alert-dialog.tsx` | A question before something that cannot be undone, with two buttons that name what they do. The card's width and padding, a `text-title` question, the quiet button for staying and the rose one for going on |
 | `Badge` (`posted`, `scheduled`, `needs-you`, `not-posted`) | `ui/badge.tsx` | Every state label |
 | `DropdownMenu` | `ui/dropdown-menu.tsx` | The "…" menu on a row |
 | `Button` (`default`, `secondary`, `outline`, `destructive`) | `ui/button.tsx` | `default` is the blue main action. `secondary` is every other button. `outline` sits on a colored notice. `destructive` deletes |
@@ -74,7 +83,7 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 - **A long list comes in pages and groups.** 50 rows at a time with "Show more drafts", under the headings Today, This week and Older.
 - **A row says what and when, and holds its actions.** A list row shows the title, how long ago it was edited ("2 hours ago", which needs no time zone), the start of the text, and a "…" menu for its actions.
 - **One main action.** One blue button on a screen. Everything else is quiet.
-- **Undo, not a question.** An action that can be undone happens at once, with one sentence and "Undo" for 10 seconds. A dialog is only for what truly cannot be undone; none exists yet, and the first one is added as a shared component (`pnpm dlx shadcn@latest add alert-dialog`) with a question that names the action and two buttons that name what they do.
+- **Undo, not a question.** An action that can be undone happens at once, with one sentence and "Undo" for 10 seconds. A dialog is only for what truly cannot be undone. The first is signing out with unsaved text: the question names the action, and its two buttons name what they do ("Sign out and delete", "Stay signed in").
 - **A first visit is never empty.** With nothing yet, the screen opens ready to start: Write opens a blank draft with the cursor in it.
 - **A list is one stop for the keyboard.** Tab enters a list once; arrow keys, Home and End move inside it. The fields of a boxless page show focus with a line at their left.
 - **Loading keeps the shape.** While something loads, grey shapes stand where the content will be, so nothing jumps. A thing opened before shows at once.
@@ -89,3 +98,17 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 2. A new base component: `pnpm dlx shadcn@latest add <name>` in `apps/web`, then tune it to the tokens.
 3. A new product component: put it in `apps/web/components/`, build it from base components and tokens, and add a row here.
 4. Words follow `docs/ui-copy.md`. Keyboard focus is visible, it works at 375 pixels wide, and reduced motion is respected.
+
+## Forms in a card
+
+From a study of 76 sign-in and settings screens (20 Nov 2026), applied to the sign-in screens first:
+
+- **One narrow card in the middle,** with the name above it and one short heading.
+- **Other accounts first, then "or", then email and password.** Each button carries the account's own mark and says "Continue with …".
+- **A label is always visible above its field.** Grey hint text is an example, never the label.
+- **A password field can show what was typed.**
+- **A problem is one message inside the form, just above its button,** read aloud, in a sentence that says what to do. The fields above it do not move. What was typed stays, except a wrong password, which is emptied and takes the cursor.
+- **A field's hint is read with the field** (`aria-describedby`), and a link beside a label ("Forgot password?") comes after the field in Tab order.
+- **A button that waits says what it is doing and keeps the keyboard's place:** it refuses a second press instead of being switched off, since a switched-off button sends the keyboard to the top of the page.
+- **The cursor starts in the first field.**
+- **While a card waits to learn what to show, grey shapes stand where the form will be.**

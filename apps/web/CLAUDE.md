@@ -19,6 +19,9 @@ Each rule here is a mistake already made once on slice 1. `docs/slice-recipe.md`
 - **`history.replaceState` changes the address, not the screen.** Next.js keeps the old route's component; going back or to the same route again reuses it.
 - **A text field must not be typable before its code has loaded.** Show a stand-in that cannot be typed in.
 - **A shortcut that is one letter, or a letter with Alt or Option, takes a key away from someone.** None without a setting to change it.
+- **A field's `autoFocus` does nothing on a page drawn before its code loaded,** and nothing when the field appears after grey shapes. Place the cursor in an effect, once, when the field is there (`SignInCard`).
+- **Anything that outlives the screen belongs to an account.** A saver retries, saves on leaving and saves when a sign-in comes back; by then another person may be signed in. Bind it to the account it was made for (`lib/owned-work.ts`), and never ask "who is signed in now" when writing something that was typed earlier.
+- **"Unsaved" is more than the open draft.** Another draft, or another tab, may hold text only the browser has. Before deleting anything kept in the browser, look at all of it.
 - **Anything kept in the browser belongs to an account:** local storage keys, and lists or drafts held in memory. List them in `docs/architecture.md` for sign-in.
 - **`pnpm check:copy` reads only text written in JSX and in API exceptions.** Words in toasts, in template strings and in plain `.ts` files are yours to check.
 - **Adding the styling pipeline or a new package while `next dev` runs** can loop reloads; restart the dev server.

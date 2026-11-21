@@ -1,0 +1,26 @@
+/**
+ * Where to go after signing in: the place the person asked for, when it is a place in this app. Anything else
+ * (another site, an address made to look like one) becomes the start, so a link cannot send a person elsewhere.
+ *
+ * The address is read the way a browser reads it, and then the address that would be RETURNED is judged, not
+ * the one that was typed. A browser drops tabs and line breaks, treats a backslash as a slash, and resolves
+ * dots: `/x/..//evil.example` reads as `//evil.example`, which is another site.
+ */
+const HERE = 'https://builtiz.invalid';
+const SIGN_IN_SCREENS = /^\/(sign-in|create-account|check-email|forgot-password|new-password|set-up)(\/|$)/;
+
+export function nextPlace(asked: string | null | undefined): string {
+  if (!asked || !asked.startsWith('/')) return '/';
+  // Nothing a person types into an address needs these, and each is a way to disguise one.
+  if (/[\u0000-\u0020\\]/.test(asked) || /(^|\/)(\.|%2e){1,2}(\/|$)/i.test(asked.split(/[?#]/)[0] ?? '')) return '/';
+  let read: URL;
+  try {
+    read = new URL(asked, HERE);
+  } catch {
+    return '/';
+  }
+  const place = `${read.pathname}${read.search}`;
+  if (read.origin !== HERE || !/^\/(?!\/)/.test(place) || place.includes('\\')) return '/';
+  if (read.pathname === '/api' || read.pathname.startsWith('/api/') || SIGN_IN_SCREENS.test(read.pathname)) return '/';
+  return place;
+}

@@ -1,0 +1,252 @@
+'use client';
+
+import { SIGN_IN_NETWORKS, type Device, type SignInNetwork } from '@builtiz/contracts';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { toast } from 'sonner';
+import { EmptyState } from '@/components/empty-state';
+import { Section, SectionBody, SectionHeader } from '@/components/section';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { ago } from '@/lib/ago';
+import { theSession, useSession } from '@/lib/session-store';
+import { changePassword, connectNetworkAddress, fetchDevices, fetchSignInMethods, setFirstPassword, signOutDevice, signOutEverywhereElse } from '@/lib/sign-in-api';
+import type { Outcome } from '@/lib/sign-in-api';
+import { problemOf, UNREACHABLE } from '@/lib/sign-in-words';
+import { NETWORK_NAMES, NetworkMark } from './sign-in/network-marks';
+import { CardMessage, Field, PasswordInput, useSignInOptions } from './sign-in/pieces';
+
+const PASSWORD_MIN = 10;
+const PASSWORD_MAX = 128;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When a device was last used, as exactly as it is known: a sign-in is marked as used once a day. Nothing when the
+ * sign-in itself is that recent, so the line never seems to disagree with itself.
+ */
+function lastUsed(signedInAt: string, usedAt: string): string {
+  if (Date.now() - new Date(signedInAt).getTime() < 2 * DAY_MS) return '';
+  const days = Math.floor((Date.now() - new Date(usedAt).getTime()) / DAY_MS);
+  return days < 2 ? ' Used in the last 2 days.' : ` Last used about ${days} days ago.`;
+}
+
+/** Settings, Security: the password, the signed-in devices, and the ways to sign in. One column, one section each. */
+export function SettingsSecurity() {
+  const { me, status } = useSession();
+  const options = useSignInOptions();
+  const [methods, setMethods] = useState<string[] | null | undefined>(undefined);
+  const [devices, setDevices] = useState<Device[] | null | undefined>(undefined);
+
+  const load = useCallback(async () => {
+    const [m, d] = await Promise.all([fetchSignInMethods(), fetchDevices()]);
+    setMethods(m);
+    setDevices(d);
+  }, []);
+  useEffect(() => void load(), [load]);
+  // A sign-in that ended while this page was open: after signing in again, everything here is read again.
+  useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
+  // Adding another account to sign in with can come back unfinished. The address says so.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('error')) toast('Adding a way to sign in was not finished. Try again.');
+  }, []);
+
+  if (methods === null && devices === null) {
+    return (
+      <Section className="mx-auto w-full max-w-column">
+        <EmptyState
+          role="alert"
+          title="Builtiz did not answer"
+          action={
+            <Button size="lg" onClick={() => void load()}>
+              Try again
+            </Button>
+          }
+        >
+          Nothing was changed. Try again in 1 minute.
+        </EmptyState>
+      </Section>
+    );
+  }
+  return (
+    <div className="mx-auto flex w-full max-w-column flex-col gap-3">
+      <PasswordSection hasPassword={methods ? methods.includes('credential') : undefined} onChanged={load} />
+      <DevicesSection devices={status === 'ended' && devices === null ? undefined : devices} onChanged={load} />
+      <MethodsSection email={me?.user.email ?? ''} methods={methods} offered={options?.networks ?? []} />
+    </div>
+  );
+}
+
+function PasswordSection({ hasPassword, onChanged }: { hasPassword: boolean | undefined; onChanged: () => Promise<void> }) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const current = useRef<HTMLInputElement>(null);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const next = String(data.get('new') ?? '');
+    if (next.length < PASSWORD_MIN) return setProblem('A password needs at least 10 characters.');
+    if (next.length > PASSWORD_MAX) return setProblem('A password can have at most 128 characters.');
+    if (waiting) return;
+    setWaiting(true);
+    setProblem(null);
+    const outcome = hasPassword ? await changePassword(String(data.get('current') ?? ''), next) : await setFirstPassword(next);
+    setWaiting(false);
+    if (outcome.kind !== 'ok') {
+      setProblem(problemOf(outcome, hasPassword ? 'That is not your current password. Nothing was changed.' : 'Sign in again, then set a password. Nothing was changed.'));
+      // The keyboard's place goes back to the field to correct.
+      if (outcome.kind === 'wrong' || outcome.kind === 'refused') {
+        if (current.current) current.current.value = '';
+      }
+      current.current?.focus();
+      return;
+    }
+    form.reset();
+    toast('Password saved. Your other devices are signed out.');
+    await onChanged();
+  };
+
+  return (
+    <Section>
+      <SectionHeader title="Password" />
+      <SectionBody>
+        {hasPassword === undefined ? (
+          <div aria-hidden="true" className="flex max-w-card flex-col gap-3.5">
+            {[0, 1].map((field) => (
+              <div key={field} className="flex flex-col gap-1.5">
+                <Skeleton className="h-4 w-28" />
+                <Skeleton className="h-10 w-full" />
+              </div>
+            ))}
+            <Skeleton className="h-9 w-36" />
+          </div>
+        ) : (
+          <form className="flex max-w-card flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
+            {hasPassword ? (
+              <Field label="Current password">{(field) => <PasswordInput {...field} ref={current} name="current" autoComplete="current-password" required />}</Field>
+            ) : (
+              <p className="text-body text-ink-secondary">You sign in with another account, such as Google. Set a password to sign in with your email too.</p>
+            )}
+            <Field label="New password" hint="At least 10 characters. Saving it signs out your other devices.">
+              {(field) => <PasswordInput {...field} name="new" autoComplete="new-password" minLength={PASSWORD_MIN} required />}
+            </Field>
+            {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
+            <div>
+              <Button type="submit" variant="secondary" size="lg" aria-disabled={waiting || undefined}>
+                {waiting ? 'Saving…' : hasPassword ? 'Change password' : 'Set password'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </SectionBody>
+    </Section>
+  );
+}
+
+function DevicesSection({ devices, onChanged }: { devices: Device[] | null | undefined; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  const others = devices?.filter((device) => !device.current).length ?? 0;
+
+  const act = async (run: () => Promise<Outcome>, done: string) => {
+    setBusy(true);
+    const outcome = await run();
+    setBusy(false);
+    // A device that is no longer in the list was signed out already: the list is read again either way.
+    toast(problemOf(outcome, 'That device was already signed out.') ?? done);
+    await onChanged();
+    // The pressed button is gone: the keyboard's place moves to the list, not to the top of the page.
+    list.current?.focus();
+  };
+
+  return (
+    <Section>
+      <SectionHeader title="Signed-in devices">
+        {others > 0 ? (
+          <Button variant="secondary" disabled={busy} onClick={() => void act(signOutEverywhereElse, 'Your other devices are signed out.')}>
+            Sign out everywhere else
+          </Button>
+        ) : null}
+      </SectionHeader>
+      <SectionBody className="gap-0 py-2">
+        {devices === undefined ? <Skeleton className="my-2 h-10 w-full" /> : null}
+        {devices === null ? <p className="py-3 text-body text-ink-secondary">{UNREACHABLE}</p> : null}
+        <ul ref={list} tabIndex={-1} aria-label="Signed-in devices" className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {devices?.map((device) => (
+            <li key={device.id} className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b py-2 last:border-b-0">
+              <span className="text-body">
+                {device.browser} on {device.system}
+                <span className="ml-2 text-muted-foreground">
+                  Signed in {ago(device.signedInAt)}.{lastUsed(device.signedInAt, device.lastUsedAt)}
+                </span>
+              </span>
+              {device.current ? (
+                <Badge variant="secondary">This device</Badge>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  aria-label={`Sign out ${device.browser} on ${device.system}, signed in ${ago(device.signedInAt)}`}
+                  onClick={() => void act(() => signOutDevice(device.id), 'That device is signed out.')}
+                >
+                  Sign out
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </SectionBody>
+    </Section>
+  );
+}
+
+function MethodsSection({ email, methods, offered }: { email: string; methods: string[] | null | undefined; offered: SignInNetwork[] }) {
+  const [going, setGoing] = useState(false);
+  const connect = async (network: SignInNetwork) => {
+    setGoing(true);
+    const address = await connectNetworkAddress(network);
+    if (address) window.location.assign(address);
+    else {
+      setGoing(false);
+      toast(UNREACHABLE);
+    }
+  };
+  // An account this copy is not set up for is shown only when the person already signs in with it.
+  const networks = SIGN_IN_NETWORKS.filter((network) => offered.includes(network) || methods?.includes(network));
+
+  return (
+    <Section>
+      <SectionHeader title="Sign-in methods" />
+      <SectionBody className="gap-0 py-2">
+        {methods === undefined ? <Skeleton className="my-2 h-10 w-full" /> : null}
+        {methods === null ? <p className="py-3 text-body text-ink-secondary">{UNREACHABLE}</p> : null}
+        {methods ? (
+          <ul>
+            <li className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b py-2 last:border-b-0">
+              <span className="text-body break-all">Email and password: {email}</span>
+              {methods.includes('credential') ? <Badge variant="secondary">On</Badge> : <span className="text-body text-muted-foreground">No password yet</span>}
+            </li>
+            {networks.map((network) => (
+              <li key={network} className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b py-2 last:border-b-0">
+                <span className="flex items-center gap-2.5 text-body">
+                  <NetworkMark network={network} />
+                  {NETWORK_NAMES[network]}
+                </span>
+                {/* "Connect" is the word for an account Builtiz posts to. Here it is only a way to sign in. */}
+                {methods.includes(network) ? (
+                  <Badge variant="secondary">On</Badge>
+                ) : (
+                  <Button variant="secondary" size="sm" disabled={going} aria-label={`Use ${NETWORK_NAMES[network]} to sign in`} onClick={() => void connect(network)}>
+                    Use to sign in
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </SectionBody>
+    </Section>
+  );
+}

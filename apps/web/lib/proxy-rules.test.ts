@@ -1,5 +1,6 @@
+import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { clientAddress, isJson, planCall, type Call } from './proxy-rules';
+import { clientAddress, isJson, PASSED_ON, planCall, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -40,6 +41,9 @@ describe('what the proxy passes on', () => {
     expect(forwarded('GET', 'auth/callback/google')).toBe('/api/auth/callback/google');
     expect(forwarded('GET', 'auth/reset-password/some-token_1')).toBe('/api/auth/reset-password/some-token_1');
     expect(forwarded('GET', 'me')).toBe('/api/me');
+    expect(forwarded('GET', 'devices')).toBe('/api/devices');
+    expect(forwarded('DELETE', `devices/${ID}`)).toBe(`/api/devices/${ID}`);
+    expect(forwarded('DELETE', 'devices/not-an-id')).toBe('refused 404');
     expect(forwarded('GET', 'sign-in-options')).toBe('/api/sign-in-options');
     expect(forwarded('POST', 'setup')).toBe('/api/setup');
     expect(forwarded('POST', 'password')).toBe('/api/password');
@@ -72,6 +76,10 @@ describe('a call from another site', () => {
     expect(forwarded('POST', 'auth/sign-in/email', { clientHeader: 'something-else' })).toBe('refused 403');
   });
 
+  it('says it in the API\'s own sentence, which the sign-in screens recognise as "opened at another address"', () => {
+    expect(planCall(call('POST', 'auth/sign-in/email', { origin: null, fetchSite: 'cross-site' }))).toMatchObject({ kind: 'refuse', status: 403, message: NOT_THROUGH_THE_APP });
+  });
+
   it('lets a network send the person back, which is a cross-site visit that changes nothing here by itself', () => {
     expect(forwarded('GET', 'auth/callback/github', { origin: null, fetchSite: 'cross-site', clientHeader: null })).toBe('/api/auth/callback/github');
     expect(forwarded('GET', 'auth/verify-email', { origin: null, fetchSite: 'none', clientHeader: null })).toBe('/api/auth/verify-email');
@@ -100,6 +108,12 @@ describe("the caller's address", () => {
     expect(clientAddress(null, 1)).toBeUndefined();
     expect(clientAddress('not an address; drop table', 1)).toBeUndefined();
     expect(clientAddress('203.0.113.9', Number.NaN)).toBeUndefined();
+  });
+});
+
+describe('what is passed on with a call', () => {
+  it('includes the cookie and the account the call is meant for, which the API checks against each other', () => {
+    expect([...PASSED_ON].sort()).toEqual(['cookie', 'origin', 'user-agent', 'x-builtiz-account']);
   });
 });
 

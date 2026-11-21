@@ -1,9 +1,11 @@
 'use client';
 
+import { theSession } from './session-store';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createDraftSaver, type DraftSaver, type Snapshot } from './draft-saver';
 import { createDraft, deleteDraft, isNotFound, isConflict, newId, readDraft, saveDraft, storable, storedLength, TEXT_MAX } from './drafts-api';
-import { clearKept, readKept, writeKept } from './kept-text';
+import { browserStorage, keptStore } from './kept-text';
+import { ownedBy } from './owned-work';
 import { draftCreated, draftSaved, loadDrafts } from './drafts-store';
 
 /** The saver of the draft that is open on screen, so a delete from the list can go through it. */
@@ -29,11 +31,26 @@ export async function flushOpenDraft(id: string): Promise<void> {
  */
 export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver; draft: Snapshot } {
   const onScreen = useRef(true);
-  const [saver] = useState(() =>
-    createDraftSaver(
+  /** The account this draft was opened for. */
+  const owned = useRef<string | null>(null);
+  const [saver] = useState(() => {
+    // This draft belongs to the account signed in when it was opened. Its saver sends nothing, and keeps text
+    // nowhere else, once another account is signed in on this browser (lib/owned-work.ts).
+    const owner = theSession().account();
+    owned.current = owner;
+    const stillTheirs = () => theSession().stillSignedInAs(owner);
+    // Kept text is written only while the browser is still the owner's, so text they chose to delete stays deleted.
+    const kept = keptStore(owner, browserStorage(), stillTheirs);
+    return createDraftSaver(
       {
-      api: { read: readDraft, create: createDraft, save: saveDraft, delete: deleteDraft },
-      kept: { read: readKept, write: writeKept, clear: clearKept },
+      // Checked twice: here in the browser, and by the API, which is told the account each call is meant for.
+      api: ownedBy(owner, () => (stillTheirs() ? owner : null), {
+        read: (id: string) => readDraft(id, owner),
+        create: (draft: { id: string; title: string; text: string }) => createDraft(draft, owner),
+        save: (id: string, change: { title: string; text: string; revision: number }) => saveDraft(id, change, owner),
+        delete: (id: string) => deleteDraft(id, owner),
+      }),
+      kept: { read: kept.read, write: kept.write, clear: kept.clear },
       newId,
       isNotFound,
       isConflict,
@@ -50,8 +67,8 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
       },
       },
       draftId ?? null,
-    ),
-  );
+    );
+  });
   const draft = useSyncExternalStore(saver.subscribe, saver.snapshot, saver.snapshot);
 
   useEffect(() => {
@@ -63,6 +80,11 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
   useEffect(() => {
     onScreen.current = true;
     onScreenSaver = saver;
+    // Signing out saves this draft first, and asks before deleting text that could not be saved. After a sign-in
+    // that ended, signing in again sends what was held.
+    const unsaved = () => ['unsaved', 'saving', 'failed', 'changed_elsewhere', 'gone', 'too_long'].includes(saver.snapshot().saveState);
+    theSession().watchUnsaved({ flush: () => saver.flush(), hasUnsaved: unsaved });
+    const stopResuming = theSession().onSignedInAgain(() => void saver.flush());
     const send = () => void saver.flush();
     window.addEventListener('pagehide', send);
     window.addEventListener('online', send);
@@ -70,9 +92,14 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
       window.removeEventListener('pagehide', send);
       window.removeEventListener('online', send);
       onScreen.current = false;
-      if (onScreenSaver === saver) onScreenSaver = null;
-      // Leaving the screen sends what is not saved yet. The kept text stays until the API has it.
-      send();
+      stopResuming();
+      if (onScreenSaver === saver) {
+        onScreenSaver = null;
+        theSession().watchUnsaved(null);
+      }
+      // Leaving the screen sends what is not saved yet. The kept text stays until the API has it. Not after a
+      // sign-out, or once someone else is signed in: then there is nothing of this person's left to send.
+      if (theSession().stillSignedInAs(owned.current)) send();
     };
   }, [saver]);
 

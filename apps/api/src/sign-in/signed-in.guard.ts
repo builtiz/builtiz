@@ -7,6 +7,9 @@ import { NOT_THROUGH_THE_APP } from '../proxy-secret.js';
 import { accountOf, ensureAccountFor } from './accounts.js';
 import type { SignIn } from './auth.js';
 
+/** The header in which the web app names the account a call is meant for. */
+export const ACCOUNT_HEADER = 'x-builtiz-account';
+
 /** Routes anyone may call: the host's health checks, and what the sign-in screen needs before anyone is signed in. */
 export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup']);
 
@@ -52,7 +55,15 @@ export class SignedInGuard implements CanActivate {
     // On a day the sign-in is used it is renewed, and the browser's cookie is renewed with it.
     for (const cookie of found.headers.getSetCookie()) http.getResponse<HttpResponse>().append('set-cookie', cookie);
     const accountId = (await accountOf(this.db, session.user.id)) ?? (await ensureAccountFor(this.db, session.user.id));
-    const who: SignedIn = { userId: session.user.id, accountId, email: session.user.email, name: session.user.name };
+    // A browser tab can outlive the person who opened it: its sign-in ends, and someone else signs in on the same
+    // browser. A call the tab then sends would carry the new person's cookie with the first person's draft. So the
+    // web app names the account each call is meant for, and a call meant for another account is refused here,
+    // whatever the tab believes.
+    const meantFor = request.headers[ACCOUNT_HEADER];
+    if (meantFor !== undefined && meantFor !== accountId) {
+      throw new ForbiddenException('This was meant for another account than the one signed in now, so nothing was changed.');
+    }
+    const who: SignedIn = { userId: session.user.id, accountId, email: session.user.email, name: session.user.name, sessionToken: session.session.token };
     (request as unknown as Record<symbol, SignedIn>)[SIGNED_IN] = who;
     return true;
   }
