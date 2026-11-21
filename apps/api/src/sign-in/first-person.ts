@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { authOneTimeCodes, authUsers, type Database } from '@builtiz/db';
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { authOneTimeCodes, authSessions, authUsers, type Database } from '@builtiz/db';
+import { and, eq, gt, not, or, sql } from 'drizzle-orm';
 
 /**
  * "First person only": one account can be made on a new copy, then sign-ups
@@ -22,18 +22,24 @@ export const PASS_LIVES_SECONDS = PASS_LIVES_MS / 1000;
 const hashOf = (code: string) => createHash('sha256').update(code).digest('hex');
 
 /**
- * How many people have an account. With `confirmedOnly` (a copy that sends email), a person counts only once
- * their email is confirmed: someone who mistyped their email can never sign in, so they must not close the copy.
+ * How many people have an account. With `confirmedOnly` (a copy that sends email), a person counts once their
+ * email is confirmed or they have ever been signed in: someone who mistyped their email can do neither, so they
+ * must not close the copy. A person who signed in before email was turned on still counts.
  */
 export async function countPeople(db: Database, { confirmedOnly = false } = {}): Promise<number> {
   const counted = db.select({ count: sql<number>`count(*)::int` }).from(authUsers);
-  const [row] = await (confirmedOnly ? counted.where(eq(authUsers.emailVerified, true)) : counted);
+  const [row] = await (confirmedOnly ? counted.where(or(eq(authUsers.emailVerified, true), hasSignedIn)) : counted);
   return row?.count ?? 0;
 }
 
-/** Removes accounts whose email was never confirmed. Run when the first-person code is used again, so a mistyped first try leaves nothing behind. */
+const hasSignedIn = sql`exists (select 1 from ${authSessions} where ${authSessions.userId} = ${authUsers.id})`;
+
+/**
+ * Removes accounts that were never used: email not confirmed and never signed in. Run when the first-person code
+ * is used again, so a first try with a mistyped email leaves nothing behind. A person who ever signed in is kept.
+ */
 export async function forgetUnconfirmedPeople(db: Database): Promise<void> {
-  await db.delete(authUsers).where(eq(authUsers.emailVerified, false));
+  await db.delete(authUsers).where(and(eq(authUsers.emailVerified, false), not(hasSignedIn)));
 }
 
 /**

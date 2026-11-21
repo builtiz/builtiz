@@ -41,7 +41,7 @@ As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dep
 
 ## Sign-in pass
 
-As of 20 Nov 2026, for the pull request that adds sign-in to the API. Each row has a test unless it says otherwise. Five reviews ran on it: three automated passes (9 findings) and two independent reviews that ran their own probes (each found 1 must-fix and 5 should-fix). All are fixed, or listed as not fixed.
+As of 20 Nov 2026, for the pull request that adds sign-in to the API. Each row has a test unless it says otherwise. Six reviews ran on it: three automated passes (9 findings) and three independent reviews that ran their own probes. The first two each found 1 must-fix and 5 should-fix; the third found no must-fix and 4 should-fix. All are fixed, or listed as not fixed.
 
 | Area | What could go wrong | What was done |
 | --- | --- | --- |

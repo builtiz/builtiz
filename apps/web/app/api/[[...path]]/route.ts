@@ -113,6 +113,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     const location = upstream.headers.get('location');
     if (location) passed.set('location', location);
     for (const cookie of upstream.headers.getSetCookie()) passed.append('set-cookie', cookie);
+    // How long to wait after too many tries, so a screen can say it.
+    const wait = upstream.headers.get('x-retry-after') ?? upstream.headers.get('retry-after');
+    if (wait && /^\d{1,6}$/.test(wait)) passed.set('retry-after', wait);
     const empty = upstream.status === 204 || upstream.status === 304 || (upstream.status >= 300 && upstream.status < 400);
     if (empty) return new Response(null, { status: upstream.status, headers: passed });
     if (!isJson(upstream.headers.get('content-type'))) return answer(502, 'Builtiz gave an answer this app cannot read. Try again in 1 minute.');

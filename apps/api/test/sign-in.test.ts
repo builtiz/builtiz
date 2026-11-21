@@ -237,10 +237,21 @@ describe("the sign-in library's own routes", () => {
     api = await testApp(handle, queue);
     // A forwarded-protocol header with a space in it makes the library fail before it can answer.
     const answer = await api.browser().get('/api/auth/ok').set('x-forwarded-proto', 'a b');
-    expect([200, 503]).toContain(answer.status);
-    if (answer.status === 503) expect(answer.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+    expect(answer.status).toBe(503);
+    expect(answer.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
     // The API still answers afterwards.
     await api.browser().get('/api/healthz').expect(200);
+  });
+
+  it('send a confirmation link that returns to our own sign-in screen, also when it is sent by a sign-in', async () => {
+    api = await testApp(handle, queue);
+    const browser = api.browser();
+    await browser.post('/api/auth/sign-up/email').send({ email: 'unconfirmed@builtiz.test', password: TEST_PASSWORD, name: '', callbackURL: '/api/drafts' }).expect(200);
+    expect(decodeURIComponent(api.linkSentTo('unconfirmed@builtiz.test'))).toContain(`callbackURL=${api.config.appUrl}/sign-in?confirmed=1`);
+    await browser.post('/api/auth/sign-in/email').send({ email: 'unconfirmed@builtiz.test', password: TEST_PASSWORD, callbackURL: '/api/auth/error?error=hello' }).expect(403);
+    const again = decodeURIComponent(api.linkSentTo('unconfirmed@builtiz.test'));
+    expect(again).toContain(`callbackURL=${api.config.appUrl}/sign-in?confirmed=1`);
+    expect(again).not.toContain('hello');
   });
 
   it('send a reset link that opens our own new-password screen, whatever the caller asked for', async () => {
@@ -403,6 +414,23 @@ describe('who may create an account', () => {
     expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('closed');
     await announce();
     expect(lines).toHaveLength(2);
+  });
+
+  it('first person only: an owner who signed in before email was turned on keeps the copy closed, and is never removed', async () => {
+    api = await testApp(handle, queue, { signIn: { signUps: 'first-person', mail: undefined } });
+    const lines: string[] = [];
+    await announceFirstPersonCode({ db: handle.db, config: api.config, log: (line) => lines.push(line) });
+    const owner = api.browser();
+    await owner.post('/api/setup').send({ code: lines[0]!.match(/code: (\S+)$/)![1] }).expect(204);
+    await owner.post('/api/auth/sign-up/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD, name: '' }).expect(200);
+    await owner.post('/api/auth/sign-in/email').send({ email: 'owner@builtiz.test', password: TEST_PASSWORD }).expect(200);
+    await api.close();
+    // Email is turned on later. The owner never confirmed an email, but has signed in.
+    api = await testApp(handle, queue, { signIn: { signUps: 'first-person' } });
+    expect((await api.browser().get('/api/sign-in-options')).body.signUps).toBe('closed');
+    await announceFirstPersonCode({ db: handle.db, config: api.config, log: (line) => lines.push(line) }, { replace: true });
+    expect(lines).toHaveLength(1);
+    expect(await people()).toEqual(['owner@builtiz.test']);
   });
 
   it('first person only: of two people racing with the code, one gets in', async () => {

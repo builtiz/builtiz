@@ -6,6 +6,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { accountOf, ensureAccountFor } from '../src/sign-in/accounts.js';
+import { SignedInGuard } from '../src/sign-in/signed-in.guard.js';
 import { readSignInConfig } from '../src/sign-in/config.js';
 import { issuePass, readPass } from '../src/sign-in/first-person.js';
 import request from 'supertest';
@@ -143,6 +144,22 @@ describe('a first password, for someone who joined with a network', () => {
     const person = await api.person();
     await person.agent.post('/api/password').send({ password: 'a different password' }).expect(400);
     await api.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }).expect(200);
+  });
+});
+
+describe('when the sign-in check itself fails', () => {
+  it('answers in our words that Builtiz could not answer, not that the person is signed out', async () => {
+    api = await testApp(handle, queue);
+    const person = await api.person();
+    // A sign-in library that fails, as it does when the database does not answer.
+    const broken = { api: { getSession: async () => Promise.reject(new Error('Failed to get session')) } } as unknown as ConstructorParameters<typeof SignedInGuard>[0];
+    const guard = new SignedInGuard(broken, handle.db, api.config.appUrl);
+    const context = { switchToHttp: () => ({ getRequest: () => ({ method: 'GET', path: '/api/drafts', headers: {} }), getResponse: () => ({ append: () => undefined }) }) };
+    await expect(guard.canActivate(context as never)).rejects.toMatchObject({
+      status: 503,
+      message: 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.',
+    });
+    await person.agent.get('/api/me').expect(200);
   });
 });
 

@@ -13,7 +13,10 @@ import { emails, type Email, type Mailer } from './mailer.js';
  */
 export const CLIENT_ADDRESS_HEADER = 'x-builtiz-client-ip';
 
-/** Why an account was not created. The web app shows its own sentence for each. */
+/**
+ * Why an account was not created. These reach a caller only from a network sign-in. For email, the library answers
+ * a refused sign-up like a new one, so the answer never says whether an email has an account.
+ */
 export const SIGN_UPS_CLOSED = 'sign_ups_closed';
 export const NEEDS_SETUP_CODE = 'needs_setup_code';
 
@@ -61,6 +64,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
     basePath: '/api/auth',
     secret: config.secret,
     telemetry: { enabled: false },
+    // The library's log lines carry the failed statement's values: a session's cookie value, an email. Only its
+    // own message is logged, never what comes with it.
+    logger: { log: (level, message) => log(`[sign-in] ${level}: ${message.split('\n')[0]?.slice(0, 200) ?? ''}`) },
     database: drizzleAdapter(db, {
       provider: 'pg',
       schema: { user: authUsers, session: authSessions, account: authSignInMethods, verification: authOneTimeCodes, rateLimit: authRateLimits },
@@ -181,7 +187,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // Where an emailed link leads is ours to say, never the caller's: a stranger must not be able to send a
         // real Builtiz email whose link opens anywhere they choose.
         if (context.path === '/request-password-reset') return { context: { body: { ...body, redirectTo: `${appUrl}/new-password` } } };
-        if (context.path === '/sign-up/email' || context.path === '/send-verification-email') {
+        // Signing in with an unconfirmed email sends the confirmation link again, so it is covered too.
+        if (context.path === '/sign-up/email' || context.path === '/send-verification-email' || context.path === '/sign-in/email') {
           return { context: { body: { ...body, callbackURL: `${appUrl}/sign-in?confirmed=1` } } };
         }
         return;
