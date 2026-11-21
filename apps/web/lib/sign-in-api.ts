@@ -1,6 +1,6 @@
 /** Calls to the sign-in routes through the web app's proxy. Each answers a plain outcome, never the library's own words. */
 
-import { isMe, isSignInOptions, type Me, type SignInNetwork, type SignInOptions } from '@builtiz/contracts';
+import { isDevices, isMe, isSignInOptions, type Device, type Me, type SignInNetwork, type SignInOptions } from '@builtiz/contracts';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 
 export type Outcome =
@@ -84,6 +84,41 @@ export async function endSession(): Promise<void> {
 /** Where to send the browser to sign in at a network. `null` when Builtiz did not answer or the network is not set up. */
 export async function networkSignInAddress(network: SignInNetwork, comeBackTo: string): Promise<string | null> {
   const response = await call('POST', 'auth/sign-in/social', { provider: network, callbackURL: comeBackTo, errorCallbackURL: '/sign-in' });
+  if (!response?.ok) return null;
+  const answer = (await response.json().catch(() => null)) as { url?: unknown } | null;
+  return typeof answer?.url === 'string' ? answer.url : null;
+}
+
+/** The browsers this person is signed in on. `null` when Builtiz did not answer. */
+export async function fetchDevices(): Promise<Device[] | null> {
+  const response = await call('GET', 'devices');
+  if (!response?.ok) return null;
+  const devices: unknown = await response.json().catch(() => null);
+  return isDevices(devices) ? devices : null;
+}
+
+/** Signs one other device out. */
+export async function signOutDevice(id: string): Promise<Outcome> {
+  try {
+    const response = await fetch(`/api/devices/${id}`, { method: 'DELETE', cache: 'no-store', headers: { [CLIENT_HEADER]: CLIENT_HEADER_VALUE } });
+    return outcomeOf(response);
+  } catch {
+    return { kind: 'unreachable' };
+  }
+}
+
+/** The ways this person signs in: `credential` for a password, or a network's name. `null` when Builtiz did not answer. */
+export async function fetchSignInMethods(): Promise<string[] | null> {
+  const response = await call('GET', 'auth/list-accounts');
+  if (!response?.ok) return null;
+  const rows: unknown = await response.json().catch(() => null);
+  if (!Array.isArray(rows)) return null;
+  return rows.map((row: unknown) => (typeof row === 'object' && row !== null ? String((row as { providerId?: unknown }).providerId ?? '') : '')).filter(Boolean);
+}
+
+/** Where to send the browser to add a network to this account. `null` when it could not be started. */
+export async function connectNetworkAddress(network: SignInNetwork): Promise<string | null> {
+  const response = await call('POST', 'auth/link-social', { provider: network, callbackURL: '/settings', errorCallbackURL: '/settings' });
   if (!response?.ok) return null;
   const answer = (await response.json().catch(() => null)) as { url?: unknown } | null;
   return typeof answer?.url === 'string' ? answer.url : null;

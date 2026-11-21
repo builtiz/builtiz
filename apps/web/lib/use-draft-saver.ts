@@ -1,5 +1,6 @@
 'use client';
 
+import { theSession } from './session-store';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createDraftSaver, type DraftSaver, type Snapshot } from './draft-saver';
 import { createDraft, deleteDraft, isNotFound, isConflict, newId, readDraft, saveDraft, storable, storedLength, TEXT_MAX } from './drafts-api';
@@ -63,6 +64,11 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
   useEffect(() => {
     onScreen.current = true;
     onScreenSaver = saver;
+    // Signing out saves this draft first, and asks before deleting text that could not be saved. After a sign-in
+    // that ended, signing in again sends what was held.
+    const unsaved = () => ['unsaved', 'saving', 'failed', 'changed_elsewhere', 'gone', 'too_long'].includes(saver.snapshot().saveState);
+    theSession().watchUnsaved({ flush: () => saver.flush(), hasUnsaved: unsaved });
+    const stopResuming = theSession().onSignedInAgain(() => void saver.flush());
     const send = () => void saver.flush();
     window.addEventListener('pagehide', send);
     window.addEventListener('online', send);
@@ -70,7 +76,11 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
       window.removeEventListener('pagehide', send);
       window.removeEventListener('online', send);
       onScreen.current = false;
-      if (onScreenSaver === saver) onScreenSaver = null;
+      stopResuming();
+      if (onScreenSaver === saver) {
+        onScreenSaver = null;
+        theSession().watchUnsaved(null);
+      }
       // Leaving the screen sends what is not saved yet. The kept text stays until the API has it.
       send();
     };

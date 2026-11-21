@@ -1,9 +1,14 @@
 import type { Metadata } from 'next';
-import { SignInForm } from '@/components/sign-in/sign-in-form';
+import { Suspense } from 'react';
+import { SignInScreen } from '@/components/sign-in/screens';
 
 export const metadata: Metadata = { title: 'Sign in' };
 
-// A first look only: every network shown, nothing wired yet.
-export default function SignInPage() {
-  return <SignInForm networks={['google', 'github', 'microsoft', 'twitter', 'linkedin']} canCreateAccount canResetPassword />;
+export default function Page() {
+  // The screen reads the address (where to go next, a link's token), which is only known in the browser.
+  return (
+    <Suspense>
+      <SignInScreen />
+    </Suspense>
+  );
 }
