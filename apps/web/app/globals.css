@@ -85,6 +85,7 @@
   --text-lead: 0.9375rem; /* 15px: headings inside a pane */
   --text-title: 1.0625rem; /* 17px: a place's name */
   --container-column: 42.5rem; /* 680px: one comfortable column of writing */
+  --container-card: 22.5rem; /* 360px: the one card of a sign-in screen */
   --spacing-menu: 13.25rem; /* 212px: the side menu */
   --spacing-list: 20rem; /* 320px: the list pane of a place */
   --spacing-pane-header: 3.25rem; /* 52px: the strip at the top of a pane */

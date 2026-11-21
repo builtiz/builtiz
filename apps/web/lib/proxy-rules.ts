@@ -76,9 +76,12 @@ function route(method: string, path: string[]): Plan {
     return DRAFT_NOT_FOUND;
   }
   if (rest.length === 0) {
-    if ((area === 'me' || area === 'sign-in-options') && method === 'GET') return { kind: 'forward', path: `/api/${area}`, hasBody: false, search: 'none' };
+    if ((area === 'me' || area === 'sign-in-options' || area === 'devices') && method === 'GET') return { kind: 'forward', path: `/api/${area}`, hasBody: false, search: 'none' };
     if ((area === 'setup' || area === 'password') && method === 'POST') return { kind: 'forward', path: `/api/${area}`, hasBody: true, search: 'none' };
     return NOT_FOUND;
+  }
+  if (area === 'devices' && rest.length === 1 && UUID.test(rest[0]!) && method === 'DELETE') {
+    return { kind: 'forward', path: `/api/devices/${rest[0]}`, hasBody: false, search: 'none' };
   }
   if (area === 'auth') {
     const name = rest.join('/');

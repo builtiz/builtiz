@@ -101,3 +101,22 @@ export function isSignInOptions(value: unknown): value is SignInOptions {
     typeof value.email === 'boolean'
   );
 }
+
+/** One browser a person is signed in on, as the Settings screen lists it. */
+export interface Device {
+  id: string;
+  /** "Chrome", "Safari", or "A browser" when it does not say. */
+  browser: string;
+  /** "Mac", "iPhone", or "a device" when it does not say. */
+  system: string;
+  lastUsedAt: string;
+  /** True for the browser that asked. */
+  current: boolean;
+}
+
+export function isDevices(value: unknown): value is Device[] {
+  return (
+    Array.isArray(value) &&
+    value.every((d) => isRecord(d) && isText(d.id) && isText(d.browser) && isText(d.system) && isText(d.lastUsedAt) && typeof d.current === 'boolean')
+  );
+}

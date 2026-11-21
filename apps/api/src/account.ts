@@ -6,6 +6,8 @@ export interface SignedIn {
   accountId: string;
   email: string;
   name: string;
+  /** This browser's own sign-in, to tell it apart from the person's other devices. Never sent to a browser. */
+  sessionToken: string;
 }
 
 /** Where the guard keeps it on the request. */

@@ -1,0 +1,90 @@
+/** Calls to the sign-in routes through the web app's proxy. Each answers a plain outcome, never the library's own words. */
+
+import { isMe, isSignInOptions, type Me, type SignInNetwork, type SignInOptions } from '@builtiz/contracts';
+import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
+
+export type Outcome =
+  | { kind: 'ok' }
+  /** The email and password do not match (the same for an unknown email). */
+  | { kind: 'wrong' }
+  /** Right password, but the email is not confirmed yet. A new link was sent. */
+  | { kind: 'unconfirmed' }
+  /** Too many tries. `seconds` is how long to wait, when the API said. */
+  | { kind: 'too_many'; seconds: number | null }
+  /** A link that has run out or was used, or a password the API does not take. */
+  | { kind: 'refused' }
+  /** Builtiz did not answer. */
+  | { kind: 'unreachable' };
+
+async function call(method: 'GET' | 'POST', path: string, body?: object): Promise<Response | null> {
+  try {
+    return await fetch(`/api/${path}`, {
+      method,
+      cache: 'no-store',
+      headers: method === 'POST' ? { 'content-type': 'application/json', [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : undefined,
+      ...(method === 'POST' ? { body: JSON.stringify(body ?? {}) } : {}),
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function outcomeOf(response: Response | null): Promise<Outcome> {
+  if (!response || response.status >= 500) return { kind: 'unreachable' };
+  if (response.ok) return { kind: 'ok' };
+  if (response.status === 429) {
+    const wait = Number(response.headers.get('retry-after'));
+    return { kind: 'too_many', seconds: Number.isFinite(wait) && wait > 0 ? wait : null };
+  }
+  if (response.status === 401) return { kind: 'wrong' };
+  if (response.status === 403) {
+    const answer = (await response.json().catch(() => null)) as { code?: unknown } | null;
+    return answer?.code === 'EMAIL_NOT_VERIFIED' ? { kind: 'unconfirmed' } : { kind: 'refused' };
+  }
+  return { kind: 'refused' };
+}
+
+const post = async (path: string, body?: object) => outcomeOf(await call('POST', path, body));
+
+/** Who is signed in. `null` when nobody is. Throws when Builtiz did not answer. */
+export async function fetchMe(): Promise<Me | null> {
+  const response = await call('GET', 'me');
+  if (response?.status === 401) return null;
+  if (!response?.ok) throw new Error('Builtiz did not answer.');
+  const me: unknown = await response.json();
+  if (!isMe(me)) throw new Error('Builtiz gave an answer this app cannot read.');
+  return me;
+}
+
+/** What the sign-in screen shows. `null` when Builtiz did not answer. */
+export async function fetchSignInOptions(): Promise<SignInOptions | null> {
+  const response = await call('GET', 'sign-in-options');
+  if (!response?.ok) return null;
+  const options: unknown = await response.json().catch(() => null);
+  return isSignInOptions(options) ? options : null;
+}
+
+export const signIn = (email: string, password: string) => post('auth/sign-in/email', { email, password });
+/** Answered the same way whether or not the email has an account. Creating an account never signs in by itself. */
+export const createAccount = (email: string, password: string) => post('auth/sign-up/email', { email, password, name: '' });
+export const sendConfirmation = (email: string) => post('auth/send-verification-email', { email });
+export const requestReset = (email: string) => post('auth/request-password-reset', { email });
+export const saveNewPassword = (token: string, newPassword: string) => post('auth/reset-password', { token, newPassword });
+export const changePassword = (currentPassword: string, newPassword: string) => post('auth/change-password', { currentPassword, newPassword });
+export const setFirstPassword = (password: string) => post('password', { password });
+export const enterSetupCode = (code: string) => post('setup', { code });
+export const signOutEverywhereElse = () => post('auth/revoke-other-sessions');
+
+/** Ends this browser's sign-in. Throws when Builtiz did not answer, so nothing is emptied on a guess. */
+export async function endSession(): Promise<void> {
+  const outcome = await post('auth/sign-out');
+  if (outcome.kind === 'unreachable') throw new Error('Builtiz did not answer.');
+}
+
+/** Where to send the browser to sign in at a network. `null` when Builtiz did not answer or the network is not set up. */
+export async function networkSignInAddress(network: SignInNetwork, comeBackTo: string): Promise<string | null> {
+  const response = await call('POST', 'auth/sign-in/social', { provider: network, callbackURL: comeBackTo, errorCallbackURL: '/sign-in' });
+  if (!response?.ok) return null;
+  const answer = (await response.json().catch(() => null)) as { url?: unknown } | null;
+  return typeof answer?.url === 'string' ? answer.url : null;
+}

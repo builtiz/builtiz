@@ -40,6 +40,9 @@ describe('what the proxy passes on', () => {
     expect(forwarded('GET', 'auth/callback/google')).toBe('/api/auth/callback/google');
     expect(forwarded('GET', 'auth/reset-password/some-token_1')).toBe('/api/auth/reset-password/some-token_1');
     expect(forwarded('GET', 'me')).toBe('/api/me');
+    expect(forwarded('GET', 'devices')).toBe('/api/devices');
+    expect(forwarded('DELETE', `devices/${ID}`)).toBe(`/api/devices/${ID}`);
+    expect(forwarded('DELETE', 'devices/not-an-id')).toBe('refused 404');
     expect(forwarded('GET', 'sign-in-options')).toBe('/api/sign-in-options');
     expect(forwarded('POST', 'setup')).toBe('/api/setup');
     expect(forwarded('POST', 'password')).toBe('/api/password');

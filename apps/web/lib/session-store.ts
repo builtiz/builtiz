@@ -1,0 +1,53 @@
+'use client';
+
+import { useSyncExternalStore } from 'react';
+import { forgetOpenedDrafts } from './draft-saver';
+import { resetDraftsStore } from './drafts-store';
+import { createSession, type Session, type SessionMessage, type SessionState } from './session';
+import { endSession, fetchMe } from './sign-in-api';
+
+/** This browser tab's session: the rules of `session.ts`, joined to the real API, storage and the other tabs. */
+function build(): Session {
+  let storage: Storage | null = null;
+  try {
+    storage = window.localStorage;
+  } catch {
+    // A blocked store: kept text is not offered, nothing else changes.
+  }
+  const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('builtiz:session') : null;
+  return createSession({
+    fetchMe,
+    endSession,
+    storage,
+    channel: tabs
+      ? {
+          post: (message) => tabs.postMessage(message),
+          listen: (hear) => {
+            tabs.onmessage = (event: MessageEvent<SessionMessage>) => hear(event.data);
+          },
+        }
+      : null,
+    forgetDrafts: () => {
+      resetDraftsStore();
+      forgetOpenedDrafts();
+    },
+  });
+}
+
+let session: Session | undefined;
+
+/** The one session of this tab. Made on first use, in the browser only. */
+export function theSession(): Session {
+  session ??= build();
+  return session;
+}
+
+const SERVER_STATE: SessionState = { status: 'checking', me: null };
+
+export function useSession(): SessionState {
+  return useSyncExternalStore(
+    (listener) => theSession().subscribe(listener),
+    () => theSession().state(),
+    () => SERVER_STATE,
+  );
+}

@@ -52,7 +52,7 @@ export class SignedInGuard implements CanActivate {
     // On a day the sign-in is used it is renewed, and the browser's cookie is renewed with it.
     for (const cookie of found.headers.getSetCookie()) http.getResponse<HttpResponse>().append('set-cookie', cookie);
     const accountId = (await accountOf(this.db, session.user.id)) ?? (await ensureAccountFor(this.db, session.user.id));
-    const who: SignedIn = { userId: session.user.id, accountId, email: session.user.email, name: session.user.name };
+    const who: SignedIn = { userId: session.user.id, accountId, email: session.user.email, name: session.user.name, sessionToken: session.session.token };
     (request as unknown as Record<symbol, SignedIn>)[SIGNED_IN] = who;
     return true;
   }

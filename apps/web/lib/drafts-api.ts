@@ -27,6 +27,12 @@ export class ApiProblem extends Error {
   }
 }
 
+let onRefused: (() => void) | undefined;
+/** The session asks to be told when a call is refused for not being signed in. */
+export function tellWhenRefused(tell: () => void): void {
+  onRefused = tell;
+}
+
 async function send(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`/api/drafts${path}`, {
     ...init,
@@ -36,6 +42,8 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
     // A save started as the tab closes is still delivered.
     keepalive: Boolean(init?.body),
   });
+  // Refused for not being signed in: the session decides what that means (signed out, or ended while working).
+  if (response.status === 401) onRefused?.();
   if (!response.ok) throw new ApiProblem(response.status);
   return response;
 }

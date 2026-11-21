@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
-import type { Me, SignInOptions } from '@builtiz/contracts';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
+import type { Device, Me, SignInOptions } from '@builtiz/contracts';
 import { authSignInMethods, type Database } from '@builtiz/db';
 import { eq } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
@@ -7,6 +7,7 @@ import { signedIn } from '../account.js';
 import { DB, MAILER, SIGN_IN, SIGN_IN_CONFIG } from '../tokens.js';
 import type { SignIn } from './auth.js';
 import { NETWORKS, type SignInConfig } from './config.js';
+import { listDevices, signOutDevice } from './devices.js';
 import { emails, type Mailer } from './mailer.js';
 import { countPeople, isFirstPersonCode, issuePass, PASS_COOKIE, PASS_LIVES_SECONDS } from './first-person.js';
 
@@ -35,6 +36,22 @@ export class SignInController {
   me(@Req() request: object): Me {
     const who = signedIn(request);
     return { user: { id: who.userId, email: who.email, name: who.name }, accountId: who.accountId };
+  }
+
+  /** The browsers this person is signed in on. */
+  @Get('devices')
+  devices(@Req() request: object): Promise<Device[]> {
+    const who = signedIn(request);
+    return listDevices(this.db, who.userId, who.sessionToken);
+  }
+
+  /** Signs one other device out. Another person's device, or one already gone, answers "not found". */
+  @Delete('devices/:id')
+  @HttpCode(204)
+  async signOutDevice(@Req() request: object, @Param('id') id: string): Promise<void> {
+    const who = signedIn(request);
+    const gone = /^[0-9a-f-]{36}$/i.test(id) && (await signOutDevice(this.db, who.userId, id, who.sessionToken));
+    if (!gone) throw new NotFoundException("Builtiz couldn't find this device. It may already be signed out.");
   }
 
   /** What the sign-in screen shows: whether an account can be created, which networks are set up, whether email works. */
