@@ -149,12 +149,15 @@ export class PostsController {
   @Patch('posts/:id')
   async changeTime(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
     const nothing = 'Nothing was changed.';
-    const publishAt = readTime(fields(body, `The request had no time in it. ${nothing} Send \`publishAt\` as a JSON object.`).publishAt, nothing);
+    const input = fields(body, `The request had no time in it. ${nothing} Send \`publishAt\` as a JSON object.`);
+    const publishAt = readTime(input.publishAt, nothing);
+    const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing);
     if (!UUID.test(id)) throw postNotFound();
-    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt);
+    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt);
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
+    if (result.kind === 'changed_elsewhere') throw new ConflictException(`This post's time changed somewhere else. ${nothing}`);
     throw tooLate(result.post);
   }
 

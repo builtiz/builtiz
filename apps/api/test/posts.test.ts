@@ -260,6 +260,21 @@ describe('Change time', () => {
   });
 });
 
+describe('Change time only from the time last seen', () => {
+  it('changes the time when the post is still at ifPublishAt, and refuses when it moved meanwhile', async () => {
+    const post = await schedulePost(me, { text: 'Moving', publishAt: inMinutes(60) });
+    const first = new Date(post.publishAt);
+    const second = inMinutes(120);
+    await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: second.toISOString(), ifPublishAt: first.toISOString() }).expect(200);
+    // An Undo of the first move, sent after someone else moved it again, changes nothing.
+    const third = inMinutes(180);
+    await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: third.toISOString() }).expect(200);
+    const late = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: first.toISOString(), ifPublishAt: second.toISOString() }).expect(409);
+    expect(late.body.message).toMatch(/changed somewhere else\. Nothing was changed\./);
+    expect((await postRow(post.id)).publishAt.getTime()).toBe(third.getTime());
+  });
+});
+
 describe('Move to drafts, and Undo', () => {
   it('cancels the post, puts the draft back in Drafts, and the job finds nothing to claim', async () => {
     const post = await schedulePost(me, { text: 'Not yet', publishAt: inMinutes(30) });
@@ -433,7 +448,9 @@ describe('the Scheduled and Posted lists', () => {
     await me.agent.post(`/api/posts/${gone.id}/cancel`).expect(200);
     const list = await me.agent.get('/api/posts?view=scheduled').expect(200);
     expect(list.body.posts.map((p: { id: string }) => p.id)).not.toContain(gone.id);
-    expect(list.body.total).toBe(3);
+    // Posting now and Checking are still on their way; Failed has a list of its own.
+    expect(list.body.posts.map((p: { state: string }) => p.state).sort()).toEqual(['checking', 'posting']);
+    expect(list.body.total).toBe(2);
     await me.agent.get(`/api/posts/${gone.id}`).expect(404);
   });
 

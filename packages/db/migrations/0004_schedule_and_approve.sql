@@ -36,7 +36,7 @@ ALTER TABLE "posts" ALTER COLUMN "draft_id" SET NOT NULL;--> statement-breakpoin
 ALTER TABLE "posts" ADD COLUMN "approved_at" timestamp (3) with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
 ALTER TABLE "posts" ADD COLUMN "canceled_at" timestamp (3) with time zone;--> statement-breakpoint
 -- The time a post was made, not now: Undo works only shortly after a person's own Move to drafts, never on these.
-UPDATE "posts" SET "canceled_at" = "created_at" WHERE "status" = 'canceled';--> statement-breakpoint
+UPDATE "posts" SET "canceled_at" = "created_at" - interval '1 day' WHERE "status" = 'canceled';--> statement-breakpoint
 ALTER TABLE "posts" ADD CONSTRAINT "posts_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "posts" ADD CONSTRAINT "posts_draft_id_drafts_id_fk" FOREIGN KEY ("draft_id") REFERENCES "public"."drafts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "posts_draft_live_idx" ON "posts" USING btree ("draft_id") WHERE "posts"."status" <> 'canceled';--> statement-breakpoint

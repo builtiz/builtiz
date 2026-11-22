@@ -26,7 +26,8 @@ const STATE: Record<Exclude<PostStatus, 'canceled'>, PostState> = {
   failed: 'failed',
 };
 /** Not posted yet: the Scheduled list. */
-const WAITING: PostStatus[] = ['scheduled', 'publishing', 'unconfirmed', 'failed'];
+/** The Scheduled list: posts still on their way. Failed posts have their own list (`view=failed`). */
+const WAITING: PostStatus[] = ['scheduled', 'publishing', 'unconfirmed'];
 
 /** Counted as the database counts them, so an emoji is 1 or more, never a half. */
 const characters = (value: string) => Array.from(value).length;
@@ -155,6 +156,7 @@ export async function schedule(
 }
 
 export type ChangeResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late'; post: Post } | { kind: 'refused'; reason: string };
+export type TimeChangeResult = ChangeResult | { kind: 'changed_elsewhere'; post: Post };
 
 /** Answers why a post that is not `scheduled` (or not the account's) could not be changed. */
 async function whyNot(db: Reader, accountId: string, id: string): Promise<ChangeResult> {
@@ -173,17 +175,25 @@ export async function changeTime(
   accountId: string,
   id: string,
   publishAt: Date,
-): Promise<ChangeResult> {
+  /** When sent, the time the caller last saw: the change is made only if the post is still at it (an Undo must not undo someone else's later change). */
+  ifPublishAt?: Date,
+): Promise<TimeChangeResult> {
   const reason = refuseTime(publishAt);
   if (reason) return (await readPost(db, accountId, id)) ? { kind: 'refused', reason } : { kind: 'not_found' };
   return inTransaction(db, async ({ db: tx, executor }) => {
+    const still = ifPublishAt ? eq(posts.publishAt, ifPublishAt) : undefined;
     const [row] = await tx
       .update(posts)
       // A back-off wait from an earlier "not sent" belongs to the old time.
       .set({ publishAt, notBefore: null })
-      .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')))
+      .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still))
       .returning({ id: posts.id });
-    if (!row) return whyNot(tx, accountId, id);
+    if (!row) {
+      const post = await readPost(tx, accountId, id);
+      if (!post) return { kind: 'not_found' };
+      if (ifPublishAt && post.state === 'scheduled') return { kind: 'changed_elsewhere', post };
+      return { kind: 'too_late', post };
+    }
     await queue.schedulePublish(id, accountId, publishAt, executor);
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   });
