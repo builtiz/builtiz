@@ -12,8 +12,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { rowAfterKey } from '../lib/draft-list';
 import { actionsFor, changed, moveToDraftsWithUndo } from '../lib/post-actions';
 import { loadMorePosts, loadPosts, usePosts } from '../lib/posts-store';
-import { moveToTime, NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
-import { aheadGroup, pastGroup, rowWords, whenWords, zoneSentence } from '../lib/schedule-times';
+import { moveToTime, NO_SOCIAL_ACCOUNT, rowActions, scheduledSentence } from '../lib/schedule-actions';
+import { aheadGroup, pastGroup, rowWords, zoneSentence } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
@@ -40,6 +40,8 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
   const ref = useRef<HTMLUListElement>(null);
   const [keyRow, setKeyRow] = useState<string | null>(null);
   const [moving, setMoving] = useState<PostSummary | null>(null);
+  /** The row whose "…" opened Change time: the keyboard goes back to that button when the sheet closes. */
+  const movedFrom = useRef<string | null>(null);
   const tabRow = posts.some((post) => post.id === keyRow) ? keyRow : (posts.find((post) => post.draftId === openDraftId)?.id ?? posts[0]?.id);
 
   const moveInList = useCallback(
@@ -64,7 +66,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
       const result = await moveToTime(actionsFor(zone.account), moving.id, at);
       if (!result.ok) return result.message;
       changed(result.value);
-      toast(`Scheduled for ${whenWords(Date.parse(result.value.publishAt), zone.shown, Date.now())}.`);
+      toast(scheduledSentence(result.value, zone.shown, Date.now()));
       return null;
     },
     [moving, zone.account, zone.shown],
@@ -186,6 +188,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                           variant="ghost"
                           size="icon"
                           tabIndex={inTabOrder}
+                          data-row-menu={post.id}
                           aria-label="More for this post"
                           className="mt-1.5 self-start pointer-coarse:size-11"
                         >
@@ -193,7 +196,14 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {actions.includes('change_time') ? <DropdownMenuItem onSelect={() => setMoving(post)}>Change time</DropdownMenuItem> : null}
+                        {actions.includes('change_time') ? <DropdownMenuItem
+                            onSelect={() => {
+                              movedFrom.current = post.id;
+                              setMoving(post);
+                            }}
+                          >
+                            Change time
+                          </DropdownMenuItem> : null}
                         <DropdownMenuItem onSelect={() => moveToDrafts(post)}>Move to drafts</DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -219,6 +229,12 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           zone={zone.shown}
           current={Date.parse(moving.publishAt)}
           onConfirm={confirmMove}
+          onCloseAutoFocus={(event) => {
+            const back = ref.current?.querySelector<HTMLElement>(`[data-row-menu="${movedFrom.current}"]`);
+            if (!back) return;
+            event.preventDefault();
+            back.focus();
+          }}
         />
       ) : null}
     </>

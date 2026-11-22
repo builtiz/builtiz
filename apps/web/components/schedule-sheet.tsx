@@ -1,5 +1,6 @@
 'use client';
 
+import { Check } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -24,6 +25,7 @@ export function ScheduleSheet({
   zone,
   current,
   onConfirm,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -33,11 +35,15 @@ export function ScheduleSheet({
   current?: number;
   /** Answers a sentence when nothing was done, which the sheet shows; null when it is done and the sheet closes. */
   onConfirm: (at: number) => Promise<string | null>;
+  /** Where the keyboard goes when the sheet closes: the screen names it, as the button that opened it may be gone. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="gap-5 max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        onCloseAutoFocus={onCloseAutoFocus}
+        // At most 90% of the screen's height, and it scrolls inside, so the blue button can always be reached.
+        className="max-h-[90dvh] gap-5 overflow-y-auto max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
         // The first quick choice takes the cursor, not the close button.
         onOpenAutoFocus={(event) => {
           const first = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('[data-preset][tabindex="0"]');
@@ -119,7 +125,7 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
 
   return (
     <>
-      <div className="flex flex-col gap-1.5 pr-8">
+      <div className="flex flex-col gap-1.5 pr-8 pointer-coarse:pr-12">
         <DialogTitle className="text-title font-bold">{mode === 'schedule' ? 'Schedule post' : 'Change time'}</DialogTitle>
         <DialogDescription className="text-body text-ink-secondary">{zoneSentence(zone)}</DialogDescription>
       </div>
@@ -142,10 +148,14 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
                 aria-pressed={chosen}
                 onFocus={() => setKeyPreset(index)}
                 onClick={() => choose(local)}
-                className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-scheduled aria-pressed:text-scheduled-foreground pointer-coarse:min-h-11"
+                className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent pointer-coarse:min-h-11"
               >
                 <span className="font-semibold">{preset.name}</span>
-                <span className="text-ink-secondary">{preset.words}</span>
+                {/* The chosen one has a check mark as well as a fill, so it is not told by colour alone. */}
+                <span className="flex items-center gap-2 text-ink-secondary">
+                  {preset.words}
+                  <Check aria-hidden="true" className={`size-4 text-foreground ${chosen ? '' : 'invisible'}`} />
+                </span>
               </button>
             </li>
           );

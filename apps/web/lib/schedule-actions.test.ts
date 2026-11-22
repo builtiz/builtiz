@@ -2,7 +2,7 @@ import type { Post } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
 import { ownedBy, NotThisAccount } from './owned-work';
-import { moveToDrafts, moveToTime, paneActions, refuseText, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps } from './schedule-actions';
+import { alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
@@ -97,9 +97,15 @@ describe('Schedule', () => {
     const { deps, calls } = setUp();
     const open = saver({ saveState: 'unsaved', revision: 3, text: 'Hello there' }, { saveState: 'saved', revision: 4 });
     const result = await scheduleDraft(deps, open, LATER);
-    expect(result.ok).toBe(true);
+    expect(result).toEqual({ ok: true, value: { post: post(), existed: false } });
     expect(open.flushes).toHaveLength(1);
     expect(calls).toEqual([`schedule d1 4 2026-11-22T17:00:00.000Z`]);
+  });
+
+  it('answers that the draft already had a post, so no Undo is offered for it', async () => {
+    const earlier = post({ publishAt: '2026-11-23T17:00:00.000Z' });
+    const { deps } = setUp({ schedule: vi.fn(async () => ({ post: earlier, existed: true })) });
+    expect(await scheduleDraft(deps, saver({}), LATER)).toEqual({ ok: true, value: { post: earlier, existed: true } });
   });
 
   it('schedules nothing when the save did not land', async () => {
@@ -218,5 +224,47 @@ describe('what the open draft offers', () => {
   it('counts the limit by whole characters, as the API does', () => {
     expect(refuseText('😀'.repeat(280))).toBeNull();
     expect(refuseText('a'.repeat(281))).toBe('Cut 1 character to post this.');
+  });
+});
+
+describe('the words after an action', () => {
+  const LA = 'America/Los_Angeles';
+
+  it('name the time with its city', () => {
+    expect(scheduledSentence(post(), LA, NOW)).toBe('Scheduled for Sun, Nov 22, 9:00 AM (Los Angeles time).');
+  });
+
+  it('say what was already true when Schedule found an earlier post, and that nothing was done', () => {
+    expect(alreadyScheduledSentence(post(), LA, NOW)).toBe('This draft was already scheduled for Sun, Nov 22, 9:00 AM (Los Angeles time). Nothing was changed.');
+    for (const state of ['posting', 'checking', 'posted'] as const) expect(alreadyScheduledSentence(post({ state }), LA, NOW)).toBe('This draft was already posted. Nothing was scheduled.');
+  });
+});
+
+describe('what the pane shows for a post in each state', () => {
+  it('is the draft, editable, with no post or a scheduled one', () => {
+    expect(postPane({ text: 'Hi', post: null })).toEqual({ editable: true, text: 'Hi', unposted: null, copy: false });
+    expect(postPane({ text: 'Hello again', post: post() })).toEqual({ editable: true, text: 'Hello again', unposted: null, copy: false });
+  });
+
+  it('is the post\'s own words, read-only, once posting started or failed', () => {
+    for (const state of ['posting', 'checking', 'posted', 'failed'] as const) {
+      expect(postPane({ text: 'Hello', post: post({ state }) })).toEqual({ editable: false, text: 'Hello', unposted: null, copy: false });
+    }
+  });
+
+  it('names newer draft words as not posted, in the outcome sentence of the state, and offers a copy', () => {
+    const newer = (state: Post['state']) => postPane({ text: 'Hello, edited', post: post({ state }) });
+    expect(newer('posted')).toEqual({ editable: false, text: 'Hello', unposted: 'The earlier version was posted. Your changes were not.', copy: true });
+    expect(newer('posting').unposted).toBe('Builtiz is posting the earlier version. Your changes were not added.');
+    expect(newer('checking').unposted).toBe('Builtiz is posting the earlier version. Your changes were not added.');
+    expect(newer('failed')).toEqual({ editable: false, text: 'Hello', unposted: 'These changes were not posted.', copy: true });
+  });
+
+  it('keeps the line when an edit raced the post: the change badge goes, the outcome stays', () => {
+    // Typed while scheduled: the pane offers Update post.
+    expect(paneActions({ text: 'Hello, edited', post: post() }).changed).toBe(true);
+    // A save or a poll then shows the post left scheduled with the earlier words.
+    expect(paneActions({ text: 'Hello, edited', post: post({ state: 'posted' }) }).changed).toBe(false);
+    expect(postPane({ text: 'Hello, edited', post: post({ state: 'posted' }) }).unposted).toBe('The earlier version was posted. Your changes were not.');
   });
 });

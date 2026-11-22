@@ -269,10 +269,20 @@ export function cityOf(zone: string): string {
   return last.replaceAll('_', ' ');
 }
 
+const isUniversal = (zone: string) => zone === 'UTC' || zone.startsWith('Etc/');
+
 /** The one line that says which zone the times are in. */
 export function zoneSentence(zone: string): string {
-  if (zone === 'UTC' || zone.startsWith('Etc/')) return 'Times are in universal time.';
+  if (isUniversal(zone)) return 'Times are in universal time.';
   return `Times are in ${cityOf(zone)} time.`;
+}
+
+/**
+ * A time with its zone named by city, for the first time a screen shows it and for the toasts after an action
+ * (docs/ui-copy.md rule 9): "Sun, Nov 22, 9:00 AM (Los Angeles time)".
+ */
+export function whenWithCity(instant: number, zone: string, now: number): string {
+  return `${whenWords(instant, zone, now)} (${isUniversal(zone) ? 'universal time' : `${cityOf(zone)} time`})`;
 }
 
 /** A zone as the Settings list shows it: "Los Angeles (America)". */

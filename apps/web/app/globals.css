@@ -140,8 +140,13 @@
   [data-slot='input'],
   [data-slot='dropdown-menu-item'],
   [data-slot='dropdown-menu-trigger'],
-  [data-slot='menu-link'] {
+  [data-slot='menu-link'],
+  [data-slot='tabs-trigger'] {
     min-height: 44px;
+  }
+  /* The track grows with its tabs. */
+  [data-slot='tabs-list'] {
+    height: auto;
   }
   /* A link inside a line of text: a taller place to tap, without moving the line. */
   [data-slot='quiet-link'] {

@@ -2,13 +2,12 @@
 
 import { UNDO_SECONDS, type Post } from '@builtiz/contracts';
 import { toast } from 'sonner';
-import { readDraft } from './drafts-api';
-import { draftReturned, draftScheduled, loadDrafts } from './drafts-store';
+import { createDraft, newId, readDraft } from './drafts-api';
+import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelPost, changePostTime, restorePost, schedulePost, sentenceOf, updatePost } from './posts-api';
 import { postChanged, postRemoved } from './posts-store';
-import { moveToDrafts, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
-import { whenWords } from './schedule-times';
+import { alreadyScheduledSentence, moveToDrafts, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
 import { theSession } from './session-store';
 import { setOpenDraftPost } from './use-draft-saver';
 
@@ -57,7 +56,7 @@ function nowScheduled(post: Post): void {
 export function scheduled(post: Post, zone: string, owner: string | null): void {
   nowScheduled(post);
   const deps = actionsFor(owner);
-  toast(`Scheduled for ${whenWords(Date.parse(post.publishAt), zone, Date.now())}.`, {
+  toast(scheduledSentence(post, zone, Date.now()), {
     duration: UNDO_MS,
     action: {
       label: 'Undo',
@@ -70,6 +69,16 @@ export function scheduled(post: Post, zone: string, owner: string | null): void 
       },
     },
   });
+}
+
+/**
+ * Schedule found the draft already had a post (another tab scheduled it first): the pane and the lists show that
+ * post, and the toast says what was already true. No Undo: this press did nothing, and an Undo would cancel the
+ * other tab's schedule.
+ */
+export function alreadyScheduled(post: Post, zone: string): void {
+  nowScheduled(post);
+  toast(alreadyScheduledSentence(post, zone, Date.now()));
 }
 
 /** After Change time or Update post: the row and the open draft show the post as the API answered it. */
@@ -101,4 +110,22 @@ export async function moveToDraftsWithUndo(postId: string, owner: string | null)
     },
   });
   return true;
+}
+
+/**
+ * Copy to a new draft: words the post did not take become a draft of their own, so they can still be posted.
+ * Bound to the account the open draft belongs to. Answers the new draft's id, or null when it was not made.
+ */
+export async function copyToNewDraft(words: { title: string; text: string }, owner: string | null): Promise<string | null> {
+  const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
+    create: (draft: { id: string; title: string; text: string }) => createDraft(draft, owner),
+  });
+  try {
+    const { draft, existed } = await api.create({ id: newId(), title: words.title, text: words.text });
+    if (existed) loadDrafts(true);
+    else draftCreated();
+    return draft.id;
+  } catch {
+    return null;
+  }
 }

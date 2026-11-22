@@ -12,7 +12,7 @@
 
 import { SHORT_TEXT_LIMIT, type Post } from '@builtiz/contracts';
 import type { DraftSaver, Snapshot } from './draft-saver';
-import { refuseTime } from './schedule-times';
+import { refuseTime, whenWithCity } from './schedule-times';
 
 export interface ActionApi {
   schedule(draftId: string, input: { revision: number; publishAt: string }): Promise<{ post: Post; existed: boolean }>;
@@ -56,8 +56,11 @@ async function savedRevision(saver: SaverView): Promise<{ revision: number; text
   return { revision: after.revision, text: after.text };
 }
 
-/** Schedule: the approval of the open draft at `at`. */
-export async function scheduleDraft(deps: ActionDeps, saver: SaverView, at: number): Promise<Result<Post>> {
+/**
+ * Schedule: the approval of the open draft at `at`. `existed` is true when the draft already had a post (another
+ * tab scheduled it first): that post is answered as it is, and nothing was scheduled now.
+ */
+export async function scheduleDraft(deps: ActionDeps, saver: SaverView, at: number): Promise<Result<{ post: Post; existed: boolean }>> {
   const before = saver.snapshot();
   const words = refuseText(before.text);
   if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
@@ -71,8 +74,7 @@ export async function scheduleDraft(deps: ActionDeps, saver: SaverView, at: numb
   const late = refuseTime(at, deps.now());
   if (late) return { ok: false, message: late };
   try {
-    const { post } = await deps.api.schedule(before.id, { revision: saved.revision, publishAt: new Date(at).toISOString() });
-    return { ok: true, value: post };
+    return { ok: true, value: await deps.api.schedule(before.id, { revision: saved.revision, publishAt: new Date(at).toISOString() }) };
   } catch (problem) {
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
   }
@@ -139,4 +141,47 @@ export function rowActions(postState: Post['state']): MenuAction[] {
   if (postState === 'scheduled') return ['change_time', 'move_to_drafts'];
   if (postState === 'failed') return ['move_to_drafts'];
   return [];
+}
+
+/** The toast after Schedule, Change time or Update post: the post's time, with its city. */
+export function scheduledSentence(post: Pick<Post, 'publishAt'>, zone: string, now: number): string {
+  return `Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
+}
+
+/** The toast when Schedule found the draft already had a post: what is true, and that nothing was done. No Undo. */
+export function alreadyScheduledSentence(post: Pick<Post, 'state' | 'publishAt'>, zone: string, now: number): string {
+  if (post.state === 'posted' || post.state === 'posting' || post.state === 'checking') return 'This draft was already posted. Nothing was scheduled.';
+  if (post.state === 'failed') return 'This draft was already scheduled, and that post failed. Nothing was posted. Move it to drafts to schedule it again.';
+  return `This draft was already scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}. Nothing was changed.`;
+}
+
+export interface PostPane {
+  /** Whether the title and text can be typed in: only while there is no post, or it is still scheduled. */
+  editable: boolean;
+  /** The words the pane shows: the post's own once posting has started or failed, else the draft's. */
+  text: string;
+  /** One line when the draft holds words the post does not have, said as the outcome; null when it has none. */
+  unposted: string | null;
+  /** Whether "Copy to a new draft" is offered, so those words can still be posted. */
+  copy: boolean;
+}
+
+/**
+ * What the pane shows for the open draft's post in each state. While it is scheduled the draft is edited, and
+ * Update post sends the words. Once it is posting, checking, posted or failed, the words that went (or were meant
+ * to go) are the post's, shown read-only: newer words typed in the draft are named as not posted, never shown
+ * under "Posted" as if they were.
+ */
+export function postPane(snapshot: Pick<Snapshot, 'text' | 'post'>): PostPane {
+  const { post, text } = snapshot;
+  if (!post || post.state === 'scheduled') return { editable: true, text, unposted: null, copy: false };
+  const differs = post.text !== text;
+  if (!differs) return { editable: false, text: post.text, unposted: null, copy: false };
+  const unposted =
+    post.state === 'posted'
+      ? 'The earlier version was posted. Your changes were not.'
+      : post.state === 'failed'
+        ? 'These changes were not posted.'
+        : 'Builtiz is posting the earlier version. Your changes were not added.';
+  return { editable: false, text: post.text, unposted, copy: true };
 }

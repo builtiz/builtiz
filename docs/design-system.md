@@ -52,7 +52,7 @@ Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary tex
 | Toast (`sonner`) | `ui/sonner.tsx` | One sentence and one action, such as "Draft deleted." with "Undo" |
 | `Skeleton` | `ui/skeleton.tsx` | Loading, in the shape of what is coming |
 | `PostEditor` | `post-editor.tsx` | Wherever a post's text is written |
-| `ScheduleSheet` | `schedule-sheet.tsx` (loaded on first open through `schedule-sheet-lazy.tsx`) | Choosing when a post posts: for Schedule and for Change time. Three quick choices with their real times, then a date and a time in 5-minute steps, in the account's zone, which it names by city. The blue button says the choice back ("Schedule for Sun, Nov 22, 9:00 AM"). A time that has passed is refused under the time. A dialog on a wide window, a sheet from the bottom on a narrow one. Its time rules are in `lib/schedule-times.ts` |
+| `ScheduleSheet` | `schedule-sheet.tsx` (loaded on first open through `schedule-sheet-lazy.tsx`) | Choosing when a post posts: for Schedule and for Change time. Three quick choices with their real times, then a date and a time in 5-minute steps, in the account's zone, which it names by city. The blue button says the choice back ("Schedule for Sun, Nov 22, 9:00 AM"). A time that has passed is refused under the time. The chosen quick choice has a grey fill and a check mark, never colour alone. A dialog on a wide window, a sheet from the bottom on a narrow one; at most 90% of the screen high, scrolling inside, so the blue button is always reachable. On close the screen says where the keyboard goes, as the button that opened it may be gone. Its time rules are in `lib/schedule-times.ts` |
 | `PostList` | `post-list.tsx` | The Scheduled and Posted lists of Write: the time first ("Today, 4:05 PM"), the title, the start of the text, a state badge, and a "…" menu (Change time, Move to drafts). Scheduled is grouped Earlier, Today, Tomorrow, This week, Later; Posted is newest first |
 | `SettingsTimeZone` | `settings-time-zone.tsx` | The account's time zone in Settings: a list of every zone by city |
 | `NotReady` | `not-ready.tsx` | A menu item whose screen is not built yet |
@@ -62,11 +62,11 @@ Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary tex
 | `NetworkMark` | `sign-in/network-marks.tsx` | Each sign-in account's own mark in its own colors, beside its name. Decoration: the words say which it is |
 | `SignInAgainDialog` | `sign-in/sign-in-again.tsx` | Over a screen when the sign-in ended while working. The first use of `Dialog` |
 | `Input` | `ui/input.tsx` | Every one-line field, always with a visible label above it |
-| `Dialog` | `ui/dialog.tsx` | Something the person must settle before going on, over the screen. Fades only, 150 ms, 360 px wide |
+| `Dialog` | `ui/dialog.tsx` | Something the person must settle before going on, over the screen. Fades only, 150 ms, 360 px wide. Its close button is 44 px on a touch screen |
 | `AlertDialog` | `ui/alert-dialog.tsx` | A question before something that cannot be undone, with two buttons that name what they do. The card's width and padding, a `text-title` question, the quiet button for staying and the rose one for going on |
 | `Badge` (`posted`, `scheduled`, `needs-you`, `not-posted`) | `ui/badge.tsx` | Every state label |
 | `DropdownMenu` | `ui/dropdown-menu.tsx` | The "…" menu on a row |
-| `Tabs` | `ui/tabs.tsx` | Lists of one place side by side (Write: Drafts, Scheduled, Posted). One keyboard stop, arrow keys between tabs. The chosen tab is white on the grey track, with the card shadow |
+| `Tabs` | `ui/tabs.tsx` | Lists of one place side by side (Write: Drafts, Scheduled, Posted). One keyboard stop, arrow keys between tabs. The chosen tab is white on the grey track, with the card shadow. 44 px tall on a touch screen |
 | `Button` (`default`, `secondary`, `outline`, `destructive`) | `ui/button.tsx` | `default` is the blue main action. `secondary` is every other button. `outline` sits on a colored notice. `destructive` deletes |
 
 ## The post editor

@@ -3,7 +3,7 @@
 import { ArrowLeft, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { lazy, Suspense, useCallback, useEffect, useId, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -13,9 +13,9 @@ import { offerUndo } from '../lib/delete-draft';
 import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
-import { actionsFor, changed as postChangedHere, moveToDraftsWithUndo, scheduled } from '../lib/post-actions';
-import { moveToTime, paneActions, refuseText, scheduleDraft, updateFromDraft } from '../lib/schedule-actions';
-import { whenWords } from '../lib/schedule-times';
+import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled } from '../lib/post-actions';
+import { moveToTime, paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, updateFromDraft } from '../lib/schedule-actions';
+import { whenWithCity } from '../lib/schedule-times';
 import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
 import { ScheduleSheet } from './schedule-sheet-lazy';
@@ -61,6 +61,20 @@ export function Composer({ draftId }: { draftId?: string }) {
   const [actionProblem, setActionProblem] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const offered = paneActions(draft);
+  const pane = postPane(draft);
+  const [copying, setCopying] = useState(false);
+  // Where the keyboard goes when the sheet closes, and after Move to drafts: the pane's blue button that shows then.
+  const mainButton = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const titleField = useRef<HTMLInputElement>(null);
+  const openedFrom = useRef<'main' | 'menu'>('main');
+  const sheetDone = useRef(false);
+  const openSheet = useCallback((mode: 'schedule' | 'change_time', from: 'main' | 'menu') => {
+    openedFrom.current = from;
+    sheetDone.current = false;
+    setSheet(mode);
+  }, []);
+  const focusMain = useCallback(() => (mainButton.current ?? titleField.current)?.focus(), []);
   // A refusal about the words is about the words as they were: new typing clears it.
   useEffect(() => setActionProblem(null), [text]);
 
@@ -69,8 +83,8 @@ export function Composer({ draftId }: { draftId?: string }) {
     // Text that cannot be posted is refused before the sheet opens, in the API's own words.
     const words = refuseText(saver.snapshot().text);
     if (words) return setActionProblem(`${words} Nothing was scheduled.`);
-    setSheet('schedule');
-  }, [saver]);
+    openSheet('schedule', 'main');
+  }, [openSheet, saver]);
 
   const confirmSchedule = useCallback(
     async (at: number): Promise<string | null> => {
@@ -83,7 +97,9 @@ export function Composer({ draftId }: { draftId?: string }) {
       }
       const result = await scheduleDraft(actionsFor(owner), saver, at);
       if (!result.ok) return result.message;
-      scheduled(result.value, accountZone, owner);
+      sheetDone.current = true;
+      if (result.value.existed) alreadyScheduled(result.value.post, accountZone);
+      else scheduled(result.value.post, accountZone, owner);
       return null;
     },
     [owner, saver, zone.saved],
@@ -94,8 +110,9 @@ export function Composer({ draftId }: { draftId?: string }) {
       if (!post) return null;
       const result = await moveToTime(actionsFor(owner), post.id, at);
       if (!result.ok) return result.message;
+      sheetDone.current = true;
       postChangedHere(result.value);
-      toast(`Scheduled for ${whenWords(Date.parse(result.value.publishAt), zone.shown, Date.now())}.`);
+      toast(scheduledSentence(result.value, zone.shown, Date.now()));
       return null;
     },
     [owner, post, zone.shown],
@@ -109,14 +126,28 @@ export function Composer({ draftId }: { draftId?: string }) {
     setUpdating(false);
     if (!result.ok) return setActionProblem(result.message);
     postChangedHere(result.value);
-    toast('Post updated.');
-  }, [owner, post, saver, updating]);
+    toast(`Post updated. ${scheduledSentence(result.value, zone.shown, Date.now())}`);
+  }, [owner, post, saver, updating, zone.shown]);
 
   const onMoveToDrafts = useCallback(() => {
     if (!post) return;
     setActionProblem(null);
-    void moveToDraftsWithUndo(post.id, owner);
-  }, [owner, post]);
+    void moveToDraftsWithUndo(post.id, owner).then((moved) => {
+      // The keyboard goes to the Schedule button that comes back, not to the page.
+      if (moved) requestAnimationFrame(focusMain);
+    });
+  }, [focusMain, owner, post]);
+
+  const onCopy = useCallback(async () => {
+    if (copying) return;
+    setActionProblem(null);
+    setCopying(true);
+    const { title: words, text: newer } = saver.snapshot();
+    const id = await copyToNewDraft({ title: words, text: newer }, owner);
+    setCopying(false);
+    if (!id) return setActionProblem("Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again.");
+    router.push(`/drafts/${id}`);
+  }, [copying, owner, router, saver]);
 
   const changeText = useCallback((next: string) => saver.change({ text: next }), [saver]);
 
@@ -193,7 +224,7 @@ export function Composer({ draftId }: { draftId?: string }) {
   );
 
   // Counted as the editor marks it, and close to how X counts: most emoji are 2.
-  const used = text.length;
+  const used = pane.text.length;
   const over = used - SHORT_LIMIT;
   return (
     <Section aria-label="Open draft" className="flex-1">
@@ -222,28 +253,28 @@ export function Composer({ draftId }: { draftId?: string }) {
           {post && post.state === 'scheduled' ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="More for this post" className="pointer-coarse:size-11">
+                <Button ref={menuButton} variant="ghost" size="icon" aria-label="More for this post" className="pointer-coarse:size-11">
                   <Ellipsis aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {offered.menu.includes('change_time') ? <DropdownMenuItem onSelect={() => setSheet('change_time')}>Change time</DropdownMenuItem> : null}
+                {offered.menu.includes('change_time') ? <DropdownMenuItem onSelect={() => openSheet('change_time', 'menu')}>Change time</DropdownMenuItem> : null}
                 <DropdownMenuItem onSelect={onMoveToDrafts}>Move to drafts</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
           {offered.main === 'schedule' ? (
-            <Button size="sm" onClick={onSchedule}>
+            <Button ref={mainButton} onClick={onSchedule}>
               Schedule
             </Button>
           ) : null}
           {offered.main === 'update' ? (
-            <Button size="sm" aria-disabled={updating} onClick={() => void onUpdate()}>
+            <Button ref={mainButton} aria-disabled={updating} onClick={() => void onUpdate()}>
               {updating ? 'Updating…' : 'Update post'}
             </Button>
           ) : null}
           {offered.main === 'change_time' ? (
-            <Button size="sm" onClick={() => setSheet('change_time')}>
+            <Button ref={mainButton} onClick={() => openSheet('change_time', 'main')}>
               Change time
             </Button>
           ) : null}
@@ -258,12 +289,33 @@ export function Composer({ draftId }: { draftId?: string }) {
           zone={zone.shown}
           current={sheet === 'change_time' && post ? Date.parse(post.publishAt) : undefined}
           onConfirm={sheet === 'change_time' ? confirmChangeTime : confirmSchedule}
+          onCloseAutoFocus={(event) => {
+            // The button that opened the sheet may be gone (Schedule becomes Change time): the one that shows now takes the keyboard.
+            event.preventDefault();
+            const back = !sheetDone.current && openedFrom.current === 'menu' ? menuButton.current : null;
+            (back?.isConnected ? back : (mainButton.current ?? menuButton.current ?? titleField.current))?.focus();
+          }}
         />
       ) : null}
 
       {/* One calm column, as wide as a comfortable line of text. */}
       <div className="mx-auto flex w-full max-w-column flex-1 flex-col gap-4 px-5 py-8 sm:px-8 sm:py-10">
         {actionProblem ? <Notice>{actionProblem}</Notice> : null}
+        {pane.unposted ? (
+          <Notice
+            tone="not-posted"
+            role="status"
+            actions={
+              pane.copy ? (
+                <Button variant="secondary" size="sm" aria-disabled={copying} onClick={() => void onCopy()}>
+                  {copying ? 'Copying…' : 'Copy to a new draft'}
+                </Button>
+              ) : null
+            }
+          >
+            {pane.unposted}
+          </Notice>
+        ) : null}
         {deleteFailed ? <Notice tone="not-posted">Builtiz couldn't delete this draft. Nothing was deleted. Try again.</Notice> : null}
         {saveState === 'failed' ? (
           <Notice
@@ -318,8 +370,10 @@ export function Composer({ draftId }: { draftId?: string }) {
 
         <div className={FIELD}>
           <input
+            ref={titleField}
             type="text"
             value={title}
+            readOnly={!pane.editable}
             maxLength={TITLE_MAX}
             aria-label="Title"
             aria-describedby={titleId}
@@ -336,7 +390,12 @@ export function Composer({ draftId }: { draftId?: string }) {
           <span id={textId} className="sr-only">
             Text
           </span>
-          {inBrowser ? (
+          {!pane.editable ? (
+            // The post's own words: what went, or was meant to go. They cannot be changed here any more.
+            <p className="min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {pane.text}
+            </p>
+          ) : inBrowser ? (
             <Suspense fallback={standIn}>
               <PostEditor
                 key={draft.textReplacements}
@@ -376,7 +435,8 @@ export function Composer({ draftId }: { draftId?: string }) {
 /** Where the draft's post is: its state and time, and whether it lacks the newest words. */
 function PostLine({ post, changed, zone, onMoveToDrafts }: { post: Post; changed: boolean; zone: string; onMoveToDrafts: () => void }) {
   const now = Date.now();
-  const when = whenWords(Date.parse(post.publishAt), zone, now);
+  // The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9).
+  const when = whenWithCity(Date.parse(post.publishAt), zone, now);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
       {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${when}`}</Badge> : null}
@@ -399,7 +459,7 @@ function PostLine({ post, changed, zone, onMoveToDrafts }: { post: Post; changed
       {post.state === 'posted' ? (
         <>
           <Badge variant="posted">Posted</Badge>
-          <span>{whenWords(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span>
+          <span>{whenWithCity(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span>
           <span>Posted on the test network.</span>
         </>
       ) : null}

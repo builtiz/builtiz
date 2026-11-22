@@ -13,6 +13,7 @@ import {
   TOO_FAR,
   toLocal,
   upToStep,
+  whenWithCity,
   whenWords,
   zoneLabel,
   zoneSentence,
@@ -211,6 +212,8 @@ describe('the zone in words', () => {
     expect(cityOf('America/Argentina/Buenos_Aires')).toBe('Buenos Aires');
     expect(zoneSentence(KOLKATA)).toBe('Times are in Kolkata time.');
     expect(zoneSentence('UTC')).toBe('Times are in universal time.');
+    expect(whenWithCity(at('2026-11-22T17:00:00Z'), LA, NOW)).toBe('Sun, Nov 22, 9:00 AM (Los Angeles time)');
+    expect(whenWithCity(at('2026-11-22T17:00:00Z'), 'UTC', NOW)).toBe('Sun, Nov 22, 5:00 PM (universal time)');
     expect(zoneLabel(LA)).toBe('Los Angeles (America)');
     expect(zoneLabel('America/Argentina/Buenos_Aires')).toBe('Buenos Aires (America, Argentina)');
   });
