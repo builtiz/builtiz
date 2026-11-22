@@ -15,6 +15,7 @@ A post goes out once, or ends failed with nothing sent, or ends "checking" until
 | `posted` | The network has it, once | Final |
 | `failed` | Not posted, and the network said so or a check proved it | Final (a person's retry comes later) |
 | `unconfirmed` (shown as "Checking") | Sent, reply lost: we don't know yet | The check: found = `posted`, absent = `failed` |
+| `canceled` | Moved back to drafts by the person (Schedule and approve, 21 Nov). Written only from `scheduled` or `failed`; nothing here reads it, so a stale job finds nothing to claim | Final, or Undo within 60 s back to `scheduled` |
 
 Each attempt row has a phase: `preparing` (claimed, nothing sent), `sending` (the request may have left), `done`, `abandoned` (the sweeper took it back; it can no longer arm).
 

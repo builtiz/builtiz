@@ -7,6 +7,8 @@ import { createDraft, deleteDraft, isNotFound, isConflict, newId, readDraft, sav
 import { browserStorage, keptStore } from './kept-text';
 import { ownedBy } from './owned-work';
 import { draftCreated, draftSaved, loadDrafts } from './drafts-store';
+import { postDraftSaved } from './posts-store';
+import type { Post } from '@builtiz/contracts';
 
 /** The saver of the draft that is open on screen, so a delete from the list can go through it. */
 let onScreenSaver: DraftSaver | null = null;
@@ -17,6 +19,11 @@ let onScreenSaver: DraftSaver | null = null;
  */
 export function deleteOpenDraft(id: string): Promise<boolean> | null {
   return onScreenSaver?.snapshot().id === id ? onScreenSaver.delete() : null;
+}
+
+/** The open draft, if it is this one, learns that it was scheduled, its post changed, or it is a draft again. */
+export function setOpenDraftPost(draftId: string, post: Post | null): void {
+  if (onScreenSaver?.snapshot().id === draftId) onScreenSaver.setPost(post);
 }
 
 /** Sends what is typed in the open draft, if it is this one, so an action on it works on the newest text. */
@@ -57,7 +64,8 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
       storable,
       storedLength,
       textMax: TEXT_MAX,
-      onSaved: draftSaved,
+      // A scheduled draft is not in Drafts: its save only tells the Scheduled list whether it has changes.
+      onSaved: (saved) => (saved.post ? postDraftSaved(saved.post) : draftSaved(saved)),
       onCreated: (id, existed) => {
         // An earlier try may or may not have been counted: when the draft was already there, the count is read again.
         if (existed) loadDrafts(true);

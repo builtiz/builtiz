@@ -1,0 +1,198 @@
+'use client';
+
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { rowAfterKey } from '../lib/draft-list';
+import { fromLocal, latestTime, presets, refuseTime, startingTime, toLocal, earliestTime, whenWords, zoneSentence, type LocalTime } from '../lib/schedule-times';
+import { NO_SOCIAL_ACCOUNT } from '../lib/schedule-actions';
+import { Notice } from './notice';
+
+const CHECK_EVERY_MS = 15_000;
+
+/**
+ * The sheet that chooses when a post posts: three quick choices with their real times, then a date and a time in
+ * 5-minute steps, all in the account's zone, which it names. The blue button says the choice back. A time that
+ * has passed is refused under the time, and again at the press. On a narrow window it rises from the bottom.
+ * All the time rules are in lib/schedule-times.ts.
+ */
+export function ScheduleSheet({
+  open,
+  onOpenChange,
+  mode,
+  zone,
+  current,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  mode: 'schedule' | 'change_time';
+  zone: string;
+  /** The post's time, for Change time. */
+  current?: number;
+  /** Answers a sentence when nothing was done, which the sheet shows; null when it is done and the sheet closes. */
+  onConfirm: (at: number) => Promise<string | null>;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="gap-5 max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        // The first quick choice takes the cursor, not the close button.
+        onOpenAutoFocus={(event) => {
+          const first = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('[data-preset][tabindex="0"]');
+          if (first) {
+            event.preventDefault();
+            first.focus();
+          }
+        }}
+      >
+        {open ? <SheetBody mode={mode} zone={zone} current={current} onConfirm={onConfirm} onDone={() => onOpenChange(false)} /> : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule' | 'change_time'; zone: string; current?: number; onConfirm: (at: number) => Promise<string | null>; onDone: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [choice, setChoice] = useState<LocalTime>(() => toLocal(startingTime(Date.now(), zone, current), zone));
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pressedEarly, setPressedEarly] = useState(false);
+  const busy = useRef(false);
+  const [waiting, setWaiting] = useState(false);
+  const [keyPreset, setKeyPreset] = useState(0);
+  const list = useRef<HTMLUListElement>(null);
+  const dateId = useId();
+  const timeId = useId();
+  const refusalId = useId();
+
+  // A time can pass while the sheet is open: it is asked again as the clock moves.
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), CHECK_EVERY_MS);
+    return () => window.clearInterval(tick);
+  }, []);
+
+  const quick = presets(now, zone);
+  const at = fromLocal(choice, zone);
+  const refusal = at === null ? 'Choose a date and a time.' : refuseTime(at, now);
+  // Shown once something is chosen or pressed, so the sheet does not open with a complaint.
+  const shownRefusal = problem ?? (pressedEarly || refusal !== 'Choose a date and a time.' ? refusal : null);
+
+  const choose = useCallback((next: LocalTime) => {
+    setChoice(next);
+    setProblem(null);
+  }, []);
+
+  const moveInList = (event: KeyboardEvent<HTMLUListElement>) => {
+    const ids = quick.map((_, index) => String(index));
+    const to = rowAfterKey(ids, String(keyPreset), event.key);
+    if (to === null) return;
+    event.preventDefault();
+    setKeyPreset(Number(to));
+    list.current?.querySelector<HTMLElement>(`[data-preset="${to}"]`)?.focus();
+  };
+
+  const confirm = async () => {
+    if (busy.current) return;
+    // Asked again at the press: the time may have passed since it was chosen.
+    const pressNow = Date.now();
+    setNow(pressNow);
+    const late = at === null ? 'Choose a date and a time.' : refuseTime(at, pressNow);
+    if (late || at === null) {
+      setPressedEarly(true);
+      setProblem(late);
+      return;
+    }
+    busy.current = true;
+    setWaiting(true);
+    const answer = await onConfirm(at).catch(() => 'Builtiz did not answer. Nothing was changed. Try again.');
+    busy.current = false;
+    setWaiting(false);
+    if (answer === null) return onDone();
+    setProblem(answer);
+  };
+
+  const words = at === null ? null : whenWords(at, zone, now);
+  const label = mode === 'schedule' ? (words ? `Schedule for ${words}` : 'Schedule') : words ? `Move to ${words}` : 'Change time';
+  const minDate = toLocal(earliestTime(now), zone).date;
+  const maxDate = toLocal(latestTime(now), zone).date;
+
+  return (
+    <>
+      <div className="flex flex-col gap-1.5 pr-8">
+        <DialogTitle className="text-title font-bold">{mode === 'schedule' ? 'Schedule post' : 'Change time'}</DialogTitle>
+        <DialogDescription className="text-body text-ink-secondary">{zoneSentence(zone)}</DialogDescription>
+      </div>
+
+      <Notice tone="note" role="status">
+        {NO_SOCIAL_ACCOUNT}
+      </Notice>
+
+      {/* The quick choices: one stop for the keyboard, arrow keys inside. */}
+      <ul ref={list} aria-label="Quick choices" onKeyDown={moveInList} className="-mx-2 flex flex-col gap-0.5">
+        {quick.map((preset, index) => {
+          const local = toLocal(preset.at, zone);
+          const chosen = local.date === choice.date && local.time === choice.time;
+          return (
+            <li key={preset.name}>
+              <button
+                type="button"
+                data-preset={index}
+                tabIndex={index === keyPreset ? 0 : -1}
+                aria-pressed={chosen}
+                onFocus={() => setKeyPreset(index)}
+                onClick={() => choose(local)}
+                className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-scheduled aria-pressed:text-scheduled-foreground pointer-coarse:min-h-11"
+              >
+                <span className="font-semibold">{preset.name}</span>
+                <span className="text-ink-secondary">{preset.words}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="grid grid-cols-[1fr_auto] gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={dateId} className="font-semibold">
+            Date
+          </label>
+          <Input
+            id={dateId}
+            type="date"
+            value={choice.date}
+            min={minDate}
+            max={maxDate}
+            required
+            onChange={(event) => choose({ ...choice, date: event.target.value })}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={timeId} className="font-semibold">
+            Time
+          </label>
+          <Input
+            id={timeId}
+            type="time"
+            step={300}
+            value={choice.time}
+            required
+            aria-invalid={shownRefusal ? true : undefined}
+            aria-describedby={shownRefusal ? refusalId : undefined}
+            onChange={(event) => choose({ ...choice, time: event.target.value })}
+          />
+        </div>
+      </div>
+      {shownRefusal ? (
+        <p id={refusalId} role="alert" className="-mt-3 text-not-posted-foreground">
+          {shownRefusal}
+        </p>
+      ) : null}
+
+      {/* It refuses a second press while it waits, instead of being switched off, so the keyboard keeps its place. */}
+      <Button size="lg" className="w-full" aria-disabled={waiting} onClick={() => void confirm()}>
+        {waiting ? (mode === 'schedule' ? 'Scheduling…' : 'Changing the time…') : label}
+      </Button>
+    </>
+  );
+}

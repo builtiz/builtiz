@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { NOBODY } from './browser-keys';
 import { ACCOUNT_KEY, createSession, type SessionDeps, type SessionMessage, type UnsavedWork } from './session';
 
-const sam: Me = { user: { id: 'u-sam', email: 'sam@builtiz.test', name: '' }, accountId: 'acct-sam' };
-const kim: Me = { user: { id: 'u-kim', email: 'kim@builtiz.test', name: '' }, accountId: 'acct-kim' };
+const sam: Me = { user: { id: 'u-sam', email: 'sam@builtiz.test', name: '' }, accountId: 'acct-sam', timeZone: null };
+const kim: Me = { user: { id: 'u-kim', email: 'kim@builtiz.test', name: '' }, accountId: 'acct-kim', timeZone: null };
 
 /** A browser's storage that several tabs share. */
 function sharedStorage() {

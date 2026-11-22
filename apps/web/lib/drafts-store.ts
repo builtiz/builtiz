@@ -117,6 +117,27 @@ export function draftDeleted(id: string): void {
   set({ drafts: state.drafts.filter((draft) => draft.id !== id), ...(state.total === null ? {} : { total: Math.max(0, state.total - 1) }) });
 }
 
+/** A draft was scheduled: it leaves Drafts (it shows under Scheduled now), with no request. */
+export function draftScheduled(id: string): void {
+  draftDeleted(id);
+}
+
+/**
+ * A draft came back from Scheduled (Move to drafts, or Undo of Schedule): its row takes its place by edit time,
+ * and there is one more. While searching it is not added, since it may not match.
+ */
+export function draftReturned(draft: { id: string; title: string; text: string; updatedAt: string }): void {
+  if (state.drafts.some((existing) => existing.id === draft.id)) return;
+  const total = state.total === null ? {} : { total: state.total + 1 };
+  if (state.search.trim() !== '') return set(total);
+  const row: DraftSummary = { id: draft.id, title: draft.title, excerpt: excerptOf(draft.text), updatedAt: draft.updatedAt };
+  const at = state.drafts.findIndex((existing) => existing.updatedAt < row.updatedAt);
+  // A row older than every row shown, while more pages follow, belongs to a page not read yet.
+  if (at === -1 && state.next !== null) return set(total);
+  const drafts = at === -1 ? [...state.drafts, row] : [...state.drafts.slice(0, at), row, ...state.drafts.slice(at)];
+  set({ drafts, ...total });
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (!started) {

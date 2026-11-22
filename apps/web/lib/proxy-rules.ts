@@ -41,10 +41,13 @@ export interface Call {
 
 export type Plan =
   | { kind: 'refuse'; status: number; message: string }
-  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'all' };
+  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'all' };
 
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
 const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this draft. It may have been deleted." };
+const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
+/** What a post can be asked to do, each by POST. */
+const POST_ACTIONS = new Set(['update', 'cancel', 'restore']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
 const OTHER_SITE: Plan = { kind: 'refuse', status: 403, message: NOT_THROUGH_THE_APP };
 const NOT_JSON: Plan = { kind: 'refuse', status: 415, message: 'Builtiz reads only JSON here, so nothing was changed. Send the body as a JSON object.' };
@@ -74,16 +77,33 @@ function route(method: string, path: string[]): Plan {
   if (area === 'drafts') {
     const [id, action, ...more] = rest;
     const restoring = action === 'restore' && method === 'POST';
-    if (more.length > 0 || (action !== undefined && !restoring) || (id !== undefined && !UUID.test(id))) return DRAFT_NOT_FOUND;
+    const scheduling = action === 'schedule' && method === 'POST';
+    if (more.length > 0 || (action !== undefined && !restoring && !scheduling) || (id !== undefined && !UUID.test(id))) return DRAFT_NOT_FOUND;
     if (!id) {
       if (method === 'GET') return { kind: 'forward', path: '/api/drafts', hasBody: false, search: 'drafts-list' };
       if (method === 'POST') return { kind: 'forward', path: '/api/drafts', hasBody: true, search: 'none' };
       return DRAFT_NOT_FOUND;
     }
-    if (restoring) return { kind: 'forward', path: `/api/drafts/${id}/restore`, hasBody: true, search: 'none' };
+    if (restoring || scheduling) return { kind: 'forward', path: `/api/drafts/${id}/${action}`, hasBody: true, search: 'none' };
     if (method === 'GET' || method === 'DELETE') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: false, search: 'none' };
     if (method === 'PATCH') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: true, search: 'none' };
     return DRAFT_NOT_FOUND;
+  }
+  if (area === 'posts') {
+    const [id, action, ...more] = rest;
+    if (more.length > 0 || (id !== undefined && !UUID.test(id))) return POST_NOT_FOUND;
+    // The list takes only which posts to show and where the last page ended (lib/proxy-rules.ts, `posts-list`).
+    if (!id) return method === 'GET' ? { kind: 'forward', path: '/api/posts', hasBody: false, search: 'posts-list' } : POST_NOT_FOUND;
+    if (action === undefined) {
+      if (method === 'GET') return { kind: 'forward', path: `/api/posts/${id}`, hasBody: false, search: 'none' };
+      if (method === 'PATCH') return { kind: 'forward', path: `/api/posts/${id}`, hasBody: true, search: 'none' };
+      return POST_NOT_FOUND;
+    }
+    if (method === 'POST' && POST_ACTIONS.has(action)) return { kind: 'forward', path: `/api/posts/${id}/${action}`, hasBody: true, search: 'none' };
+    return POST_NOT_FOUND;
+  }
+  if (area === 'account' && rest.length === 0) {
+    return method === 'PATCH' ? { kind: 'forward', path: '/api/account', hasBody: true, search: 'none' } : NOT_FOUND;
   }
   if (rest.length === 0) {
     if ((area === 'me' || area === 'sign-in-options' || area === 'devices') && method === 'GET') return { kind: 'forward', path: `/api/${area}`, hasBody: false, search: 'none' };

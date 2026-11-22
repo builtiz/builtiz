@@ -1,0 +1,226 @@
+'use client';
+
+import type { PostSummary, PostView } from '@builtiz/contracts';
+import { Ellipsis } from 'lucide-react';
+import Link from 'next/link';
+import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
+import { toast } from 'sonner';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Skeleton } from '@/components/ui/skeleton';
+import { rowAfterKey } from '../lib/draft-list';
+import { actionsFor, changed, moveToDraftsWithUndo } from '../lib/post-actions';
+import { loadMorePosts, loadPosts, usePosts } from '../lib/posts-store';
+import { moveToTime, NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
+import { aheadGroup, pastGroup, rowWords, whenWords, zoneSentence } from '../lib/schedule-times';
+import { useTimeZone } from '../lib/time-zone';
+import { EmptyState } from './empty-state';
+import { Notice } from './notice';
+import { ScheduleSheet } from './schedule-sheet-lazy';
+
+/** A post's state in the words people see, as a badge (docs/ui-copy.md glossary). */
+function StateBadge({ state }: { state: PostSummary['state'] }) {
+  if (state === 'posting') return <Badge variant="scheduled">Posting now</Badge>;
+  if (state === 'checking') return <Badge variant="needs-you">Checking</Badge>;
+  if (state === 'failed') return <Badge variant="not-posted">Failed</Badge>;
+  if (state === 'posted') return <Badge variant="posted">Posted</Badge>;
+  return <Badge variant="scheduled">Scheduled</Badge>;
+}
+
+/**
+ * The Scheduled or the Posted list of Write: each row says when first, then what, its state, and holds its
+ * actions. Scheduled is soonest first, grouped by time ahead; Posted is newest first. A row opens its draft.
+ * The list's rules are in lib/posts-store.ts; the actions' in lib/schedule-actions.ts.
+ */
+export function PostList({ view, openDraftId }: { view: PostView; openDraftId: string | null }) {
+  const { list, now } = usePosts(view);
+  const zone = useTimeZone();
+  const { status, posts, next, loadingMore, stale } = list;
+  const ref = useRef<HTMLUListElement>(null);
+  const [keyRow, setKeyRow] = useState<string | null>(null);
+  const [moving, setMoving] = useState<PostSummary | null>(null);
+  const tabRow = posts.some((post) => post.id === keyRow) ? keyRow : (posts.find((post) => post.draftId === openDraftId)?.id ?? posts[0]?.id);
+
+  const moveInList = useCallback(
+    (event: KeyboardEvent<HTMLUListElement>) => {
+      if (!(event.target as HTMLElement).matches('[data-row]')) return;
+      const to = rowAfterKey(
+        posts.map((post) => post.id),
+        tabRow ?? undefined,
+        event.key,
+      );
+      if (to === null) return;
+      event.preventDefault();
+      setKeyRow(to);
+      ref.current?.querySelector<HTMLElement>(`[data-row="${to}"]`)?.focus();
+    },
+    [posts, tabRow],
+  );
+
+  const confirmMove = useCallback(
+    async (at: number): Promise<string | null> => {
+      if (!moving) return null;
+      const result = await moveToTime(actionsFor(zone.account), moving.id, at);
+      if (!result.ok) return result.message;
+      changed(result.value);
+      toast(`Scheduled for ${whenWords(Date.parse(result.value.publishAt), zone.shown, Date.now())}.`);
+      return null;
+    },
+    [moving, zone.account, zone.shown],
+  );
+
+  const moveToDrafts = useCallback(
+    (post: PostSummary) => {
+      void moveToDraftsWithUndo(post.id, zone.account).then((moved) => {
+        // The keyboard stays in the list, on the row that took this one's place.
+        if (moved) requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>('[data-row][tabindex="0"]')?.focus());
+      });
+    },
+    [zone.account],
+  );
+
+  return (
+    <>
+      {view === 'scheduled' ? (
+        <div className="flex flex-col gap-2 p-2.5 pb-0">
+          <Notice tone="note" role="status">
+            {NO_SOCIAL_ACCOUNT}
+          </Notice>
+        </div>
+      ) : null}
+      {status === 'idle' || status === 'loading' ? (
+        <div className="flex flex-col gap-4 p-4">
+          <span role="status" className="sr-only">
+            {view === 'scheduled' ? 'Loading your scheduled posts…' : 'Loading your posts…'}
+          </span>
+          {[0, 1, 2].map((row) => (
+            <div key={row} className="flex flex-col gap-2">
+              <Skeleton className="h-4 w-1/3" />
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="h-4 w-full" />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {status === 'failed' ? (
+        <EmptyState
+          role="alert"
+          title="Builtiz couldn't load these posts"
+          action={
+            <Button variant="secondary" onClick={() => loadPosts(view)}>
+              Try again
+            </Button>
+          }
+        >
+          <p>Nothing was changed. Check your connection, then try again.</p>
+        </EmptyState>
+      ) : null}
+      {status === 'turned_off' ? (
+        <EmptyState title="Posts are not turned on here yet">
+          <p>This copy of Builtiz can't schedule posts yet. Nothing was changed.</p>
+        </EmptyState>
+      ) : null}
+      {status === 'ready' && posts.length === 0 ? (
+        view === 'scheduled' ? (
+          <EmptyState title="Nothing scheduled yet">
+            <p>Open a draft and press Schedule.</p>
+          </EmptyState>
+        ) : (
+          <EmptyState title="Nothing posted yet">
+            <p>Your posts appear here once they are posted.</p>
+          </EmptyState>
+        )
+      ) : null}
+      {status === 'ready' && posts.length > 0 ? (
+        <>
+          <p className="px-4 pt-2.5 text-xs text-ink-secondary">
+            {zoneSentence(zone.shown)}
+            {stale ? " Builtiz couldn't check these just now. They may be out of date." : null}
+          </p>
+          <ul ref={ref} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
+            {posts.map((post, index) => {
+              const at = Date.parse(view === 'posted' ? (post.postedAt ?? post.publishAt) : post.publishAt);
+              const groupOf = (row: PostSummary) => {
+                const time = Date.parse(view === 'posted' ? (row.postedAt ?? row.publishAt) : row.publishAt);
+                return view === 'posted' ? pastGroup(time, zone.shown, now) : aheadGroup(time, zone.shown, now);
+              };
+              const group = groupOf(post);
+              const before = posts[index - 1];
+              const startsGroup = !before || groupOf(before) !== group;
+              const open = post.draftId === openDraftId;
+              const inTabOrder = post.id === tabRow ? 0 : -1;
+              const actions = rowActions(post.state);
+              return [
+                startsGroup ? (
+                  <li key={`group-${group}`} role="presentation" className="px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
+                    {group}
+                  </li>
+                ) : null,
+                <li
+                  key={post.id}
+                  className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
+                >
+                  <Link
+                    href={`/drafts/${post.draftId}`}
+                    data-row={post.id}
+                    tabIndex={inTabOrder}
+                    aria-current={open ? 'page' : undefined}
+                    onFocus={() => setKeyRow(post.id)}
+                    className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
+                  >
+                    {/* When first: it is what the person scans this list for. */}
+                    <span className="text-xs font-semibold text-foreground">{rowWords(at, zone.shown, now)}</span>
+                    <span className="truncate font-semibold">{post.title || 'Untitled draft'}</span>
+                    <span className="truncate text-ink-secondary">{post.excerpt}</span>
+                    <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <StateBadge state={post.state} />
+                      {post.changed && post.state === 'scheduled' ? <Badge variant="needs-you">Has changes</Badge> : null}
+                      {post.state === 'failed' ? <span className="text-xs text-ink-secondary">Nothing was posted.</span> : null}
+                    </span>
+                  </Link>
+                  {actions.length > 0 ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          tabIndex={inTabOrder}
+                          aria-label="More for this post"
+                          className="mt-1.5 self-start pointer-coarse:size-11"
+                        >
+                          <Ellipsis aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {actions.includes('change_time') ? <DropdownMenuItem onSelect={() => setMoving(post)}>Change time</DropdownMenuItem> : null}
+                        <DropdownMenuItem onSelect={() => moveToDrafts(post)}>Move to drafts</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : null}
+                </li>,
+              ];
+            })}
+            {next !== null ? (
+              <li className="p-1.5">
+                <Button variant="secondary" className="w-full" aria-disabled={loadingMore} onClick={() => loadMorePosts(view)}>
+                  {loadingMore ? 'Loading more posts…' : 'Show more posts'}
+                </Button>
+              </li>
+            ) : null}
+          </ul>
+        </>
+      ) : null}
+      {moving ? (
+        <ScheduleSheet
+          open
+          onOpenChange={(open) => (open ? undefined : setMoving(null))}
+          mode="change_time"
+          zone={zone.shown}
+          current={Date.parse(moving.publishAt)}
+          onConfirm={confirmMove}
+        />
+      ) : null}
+    </>
+  );
+}

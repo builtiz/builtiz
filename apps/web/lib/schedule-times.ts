@@ -1,0 +1,292 @@
+/**
+ * Every rule about the time of a post, as plain code with tests (schedule-times.test.ts): the presets, the
+ * 5-minute marks, the earliest and latest time, the words for a time in the account's zone, turning a date and
+ * a time typed in that zone into one moment, and the groups of the Scheduled list.
+ *
+ * Only `Intl` is used, no date library. A moment is a number of milliseconds (`Date.now()`); a time typed by a
+ * person is a calendar date and a clock time in the account's zone. Words follow docs/ui-copy.md rule 9: the
+ * weekday, the month as a word, no all-number date, no "noon" or "midnight", no bare zone abbreviation, and the
+ * year only when it is not this year.
+ */
+
+import { SCHEDULE_LATEST_DAYS } from '@builtiz/contracts';
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+/** Times are offered and typed in steps of 5 minutes. */
+export const STEP_MS = 5 * MINUTE_MS;
+/** The earliest time is at least this far ahead, so Undo (30 seconds) always comes before the post. */
+export const EARLIEST_AHEAD_MS = 2 * MINUTE_MS;
+/** The hour a "morning" preset means. */
+const MORNING_HOUR = 9;
+const AFTERNOON_HOUR = 13;
+
+export const TIME_PASSED = 'That time has passed. Choose a later time.';
+export const TOO_FAR = 'Choose a time within a year from now.';
+
+/** A date and a clock time on the account's calendar: `2026-11-22` and `09:00`, as the browser's date and time fields hold them. */
+export interface LocalTime {
+  date: string;
+  time: string;
+}
+
+interface Parts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  weekday: number;
+}
+
+const partFormats = new Map<string, Intl.DateTimeFormat>();
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function partsIn(instant: number, zone: string): Parts {
+  let format = partFormats.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+      weekday: 'short',
+    });
+    partFormats.set(zone, format);
+  }
+  const found: Record<string, string> = {};
+  for (const part of format.formatToParts(instant)) found[part.type] = part.value;
+  return {
+    year: Number(found.year),
+    month: Number(found.month),
+    day: Number(found.day),
+    hour: Number(found.hour) % 24,
+    minute: Number(found.minute),
+    second: Number(found.second),
+    weekday: WEEKDAYS.indexOf(found.weekday ?? ''),
+  };
+}
+
+/** How far the zone's clock is ahead of UTC at this moment, in milliseconds. */
+function offsetAt(instant: number, zone: string): number {
+  const p = partsIn(instant, zone);
+  const wall = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return wall - Math.floor(instant / 1000) * 1000;
+}
+
+const pad = (value: number) => String(value).padStart(2, '0');
+
+/** The date and clock time of a moment in the zone. */
+export function toLocal(instant: number, zone: string): LocalTime {
+  const p = partsIn(instant, zone);
+  return { date: `${p.year}-${pad(p.month)}-${pad(p.day)}`, time: `${pad(p.hour)}:${pad(p.minute)}` };
+}
+
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TIME = /^(\d{2}):(\d{2})$/;
+
+/**
+ * The moment a date and a clock time mean in the zone, or null when they cannot be read.
+ * A clock time that happens twice (the hour the clocks go back) is the first of the two. A clock time that does
+ * not happen (the hour the clocks go forward) moves on by the size of the jump, as a wall clock would: 2:30 AM
+ * becomes 3:30 AM. The confirm button always says the moment that will be used.
+ */
+export function fromLocal(local: LocalTime, zone: string): number | null {
+  const date = DATE.exec(local.date);
+  const time = TIME.exec(local.time);
+  if (!date || !time) return null;
+  const [year, month, day, hour, minute] = [Number(date[1]), Number(date[2]), Number(date[3]), Number(time[1]), Number(time[2])];
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) return null;
+  const wall = Date.UTC(year, month - 1, day, hour, minute);
+  // The day must exist: 2026-02-30 is not a date.
+  if (new Date(wall).getUTCDate() !== day) return null;
+  const before = wall - offsetAt(wall - DAY_MS, zone);
+  const after = wall - offsetAt(wall + DAY_MS, zone);
+  const matches = [before, after].filter((candidate) => {
+    const seen = toLocal(candidate, zone);
+    return seen.date === local.date && seen.time === local.time;
+  });
+  if (matches.length > 0) return Math.min(...matches);
+  // In the jump forward: the offset from before the jump lands after it.
+  return before;
+}
+
+/** The next 5-minute mark at or after a moment. Zones are whole quarter hours from UTC, so a mark there is a mark in every zone. */
+export function upToStep(instant: number): number {
+  return Math.ceil(instant / STEP_MS) * STEP_MS;
+}
+
+/** The earliest time Builtiz offers: the next 5-minute mark at least 2 minutes away. */
+export function earliestTime(now: number): number {
+  return upToStep(now + EARLIEST_AHEAD_MS);
+}
+
+/** The latest time the API takes. */
+export function latestTime(now: number): number {
+  return now + SCHEDULE_LATEST_DAYS * DAY_MS;
+}
+
+/** Why a time cannot be used, as a sentence, or null when it can. Asked as the time changes and again at the press. */
+export function refuseTime(instant: number, now: number): string | null {
+  if (instant < now + EARLIEST_AHEAD_MS) return TIME_PASSED;
+  if (instant > latestTime(now)) return TOO_FAR;
+  return null;
+}
+
+/** Days from one calendar date to another (`2026-11-21` to `2026-11-22` is 1). */
+function daysBetween(from: string, to: string): number {
+  const day = (value: string) => {
+    const [y, m, d] = value.split('-').map(Number);
+    return Date.UTC(y!, m! - 1, d!) / DAY_MS;
+  };
+  return Math.round(day(to) - day(from));
+}
+
+/** The calendar date `days` after another. */
+function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const next = new Date(Date.UTC(y!, m! - 1, d! + days));
+  return `${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(next.getUTCDate())}`;
+}
+
+const wordFormats = new Map<string, Intl.DateTimeFormat>();
+function wordFormat(zone: string, kind: 'when' | 'when-year' | 'time'): Intl.DateTimeFormat {
+  const key = `${zone}|${kind}`;
+  let format = wordFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hour: 'numeric',
+      minute: '2-digit',
+      hourCycle: 'h12',
+      ...(kind === 'time' ? {} : { weekday: 'short', month: 'short', day: 'numeric' }),
+      ...(kind === 'when-year' ? { year: 'numeric' } : {}),
+    });
+    wordFormats.set(key, format);
+  }
+  return format;
+}
+// Some versions of Intl put a narrow space before AM and PM. One plain space reads the same everywhere.
+const plain = (words: string) => words.replace(/[  ]/g, ' ');
+
+/** "4:05 PM" in the zone. */
+export function timeWords(instant: number, zone: string): string {
+  return plain(wordFormat(zone, 'time').format(instant));
+}
+
+/** "Sun, Nov 22, 9:00 AM" in the zone; with the year ("Fri, Jan 22, 2027, 9:00 AM") only when it is not this year there. */
+export function whenWords(instant: number, zone: string, now: number): string {
+  const sameYear = partsIn(instant, zone).year === partsIn(now, zone).year;
+  return plain(wordFormat(zone, sameYear ? 'when' : 'when-year').format(instant));
+}
+
+/** A row's time, said first: "Today, 4:05 PM", "Tomorrow, 9:00 AM", "Yesterday, 8:00 PM", or "Tue, Nov 24, 9:00 AM". */
+export function rowWords(instant: number, zone: string, now: number): string {
+  const days = daysBetween(toLocal(now, zone).date, toLocal(instant, zone).date);
+  if (days === 0) return `Today, ${timeWords(instant, zone)}`;
+  if (days === 1) return `Tomorrow, ${timeWords(instant, zone)}`;
+  if (days === -1) return `Yesterday, ${timeWords(instant, zone)}`;
+  return whenWords(instant, zone, now);
+}
+
+/** A preset's time: only the clock time when it is today, the day and time otherwise. */
+function presetWords(instant: number, zone: string, now: number): string {
+  return toLocal(instant, zone).date === toLocal(now, zone).date ? timeWords(instant, zone) : whenWords(instant, zone, now);
+}
+
+export interface Preset {
+  name: string;
+  at: number;
+  /** The time in words, as the preset shows it beside its name. */
+  words: string;
+}
+
+/**
+ * The three quick choices, each with its real time in the zone: tomorrow at 9:00 AM, Monday at 9:00 AM, and in
+ * 1 hour (up to the next 5-minute mark). When tomorrow is Monday, the second is tomorrow at 1:00 PM instead, so
+ * no two say the same.
+ */
+export function presets(now: number, zone: string): Preset[] {
+  const today = toLocal(now, zone).date;
+  const tomorrow = addDays(today, 1);
+  const weekday = partsIn(now, zone).weekday;
+  const at = (date: string, hour: number) => fromLocal({ date, time: `${pad(hour)}:00` }, zone)!;
+  const tomorrowMorning = at(tomorrow, MORNING_HOUR);
+  const tomorrowIsMonday = weekday === 0;
+  // Days from today to the next Monday, never today itself.
+  const toMonday = ((8 - weekday) % 7) || 7;
+  const second = tomorrowIsMonday
+    ? { name: 'Tomorrow afternoon', at: at(tomorrow, AFTERNOON_HOUR) }
+    : { name: 'Monday morning', at: at(addDays(today, toMonday), MORNING_HOUR) };
+  const inAnHour = upToStep(now + HOUR_MS);
+  return [
+    { name: 'Tomorrow morning', at: tomorrowMorning },
+    second,
+    { name: 'In 1 hour', at: inAnHour },
+  ].map((preset) => ({ ...preset, words: presetWords(preset.at, zone, now) }));
+}
+
+/** Where the sheet starts: the post's own time when it has one still ahead, otherwise tomorrow morning. */
+export function startingTime(now: number, zone: string, current?: number): number {
+  if (current !== undefined && refuseTime(current, now) === null) return current;
+  return presets(now, zone)[0]!.at;
+}
+
+export type AheadGroup = 'Earlier' | 'Today' | 'Tomorrow' | 'This week' | 'Later';
+
+/**
+ * The group of a row in the Scheduled list, by how far ahead its time is on the account's calendar: Today,
+ * Tomorrow, the 5 days after that (This week), then Later. A failed post from an earlier day is Earlier.
+ */
+export function aheadGroup(instant: number, zone: string, now: number): AheadGroup {
+  const days = daysBetween(toLocal(now, zone).date, toLocal(instant, zone).date);
+  if (days < 0) return 'Earlier';
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  if (days < 7) return 'This week';
+  return 'Later';
+}
+
+export type PastGroup = 'Today' | 'This week' | 'Older';
+
+/** The group of a row in the Posted list, as the Drafts list groups: today, the 6 days before, older. */
+export function pastGroup(instant: number, zone: string, now: number): PastGroup {
+  const days = daysBetween(toLocal(instant, zone).date, toLocal(now, zone).date);
+  if (days <= 0) return 'Today';
+  if (days < 7) return 'This week';
+  return 'Older';
+}
+
+/** The city a zone is named by: `America/Los_Angeles` is Los Angeles. */
+export function cityOf(zone: string): string {
+  const last = zone.split('/').at(-1) ?? zone;
+  return last.replaceAll('_', ' ');
+}
+
+/** The one line that says which zone the times are in. */
+export function zoneSentence(zone: string): string {
+  if (zone === 'UTC' || zone.startsWith('Etc/')) return 'Times are in universal time.';
+  return `Times are in ${cityOf(zone)} time.`;
+}
+
+/** A zone as the Settings list shows it: "Los Angeles (America)". */
+export function zoneLabel(zone: string): string {
+  const parts = zone.split('/');
+  if (parts.length < 2) return zone === 'UTC' ? 'Universal time' : zone;
+  return `${cityOf(zone)} (${parts.slice(0, -1).join(', ').replaceAll('_', ' ')})`;
+}
+
+/** The zone this browser is in, or UTC when it does not say. */
+export function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}

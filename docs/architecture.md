@@ -18,7 +18,7 @@ As of 20 Nov 2026. The decision and costs are in the Decision Register and Bluep
 
 The queue part of the v1 publishing pipeline, on the `posts` table (one network per post). States, outcomes, settings and the reasons: `docs/publishing-core.md`.
 
-1. `POST /api/posts {text, publishAt}` inserts a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job. Jobs carry only the post ID and are keyed by account, so one account has one post going at a time.
+1. `POST /api/drafts/:id/schedule {revision, publishAt}` (Schedule, below) copies the draft's words into a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job. Jobs carry only the post ID and are keyed by account, so one account has one post going at a time.
 2. The worker (`worker.ts`) runs up to `PUBLISH_CONCURRENCY` posts at once (default 10), polling every second.
 3. `claimPost` (`publisher.ts`), one transaction: the post moves to `publishing` only if it is still `scheduled`, due by the database clock, past its `not_before` time, and `PUBLISHING_PAUSED` is not set; an attempt row is written in phase `preparing`. A duplicate job or a second worker finds nothing to claim.
 4. `sendClaimed` arms the attempt (`preparing` to `sending`, refused if the sweeper abandoned it), calls the network once through the shared HTTP client (`http-client.ts`, 20-second timeout), logs the outcome, and records it with the post's new state in one transaction, retrying the write for up to 9 minutes.
@@ -30,7 +30,7 @@ Only fake networks exist today: `fake-network.ts` in the same process (tests, sc
 
 ## Drafts
 
-A draft is one thing to say, before it is approved or has a time. Nothing here reaches the publishing pipeline yet.
+A draft is one thing to say, before it is approved or has a time. Pressing Schedule turns it into a post (next section).
 
 | Table | Holds |
 |---|---|
@@ -53,6 +53,45 @@ Rules, each with a test (`apps/api/test/drafts.test.ts`):
 - **Limits.** A title holds 120 characters and a text 10,000, counted as the database counts them (an emoji is 1 or more). The API refuses more in plain words, and a check constraint on each column is the backstop. Text the database cannot hold (a NUL character, half of an emoji) is refused the same way. The 280 the composer counts against is a constant in `apps/web/lib/drafts-api.ts` until the network rules exist; the editor marks the text past it.
 
 The saving rules are plain code in `apps/web/lib/draft-saver.ts`, with their own tests (`draft-saver.test.ts`, run by `pnpm test`); the composer only shows what the saver says. One list of drafts lives in the browser (`drafts-store.ts`): the Write screen and the menu's count read it, and a save changes one row in it without reading the list again. The saver saves 0.8 seconds after typing stops, one save at a time, and tries a failed save again by itself after 2, 5 and 15 seconds. Until the API has the text it is also kept in the browser's local storage under the account's name, when the browser allows that, so a failed save, a reload or a closed tab keeps the text in that browser; it is sent again when the draft is next opened there. Kept text is sent with the revision it was typed on, so if the draft changed in between, the person is asked which text to keep. If the draft is gone, the kept text is shown with a button to save it as a new draft.
+
+## Schedule and approve
+
+Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov: a post the person writes is scheduled when they press Schedule). One network per post: the split into a post and one row per social account waits for the "More accounts" slice (decided 21 Nov).
+
+| Column | Holds |
+|---|---|
+| `posts.account_id` | Whose post it is: a link to `accounts` (text until migration 0004) |
+| `posts.draft_id` | The draft it was approved from. A draft has at most one post that is not `canceled` (`posts_draft_live_idx`, a partial unique index), so Schedule pressed twice, or in two tabs, makes one post |
+| `posts.text` | The words as approved, copied from the draft. Later saves of the draft change the post only through Update post |
+| `posts.approved_at`, `posts.canceled_at` | When Schedule (or Update post) was pressed; when it was moved to drafts |
+| `posts.status` | Adds `canceled`: moved to drafts or undone, will never post |
+| `posts.publish_at` | Now kept to the millisecond, so a page of the list ends exactly where the next begins |
+| `accounts.time_zone` | The account's time zone, a city name. Empty until the first Schedule, when the browser's zone is taken; changed in Settings |
+
+| Route | Does |
+|---|---|
+| `POST /api/drafts/:id/schedule {revision, publishAt}` | Locks the draft, checks the revision the person saw, the words (1 to 280 characters, the short family's limit) and the time (at least 1 minute and at most a year ahead, by the API's clock), then writes the post and its job in one transaction. 201 with the post; 200 with the same post when the draft is already scheduled |
+| `GET /api/posts?view=scheduled\|posted&after=` | Scheduled: every post not posted yet (Scheduled, Posting now, Checking, Failed), soonest first. Posted: newest first. 50 to a page; `total` counts the view |
+| `GET /api/posts/:id` | One post. A canceled one answers "not found" |
+| `PATCH /api/posts/:id {publishAt}` | Change time, only while `scheduled`, with a fresh job in the same transaction |
+| `POST /api/posts/:id/update {revision}` | Update post: copies the draft's words at that revision into the post, which keeps its time |
+| `POST /api/posts/:id/cancel` | Move to drafts, from `scheduled` or `failed` |
+| `POST /api/posts/:id/restore` | Undo of Move to drafts, within 60 seconds, while its time is still ahead and the draft has no other post |
+| `PATCH /api/account {timeZone}` | The account's time zone. `GET /api/me` answers it as `timeZone` |
+
+A post answers its state in the glossary's words: `scheduled`, `posting`, `posted`, `checking`, `failed`, and `network: 'test'` until a social account is connected. `changed` is true when the draft's words differ from the post's. A draft answers its live post as `post` (or null). A draft with a live post is not in the Drafts list or its count, and cannot be deleted until it is moved to drafts.
+
+Rules, each with a test (`apps/api/test/posts.test.ts`, `migration-0004.test.ts`):
+
+- **A person's change and the worker's claim never both win.** Change time, Move to drafts and Update post each change a post only while it is `scheduled` (Move to drafts also from `failed`), in a conditional UPDATE or under the post's row lock, the same way the claim moves it. Ten cancels raced against ten claims: each time exactly one won. Once posting has started, the answer is "Builtiz is posting this now. Nothing was changed.", or, for an edit, "The earlier version was posted. Your changes were not."
+- **Change time needs no change in the engine.** The job queued for the old time may still run; the claim then finds the post not yet due (`publish_at <= now()`) and skips it, and the fresh job claims it at the new time. Moved earlier, it posts once at the earlier time.
+- **Never at a moment the person did not choose.** A time that has passed, or is under a minute away, is refused; so is an Undo whose post time passed meanwhile.
+- **Update post uses only words the person saw.** It names the draft revision; a newer save is refused. The post's row is locked while the words are copied, so the claim either waits and posts the new words, or came first and the edit is refused.
+- **Migration 0004 keeps every earlier post.** A post whose text account names no account moves to the oldest account (or a new one with no owner), and each gets a draft of its own with its words.
+
+The publishing engine changed in three places only: the `account_id` type, the `canceled` status (which only these routes write and nothing in the engine reads), and `publish_at` to the millisecond. `publisher.ts`, `sweeper.ts`, `worker.ts` and `packages/queue` are unchanged. The load test makes real accounts and drafts for its posts.
+
+Speed, measured 21 Nov 2026 against 100,000 posts with 10,000 in one account (the middle of 5 runs): a page of the Scheduled list 1.3 ms (walks `posts_account_publish_at_idx`, reads 51 rows plus the ones of other states it passes), the Posted list 0.2 ms (the same index backwards), each list's count under 1 ms (`posts_account_status_idx`, index only), the Drafts list 2.4 ms and its count 12 ms (the account's drafts less its live posts; checking each draft against the posts took 53 ms).
 
 ## Queue
 
@@ -129,7 +168,7 @@ Rules, each with a test (`apps/api/test/sign-in.test.ts`, `accounts.test.ts`, an
 - **Changing a password always signs out the other devices,** whatever the caller asks for, and so does a reset.
 - **Guessing is slowed down** in Postgres (`auth_rate_limits`), so both API copies share the count: 5 sign-ins, 5 sign-ups and 5 password changes a minute, 3 reset or confirmation emails a minute, per caller's address. The address comes from one header that the API fills itself: behind the proxy from the proxy (taken only with the proxy's secret), otherwise from the connection. A header a caller sends is overwritten. Callers who share an address share a count: on a self-hosted copy with the web app in front and no proxy secret, that is everyone, so 5 wrong sign-ins a minute from anyone make everyone wait a minute.
 - **Drafts written before sign-in existed** belonged to the text `local`. Migration `0003_sign_in` moves them to one account with no owner. In `first-person`, the first person takes that account; on any other setting nobody does.
-- **`posts.account_id` is still text** with the default `local`, so the publishing engine and its tests did not change. The two post routes need a signed-in person, write that person's account into it and read only that account's posts. It becomes a link when posts are reworked.
+- **`posts.account_id` is a link to `accounts`** since migration 0004 (Schedule and approve). Every post route reads and changes only the signed-in person's account's posts.
 
 Email goes through one SMTP path (`mailer.ts`, nodemailer): Resend on the hosted copy, a self-hoster's own mail service elsewhere. Four emails exist, all plain text: confirm your email, reset your password, your password changed, you already have an account.
 
@@ -192,10 +231,12 @@ The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), s
 - If a delete follows a save that did not land, the unsaved text stays in the browser for up to 30 days so Undo can bring it back.
 - Both draft tables have row-level security on with no policy, set by their migration. With no policy, only the role that owns the tables (the one that ran the migration) and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner today; no test covers another role yet. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
 - The web app's tests cover its plain code: the saving rules, the shared list, the list's age groups and arrow-key moves, what the proxy passes on, and the rules of signing in and out. The screens themselves, and the proxy's route file, were checked by hand in a browser and with `curl`.
-- The claim lives on `posts`; it moves to post targets (one per connected account) when sign-in and connections exist. The first migration was regenerated on 19 Nov, which is fine only because no database is deployed yet.
+- The claim lives on `posts`, one network per post; it moves to one row per social account in the "More accounts" slice. The first migration was regenerated on 19 Nov, which is fine only because no database was deployed yet.
+- A failed post can only be moved to drafts and scheduled again; Try again comes with the first real network. Builtiz's test network, in the worker's own memory, forgets what it holds when the worker restarts, so a post left Checking across a restart ends Failed.
+- The Drafts list checks each draft for a live post as it walks; with thousands of posted drafts and few drafts left, a page reads many rows (2.4 ms with 1,456 read for 51 shown). A flag on the draft would fix that if it grows.
 - Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
 - A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet.
-- If the connection freezes while a new post is being saved, the API cannot know whether it was saved, and answers with an error. Creating a post needs a key the caller can repeat safely; it comes with the composer's API.
+- If the connection freezes while a post is being scheduled, the API cannot know whether it was saved, and answers with an error. Sending Schedule again is safe: a draft has one live post, and the second answer is the first post.
 - Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
 - The API's pg-boss client connects through the dedicated pooler in transaction mode and only sends jobs. Confirm on first deploy that sending works there.
 

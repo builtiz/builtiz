@@ -50,7 +50,7 @@ function fakeApi() {
     },
     put(draft: Partial<Draft> & { id: string }) {
       const now = stamp();
-      const full = { title: '', text: '', revision: 1, createdAt: now, updatedAt: now, ...draft };
+      const full = { title: '', text: '', revision: 1, createdAt: now, updatedAt: now, post: null, ...draft };
       drafts.set(full.id, full);
       return full;
     },
@@ -70,7 +70,7 @@ function fakeApi() {
         const existing = drafts.get(input.id);
         if (existing) return { draft: { ...existing }, existed: true };
         const now = stamp();
-        const draft = { ...input, revision: 1, createdAt: now, updatedAt: now };
+        const draft = { ...input, revision: 1, createdAt: now, updatedAt: now, post: null };
         drafts.set(input.id, draft);
         if (loseAnswer) {
           loseAnswer = false;

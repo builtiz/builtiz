@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readAccountWith } from './current-account';
 import { ACCOUNT_HEADER, createDraft, deleteDraft, listDrafts, restoreDraft, saveDraft } from './drafts-api';
 
-const draft = { id: 'd1', title: '', text: '', revision: 1, createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z' };
+const draft = { id: 'd1', title: '', text: '', revision: 1, createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z', post: null };
 
 /** Every call made, with the account it named. */
 function watchCalls() {

@@ -1,0 +1,142 @@
+/**
+ * The rules of Schedule, Update post, Change time and Move to drafts, as plain code with tests
+ * (schedule-actions.test.ts). The screens only show what these answer.
+ *
+ * The rules:
+ * - A draft is scheduled, or its post updated, only from text the API has: the saver sends what was typed
+ *   first, and the call names the revision it saved. If that save did not land, nothing is sent.
+ * - Text the API would refuse (empty, over the limit) and a time that has passed are refused here first, in
+ *   the API's own words, and asked again at the moment of the press.
+ * - Every refusal is one sentence the person can act on; the API's own sentences are shown as they are.
+ */
+
+import { SHORT_TEXT_LIMIT, type Post } from '@builtiz/contracts';
+import type { DraftSaver, Snapshot } from './draft-saver';
+import { refuseTime } from './schedule-times';
+
+export interface ActionApi {
+  schedule(draftId: string, input: { revision: number; publishAt: string }): Promise<{ post: Post; existed: boolean }>;
+  update(postId: string, revision: number): Promise<Post>;
+  changeTime(postId: string, publishAt: string): Promise<Post>;
+  cancel(postId: string): Promise<{ draftId: string }>;
+  restore(postId: string): Promise<Post>;
+}
+
+export interface ActionDeps {
+  api: ActionApi;
+  now(): number;
+  /** The sentence of a refusal, or `otherwise` when there was none (no answer). */
+  sentenceOf(problem: unknown, otherwise: string): string;
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; message: string };
+
+/** Until a social account is connected, every post goes to the test network (decided 21 Nov). */
+export const NO_SOCIAL_ACCOUNT = 'No social account is connected yet. Builtiz posts to a test network, so nothing appears on X, LinkedIn or Bluesky.';
+
+const NOTHING_SCHEDULED = 'Nothing was scheduled.';
+const NOTHING_CHANGED = 'Nothing was changed.';
+const POST_NOT_CHANGED = 'The post was not changed.';
+
+/** Why words cannot be posted, in the API's words, or null when they can. Counted as the API counts: by whole characters. */
+export function refuseText(text: string): string | null {
+  if (text.trim() === '') return 'Write something first.';
+  const over = Array.from(text).length - SHORT_TEXT_LIMIT;
+  if (over > 0) return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
+  return null;
+}
+
+type SaverView = Pick<DraftSaver, 'flush' | 'snapshot'>;
+
+/** Sends what was typed, and answers the saved revision, or null when the API does not have the newest text. */
+async function savedRevision(saver: SaverView): Promise<{ revision: number; text: string } | null> {
+  await saver.flush();
+  const after = saver.snapshot();
+  if (after.saveState !== 'saved' || after.revision === null || !after.exists) return null;
+  return { revision: after.revision, text: after.text };
+}
+
+/** Schedule: the approval of the open draft at `at`. */
+export async function scheduleDraft(deps: ActionDeps, saver: SaverView, at: number): Promise<Result<Post>> {
+  const before = saver.snapshot();
+  const words = refuseText(before.text);
+  if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
+  const time = refuseTime(at, deps.now());
+  if (time) return { ok: false, message: time };
+  const saved = await savedRevision(saver);
+  if (!saved || !before.id) return { ok: false, message: `Builtiz couldn't save this draft, so nothing was scheduled. Try again.` };
+  // Asked again: the saved text is what is approved, and the clock moved while it saved.
+  const savedWords = refuseText(saved.text);
+  if (savedWords) return { ok: false, message: `${savedWords} ${NOTHING_SCHEDULED}` };
+  const late = refuseTime(at, deps.now());
+  if (late) return { ok: false, message: late };
+  try {
+    const { post } = await deps.api.schedule(before.id, { revision: saved.revision, publishAt: new Date(at).toISOString() });
+    return { ok: true, value: post };
+  } catch (problem) {
+    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
+  }
+}
+
+/** Update post: the draft's newest words become the post's, which keeps its time. */
+export async function updateFromDraft(deps: ActionDeps, saver: SaverView, postId: string): Promise<Result<Post>> {
+  const words = refuseText(saver.snapshot().text);
+  if (words) return { ok: false, message: `${words} ${POST_NOT_CHANGED}` };
+  const saved = await savedRevision(saver);
+  if (!saved) return { ok: false, message: `Builtiz couldn't save this draft, so the post was not changed. Try again.` };
+  try {
+    return { ok: true, value: await deps.api.update(postId, saved.revision) };
+  } catch (problem) {
+    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`) };
+  }
+}
+
+/** Change time. */
+export async function moveToTime(deps: ActionDeps, postId: string, at: number): Promise<Result<Post>> {
+  const time = refuseTime(at, deps.now());
+  if (time) return { ok: false, message: time };
+  try {
+    return { ok: true, value: await deps.api.changeTime(postId, new Date(at).toISOString()) };
+  } catch (problem) {
+    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) };
+  }
+}
+
+/** Move to drafts, also the Undo of Schedule. */
+export async function moveToDrafts(deps: ActionDeps, postId: string): Promise<Result<{ draftId: string }>> {
+  try {
+    return { ok: true, value: await deps.api.cancel(postId) };
+  } catch (problem) {
+    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) };
+  }
+}
+
+/** The Undo of Move to drafts. */
+export async function undoMoveToDrafts(deps: ActionDeps, postId: string): Promise<Result<Post>> {
+  try {
+    return { ok: true, value: await deps.api.restore(postId) };
+  } catch (problem) {
+    return { ok: false, message: deps.sentenceOf(problem, "Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again.") };
+  }
+}
+
+export type MainAction = 'schedule' | 'update' | 'change_time' | null;
+export type MenuAction = 'change_time' | 'move_to_drafts';
+
+/** What the open draft's pane offers: one blue button, the "…" menu, and whether the post lacks the newest words. */
+export function paneActions(snapshot: Pick<Snapshot, 'text' | 'post'>): { main: MainAction; menu: MenuAction[]; changed: boolean } {
+  const { post } = snapshot;
+  if (!post) return { main: 'schedule', menu: [], changed: false };
+  if (post.state === 'failed') return { main: null, menu: ['move_to_drafts'], changed: false };
+  if (post.state !== 'scheduled') return { main: null, menu: [], changed: false };
+  // Compared with the words on screen, so the line appears as the person types, before the save.
+  const changed = post.text !== snapshot.text;
+  return changed ? { main: 'update', menu: ['change_time', 'move_to_drafts'], changed } : { main: 'change_time', menu: ['move_to_drafts'], changed };
+}
+
+/** What a row of the Scheduled list offers in its "…" menu. */
+export function rowActions(postState: Post['state']): MenuAction[] {
+  if (postState === 'scheduled') return ['change_time', 'move_to_drafts'];
+  if (postState === 'failed') return ['move_to_drafts'];
+  return [];
+}

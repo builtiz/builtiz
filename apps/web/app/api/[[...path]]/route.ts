@@ -91,6 +91,14 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     }
   }
 
+  if (plan.search === 'posts-list') {
+    // The list of posts takes which posts to show and a page mark. No other part of the address is passed on.
+    for (const name of ['view', 'after']) {
+      const value = request.nextUrl.searchParams.get(name);
+      if (value) target.searchParams.set(name, value);
+    }
+  }
+
   let body: string | undefined;
   if (plan.hasBody) {
     body = await readUpTo(request.body, BODY_MAX_BYTES);

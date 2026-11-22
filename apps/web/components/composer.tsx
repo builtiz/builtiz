@@ -1,16 +1,25 @@
 'use client';
 
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { toast } from 'sonner';
 import { Skeleton } from '@/components/ui/skeleton';
 import { offerUndo } from '../lib/delete-draft';
 import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
+import { actionsFor, changed as postChangedHere, moveToDraftsWithUndo, scheduled } from '../lib/post-actions';
+import { moveToTime, paneActions, refuseText, scheduleDraft, updateFromDraft } from '../lib/schedule-actions';
+import { whenWords } from '../lib/schedule-times';
+import { theSession } from '../lib/session-store';
+import { ensureZone, useTimeZone } from '../lib/time-zone';
+import { ScheduleSheet } from './schedule-sheet-lazy';
+import type { Post } from '@builtiz/contracts';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { Section } from './section';
@@ -44,7 +53,70 @@ export function Composer({ draftId }: { draftId?: string }) {
   const titleId = useId();
   const textId = useId();
   const countId = useId();
-  const { phase, saveState, title, text, exists, other } = draft;
+  const { phase, saveState, title, text, exists, other, post } = draft;
+  // Everything this pane schedules belongs to the account that opened it, as its saver does.
+  const [owner] = useState(() => theSession().account());
+  const zone = useTimeZone();
+  const [sheet, setSheet] = useState<'schedule' | 'change_time' | null>(null);
+  const [actionProblem, setActionProblem] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const offered = paneActions(draft);
+  // A refusal about the words is about the words as they were: new typing clears it.
+  useEffect(() => setActionProblem(null), [text]);
+
+  const onSchedule = useCallback(() => {
+    setActionProblem(null);
+    // Text that cannot be posted is refused before the sheet opens, in the API's own words.
+    const words = refuseText(saver.snapshot().text);
+    if (words) return setActionProblem(`${words} Nothing was scheduled.`);
+    setSheet('schedule');
+  }, [saver]);
+
+  const confirmSchedule = useCallback(
+    async (at: number): Promise<string | null> => {
+      let accountZone: string;
+      try {
+        // The first post of an account saves its zone, so every time after this has one zone to be in.
+        accountZone = await ensureZone(owner, zone.saved);
+      } catch {
+        return "Builtiz couldn't save your time zone, so nothing was scheduled. Try again.";
+      }
+      const result = await scheduleDraft(actionsFor(owner), saver, at);
+      if (!result.ok) return result.message;
+      scheduled(result.value, accountZone, owner);
+      return null;
+    },
+    [owner, saver, zone.saved],
+  );
+
+  const confirmChangeTime = useCallback(
+    async (at: number): Promise<string | null> => {
+      if (!post) return null;
+      const result = await moveToTime(actionsFor(owner), post.id, at);
+      if (!result.ok) return result.message;
+      postChangedHere(result.value);
+      toast(`Scheduled for ${whenWords(Date.parse(result.value.publishAt), zone.shown, Date.now())}.`);
+      return null;
+    },
+    [owner, post, zone.shown],
+  );
+
+  const onUpdate = useCallback(async () => {
+    if (!post || updating) return;
+    setActionProblem(null);
+    setUpdating(true);
+    const result = await updateFromDraft(actionsFor(owner), saver, post.id);
+    setUpdating(false);
+    if (!result.ok) return setActionProblem(result.message);
+    postChangedHere(result.value);
+    toast('Post updated.');
+  }, [owner, post, saver, updating]);
+
+  const onMoveToDrafts = useCallback(() => {
+    if (!post) return;
+    setActionProblem(null);
+    void moveToDraftsWithUndo(post.id, owner);
+  }, [owner, post]);
 
   const changeText = useCallback((next: string) => saver.change({ text: next }), [saver]);
 
@@ -82,10 +154,7 @@ export function Composer({ draftId }: { draftId?: string }) {
             role="alert"
             title="Builtiz couldn't load this draft"
             action={
-              <Button
-                variant="secondary"
-                onClick={() => void saver.open(draft.id)}
-              >
+              <Button variant="secondary" onClick={() => void saver.open(draft.id)}>
                 Try again
               </Button>
             }
@@ -131,32 +200,70 @@ export function Composer({ draftId }: { draftId?: string }) {
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
       <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-3 py-2">
         <Button variant="ghost" size="sm" asChild className="lg:invisible">
-          <Link href="/">
+          <Link href={post ? `/?view=${post.state === 'posted' ? 'posted' : 'scheduled'}` : '/'}>
             <ArrowLeft aria-hidden="true" />
-            All drafts
+            {post ? (post.state === 'posted' ? 'Posted' : 'Scheduled') : 'All drafts'}
           </Link>
         </Button>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {/* Seen, not read aloud: it changes on every pause in typing. A save that fails is announced by its notice. */}
           <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
             {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
-            {saveState === 'saving' || saveState === 'unsaved' ? (
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" />
-            ) : null}
+            {saveState === 'saving' || saveState === 'unsaved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" /> : null}
             {saveState === 'saving' ? 'Saving…' : null}
             {saveState === 'saved' ? 'Saved' : null}
             {saveState === 'unsaved' ? 'Not saved yet' : null}
           </span>
-          {exists ? (
+          {exists && !post ? (
             <Button variant="secondary" size="sm" disabled={deleting} onClick={() => void onDelete()}>
               Delete draft
             </Button>
           ) : null}
+          {post && post.state === 'scheduled' ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="More for this post" className="pointer-coarse:size-11">
+                  <Ellipsis aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {offered.menu.includes('change_time') ? <DropdownMenuItem onSelect={() => setSheet('change_time')}>Change time</DropdownMenuItem> : null}
+                <DropdownMenuItem onSelect={onMoveToDrafts}>Move to drafts</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+          {offered.main === 'schedule' ? (
+            <Button size="sm" onClick={onSchedule}>
+              Schedule
+            </Button>
+          ) : null}
+          {offered.main === 'update' ? (
+            <Button size="sm" aria-disabled={updating} onClick={() => void onUpdate()}>
+              {updating ? 'Updating…' : 'Update post'}
+            </Button>
+          ) : null}
+          {offered.main === 'change_time' ? (
+            <Button size="sm" onClick={() => setSheet('change_time')}>
+              Change time
+            </Button>
+          ) : null}
         </div>
       </div>
+      {post ? <PostLine post={post} changed={offered.changed} zone={zone.shown} onMoveToDrafts={onMoveToDrafts} /> : null}
+      {sheet ? (
+        <ScheduleSheet
+          open
+          onOpenChange={(open) => (open ? undefined : setSheet(null))}
+          mode={sheet}
+          zone={zone.shown}
+          current={sheet === 'change_time' && post ? Date.parse(post.publishAt) : undefined}
+          onConfirm={sheet === 'change_time' ? confirmChangeTime : confirmSchedule}
+        />
+      ) : null}
 
       {/* One calm column, as wide as a comfortable line of text. */}
       <div className="mx-auto flex w-full max-w-column flex-1 flex-col gap-4 px-5 py-8 sm:px-8 sm:py-10">
+        {actionProblem ? <Notice>{actionProblem}</Notice> : null}
         {deleteFailed ? <Notice tone="not-posted">Builtiz couldn't delete this draft. Nothing was deleted. Try again.</Notice> : null}
         {saveState === 'failed' ? (
           <Notice
@@ -231,16 +338,16 @@ export function Composer({ draftId }: { draftId?: string }) {
           </span>
           {inBrowser ? (
             <Suspense fallback={standIn}>
-          <PostEditor
-            key={draft.textReplacements}
-            initialText={text}
-            onChange={changeText}
-            limit={SHORT_LIMIT}
-            placeholder="Write what you want to say."
-            labelledBy={textId}
-            describedBy={countId}
-            autoFocus={!draftId && draft.textReplacements === 0}
-          />
+              <PostEditor
+                key={draft.textReplacements}
+                initialText={text}
+                onChange={changeText}
+                limit={SHORT_LIMIT}
+                placeholder="Write what you want to say."
+                labelledBy={textId}
+                describedBy={countId}
+                autoFocus={!draftId && draft.textReplacements === 0}
+              />
             </Suspense>
           ) : (
             standIn
@@ -263,5 +370,40 @@ export function Composer({ draftId }: { draftId?: string }) {
         </div>
       </div>
     </Section>
+  );
+}
+
+/** Where the draft's post is: its state and time, and whether it lacks the newest words. */
+function PostLine({ post, changed, zone, onMoveToDrafts }: { post: Post; changed: boolean; zone: string; onMoveToDrafts: () => void }) {
+  const now = Date.now();
+  const when = whenWords(Date.parse(post.publishAt), zone, now);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
+      {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${when}`}</Badge> : null}
+      {post.state === 'posting' ? <Badge variant="scheduled">Posting now</Badge> : null}
+      {post.state === 'checking' ? (
+        <>
+          <Badge variant="needs-you">Checking</Badge>
+          <span>We don't know yet. We are checking with the test network.</span>
+        </>
+      ) : null}
+      {post.state === 'failed' ? (
+        <>
+          <Badge variant="not-posted">Failed</Badge>
+          <span>Nothing was posted.</span>
+          <Button variant="secondary" size="sm" onClick={onMoveToDrafts}>
+            Move to drafts
+          </Button>
+        </>
+      ) : null}
+      {post.state === 'posted' ? (
+        <>
+          <Badge variant="posted">Posted</Badge>
+          <span>{whenWords(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span>
+          <span>Posted on the test network.</span>
+        </>
+      ) : null}
+      {changed ? <Badge variant="needs-you">Changes not in the post yet</Badge> : null}
+    </div>
   );
 }
