@@ -92,7 +92,7 @@ Rules, each with a test (`apps/api/test/posts.test.ts`, `migration-0004.test.ts`
 
 The publishing engine changed in three places only: the `account_id` type, the `canceled` status (which only these routes write and nothing in the engine reads), and `publish_at` to the millisecond. `publisher.ts`, `sweeper.ts`, `worker.ts` and `packages/queue` are unchanged. The load test makes real accounts and drafts for its posts.
 
-Speed, measured 21 Nov 2026 against 100,000 posts with 10,000 in one account (the middle of 5 runs): a page of the Scheduled list 1.3 ms (walks `posts_account_publish_at_idx`, reads 51 rows plus the ones of other states it passes), the Posted list 0.2 ms (the same index backwards), each list's count under 1 ms (`posts_account_status_idx`, index only), the Drafts list 2.4 ms and its count 12 ms (the account's drafts less its live posts; checking each draft against the posts took 53 ms).
+Speed, measured 21 Nov 2026 against 100,000 posts with 10,000 in one account (the middle of 5 runs): a page of the Scheduled list 1.3 ms (walks `posts_account_publish_at_idx`, reads 51 rows plus the ones of other states it passes), the Posted list 0.2 ms (the same index backwards), each list's count under 1 ms (`posts_account_status_idx`, index only), the Drafts list 2.4 ms and its count 12 ms (the account's drafts less its live posts; checking each draft against the posts took 53 ms). The Calendar's range read (`from`/`to`, 42 days), against 50,000 posts in 50 accounts: 0.6 to 1.4 ms, a bitmap scan of `posts_account_publish_at_idx` reading only that account's rows in the range.
 
 ### The Calendar in the browser
 
