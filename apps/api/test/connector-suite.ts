@@ -1,0 +1,311 @@
+import { connectors as realConnectors, type Connector } from '@builtiz/connectors';
+import { FakeConnector, startBlueskyStandIn } from '@builtiz/connectors/testing';
+import { accounts, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle, type SocialAccountRow } from '@builtiz/db';
+import { createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { guardedHttp } from '../src/networks/guarded-http.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { readTokenKeys } from '../src/networks/secrets.js';
+import { connect, disconnect, type Networks } from '../src/networks/social-accounts.js';
+import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { freshDb, queuedJobs, seedPost, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
+
+/** What a test asks the network to do with the next create call. */
+export type Step = 'lost_reply' | 'unknown_unsent' | 'limited' | 'refused' | 'takedown';
+
+/**
+ * What the shared suite needs from a network under test: a connector, a way to connect an account on it,
+ * and a ledger of what the network itself stored, so every case ends by counting the network's own records.
+ */
+export interface Harness {
+  connector: Connector;
+  /** What a person types to connect. */
+  login: { handle: string; password: string };
+  next(...steps: Step[]): void;
+  /** The pass ends early; a renewal still works. */
+  expirePass(): void;
+  /** The network refuses every renewal: the person must reconnect. */
+  endSignIn(): void;
+  creates(): number;
+  refreshes(): number;
+  /** How many records the network holds for this post's key. */
+  records(postKey: string | null): number;
+  close(): Promise<void>;
+}
+
+export async function blueskyHarness(): Promise<Harness> {
+  const stand = await startBlueskyStandIn();
+  const account = stand.addAccount('builder.test', 'abcd-efgh-ijkl-mnop', 'A builder');
+  return {
+    connector: realConnectors({ bluesky: { handleLookupUrl: stand.url, plcUrl: `${stand.url}/plc` } }).bluesky,
+    login: { handle: account.handle, password: account.appPassword },
+    next: (...steps) => stand.next(...steps.map((step) => (step === 'unknown_unsent' ? 'error_unsent' : step))),
+    expirePass: () => stand.expirePasses(),
+    endSignIn: () => stand.endSignIns(),
+    creates: () => stand.creates,
+    refreshes: () => stand.refreshes,
+    records: (postKey) => (postKey ? stand.recordsOf(account.did, postKey) : 0),
+    close: () => stand.close(),
+  };
+}
+
+export async function fakeHarness(check: 'exact' | 'none'): Promise<Harness> {
+  const fake = new FakeConnector(check);
+  return {
+    connector: fake,
+    login: { handle: 'fake.test', password: 'unused' },
+    next: (...steps) => void fake.next(...steps),
+    expirePass: () => void fake.next('expired'),
+    endSignIn: () => {
+      fake.signedIn = false;
+      fake.next('expired');
+    },
+    creates: () => fake.creates,
+    refreshes: () => fake.refreshes,
+    records: (postKey) => fake.stored.filter((key) => key === postKey).length,
+    close: async () => undefined,
+  };
+}
+
+/**
+ * The cases every network's connector must pass, run through the real publisher against real Postgres.
+ * A new network passes this suite before it posts for anyone.
+ */
+export function describeConnector(name: string, makeHarness: () => Promise<Harness>): void {
+  describe(`connector suite: ${name}`, () => {
+    let handle: DbHandle;
+    let queue: Queue;
+    let harness: Harness;
+    let networks: Networks;
+    let deps: PublisherDeps;
+    let fallback: FakeNetwork;
+
+    beforeAll(async () => {
+      handle = await freshDb();
+      queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+    });
+    afterAll(async () => {
+      await queue.stop();
+      await handle.pool.end();
+    });
+
+    /** A fresh network, a fresh Builtiz account, and one connected social account on it. */
+    async function start(): Promise<SocialAccountRow> {
+      await harness?.close();
+      harness = await makeHarness();
+      networks = {
+        keys: readTokenKeys(TEST_TOKEN_KEYS),
+        connectors: { bluesky: harness.connector },
+        base: { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() },
+      };
+      fallback = new FakeNetwork();
+      deps = { db: handle.db, network: networkRouter(handle.db, networks, fallback), queue };
+      const [account] = await handle.db.insert(accounts).values({}).returning();
+      const result = await connect(handle.db, queue, networks, account!.id, 'bluesky', harness.login);
+      if (result.kind !== 'connected') throw new Error(`connect answered ${result.kind}`);
+      return result.row;
+    }
+    afterAll(async () => harness?.close());
+
+    const newPost = async (social: SocialAccountRow, publishAt = new Date(Date.now() - 1_000)) =>
+      (await seedPost(handle, { text: 'hello from the suite', publishAt, accountId: social.accountId, socialAccountId: social.id, network: social.network })).id;
+    const row = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
+    const social = async (id: string) => (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!;
+    const exact = () => harness.connector.rules.check === 'exact';
+
+    it('lets one of ten racing deliveries post, once', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      const results = await Promise.all(Array.from({ length: 10 }, () => publishPost(deps, id)));
+      expect(results.filter((r) => r === 'posted')).toHaveLength(1);
+      expect(results.filter((r) => r === 'skipped')).toHaveLength(9);
+      expect(harness.creates()).toBe(1);
+      const post = await row(id);
+      expect(post).toMatchObject({ status: 'posted', problem: null });
+      expect(post.url).toMatch(/^https:\/\//);
+      expect(post.externalId).toBeTruthy();
+      expect(harness.records(post.postKey)).toBe(1);
+      // Nothing went to the test network.
+      expect(fallback.calls).toBe(0);
+    });
+
+    it('settles a lost reply by reading the post back, never by sending again', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      harness.next('lost_reply');
+      expect(await publishPost(deps, id)).toBe('unconfirmed');
+      expect(await publishPost(deps, id)).toBe('skipped');
+      const checked = await checkPost(deps, id);
+      const post = await row(id);
+      if (exact()) {
+        expect(checked).toBe('posted');
+        expect(post.status).toBe('posted');
+        expect(post.url).toMatch(/^https:\/\//);
+      } else {
+        // A network that cannot check leaves the post Checking; it is never called failed or sent again.
+        expect(checked).toBe('skipped');
+        expect(post.status).toBe('unconfirmed');
+      }
+      expect(harness.creates()).toBe(1);
+      expect(harness.records(post.postKey)).toBe(1);
+    });
+
+    it('fails a post whose send was unclear and that the network does not have', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      harness.next('unknown_unsent');
+      expect(await publishPost(deps, id)).toBe('unconfirmed');
+      const checked = await checkPost(deps, id);
+      const post = await row(id);
+      if (exact()) {
+        expect(checked).toBe('failed');
+        expect(post).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+      } else {
+        expect(post.status).toBe('unconfirmed');
+      }
+      expect(harness.creates()).toBe(1);
+      expect(harness.records(post.postKey)).toBe(0);
+    });
+
+    it('renews a pass that ended and posts once, saving the new pass before it is used', async () => {
+      const account = await start();
+      const [before] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
+      const id = await newPost(account);
+      harness.expirePass();
+      expect(await publishPost(deps, id)).toBe('posted');
+      expect(harness.refreshes()).toBe(1);
+      const post = await row(id);
+      expect(harness.records(post.postKey)).toBe(1);
+      const [after] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
+      expect(after!.secrets).not.toBe(before!.secrets);
+      // The next post uses the saved pass and needs no renewal.
+      const next = await newPost(account);
+      expect(await publishPost(deps, next)).toBe('posted');
+      expect(harness.refreshes()).toBe(1);
+    });
+
+    it('puts the post on hold when the network refuses the sign-in for good, with every other scheduled post of the account', async () => {
+      const account = await start();
+      const later = await newPost(account, new Date(Date.now() + 3_600_000));
+      const id = await newPost(account);
+      harness.endSignIn();
+      expect(await publishPost(deps, id)).toBe('on_hold');
+      expect(await row(id)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
+      expect(await row(later)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
+      expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting', problem: 'needs_reconnecting' });
+      expect(harness.records((await row(id)).postKey)).toBe(0);
+      const tries = await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, id));
+      expect(tries).toHaveLength(1);
+      expect(tries[0]).toMatchObject({ phase: 'done', outcome: 'auth' });
+      // A post that comes due while the account needs reconnecting calls nobody.
+      const creates = harness.creates();
+      const due = await newPost(account);
+      expect(await publishPost(deps, due)).toBe('on_hold');
+      expect(harness.creates()).toBe(creates);
+    });
+
+    it('waits until the time the network named when it is limited, and sends nothing before it', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      harness.next('limited');
+      expect(await publishPost(deps, id)).toBe('limited');
+      const post = await row(id);
+      expect(post).toMatchObject({ status: 'scheduled', problem: 'limited' });
+      expect(post.notBefore!.getTime()).toBeGreaterThan(Date.now() + 5 * 60_000);
+      // The claim refuses it until then: no second create.
+      expect(await publishPost(deps, id)).toBe('skipped');
+      expect(harness.creates()).toBe(1);
+      expect(harness.records(post.postKey)).toBe(0);
+      const jobs = await queuedJobs(handle, PUBLISH_QUEUE, id);
+      expect(jobs.at(-1)!.startAfter.getTime()).toBeGreaterThan(Date.now() + 5 * 60_000);
+    });
+
+    it('fails a post the network refuses, with our own reason, and does not try again', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      harness.next('refused');
+      expect(await publishPost(deps, id)).toBe('failed');
+      const post = await row(id);
+      expect(post).toMatchObject({ status: 'failed', problem: 'refused' });
+      expect(await publishPost(deps, id)).toBe('skipped');
+      expect(harness.creates()).toBe(1);
+      expect(harness.records(post.postKey)).toBe(0);
+    });
+
+    it('puts the post on hold when the network says the account cannot post', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      harness.next('takedown');
+      expect(await publishPost(deps, id)).toBe('on_hold');
+      expect(await row(id)).toMatchObject({ status: 'on_hold', problem: 'account_cannot_post' });
+      expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting', problem: 'account_cannot_post' });
+    });
+
+    it('sends nothing for a disconnected account: its posts are on hold, and reconnecting schedules the ones still ahead', async () => {
+      const account = await start();
+      const ahead = await newPost(account, new Date(Date.now() + 3_600_000));
+      const passed = await newPost(account, new Date(Date.now() + 1_500));
+      expect(await disconnect(handle.db, networks, account.accountId, account.id)).toEqual({ kind: 'done', onHold: 2 });
+      expect(await row(ahead)).toMatchObject({ status: 'on_hold', problem: 'disconnected' });
+      expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id))).toHaveLength(0);
+      // A job that was already on its way finds nothing to claim.
+      expect(await publishPost(deps, ahead)).toBe('skipped');
+      await new Promise((resolve) => setTimeout(resolve, 1_600));
+      const again = await connect(handle.db, queue, networks, account.accountId, 'bluesky', harness.login);
+      expect(again).toMatchObject({ kind: 'connected', scheduledAgain: 1, stillOnHold: 1 });
+      if (again.kind !== 'connected') return;
+      // The same row, not a second one.
+      expect(again.row.id).toBe(account.id);
+      expect(await row(ahead)).toMatchObject({ status: 'scheduled', problem: null });
+      // Its time passed while the account was disconnected: it waits for the person, and is never posted late unasked.
+      expect(await row(passed)).toMatchObject({ status: 'on_hold' });
+      expect(await publishPost(deps, passed)).toBe('skipped');
+      expect((await queuedJobs(handle, PUBLISH_QUEUE, ahead)).length).toBeGreaterThan(0);
+      expect(harness.creates()).toBe(0);
+    });
+
+    it('a disconnect and a claim never both win: the post is posted once or on hold, never both', async () => {
+      for (let round = 0; round < 5; round += 1) {
+        const account = await start();
+        const id = await newPost(account);
+        const [, result] = await Promise.all([disconnect(handle.db, networks, account.accountId, account.id), publishPost(deps, id)]);
+        const post = await row(id);
+        expect(['posted', 'on_hold']).toContain(post.status);
+        expect(result === 'posted' ? post.status : 'on_hold').toBe(post.status);
+        expect(harness.records(post.postKey)).toBe(post.status === 'posted' ? 1 : 0);
+      }
+    });
+
+    it('never sends a post again that an earlier try already posted', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      harness.next('lost_reply');
+      expect(await publishPost(deps, id)).toBe('unconfirmed');
+      // Something puts the post back to scheduled without a check (it should never happen; if it does, no second post).
+      await handle.db.update(posts).set({ status: 'scheduled' }).where(eq(posts.id, id));
+      const result = await publishPost(deps, id);
+      const post = await row(id);
+      if (exact()) {
+        expect(result).toBe('posted');
+        expect(harness.creates()).toBe(1);
+        expect(harness.records(post.postKey)).toBe(1);
+      }
+      // Every try used one key.
+      expect(post.postKey).toBeTruthy();
+    });
+
+    it('keeps one key for a post across tries', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      harness.next('limited');
+      await publishPost(deps, id);
+      const first = (await row(id)).postKey;
+      await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
+      expect(await publishPost(deps, id)).toBe('posted');
+      expect((await row(id)).postKey).toBe(first);
+      expect(harness.records(first)).toBe(1);
+    });
+  });
+}

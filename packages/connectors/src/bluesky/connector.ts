@@ -1,0 +1,278 @@
+import {
+  ConnectRefused,
+  HttpFailure,
+  SignInEnded,
+  type BaseContext,
+  type CallContext,
+  type Connector,
+  type Content,
+  type Found,
+  type HttpAnswer,
+  type NetworkAccount,
+  type Outcome,
+  type Prepared,
+  type Secrets,
+} from '../contract.js';
+import { buildLinkPreview } from '../link-preview.js';
+import { RULES, overLimit } from '../rules.js';
+import { BLUESKY_DEFAULTS, readHandle, resolveHandle, resolveServer, type BlueskyConfig } from './identity.js';
+import { findMarks } from './text.js';
+import { newTid } from './tid.js';
+
+/** Read 22 Nov 2026 from Bluesky's documentation and its published server code. */
+const COLLECTION = 'app.bsky.feed.post';
+/** One create call never waits longer than this. */
+const CREATE_TIMEOUT_MS = 20_000;
+const CALL_TIMEOUT_MS = 10_000;
+/** A preview image may be this large (Bluesky's limit for the image of a link preview). */
+const PREVIEW_IMAGE_BYTES = 1_000_000;
+/** The most mentions looked up for one post. */
+const MENTIONS_MAX = 10;
+/** An app password as Bluesky makes them: four groups of four. A main password never has this shape. */
+const APP_PASSWORD = /^[a-z2-7]{4}-[a-z2-7]{4}-[a-z2-7]{4}-[a-z2-7]{4}$/;
+
+type ErrorBody = { error?: string; message?: string };
+
+function body(answer: HttpAnswer): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(answer.body.toString('utf8'));
+    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The network's own words for an answer, for the log and support: its status and error name. Never a pass or a password. */
+function detail(answer: HttpAnswer): string {
+  const { error, message } = body(answer) as ErrorBody;
+  return `answered ${answer.status}${error ? ` ${error}` : ''}${message ? `: ${String(message).slice(0, 200)}` : ''}`;
+}
+
+const errorName = (answer: HttpAnswer) => String((body(answer) as ErrorBody).error ?? '');
+const bearer = (pass: string | undefined) => ({ authorization: `Bearer ${pass ?? ''}` });
+
+/** When the network asked us to come back: from its headers, at least 1 minute and at most a day away. */
+function retryAt(answer: HttpAnswer, now: Date): Date {
+  const reset = Number(answer.headers['ratelimit-reset']);
+  const after = Number(answer.headers['retry-after']);
+  let at = Number.isFinite(reset) && reset > 0 ? reset * 1000 : Number.isFinite(after) && after > 0 ? now.getTime() + after * 1000 : 0;
+  at = Math.max(at, now.getTime() + 60_000);
+  return new Date(Math.min(at, now.getTime() + 86_400_000));
+}
+
+/** When a pass ends, read from the pass itself. Undefined when it cannot be read: then the network's refusal says so. */
+function endsAt(pass: string | undefined): number | undefined {
+  try {
+    const payload: unknown = JSON.parse(Buffer.from((pass ?? '').split('.')[1] ?? '', 'base64url').toString('utf8'));
+    const exp = (payload as { exp?: unknown }).exp;
+    return typeof exp === 'number' ? exp * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Connector {
+  const xrpc = (account: Pick<NetworkAccount, 'serverUrl'>, method: string) => `${account.serverUrl}/xrpc/${method}`;
+
+  return {
+    network: 'bluesky',
+    rules: RULES.bluesky,
+    newPostKey: () => newTid(),
+
+    async connect(input, ctx) {
+      const handle = readHandle(input.handle);
+      const password = input.password.trim().toLowerCase();
+      if (!APP_PASSWORD.test(password)) throw new ConnectRefused('main_password', 'not the shape of an app password');
+      let did: string | undefined;
+      let serverUrl: string | undefined;
+      try {
+        did = await resolveHandle(handle, ctx, config);
+        if (!did) throw new ConnectRefused('handle_not_found', 'the handle leads to no account');
+        serverUrl = await resolveServer(did, handle, ctx, config);
+        if (!serverUrl) throw new ConnectRefused('handle_not_found', 'the account names no server, or not this handle');
+      } catch (error) {
+        if (error instanceof HttpFailure) throw new ConnectRefused('network_unreachable', error.message);
+        throw error;
+      }
+      let answer: HttpAnswer;
+      try {
+        answer = await ctx.http.request({
+          method: 'POST',
+          url: `${serverUrl}/xrpc/com.atproto.server.createSession`,
+          json: { identifier: did, password },
+          timeoutMs: CALL_TIMEOUT_MS,
+          maxBytes: 100_000,
+        });
+      } catch (error) {
+        if (error instanceof HttpFailure) throw new ConnectRefused('network_unreachable', error.message);
+        throw error;
+      }
+      if (answer.status !== 200) {
+        const name = errorName(answer);
+        if (answer.status === 429) throw new ConnectRefused('limited', detail(answer));
+        if (name === 'AuthFactorTokenRequired') throw new ConnectRefused('main_password', detail(answer));
+        if (name.startsWith('Account')) throw new ConnectRefused('account_cannot_post', detail(answer));
+        if (answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(answer));
+        throw new ConnectRefused('app_password_refused', detail(answer));
+      }
+      const session = body(answer);
+      if (session.did !== did || typeof session.accessJwt !== 'string' || typeof session.refreshJwt !== 'string') {
+        throw new ConnectRefused('network_unreachable', 'the sign-in answer was not for this account');
+      }
+      if (session.active === false) throw new ConnectRefused('account_cannot_post', `the account is ${String(session.status ?? 'not active')}`);
+      const account: NetworkAccount = { networkAccountId: did, handle: typeof session.handle === 'string' ? session.handle : handle, name: '', serverUrl };
+      // The name the person shows on Bluesky. Nice to have: a failure here never stops a connect.
+      try {
+        const url = new URL(xrpc(account, 'app.bsky.actor.getProfile'));
+        url.searchParams.set('actor', did);
+        const profile = await ctx.http.request({ method: 'GET', url: url.toString(), headers: bearer(session.accessJwt), timeoutMs: 5_000, maxBytes: 100_000 });
+        const name = body(profile).displayName;
+        if (profile.status === 200 && typeof name === 'string') account.name = Array.from(name.trim()).slice(0, 100).join('');
+      } catch {
+        // No name.
+      }
+      return { account, secrets: { accessJwt: session.accessJwt, refreshJwt: session.refreshJwt } };
+    },
+
+    needsRefresh(secrets, now) {
+      const end = endsAt(secrets.accessJwt);
+      return end !== undefined && end - now.getTime() < 5 * 60_000;
+    },
+
+    async refresh(account, secrets, ctx) {
+      const answer = await ctx.http.request({
+        method: 'POST',
+        url: xrpc(account, 'com.atproto.server.refreshSession'),
+        headers: bearer(secrets.refreshJwt),
+        timeoutMs: CALL_TIMEOUT_MS,
+        maxBytes: 100_000,
+      });
+      if (answer.status !== 200) {
+        const name = errorName(answer);
+        if (name.startsWith('Account')) throw new SignInEnded('account_cannot_post', detail(answer));
+        if (name === 'ExpiredToken' || name === 'InvalidToken' || answer.status === 401) throw new SignInEnded('needs_reconnecting', detail(answer));
+        throw new Error(`refresh ${detail(answer)}`);
+      }
+      const session = body(answer);
+      if (typeof session.accessJwt !== 'string' || typeof session.refreshJwt !== 'string') throw new Error('refresh answered no pass');
+      if (session.active === false) throw new SignInEnded('account_cannot_post', `the account is ${String(session.status ?? 'not active')}`);
+      return { accessJwt: session.accessJwt, refreshJwt: session.refreshJwt };
+    },
+
+    async signOut(account, secrets, ctx) {
+      try {
+        await ctx.http.request({ method: 'POST', url: xrpc(account, 'com.atproto.server.deleteSession'), headers: bearer(secrets.refreshJwt), timeoutMs: 5_000, maxBytes: 10_000 });
+      } catch {
+        // The pass is deleted on our side whatever Bluesky answers.
+      }
+    },
+
+    async prepare(ctx, content, signal) {
+      if (overLimit('bluesky', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Bluesky takes' };
+      const marks = findMarks(content.text);
+      const facets: unknown[] = [];
+      let lookedUp = 0;
+      for (const mark of marks) {
+        const index = { byteStart: mark.byteStart, byteEnd: mark.byteEnd };
+        if (mark.kind === 'link') facets.push({ index, features: [{ $type: 'app.bsky.richtext.facet#link', uri: mark.uri }] });
+        if (mark.kind === 'tag') facets.push({ index, features: [{ $type: 'app.bsky.richtext.facet#tag', tag: mark.tag }] });
+        if (mark.kind === 'mention' && lookedUp < MENTIONS_MAX) {
+          lookedUp += 1;
+          // A handle that leads nowhere stays plain text, as Bluesky's own app leaves it.
+          const did = await resolveHandle(mark.handle, ctx, config).catch(() => undefined);
+          if (did) facets.push({ index, features: [{ $type: 'app.bsky.richtext.facet#mention', did }] });
+        }
+      }
+      const record: Record<string, unknown> = { $type: COLLECTION, text: content.text };
+      if (facets.length > 0) record.facets = facets;
+
+      // The link preview, for the first link. Bluesky builds none itself. A page that gives nothing means no preview.
+      const first = marks.find((mark) => mark.kind === 'link');
+      if (first?.kind === 'link') {
+        const preview = await buildLinkPreview(ctx.http, first.uri, PREVIEW_IMAGE_BYTES, signal);
+        if (preview) {
+          const external: Record<string, unknown> = { uri: preview.uri, title: preview.title, description: preview.description };
+          if (preview.image) {
+            try {
+              const upload = await ctx.http.request({
+                method: 'POST',
+                url: xrpc(ctx.account, 'com.atproto.repo.uploadBlob'),
+                headers: { ...bearer(ctx.secrets.accessJwt), 'content-type': preview.image.mimeType },
+                bytes: preview.image.bytes,
+                timeoutMs: CALL_TIMEOUT_MS,
+                maxBytes: 100_000,
+                ...(signal ? { signal } : {}),
+              });
+              const blob = body(upload).blob;
+              if (upload.status === 200 && blob) external.thumb = blob;
+            } catch {
+              // No image: the preview still has its words.
+            }
+          }
+          record.embed = { $type: 'app.bsky.embed.external', external };
+        }
+      }
+      return { prepared: { record } };
+    },
+
+    async publish(ctx, prepared, postKey, signal): Promise<Outcome> {
+      const record = { ...(prepared.record as Record<string, unknown>), createdAt: ctx.now().toISOString() };
+      let answer: HttpAnswer;
+      try {
+        answer = await ctx.http.request({
+          method: 'POST',
+          url: xrpc(ctx.account, 'com.atproto.repo.createRecord'),
+          headers: bearer(ctx.secrets.accessJwt),
+          json: { repo: ctx.account.networkAccountId, collection: COLLECTION, rkey: postKey, record },
+          timeoutMs: CREATE_TIMEOUT_MS,
+          maxBytes: 100_000,
+          ...(signal ? { signal } : {}),
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
+      }
+      return classifyCreate(answer, ctx.account, postKey, ctx.now());
+    },
+
+    async findPost(ctx, postKey): Promise<Found | 'absent'> {
+      const url = new URL(xrpc(ctx.account, 'com.atproto.repo.getRecord'));
+      url.searchParams.set('repo', ctx.account.networkAccountId);
+      url.searchParams.set('collection', COLLECTION);
+      url.searchParams.set('rkey', postKey);
+      // This read needs no sign-in, so it works even when the account needs reconnecting.
+      const answer = await ctx.http.request({ method: 'GET', url: url.toString(), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 200_000 });
+      if (answer.status === 200) return found(ctx.account, postKey);
+      // Only this exact answer means "no such post". Anything else is a read that failed, and is tried again.
+      if (answer.status === 400 && errorName(answer) === 'RecordNotFound') return 'absent';
+      throw new Error(`read ${detail(answer)}`);
+    },
+  };
+}
+
+function found(account: NetworkAccount, postKey: string): Found {
+  return {
+    externalId: `at://${account.networkAccountId}/${COLLECTION}/${postKey}`,
+    // The permanent id, not the handle, so the link still works after the person changes their handle.
+    url: `https://bsky.app/profile/${account.networkAccountId}/post/${postKey}`,
+  };
+}
+
+/**
+ * What each answer to a create means for the post. Bluesky answers a refused
+ * sign-in and a limit before it writes anything; a 500 is also what a used key
+ * answers, so every 5xx goes to the check and is never sent again unchecked.
+ */
+export function classifyCreate(answer: HttpAnswer, account: NetworkAccount, postKey: string, now: Date): Outcome {
+  const name = errorName(answer);
+  const text = detail(answer);
+  if (answer.status >= 200 && answer.status < 300) return { kind: 'posted', ...found(account, postKey) };
+  if (answer.status === 429) return { kind: 'limited', retryAt: retryAt(answer, now), detail: text };
+  if (answer.status >= 500) return { kind: 'unknown', detail: text };
+  if (name === 'ExpiredToken' || name === 'InvalidToken') return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: text };
+  if (name.startsWith('Account')) return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: text };
+  if (answer.status === 401 || name === 'AuthMissing' || name === 'AuthenticationRequired') {
+    return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
+  }
+  return { kind: 'rejected', problem: 'refused', detail: text };
+}

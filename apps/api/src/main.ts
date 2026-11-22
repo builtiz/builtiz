@@ -2,6 +2,7 @@ import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
 import { port, requireEnv } from './config.js';
+import { createNetworks } from './networks/networks.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { readSignInConfig } from './sign-in/config.js';
@@ -12,6 +13,7 @@ async function main(): Promise<void> {
   // Read first, so a bad value stops the start before anything connects.
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
   const signInConfig = readSignInConfig(process.env);
+  const networks = createNetworks();
   // A person is waiting on the API, so it gives up sooner than the worker does.
   const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api', { connectionTimeoutMs: 2_000, queryTimeoutMs: 12_000 });
   // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.
@@ -20,7 +22,7 @@ async function main(): Promise<void> {
   // With no mail settings nothing asks for an email to be sent, so the mailer that only keeps them is never used.
   const mailer = signInConfig.mail ? smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from) : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer });
-  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer });
+  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks });
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
   setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();
@@ -35,6 +37,7 @@ async function main(): Promise<void> {
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
   process.once('SIGINT', () => void shutdown('SIGINT'));
 
+  if (!networks.keys) console.log('[api] TOKEN_KEYS is not set: social accounts are turned off');
   await app.listen(port(), '0.0.0.0');
   console.log(`[api] listening on ${port()}`);
 }

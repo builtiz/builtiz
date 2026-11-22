@@ -3,6 +3,9 @@ import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
+import { networkRouter } from './networks/network-router.js';
+import { createNetworks } from './networks/networks.js';
+import { renewQuietSignIns } from './networks/social-accounts.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { waitForDatabase } from './startup.js';
@@ -36,10 +39,11 @@ async function main(): Promise<void> {
         applicationName: 'builtiz-worker-queue',
       }),
   });
-  // Only fake networks exist today. FAKE_NETWORK_URL points the worker at the
-  // out-of-process fake network the load test runs.
+  // A post with a social account goes to that account's network. A post with none goes to Builtiz's test
+  // network: in memory, or the out-of-process one the load test runs when FAKE_NETWORK_URL is set.
   const fakeNetworkUrl = process.env.FAKE_NETWORK_URL;
-  const network = fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork();
+  const networks = createNetworks();
+  const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const deps: PublisherDeps = { db, network, queue, paused: () => paused };
 
   await queue.startPublishWorker(async ({ postId }, signal) => {
@@ -53,6 +57,9 @@ async function main(): Promise<void> {
   await queue.startSweeper(async () => {
     const result = await sweep(deps);
     await recordRun(db, 'sweep', SWEEP_SECONDS);
+    // Sign-ins nobody used for 30 days are renewed here, so they never run out.
+    const quiet = await renewQuietSignIns(db, networks);
+    if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
   });
   // The status check reads this heartbeat to tell that the worker is alive.

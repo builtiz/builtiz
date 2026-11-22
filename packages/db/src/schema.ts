@@ -12,10 +12,13 @@ const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`)
  * a new state is then an ordinary migration (docs/publishing-core.md).
  * `canceled` (moved back to drafts, or undone) is written only from `scheduled`
  * or `failed` with a conditional UPDATE, so a cancel and a claim never both win.
+ * `on_hold` (Connect Bluesky, 22 Nov): the post waits because its social account
+ * needs reconnecting or was disconnected; `problem` says which. Nothing is sent
+ * while it waits. Reconnecting schedules it again if its time is still ahead.
  */
-export const POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed', 'canceled'] as const;
+export const POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed', 'canceled', 'on_hold'] as const;
 /** The states in which a post still belongs to its draft: everything but `canceled`. A draft has at most one such post. */
-export const LIVE_POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed'] as const;
+export const LIVE_POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed', 'on_hold'] as const;
 export type PostStatus = (typeof POST_STATUSES)[number];
 
 export const posts = pgTable(
@@ -31,7 +34,19 @@ export const posts = pgTable(
       .notNull()
       .references(() => drafts.id, { onDelete: 'cascade' }),
     text: text('text').notNull(),
+    /** The network's name: `bluesky`, or `fake` for Builtiz's own test network (a post with no social account). */
     network: text('network').notNull().default('fake'),
+    /** The social account the post goes to. Empty means the test network: nothing appears anywhere. */
+    socialAccountId: uuid('social_account_id').references(() => socialAccounts.id),
+    /**
+     * The key Builtiz chose for the post at the network, saved before anything is sent, so a post whose
+     * reply was lost is found again by exactly this key. Bluesky: the record key.
+     */
+    postKey: text('post_key'),
+    /** The address of the post on the network, once it is posted. */
+    url: text('url'),
+    /** Why the post failed or is on hold, as one of our own codes (`PROBLEMS` in packages/connectors). The person sees our sentence for it. */
+    problem: text('problem'),
     status: text('status').$type<PostStatus>().notNull().default('scheduled'),
     /** Kept to the millisecond, so a page of the Scheduled list ends exactly where the next begins. */
     publishAt: timestamp('publish_at', { withTimezone: true, precision: 3 }).notNull(),
@@ -58,6 +73,8 @@ export const posts = pgTable(
     index('posts_account_publish_at_idx').on(t.accountId, t.publishAt, t.id),
     // The lists' counts, and the Drafts count, read this index alone (measured: under 1 ms for 10,000 posts).
     index('posts_account_status_idx').on(t.accountId, t.status),
+    // A social account's waiting posts: put on hold at a disconnect, scheduled again at a reconnect.
+    index('posts_social_account_status_idx').on(t.socialAccountId, t.status).where(sql`${t.socialAccountId} is not null`),
   ],
 );
 
@@ -70,7 +87,8 @@ export const posts = pgTable(
 export const ATTEMPT_PHASES = ['preparing', 'sending', 'done', 'abandoned'] as const;
 export type AttemptPhase = (typeof ATTEMPT_PHASES)[number];
 
-export const ATTEMPT_OUTCOMES = ['posted', 'not_sent', 'rejected', 'unknown'] as const;
+/** `auth`: the network refused our sign-in before writing anything. `limited`: it asked us to wait, before writing anything. */
+export const ATTEMPT_OUTCOMES = ['posted', 'not_sent', 'rejected', 'unknown', 'auth', 'limited'] as const;
 export type AttemptOutcome = (typeof ATTEMPT_OUTCOMES)[number];
 
 export const publishAttempts = pgTable(
@@ -242,6 +260,64 @@ export const memberships = pgTable(
   ],
 ).enableRLS();
 
+/**
+ * A person's account on a network, connected to Builtiz so it can post there.
+ * People see these as "Social accounts". The sign-in Builtiz holds for one is
+ * never on this row: it is in `social_account_secrets`, encrypted.
+ */
+export const SOCIAL_NETWORKS = ['bluesky'] as const;
+export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
+/** connected: Builtiz can post. needs_reconnecting: the network refused our sign-in. disconnected: the person disconnected it. */
+export const SOCIAL_ACCOUNT_STATUSES = ['connected', 'needs_reconnecting', 'disconnected'] as const;
+export type SocialAccountStatus = (typeof SOCIAL_ACCOUNT_STATUSES)[number];
+
+export const socialAccounts = pgTable(
+  'social_accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Whose it is. */
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    /** The account's permanent id at the network. A handle can change; this cannot. */
+    networkAccountId: text('network_account_id').notNull(),
+    /** The @name people know the account by, without the @. */
+    handle: text('handle').notNull(),
+    /** The name the person shows on the network. May be empty. */
+    name: text('name').notNull().default(''),
+    /** Where the account's data lives at the network (Bluesky: the person's own server). */
+    serverUrl: text('server_url').notNull().default(''),
+    status: text('status').$type<SocialAccountStatus>().notNull().default('connected'),
+    /** Why it needs reconnecting, as one of our own codes. Empty while connected. */
+    problem: text('problem'),
+    connectedAt: timestamp('connected_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('social_accounts_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
+    check('social_accounts_status_check', sql`${t.status} in (${oneOf(SOCIAL_ACCOUNT_STATUSES)})`),
+    // Connecting the same account again is a reconnect of this row, never a second row.
+    uniqueIndex('social_accounts_account_network_idx').on(t.accountId, t.network, t.networkAccountId),
+  ],
+).enableRLS();
+
+/**
+ * The sign-in Builtiz holds for one social account, encrypted (AES-256-GCM,
+ * bound to this row). Read only by the code that posts and renews; no route
+ * ever answers it. Deleted when the person disconnects. A Bluesky app password
+ * is never stored: only the pass Bluesky gave for it.
+ */
+export const socialAccountSecrets = pgTable('social_account_secrets', {
+  socialAccountId: uuid('social_account_id')
+    .primaryKey()
+    .references(() => socialAccounts.id, { onDelete: 'cascade' }),
+  secrets: text('secrets').notNull(),
+  /** When the sign-in was last renewed. A sign-in not renewed for 30 days is renewed quietly, so it never runs out. */
+  renewedAt: timestamp('renewed_at', { withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
+
 /** The longest title and text a draft can hold. The API refuses longer ones in plain words; these are the backstop. */
 export const DRAFT_TITLE_MAX = 120;
 export const DRAFT_TEXT_MAX = 10_000;
@@ -317,3 +393,4 @@ export type DraftRow = typeof drafts.$inferSelect;
 export type DraftTextRow = typeof draftTexts.$inferSelect;
 export type AuthUser = typeof authUsers.$inferSelect;
 export type Account = typeof accounts.$inferSelect;
+export type SocialAccountRow = typeof socialAccounts.$inferSelect;

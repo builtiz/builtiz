@@ -1,0 +1,303 @@
+import {
+  ConnectRefused,
+  SignInEnded,
+  type BaseContext,
+  type Connector,
+  type Network,
+  type NetworkAccount,
+  type Problem,
+  type Secrets,
+} from '@builtiz/connectors';
+import { inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
+import type { Queue } from '@builtiz/queue';
+import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
+import type { TokenKeys } from './secrets.js';
+
+/**
+ * Social accounts: a person's account on a network, connected so Builtiz can
+ * post there. This file is the only one that reads or writes the stored
+ * sign-in. Nothing here ever logs it or answers it.
+ */
+export interface Networks {
+  connectors: Record<Network, Connector>;
+  /** Undefined when `TOKEN_KEYS` is not set: nothing can be connected. */
+  keys: TokenKeys | undefined;
+  base: BaseContext;
+}
+
+const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
+
+export const asNetworkAccount = (row: SocialAccountRow): NetworkAccount => ({
+  networkAccountId: row.networkAccountId,
+  handle: row.handle,
+  name: row.name,
+  serverUrl: row.serverUrl,
+});
+
+export type ConnectResult =
+  | {
+      kind: 'connected';
+      row: SocialAccountRow;
+      /** Posts that were on hold and are scheduled again, and the time of the first of them. */
+      scheduledAgain: number;
+      nextAt: Date | null;
+      /** Posts still on hold, because their time passed while the account could not post. */
+      stillOnHold: number;
+    }
+  | { kind: 'refused'; problem: ConnectRefused['problem'] }
+  | { kind: 'turned_off' };
+
+/**
+ * Connect, and Reconnect: the same call. The network checks the handle and the
+ * app password; then, in one transaction, the account's row is written (the
+ * same row when this network account was connected before), its sign-in is
+ * stored encrypted, and its posts on hold whose time is still ahead are
+ * scheduled again, each with its job. The app password itself is never stored.
+ */
+export async function connect(
+  db: Database,
+  queue: Pick<Queue, 'schedulePublish'>,
+  networks: Networks,
+  accountId: string,
+  network: Network,
+  input: { handle: string; password: string },
+): Promise<ConnectResult> {
+  const { keys } = networks;
+  if (!keys) return { kind: 'turned_off' };
+  let connected: { account: NetworkAccount; secrets: Secrets };
+  try {
+    connected = await networks.connectors[network].connect(input, networks.base);
+  } catch (error) {
+    if (error instanceof ConnectRefused) {
+      console.log(`[social-accounts] connect refused: ${error.problem} (${error.message})`);
+      return { kind: 'refused', problem: error.problem };
+    }
+    throw error;
+  }
+  const { account, secrets } = connected;
+  return inTransaction(db, async ({ db: tx, executor }) => {
+    const values = { handle: account.handle, name: account.name, serverUrl: account.serverUrl, status: 'connected' as const, problem: null, disconnectedAt: null };
+    const [row] = await tx
+      .insert(socialAccounts)
+      .values({ accountId, network, networkAccountId: account.networkAccountId, ...values })
+      .onConflictDoUpdate({
+        target: [socialAccounts.accountId, socialAccounts.network, socialAccounts.networkAccountId],
+        // "Connected since" starts again only when the account was disconnected in between.
+        set: { ...values, connectedAt: sql`case when ${socialAccounts.status} = 'disconnected' then now() else ${socialAccounts.connectedAt} end` },
+      })
+      .returning();
+    if (!row) throw new Error('The social account could not be saved.');
+    const encrypted = keys.encrypt(JSON.stringify(secrets), boundTo(row.id));
+    await tx
+      .insert(socialAccountSecrets)
+      .values({ socialAccountId: row.id, secrets: encrypted })
+      .onConflictDoUpdate({ target: socialAccountSecrets.socialAccountId, set: { secrets: encrypted, renewedAt: sql`now()` } });
+    // Posts on hold whose time is still ahead post at their time. Those whose time passed wait for the person:
+    // Builtiz never posts at a moment the person did not choose.
+    const again = await tx
+      .update(posts)
+      .set({ status: 'scheduled', problem: null, notBefore: null })
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), sql`${posts.publishAt} > now()`))
+      .returning({ id: posts.id, publishAt: posts.publishAt });
+    for (const post of again) await queue.schedulePublish(post.id, accountId, post.publishAt, executor);
+    const [held] = await tx
+      .select({ total: sql<number>`count(*)::int` })
+      .from(posts)
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold')));
+    const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+    return { kind: 'connected', row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0 };
+  });
+}
+
+/**
+ * Disconnect: the stored sign-in is deleted, the account's scheduled posts go on hold (they are kept, and
+ * connecting the same account again schedules them), and the network is asked to end the sign-in too.
+ */
+export async function disconnect(db: Database, networks: Networks, accountId: string, id: string): Promise<{ kind: 'done'; onHold: number } | { kind: 'not_found' }> {
+  const result = await inTransaction(db, async ({ db: tx }) => {
+    const [row] = await tx
+      .update(socialAccounts)
+      .set({ status: 'disconnected', problem: null, disconnectedAt: sql`now()` })
+      .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')))
+      .returning();
+    if (!row) return undefined;
+    const [stored] = await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id)).returning({ secrets: socialAccountSecrets.secrets });
+    const held = await holdScheduled(tx, id, 'disconnected');
+    return { row, stored: stored?.secrets, onHold: held };
+  });
+  if (!result) return { kind: 'not_found' };
+  // After our own copy is gone: ask the network to end the sign-in. Its answer changes nothing here.
+  if (result.stored && networks.keys) {
+    try {
+      const secrets = JSON.parse(networks.keys.decrypt(result.stored, boundTo(id))) as Secrets;
+      await networks.connectors[result.row.network].signOut(asNetworkAccount(result.row), secrets, networks.base);
+    } catch {
+      // Nothing to do: the sign-in is no longer stored here.
+    }
+  }
+  return { kind: 'done', onHold: result.onHold };
+}
+
+/** Puts a social account's scheduled posts on hold. A post the worker has already claimed is left to the worker. */
+async function holdScheduled(tx: TxDatabase, socialAccountId: string, problem: Problem): Promise<number> {
+  const held = await tx
+    .update(posts)
+    .set({ status: 'on_hold', problem })
+    .where(and(eq(posts.socialAccountId, socialAccountId), eq(posts.status, 'scheduled')))
+    .returning({ id: posts.id });
+  return held.length;
+}
+
+/**
+ * The network refused our sign-in for good: the account needs reconnecting, and its scheduled posts go on
+ * hold now, so the person sees all of them at once instead of one at each post's time.
+ */
+export async function markNeedsReconnecting(db: Database, socialAccountId: string, problem: Extract<Problem, 'needs_reconnecting' | 'account_cannot_post'>): Promise<void> {
+  await inTransaction(db, async ({ db: tx }) => {
+    const [row] = await tx
+      .update(socialAccounts)
+      .set({ status: 'needs_reconnecting', problem })
+      .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.status, 'connected')))
+      .returning({ id: socialAccounts.id });
+    if (row) await holdScheduled(tx, socialAccountId, problem);
+  });
+}
+
+/** A social account by id, whoever's it is. For the publishing engine only, which works from a post's own row. */
+export async function readForPosting(db: Database, socialAccountId: string): Promise<SocialAccountRow | undefined> {
+  const [row] = await db.select().from(socialAccounts).where(eq(socialAccounts.id, socialAccountId));
+  return row;
+}
+
+/**
+ * The account's sign-in, renewed first when it is about to end (or when `after` names a pass the network
+ * just refused as ended). One renewal at a time per account: the row is locked, read again, renewed and
+ * saved before anyone uses it, so a pass that the network replaced is never lost to a race.
+ * Throws `SignInEnded` when the network refuses the renewal for good; answers undefined when no sign-in is stored.
+ */
+export async function freshSecrets(db: Database, networks: Networks, row: SocialAccountRow, after?: Secrets): Promise<Secrets | undefined> {
+  const { keys } = networks;
+  if (!keys) return undefined;
+  const connector = networks.connectors[row.network];
+  return inTransaction(db, async ({ db: tx }) => {
+    const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update');
+    if (!stored) return undefined;
+    const secrets = JSON.parse(keys.decrypt(stored.secrets, boundTo(row.id))) as Secrets;
+    const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
+    if (refusedIsStale) return secrets;
+    if (after === undefined && !connector.needsRefresh(secrets, networks.base.now())) return secrets;
+    const renewed = await connector.refresh(asNetworkAccount(row), secrets, networks.base);
+    await tx
+      .update(socialAccountSecrets)
+      .set({ secrets: keys.encrypt(JSON.stringify(renewed), boundTo(row.id)), renewedAt: sql`now()` })
+      .where(eq(socialAccountSecrets.socialAccountId, row.id));
+    return renewed;
+  });
+}
+
+/** How long a sign-in may go without being renewed before Builtiz renews it quietly. Bluesky's lasts 90 days. */
+const RENEW_AFTER_DAYS = 30;
+
+/**
+ * Renews sign-ins that were not used for 30 days, so an account a person posts to rarely never needs
+ * reconnecting only because time passed. A refusal for good marks the account; any other failure waits for the next run.
+ */
+export async function renewQuietSignIns(db: Database, networks: Networks, limit = 20): Promise<{ renewed: number; ended: number }> {
+  if (!networks.keys) return { renewed: 0, ended: 0 };
+  const due = await db
+    .select({ account: socialAccounts })
+    .from(socialAccountSecrets)
+    .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
+    .where(and(eq(socialAccounts.status, 'connected'), sql`${socialAccountSecrets.renewedAt} < now() - make_interval(days => ${RENEW_AFTER_DAYS})`))
+    .orderBy(asc(socialAccountSecrets.renewedAt))
+    .limit(limit);
+  let renewed = 0;
+  let ended = 0;
+  for (const { account } of due) {
+    try {
+      // Naming an impossible "refused" pass would skip the renewal; naming none renews only when due. Force it:
+      const keys = networks.keys;
+      await inTransaction(db, async ({ db: tx }) => {
+        const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id)).for('update', { skipLocked: true });
+        if (!stored) return;
+        const secrets = JSON.parse(keys.decrypt(stored.secrets, boundTo(account.id))) as Secrets;
+        const fresh = await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, networks.base);
+        await tx
+          .update(socialAccountSecrets)
+          .set({ secrets: keys.encrypt(JSON.stringify(fresh), boundTo(account.id)), renewedAt: sql`now()` })
+          .where(eq(socialAccountSecrets.socialAccountId, account.id));
+        renewed += 1;
+      });
+    } catch (error) {
+      if (error instanceof SignInEnded) {
+        await markNeedsReconnecting(db, account.id, error.problem);
+        ended += 1;
+      } else {
+        console.error(`[social-accounts] a quiet renewal failed and will be tried again: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+  return { renewed, ended };
+}
+
+export interface ListedAccount {
+  row: SocialAccountRow;
+  onHold: number;
+}
+
+/**
+ * The account's social accounts, oldest first: every connected one and every one that needs reconnecting,
+ * and a disconnected one only while it still has posts on hold (so the person sees why they wait).
+ */
+export async function list(db: Database | TxDatabase, accountId: string): Promise<{ accounts: ListedAccount[]; onTestNetwork: number }> {
+  // Written with the tables' names: inside a one-table read, Drizzle leaves the table off a column, and `id` would then be the post's.
+  const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold')`;
+  const rows = await db
+    .select({ row: socialAccounts, onHold })
+    .from(socialAccounts)
+    .where(eq(socialAccounts.accountId, accountId))
+    .orderBy(asc(socialAccounts.createdAt), asc(socialAccounts.id));
+  const [waiting] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(posts)
+    .where(and(eq(posts.accountId, accountId), eq(posts.status, 'scheduled'), isNull(posts.socialAccountId)));
+  return {
+    accounts: rows.filter(({ row, onHold: held }) => row.status !== 'disconnected' || held > 0),
+    onTestNetwork: waiting?.total ?? 0,
+  };
+}
+
+/** The social account a new post goes to when the caller names none: the oldest connected one, or none (the test network). */
+export async function defaultFor(db: Database | TxDatabase, accountId: string): Promise<SocialAccountRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.status, 'connected')))
+    .orderBy(asc(socialAccounts.createdAt), asc(socialAccounts.id))
+    .limit(1);
+  return row;
+}
+
+/** One of the account's social accounts, while it is connected. */
+export async function readConnected(db: Database | TxDatabase, accountId: string, id: string): Promise<SocialAccountRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), eq(socialAccounts.status, 'connected')));
+  return row;
+}
+
+/**
+ * "Post them on Bluesky": the account's scheduled posts that go to the test network are set to post on this
+ * social account, at their own times. Only posts still scheduled move; the publish job each already has posts it.
+ */
+export async function adoptTestPosts(db: Database, accountId: string, id: string): Promise<{ kind: 'done'; moved: number } | { kind: 'not_found' }> {
+  const account = await readConnected(db, accountId, id);
+  if (!account) return { kind: 'not_found' };
+  const moved = await db
+    .update(posts)
+    .set({ socialAccountId: account.id, network: account.network })
+    .where(and(eq(posts.accountId, accountId), eq(posts.status, 'scheduled'), isNull(posts.socialAccountId)))
+    .returning({ id: posts.id });
+  return { kind: 'done', moved: moved.length };
+}

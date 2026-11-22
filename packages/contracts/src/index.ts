@@ -58,7 +58,7 @@ export const POST_NOW_SECONDS = 15;
  * Where a post is, in the words people see (docs/ui-copy.md): Scheduled, Posting now, Posted, Checking, Failed.
  * The API answers these, never the database's own names for them.
  */
-export const POST_STATES = ['scheduled', 'posting', 'posted', 'checking', 'failed'] as const;
+export const POST_STATES = ['scheduled', 'posting', 'posted', 'checking', 'failed', 'on_hold'] as const;
 export type PostState = (typeof POST_STATES)[number];
 
 /** A post as the API answers it: what was approved from a draft, and when it posts. */
@@ -72,11 +72,77 @@ export interface Post {
   state: PostState;
   publishAt: string;
   postedAt: string | null;
-  /** Until a social account is connected every post goes to Builtiz's test network, and nothing appears on X, LinkedIn or Bluesky. */
-  network: 'test';
+  /** Where the post goes. `test` is Builtiz's test network: the post has no social account, and nothing appears on X, LinkedIn or Bluesky. */
+  network: PostNetwork;
+  /** The social account the post goes to. Null on the test network. */
+  socialAccount: PostSocialAccount | null;
+  /** The post's address on its network, once it is posted. */
+  url: string | null;
+  /** Why the post failed, is on hold, or waits: one of our own codes. The web app has a sentence for each. */
+  problem: PostProblem | null;
   /** True when the draft's words differ from the post's: the person has changes they have not approved yet. */
   changed: boolean;
 }
+
+/** The networks a social account can be on, and `test`, Builtiz's own test network. */
+export const SOCIAL_NETWORKS = ['bluesky'] as const;
+export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
+export type PostNetwork = SocialNetwork | 'test';
+
+/** The social account of a post, as much as a list needs to name it. */
+export interface PostSocialAccount {
+  id: string;
+  network: SocialNetwork;
+  /** The @name, without the @. */
+  handle: string;
+  state: SocialAccountState;
+}
+
+/** Why a post failed, is on hold, or waits. Never a network's own text. */
+export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check'] as const;
+export type PostProblem = (typeof POST_PROBLEMS)[number];
+
+/** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */
+export const SOCIAL_ACCOUNT_STATES = ['connected', 'needs_reconnecting', 'disconnected'] as const;
+export type SocialAccountState = (typeof SOCIAL_ACCOUNT_STATES)[number];
+
+/** A social account as the API answers it. What Builtiz holds to post as the person is never part of an answer. */
+export interface SocialAccount {
+  id: string;
+  network: SocialNetwork;
+  handle: string;
+  /** The name the person shows on the network. May be empty. */
+  name: string;
+  state: SocialAccountState;
+  /** Why it needs reconnecting. Null while connected. */
+  problem: 'needs_reconnecting' | 'account_cannot_post' | null;
+  connectedAt: string;
+  /** How many of its posts are on hold. */
+  onHold: number;
+}
+
+export interface SocialAccounts {
+  accounts: SocialAccount[];
+  /** False on a copy of Builtiz that is not set up to keep sign-ins: nothing can be connected there. */
+  turnedOn: boolean;
+  /** How many scheduled posts go to the test network, and so will appear nowhere. */
+  onTestNetwork: number;
+}
+
+/** The answer to Connect and Reconnect. */
+export interface Connected {
+  account: SocialAccount;
+  /** Posts that were on hold and are scheduled again. */
+  scheduledAgain: number;
+  /** When the first of them posts. Null when there are none. */
+  nextAt: string | null;
+  /** Posts still on hold, because their time passed. */
+  stillOnHold: number;
+}
+
+/** Why a connect did not work. The web app shows its own sentence for each, beside the field it is about. */
+export const CONNECT_PROBLEMS = ['handle_not_found', 'handle_shape', 'main_password', 'app_password_refused', 'account_cannot_post', 'limited', 'network_unreachable'] as const;
+export type ConnectProblem = (typeof CONNECT_PROBLEMS)[number];
 
 /** A post as a row in a list. */
 export interface PostSummary {
@@ -88,7 +154,10 @@ export interface PostSummary {
   state: PostState;
   publishAt: string;
   postedAt: string | null;
-  network: 'test';
+  network: PostNetwork;
+  socialAccount: PostSocialAccount | null;
+  url: string | null;
+  problem: PostProblem | null;
   changed: boolean;
 }
 
@@ -120,6 +189,50 @@ export function isDraft(value: unknown): value is Draft {
   );
 }
 
+const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === 'string' && (list as readonly string[]).includes(value);
+
+function isPostSocialAccount(value: unknown): value is PostSocialAccount {
+  return isRecord(value) && isText(value.id) && isOneOf(SOCIAL_NETWORKS, value.network) && isText(value.handle) && isOneOf(SOCIAL_ACCOUNT_STATES, value.state);
+}
+
+/** The parts every post answer carries about where it goes. */
+function hasPlace(value: Record<string, unknown>): boolean {
+  return (
+    (value.network === 'test' || isOneOf(SOCIAL_NETWORKS, value.network)) &&
+    (value.socialAccount === null || isPostSocialAccount(value.socialAccount)) &&
+    (value.url === null || isText(value.url)) &&
+    (value.problem === null || isOneOf(POST_PROBLEMS, value.problem))
+  );
+}
+
+export function isSocialAccount(value: unknown): value is SocialAccount {
+  return (
+    isRecord(value) &&
+    isText(value.id) &&
+    isOneOf(SOCIAL_NETWORKS, value.network) &&
+    isText(value.handle) &&
+    isText(value.name) &&
+    isOneOf(SOCIAL_ACCOUNT_STATES, value.state) &&
+    (value.problem === null || value.problem === 'needs_reconnecting' || value.problem === 'account_cannot_post') &&
+    isText(value.connectedAt) &&
+    typeof value.onHold === 'number'
+  );
+}
+
+export function isSocialAccounts(value: unknown): value is SocialAccounts {
+  return isRecord(value) && Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && typeof value.onTestNetwork === 'number';
+}
+
+export function isConnected(value: unknown): value is Connected {
+  return (
+    isRecord(value) &&
+    isSocialAccount(value.account) &&
+    typeof value.scheduledAgain === 'number' &&
+    (value.nextAt === null || isText(value.nextAt)) &&
+    typeof value.stillOnHold === 'number'
+  );
+}
+
 const isState = (value: unknown): value is PostState => typeof value === 'string' && (POST_STATES as readonly string[]).includes(value);
 const isTimeOrNull = (value: unknown) => value === null || typeof value === 'string';
 
@@ -133,7 +246,7 @@ export function isPost(value: unknown): value is Post {
     isState(value.state) &&
     isText(value.publishAt) &&
     isTimeOrNull(value.postedAt) &&
-    value.network === 'test' &&
+    hasPlace(value) &&
     typeof value.changed === 'boolean'
   );
 }
@@ -148,7 +261,7 @@ export function isPostSummary(value: unknown): value is PostSummary {
     isState(value.state) &&
     isText(value.publishAt) &&
     isTimeOrNull(value.postedAt) &&
-    value.network === 'test' &&
+    hasPlace(value) &&
     typeof value.changed === 'boolean'
   );
 }

@@ -9,11 +9,20 @@ import { request as httpsRequest } from 'node:https';
  */
 export type SendOutcome = 'not_sent' | 'rejected' | 'unknown';
 
+/**
+ * Two more things a network's connector can say, both answered by the network before it wrote anything:
+ * auth: it refused our sign-in, so the post goes on hold until the person reconnects.
+ * limited: it asked us to wait until a time it named.
+ */
+export type NetworkOutcome = SendOutcome | 'auth' | 'limited';
+
 export class SendError extends Error {
   constructor(
-    readonly outcome: SendOutcome,
+    readonly outcome: NetworkOutcome,
     message: string,
     readonly status?: number,
+    /** `problem`: our own code for the sentence the person sees. `retryAt`: when a limited post may be sent. */
+    readonly more: { problem?: string; retryAt?: Date } = {},
   ) {
     super(message);
     this.name = 'SendError';

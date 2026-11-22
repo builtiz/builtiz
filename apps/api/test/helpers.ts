@@ -3,6 +3,8 @@ import { installQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { createApp } from '../src/app.module.js';
+import { createNetworks } from '../src/networks/networks.js';
+import type { Networks } from '../src/networks/social-accounts.js';
 import { createSignIn } from '../src/sign-in/auth.js';
 import type { SignInConfig } from '../src/sign-in/config.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
@@ -102,6 +104,9 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
+/** A key for tests only, in the form TOKEN_KEYS takes. */
+export const TEST_TOKEN_KEYS = `test:${Buffer.alloc(32, 7).toString('base64')}`;
+
 /** Empties every sign-in table, and with them every account's drafts. */
 export async function forgetEveryone(handle: DbHandle): Promise<void> {
   await handle.db.execute(sql`truncate table ${authUsers}, ${accounts}, ${authOneTimeCodes}, ${authRateLimits} cascade`);
@@ -111,7 +116,7 @@ export async function forgetEveryone(handle: DbHandle): Promise<void> {
 export async function testApp(
   handle: DbHandle,
   queue: Queue,
-  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[] } = {},
+  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks } = {},
 ): Promise<TestApp> {
   const config: SignInConfig = {
     appUrl: TEST_APP_URL,
@@ -124,7 +129,7 @@ export async function testApp(
   };
   const mailer = memoryMailer();
   const signIn = createSignIn({ db: handle.db, config, mailer, log: () => undefined });
-  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}) });
+  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}) });
   await app.init();
   let people = 0;
 
