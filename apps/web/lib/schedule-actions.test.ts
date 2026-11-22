@@ -239,6 +239,8 @@ describe('the words after an action', () => {
 
   it('name the time with its city', () => {
     expect(scheduledSentence(post(), LA, NOW)).toBe('Scheduled for Sun, Nov 22, 9:00 AM (Los Angeles time).');
+    // A post that went on hold at once never says "Scheduled".
+    expect(scheduledSentence({ ...post(), state: 'on_hold', network: 'bluesky' }, LA, NOW)).toBe('On hold until you reconnect Bluesky. It then posts on Sun, Nov 22, 9:00 AM (Los Angeles time).');
   });
 
   it('say what was already true when Schedule found an earlier post, and that nothing was done', () => {

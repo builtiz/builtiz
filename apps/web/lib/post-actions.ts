@@ -13,7 +13,8 @@ import { focusPost } from './focus';
 import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast } from './toasts';
 import { nextSettleCheck } from './post-watch';
-import { alreadyScheduledSentence, changeAccount, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, POSTING_SOON, scheduledSentence, leavingSentence, updateAfterLeaving, type LeavingOffer, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { loadSocialAccounts } from './social-accounts-store';
+import { alreadyScheduledSentence, changeAccount, heldInsteadOfPosting, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, POSTING_SOON, scheduledSentence, leavingSentence, updateAfterLeaving, type LeavingOffer, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
 import { theSession } from './session-store';
 import { setOpenDraftPost } from './use-draft-saver';
 
@@ -97,6 +98,8 @@ function undoToDrafts(post: Post, owner: string | null, said?: string): void {
 /** After Schedule: the fact and the time, Undo for 30 seconds, and "Write another". */
 export function scheduled(post: Post, zone: string, owner: string | null, after: AfterSchedule = {}): void {
   nowPlaced(post, after.failedBefore);
+  // A post that went straight on hold changes what the banner and the Social accounts screen count.
+  if (post.state === 'on_hold') loadSocialAccounts(true);
   toast(scheduledSentence(post, zone, Date.now()), {
     duration: UNDO_MS,
     action: { label: 'Undo', onClick: () => undoToDrafts(post, owner) },
@@ -111,6 +114,15 @@ export function scheduled(post: Post, zone: string, owner: string | null, after:
  */
 export function postingSoon(post: Post, owner: string | null, after: AfterSchedule = {}): void {
   nowPlaced(post, after.failedBefore);
+  if (post.state === 'on_hold') {
+    // Its social account needs reconnecting: nothing posts in 15 seconds, so nothing says it will.
+    loadSocialAccounts(true);
+    toast(heldInsteadOfPosting(post), {
+      duration: UNDO_MS,
+      action: { label: 'Undo', onClick: () => undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS) },
+    });
+    return;
+  }
   toast(POSTING_SOON, {
     id: postNowToast(post.id),
     // From the press, not from this browser's clock against the API's time.

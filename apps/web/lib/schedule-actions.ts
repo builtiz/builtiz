@@ -11,7 +11,7 @@
  */
 
 import { POST_NOW_SECONDS, type Post } from '@builtiz/contracts';
-import { overLimit, type PostNetwork } from '@builtiz/connectors/rules';
+import { overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, whenWithCity } from './schedule-times';
 import { FAILED_LINE, heldPastItsTime, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE } from './social-accounts';
@@ -230,8 +230,15 @@ export function rowActions(postState: Post['state']): MenuAction[] {
 }
 
 /** The toast after Schedule, Change time or Update post: the post's time, with its city. */
-export function scheduledSentence(post: Pick<Post, 'publishAt'>, zone: string, now: number): string {
+export function scheduledSentence(post: Pick<Post, 'publishAt'> & Partial<Pick<Post, 'state' | 'network'>>, zone: string, now: number): string {
+  // Its social account needs reconnecting: the post waits for that, and "Scheduled" would promise too much.
+  if (post.state === 'on_hold') return `On hold until you reconnect ${RULES[post.network ?? 'test'].name}. It then posts on ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
   return `Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
+}
+
+/** What Post now answers when the post's social account needs reconnecting: it waits, and nothing is posted in 15 seconds. */
+export function heldInsteadOfPosting(post: Pick<Post, 'network'>): string {
+  return `On hold until you reconnect ${RULES[post.network].name}. Nothing was posted.`;
 }
 
 /** The toast after a post was moved on the Calendar: its new time, with its city. */
