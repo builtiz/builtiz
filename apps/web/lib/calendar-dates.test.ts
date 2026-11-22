@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addMonths,
+  addPostTime,
+  chipsOf,
+  dayOf,
+  daysOf,
+  dateWords,
+  draftDropTime,
+  firstWeekday,
+  isDate,
+  monthGrid,
+  nowLineAt,
+  planMove,
+  postsByDay,
+  rangeOf,
+  rangeTitle,
+  startOfDay,
+  stepDate,
+  suggestedTimes,
+  takenTimes,
+  weekOf,
+  weekdayOf,
+} from './calendar-dates';
+import { fromLocal } from './schedule-times';
+
+const LA = 'America/Los_Angeles';
+const at = (date: string, time: string, zone = LA) => fromLocal({ date, time }, zone)!;
+
+describe('the days a view shows', () => {
+  it('reads only real dates', () => {
+    expect(isDate('2026-11-23')).toBe(true);
+    expect(isDate('2026-02-30')).toBe(false);
+    expect(isDate('2026-1-3')).toBe(false);
+    expect(isDate(null)).toBe(false);
+  });
+
+  it('a week starts on the day the language says, else Sunday', () => {
+    expect(weekdayOf('2026-11-23')).toBe(1);
+    expect(weekOf('2026-11-25', 0)).toEqual(['2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28']);
+    expect(weekOf('2026-11-22', 1)[0]).toBe('2026-11-16');
+    expect(weekOf('2026-11-23', 1)[0]).toBe('2026-11-23');
+    expect(firstWeekday('en-US')).toBe(0);
+    // Where the runtime knows week info, Germany starts on Monday; where it does not, Sunday.
+    expect([0, 1]).toContain(firstWeekday('de-DE'));
+    expect(firstWeekday('not a language')).toBe(0);
+  });
+
+  it('a month is full weeks around it, 4 to 6 rows', () => {
+    const november = monthGrid('2026-11-15', 0);
+    expect(november[0]![0]).toBe('2026-11-01');
+    expect(november.at(-1)!.at(-1)).toBe('2026-12-05');
+    expect(november.every((week) => week.length === 7)).toBe(true);
+    // February 2026 starts on a Sunday and has 28 days: exactly 4 weeks.
+    expect(monthGrid('2026-02-10', 0)).toHaveLength(4);
+    // August 2026 starts on a Saturday: 6 weeks.
+    expect(monthGrid('2026-08-10', 0)).toHaveLength(6);
+  });
+
+  it('moves by a day, a week or a month, keeping a day that exists', () => {
+    expect(stepDate('day', '2026-12-31', 1)).toBe('2027-01-01');
+    expect(stepDate('week', '2026-11-23', -1)).toBe('2026-11-16');
+    expect(stepDate('month', '2026-01-31', 1)).toBe('2026-02-28');
+    expect(addMonths('2026-03-31', -1)).toBe('2026-02-28');
+    expect(addMonths('2026-12-15', 1)).toBe('2027-01-15');
+  });
+
+  it('the range read from the API covers whole days on the account clock, also across a clock change', () => {
+    // The clocks go back in Los Angeles on Nov 1, 2026: that day has 25 hours.
+    const range = rangeOf(['2026-11-01'], LA);
+    expect(range.to - range.from).toBe(25 * 3_600_000);
+    expect(new Date(range.from).toISOString()).toBe('2026-11-01T07:00:00.000Z');
+    const week = rangeOf(daysOf('week', '2026-11-23', 0), LA);
+    expect(new Date(week.from).toISOString()).toBe('2026-11-22T08:00:00.000Z');
+    expect(new Date(week.to).toISOString()).toBe('2026-11-29T08:00:00.000Z');
+    // A zone whose clocks go forward at midnight: the day starts at 1:00 AM.
+    expect(new Date(startOfDay('2026-09-06', 'America/Santiago')).toISOString()).toBe('2026-09-06T04:00:00.000Z');
+  });
+
+  it('a post is drawn on its date in the account zone, not the browser zone', () => {
+    const late = Date.parse('2026-11-24T07:30:00Z');
+    expect(dayOf(late, LA)).toBe('2026-11-23');
+    expect(dayOf(late, 'Europe/Berlin')).toBe('2026-11-24');
+  });
+});
+
+describe('the toolbar title', () => {
+  it('says the range in words', () => {
+    expect(rangeTitle('week', '2026-11-25', 1, '2026-11-21')).toBe('Nov 23 – 29, 2026');
+    expect(rangeTitle('week', '2026-12-01', 1, '2026-11-21')).toBe('Nov 30 – Dec 6, 2026');
+    expect(rangeTitle('week', '2026-12-30', 1, '2026-11-21')).toBe('Dec 28, 2026 – Jan 3, 2027');
+    expect(rangeTitle('day', '2026-11-23', 1, '2026-11-21')).toBe('Monday, Nov 23');
+    expect(rangeTitle('day', '2027-01-04', 1, '2026-11-21')).toBe('Monday, Jan 4, 2027');
+    expect(rangeTitle('month', '2026-11-23', 1, '2026-11-21')).toBe('November 2026');
+    expect(dateWords('2026-11-24', '2026-11-21')).toBe('Tue, Nov 24');
+    expect(dateWords('2027-01-05', '2026-11-21')).toBe('Tue, Jan 5, 2027');
+  });
+});
+
+const post = (id: string, publishAt: number, state: 'scheduled' | 'failed' | 'posting' = 'scheduled') => ({ id, publishAt: new Date(publishAt).toISOString(), state });
+
+describe('posts on days', () => {
+  it('groups posts by day in time order', () => {
+    const days = postsByDay([post('b', at('2026-11-23', '17:00')), post('a', at('2026-11-23', '09:00')), post('c', at('2026-11-24', '09:00'))], LA);
+    expect([...days.keys()]).toEqual(['2026-11-23', '2026-11-24']);
+    expect(days.get('2026-11-23')!.map((p) => p.id)).toEqual(['a', 'b']);
+  });
+
+  it('a busy day shows 3, then how many more', () => {
+    expect(chipsOf([1, 2, 3])).toEqual({ shown: [1, 2, 3], more: 0 });
+    expect(chipsOf(Array.from({ length: 12 }, (_, i) => i))).toEqual({ shown: [0, 1, 2], more: 9 });
+  });
+
+  it('the Now line sits after the posts whose time has come', () => {
+    const now = at('2026-11-23', '12:00');
+    expect(nowLineAt([post('a', at('2026-11-23', '09:00')), post('b', at('2026-11-23', '17:00'))], now)).toBe(1);
+    expect(nowLineAt([], now)).toBe(0);
+  });
+});
+
+describe('suggested times', () => {
+  const now = at('2026-11-23', '08:55');
+
+  it('offers each default time 10 minutes ahead or more with no post within 30 minutes', () => {
+    // 9:00 is 5 minutes away: too soon. 12:30 is taken by a post at 12:45.
+    const taken = takenTimes([post('a', at('2026-11-23', '12:45'))]);
+    expect(suggestedTimes('2026-11-23', LA, now, taken)).toEqual([at('2026-11-23', '17:00')]);
+    expect(suggestedTimes('2026-11-24', LA, now, taken)).toEqual([at('2026-11-24', '09:00'), at('2026-11-24', '12:30'), at('2026-11-24', '17:00')]);
+    expect(suggestedTimes('2026-11-22', LA, now, [])).toEqual([]);
+  });
+
+  it('a failed post does not take a time: it will not post', () => {
+    expect(takenTimes([post('a', 1, 'failed'), post('b', 2, 'posting')])).toEqual([2]);
+  });
+
+  it('Add post on a full day takes the next open time after it', () => {
+    const full = takenTimes(['09:00', '12:30', '17:00'].map((time, i) => post(String(i), at('2026-11-24', time))));
+    expect(addPostTime('2026-11-24', LA, now, full)).toBe(at('2026-11-25', '09:00'));
+    expect(addPostTime('2026-11-24', LA, now, [])).toBe(at('2026-11-24', '09:00'));
+    expect(draftDropTime({ kind: 'time', at: 42 }, LA, now, [])).toBe(42);
+    expect(draftDropTime({ kind: 'day', date: '2026-11-24' }, LA, now, full)).toBe(at('2026-11-25', '09:00'));
+  });
+});
+
+describe('dropping a post', () => {
+  const now = at('2026-11-23', '10:00');
+  const scheduled = post('a', at('2026-11-24', '09:15'));
+
+  it('onto a day keeps its clock time, onto a suggested time takes that time', () => {
+    expect(planMove(scheduled, { kind: 'day', date: '2026-11-26' }, LA, now)).toEqual({ kind: 'move', at: at('2026-11-26', '09:15') });
+    expect(planMove(scheduled, { kind: 'time', at: at('2026-11-25', '12:30') }, LA, now)).toEqual({ kind: 'move', at: at('2026-11-25', '12:30') });
+  });
+
+  it('keeps the clock time across a clock change', () => {
+    const before = post('b', at('2026-10-30', '09:15'));
+    expect(planMove(before, { kind: 'day', date: '2026-11-02' }, LA, at('2026-10-29', '10:00'))).toEqual({ kind: 'move', at: at('2026-11-02', '09:15') });
+  });
+
+  it('sends nothing for the same moment or for a post that cannot move', () => {
+    expect(planMove(scheduled, { kind: 'day', date: '2026-11-24' }, LA, now)).toEqual({ kind: 'none' });
+    expect(planMove(post('c', at('2026-11-24', '09:00'), 'posting'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
+    expect(planMove(post('d', at('2026-11-24', '09:00'), 'failed'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
+  });
+
+  it('refuses a time that has passed, in the plain sentence', () => {
+    expect(planMove(scheduled, { kind: 'day', date: '2026-11-22' }, LA, now)).toEqual({ kind: 'refuse', message: 'That time has passed. Choose a later time.' });
+  });
+});
