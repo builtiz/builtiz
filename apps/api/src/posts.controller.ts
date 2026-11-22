@@ -17,7 +17,7 @@ import {
 import { POST_VIEWS, RANGE_LATEST_DAYS, type Post as ApiPost, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { cancel, changeTime, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, updateText } from './posts.js';
 import { DB, QUEUE } from './tokens.js';
@@ -204,15 +204,15 @@ export class PostsController {
   /** The account's own settings. Today only its time zone, as a city name such as `America/Los_Angeles`. */
   @Patch('account')
   async account(@Req() request: object, @Body() body: unknown): Promise<{ timeZone: string | null }> {
-    const { timeZone } = fields(body, 'The request had no settings in it, so nothing was saved. Send `timeZone` as a JSON object.');
+    const { timeZone, ifUnset } = fields(body, 'The request had no settings in it, so nothing was saved. Send `timeZone` as a JSON object.');
     if (typeof timeZone !== 'string' || !isTimeZone(timeZone)) {
       throw new BadRequestException("Builtiz doesn't know that time zone, so nothing was saved. Send `timeZone` as a city name, like `America/Los_Angeles`.");
     }
-    const [row] = await this.db
-      .update(accounts)
-      .set({ timeZone })
-      .where(eq(accounts.id, currentAccount(request)))
-      .returning({ timeZone: accounts.timeZone });
+    const account = currentAccount(request);
+    // `ifUnset` is the first Schedule saving the browser's zone: a zone the person already chose (in another tab) stays.
+    const mine = ifUnset === true ? and(eq(accounts.id, account), isNull(accounts.timeZone)) : eq(accounts.id, account);
+    await this.db.update(accounts).set({ timeZone }).where(mine);
+    const [row] = await this.db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, account));
     return { timeZone: row?.timeZone ?? null };
   }
 }

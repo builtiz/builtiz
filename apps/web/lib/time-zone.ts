@@ -26,8 +26,8 @@ export function accountZone(account: string | null, fromSignIn: string | null): 
 }
 
 /** Saves the account's zone. Bound to the account it is for: nothing is sent once another person is signed in here. */
-export async function saveZone(zone: string, account: string | null): Promise<string> {
-  const api = ownedBy(account, () => theSession().account(), { save: (value: string) => saveAccountZone(value, account) });
+export async function saveZone(zone: string, account: string | null, ifUnset = false): Promise<string> {
+  const api = ownedBy(account, () => theSession().account(), { save: (value: string) => saveAccountZone(value, account, ifUnset) });
   const { timeZone } = await api.save(zone);
   const kept = timeZone ?? zone;
   saved = { account: account!, zone: kept };
@@ -41,7 +41,8 @@ export async function saveZone(zone: string, account: string | null): Promise<st
  */
 export async function ensureZone(account: string | null, known: string | null): Promise<string> {
   if (known) return known;
-  return saveZone(browserZone(), account);
+  // A zone chosen in another tab since this one loaded wins: the API keeps it and answers it.
+  return saveZone(browserZone(), account, true);
 }
 
 /** The account's zone for the screens: `saved` is null until one is saved, `shown` falls back to the browser's. */

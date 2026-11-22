@@ -199,6 +199,21 @@ describe('pressing Schedule', () => {
     const [row] = await handle.db.select().from(drafts).where(eq(drafts.id, draft.id));
     expect(row!.deletedAt).toBeNull();
   });
+
+  it('never leaves a deleted draft with a scheduled post when Delete and Schedule race', async () => {
+    for (let round = 0; round < 10; round += 1) {
+      const draft = await newDraft(me);
+      const [scheduled, deleted] = await Promise.all([
+        me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() }),
+        me.agent.delete(`/api/drafts/${draft.id}`),
+      ]);
+      const [row] = await handle.db.select().from(drafts).where(eq(drafts.id, draft.id));
+      const live = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+      // One of them wins, never both.
+      expect(row!.deletedAt !== null && live.length > 0).toBe(false);
+      expect([scheduled.status, deleted.status].sort()).toEqual(scheduled.status === 201 ? [201, 409] : [204, 404]);
+    }
+  });
 });
 
 describe('Change time', () => {
@@ -519,6 +534,15 @@ describe('the account time zone', () => {
     expect(refused.body.message).toMatch(/time zone/);
     const [row] = await handle.db.select().from(accounts).where(eq(accounts.id, person.accountId));
     expect(row!.timeZone).toBe('America/Los_Angeles');
+  });
+
+  it('keeps a zone already chosen when the first Schedule sends the browser zone with ifUnset', async () => {
+    const person = await api.person();
+    const first = await person.agent.patch('/api/account').send({ timeZone: 'Asia/Kolkata', ifUnset: true }).expect(200);
+    expect(first.body.timeZone).toBe('Asia/Kolkata');
+    await person.agent.patch('/api/account').send({ timeZone: 'Europe/Berlin' }).expect(200);
+    const late = await person.agent.patch('/api/account').send({ timeZone: 'Asia/Kolkata', ifUnset: true }).expect(200);
+    expect(late.body.timeZone).toBe('Europe/Berlin');
   });
 });
 

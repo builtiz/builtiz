@@ -87,5 +87,6 @@ export const restorePost = async (id: string, account?: string | null) => readAs
 const isZone = (value: unknown): value is { timeZone: string | null } =>
   typeof value === 'object' && value !== null && (typeof (value as { timeZone?: unknown }).timeZone === 'string' || (value as { timeZone?: unknown }).timeZone === null);
 
-export const saveAccountZone = async (timeZone: string, account?: string | null) =>
-  readAs(await send('account', { method: 'PATCH', body: { timeZone } }, account), isZone);
+/** `ifUnset`: save only when the account has no zone yet, and answer the one it has. */
+export const saveAccountZone = async (timeZone: string, account?: string | null, ifUnset = false) =>
+  readAs(await send('account', { method: 'PATCH', body: ifUnset ? { timeZone, ifUnset } : { timeZone } }, account), isZone);

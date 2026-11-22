@@ -247,7 +247,7 @@ export async function restore(
 ): Promise<RestoreResult> {
   return inTransaction(db, async ({ db: tx, executor }) => {
     const [canceled] = await tx
-      .select({ draftId: posts.draftId, publishAt: posts.publishAt, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})` })
+      .select({ draftId: posts.draftId, publishAt: posts.publishAt, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})`, ahead: sql<boolean>`${posts.publishAt} > now() + interval '1 second'` })
       .from(posts)
       .innerJoin(drafts, and(eq(drafts.id, posts.draftId), isNull(drafts.deletedAt)))
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')))
@@ -255,7 +255,7 @@ export async function restore(
     if (!canceled) return (await readPost(tx, accountId, id)) ? { kind: 'too_late' } : { kind: 'not_found' };
     if (!canceled.recent || (await readPostOfDraft(tx, accountId, canceled.draftId))) return { kind: 'too_late' };
     // Its time may be close, but it must still be ahead: never post at a moment that has passed.
-    if (canceled.publishAt.getTime() <= Date.now() + 1000) return { kind: 'refused', reason: 'That time has passed. Choose a later time.' };
+    if (!canceled.ahead) return { kind: 'refused', reason: 'That time has passed. Choose a later time.' };
     await tx
       .update(posts)
       .set({ status: 'scheduled', canceledAt: null })

@@ -221,13 +221,19 @@ export async function countDrafts(db: Reader, accountId: string): Promise<number
  * delete; 'scheduled' when it has a post that is not canceled, which must be moved to drafts first.
  */
 export async function deleteDraft(db: Database, accountId: string, id: string): Promise<'deleted' | 'not_found' | 'scheduled'> {
-  const rows = await db
-    .update(drafts)
-    .set({ deletedAt: sql`now()` })
-    .where(and(ownDraft(accountId, id), notScheduled))
-    .returning({ id: drafts.id });
-  if (rows.length > 0) return 'deleted';
-  return (await readDraft(db, accountId, id)) ? 'scheduled' : 'not_found';
+  return inTransaction(db, async ({ db: tx }) => {
+    // Schedule locks the draft too. Waiting for that lock first, then looking for a post in a new statement,
+    // means a Schedule that just finished is seen: a scheduled draft is never deleted.
+    const [own] = await tx.select({ id: drafts.id }).from(drafts).where(ownDraft(accountId, id)).for('update');
+    if (!own) return 'not_found';
+    const rows = await tx
+      .update(drafts)
+      .set({ deletedAt: sql`now()` })
+      .where(and(ownDraft(accountId, id), notScheduled))
+      .returning({ id: drafts.id });
+    if (rows.length > 0) return 'deleted';
+    return (await readDraft(tx, accountId, id)) ? 'scheduled' : 'not_found';
+  });
 }
 
 /**

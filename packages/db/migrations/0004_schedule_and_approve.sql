@@ -1,21 +1,19 @@
 ALTER TABLE "posts" DROP CONSTRAINT "posts_status_check";--> statement-breakpoint
 ALTER TABLE "posts" ALTER COLUMN "account_id" DROP DEFAULT;--> statement-breakpoint
 -- Written by hand: posts saved before this migration name their account as text: 'local' (before
--- sign-in), an account's id, or a made-up name (old load test runs). A post whose text names no
--- existing account moves to the oldest account, or to a new account with no owner when there is none.
+-- sign-in), an account's id, or a made-up name (old load test runs). 'local' was the one person using
+-- Builtiz before sign-in, so those posts move to the oldest account. Any other name that is not an
+-- account moves to one new account with no owner, so no one else's post can go out from a real account.
 -- Nothing is deleted.
-WITH strays AS (
-	SELECT 1 FROM "posts" p WHERE NOT EXISTS (SELECT 1 FROM "accounts" a WHERE a."id"::text = p."account_id")
-), made AS (
+UPDATE "posts" SET "account_id" = (SELECT "id"::text FROM "accounts" ORDER BY "created_at", "id" LIMIT 1)
+WHERE "account_id" = 'local' AND EXISTS (SELECT 1 FROM "accounts");--> statement-breakpoint
+WITH made AS (
 	INSERT INTO "accounts" ("id")
-	SELECT gen_random_uuid() WHERE EXISTS (SELECT 1 FROM strays) AND NOT EXISTS (SELECT 1 FROM "accounts")
+	SELECT gen_random_uuid()
+	WHERE EXISTS (SELECT 1 FROM "posts" p WHERE NOT EXISTS (SELECT 1 FROM "accounts" a WHERE a."id"::text = p."account_id"))
 	RETURNING "id"
-), home AS (
-	SELECT "id" FROM made
-	UNION ALL
-	SELECT "id" FROM (SELECT "id" FROM "accounts" ORDER BY "created_at", "id" LIMIT 1) oldest
 )
-UPDATE "posts" p SET "account_id" = (SELECT "id"::text FROM home LIMIT 1)
+UPDATE "posts" p SET "account_id" = (SELECT "id"::text FROM made)
 WHERE NOT EXISTS (SELECT 1 FROM "accounts" a WHERE a."id"::text = p."account_id");--> statement-breakpoint
 ALTER TABLE "posts" ALTER COLUMN "account_id" SET DATA TYPE uuid USING "account_id"::uuid;--> statement-breakpoint
 ALTER TABLE "posts" ALTER COLUMN "publish_at" SET DATA TYPE timestamp (3) with time zone;--> statement-breakpoint

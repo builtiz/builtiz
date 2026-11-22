@@ -67,10 +67,16 @@ describe('migration 0004', () => {
         expect(row.draft_account).toBe(row.account);
         expect(row.approved).toBe(true);
       }
-      // The only account there is takes the posts that named none.
-      expect(new Set(rows.map((r: { account: string }) => r.account))).toEqual(new Set([owned]));
+      const byText = Object.fromEntries(rows.map((r: { text: string; account: string }) => [r.text, r.account]));
+      // 'local' was the one person before sign-in: the oldest account. A made-up name goes to a new account
+      // with no owner, never to a real person's account, so it cannot post from it.
+      expect(byText['from before sign-in']).toBe(owned);
+      expect(byText['already an account']).toBe(owned);
+      expect(byText['from a load test']).not.toBe(owned);
+      const members = await client.query(`select count(*)::int as n from memberships where account_id = $1`, [byText['from a load test']]);
+      expect(members.rows[0].n).toBe(0);
       const zone = await client.query(`select time_zone from accounts`);
-      expect(zone.rows[0].time_zone).toBeNull();
+      expect(zone.rows.every((r: { time_zone: string | null }) => r.time_zone === null)).toBe(true);
     } finally {
       await client.end();
     }
