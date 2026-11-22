@@ -72,7 +72,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
     <li
       {...target}
       onKeyDown={onKeyDown}
-      className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1.5 transition-colors duration-150 data-over:bg-accent data-over:ring-2 data-over:ring-ring ${past ? 'bg-background/60' : 'bg-background'}`}
+      className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1.5 transition-[background-color,opacity] duration-150 data-over:bg-accent data-over:ring-2 data-over:ring-ring data-drag-no:opacity-50 ${past ? 'bg-background/60' : 'bg-background'}`}
     >
       <DayHeading date={date} today={today} isToday={isToday} past={past} wide={wide} count={count} onOpenDay={onOpenDay} roving={roving(HEAD)} />
       {items.map((item, index) => (

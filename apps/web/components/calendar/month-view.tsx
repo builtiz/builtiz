@@ -152,7 +152,7 @@ function MonthDay({
   return (
     <div
       {...target}
-      className={`flex min-h-14 min-w-0 flex-col gap-0.5 rounded-lg p-1 transition-colors duration-150 data-over:bg-accent data-over:ring-2 data-over:ring-ring sm:min-h-28 ${inMonth ? 'bg-background' : 'bg-background/50'}`}
+      className={`flex min-h-14 min-w-0 flex-col gap-0.5 rounded-lg p-1 transition-[background-color,opacity] duration-150 data-over:bg-accent data-over:ring-2 data-over:ring-ring data-drag-no:opacity-50 sm:min-h-28 ${inMonth ? 'bg-background' : 'bg-background/50'}`}
     >
       {/* On a phone: the day is a button that shows its posts under the month. */}
       <button

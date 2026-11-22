@@ -8,6 +8,11 @@ import {
   dateWords,
   draftDropTime,
   firstWeekday,
+  cannotMove,
+  DAY_PASSED,
+  pastKey,
+  placeTakes,
+  releaseAnswer,
   dropKey,
   readDropKey,
   showsStateWord,
@@ -229,5 +234,35 @@ describe('the state word on a card', () => {
     expect(showsStateWord('failed', false)).toBe(true);
     expect(showsStateWord('posting', true)).toBe(true);
     expect(showsStateWord('checking', false)).toBe(true);
+  });
+});
+
+describe('a drag always answers', () => {
+  it('every post can be picked up; one that cannot move says why', () => {
+    expect(cannotMove({ state: 'scheduled' })).toBeNull();
+    expect(cannotMove({ state: 'posted' })).toBe("This post was already posted, so it can't be moved.");
+    expect(cannotMove({ state: 'posting' })).toBe('Builtiz is posting this now. Nothing was changed.');
+    expect(cannotMove({ state: 'checking' })).toBe('Builtiz is posting this now. Nothing was changed.');
+    expect(cannotMove({ state: 'failed' })).toBe('This post failed. Nothing was posted. Move it to drafts to schedule it again.');
+  });
+
+  it('a post that cannot move says why wherever it is released, and no place lights up for it', () => {
+    const why = cannotMove({ state: 'posted' });
+    expect(releaseAnswer(why, 'day:2026-11-24')).toEqual({ kind: 'say', message: why });
+    expect(releaseAnswer(why, null)).toEqual({ kind: 'say', message: why });
+    expect(placeTakes(why, 'day:2026-11-24')).toBe(false);
+  });
+
+  it('a scheduled post or a draft drops on a day or a time', () => {
+    expect(releaseAnswer(null, 'day:2026-11-24')).toEqual({ kind: 'drop', target: { kind: 'day', date: '2026-11-24' } });
+    expect(releaseAnswer(null, 'time:1795000000000')).toEqual({ kind: 'drop', target: { kind: 'time', at: 1795000000000 } });
+    expect(placeTakes(null, 'day:2026-11-24')).toBe(true);
+  });
+
+  it('released on a day that has passed, it says so; released outside any day, it says nothing', () => {
+    expect(releaseAnswer(null, pastKey('2026-11-20'))).toEqual({ kind: 'say', message: DAY_PASSED });
+    expect(placeTakes(null, pastKey('2026-11-20'))).toBe(false);
+    expect(releaseAnswer(null, null)).toEqual({ kind: 'nothing' });
+    expect(releaseAnswer(null, 'nonsense')).toEqual({ kind: 'nothing' });
   });
 });

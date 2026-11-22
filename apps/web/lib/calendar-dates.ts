@@ -298,3 +298,39 @@ export function showsStateWord(state: PostSummary['state'], isToday: boolean): b
   if (state === 'failed' || state === 'posting' || state === 'checking') return true;
   return state === 'posted' && isToday;
 }
+
+/** A day that has passed, marked so a drag can say why nothing lands there (`data-drop="past:2026-11-20"`). */
+export const pastKey = (date: string) => `past:${date}`;
+
+export const CANNOT_MOVE: Record<Exclude<PostSummary['state'], 'scheduled'>, string> = {
+  posted: "This post was already posted, so it can't be moved.",
+  posting: 'Builtiz is posting this now. Nothing was changed.',
+  checking: 'Builtiz is posting this now. Nothing was changed.',
+  failed: 'This post failed. Nothing was posted. Move it to drafts to schedule it again.',
+};
+export const DAY_PASSED = 'That day has passed. Nothing was changed.';
+
+/**
+ * Why a picked-up post cannot move, as a sentence, or null when it can. Every post can be picked up, so a drag
+ * always answers: a post that is posted, posting or failed says why it stays.
+ */
+export function cannotMove(post: Pick<PostSummary, 'state'>): string | null {
+  return post.state === 'scheduled' ? null : CANNOT_MOVE[post.state];
+}
+
+/**
+ * What the release of a drag does. A post that cannot move says why, wherever it is released. Otherwise: over a
+ * day or a suggested time, it drops there; over a day that has passed, it says so; anywhere else, nothing (the
+ * drag was called off).
+ */
+export function releaseAnswer(blocked: string | null, place: string | null): { kind: 'say'; message: string } | { kind: 'drop'; target: Drop } | { kind: 'nothing' } {
+  if (blocked) return { kind: 'say', message: blocked };
+  if (place?.startsWith('past:')) return { kind: 'say', message: DAY_PASSED };
+  const target = readDropKey(place);
+  return target ? { kind: 'drop', target } : { kind: 'nothing' };
+}
+
+/** Whether a place lights up under a drag: only a day or a time that can take what is dragged. */
+export function placeTakes(blocked: string | null, place: string | null): boolean {
+  return !blocked && readDropKey(place) !== null;
+}

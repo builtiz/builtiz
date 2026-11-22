@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressOf, backAddress, draftFrom, oldListAddress, readAddress, rememberedView, rememberView, viewKey, writeListAddress, writeListOf } from './calendar-address';
+import { addressOf, panelAddress, readPanel, backAddress, draftFrom, oldListAddress, readAddress, rememberedView, rememberView, viewKey, writeListAddress, writeListOf } from './calendar-address';
 
 const memory = () => {
   const kept = new Map<string, string>();
@@ -88,5 +88,23 @@ describe('the lists of Write', () => {
     expect(oldListAddress('?view=list&date=2026-11-23')).toBe('/?view=scheduled');
     expect(oldListAddress('?view=list&list=failed')).toBe('/?view=failed');
     expect(oldListAddress('?view=week')).toBeNull();
+  });
+});
+
+describe('the panel over the Calendar', () => {
+  const ID = '0ce95f69-226d-4262-baff-d9c0e44a985b';
+  it('is named in the address, beside the view and date', () => {
+    expect(panelAddress('month', '2026-11-22', { kind: 'post', draftId: ID })).toBe(`/calendar?view=month&date=2026-11-22&post=${ID}`);
+    expect(readPanel(`?view=month&date=2026-11-22&post=${ID}`)).toEqual({ kind: 'post', draftId: ID });
+    expect(readAddress(`?view=month&date=2026-11-22&post=${ID}`, '2026-11-21', null)).toEqual({ view: 'month', date: '2026-11-22' });
+  });
+  it('a new post carries its time, or asks for the next open time', () => {
+    const at = Date.parse('2026-11-24T17:00:00.000Z');
+    expect(readPanel(panelAddress('week', '2026-11-23', { kind: 'new', at }).split('?')[1]!)).toEqual({ kind: 'new', at });
+    expect(readPanel(panelAddress('week', '2026-11-23', { kind: 'new', at: null }).split('?')[1]!)).toEqual({ kind: 'new', at: null });
+  });
+  it('reads nothing from an address without one, or with an id that is not one', () => {
+    expect(readPanel('?view=week')).toBeNull();
+    expect(readPanel('?post=../../etc')).toBeNull();
   });
 });

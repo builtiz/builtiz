@@ -87,3 +87,30 @@ export function oldListAddress(search: string): string | null {
   const list = query.get('list');
   return writeListAddress(list === 'failed' || list === 'posted' ? list : 'scheduled');
 }
+
+/** What is open over the Calendar in its side panel: a post or draft (by its draft), or a new post at a time. */
+export type Panel = { kind: 'post'; draftId: string } | { kind: 'new'; at: number | null };
+
+const DRAFT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The panel an address names: `&post=<draft id>`, or `&new=<ISO time>` (`&new=next` for the next open time). The
+ * Calendar stays behind it, on the same view and date, so Back closes it and a reload opens it again.
+ */
+export function readPanel(search: string): Panel | null {
+  const query = new URLSearchParams(search);
+  const post = query.get('post');
+  if (post && DRAFT_ID.test(post)) return { kind: 'post', draftId: post };
+  const fresh = query.get('new');
+  if (fresh === null) return null;
+  const at = Date.parse(fresh);
+  return { kind: 'new', at: Number.isNaN(at) ? null : at };
+}
+
+/** The Calendar's address with a panel open over it. */
+export function panelAddress(view: CalendarView, date: string, panel: Panel): string {
+  const query = new URLSearchParams({ view, date });
+  if (panel.kind === 'post') query.set('post', panel.draftId);
+  else query.set('new', panel.at === null ? 'next' : new Date(panel.at).toISOString());
+  return `/calendar?${query.toString()}`;
+}

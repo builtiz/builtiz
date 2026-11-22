@@ -1,10 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { readDropKey, type Drop } from '../../lib/calendar-dates';
+import { cannotMove, placeTakes, releaseAnswer, type Drop } from '../../lib/calendar-dates';
+import { toast } from 'sonner';
 import { createPointerDrag, type PointerDragState } from '../../lib/pointer-drag';
 import { timeWords } from '../../lib/schedule-times';
 import type { DragControl, Dragged } from './drag';
+
+/** Why a dragged thing cannot move, or null: a post that is posted, posting or failed stays where it is. */
+const blockedOf = (item: Dragged) => (item.kind === 'post' ? cannotMove(item.post) : null);
 
 /** The drop place under a point of the screen, by its key. */
 function placeAt(x: number, y: number): string | null {
@@ -14,6 +18,8 @@ function placeAt(x: number, y: number): string | null {
 /**
  * The Calendar's drag with a mouse or a trackpad, by pointer events (lib/pointer-drag.ts holds the rules). A small
  * copy of the card follows the pointer; the place under it is highlighted; releasing there drops, Escape cancels.
+ * A drag always answers (lib/calendar-dates.ts `releaseAnswer`): a post that cannot move is picked up too, looks
+ * that way, and says why on release; a release on a day that has passed says so.
  * Answers the control the views use, and the floating copy to draw.
  */
 export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: Dragged, target: Drop) => void): { drag: DragControl; ghost: ReactNode } {
@@ -37,12 +43,19 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
       const source = event.currentTarget as HTMLElement;
       const pointer = event.pointerId;
       machine.press(item, event.clientX, event.clientY);
+      const blocked = blockedOf(item);
       let captured = false;
+      // The cursor says whether a release here does anything. A captured pointer shows its source's cursor.
+      const point = (cursor: string) => {
+        document.body.style.cursor = cursor;
+        source.style.cursor = cursor;
+      };
 
       const onMove = (move: globalThis.PointerEvent) => {
         if (move.pointerId !== pointer) return;
         at.current = { x: move.clientX, y: move.clientY };
-        if (!machine.move(move.clientX, move.clientY, placeAt(move.clientX, move.clientY))) return;
+        const under = placeAt(move.clientX, move.clientY);
+        if (!machine.move(move.clientX, move.clientY, under)) return;
         if (!captured) {
           captured = true;
           // Every later move and the release come here, whatever is under the pointer. No text is selected meanwhile.
@@ -52,8 +65,8 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
             // The pointer is already gone: the window listeners still follow it.
           }
           document.body.style.userSelect = 'none';
-          document.body.style.cursor = 'grabbing';
         }
+        point(blocked || (under !== null && !placeTakes(null, under)) ? 'not-allowed' : 'grabbing');
         move.preventDefault();
         place();
       };
@@ -63,7 +76,7 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
         window.removeEventListener('pointercancel', onCancel);
         window.removeEventListener('keydown', onKey, true);
         document.body.style.userSelect = '';
-        document.body.style.cursor = '';
+        point('');
         stop.current = null;
         // A click follows a release at once. If none came (released off the card), the next click is not swallowed.
         window.setTimeout(() => machine.swallowClick(), 0);
@@ -74,8 +87,10 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
         if (machine.dragging()) machine.move(up.clientX, up.clientY, placeAt(up.clientX, up.clientY));
         const result = machine.release();
         end();
-        const target = result ? readDropKey(result.place) : null;
-        if (result && target) dropped.current(result.item, target);
+        if (!result) return;
+        const answer = releaseAnswer(blocked, result.place);
+        if (answer.kind === 'say') toast(answer.message);
+        if (answer.kind === 'drop') dropped.current(result.item, answer.target);
       };
       const onCancel = (cancel: globalThis.PointerEvent) => {
         if (cancel.pointerId !== pointer) return;
@@ -108,6 +123,7 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
       enabled,
       dragged: state.item,
       over: state.over,
+      blocked: state.item ? blockedOf(state.item) : null,
       press,
       swallowClick: (event: MouseEvent) => {
         if (!machine.swallowClick()) return;
@@ -129,7 +145,9 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
           place();
         }}
         aria-hidden="true"
-        className="pointer-events-none fixed top-0 left-0 z-50 max-w-56 truncate rounded-lg border bg-card px-2.5 py-1.5 text-xs font-semibold shadow-card ring-2 ring-ring"
+        className={`pointer-events-none fixed top-0 left-0 z-50 max-w-56 truncate rounded-lg border px-2.5 py-1.5 text-xs shadow-card ${
+          blockedOf(item) ? 'border-dashed bg-muted text-muted-foreground' : 'bg-card font-semibold ring-2 ring-ring'
+        }`}
       >
         {words}
       </div>
