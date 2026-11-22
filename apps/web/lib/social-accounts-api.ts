@@ -7,9 +7,16 @@ import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
 import type { FormProblem } from './social-accounts';
 
-/** A call that did not work. `status` is 0 when nothing answered. Never carries what was typed. */
+/**
+ * A call that did not work. `status` is 0 when nothing answered. Never carries what was typed. `sentence`: the
+ * API's own plain sentence for a refusal (docs/ui-copy.md), shown as it is. Null when there was none, and for a
+ * 5xx, which may carry a library's words.
+ */
 export class SocialAccountsProblem extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly sentence: string | null = null,
+  ) {
     super(`The social accounts API answered ${status}.`);
   }
 }
@@ -42,8 +49,11 @@ async function send(path: string, init: { method?: 'POST' | 'DELETE'; body?: obj
 }
 
 async function readAs<T>(response: Response, hasShape: (value: unknown) => value is T): Promise<T> {
-  if (!response.ok) throw new SocialAccountsProblem(response.status);
   const value: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = typeof value === 'object' && value !== null ? (value as { message?: unknown }).message : undefined;
+    throw new SocialAccountsProblem(response.status, response.status < 500 && typeof message === 'string' ? message : null);
+  }
   if (!hasShape(value)) throw new SocialAccountsProblem(502);
   return value;
 }
@@ -127,17 +137,27 @@ const isMoved = (value: unknown): value is { moved: number } => typeof value ===
 /** Disconnect. Answers how many of its posts went on hold. */
 export const disconnectSocialAccount = async (id: string, account?: string | null) => readAs(await send(`/${id}`, { method: 'DELETE' }, account), isOnHold);
 
-const isMovedPosts = (value: unknown): value is { moved: number; postIds: string[] } =>
-  isMoved(value) && Array.isArray((value as { postIds?: unknown }).postIds) && (value as unknown as { postIds: unknown[] }).postIds.every((id) => typeof id === 'string');
+/** What the move answers: how many posts moved, and the value its Undo sends back (null: nothing to undo, or too many posts for an Undo). */
+export interface MovedPosts {
+  moved: number;
+  undo: string | null;
+}
 
-/** Sets the scheduled posts on the test network to post on this social account. Answers how many, and which: its Undo names exactly those. */
+const isMovedPosts = (value: unknown): value is MovedPosts => {
+  if (!isMoved(value)) return false;
+  const undo = (value as { undo?: unknown }).undo;
+  return undo === null || typeof undo === 'string';
+};
+
+/** Sets the scheduled posts on the test network to post on this social account. Answers how many, and the value its Undo sends. */
 export const moveTestNetworkPosts = async (id: string, account?: string | null) => readAs(await send(`/${id}/test-network-posts`, { method: 'POST', body: {} }, account), isMovedPosts);
 
 /**
- * The Undo of that move: puts those posts back to having no social account, each only while it is still
- * scheduled on this social account. Answers how many were put back.
+ * The Undo of that move: sends back the value the move answered, which names exactly the posts it moved. The API
+ * puts each back to having no social account only while it is still scheduled on this social account, and only
+ * for 2 minutes after the move (then it refuses with 409 and a sentence). Answers how many were put back.
  */
-export const undoTestNetworkPostsMove = async (id: string, postIds: readonly string[], account?: string | null) =>
-  readAs(await send(`/${id}/test-network-posts/undo`, { method: 'POST', body: { postIds } }, account), isMoved);
+export const undoTestNetworkPostsMove = async (id: string, undo: string, account?: string | null) =>
+  readAs(await send(`/${id}/test-network-posts/undo`, { method: 'POST', body: { undo } }, account), isMoved);
 
 export const isGone = (problem: unknown) => problem instanceof SocialAccountsProblem && problem.status === 404;

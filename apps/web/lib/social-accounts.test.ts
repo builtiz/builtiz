@@ -38,7 +38,6 @@ import {
   rowWords,
   scheduledAgain,
   scheduledFor,
-  seePostsAddress,
   sentElsewhere,
   shownHandle,
   testNetworkNote,
@@ -200,19 +199,10 @@ describe('the message after a connect', () => {
     expect(connectedWords(connected({ scheduledAgain: 2 }), 'connect_again').words).toBe('Connected @demo.bsky.social again. 2 posts are scheduled again.');
   });
 
-  it('adds how many posts need a new time because theirs passed, and offers "See posts"', () => {
+  it('adds how many posts need a new time because theirs passed, and offers the button that gives them new times', () => {
     expect(connectedWords(connected({ stillOnHold: 1 }), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social. 1 post needs a new time.', newTimes: true });
     expect(connectedWords(connected({ scheduledAgain: 2, stillOnHold: 3 }), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social. 2 posts are scheduled again. 3 posts need a new time.', newTimes: true });
     expect(connectedWords(connected({ stillOnHold: 2 }), 'connect_again').words).toBe('Connected @demo.bsky.social again. 2 posts need a new time.');
-  });
-
-  it('"See posts" opens the one post that needs a new time, else the Scheduled list', () => {
-    const late = (id: string, accountId = 'sa-1') => ({ draftId: id, state: 'on_hold' as const, socialAccount: { id: accountId, network: 'bluesky' as const, handle: 'demo.bsky.social', state: 'connected' as const } });
-    expect(seePostsAddress(1, [late('d7'), { draftId: 'd8', state: 'scheduled', socialAccount: late('d8').socialAccount }, late('d9', 'sa-2')], 'sa-1')).toBe('/drafts/d7?view=scheduled');
-    expect(seePostsAddress(2, [late('d7'), late('d8')], 'sa-1')).toBe('/?view=scheduled');
-    // Not among the posts read so far, or more of them than the count says: the list, never a guess.
-    expect(seePostsAddress(1, [], 'sa-1')).toBe('/?view=scheduled');
-    expect(seePostsAddress(1, [late('d7'), late('d8')], 'sa-1')).toBe('/?view=scheduled');
   });
 });
 

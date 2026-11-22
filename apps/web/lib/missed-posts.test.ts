@@ -1,6 +1,6 @@
 import type { Post, PostSummary } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { giveNewTimes, givenWords, MISSED_MAX, missedNotice, missedPosts, newTimesButton, nextOpenTime, NO_OPEN_TIME, NOTHING_MISSED, POSTS_NOT_READ, readToEnd, type MissedDeps } from './missed-posts';
+import { giveNewTimes, givenWords, MISSED_MAX, missedNotice, missedPosts, newTimesButton, nextOpenTime, NO_OPEN_TIME, NOTHING_MISSED, onHoldAgainWords, POSTS_NOT_READ, readToEnd, type MissedDeps } from './missed-posts';
 import { DEFAULT_TIMES, LOOK_DAYS, TAKEN_WITHIN_MS } from './next-free-time';
 import { NotThisAccount } from './owned-work';
 import { addDays, fromLocal, toLocal } from './schedule-times';
@@ -42,7 +42,6 @@ function setUp(rows: PostSummary[], more: Partial<MissedDeps> & { clock?: { now:
     now: () => clock.now,
     zone: ZONE,
     stillTheirs: () => true,
-    inMemory: () => ({ posts: rows, next: null }),
     readPage: vi.fn(async () => ({ posts: [], next: null })),
     readUpcoming: vi.fn(async () => []),
     readDraft: vi.fn(async (draftId: string) => ({ revision: draftId.length })),
@@ -57,7 +56,8 @@ function setUp(rows: PostSummary[], more: Partial<MissedDeps> & { clock?: { now:
     placed: (held, post) => void placed.push(`${held.id}>${post.id}`),
     ...more,
   };
-  return { deps, sent, placed, clock };
+  // The notice's press: exactly the rows given.
+  return { deps, sent, placed, clock, scope: { posts: rows } };
 }
 
 describe('which posts missed their time', () => {
@@ -82,13 +82,32 @@ describe('which posts missed their time', () => {
 
 describe('the notice at the top of the Scheduled list', () => {
   it('is not there while no post missed its time', () => {
-    expect(missedNotice([])).toBeNull();
-    expect(missedNotice([scheduled('s', NOW + MINUTE), row('w', 5, { socialAccount: { ...account, state: 'needs_reconnecting' } })])).toBeNull();
+    expect(missedNotice([], false)).toBeNull();
+    expect(missedNotice([scheduled('s', NOW + MINUTE), row('w', 5, { socialAccount: { ...account, state: 'needs_reconnecting' } })], false)).toBeNull();
   });
 
   it('says how many, whether anything was posted, and names its one button', () => {
-    expect(missedNotice([row('a', 5)])).toEqual({ words: '1 post missed its time. Nothing was posted.', button: 'Give it a new time', count: 1 });
-    expect(missedNotice([row('a', 5), row('b', 6), row('c', 7), scheduled('s', NOW + MINUTE)])).toEqual({ words: '3 posts missed their times. Nothing was posted.', button: 'Give them new times', count: 3 });
+    expect(missedNotice([row('a', 5)], false)).toMatchObject({ words: '1 post missed its time. Nothing was posted.', button: 'Give it a new time', count: 1 });
+    expect(missedNotice([row('a', 5), row('b', 6), row('c', 7), scheduled('s', NOW + MINUTE)], false)).toMatchObject({ words: '3 posts missed their times. Nothing was posted.', button: 'Give them new times', count: 3 });
+  });
+
+  it('is not shown while a search narrows the list', () => {
+    expect(missedNotice([row('a', 5), row('b', 6)], true)).toBeNull();
+  });
+
+  it('counts the missed posts in the rows held, and its press sends exactly those, reading no more pages', async () => {
+    // The first page is held, and more pages exist: the notice counts what is held.
+    const held = [row('a', 300), scheduled('s', NOW + 600 * MINUTE), row('b', 200), row('c', 100)];
+    const notice = missedNotice(held, false)!;
+    expect(notice.count).toBe(3);
+    const { deps, sent } = setUp(held, { readPage: vi.fn(async () => ({ posts: [row('later', 50)], next: null })) });
+    const result = await giveNewTimes(deps, { posts: notice.posts });
+    expect(deps.readPage).not.toHaveBeenCalled();
+    expect(sent.map((call) => call.draftId)).toEqual(['d-a', 'd-b', 'd-c']);
+    expect(sent).toHaveLength(notice.count);
+    expect(result).toMatchObject({ kind: 'given', total: notice.count });
+    // More rows read later (the person scrolls) are counted then.
+    expect(missedNotice([...held, row('later', 50)], false)!.count).toBe(4);
   });
 
   it('names the same button after a reconnect', () => {
@@ -149,8 +168,8 @@ describe('reading the Scheduled list to its end', () => {
 
 describe('one press for missed posts', () => {
   it('sends nothing when no post missed its time', async () => {
-    const { deps, sent } = setUp([scheduled('s', NOW + 90 * MINUTE)]);
-    expect(await giveNewTimes(deps)).toEqual({ kind: 'given', total: 0, scheduled: [], refusal: null });
+    const { deps, scope, sent } = setUp([scheduled('s', NOW + 90 * MINUTE)]);
+    expect(await giveNewTimes(deps, scope)).toEqual({ kind: 'given', total: 0, scheduled: [], refusal: null });
     expect(sent).toEqual([]);
     expect(deps.readDraft).not.toHaveBeenCalled();
     expect(deps.readUpcoming).not.toHaveBeenCalled();
@@ -158,8 +177,8 @@ describe('one press for missed posts', () => {
 
   it('schedules them one at a time in the order of their original times, each on its own account at its draft’s saved revision', async () => {
     const other = { ...account, id: 'sa-2' };
-    const { deps, sent, placed } = setUp([row('late', 10), row('early', 600, { socialAccount: other }), row('mid', 60)]);
-    const result = await giveNewTimes(deps);
+    const { deps, scope, sent, placed } = setUp([row('late', 10), row('early', 600, { socialAccount: other }), row('mid', 60)]);
+    const result = await giveNewTimes(deps, scope);
     expect(result).toMatchObject({ kind: 'given', total: 3, refusal: null });
     expect(sent.map((call) => call.draftId)).toEqual(['d-early', 'd-mid', 'd-late']);
     expect(sent.map((call) => call.socialAccountId)).toEqual(['sa-2', 'sa-1', 'sa-1']);
@@ -175,8 +194,8 @@ describe('one press for missed posts', () => {
     const rows = Array.from({ length: 12 }, (_, index) => row(`p${String(index).padStart(2, '0')}`, 600 - index));
     // One post sits on 5:00 PM today, one 10 minutes before 9:00 AM tomorrow, and a failed one at 12:30 PM takes nothing.
     const half = fromLocal({ date: '2026-11-22', time: '12:30' }, ZONE)!;
-    const { deps, sent } = setUp(rows, { readUpcoming: vi.fn(async () => [scheduled('s1', five), scheduled('s2', nine - 10 * MINUTE), row('f', 0, { state: 'failed', publishAt: new Date(half).toISOString() })]) });
-    await giveNewTimes(deps);
+    const { deps, scope, sent } = setUp(rows, { readUpcoming: vi.fn(async () => [scheduled('s1', five), scheduled('s2', nine - 10 * MINUTE), row('f', 0, { state: 'failed', publishAt: new Date(half).toISOString() })]) });
+    await giveNewTimes(deps, scope);
     const times = sent.map((call) => call.at);
     expect(new Set(times).size).toBe(12);
     for (const [index, at] of times.entries()) {
@@ -192,8 +211,8 @@ describe('one press for missed posts', () => {
   it('never hands out a time in the past or under a minute ahead, also when the calls are slow', async () => {
     // 4:45 PM: 5:00 PM is 15 minutes ahead at the press, and each call takes 6 minutes.
     const clock = { now: Date.parse('2026-11-22T00:45:00Z') };
-    const { deps, sent } = setUp([row('a', 300), row('b', 200), row('c', 100), row('d', 50)], { clock, perCallMs: 6 * MINUTE });
-    await giveNewTimes(deps);
+    const { deps, scope, sent } = setUp([row('a', 300), row('b', 200), row('c', 100), row('d', 50)], { clock, perCallMs: 6 * MINUTE });
+    await giveNewTimes(deps, scope);
     expect(sent).toHaveLength(4);
     for (const call of sent) expect(call.at - call.sentAt).toBeGreaterThanOrEqual(MINUTE);
     expect(new Set(sent.map((call) => call.at)).size).toBe(4);
@@ -203,13 +222,13 @@ describe('one press for missed posts', () => {
   });
 
   it('stops at the first refusal and reports how many were scheduled', async () => {
-    const { deps, sent, placed } = setUp([row('a', 300), row('b', 200), row('c', 100), row('d', 50)]);
+    const { deps, scope, sent, placed } = setUp([row('a', 300), row('b', 200), row('c', 100), row('d', 50)]);
     const schedule = deps.schedule;
     deps.schedule = vi.fn(async (draftId, input) => {
       if (draftId === 'd-c') throw new Refused('Cut 4 characters to post this on Bluesky.');
       return schedule(draftId, input);
     });
-    const result = await giveNewTimes(deps);
+    const result = await giveNewTimes(deps, scope);
     expect(result).toMatchObject({ kind: 'given', total: 4, refusal: 'Cut 4 characters to post this on Bluesky.' });
     expect(result.kind === 'given' ? result.scheduled.map((post) => post.draftId) : []).toEqual(['d-a', 'd-b']);
     expect(sent.map((call) => call.draftId)).toEqual(['d-a', 'd-b']);
@@ -221,7 +240,7 @@ describe('one press for missed posts', () => {
 
   it('stops when a draft cannot be read, or nothing answers, and says so', async () => {
     const unread = setUp([row('a', 300), row('b', 200)], { readDraft: vi.fn(async () => Promise.reject(new Error('offline'))) });
-    expect(await giveNewTimes(unread.deps)).toEqual({ kind: 'given', total: 2, scheduled: [], refusal: 'Builtiz did not answer. Nothing was scheduled. Try again.' });
+    expect(await giveNewTimes(unread.deps, unread.scope)).toEqual({ kind: 'given', total: 2, scheduled: [], refusal: 'Builtiz did not answer. Nothing was scheduled. Try again.' });
     expect(unread.sent).toEqual([]);
   });
 
@@ -229,43 +248,65 @@ describe('one press for missed posts', () => {
     const today = toLocal(NOW, ZONE).date;
     const all: PostSummary[] = [];
     for (let day = 0; day <= LOOK_DAYS; day += 1) for (const time of DEFAULT_TIMES) all.push(scheduled(`s${day}${time}`, fromLocal({ date: addDays(today, day), time }, ZONE)!));
-    const { deps, sent } = setUp([row('a', 300), row('b', 200)], { readUpcoming: vi.fn(async () => all.slice(0, -1)) });
-    const result = await giveNewTimes(deps);
+    const { deps, scope, sent } = setUp([row('a', 300), row('b', 200)], { readUpcoming: vi.fn(async () => all.slice(0, -1)) });
+    const result = await giveNewTimes(deps, scope);
     expect(result).toMatchObject({ kind: 'given', total: 2, refusal: NO_OPEN_TIME });
     expect(sent).toHaveLength(1);
   });
 
   it('sends nothing when the posts or the times taken cannot be read', async () => {
-    const noList = setUp([], { inMemory: () => null, readPage: vi.fn(async () => Promise.reject(new Error('offline'))) });
-    expect(await giveNewTimes(noList.deps)).toEqual({ kind: 'not_read', words: POSTS_NOT_READ });
+    const noList = setUp([], { readPage: vi.fn(async () => Promise.reject(new Error('offline'))) });
+    expect(await giveNewTimes(noList.deps, { accountId: 'sa-1' })).toEqual({ kind: 'not_read', words: POSTS_NOT_READ });
     const noTimes = setUp([row('a', 300)], { readUpcoming: vi.fn(async () => Promise.reject(new Error('offline'))) });
-    expect(await giveNewTimes(noTimes.deps)).toEqual({ kind: 'not_read', words: POSTS_NOT_READ });
+    expect(await giveNewTimes(noTimes.deps, noTimes.scope)).toEqual({ kind: 'not_read', words: POSTS_NOT_READ });
     expect(noTimes.sent).toEqual([]);
     expect(noTimes.deps.readDraft).not.toHaveBeenCalled();
   });
 
-  it('reads the pages the list in memory lacks before it starts', async () => {
-    const { deps, sent } = setUp([row('a', 300)], {
-      inMemory: () => ({ posts: [row('a', 300)], next: 'm1' }),
-      readPage: vi.fn(async () => ({ posts: [row('b', 200), scheduled('s', NOW + 600 * MINUTE)], next: null })),
+  it('after a reconnect, acts only on the missed posts of the social account just reconnected, read from the first page', async () => {
+    const other = { ...account, id: 'sa-2' };
+    const { deps, sent } = setUp([], {
+      readPage: vi.fn(async (after: string | null) =>
+        after === null ? { posts: [row('a', 300), row('x', 250, { socialAccount: other }), scheduled('s', NOW + 600 * MINUTE)], next: 'm1' } : { posts: [row('y', 220, { socialAccount: other }), row('b', 200)], next: null },
+      ),
     });
-    await giveNewTimes(deps);
-    expect(deps.readPage).toHaveBeenCalledExactlyOnceWith('m1');
+    const result = await giveNewTimes(deps, { accountId: 'sa-1' });
+    expect(deps.readPage).toHaveBeenNthCalledWith(1, null);
     expect(sent.map((call) => call.draftId)).toEqual(['d-a', 'd-b']);
+    expect(sent.every((call) => call.socialAccountId === 'sa-1')).toBe(true);
+    expect(result).toMatchObject({ kind: 'given', total: 2 });
+  });
+
+  it('stops when the API answers a post on hold (its account needs reconnecting again), and does not count it as scheduled', async () => {
+    const { deps, scope, sent, placed } = setUp([row('a', 300), row('b', 200), row('c', 100), row('d', 50)]);
+    const schedule = deps.schedule;
+    deps.schedule = vi.fn(async (draftId, input) => {
+      const answer = await schedule(draftId, input);
+      return draftId === 'd-c' ? { ...answer, post: { ...answer.post, state: 'on_hold' as const, problem: 'needs_reconnecting' as const } } : answer;
+    });
+    const result = await giveNewTimes(deps, scope);
+    expect(result).toMatchObject({ kind: 'given', total: 4, refusal: null, onHold: 'bluesky' });
+    expect(result.kind === 'given' ? result.scheduled.map((post) => post.draftId) : []).toEqual(['d-a', 'd-b']);
+    // The post after it was never sent; the one on hold enters the lists as it is now.
+    expect(sent.map((call) => call.draftId)).toEqual(['d-a', 'd-b', 'd-c']);
+    expect(placed).toEqual(['a>new-d-a', 'b>new-d-b', 'c>new-d-c']);
+    const said = givenWords(result as never, ZONE, NOW);
+    expect(said).toEqual({ words: null, refusal: '2 of 4 posts are scheduled again. Bluesky needs reconnecting, so the others wait on hold.' });
+    expect(said.refusal).not.toContain('The first posts on');
   });
 });
 
 describe('the account the press belongs to', () => {
   it('sends nothing when another account is signed in already', async () => {
-    const { deps, sent } = setUp([row('a', 300)], { stillTheirs: () => false });
-    expect(await giveNewTimes(deps)).toEqual({ kind: 'not_theirs' });
+    const { deps, scope, sent } = setUp([row('a', 300)], { stillTheirs: () => false });
+    expect(await giveNewTimes(deps, scope)).toEqual({ kind: 'not_theirs' });
     expect(sent).toEqual([]);
     expect(deps.readDraft).not.toHaveBeenCalled();
   });
 
   it('stops when another account signs in while it runs: nothing more is sent, and the answer on its way enters no list', async () => {
     let signedIn = true;
-    const { deps, sent, placed } = setUp([row('a', 300), row('b', 200), row('c', 100)], { stillTheirs: () => signedIn });
+    const { deps, scope, sent, placed } = setUp([row('a', 300), row('b', 200), row('c', 100)], { stillTheirs: () => signedIn });
     const schedule = deps.schedule;
     deps.schedule = vi.fn(async (draftId, input) => {
       const answer = await schedule(draftId, input);
@@ -273,14 +314,14 @@ describe('the account the press belongs to', () => {
       if (draftId === 'd-b') signedIn = false;
       return answer;
     });
-    expect(await giveNewTimes(deps)).toEqual({ kind: 'not_theirs' });
+    expect(await giveNewTimes(deps, scope)).toEqual({ kind: 'not_theirs' });
     expect(sent.map((call) => call.draftId)).toEqual(['d-a', 'd-b']);
     expect(placed).toEqual(['a>new-d-a']);
   });
 
   it('stops when a bound call refuses for another account, and shows no refusal', async () => {
-    const { deps, placed } = setUp([row('a', 300), row('b', 200)], { readDraft: vi.fn(async () => Promise.reject(new NotThisAccount())) });
-    expect(await giveNewTimes(deps)).toEqual({ kind: 'not_theirs' });
+    const { deps, scope, placed } = setUp([row('a', 300), row('b', 200)], { readDraft: vi.fn(async () => Promise.reject(new NotThisAccount())) });
+    expect(await giveNewTimes(deps, scope)).toEqual({ kind: 'not_theirs' });
     expect(placed).toEqual([]);
   });
 
@@ -288,13 +329,12 @@ describe('the account the press belongs to', () => {
     let signedIn = true;
     const { deps, sent } = setUp([], {
       stillTheirs: () => signedIn,
-      inMemory: () => null,
       readPage: vi.fn(async () => {
         signedIn = false;
         return { posts: [row('a', 300)], next: null };
       }),
     });
-    expect(await giveNewTimes(deps)).toEqual({ kind: 'not_theirs' });
+    expect(await giveNewTimes(deps, { accountId: 'sa-1' })).toEqual({ kind: 'not_theirs' });
     expect(sent).toEqual([]);
   });
 });
@@ -327,5 +367,14 @@ describe('what is said after the press', () => {
     expect(givenWords({ kind: 'given', total: 2, scheduled: [], refusal: 'Bluesky refused this.' }, ZONE, NOW)).toEqual({ words: null, refusal: 'Bluesky refused this.' });
     expect(givenWords({ kind: 'not_read', words: POSTS_NOT_READ }, ZONE, NOW)).toEqual({ words: null, refusal: POSTS_NOT_READ });
     expect(givenWords({ kind: 'given', total: 0, scheduled: [], refusal: null }, ZONE, NOW)).toEqual({ words: NOTHING_MISSED, refusal: null });
+  });
+
+  it('says it as whole sentences when the social account needs reconnecting again part-way', () => {
+    expect(onHoldAgainWords(2, 4, 'bluesky')).toBe('2 of 4 posts are scheduled again. Bluesky needs reconnecting, so the others wait on hold.');
+    expect(onHoldAgainWords(1, 4, 'bluesky')).toBe('1 of 4 posts is scheduled again. Bluesky needs reconnecting, so the others wait on hold.');
+    expect(onHoldAgainWords(2, 3, 'bluesky')).toBe('2 of 3 posts are scheduled again. Bluesky needs reconnecting, so the other waits on hold.');
+    expect(onHoldAgainWords(0, 3, 'bluesky')).toBe('Bluesky needs reconnecting, so the posts wait on hold. Nothing was posted.');
+    expect(onHoldAgainWords(0, 1, 'bluesky')).toBe('Bluesky needs reconnecting, so the post waits on hold. Nothing was posted.');
+    expect(givenWords({ kind: 'given', total: 2, scheduled: [], refusal: null, onHold: 'bluesky' }, ZONE, NOW)).toEqual({ words: null, refusal: 'Bluesky needs reconnecting, so the posts wait on hold. Nothing was posted.' });
   });
 });

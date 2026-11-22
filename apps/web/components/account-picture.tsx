@@ -14,8 +14,9 @@ import { NetworkIcon } from './network-mark';
  *   Without a picture: the mark in its grey box. The box has one size either way, so nothing moves.
  * - `chip`: the mark first, then the picture at the mark's size. Without a picture: the mark alone.
  *
- * Which address may be shown is plain code (lib/account-picture.ts): https only. The picture comes from the
- * network's own image host, so it is a plain `<img>` that sends no referrer.
+ * Which address may be shown is plain code (lib/account-picture.ts): https only. The address is whatever https
+ * address the person's own server on the network gives, which may be any host, so it is a plain `<img>` that
+ * sends no referrer.
  */
 export function AccountPicture({ network, avatarUrl, size }: { network: PostNetwork; avatarUrl: string | null | undefined; size: 'row' | 'chip' }) {
   const address = usablePicture(avatarUrl);

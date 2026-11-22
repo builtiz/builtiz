@@ -5,16 +5,16 @@ import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { refreshCalendar } from './calendar-store';
 import { readDraft } from './drafts-api';
-import { giveNewTimes, givenWords, type MissedDeps } from './missed-posts';
+import { giveNewTimes, givenWords, type MissedDeps, type MissedScope } from './missed-posts';
 import { NotThisAccount, ownedBy } from './owned-work';
 import { listPostRange, listPosts, schedulePost, sentenceOf } from './posts-api';
-import { loadCounts, postScheduledAgain, refreshPostLists, scheduledInMemory } from './posts-store';
+import { loadCounts, postScheduledAgain, refreshPostLists } from './posts-store';
 import type { ScheduleInput } from './schedule-actions';
 import { theSession } from './session-store';
 import { testPostsMovedWords } from './social-accounts';
-import { undoTestNetworkPostsMove } from './social-accounts-api';
+import { undoTestNetworkPostsMove, type MovedPosts } from './social-accounts-api';
 import { loadSocialAccounts } from './social-accounts-store';
-import { offersUndo, undoTestPostsMove } from './test-posts-undo';
+import { offersUndo, undoForMove } from './test-posts-undo';
 import { failureToast, say } from './toasts';
 import { setOpenDraftPost } from './use-draft-saver';
 
@@ -31,36 +31,37 @@ const stillTheirs = (owner: string | null) => theSession().stillSignedInAs(owner
 const signedInAs = (owner: string | null) => () => (stillTheirs(owner) ? owner : null);
 
 /**
- * The message after the move, with Undo for 30 seconds when something was moved. Undo puts back exactly the
- * posts the move answered; the notice then returns with its count, and the lists and the Calendar read again.
+ * The message after the move, with Undo for 30 seconds when something was moved. Undo sends back the value the
+ * move answered, which names exactly the posts it moved; the notice then returns with its count, and the lists
+ * and the Calendar read again. One Undo, one message: once it worked, a later press only closes the message.
  */
-export function movedWithUndo(moved: { moved: number; postIds: readonly string[] }, to: Pick<SocialAccount, 'id' | 'network'>, owner: string | null): void {
+export function movedWithUndo(moved: MovedPosts, to: Pick<SocialAccount, 'id' | 'network'>, owner: string | null): void {
   const words = testPostsMovedWords(moved.moved, to);
   if (!offersUndo(moved)) return say(words);
   const id = `test-posts-moved-${to.id}`;
-  const api = ownedBy(owner, signedInAs(owner), { undo: (accountId: string, postIds: readonly string[]) => undoTestNetworkPostsMove(accountId, postIds, owner) });
-  let busy = false;
-  const run = async () => {
-    if (busy) return;
-    busy = true;
-    const result = await undoTestPostsMove(
-      {
-        undo: api.undo,
-        stillTheirs: () => stillTheirs(owner),
-        putBack: () => {
-          loadSocialAccounts(true);
-          refreshPostLists();
-          refreshCalendar();
-        },
+  const api = ownedBy(owner, signedInAs(owner), { undo: (accountId: string, undo: string) => undoTestNetworkPostsMove(accountId, undo, owner) });
+  const press = undoForMove(
+    {
+      undo: api.undo,
+      stillTheirs: () => stillTheirs(owner),
+      putBack: () => {
+        loadSocialAccounts(true);
+        refreshPostLists();
+        refreshCalendar();
       },
-      { accountId: to.id, postIds: moved.postIds },
-    );
-    busy = false;
-    // Another account is signed in: the press does nothing.
-    if (result.kind === 'not_theirs') return;
+    },
+    { accountId: to.id, moved: moved.moved, undo: moved.undo },
+  );
+  const run = async () => {
+    const result = await press();
+    // A press while one is on its way, or another account is signed in: the press does nothing.
+    if (result.kind === 'busy' || result.kind === 'not_theirs') return;
     // Nothing answered: the Undo stays to try again while its 30 seconds last.
     if (result.kind === 'failed') return failureToast(result.words);
     toast.dismiss(id);
+    // Used up already: the message closes, and nothing more is said.
+    if (result.kind === 'used') return;
+    if (result.kind === 'refused') return failureToast(result.words);
     say(result.words);
   };
   say(words, {
@@ -98,13 +99,13 @@ export function useGivingNewTimes(): boolean {
 }
 
 /**
- * Gives every post that missed its time a new one, for the account `owner`, with times on the clock of `zone`.
- * `fromList`: the press came from the Scheduled list's notice, so the posts on screen are the ones to read
- * from; from a message after a reconnect the list in memory may be older than the reconnect, and is read again.
+ * Gives the posts that missed their time new ones, for the account `owner`, with times on the clock of `zone`.
+ * `scope`: from the Scheduled list's notice, exactly the posts it counted; from the message after a reconnect,
+ * that social account's missed posts, read again (the list in memory may be older than the reconnect).
  * One run at a time. Afterwards the lists, the counts and the Calendar in memory are right, and the social
  * accounts are read again quietly (their counts of posts on hold changed).
  */
-export async function giveNewTimesNow(owner: string | null, zone: string, fromList: boolean): Promise<void> {
+export async function giveNewTimesNow(owner: string | null, zone: string, scope: MissedScope): Promise<void> {
   if (giving) return;
   setGiving(true);
   const api = ownedBy(owner, signedInAs(owner), {
@@ -118,7 +119,6 @@ export async function giveNewTimesNow(owner: string | null, zone: string, fromLi
     now: Date.now,
     zone,
     stillTheirs: () => stillTheirs(owner),
-    inMemory: () => (fromList ? scheduledInMemory().whole : null),
     sentenceOf: (problem, otherwise) => (problem instanceof NotThisAccount ? NOT_YOURS : sentenceOf(problem, otherwise)),
     placed: (held: PostSummary, post: Post) => {
       postScheduledAgain(held.id, post, owner);
@@ -128,12 +128,12 @@ export async function giveNewTimesNow(owner: string | null, zone: string, fromLi
   };
   let result: Awaited<ReturnType<typeof giveNewTimes>>;
   try {
-    result = await giveNewTimes(deps);
+    result = await giveNewTimes(deps, scope);
   } finally {
     setGiving(false);
   }
   if (result.kind === 'not_theirs' || !stillTheirs(owner)) return;
-  if (result.kind === 'given' && result.scheduled.length > 0) {
+  if (result.kind === 'given' && (result.scheduled.length > 0 || result.onHold)) {
     // Once, at the end: the counts beside the lists, and the social accounts' counts of posts on hold.
     loadCounts();
     loadSocialAccounts(true);

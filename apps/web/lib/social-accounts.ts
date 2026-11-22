@@ -23,9 +23,6 @@ export const APP_PASSWORD_USED_ONCE = 'Builtiz uses it once to sign in and does 
 export const CHECKING_WITH_BLUESKY = 'Checking with Bluesky…';
 export const NOT_TURNED_ON = 'Social accounts are not turned on for this copy of Builtiz.';
 
-/** Where "See posts" leads: Write's Scheduled list, which holds the posts on hold. */
-export const SCHEDULED_LIST = '/?view=scheduled';
-
 // ---------------------------------------------------------------------------------------------------------
 // The connect form
 // ---------------------------------------------------------------------------------------------------------
@@ -171,16 +168,6 @@ export function connectedWords(result: Connected, kind: ConnectKind): { words: s
   if (result.stillOnHold === 1) sentences.push('1 post needs a new time.');
   else if (result.stillOnHold > 1) sentences.push(`${result.stillOnHold} posts need a new time.`);
   return { words: sentences.join(' '), newTimes: result.stillOnHold > 0 };
-}
-
-/**
- * Where "See posts" leads after a reconnect: the one post that needs a new time when there is exactly one and
- * the posts read so far hold it, else Write's Scheduled list.
- */
-export function seePostsAddress(stillOnHold: number, posts: readonly Pick<PostSummary, 'draftId' | 'state' | 'socialAccount'>[], accountId: string): string {
-  if (stillOnHold !== 1) return SCHEDULED_LIST;
-  const waiting = posts.filter((post) => post.state === 'on_hold' && post.socialAccount?.id === accountId);
-  return waiting.length === 1 ? `/drafts/${waiting[0]!.draftId}?view=scheduled` : SCHEDULED_LIST;
 }
 
 // ---------------------------------------------------------------------------------------------------------

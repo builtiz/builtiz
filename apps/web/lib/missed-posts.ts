@@ -9,11 +9,16 @@
  *   of the next 30 days. A time handed out in this press counts as taken, so no two posts get the same time. A
  *   time is worked out at the moment its post is sent, so it is never in the past or under a minute ahead.
  * - Schedule again uses the draft's words as they are saved now, as the single post's button does.
- * - It stops at the first refusal and says how many were scheduled.
+ * - It stops at the first refusal and says how many were scheduled. It stops too when the API answers a post on
+ *   hold (its social account needs reconnecting again): that post is not scheduled again, and the sentence says so.
+ * - The notice's press acts on exactly the posts the notice counted: the missed posts in the rows the list holds.
+ *   It reads no more pages. The notice is not shown while a search narrows the list. The press in the message
+ *   after a reconnect acts on that social account's missed posts only, read from the list's first page.
  * - The press belongs to the account it started for: once another account is signed in on this browser it
  *   stops, sends nothing more and writes to no list.
  */
 
+import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { Draft, Post, PostSummary } from '@builtiz/contracts';
 import { dayOf, takenTimes, upcomingRange } from './calendar-dates';
 import { nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
@@ -22,7 +27,7 @@ import type { ScheduleInput } from './schedule-actions';
 import { EARLIEST_AHEAD_MS, whenWithCity } from './schedule-times';
 import { needsYou } from './social-accounts';
 
-/** The most posts one press reads and schedules. */
+/** The most rows the press after a reconnect reads. */
 export const MISSED_MAX = 200;
 
 type Row = Pick<PostSummary, 'id' | 'draftId' | 'state' | 'publishAt' | 'socialAccount'>;
@@ -41,11 +46,17 @@ export function newTimesButton(count: number): string {
 
 export const SCHEDULING = 'Scheduling…';
 
-/** The notice at the top of the Scheduled list while it holds a post that missed its time. Null when it holds none. */
-export function missedNotice(posts: readonly Row[]): { words: string; button: string; count: number } | null {
-  const count = missedPosts(posts).length;
+/**
+ * The notice at the top of the Scheduled list while the rows it holds include a post that missed its time. Null
+ * when they include none, and while a search narrows the list. `posts`: the missed posts it counts, which are
+ * exactly the ones its press gives new times. More rows read later (the person scrolls) are counted then.
+ */
+export function missedNotice<T extends Row>(rows: readonly T[], searching: boolean): { words: string; button: string; count: number; posts: T[] } | null {
+  if (searching) return null;
+  const posts = missedPosts(rows);
+  const count = posts.length;
   if (count === 0) return null;
-  return { words: count === 1 ? '1 post missed its time. Nothing was posted.' : `${count} posts missed their times. Nothing was posted.`, button: newTimesButton(count), count };
+  return { words: count === 1 ? '1 post missed its time. Nothing was posted.' : `${count} posts missed their times. Nothing was posted.`, button: newTimesButton(count), count, posts };
 }
 
 /**
@@ -90,9 +101,7 @@ export interface MissedDeps {
   zone: string;
   /** False once another account is signed in on this browser. */
   stillTheirs(): boolean;
-  /** The Scheduled list as memory holds it, when it can be used (read, with no search narrowing it). Null: read from the first page. */
-  inMemory(): ReadSoFar<PostSummary> | null;
-  /** One page of the Scheduled list, with no search. */
+  /** One page of the Scheduled list, with no search. Read only for the press after a reconnect. */
   readPage(after: string | null): Promise<ReadSoFar<PostSummary>>;
   /** The account's posts between two times: the ones that take a time. */
   readUpcoming(from: number, to: number): Promise<readonly Pick<PostSummary, 'publishAt' | 'state'>[]>;
@@ -110,21 +119,32 @@ export type GivenResult =
   | { kind: 'not_theirs' }
   /** The posts could not be read: nothing was sent. */
   | { kind: 'not_read'; words: string }
-  /** `total` posts had missed their time; `scheduled` are the ones scheduled again, in order; `refusal` is why it stopped, when it did. */
-  | { kind: 'given'; total: number; scheduled: Post[]; refusal: string | null };
+  /**
+   * `total` posts had missed their time; `scheduled` are the ones scheduled again, in order; `refusal` is why it
+   * stopped, when it did; `onHold`: the network whose social account needs reconnecting again, when it stopped
+   * because the API answered a post on hold.
+   */
+  | { kind: 'given'; total: number; scheduled: Post[]; refusal: string | null; onHold?: PostNetwork | null };
+
+/** Which missed posts one press is for. */
+export type MissedScope =
+  /** The notice's press: exactly the posts it counted. Nothing more is read. */
+  | { posts: readonly PostSummary[] }
+  /** The press in the message after a reconnect: that social account's missed posts, read from the list's first page. */
+  | { accountId: string };
 
 export const POSTS_NOT_READ = "Builtiz couldn't read your scheduled posts. Nothing was changed. Try again in 1 minute.";
 export const NO_OPEN_TIME = 'The next 30 days have no open time left. Nothing more was scheduled.';
 export const NOTHING_MISSED = 'No post needs a new time. Nothing was changed.';
 const NO_ANSWER = 'Builtiz did not answer. Nothing was scheduled. Try again.';
 
-/** Gives every post that missed its time a new one. See the rules at the top. */
-export async function giveNewTimes(deps: MissedDeps): Promise<GivenResult> {
+/** Gives each post that missed its time in `scope` a new one. See the rules at the top. */
+export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promise<GivenResult> {
   if (!deps.stillTheirs()) return { kind: 'not_theirs' };
   let missed: PostSummary[];
   let taken: number[];
   try {
-    missed = missedPosts(await readToEnd(deps.inMemory(), deps.readPage));
+    missed = 'posts' in scope ? missedPosts(scope.posts) : missedPosts(await readToEnd(null, deps.readPage)).filter((post) => post.socialAccount?.id === scope.accountId);
     if (!deps.stillTheirs()) return { kind: 'not_theirs' };
     if (missed.length === 0) return { kind: 'given', total: 0, scheduled: [], refusal: null };
     const { from, to } = upcomingRange(dayOf(deps.now(), deps.zone), deps.zone);
@@ -150,8 +170,10 @@ export async function giveNewTimes(deps: MissedDeps): Promise<GivenResult> {
       const { post } = await deps.schedule(held.draftId, { revision, publishAt: new Date(at).toISOString(), socialAccountId: held.socialAccount?.id ?? null });
       // The answer is the first account's: once another is signed in, it enters no list.
       if (!deps.stillTheirs()) return { kind: 'not_theirs' };
-      taken.push(Date.parse(post.publishAt));
       deps.placed(held, post);
+      // The social account needs reconnecting again: the API made the post on hold. It is not scheduled, and the rest wait too.
+      if (post.state !== 'scheduled') return { kind: 'given', total: missed.length, scheduled, refusal: null, onHold: post.network };
+      taken.push(Date.parse(post.publishAt));
       scheduled.push(post);
     } catch (problem) {
       if (problem instanceof NotThisAccount || !deps.stillTheirs()) return { kind: 'not_theirs' };
@@ -171,6 +193,7 @@ export function givenWords(result: Exclude<GivenResult, { kind: 'not_theirs' }>,
   const { total, scheduled, refusal } = result;
   const done = scheduled.length;
   if (total === 0) return { words: NOTHING_MISSED, refusal: null };
+  if (result.onHold) return { words: null, refusal: onHoldAgainWords(done, total, result.onHold) };
   if (done === 0) return { words: null, refusal: refusal ?? NO_ANSWER };
   if (done >= total) {
     const first = Math.min(...scheduled.map((post) => Date.parse(post.publishAt)));
@@ -179,4 +202,15 @@ export function givenWords(result: Exclude<GivenResult, { kind: 'not_theirs' }>,
   }
   const others = total - done === 1 ? 'Open the other to schedule it.' : 'Open the others to schedule them.';
   return { words: done === 1 ? `1 of ${total} posts is scheduled again. ${others}` : `${done} of ${total} posts are scheduled again. ${others}`, refusal };
+}
+
+/**
+ * The press stopped because the social account needs reconnecting again: `done` of `total` posts are scheduled
+ * again, and the others wait on hold. Shown as a refusal is shown.
+ */
+export function onHoldAgainWords(done: number, total: number, network: PostNetwork): string {
+  const name = RULES[network].name;
+  if (done === 0) return total === 1 ? `${name} needs reconnecting, so the post waits on hold. Nothing was posted.` : `${name} needs reconnecting, so the posts wait on hold. Nothing was posted.`;
+  const others = total - done === 1 ? `${name} needs reconnecting, so the other waits on hold.` : `${name} needs reconnecting, so the others wait on hold.`;
+  return done === 1 ? `1 of ${total} posts is scheduled again. ${others}` : `${done} of ${total} posts are scheduled again. ${others}`;
 }

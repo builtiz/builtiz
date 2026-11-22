@@ -37,7 +37,8 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
   const connectedCount = connectedOf(social.accounts).length;
   const { status, posts, next, loadingMore, stale } = list;
   const giving = useGivingNewTimes();
-  const missed = view === 'scheduled' && status === 'ready' ? missedNotice(posts) : null;
+  // The missed posts in the rows held, never while a search narrows them: the press acts on exactly those.
+  const missed = view === 'scheduled' && status === 'ready' ? missedNotice(posts, searching) : null;
   const ref = useRef<HTMLUListElement>(null);
   const [keyRow, setKeyRow] = useState<string | null>(null);
   const [moving, setMoving] = useState<PostSummary | null>(null);
@@ -97,7 +98,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           <Notice
             role="status"
             actions={
-              <Button variant="outline" size="sm" aria-disabled={giving || undefined} className="max-w-full pointer-coarse:h-11 aria-disabled:cursor-wait aria-disabled:opacity-60" onClick={() => void giveNewTimesNow(zone.account, zone.shown, true)}>
+              <Button variant="outline" size="sm" aria-disabled={giving || undefined} className="max-w-full pointer-coarse:h-11 aria-disabled:cursor-wait aria-disabled:opacity-60" onClick={() => void giveNewTimesNow(zone.account, zone.shown, { posts: missed.posts })}>
                 {giving ? SCHEDULING : missed.button}
               </Button>
             }
