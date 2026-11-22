@@ -195,6 +195,24 @@ export function rowWords(instant: number, zone: string, now: number): string {
   return whenWords(instant, zone, now);
 }
 
+const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * A time said short enough for a button: "Today 4:05 PM", "Tomorrow 9:00 AM", "Tue 9:00 AM" within the week ahead,
+ * else "Dec 1, 9:00 AM" (with the year when it is not this year).
+ */
+export function shortWhenWords(instant: number, zone: string, now: number): string {
+  const days = daysBetween(toLocal(now, zone).date, toLocal(instant, zone).date);
+  const time = timeWords(instant, zone);
+  if (days === 0) return `Today ${time}`;
+  if (days === 1) return `Tomorrow ${time}`;
+  const p = partsIn(instant, zone);
+  if (days > 1 && days < 7) return `${SHORT_DAYS[p.weekday]} ${time}`;
+  const date = `${SHORT_MONTHS[p.month - 1]} ${p.day}`;
+  return p.year === partsIn(now, zone).year ? `${date}, ${time}` : `${date}, ${p.year}, ${time}`;
+}
+
 /** A preset's time: only the clock time when it is today, the day and time otherwise. */
 function presetWords(instant: number, zone: string, now: number): string {
   return toLocal(instant, zone).date === toLocal(now, zone).date ? timeWords(instant, zone) : whenWords(instant, zone, now);

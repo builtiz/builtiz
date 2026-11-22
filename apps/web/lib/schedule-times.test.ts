@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   aheadGroup,
+  shortWhenWords,
   cityOf,
   earliestTime,
   fromLocal,
@@ -216,5 +217,18 @@ describe('the zone in words', () => {
     expect(whenWithCity(at('2026-11-22T17:00:00Z'), 'UTC', NOW)).toBe('Sun, Nov 22, 5:00 PM (universal time)');
     expect(zoneLabel(LA)).toBe('Los Angeles (America)');
     expect(zoneLabel('America/Argentina/Buenos_Aires')).toBe('Buenos Aires (America, Argentina)');
+  });
+});
+
+describe('a time short enough for a button', () => {
+  const LA = 'America/Los_Angeles';
+  const now = fromLocal({ date: '2026-11-23', time: '10:00' }, LA)!;
+  const at = (date: string, time: string) => fromLocal({ date, time }, LA)!;
+  it('names the day by how near it is', () => {
+    expect(shortWhenWords(at('2026-11-23', '17:00'), LA, now)).toBe('Today 5:00 PM');
+    expect(shortWhenWords(at('2026-11-24', '09:00'), LA, now)).toBe('Tomorrow 9:00 AM');
+    expect(shortWhenWords(at('2026-11-26', '12:30'), LA, now)).toBe('Thu 12:30 PM');
+    expect(shortWhenWords(at('2026-12-01', '09:00'), LA, now)).toBe('Dec 1, 9:00 AM');
+    expect(shortWhenWords(at('2027-01-04', '09:00'), LA, now)).toBe('Jan 4, 2027, 9:00 AM');
   });
 });
