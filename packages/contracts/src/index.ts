@@ -51,6 +51,8 @@ export const SCHEDULE_EARLIEST_SECONDS = 60;
 export const SCHEDULE_LATEST_DAYS = 366;
 /** How long after a "Move to drafts" Undo can put the post back. */
 export const UNDO_SECONDS = 30;
+/** Post now: the post is posted this many seconds after the press, and Undo works until then. */
+export const POST_NOW_SECONDS = 15;
 
 /**
  * Where a post is, in the words people see (docs/ui-copy.md): Scheduled, Posting now, Posted, Checking, Failed.

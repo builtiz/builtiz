@@ -82,7 +82,13 @@ export class PostsController {
     const nothing = 'Nothing was scheduled.';
     const input = fields(body, `The request had no time in it. ${nothing} Send \`revision\` and \`publishAt\` as a JSON object.`);
     const revision = readRevision(input.revision, nothing);
-    const publishAt = readTime(input.publishAt, nothing);
+    if (input.now !== undefined && input.publishAt !== undefined) {
+      throw new BadRequestException(`Builtiz can post now or at a time. ${nothing} Send \`publishAt\` or \`now\`, not both.`);
+    }
+    if (input.now !== undefined && input.now !== true) {
+      throw new BadRequestException(`Builtiz couldn't read the time. ${nothing} Send \`now\` as \`true\` to post now, or send \`publishAt\`.`);
+    }
+    const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
     if (!UUID.test(id)) throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
     const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt });
     switch (result.kind) {

@@ -1,5 +1,5 @@
 import type { Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
-import { RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SHORT_TEXT_LIMIT, UNDO_SECONDS } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SHORT_TEXT_LIMIT, UNDO_SECONDS } from '@builtiz/contracts';
 import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, type Database, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
@@ -133,7 +133,8 @@ export async function schedule(
   queue: Pick<Queue, 'schedulePublish'>,
   accountId: string,
   draftId: string,
-  input: { revision: number; publishAt: Date },
+  /** `publishAt: 'now'` is Post now: the post waits `POST_NOW_SECONDS`, so the person can still undo it. */
+  input: { revision: number; publishAt: Date | 'now' },
 ): Promise<ScheduleResult> {
   return inTransaction(db, async ({ db: tx, executor }) => {
     const [draft] = await tx
@@ -147,7 +148,8 @@ export async function schedule(
     if (existing && existing.state !== 'failed') return { kind: 'existing', post: existing };
     if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
     const text = draft.text ?? '';
-    const reason = refuseText(text) ?? refuseTime(input.publishAt);
+    const publishAt = input.publishAt === 'now' ? new Date(Date.now() + POST_NOW_SECONDS * 1000) : input.publishAt;
+    const reason = refuseText(text) ?? (input.publishAt === 'now' ? undefined : refuseTime(publishAt));
     if (reason) return { kind: 'refused', reason };
     if (existing) {
       const setAside = await tx
@@ -159,7 +161,7 @@ export async function schedule(
     }
     const [row] = await tx
       .insert(posts)
-      .values({ accountId, draftId, text, publishAt: input.publishAt })
+      .values({ accountId, draftId, text, publishAt })
       .returning({ id: posts.id, publishAt: posts.publishAt });
     if (!row) throw new Error('Insert returned no row.');
     await queue.schedulePublish(row.id, accountId, row.publishAt, executor);

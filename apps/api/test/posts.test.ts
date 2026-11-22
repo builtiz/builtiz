@@ -216,6 +216,40 @@ describe('pressing Schedule', () => {
   });
 });
 
+describe('Post now', () => {
+  it('schedules the post 15 seconds ahead with its job, and Undo within that time stops it', async () => {
+    const draft = await newDraft(me);
+    const before = Date.now();
+    const post = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true }).expect(201);
+    const at = Date.parse(post.body.publishAt);
+    expect(at).toBeGreaterThanOrEqual(before + 14_000);
+    expect(at).toBeLessThanOrEqual(Date.now() + 16_000);
+    expect(post.body.state).toBe('scheduled');
+    expect(await queuedJobs(handle, 'publish-post', post.body.id)).toHaveLength(1);
+    // Undo: the post is set aside before its time, so the claim finds nothing to post.
+    await me.agent.post(`/api/posts/${post.body.id}/cancel`).expect(200);
+    expect(await claimPost({ db: handle.db, network, queue }, post.body.id)).toBe('skipped');
+    expect((await postRow(post.body.id)).status).toBe('canceled');
+  });
+
+  it('posts once when nobody undoes it, and Undo after that is refused in plain words', async () => {
+    const post = await schedulePost(me, { text: 'Out now', publishAt: inMinutes(30) });
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
+    expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('posted');
+    expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('skipped');
+    const late = await me.agent.post(`/api/posts/${post.id}/cancel`).expect(409);
+    expect(late.body.message).toBe('This post was posted. Nothing was changed.');
+  });
+
+  it('refuses a request with both a time and now, or with neither', async () => {
+    const draft = await newDraft(me);
+    const both = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true, publishAt: inMinutes(30).toISOString() }).expect(400);
+    expect(both.body.message).toMatch(/Send `publishAt` or `now`, not both/);
+    await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision }).expect(400);
+    await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: 'yes' }).expect(400);
+  });
+});
+
 describe('Schedule again, after a post failed', () => {
   it('schedules the draft again in one press: the failed post is set aside and a new one waits for its time', async () => {
     const draft = await newDraft(me);
