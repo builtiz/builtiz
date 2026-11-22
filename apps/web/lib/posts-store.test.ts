@@ -106,6 +106,39 @@ describe('the shared lists of posts', () => {
   });
 });
 
+describe('the Failed list', () => {
+  it('a post that failed joins Failed, newest first, and counts once; moved to drafts it leaves', async () => {
+    const f = watch('failed');
+    calls[0]!.answer({ posts: [row('old', -600, { state: 'failed' })], total: 1, next: null });
+    const s = watch('scheduled');
+    calls[1]!.answer({ posts: [row('a', 1)], total: 1, next: null });
+    await flush();
+    store.postChanged(row('a', -1, { state: 'failed' }));
+    expect(f.list.posts.map((r) => r.id)).toEqual(['a', 'old']);
+    expect(f.list.total).toBe(2);
+    // A failed post is still in Scheduled (not posted yet), as the API lists it.
+    expect(s.list.posts.map((r) => r.id)).toEqual(['a']);
+    store.postChanged(row('a', -1, { state: 'failed' }));
+    expect(f.list.total).toBe(2);
+    store.postRemoved('a');
+    expect(f.list.posts.map((r) => r.id)).toEqual(['old']);
+    expect(f.list.total).toBe(1);
+    expect(s.list.total).toBe(0);
+    f.unsubscribe();
+    s.unsubscribe();
+  });
+
+  it('a failed post that posted after all leaves Failed', async () => {
+    const f = watch('failed');
+    calls[0]!.answer({ posts: [row('a', -5, { state: 'failed' })], total: 1, next: null });
+    await flush();
+    store.postChanged(row('a', -5, { state: 'posted' }));
+    expect(f.list.posts).toEqual([]);
+    expect(f.list.total).toBe(0);
+    f.unsubscribe();
+  });
+});
+
 describe('reading the Scheduled list again while a post is due', () => {
   it('watches only a post due within 5 minutes, or one posting or checking', () => {
     expect(store.needsWatching([row('a', 6)], NOW)).toBe(false);

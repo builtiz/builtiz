@@ -9,7 +9,7 @@ import { listPosts } from './posts-api';
 import { DUE_SOON_MS, needsWatching, POLL_MS } from './post-watch';
 
 /**
- * The one list of Scheduled posts and the one list of Posted posts in the browser, like the drafts list
+ * The one list of Scheduled posts, of Posted posts and of Failed posts in the browser, like the drafts list
  * (drafts-store.ts): a change made here (Schedule, Change time, Move to drafts, Update post) changes the one
  * row, with no request. The Scheduled list is read again only while something in it is about to change by
  * itself: a post due within 5 minutes, or one Posting now or Checking. Then its first page is read every 15
@@ -28,6 +28,8 @@ export interface PostList {
 export interface PostsState {
   scheduled: PostList;
   posted: PostList;
+  /** Every failed post, newest first, whatever its date: the Calendar's failed line and List's Failed section. */
+  failed: PostList;
   /** The time used for "Today" and for the groups. Moves while the list is open. */
   now: number;
 }
@@ -36,10 +38,11 @@ export { DUE_SOON_MS, needsWatching, POLL_MS };
 const TICK_MS = 30_000;
 
 const empty = (): PostList => ({ status: 'idle', posts: [], total: null, next: null, loadingMore: false, stale: false });
-let state: PostsState = { scheduled: empty(), posted: empty(), now: Date.now() };
+const VIEWS: readonly PostView[] = ['scheduled', 'posted', 'failed'];
+let state: PostsState = { scheduled: empty(), posted: empty(), failed: empty(), now: Date.now() };
 const SERVER_STATE = state;
-const listeners: Record<PostView, Set<() => void>> = { scheduled: new Set(), posted: new Set() };
-const asked: Record<PostView, number> = { scheduled: 0, posted: 0 };
+const listeners: Record<PostView, Set<() => void>> = { scheduled: new Set(), posted: new Set(), failed: new Set() };
+const asked: Record<PostView, number> = { scheduled: 0, posted: 0, failed: 0 };
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let ticker: ReturnType<typeof setInterval> | undefined;
 
@@ -49,7 +52,7 @@ function set(view: PostView | null, change: Partial<PostList> = {}, now = Date.n
   planPoll();
 }
 
-/** The order of a list: Scheduled soonest first, Posted newest first; the id breaks a tie, as the API's does. */
+/** The order of a list: Scheduled soonest first, Posted and Failed newest first; the id breaks a tie, as the API's does. */
 export function comesBefore(view: PostView, a: Pick<PostSummary, 'publishAt' | 'id'>, b: Pick<PostSummary, 'publishAt' | 'id'>): boolean {
   const [x, y] = [Date.parse(a.publishAt), Date.parse(b.publishAt)];
   if (x !== y) return view === 'scheduled' ? x < y : x > y;
@@ -89,8 +92,11 @@ export function rowOf(post: Post | PostSummary): PostSummary {
   return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, changed };
 }
 
-/** Which list a post is in. */
-const viewOf = (postState: PostState): PostView => (postState === 'posted' ? 'posted' : 'scheduled');
+/** Whether a post in this state is in a list: Scheduled holds every post not posted yet (failed ones too), Posted the posted, Failed the failed. */
+export function belongsIn(view: PostView, postState: PostState): boolean {
+  if (view === 'scheduled') return postState !== 'posted';
+  return postState === view;
+}
 
 /** Reads the first page of a list. `quiet` keeps the rows on screen until the answer is here. */
 export function loadPosts(view: PostView, quiet = false): void {
@@ -136,26 +142,28 @@ export function loadMorePosts(view: PostView): void {
 export function postChanged(post: Post | PostSummary, isNew = false): void {
   // The Calendar holds the same post: its row changes there too, with no request.
   calendarPostChanged(rowOf(post));
-  const view = viewOf(post.state);
-  const other: PostView = view === 'scheduled' ? 'posted' : 'scheduled';
   const row = rowOf(post);
-  const wasIn = state[other].posts.some((existing) => existing.id === post.id);
-  if (wasIn) {
-    const list = state[other];
-    set(other, { posts: placeRow(list, other, post.id, null), total: list.total === null ? null : Math.max(0, list.total - 1) });
+  const wasInSome = VIEWS.some((view) => state[view].posts.some((existing) => existing.id === post.id));
+  // First out of the lists it no longer belongs in, then into the ones it does.
+  for (const view of VIEWS) {
+    const list = state[view];
+    if (belongsIn(view, post.state) || !list.posts.some((existing) => existing.id === post.id)) continue;
+    set(view, { posts: placeRow(list, view, post.id, null), total: list.total === null ? null : Math.max(0, list.total - 1) });
   }
-  const list = state[view];
-  // A list not read yet learns of the post when it is read.
-  if (list.status !== 'ready') return;
-  const known = list.posts.some((existing) => existing.id === post.id);
-  const counted = isNew || wasIn ? (list.total ?? 0) + (known ? 0 : 1) : list.total;
-  set(view, { posts: placeRow(list, view, post.id, row), total: counted });
+  for (const view of VIEWS) {
+    const list = state[view];
+    // A list not read yet learns of the post when it is read.
+    if (!belongsIn(view, post.state) || list.status !== 'ready') continue;
+    const known = list.posts.some((existing) => existing.id === post.id);
+    const counted = !known && (isNew || wasInSome) ? (list.total ?? 0) + 1 : list.total;
+    set(view, { posts: placeRow(list, view, post.id, row), total: counted });
+  }
 }
 
 /** A post was moved to drafts: its row goes, and its list has one fewer. */
 export function postRemoved(id: string): void {
   calendarPostRemoved(id);
-  for (const view of ['scheduled', 'posted'] as const) {
+  for (const view of VIEWS) {
     const list = state[view];
     if (!list.posts.some((post) => post.id === id)) continue;
     set(view, { posts: placeRow(list, view, id, null), total: list.total === null ? null : Math.max(0, list.total - 1) });
@@ -165,8 +173,7 @@ export function postRemoved(id: string): void {
 /** The text of a scheduled post's draft was saved: its row says whether it has changes not in the post yet. */
 export function postDraftSaved(post: Post): void {
   calendarPostSaved(rowOf(post));
-  const list = state[viewOf(post.state)];
-  if (list.posts.some((row) => row.id === post.id && row.changed !== post.changed)) postChanged(post);
+  if (VIEWS.some((view) => state[view].posts.some((row) => row.id === post.id && row.changed !== post.changed))) postChanged(post);
 }
 
 function planPoll(): void {
@@ -184,11 +191,10 @@ function planPoll(): void {
 
 /** For tests and a sign-out: start again from nothing. */
 export function resetPostsStore(): void {
-  asked.scheduled += 1;
-  asked.posted += 1;
+  for (const view of VIEWS) asked[view] += 1;
   clearTimeout(pollTimer);
   pollTimer = undefined;
-  state = { scheduled: empty(), posted: empty(), now: Date.now() };
+  state = { scheduled: empty(), posted: empty(), failed: empty(), now: Date.now() };
 }
 
 function subscribeTo(view: PostView) {
@@ -200,7 +206,7 @@ function subscribeTo(view: PostView) {
     ticker ??= setInterval(() => set(null), TICK_MS);
     return () => {
       listeners[view].delete(listener);
-      if (listeners.scheduled.size + listeners.posted.size === 0) {
+      if (VIEWS.every((name) => listeners[name].size === 0)) {
         clearInterval(ticker);
         ticker = undefined;
       }
@@ -209,7 +215,11 @@ function subscribeTo(view: PostView) {
   };
 }
 
-const subscribers: Record<PostView, (listener: () => void) => () => void> = { scheduled: subscribeTo('scheduled'), posted: subscribeTo('posted') };
+const subscribers: Record<PostView, (listener: () => void) => () => void> = {
+  scheduled: subscribeTo('scheduled'),
+  posted: subscribeTo('posted'),
+  failed: subscribeTo('failed'),
+};
 
 /** For tests: the same functions a screen uses through `usePosts`. */
 export const subscribeForTest = (view: PostView, listener: () => void) => subscribers[view](listener);
