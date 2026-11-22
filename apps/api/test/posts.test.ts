@@ -451,6 +451,64 @@ describe('the Scheduled and Posted lists', () => {
   });
 });
 
+describe('the Calendar: posts between two times', () => {
+  const iso = (date: Date) => encodeURIComponent(date.toISOString());
+
+  it('answers every live post of the account in the range, soonest first, posted and failed included', async () => {
+    const start = inMinutes(60);
+    const end = inMinutes(60 * 24 * 7);
+    const first = await schedulePost(me, { text: 'First', publishAt: inMinutes(120) });
+    const failed = await schedulePost(me, { text: 'Failed one', publishAt: inMinutes(240) });
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, failed.id));
+    const posted = await schedulePost(me, { text: 'Posted one', publishAt: inMinutes(180) });
+    await handle.db.update(posts).set({ status: 'posted', postedAt: new Date() }).where(eq(posts.id, posted.id));
+    const gone = await schedulePost(me, { text: 'Gone', publishAt: inMinutes(200) });
+    await me.agent.post(`/api/posts/${gone.id}/cancel`).expect(200);
+    await schedulePost(me, { text: 'Before', publishAt: inMinutes(30) });
+    await schedulePost(me, { text: 'After', publishAt: inMinutes(60 * 24 * 8) });
+    await schedulePost(other, { text: 'Not mine', publishAt: inMinutes(150) });
+
+    const range = await me.agent.get(`/api/posts?from=${iso(start)}&to=${iso(end)}`).expect(200);
+    expect(range.body.posts.map((p: { id: string }) => p.id)).toEqual([first.id, posted.id, failed.id]);
+    expect(range.body.posts.map((p: { state: string }) => p.state)).toEqual(['scheduled', 'posted', 'failed']);
+    expect(range.body.complete).toBe(true);
+  });
+
+  it('includes a post at the first instant and leaves out one at the last', async () => {
+    const start = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + 3_600_000);
+    const end = new Date(start.getTime() + 3_600_000);
+    const atStart = await schedulePost(me, { text: 'At start', publishAt: start });
+    await schedulePost(me, { text: 'At end', publishAt: end });
+    const range = await me.agent.get(`/api/posts?from=${iso(start)}&to=${iso(end)}`).expect(200);
+    expect(range.body.posts.map((p: { id: string }) => p.id)).toEqual([atStart.id]);
+  });
+
+  it('says when a range holds more posts than one answer carries', async () => {
+    const draftIds: string[] = [];
+    for (let i = 0; i < 1001; i += 1) draftIds.push(randomUUID());
+    await handle.db.insert(drafts).values(draftIds.map((id) => ({ id, accountId: me.accountId })));
+    const base = Date.now() + 3_600_000;
+    await handle.db.insert(posts).values(
+      draftIds.map((draftId, i) => ({ accountId: me.accountId, draftId, text: `Post ${i}`, publishAt: new Date(base + i * 1000) })),
+    );
+    const range = await me.agent.get(`/api/posts?from=${iso(new Date(base))}&to=${iso(new Date(base + 86_400_000))}`).expect(200);
+    expect(range.body.posts).toHaveLength(1000);
+    expect(range.body.complete).toBe(false);
+  });
+
+  it('refuses a missing, reversed or too long range in plain words', async () => {
+    const now = new Date();
+    const a = await me.agent.get(`/api/posts?from=${iso(now)}`).expect(400);
+    expect(a.body.message).toMatch(/Send `from` and `to`/);
+    const b = await me.agent.get(`/api/posts?from=${iso(now)}&to=${iso(new Date(now.getTime() - 1000))}`).expect(400);
+    expect(b.body.message).toMatch(/later than/);
+    const c = await me.agent.get(`/api/posts?from=${iso(now)}&to=${iso(new Date(now.getTime() + 63 * 86_400_000))}`).expect(400);
+    expect(c.body.message).toMatch(/62 days/);
+    const d = await me.agent.get('/api/posts?from=yesterday&to=today').expect(400);
+    expect(d.body.message).toMatch(/couldn't read/);
+  });
+});
+
 describe('the account time zone', () => {
   it('is empty at first, can be set to a city name, and is refused when Builtiz does not know it', async () => {
     const person = await api.person();

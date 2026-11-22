@@ -1,8 +1,8 @@
-import type { Post, PostPage, PostState, PostSummary, PostView } from '@builtiz/contracts';
-import { SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SHORT_TEXT_LIMIT, UNDO_SECONDS } from '@builtiz/contracts';
+import type { Post, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
+import { RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SHORT_TEXT_LIMIT, UNDO_SECONDS } from '@builtiz/contracts';
 import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, type Database, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, asc, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 
 /**
  * Schedule and approve: the queries behind `/api/drafts/:id/schedule` and `/api/posts`.
@@ -342,6 +342,15 @@ export async function listPosts(
     total: total?.total ?? 0,
     next: rows.length > PAGE_SIZE && last ? encodeCursor(last) : null,
   };
+}
+
+/** The Calendar's read: every live post of the account from `from` (included) to `to` (left out), soonest first. */
+export async function listPostsBetween(db: Reader, accountId: string, from: Date, to: Date): Promise<PostRange> {
+  const rows = await selectPosts(db)
+    .where(and(eq(posts.accountId, accountId), gte(posts.publishAt, from), lt(posts.publishAt, to), inArray(posts.status, [...LIVE_POST_STATUSES])))
+    .orderBy(asc(posts.publishAt), asc(posts.id))
+    .limit(RANGE_LIMIT + 1);
+  return { posts: rows.slice(0, RANGE_LIMIT).map(toSummary), complete: rows.length <= RANGE_LIMIT };
 }
 
 function toSummary(row: Row): PostSummary {

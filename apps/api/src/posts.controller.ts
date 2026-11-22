@@ -14,12 +14,12 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { POST_VIEWS, type Post as ApiPost, type PostPage, type PostView } from '@builtiz/contracts';
+import { POST_VIEWS, RANGE_LATEST_DAYS, type Post as ApiPost, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
 import { currentAccount } from './account.js';
-import { cancel, changeTime, decodeCursor, listPosts, readPost, restore, schedule, updateText } from './posts.js';
+import { cancel, changeTime, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, updateText } from './posts.js';
 import { DB, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -100,9 +100,19 @@ export class PostsController {
     }
   }
 
-  /** One page of the Scheduled list (`view=scheduled`, soonest first) or the Posted list (`view=posted`, newest first). */
+  /**
+   * The Calendar's posts between `from` and `to`; or one page of the Scheduled list (`view=scheduled`,
+   * soonest first) or the Posted list (`view=posted`, newest first).
+   */
   @Get('posts')
-  async list(@Req() request: object, @Query('view') view: unknown, @Query('after') after: unknown): Promise<PostPage> {
+  async list(
+    @Req() request: object,
+    @Query('view') view: unknown,
+    @Query('after') after: unknown,
+    @Query('from') from: unknown,
+    @Query('to') to: unknown,
+  ): Promise<PostPage | PostRange> {
+    if (from !== undefined || to !== undefined) return this.between(request, from, to);
     if (typeof view !== 'string' || !(POST_VIEWS as readonly string[]).includes(view)) {
       throw new BadRequestException('Builtiz needs to know which posts to show. Send `view` as `scheduled` or `posted`.');
     }
@@ -111,6 +121,21 @@ export class PostsController {
       throw new BadRequestException("Builtiz couldn't read where the last page ended. Send `after` as the `next` value from the page before.");
     }
     return listPosts(this.db, currentAccount(request), view as PostView, cursor);
+  }
+
+  private async between(request: object, from: unknown, to: unknown): Promise<PostRange> {
+    const send = 'Send `from` and `to` as dates and times, like `2026-12-01T00:00:00-08:00`.';
+    if (typeof from !== 'string' || typeof to !== 'string') throw new BadRequestException(`Builtiz needs to know which days to show. ${send}`);
+    if (!ISO_TIME.test(from) || !ISO_TIME.test(to) || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) {
+      throw new BadRequestException(`Builtiz couldn't read the days to show. ${send}`);
+    }
+    const start = new Date(from);
+    const end = new Date(to);
+    if (end <= start) throw new BadRequestException('The end of the days to show must be later than the start. Send `to` after `from`.');
+    if (end.getTime() - start.getTime() > RANGE_LATEST_DAYS * 86_400_000) {
+      throw new BadRequestException(`Builtiz shows at most ${RANGE_LATEST_DAYS} days at once. Send a shorter range.`);
+    }
+    return listPostsBetween(this.db, currentAccount(request), start, end);
   }
 
   @Get('posts/:id')

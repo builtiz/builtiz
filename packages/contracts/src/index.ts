@@ -151,6 +151,22 @@ export function isPostSummary(value: unknown): value is PostSummary {
   );
 }
 
+/** The longest range one Calendar read may ask for: a month view with the days around it. */
+export const RANGE_LATEST_DAYS = 62;
+/** The most posts one Calendar read answers. */
+export const RANGE_LIMIT = 1000;
+
+/** The Calendar's posts between two times (from included, to left out), soonest first. Canceled posts are never in it. */
+export interface PostRange {
+  posts: PostSummary[];
+  /** False when the range held more posts than `RANGE_LIMIT`: the answer stops there. */
+  complete: boolean;
+}
+
+export function isPostRange(value: unknown): value is PostRange {
+  return isRecord(value) && Array.isArray(value.posts) && value.posts.every(isPostSummary) && typeof value.complete === 'boolean';
+}
+
 export function isPostPage(value: unknown): value is PostPage {
   return (
     isRecord(value) &&
