@@ -7,6 +7,7 @@ import { useSession } from './session-store';
 import { isTurnedOff } from './drafts-api';
 import { listPostRange } from './posts-api';
 import { needsWatching, POLL_MS } from './post-watch';
+import { postsSeen } from './posts-seen';
 
 /**
  * The Calendar's posts in the browser, as plain code with tests (calendar-store.test.ts).
@@ -89,6 +90,7 @@ function load(key: string, quiet: boolean): void {
       const kept = entry.posts.filter((post) => newer.has(post.id));
       const posts = [...answer.posts.filter((post) => !newer.has(post.id)), ...kept].sort(byTime);
       Object.assign(entry, { status: 'ready', posts, complete: answer.complete, stale: false, readAt: Date.now() });
+      postsSeen(answer.posts);
       changed(key, entry);
       planPoll();
     },
@@ -105,6 +107,17 @@ function load(key: string, quiet: boolean): void {
 /** Reads a range again, from a "Try again" button. */
 export function reloadRange(from: number, to: number, account: string | null = currentAccount()): void {
   load(keyOf(account, from, to), false);
+}
+
+/**
+ * Posts changed in a way no one row here can say (a social account was connected or disconnected): the ranges on
+ * screen are read again behind their posts, and every other range the next time it is shown.
+ */
+export function refreshCalendar(): void {
+  for (const [key, entry] of entries) {
+    if (entry.listeners.size > 0 && entry.status === 'ready') load(key, true);
+    else entry.readAt = 0;
+  }
 }
 
 /** A post was made, changed or read here: its row moves to its place in every range that holds its time, and leaves the others. */

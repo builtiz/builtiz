@@ -29,6 +29,9 @@
       ],
       "@builtiz/contracts": [
         "../../packages/contracts/src/index.ts"
+      ],
+      "@builtiz/connectors/rules": [
+        "../../packages/connectors/src/rules.ts"
       ]
     }
   },

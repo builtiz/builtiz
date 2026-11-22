@@ -267,13 +267,17 @@ export async function list(db: Database | TxDatabase, accountId: string): Promis
   };
 }
 
-/** The social account a new post goes to when the caller names none: the oldest connected one, or none (the test network). */
+/**
+ * The social account a new post goes to when the caller names none: the oldest connected one; else the
+ * oldest that needs reconnecting (the post then waits on hold for it, and never slips to the test network
+ * unseen); else none (the test network).
+ */
 export async function defaultFor(db: Database | TxDatabase, accountId: string): Promise<SocialAccountRow | undefined> {
   const [row] = await db
     .select()
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.status, 'connected')))
-    .orderBy(asc(socialAccounts.createdAt), asc(socialAccounts.id))
+    .where(and(eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')))
+    .orderBy(sql`${socialAccounts.status} <> 'connected'`, asc(socialAccounts.createdAt), asc(socialAccounts.id))
     .limit(1);
   return row;
 }
@@ -284,6 +288,15 @@ export async function readConnected(db: Database | TxDatabase, accountId: string
     .select()
     .from(socialAccounts)
     .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), eq(socialAccounts.status, 'connected')));
+  return row;
+}
+
+/** One of the account's social accounts that a new post may be set to: connected, or waiting to be reconnected. */
+export async function readForNewPost(db: Database | TxDatabase, accountId: string, id: string): Promise<SocialAccountRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')));
   return row;
 }
 

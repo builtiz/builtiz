@@ -1,11 +1,11 @@
 'use client';
 
-import { POST_NOW_SECONDS, UNDO_SECONDS, type Post, type PostSummary } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, UNDO_SECONDS, type Post, type PostSummary, type SocialAccount } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
-import { cancelPost, changePostTime, readPost, restorePost, schedulePost, sentenceOf, updatePost } from './posts-api';
+import { cancelPost, changePostSocialAccount, changePostTime, readPost, restorePost, schedulePost, sentenceOf, updatePost } from './posts-api';
 import { createMoveGuard, guardedMove, undoMove, type MoveScreen } from './calendar-moves';
 import { offerUndo } from './undo-offers';
 import { isNotFound } from './drafts-api';
@@ -13,7 +13,7 @@ import { focusPost } from './focus';
 import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast } from './toasts';
 import { nextSettleCheck } from './post-watch';
-import { alreadyScheduledSentence, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, POSTING_SOON, scheduledSentence, leavingSentence, updateAfterLeaving, type LeavingOffer, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
+import { alreadyScheduledSentence, changeAccount, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, POSTING_SOON, scheduledSentence, leavingSentence, updateAfterLeaving, type LeavingOffer, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
 import { theSession } from './session-store';
 import { setOpenDraftPost } from './use-draft-saver';
 
@@ -27,11 +27,12 @@ const NOT_YOURS = 'You are signed in to another account now. Nothing was changed
  */
 export function actionsFor(owner: string | null): ActionDeps {
   const api: ActionApi = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
-    schedule: (draftId: string, input: { revision: number; publishAt: string } | { revision: number; now: true }) => schedulePost(draftId, input, owner),
+    schedule: (draftId: string, input: ScheduleInput) => schedulePost(draftId, input, owner),
     update: (postId: string, revision: number) => updatePost(postId, revision, owner),
     changeTime: (postId: string, publishAt: string, ifPublishAt?: string) => changePostTime(postId, publishAt, owner, ifPublishAt),
     cancel: (postId: string) => cancelPost(postId, owner),
     restore: (postId: string) => restorePost(postId, owner),
+    changeSocialAccount: (postId: string, socialAccountId: string) => changePostSocialAccount(postId, socialAccountId, owner),
   });
   return {
     api,
@@ -129,7 +130,8 @@ export function postingSoon(post: Post, owner: string | null, after: AfterSchedu
         if (row === null) return;
         if (row && row.state !== 'scheduled') {
           postChanged(row);
-          setOpenDraftPost(post.draftId, { ...post, state: row.state, publishAt: row.publishAt, postedAt: row.postedAt });
+          // Everything the outcome brings: the post's address once it is posted, or why it failed or waits.
+          setOpenDraftPost(post.draftId, { ...post, state: row.state, publishAt: row.publishAt, postedAt: row.postedAt, network: row.network, socialAccount: row.socialAccount, url: row.url, problem: row.problem });
         }
         check(row ?? known);
       });
@@ -248,6 +250,21 @@ export async function moveOnCalendar(post: PostSummary, at: number, zone: string
   if (!result.ok) return failureToast(result.message);
   changed(result.value);
   offerMoveUndo(owner, post.publishAt, result.value, (moved) => movedSentence(moved, zone, Date.now()));
+}
+
+/**
+ * A scheduled post is set to post on another social account. The pane, the lists and the Calendar show it at
+ * once; if the API refuses, they show the post as it was, and the API's sentence is answered. Null when done.
+ */
+export async function changeAccountShown(post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'state'>, owner: string | null): Promise<string | null> {
+  changed({ ...post, network: account.network, socialAccount: { id: account.id, network: account.network, handle: account.handle, state: account.state } });
+  const result = await changeAccount(actionsFor(owner), post.id, account.id);
+  if (!result.ok) {
+    changed(post);
+    return result.message;
+  }
+  changed(result.value);
+  return null;
 }
 
 const unappliedId = (postId: string) => `unapplied-${postId}`;

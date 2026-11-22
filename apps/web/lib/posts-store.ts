@@ -7,6 +7,7 @@ import { excerptOf } from './drafts-store';
 import { calendarPostChanged, calendarPostRemoved, calendarPostSaved } from './calendar-store';
 import { listPosts, readPostCounts } from './posts-api';
 import { DUE_SOON_MS, needsWatching, POLL_MS } from './post-watch';
+import { postsSeen } from './posts-seen';
 
 /**
  * The one list of Scheduled posts, of Posted posts and of Failed posts in the browser, like the drafts list
@@ -101,9 +102,9 @@ export function mergeFirstPage(list: PostList, view: PostView, page: { posts: Po
 
 /** A post as a row of a list. */
 export function rowOf(post: Post | PostSummary): PostSummary {
-  const { id, draftId, title, state: postState, publishAt, postedAt, network, changed } = post;
+  const { id, draftId, title, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed } = post;
   const excerpt = 'excerpt' in post ? post.excerpt : excerptOf(post.text);
-  return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, changed };
+  return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed };
 }
 
 /** Whether a post in this state is in a list: Scheduled holds every post still to post (not posted, not failed), Posted the posted, Failed the failed. */
@@ -207,6 +208,7 @@ export function loadPosts(view: PostView, quiet = false, replace = false): void 
       const merged = quiet && !replace && state[view].status === 'ready' ? mergeFirstPage(state[view], view, page) : page;
       // A list's own total disagrees with the counts: a post changed by itself (it was posted), so they are read once more.
       if (state.counts && state.counts[view] !== page.total) loadCounts();
+      postsSeen(page.posts);
       set(view, { status: 'ready', ...merged, loadingMore: false, stale: false });
     },
     (problem: unknown) => {
@@ -226,6 +228,7 @@ export function loadMorePosts(view: PostView): void {
   listPosts(view, list.next, undefined, state.search).then(
     ({ posts, total, next }) => {
       if (mine !== asked[view]) return;
+      postsSeen(posts);
       const shown = new Set(state[view].posts.map((post) => post.id));
       set(view, { posts: [...state[view].posts, ...posts.filter((post) => !shown.has(post.id))], total, next, loadingMore: false });
     },
@@ -240,6 +243,7 @@ export function loadMorePosts(view: PostView): void {
  * `isNew` counts it as one more (Schedule, an Undo of Move to drafts).
  */
 export function postChanged(post: Post | PostSummary, isNew = false): void {
+  postsSeen([rowOf(post)]);
   // The Calendar holds the same post: its row changes there too, with no request.
   calendarPostChanged(rowOf(post));
   count(post.id, post.state, isNew);
@@ -295,6 +299,25 @@ function planPoll(): void {
     pollTimer = undefined;
     loadPosts('scheduled', true);
   }, POLL_MS);
+}
+
+/**
+ * Posts changed in a way no one row here can say (a social account was connected or disconnected, so posts went
+ * on hold or were scheduled again): the lists on screen are read again behind their rows, and the others when
+ * they are next opened, which they always are.
+ */
+export function refreshPostLists(): void {
+  for (const view of VIEWS) if (listeners[view].size > 0 && state[view].status === 'ready') loadPosts(view, true);
+  if (state.counts) loadCounts();
+}
+
+/**
+ * The Scheduled list as memory holds it, with no request: `complete` only when it was read to its end with no
+ * search narrowing it, so a count taken from it is exact.
+ */
+export function scheduledInMemory(): { complete: boolean; posts: readonly PostSummary[] } {
+  const list = state.scheduled;
+  return { complete: list.status === 'ready' && list.next === null && state.search.trim() === '', posts: list.posts };
 }
 
 /** For tests and a sign-out: start again from nothing. */

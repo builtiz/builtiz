@@ -3,7 +3,7 @@ import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS
 import { overLimit, RULES } from '@builtiz/connectors/rules';
 import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { defaultFor, readConnected } from './networks/social-accounts.js';
+import { defaultFor, readConnected, readForNewPost } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 
 /**
@@ -170,7 +170,7 @@ export async function schedule(
     if (existing && existing.state !== 'failed' && existing.state !== 'on_hold') return { kind: 'existing', post: existing };
     if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
     const text = draft.text ?? '';
-    const place = input.socialAccountId ? await readConnected(tx, accountId, input.socialAccountId) : await defaultFor(tx, accountId);
+    const place = input.socialAccountId ? await readForNewPost(tx, accountId, input.socialAccountId) : await defaultFor(tx, accountId);
     if (input.socialAccountId && !place) return { kind: 'refused', reason: 'That social account is not connected.' };
     // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
     const publishAt = input.publishAt === 'now' ? sql<Date>`date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${POST_NOW_SECONDS})` : input.publishAt;
@@ -184,12 +184,16 @@ export async function schedule(
         .returning({ id: posts.id });
       if (setAside.length === 0) return { kind: 'not_yet' };
     }
+    // A social account that needs reconnecting takes the post on hold: it posts at its time once the person
+    // reconnects, and has no job until then.
+    const waits = place && place.status !== 'connected';
+    const hold = waits ? { status: 'on_hold' as const, problem: place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting' } : {};
     const [row] = await tx
       .insert(posts)
-      .values({ accountId, draftId, text, publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}) })
+      .values({ accountId, draftId, text, publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold })
       .returning({ id: posts.id, publishAt: posts.publishAt });
     if (!row) throw new Error('Insert returned no row.');
-    await queue.schedulePublish(row.id, accountId, row.publishAt, executor);
+    if (!waits) await queue.schedulePublish(row.id, accountId, row.publishAt, executor);
     const post = await readPost(tx, accountId, row.id);
     if (!post) throw new Error('The new post could not be read back.');
     return { kind: 'created', post };

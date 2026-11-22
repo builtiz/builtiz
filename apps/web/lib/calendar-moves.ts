@@ -10,7 +10,7 @@
  */
 
 import type { Draft, Post, PostSummary } from '@builtiz/contracts';
-import type { ActionDeps, Result } from './schedule-actions';
+import type { ActionDeps, Place, Result } from './schedule-actions';
 import { refuseText } from './schedule-actions';
 import { refuseTime } from './schedule-times';
 
@@ -115,12 +115,13 @@ export interface DroppedDraft {
  * Reads the dropped draft, after sending what was typed in it on this tab. Answers why it cannot be scheduled
  * (no words, too long) as a sentence, or the draft.
  */
-export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string): Promise<Result<DroppedDraft>> {
+export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string, place: Place | null = null): Promise<Result<DroppedDraft>> {
   try {
     await flush(id);
     const draft = await read(id);
     if (draft.post) return { ok: false, message: 'This draft is already scheduled. Nothing was changed.' };
-    const words = refuseText(draft.text);
+    // Counted by the rules of the social account it will go to (the test network when none is connected).
+    const words = refuseText(draft.text, place?.network ?? 'test');
     if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
     return { ok: true, value: { id: draft.id, title: draft.title, text: draft.text, revision: draft.revision } };
   } catch {
@@ -129,11 +130,11 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
 }
 
 /** Schedule from the dialog: the draft's revision the dialog showed, at `at`. */
-export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number): Promise<Result<{ post: Post; existed: boolean }>> {
+export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number, place: Place | null = null): Promise<Result<{ post: Post; existed: boolean }>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
   try {
-    return { ok: true, value: await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString() }) };
+    return { ok: true, value: await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...(place ? { socialAccountId: place.id } : {}) }) };
   } catch (problem) {
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
   }

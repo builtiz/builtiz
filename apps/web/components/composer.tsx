@@ -1,32 +1,36 @@
 'use client';
 
-import { ArrowLeft, Ellipsis } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { offerUndo } from '../lib/delete-draft';
-import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
+import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
 import { addressOf, backAddress, writeListAddress } from '../lib/calendar-address';
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
+import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { toast } from 'sonner';
-import { msUntilSoon, paneActions, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, FAILED_LINE, TEST_NETWORK_LINE, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
+import { msUntilSoon, paneActions, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
+import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, canChangeAccount, chipName, connectAddress, countOwner, countWords, networkOf, placeFor, placeLine, postLine, postPlaceLine, textCount } from '../lib/social-accounts';
+import { loadSocialAccounts, socialAccountsRead } from '../lib/social-accounts-store';
+import { useSocialChoice } from '../lib/use-social-choice';
 import { whenWithCity, type LocalTime } from '../lib/schedule-times';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
 import { Input } from '@/components/ui/input';
-import type { Post } from '@builtiz/contracts';
+import type { Post, SocialAccount } from '@builtiz/contracts';
 import { EmptyState } from './empty-state';
+import { NetworkIcon } from './network-mark';
 import { StateBadge } from './post-state';
 import { Notice } from './notice';
 import { Section } from './section';
@@ -104,6 +108,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // Edits the post does not have yet keep the row with Update post in view, even in the last seconds.
   const aboutToPost = soon && !offered.changed;
   const [copying, setCopying] = useState(false);
+  // Where the post goes: the social accounts in memory, and the one chosen for this draft (lib/social-accounts.ts).
+  const { social, connected, remembered, choose } = useSocialChoice(owner);
+  /** The account picked in this pane's chip, until the draft is scheduled. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const place = placeFor(post, social.accounts, remembered, picked);
+  const network = networkOf(post, place);
+  const [changingAccount, setChangingAccount] = useState(false);
   // Where the keyboard goes after Schedule and after Move to drafts: the pane's main button, else its date field.
   const mainButton = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -134,10 +145,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       } catch {
         return "Builtiz couldn't save your time zone, so nothing was scheduled. Try again.";
       }
-      // Schedule again: the draft's earlier post failed, and the API sets it aside for the new one.
+      // A post never goes somewhere this pane did not name: the social accounts are read before anything is sent.
+      const read = await socialAccountsRead();
+      if (!read) return at === null ? ACCOUNTS_NOT_READ_NOW : ACCOUNTS_NOT_READ;
+      // Schedule again: the draft's earlier post failed or is on hold, and the API sets it aside for the new one.
       const before = saver.snapshot().post;
-      const failedBefore = before?.state === 'failed' ? before.id : null;
-      const result = at === null ? await postNow(actionsFor(owner), saver) : await scheduleDraft(actionsFor(owner), saver, at);
+      const failedBefore = before?.state === 'failed' || before?.state === 'on_hold' ? before.id : null;
+      const to = placeFor(before, read.accounts, remembered, picked);
+      const result = at === null ? await postNow(actionsFor(owner), saver, to) : await scheduleDraft(actionsFor(owner), saver, at, to);
       if (!result.ok) return result.message;
       const post = result.value.post;
       if (result.value.existed) alreadyScheduled(post, accountZone);
@@ -146,7 +161,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       afterScheduling(post);
       return null;
     },
-    [afterScheduling, owner, saver, writeAnother, zone.saved],
+    [afterScheduling, owner, picked, remembered, saver, writeAnother, zone.saved],
   );
 
   /** One press of the blue button: Schedule at the date and time the two fields show. */
@@ -154,7 +169,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     async (at: number | null) => {
       if (scheduling) return;
       setActionProblem(null);
-      const words = refuseText(saver.snapshot().text);
+      const words = refuseText(saver.snapshot().text, network);
       if (words) return setActionProblem(at === null ? `${words} Nothing was posted.` : `${words} Nothing was scheduled.`);
       setScheduling(true);
       const problem = await confirmSchedule(at);
@@ -163,7 +178,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // The keyboard goes to the button that shows now (Change time), not to the page.
       if (!panel) requestAnimationFrame(focusMain);
     },
-    [confirmSchedule, focusMain, panel, saver, scheduling],
+    [confirmSchedule, focusMain, network, panel, saver, scheduling],
   );
 
   /**
@@ -177,7 +192,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setUpdating(true);
       let current: Post = post;
       if (paneActions(saver.snapshot()).changed) {
-        const result = await updateFromDraft(actionsFor(owner), saver, post.id);
+        const result = await updateFromDraft(actionsFor(owner), saver, post.id, post.network);
         if (!result.ok) {
           setUpdating(false);
           setActionProblem(result.message);
@@ -241,6 +256,30 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   }, [copying, owner, panel, router, saver]);
 
   const changeText = useCallback((next: string) => saver.change({ text: next }), [saver]);
+
+  /**
+   * The chip's choice. For a post not scheduled yet it is where Schedule will send it, remembered for the next
+   * new post. For a scheduled post it changes the post itself, shown at once and put back if the API refuses.
+   */
+  const onChooseAccount = useCallback(
+    (account: SocialAccount) => {
+      setActionProblem(null);
+      if (post?.state !== 'scheduled') {
+        setPicked(account.id);
+        choose(account.id);
+        return;
+      }
+      if (changingAccount || post.socialAccount?.id === account.id) return;
+      setChangingAccount(true);
+      void changeAccountShown(post, account, owner).then((problem) => {
+        setChangingAccount(false);
+        if (problem) return setActionProblem(problem);
+        // The posts on the test network are one fewer: the Social accounts screen reads its count again.
+        if (post.network === 'test') loadSocialAccounts(true);
+      });
+    },
+    [changingAccount, choose, owner, post],
+  );
 
   const onDelete = useCallback(async () => {
     const id = saver.snapshot().id;
@@ -321,9 +360,23 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     </p>
   );
 
-  // Counted as the editor marks it, and close to how X counts: most emoji are 2.
-  const used = pane.text.length;
-  const over = used - SHORT_LIMIT;
+  // Counted by the rules of the network the post goes to, which the API enforces too (lib/social-accounts.ts).
+  const count = textCount(network, pane.text);
+  // The chip: a scheduled, posted or waiting post names its own place; a draft, or a post scheduled again, the chosen one.
+  const ownPlace = post && offered.main !== 'schedule_again';
+  const chipAccount = ownPlace ? post.socialAccount : place;
+  const chipNetwork = ownPlace ? post.network : (place?.network ?? 'test');
+  const canChoose = ownPlace ? canChangeAccount(post, connected.length) : connected.length >= 2;
+  // Where it will appear, in one line under the date and time. Nothing is said until the social accounts are read,
+  // except for a scheduled post that names its own.
+  const placeWords =
+    social.status === 'ready'
+      ? post?.state === 'scheduled'
+        ? postPlaceLine(post, connected.length, social.accounts.length)
+        : placeLine(place, social.accounts.length)
+      : post?.state === 'scheduled' && post.socialAccount
+        ? placeLine(post.socialAccount)
+        : '';
   return (
     <Section aria-label="Open draft" className="flex-1">
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
@@ -348,7 +401,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               Delete draft
             </Button>
           ) : null}
-          {post && (post.state === 'scheduled' || post.state === 'failed') ? (
+          {post && offered.menu.includes('move_to_drafts') ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button ref={menuButton} variant="ghost" size="icon" aria-label="More for this post" className="pointer-coarse:size-11">
@@ -374,6 +427,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         <ScheduleRow
           key={post ? `${post.id} ${post.publishAt}` : 'new'}
           again={offered.main === 'schedule_again'}
+          placeWords={placeWords}
           zone={zone.shown}
           askedAt={askedAt}
           post={post?.state === 'scheduled' ? post : null}
@@ -404,6 +458,30 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           if (main && main.getAttribute('aria-disabled') !== 'true' && !main.hasAttribute('data-refused')) main.click();
         }}
       >
+        {/* Where this post goes, above its words: one chip, also with one account, so more accounts need no new control. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {social.status === 'ready' || ownPlace ? (
+            <AccountChip network={chipNetwork} account={chipAccount} choices={canChoose ? connected : []} busy={changingAccount} onChoose={onChooseAccount} />
+          ) : social.status === 'failed' ? (
+            <>
+              <span role="alert" className="text-xs text-not-posted-foreground">
+                Builtiz couldn't read your social accounts.
+              </span>
+              <Button variant="secondary" size="sm" onClick={() => loadSocialAccounts()}>
+                Try again
+              </Button>
+            </>
+          ) : (
+            <Skeleton className="h-7 w-32" />
+          )}
+          {/* With no social account at all. One that needs reconnecting has the banner's Reconnect, above every screen. */}
+          {social.status === 'ready' && social.turnedOn && social.accounts.length === 0 && (!post || post.state === 'scheduled') ? (
+            // The saver sends what was typed as this pane is left, so no words are lost on the way.
+            <Link href={connectAddress()} data-slot="quiet-link" className="rounded-sm text-xs text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+              Connect Bluesky
+            </Link>
+          ) : null}
+        </div>
         {actionProblem ? <Notice>{actionProblem}</Notice> : null}
         {pane.unposted ? (
           <Notice
@@ -505,7 +583,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 key={draft.textReplacements}
                 initialText={text}
                 onChange={changeText}
-                limit={SHORT_LIMIT}
+                limit={count.markFrom}
                 placeholder="Write what you want to say."
                 labelledBy={textId}
                 describedBy={countId}
@@ -518,17 +596,19 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         </div>
         {/* The count stays right under the text, where the eyes already are, and says whose limit it is. */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
-          <span>Short version, for X and Bluesky</span>
-          {over > 0 ? (
+          <span>{countOwner(network)}</span>
+          {count.over > 0 ? (
             <Badge id={countId} variant="needs-you" className="animate-in fade-in duration-200">
-              {`${used} of ${SHORT_LIMIT} characters, ${over} too many`}
+              {countWords(count)}
             </Badge>
           ) : (
-            <span id={countId} className="tabular-nums">{`${used} of ${SHORT_LIMIT} characters`}</span>
+            <span id={countId} className="tabular-nums">
+              {countWords(count)}
+            </span>
           )}
           {/* Read aloud once, at the moment the text passes the limit or comes back under it. */}
           <span role="status" className="sr-only">
-            {over > 0 ? `The text is now longer than ${SHORT_LIMIT} characters.` : null}
+            {count.over > 0 ? `The text is now longer than ${count.max} characters.` : null}
           </span>
         </div>
       </div>
@@ -536,33 +616,87 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   );
 }
 
-/** Where the draft's post is: its state and time, and whether it lacks the newest words. */
+/**
+ * Where a post goes, as a chip: its network's mark and the social account's @name, or "Test network". With
+ * `choices` it opens a small menu to choose another connected account; without, it only says.
+ */
+function AccountChip({
+  network,
+  account,
+  choices,
+  busy,
+  onChoose,
+}: {
+  network: Post['network'];
+  account: Pick<SocialAccount, 'id' | 'handle'> | null;
+  choices: SocialAccount[];
+  busy: boolean;
+  onChoose: (account: SocialAccount) => void;
+}) {
+  const name = chipName(account);
+  const face = (
+    <>
+      <NetworkIcon network={network} className="size-3.5" />
+      <span className="truncate">{name}</span>
+    </>
+  );
+  if (choices.length === 0) {
+    return (
+      <span className="inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg bg-secondary px-2.5 text-xs font-semibold text-ink-secondary">
+        <span className="sr-only">Posts on </span>
+        {face}
+      </span>
+    );
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="secondary" size="sm" aria-label={`Posts on ${name}. Choose a social account`} aria-busy={busy || undefined} className="max-w-full min-w-0 font-semibold text-ink-secondary pointer-coarse:h-11">
+          {face}
+          <ChevronDown aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-52">
+        <DropdownMenuLabel>Post on</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={account?.id ?? ''} onValueChange={(id) => {
+            const next = choices.find((choice) => choice.id === id);
+            if (next) onChoose(next);
+          }}>
+          {choices.map((choice) => (
+            <DropdownMenuRadioItem key={choice.id} value={choice.id}>
+              <NetworkIcon network={choice.network} className="size-3.5" />
+              <span className="truncate">{chipName(choice)}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * Where the draft's post is: its state and time, then the sentence, the button and the link its state calls for.
+ * Which state says what is plain code (lib/social-accounts.ts `postLine`); this only shows it.
+ */
 function PostLine({ post, zone }: { post: Post; zone: string }) {
   const now = Date.now();
-  // The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9).
-  const when = whenWithCity(Date.parse(post.publishAt), zone, now);
+  const line = postLine(post);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
-      {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${when}`}</Badge> : null}
-      {post.state === 'posting' ? <StateBadge state="posting" /> : null}
-      {post.state === 'checking' ? (
-        <>
-          <StateBadge state="checking" />
-          <span>We don't know yet. We are checking with the test network.</span>
-        </>
+      {/* The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9). */}
+      {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}`}</Badge> : <StateBadge state={post.state} />}
+      {post.state === 'posted' ? <span>{whenWithCity(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span> : null}
+      {line.words ? <span>{line.words}</span> : null}
+      {line.link ? (
+        <a href={line.link.href} target="_blank" rel="noopener noreferrer" data-slot="quiet-link" className="rounded-sm text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+          {line.link.label}
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
       ) : null}
-      {post.state === 'failed' ? (
-        <>
-          <StateBadge state="failed" />
-          <span>{FAILED_LINE}</span>
-        </>
-      ) : null}
-      {post.state === 'posted' ? (
-        <>
-          <StateBadge state="posted" />
-          <span>{whenWithCity(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span>
-          <span>Posted on the test network.</span>
-        </>
+      {line.action ? (
+        <Button variant="secondary" size="sm" asChild>
+          <Link href={line.action.href}>{line.action.label}</Link>
+        </Button>
       ) : null}
     </div>
   );
@@ -582,6 +716,7 @@ function ScheduleRow({
   askedAt,
   post,
   again,
+  placeWords,
   wordsChanged,
   busy,
   refused,
@@ -598,6 +733,8 @@ function ScheduleRow({
   post: Post | null;
   /** True for a draft whose post failed: it is scheduled like a new draft, and the button says "Schedule again". */
   again?: boolean;
+  /** One line: where the post will appear (lib/social-accounts.ts `placeLine`). */
+  placeWords: string;
   /** True when the draft's words differ from the scheduled post's. */
   wordsChanged: boolean;
   busy: boolean;
@@ -706,7 +843,7 @@ function ScheduleRow({
         {pending ? <span className="self-center text-xs text-needs-you-foreground">{pending}</span> : null}
       </div>
       <p id={noteId} className="text-xs text-ink-secondary">
-        {fields.note} {TEST_NETWORK_LINE}
+        {fields.note} {placeWords}
       </p>
       {/* Always there, so a refusal that appears while typing is read when the reader is free, and one after a press at once. */}
       <p aria-live={pressed ? 'assertive' : 'polite'} className={fields.refusal ? 'text-not-posted-foreground' : 'sr-only'}>

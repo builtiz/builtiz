@@ -79,6 +79,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@builtiz/connectors':
+        specifier: workspace:*
+        version: link:../../packages/connectors
       '@builtiz/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

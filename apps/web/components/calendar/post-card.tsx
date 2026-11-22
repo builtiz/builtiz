@@ -9,6 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { canMove, showsStateWord } from '../../lib/calendar-dates';
 import { rowActions } from '../../lib/schedule-actions';
 import { timeWords } from '../../lib/schedule-times';
+import { rowNote } from '../../lib/social-accounts';
 import { useUndoFor } from '../../lib/undo-offers';
 import { PostNetwork } from '../network-mark';
 import { StateBadge, STATE_DOT, STATE_FILL, STATE_WORDS } from '../post-state';
@@ -27,7 +28,8 @@ export interface Roving {
  * A post on the Calendar: its time (with a dot in its state's colour and its network's mark), then two lines of
  * its words. The state is said in words only when it is news (lib/calendar-dates.ts `showsStateWord`). It opens
  * the post's draft. Its "…" menu holds Open, Change time and Move to drafts, so a post moves by keyboard
- * or touch in two steps. With a mouse, a scheduled post can also be dragged.
+ * or touch in two steps. With a mouse, a scheduled post can also be dragged. A post on hold is peach, says what
+ * it waits for, and offers Open and Move to drafts: it has no time to change until its social account is back.
  */
 export function PostCard({ post, zone, long, isToday, drag, roving }: { post: PostSummary; zone: string; long?: boolean; isToday: boolean; drag: DragControl; roving: Roving }) {
   const actions = useCalendarActions();
@@ -35,6 +37,9 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
   // Every post can be picked up: one that cannot move says why when it is let go.
   const movable = drag.enabled;
   const failed = post.state === 'failed';
+  const onHold = post.state === 'on_hold';
+  // What a post that needs the person says under its words: it is news, so it is said in words.
+  const note = rowNote(post);
   const words = post.excerpt || post.title || 'No text yet';
   const menu = rowActions(post.state);
   const name = post.title || post.excerpt || 'Untitled post';
@@ -62,7 +67,11 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
     <div
       data-dragging={drag.dragged?.kind === 'post' && drag.dragged.post.id === post.id ? '' : undefined}
       className={`group/card relative min-w-0 rounded-lg border transition-colors duration-150 select-none data-dragging:opacity-50 ${
-        failed ? 'border-not-posted-foreground/30 bg-not-posted hover:border-not-posted-foreground/70' : 'bg-card hover:border-input-edge'
+        failed
+          ? 'border-not-posted-foreground/30 bg-not-posted hover:border-not-posted-foreground/70'
+          : onHold
+            ? 'border-needs-you-foreground/30 bg-needs-you hover:border-needs-you-foreground/70'
+            : 'bg-card hover:border-input-edge'
       }`}
     >
       <Link
@@ -85,13 +94,13 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
           {timeWords(at, zone)}
           {/* Between 1024 and 1280 px a week column has no room for both: the mark gives way while "…" shows. */}
           <span className="ml-auto flex items-center text-ink-secondary lg:max-xl:group-focus-within/card:hidden lg:max-xl:group-hover/card:hidden">
-            <PostNetwork network={post.network} compact />
+            <PostNetwork post={post} compact />
           </span>
         </span>
         {showsStateWord(post.state, isToday) ? <StateBadge state={post.state} /> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
         <span className={`[overflow-wrap:anywhere] text-ink-secondary ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
-        {failed ? <span className="text-xs text-not-posted-foreground">Nothing was posted.</span> : null}
+        {note ? <span className={`text-xs [overflow-wrap:anywhere] ${failed ? 'text-not-posted-foreground' : 'text-needs-you-foreground'}`}>{note}</span> : null}
         {post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Edited · post not updated</span> : null}
       </Link>
       <DropdownMenu>
@@ -117,11 +126,11 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
 }
 
 /** The states a chip says in words, since colour alone must not carry them. */
-const CHIP_WORD: Partial<Record<PostSummary['state'], string>> = { failed: 'Failed', posting: 'Posting now', checking: 'Checking' };
+const CHIP_WORD: Partial<Record<PostSummary['state'], string>> = { failed: 'Failed', on_hold: 'On hold', posting: 'Posting now', checking: 'Checking' };
 
 /**
  * A post as a chip in a day of the month: time, network mark and first words in the state's colour. A state that
- * is news (Failed, Posting now, Checking) is the chip's first word; the others are said for screen readers. A
+ * is news (Failed, On hold, Posting now, Checking) is the chip's first word; the others are said for screen readers. A
  * scheduled post whose draft has words the post lacks carries a pencil mark. Not a Tab stop: the keyboard moves
  * between days and opens one with Enter.
  */
@@ -142,7 +151,7 @@ export const PostChip = memo(
         className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-[filter,opacity] duration-150 select-none hover:brightness-95 data-dragging:opacity-50 pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''} ${STATE_FILL[post.state]}`}
       >
         <span className="shrink-0 font-semibold tabular-nums">{timeWords(Date.parse(post.publishAt), zone)}</span>
-        <PostNetwork network={post.network} compact />
+        <PostNetwork post={post} compact />
         {word ? <span className="shrink-0 font-semibold">{word}</span> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {post.changed && post.state === 'scheduled' ? (
           <span title="Edited · post not updated" className="inline-flex shrink-0 items-center">

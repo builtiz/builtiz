@@ -59,6 +59,41 @@ describe('what the proxy passes on', () => {
     }
   });
 
+  it('passes on the social accounts calls by name, and nothing else under social accounts', () => {
+    expect(planCall(call('GET', 'social-accounts'))).toEqual({ kind: 'forward', path: '/api/social-accounts', hasBody: false, search: 'none' });
+    expect(planCall(call('POST', 'social-accounts/bluesky'))).toEqual({ kind: 'forward', path: '/api/social-accounts/bluesky', hasBody: true, search: 'none' });
+    expect(planCall(call('DELETE', `social-accounts/${ID}`))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}`, hasBody: false, search: 'none' });
+    expect(planCall(call('POST', `social-accounts/${ID}/test-network-posts`))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}/test-network-posts`, hasBody: true, search: 'none' });
+    for (const [method, path] of [
+      ['POST', 'social-accounts'],
+      ['DELETE', 'social-accounts'],
+      ['GET', 'social-accounts/bluesky'],
+      ['DELETE', 'social-accounts/bluesky'],
+      ['POST', 'social-accounts/bluesky/more'],
+      ['POST', 'social-accounts/x'],
+      ['POST', 'social-accounts/..'],
+      ['GET', `social-accounts/${ID}`],
+      ['PATCH', `social-accounts/${ID}`],
+      ['POST', `social-accounts/${ID}`],
+      ['DELETE', 'social-accounts/not-an-id'],
+      ['GET', `social-accounts/${ID}/test-network-posts`],
+      ['POST', `social-accounts/${ID}/secrets`],
+      ['POST', `social-accounts/${ID}/test-network-posts/more`],
+    ] as const) {
+      expect([method, path, forwarded(method, path)]).toEqual([method, path, 'refused 404']);
+    }
+  });
+
+  it('refuses a connect, a disconnect or a change of posts from another site, without the page header, or as a form', () => {
+    expect(forwarded('POST', 'social-accounts/bluesky', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'social-accounts/bluesky', { fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('POST', 'social-accounts/bluesky', { origin: 'https://evil.example' })).toBe('refused 403');
+    expect(forwarded('POST', 'social-accounts/bluesky', { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+    expect(forwarded('DELETE', `social-accounts/${ID}`, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', `social-accounts/${ID}/test-network-posts`, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', `social-accounts/${ID}/test-network-posts`, { contentType: 'text/plain' })).toBe('refused 415');
+  });
+
   it('a list passes on only its named parts of the address, the Calendar range among them', () => {
     expect(SEARCH_NAMES['posts-list']).toEqual(['view', 'after', 'q', 'from', 'to']);
     expect(SEARCH_NAMES['drafts-list']).toEqual(['q', 'after']);

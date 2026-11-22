@@ -349,6 +349,24 @@ describe('disconnecting and reconnecting', () => {
   });
 });
 
+describe('scheduling while the account needs reconnecting', () => {
+  it('puts the new post on hold for that account, never on the test network, and a reconnect schedules it', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    const first = expectStatus(await schedule(person, 'the post that finds the sign-in ended'), 201);
+    stand.endSignIns();
+    stand.expirePasses();
+    expect(await post(first.body.id)).toBe('on_hold');
+    const made = expectStatus(await schedule(person, 'written while it needs reconnecting'), 201);
+    expect(made.body).toMatchObject({ state: 'on_hold', network: 'bluesky', problem: 'needs_reconnecting' });
+    expect(await publishPost(deps, made.body.id)).toBe('skipped');
+    const back = await connect(person).expect(200);
+    expect(back.body.scheduledAgain).toBe(1);
+    expect(await post(made.body.id)).toBe('posted');
+    expect(stand.records.map((r) => r.record.text)).toEqual(['written while it needs reconnecting']);
+  });
+});
+
 describe('a sign-in nobody used for 30 days', () => {
   it('is renewed quietly, so it never runs out; one the network refuses marks the account', async () => {
     const person = await api.person();

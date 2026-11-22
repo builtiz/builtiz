@@ -8,7 +8,6 @@ import { Input } from '@/components/ui/input';
 import { dateWords, isDate } from '../lib/calendar-dates';
 import { rowAfterKey } from '../lib/draft-list';
 import { fromLocal, latestTime, presets, refuseTime, startingTime, toLocal, earliestTime, whenWords, zoneSentence, type LocalTime } from '../lib/schedule-times';
-import { NO_SOCIAL_ACCOUNT } from '../lib/schedule-actions';
 import { Notice } from './notice';
 
 const CHECK_EVERY_MS = 15_000;
@@ -24,10 +23,13 @@ export function ScheduleSheet({
   onOpenChange,
   mode,
   zone,
+  note,
   current,
   onConfirm,
   onCloseAutoFocus,
 }: {
+  /** One line of plain news about where the post goes, when it goes nowhere a person can see (lib/social-accounts.ts `testNetworkNote`). */
+  note?: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   mode: 'schedule' | 'change_time';
@@ -54,13 +56,13 @@ export function ScheduleSheet({
           }
         }}
       >
-        {open ? <SheetBody mode={mode} zone={zone} current={current} onConfirm={onConfirm} onDone={() => onOpenChange(false)} /> : null}
+        {open ? <SheetBody mode={mode} zone={zone} note={note ?? null} current={current} onConfirm={onConfirm} onDone={() => onOpenChange(false)} /> : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule' | 'change_time'; zone: string; current?: number; onConfirm: (at: number) => Promise<string | null>; onDone: () => void }) {
+function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'schedule' | 'change_time'; zone: string; note: string | null; current?: number; onConfirm: (at: number) => Promise<string | null>; onDone: () => void }) {
   const [now, setNow] = useState(() => Date.now());
   const [choice, setChoice] = useState<LocalTime>(() => toLocal(startingTime(Date.now(), zone, current), zone));
   const [problem, setProblem] = useState<string | null>(null);
@@ -140,9 +142,11 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
         <DialogDescription className="text-body text-ink-secondary">{zoneSentence(zone)}</DialogDescription>
       </div>
 
-      <Notice tone="note" role="status">
-        {NO_SOCIAL_ACCOUNT}
-      </Notice>
+      {note ? (
+        <Notice tone="note" role="status">
+          {note}
+        </Notice>
+      ) : null}
 
       {/* The quick choices: one stop for the keyboard, arrow keys inside. */}
       <ul ref={list} aria-label="Quick choices" onKeyDown={moveInList} className="-mx-2 flex flex-col gap-0.5">

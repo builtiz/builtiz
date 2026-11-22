@@ -28,6 +28,9 @@ const row = (id: string, hoursAhead: number, more: Partial<PostSummary> = {}): P
   publishAt: new Date(NOW + hoursAhead * HOUR).toISOString(),
   postedAt: null,
   network: 'test',
+  socialAccount: null,
+  url: null,
+  problem: null,
   changed: false,
   ...more,
 });

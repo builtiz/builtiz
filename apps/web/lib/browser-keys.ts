@@ -9,3 +9,5 @@ export const ACCOUNT_KEY = 'builtiz:account';
 export const NOBODY = 'nobody';
 /** Every kept text of an account starts with this, then the account's id, then a colon. */
 export const KEPT_PREFIX = 'builtiz:draft:';
+/** The social account an account last chose for a new post: this, then the account's id. It holds only a social account's id. */
+export const SOCIAL_ACCOUNT_PREFIX = 'builtiz:social-account:';

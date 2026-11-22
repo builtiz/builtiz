@@ -173,8 +173,8 @@ const MonthDay = memo(function MonthDay({
         {number}
         <span aria-hidden="true" className="flex flex-wrap items-center justify-center gap-0.5">
           {posts.slice(0, DOTS).map((post) => (
-            // A failed post is a small diamond, not a round dot: told by shape as well as colour.
-            <span key={post.id} title={STATE_WORDS[post.state]} className={`size-1.5 ${post.state === 'failed' ? 'rotate-45' : 'rounded-full'} ${STATE_DOT[post.state]}`} />
+            // A failed post is a small diamond and one on hold a small square, not a round dot: told by shape as well as colour.
+            <span key={post.id} title={STATE_WORDS[post.state]} className={`size-1.5 ${post.state === 'failed' ? 'rotate-45' : post.state === 'on_hold' ? '' : 'rounded-full'} ${STATE_DOT[post.state]}`} />
           ))}
           {posts.length > DOTS ? <span className="text-xs leading-none font-semibold text-ink-secondary">{`${DOTS}+`}</span> : null}
         </span>

@@ -1,0 +1,150 @@
+'use client';
+
+import type { PostSummary, SocialAccount } from '@builtiz/contracts';
+import { useSyncExternalStore } from 'react';
+import { currentAccount } from './current-account';
+import { whenPostsSeen } from './posts-seen';
+import { listSocialAccounts } from './social-accounts-api';
+
+/**
+ * The one list of social accounts in the browser, for the Builtiz account signed in: the Social accounts
+ * screen, the banner on every screen and the composer's chip all read it. It is read once per session, then
+ * changed row by row (a connect, a disconnect), and read again only when a post is seen on hold for a reason
+ * this list does not know yet. It is emptied at sign-out with the other lists (components/session-gate.tsx).
+ */
+export interface SocialAccountsState {
+  /** The Builtiz account this list belongs to. Null before the first read. */
+  owner: string | null;
+  status: 'idle' | 'loading' | 'ready' | 'failed';
+  accounts: SocialAccount[];
+  /** False on a copy of Builtiz that cannot keep sign-ins: nothing can be connected there. */
+  turnedOn: boolean;
+  /** How many scheduled posts go to the test network. */
+  onTestNetwork: number;
+}
+
+const start = (): SocialAccountsState => ({ owner: null, status: 'idle', accounts: [], turnedOn: true, onTestNetwork: 0 });
+let state: SocialAccountsState = start();
+const SERVER_STATE = state;
+const listeners = new Set<() => void>();
+let asked = 0;
+/** What was already asked about (`account:state`), so a post the list never explains is asked about once. */
+const askedAbout = new Set<string>();
+
+function set(next: SocialAccountsState): void {
+  state = next;
+  for (const listener of listeners) listener();
+}
+
+/** The list with one row put in: in its own place when it was there, at the end (the newest) when it is new. */
+export function withAccount(accounts: readonly SocialAccount[], account: SocialAccount): SocialAccount[] {
+  return accounts.some((row) => row.id === account.id) ? accounts.map((row) => (row.id === account.id ? account : row)) : [...accounts, account];
+}
+
+/** The list after a disconnect: the row stays, as disconnected, only while it has posts on hold. */
+export function afterDisconnect(accounts: readonly SocialAccount[], id: string, onHold: number): SocialAccount[] {
+  if (onHold <= 0) return accounts.filter((row) => row.id !== id);
+  return accounts.map((row) => (row.id === id ? { ...row, state: 'disconnected', problem: null, onHold } : row));
+}
+
+/**
+ * Whether posts just read say something this list does not know: one is on hold while its social account is
+ * not listed here in the state the post names. Each such case is asked about once (`askedAbout`), so a post
+ * the list never explains cannot make it read again and again.
+ */
+export function needsReading(accounts: readonly Pick<SocialAccount, 'id' | 'state'>[], posts: readonly Pick<PostSummary, 'state' | 'socialAccount'>[], already: Set<string>): boolean {
+  let fresh = false;
+  for (const post of posts) {
+    const named = post.socialAccount;
+    if (post.state !== 'on_hold' || !named || named.state === 'connected') continue;
+    if (accounts.some((account) => account.id === named.id && account.state === named.state)) continue;
+    const key = `${named.id}:${named.state}`;
+    if (already.has(key)) continue;
+    already.add(key);
+    fresh = true;
+  }
+  return fresh;
+}
+
+/** Reads the list. `quiet` keeps what is on screen until the answer is here, and keeps it when nothing answers. */
+export function loadSocialAccounts(quiet = false): void {
+  const owner = currentAccount();
+  const mine = ++asked;
+  const keep = quiet && state.status === 'ready' && state.owner === owner;
+  if (!keep) set({ ...start(), owner, status: 'loading' });
+  listSocialAccounts(owner).then(
+    (answer) => {
+      // An answer for an account that is no longer the one signed in here is not theirs to see.
+      if (mine !== asked || currentAccount() !== owner) return;
+      set({ owner, status: 'ready', accounts: answer.accounts, turnedOn: answer.turnedOn, onTestNetwork: answer.onTestNetwork });
+    },
+    () => {
+      if (mine !== asked || currentAccount() !== owner) return;
+      if (!keep) set({ ...start(), owner, status: 'failed' });
+    },
+  );
+}
+
+/**
+ * The list once it is read, for an action that must know where a post goes before it sends anything. Answers
+ * null when it could not be read.
+ */
+export function socialAccountsRead(): Promise<SocialAccountsState | null> {
+  if (state.status === 'idle' || state.owner !== currentAccount()) loadSocialAccounts();
+  if (state.status === 'failed') loadSocialAccounts();
+  return new Promise((resolve) => {
+    const settle = () => {
+      if (state.status === 'loading') return false;
+      listeners.delete(settle);
+      resolve(state.status === 'ready' ? state : null);
+      return true;
+    };
+    if (!settle()) listeners.add(settle);
+  });
+}
+
+/** A connect or a reconnect worked: the one row appears or changes in place. */
+export function socialAccountConnected(account: SocialAccount): void {
+  if (state.status !== 'ready') return;
+  set({ ...state, accounts: withAccount(state.accounts, account) });
+}
+
+/** A disconnect worked: the row goes, or stays as disconnected while it has posts on hold. */
+export function socialAccountDisconnected(id: string, onHold: number): void {
+  if (state.status !== 'ready') return;
+  set({ ...state, accounts: afterDisconnect(state.accounts, id, onHold) });
+}
+
+/** The scheduled posts on the test network were set to post on a social account: none are left there. */
+export function testNetworkPostsMoved(): void {
+  if (state.status !== 'ready') return;
+  set({ ...state, onTestNetwork: 0 });
+}
+
+/** For a sign-out and tests: start again from nothing. */
+export function resetSocialAccountsStore(): void {
+  asked += 1;
+  askedAbout.clear();
+  state = start();
+  for (const listener of listeners) listener();
+}
+
+// A list of posts or the Calendar read posts: one on hold for a reason this list does not know reads it again.
+whenPostsSeen((posts) => {
+  if (state.status !== 'ready' || state.owner !== currentAccount()) return;
+  if (needsReading(state.accounts, posts, askedAbout)) loadSocialAccounts(true);
+});
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  // Read once, when a screen first shows it, and again when another account is signed in here.
+  if (state.status === 'idle' || state.owner !== currentAccount()) loadSocialAccounts();
+  return () => listeners.delete(listener);
+}
+
+export const subscribeForTest = subscribe;
+export const readForTest = (): SocialAccountsState => state;
+
+export function useSocialAccounts(): SocialAccountsState {
+  return useSyncExternalStore(subscribe, () => state, () => SERVER_STATE);
+}

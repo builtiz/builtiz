@@ -58,7 +58,7 @@ async function readAs<T>(response: Response, hasShape: (value: unknown) => value
 }
 
 /** Schedule: the approval of a draft at its saved `revision`. `existed` is true when Schedule had been pressed before. */
-export async function schedulePost(draftId: string, input: { revision: number; publishAt: string } | { revision: number; now: true }, account?: string | null): Promise<{ post: Post; existed: boolean }> {
+export async function schedulePost(draftId: string, input: ({ revision: number; publishAt: string } | { revision: number; now: true }) & { socialAccountId?: string }, account?: string | null): Promise<{ post: Post; existed: boolean }> {
   const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
   return { post: await readAs(response, isPost), existed: response.status === 200 };
 }
@@ -85,6 +85,10 @@ export const readPost = async (id: string, account?: string | null) => readAs(aw
 /** Change time. `ifPublishAt`: only while the post is still at that time (an Undo never overwrites a newer change). */
 export const changePostTime = async (id: string, publishAt: string, account?: string | null, ifPublishAt?: string) =>
   readAs(await send(`posts/${id}`, { method: 'PATCH', body: ifPublishAt ? { publishAt, ifPublishAt } : { publishAt } }, account), isPost);
+
+/** Changes where a scheduled post goes: to another of the account's connected social accounts. */
+export const changePostSocialAccount = async (id: string, socialAccountId: string, account?: string | null) =>
+  readAs(await send(`posts/${id}`, { method: 'PATCH', body: { socialAccountId } }, account), isPost);
 
 export const updatePost = async (id: string, revision: number, account?: string | null) =>
   readAs(await send(`posts/${id}/update`, { method: 'POST', body: { revision } }, account), isPost);

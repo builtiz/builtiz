@@ -8,8 +8,8 @@ const NOW = Date.parse('2026-11-23T17:00:00Z');
 const OLD = Date.parse('2026-11-24T17:00:00Z');
 const NEW = Date.parse('2026-11-25T17:00:00Z');
 
-const row: PostSummary = { id: 'p1', draftId: 'd1', title: '', excerpt: 'Hi', state: 'scheduled', publishAt: new Date(OLD).toISOString(), postedAt: null, network: 'test', changed: false };
-const post = (more: Partial<Post> = {}): Post => ({ id: 'p1', draftId: 'd1', title: '', text: 'Hi', state: 'scheduled', publishAt: new Date(NEW).toISOString(), postedAt: null, network: 'test', changed: false, ...more });
+const row: PostSummary = { id: 'p1', draftId: 'd1', title: '', excerpt: 'Hi', state: 'scheduled', publishAt: new Date(OLD).toISOString(), postedAt: null, network: 'test', socialAccount: null, url: null, problem: null, changed: false };
+const post = (more: Partial<Post> = {}): Post => ({ id: 'p1', draftId: 'd1', title: '', text: 'Hi', state: 'scheduled', publishAt: new Date(NEW).toISOString(), postedAt: null, network: 'test', socialAccount: null, url: null, problem: null, changed: false, ...more });
 const draft = (more: Partial<Draft> = {}): Draft => ({ id: 'd2', title: 'T', text: 'Words', revision: 4, createdAt: '', updatedAt: '', post: null, ...more });
 
 class Refused extends Error {

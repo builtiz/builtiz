@@ -2,7 +2,7 @@ import type { Post } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
 import { ownedBy, NotThisAccount } from './owned-work';
-import { postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
+import { changeAccount, postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
@@ -17,6 +17,9 @@ const post = (more: Partial<Post> = {}): Post => ({
   publishAt: new Date(LATER).toISOString(),
   postedAt: null,
   network: 'test',
+  socialAccount: null,
+  url: null,
+  problem: null,
   changed: false,
   ...more,
 });
@@ -65,6 +68,10 @@ function setUp(api: Partial<ActionApi> = {}) {
     restore: vi.fn(async (id) => {
       calls.push(`restore ${id}`);
       return post();
+    }),
+    changeSocialAccount: vi.fn(async (id, socialAccountId) => {
+      calls.push(`account ${id} ${socialAccountId}`);
+      return post({ network: 'bluesky', socialAccount: { id: socialAccountId, network: 'bluesky', handle: 'demo.bsky.social', state: 'connected' } });
     }),
     ...api,
   };
@@ -387,5 +394,90 @@ describe('a post about to be posted', () => {
   it('is not asked of a post that is not waiting, or of no post', () => {
     expect(msUntilSoon(post('posted'), at)).toBeNull();
     expect(msUntilSoon(null, at)).toBeNull();
+  });
+});
+
+const BLUESKY = { id: 'sa-1', network: 'bluesky' as const };
+const account = (state: 'connected' | 'needs_reconnecting' | 'disconnected') => ({ id: 'sa-1', network: 'bluesky' as const, handle: 'demo.bsky.social', state });
+
+describe('a new draft scheduled before its first save', () => {
+  it('is saved by the press, and scheduled under the id that save gave it', async () => {
+    const { deps, calls } = setUp();
+    const fresh = saver({ id: null, exists: false, saveState: 'unsaved', revision: null }, { id: 'd-new', exists: true, saveState: 'saved', revision: 1 });
+    expect(await scheduleDraft(deps, fresh, LATER)).toMatchObject({ ok: true });
+    expect(calls).toEqual([`schedule d-new 1 ${new Date(LATER).toISOString()}`]);
+    const again = saver({ id: null, exists: false, saveState: 'unsaved', revision: null }, { id: 'd-new', exists: true, saveState: 'saved', revision: 1 });
+    expect(await postNow(deps, again)).toMatchObject({ ok: true });
+    expect(calls.at(-1)).toBe('schedule d-new 1 now');
+  });
+});
+
+describe('where a post goes', () => {
+  it('Schedule and Post now name the chosen social account, and leave it out for the test network', async () => {
+    const { deps } = setUp();
+    await scheduleDraft(deps, saver({}), LATER, BLUESKY);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountId: 'sa-1' });
+    await postNow(deps, saver({}), BLUESKY);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, now: true, socialAccountId: 'sa-1' });
+    await scheduleDraft(deps, saver({}), LATER);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, publishAt: new Date(LATER).toISOString() });
+  });
+
+  it('counts the text by the rules of the network it goes to: 300 as people see them on Bluesky, 280 on the test network', async () => {
+    expect(refuseText('a'.repeat(300), 'bluesky')).toBeNull();
+    expect(refuseText('a'.repeat(301), 'bluesky')).toBe('Cut 1 character to post this.');
+    // A family emoji is 1 character as a person sees it, and several as the test network counts.
+    expect(refuseText('👨‍👩‍👧'.repeat(300), 'bluesky')).toBe('Cut 1 character to post this.');
+    expect(refuseText('👨‍👩‍👧'.repeat(100), 'bluesky')).toBeNull();
+    expect(refuseText('a'.repeat(290), 'test')).toBe('Cut 10 characters to post this.');
+    const { deps, calls } = setUp();
+    expect(await scheduleDraft(deps, saver({ text: 'a'.repeat(290) }), LATER, BLUESKY)).toMatchObject({ ok: true });
+    expect(await scheduleDraft(deps, saver({ text: 'a'.repeat(290) }), LATER)).toEqual({ ok: false, message: 'Cut 10 characters to post this. Nothing was scheduled.' });
+    expect(await postNow(deps, saver({ text: 'a'.repeat(301) }), BLUESKY)).toEqual({ ok: false, message: 'Cut 1 character to post this. Nothing was posted.' });
+    expect(await updateFromDraft(deps, saver({ text: 'a'.repeat(290) }), 'p1', 'bluesky')).toMatchObject({ ok: true });
+    expect(calls.filter((call) => call.startsWith('schedule'))).toHaveLength(1);
+  });
+
+  it('changes a scheduled post to another social account, and shows the API sentence when it is too late', async () => {
+    const { deps, calls } = setUp();
+    expect(await changeAccount(deps, 'p1', 'sa-2')).toMatchObject({ ok: true, value: { network: 'bluesky', socialAccount: { id: 'sa-2' } } });
+    expect(calls).toEqual(['account p1 sa-2']);
+    const late = setUp({ changeSocialAccount: async () => Promise.reject(new Refused('Builtiz is posting this now. Nothing was changed.')) });
+    expect(await changeAccount(late.deps, 'p1', 'sa-2')).toEqual({ ok: false, message: 'Builtiz is posting this now. Nothing was changed.' });
+    const silent = setUp({ changeSocialAccount: async () => Promise.reject(new Error('offline')) });
+    expect(await changeAccount(silent.deps, 'p1', 'sa-2')).toEqual({ ok: false, message: 'Builtiz did not answer. The post was not changed. Try again.' });
+  });
+});
+
+describe('a post on hold', () => {
+  const held = (state: 'connected' | 'needs_reconnecting' | 'disconnected') => post({ state: 'on_hold', network: 'bluesky', socialAccount: account(state), problem: state === 'disconnected' ? 'disconnected' : 'needs_reconnecting' });
+
+  it('waits for its social account: no main button, Move to drafts in the menu, and its words are read-only', () => {
+    for (const state of ['needs_reconnecting', 'disconnected'] as const) {
+      expect(paneActions(snapshot({ post: held(state) }))).toEqual({ main: null, menu: ['move_to_drafts'], changed: false });
+      expect(postPane(snapshot({ post: held(state) }))).toEqual({ editable: false, text: 'Hello', unposted: null, copy: false });
+    }
+  });
+
+  it('is scheduled again like a failed post once its social account is connected again: its time passed while it waited', () => {
+    expect(paneActions(snapshot({ post: held('connected') }))).toEqual({ main: 'schedule_again', menu: ['move_to_drafts'], changed: false });
+    expect(postPane(snapshot({ post: held('connected'), text: 'Newer' }))).toEqual({ editable: true, text: 'Newer', unposted: null, copy: false });
+  });
+
+  it('names draft words it does not have, and offers a copy, while it waits', () => {
+    expect(postPane(snapshot({ post: held('needs_reconnecting'), text: 'Newer' }))).toEqual({
+      editable: false,
+      text: 'Hello',
+      unposted: 'This post is on hold with its earlier text. Your changes are not in it.',
+      copy: true,
+    });
+  });
+
+  it('offers Move to drafts in a row, never Change time: it has no time to change until it is scheduled again', () => {
+    expect(rowActions('on_hold')).toEqual(['move_to_drafts']);
+  });
+
+  it('has nothing to offer on leaving: only a scheduled post takes an Update', () => {
+    expect(unappliedOnLeaving(snapshot({ post: held('needs_reconnecting'), text: 'Newer' }), LATER, NOW)).toBeNull();
   });
 });

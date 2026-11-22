@@ -55,6 +55,9 @@ export const SEARCH_NAMES = {
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
 const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this draft. It may have been deleted." };
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
+const SOCIAL_ACCOUNT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this social account. Nothing was changed." };
+/** The networks a social account can be connected on, each with its own form. */
+const CONNECT_NETWORKS = new Set(['bluesky']);
 /** What a post can be asked to do, each by POST. */
 const POST_ACTIONS = new Set(['update', 'cancel', 'restore']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
@@ -112,6 +115,20 @@ function route(method: string, path: string[]): Plan {
     }
     if (method === 'POST' && POST_ACTIONS.has(action)) return { kind: 'forward', path: `/api/posts/${id}/${action}`, hasBody: true, search: 'none' };
     return POST_NOT_FOUND;
+  }
+  if (area === 'social-accounts') {
+    const [first, action, ...more] = rest;
+    if (more.length > 0) return SOCIAL_ACCOUNT_NOT_FOUND;
+    // The list: one read, with no part of the address passed on.
+    if (first === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/social-accounts', hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
+    // Connect and Reconnect, by the network's name. Only the networks this app has a form for.
+    if (CONNECT_NETWORKS.has(first)) {
+      return method === 'POST' && action === undefined ? { kind: 'forward', path: `/api/social-accounts/${first}`, hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
+    }
+    if (!UUID.test(first)) return SOCIAL_ACCOUNT_NOT_FOUND;
+    if (action === undefined) return method === 'DELETE' ? { kind: 'forward', path: `/api/social-accounts/${first}`, hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
+    if (action === 'test-network-posts' && method === 'POST') return { kind: 'forward', path: `/api/social-accounts/${first}/test-network-posts`, hasBody: true, search: 'none' };
+    return SOCIAL_ACCOUNT_NOT_FOUND;
   }
   if (area === 'account' && rest.length === 0) {
     return method === 'PATCH' ? { kind: 'forward', path: '/api/account', hasBody: true, search: 'none' } : NOT_FOUND;
