@@ -47,11 +47,24 @@ const FIELD = '-ml-3.5 border-l-2 border-transparent pl-3 transition-colors dura
  * The open draft: a title and a text on a page with no boxes. The saving
  * rules live in lib/draft-saver.ts; this file only shows what the saver says.
  */
-export function Composer({ draftId, startAt }: { draftId?: string; startAt?: number | null }) {
+export interface ComposerPanel {
+  /** Closes the panel: the place behind it is as it was. */
+  onClose(): void;
+  /** A new draft got its id: the panel's address can name it. */
+  onCreated(id: string): void;
+  /** The draft was scheduled: the panel closes and its card takes the keyboard. */
+  onScheduled(post: Post): void;
+}
+
+/**
+ * `panel`: the composer is open in a panel over another place (the Calendar), not at the draft's own address.
+ * Everything works the same; what would leave for another address closes the panel instead.
+ */
+export function Composer({ draftId, startAt, panel }: { draftId?: string; startAt?: number | null; panel?: ComposerPanel }) {
   const router = useRouter();
   // A post opened from the Calendar goes back to the view it was opened from (`?back=`).
   const backTo = backAddress(useSearchParams().get('back'));
-  const { saver, draft } = useDraftSaver(draftId);
+  const { saver, draft } = useDraftSaver(draftId, panel?.onCreated);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
   // The editor is shown only once the page runs in the browser. Before that the text is a stand-in that
@@ -95,10 +108,12 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
       if (!result.ok) return result.message;
       const post = result.value.post;
       if (result.value.existed) alreadyScheduled(post, accountZone);
-      else scheduled(post, accountZone, owner, () => router.push(addressOf('week', dayOf(Date.parse(post.publishAt), accountZone))));
+      // Over the Calendar the new card is already in view: no "Show in Calendar".
+      else scheduled(post, accountZone, owner, panel ? undefined : () => router.push(addressOf('week', dayOf(Date.parse(post.publishAt), accountZone))));
+      panel?.onScheduled(post);
       return null;
     },
-    [owner, router, saver, zone.saved],
+    [owner, panel, router, saver, zone.saved],
   );
 
   /** One press of the blue button: Schedule at the date and time the two fields show. */
@@ -113,9 +128,9 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
       setScheduling(false);
       if (problem) return setActionProblem(problem);
       // The keyboard goes to the button that shows now (Change time), not to the page.
-      requestAnimationFrame(focusMain);
+      if (!panel) requestAnimationFrame(focusMain);
     },
-    [confirmSchedule, focusMain, saver, scheduling],
+    [confirmSchedule, focusMain, panel, saver, scheduling],
   );
 
   /** Save time: Change time to what the two fields show, with Undo. Answers a sentence when nothing was changed. */
@@ -162,12 +177,13 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
     if (await saver.delete()) {
       draftDeleted(id);
       offerUndo(id);
-      router.push('/');
+      if (panel) panel.onClose();
+      else router.push('/');
       return;
     }
     setDeleting(false);
     setDeleteFailed(true);
-  }, [router, saver]);
+  }, [panel, router, saver]);
 
   if (phase === 'missing' || phase === 'load_failed') {
     return (
@@ -233,7 +249,7 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
     <Section aria-label="Open draft" className="flex-1">
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
       <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-3 py-2">
-        <Button variant="ghost" size="sm" asChild className="lg:invisible">
+        <Button variant="ghost" size="sm" asChild className={panel ? 'invisible' : 'lg:invisible'} tabIndex={panel ? -1 : undefined} aria-hidden={panel ? true : undefined}>
           <Link href={post ? (backTo ?? writeListAddress(post.state === 'posted' ? 'posted' : post.state === 'failed' ? 'failed' : 'scheduled')) : '/'}>
             <ArrowLeft aria-hidden="true" />
             {post ? (backTo ? 'Calendar' : post.state === 'posted' ? 'Posted' : post.state === 'failed' ? 'Failed' : 'Scheduled') : 'All drafts'}

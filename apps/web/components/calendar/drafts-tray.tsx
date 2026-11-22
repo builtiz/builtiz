@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Skeleton } from '@/components/ui/skeleton';
 import { loadDrafts, loadMoreDrafts, useDrafts } from '../../lib/drafts-store';
 import { Section, SectionHeader } from '../section';
+import { useCalendarActions } from './calendar-actions';
 import { dragSource, NO_DRAG, type DragControl } from './drag';
 
 const HINT = 'Drag a draft onto a day to schedule it.';
@@ -36,14 +37,15 @@ export function DraftsSheet({ open, onOpenChange }: { open: boolean; onOpenChang
           <DialogTitle className="text-title font-bold">{total ? `Drafts (${total})` : 'Drafts'}</DialogTitle>
           <DialogDescription className="text-body text-ink-secondary">{OPEN_HINT}</DialogDescription>
         </div>
-        <DraftsList drag={NO_DRAG} />
+        <DraftsList drag={NO_DRAG} onOpen={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function DraftsList({ drag }: { drag: DragControl }) {
+function DraftsList({ drag, onOpen }: { drag: DragControl; onOpen?: () => void }) {
   const { status, drafts, next, loadingMore } = useDrafts();
+  const { postHref } = useCalendarActions();
   return (
     <>
       {status === 'loading' ? (
@@ -70,7 +72,9 @@ function DraftsList({ drag }: { drag: DragControl }) {
           {drafts.map((draft) => (
             <li key={draft.id}>
               <Link
-                href={`/drafts/${draft.id}`}
+                href={postHref(draft.id)}
+                scroll={false}
+                onClick={onOpen}
                 {...dragSource(drag, { kind: 'draft', id: draft.id, words: draft.title || draft.excerpt || 'Untitled draft' }, drag.enabled)}
                 data-dragging={drag.dragged?.kind === 'draft' && drag.dragged.id === draft.id ? '' : undefined}
                 className={`flex flex-col gap-0.5 rounded-lg border bg-card px-2.5 py-2 outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-dragging:opacity-50 pointer-coarse:min-h-11 ${drag.enabled ? 'cursor-grab' : ''}`}

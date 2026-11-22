@@ -6,7 +6,6 @@ import { useRef, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { draftFrom } from '../../lib/calendar-address';
 import { showsStateWord } from '../../lib/calendar-dates';
 import { rowActions } from '../../lib/schedule-actions';
 import { timeWords } from '../../lib/schedule-times';
@@ -70,9 +69,11 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
         ref={card}
         onKeyDown={toMenu}
         aria-keyshortcuts="ArrowRight"
-        href={draftFrom(post.draftId, actions.back)}
+        href={actions.postHref(post.draftId)}
+        scroll={false}
         data-key={roving.itemKey}
         data-post-id={post.id}
+        data-draft-id={post.draftId}
         tabIndex={roving.tabIndex}
         onFocus={roving.onFocus}
         {...dragSource(drag, { kind: 'post', post }, movable)}
@@ -100,7 +101,9 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem asChild>
-            <Link href={draftFrom(post.draftId, actions.back)}>Open</Link>
+            <Link href={actions.postHref(post.draftId)} scroll={false}>
+              Open
+            </Link>
           </DropdownMenuItem>
           {menu.includes('change_time') ? <DropdownMenuItem onSelect={() => actions.changeTime(post)}>Change time</DropdownMenuItem> : null}
           {undo ? <DropdownMenuItem onSelect={undo}>Undo last move</DropdownMenuItem> : null}
@@ -120,9 +123,11 @@ export function PostChip({ post, zone, drag }: { post: PostSummary; zone: string
   const movable = drag.enabled;
   return (
     <Link
-      href={draftFrom(post.draftId, actions.back)}
+      href={actions.postHref(post.draftId)}
+      scroll={false}
       tabIndex={-1}
       data-post-id={post.id}
+      data-draft-id={post.draftId}
       {...dragSource(drag, { kind: 'post', post }, movable)}
       className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs outline-none transition-[filter] duration-150 hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable ? 'cursor-grab' : ''} ${STATE_FILL[post.state]}`}
     >

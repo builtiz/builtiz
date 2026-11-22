@@ -215,7 +215,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                 </EmptyState>
               ) : null}
               {status === 'ready' && count > 0 ? (
-                <ul ref={list} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
+                <ul ref={list} data-keep-scroll="drafts" onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
                   {drafts.map((draft, index) => {
                     const open = draft.id === openId;
                     const inTabOrder = draft.id === tabRow ? 0 : -1;

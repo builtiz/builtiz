@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { addressOf, draftFrom, oldListAddress, readAddress, rememberedView, rememberView, writeListAddress } from '../../lib/calendar-address';
+import { addressOf, oldListAddress, panelAddress, readAddress, readPanel, rememberedView, rememberView, writeListAddress } from '../../lib/calendar-address';
 import {
   daysOf,
   dayOf,
@@ -32,7 +32,7 @@ import { readDroppedDraft, scheduleDropped, type DroppedDraft } from '../../lib/
 import { reloadRange, useCalendarRange } from '../../lib/calendar-store';
 import { readDraft } from '../../lib/drafts-api';
 import { ownedBy } from '../../lib/owned-work';
-import { focusPost } from '../../lib/focus';
+import { firstShown, focusPost } from '../../lib/focus';
 import { actionsFor, alreadyScheduled, moveOnCalendar, moveToDraftsWithUndo, scheduled, changeTimeWithUndo } from '../../lib/post-actions';
 import { failedToRead, loadPosts, usePosts } from '../../lib/posts-store';
 import { timesInWords } from '../../lib/schedule-times';
@@ -52,6 +52,7 @@ import { CalendarActionsContext, type CalendarActions } from './calendar-actions
 import { DropDialog } from './drop-dialog';
 import { DraftsSheet, DraftsTray } from './drafts-tray';
 import { MonthView } from './month-view';
+import { PostPanel } from './post-panel';
 
 const VIEW_WORDS: Record<CalendarView, string> = { day: 'Day', week: 'Week', month: 'Month' };
 const STEP_WORDS: Record<CalendarView, [string, string]> = {
@@ -178,10 +179,47 @@ export function CalendarScreen() {
 
   // A card's "…" menu: Change time in the schedule sheet, and Move to drafts with Undo.
   const [moving, setMoving] = useState<PostSummary | null>(null);
-  const back = addressOf(view, date);
+  // A post opens over the Calendar, in a panel the address names. The Calendar behind it stays as it was.
+  const panel = readPanel(params.toString());
+  const plain = addressOf(view, date);
+  /** True once this Calendar was shown without a panel: closing a panel then goes back to that, as Back does. */
+  const wasPlain = useRef(false);
+  const openedDraft = useRef<string | null>(null);
+  const panelDraft = panel?.kind === 'post' ? panel.draftId : null;
+  const panelOpen = panel !== null;
+  useEffect(() => {
+    if (panelOpen) {
+      openedDraft.current = panelDraft;
+      return;
+    }
+    wasPlain.current = true;
+    const draftId = openedDraft.current;
+    openedDraft.current = null;
+    if (!draftId) return;
+    // The panel closed: the keyboard goes back to the card it was opened from, when the browser did not put it there.
+    const timer = window.setTimeout(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      (firstShown(document.querySelectorAll<HTMLElement>(`[data-draft-id="${CSS.escape(draftId)}"]`)) ?? firstShown(document.querySelectorAll<HTMLElement>('[data-calendar-title]')))?.focus();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [panelDraft, panelOpen]);
+  const closePanel = useCallback(() => {
+    if (wasPlain.current) router.back();
+    else router.replace(plain, { scroll: false });
+  }, [plain, router]);
+  const onCreated = useCallback((draftId: string) => router.replace(panelAddress(view, date, { kind: 'post', draftId }), { scroll: false }), [date, router, view]);
+  const onScheduled = useCallback(
+    (post: { id: string }) => {
+      closePanel();
+      // Once the panel is gone, the keyboard is on the new card.
+      window.setTimeout(() => focusPost(post.id), 200);
+    },
+    [closePanel],
+  );
   const actions: CalendarActions = useMemo(
     () => ({
-      back,
+      postHref: (draftId) => panelAddress(view, date, { kind: 'post', draftId }),
+      newHref: (at) => panelAddress(view, date, { kind: 'new', at }),
       changeTime: (post) => setMoving(post),
       moveToDrafts: (post, next) =>
         void moveToDraftsWithUndo(post.id, zone.account).then((moved) => {
@@ -189,7 +227,7 @@ export function CalendarScreen() {
           if (moved) requestAnimationFrame(() => next?.focus());
         }),
     }),
-    [back, zone.account],
+    [date, view, zone.account],
   );
   const confirmMove = useCallback(
     async (at: number): Promise<string | null> => {
@@ -253,7 +291,7 @@ export function CalendarScreen() {
           ) : null}
           {/* The one blue button of the screen. */}
           <Button asChild className="ml-auto sm:ml-0">
-            <Link href="/drafts/new">
+            <Link href={actions.newHref(null)} scroll={false}>
               <Plus aria-hidden="true" />
               New post
             </Link>
@@ -271,7 +309,9 @@ export function CalendarScreen() {
                 actions={
                   failedTotal === 1 ? (
                     <Button variant="outline" size="sm" asChild>
-                      <Link href={draftFrom(firstFailed.draftId, back)}>Open it</Link>
+                      <Link href={actions.postHref(firstFailed.draftId)} scroll={false}>
+                        Open it
+                      </Link>
                     </Button>
                   ) : (
                     <Button variant="outline" size="sm" asChild>
@@ -347,6 +387,7 @@ export function CalendarScreen() {
         />
       ) : null}
       <DraftsSheet open={draftsOpen} onOpenChange={setDraftsOpen} />
+      {panel ? <PostPanel panel={panel} onClose={closePanel} onCreated={onCreated} onScheduled={onScheduled} /> : null}
       {ghost}
     </Tabs>
     </CalendarActionsContext.Provider>

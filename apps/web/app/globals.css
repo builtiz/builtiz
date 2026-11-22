@@ -98,6 +98,7 @@
   --spacing-menu: 13.25rem; /* 212px: the side menu */
   --spacing-list: 20rem; /* 320px: the list pane of a place */
   --spacing-tray: 13rem; /* 208px: the drafts tray beside the Calendar */
+  --container-sheet: 46rem; /* 736px: a panel over a place, wide enough for the 680px writing column */
   --spacing-pane-header: 3.25rem; /* 52px: the strip at the top of a pane */
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8); /* 8px: small buttons */

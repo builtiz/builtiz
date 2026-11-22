@@ -36,8 +36,14 @@ export async function flushOpenDraft(id: string): Promise<void> {
  * API, the kept text, the list on screen, and the moments a save must be sent
  * at once (leaving the screen, closing the tab, the connection coming back).
  */
-export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver; draft: Snapshot } {
+export function useDraftSaver(
+  draftId: string | undefined,
+  /** Where the draft is open when not at its own address (a panel over the Calendar): told its id once it is saved, so that place's address can name it. */
+  onCreatedElsewhere?: (id: string) => void,
+): { saver: DraftSaver; draft: Snapshot } {
   const onScreen = useRef(true);
+  const elsewhere = useRef(onCreatedElsewhere);
+  elsewhere.current = onCreatedElsewhere;
   /** The account this draft was opened for. */
   const owned = useRef<string | null>(null);
   const [saver] = useState(() => {
@@ -71,7 +77,9 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
         if (existed) loadDrafts(true);
         else draftCreated();
         // The address now names the draft, so a reload opens it. The screen stays as it is.
-        if (onScreen.current) window.history.replaceState(null, '', `/drafts/${id}`);
+        if (!onScreen.current) return;
+        if (elsewhere.current) elsewhere.current(id);
+        else window.history.replaceState(null, '', `/drafts/${id}`);
       },
       },
       draftId ?? null,
@@ -81,7 +89,8 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
 
   useEffect(() => {
     // Going back in the browser can show this screen again under a draft's address, with no id handed in.
-    const fromAddress = window.location.pathname.match(/^\/drafts\/([0-9a-f-]{36})$/i)?.[1];
+    // In a panel there is no draft address to read: the panel says which draft it holds.
+    const fromAddress = elsewhere.current ? undefined : window.location.pathname.match(/^\/drafts\/([0-9a-f-]{36})$/i)?.[1];
     void saver.open(draftId ?? fromAddress ?? null);
   }, [draftId, saver]);
 

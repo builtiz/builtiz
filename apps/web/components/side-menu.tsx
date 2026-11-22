@@ -1,9 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import { useDrafts } from '../lib/drafts-store';
+import { menuAddress, placeOf, recall } from '../lib/last-place';
+import { useSession } from '../lib/session-store';
+import { tabStorage, useLastPlace } from '../lib/use-last-place';
 import { AccountMenu } from './account-menu';
 
 const ITEMS = [
@@ -30,6 +33,14 @@ const link =
 
 export function SideMenu() {
   const path = usePathname();
+  const account = useSession().me?.accountId ?? null;
+  // The menu remembers where the person was in each place, and brings them back there (lib/last-place.ts).
+  const here = useLastPlace(account, path, useSearchParams().toString());
+  /** A place the person is not in opens where they left it; the place they are in opens at its start. */
+  const hrefOf = (href: string) => {
+    const place = placeOf(href);
+    return place ? menuAddress(place, here, recall(tabStorage(), account, place)) : href;
+  };
   /** How many drafts there are, shown next to Write. From the same list the Write screen shows. */
   const draftCount = useDrafts().total;
   const list = useRef<HTMLUListElement>(null);
@@ -53,7 +64,7 @@ export function SideMenu() {
         {ITEMS.map((item) => (
           <li key={item.href}>
             <Link
-              href={item.href}
+              href={hrefOf(item.href)}
               data-slot="menu-link"
               aria-current={isCurrent(path, item.href) ? 'page' : undefined}
               className={`${link} transition-colors duration-150 aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-card`}

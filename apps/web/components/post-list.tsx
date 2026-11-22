@@ -133,7 +133,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
             {zoneSentence(zone.shown)}
             {stale ? " Builtiz couldn't check these just now. They may be out of date." : null}
           </p>
-          <ul ref={ref} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
+          <ul ref={ref} data-keep-scroll={view} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
             {posts.map((post, index) => {
               const at = Date.parse(view === 'posted' ? (post.postedAt ?? post.publishAt) : post.publishAt);
               const groupOf = (row: PostSummary) => {

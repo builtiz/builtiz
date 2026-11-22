@@ -11,6 +11,8 @@ import { forgetOpenedDrafts } from '@/lib/draft-saver';
 import { resetDraftsStore } from '@/lib/drafts-store';
 import { resetCalendarStore } from '@/lib/calendar-store';
 import { clearUndoOffers } from '@/lib/undo-offers';
+import { forgetPlaces } from '@/lib/last-place';
+import { tabStorage } from '@/lib/use-last-place';
 import { resetPostsStore } from '@/lib/posts-store';
 import { forgetZone } from '@/lib/time-zone';
 import { tellWhenRefused } from '@/lib/refused';
@@ -47,6 +49,7 @@ whenForgettingDrafts(() => {
   resetPostsStore();
   resetCalendarStore();
   clearUndoOffers();
+  forgetPlaces(tabStorage());
   forgetZone();
   forgetOpenedDrafts();
   toast.dismiss();

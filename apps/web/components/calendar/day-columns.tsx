@@ -7,11 +7,10 @@ import { useState, type KeyboardEvent } from 'react';
 import { addPostTime, dateWords, isPastDay, nowLineAt, showsSuggestions, suggestedTimes, weekdayWords, type Drop } from '../../lib/calendar-dates';
 import { rowAfterKey } from '../../lib/draft-list';
 import { timeWords, whenWords } from '../../lib/schedule-times';
+import { useCalendarActions } from './calendar-actions';
 import { dropPlace, type DragControl } from './drag';
 import { PostCard, type Roving } from './post-card';
 
-/** The address of a new post at a time: the composer's Schedule button offers that time. */
-export const newPostAt = (at: number) => `/drafts/new?at=${encodeURIComponent(new Date(at).toISOString())}`;
 
 interface Common {
   zone: string;
@@ -43,6 +42,7 @@ const HEAD = 'head';
 
 function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, drag }: Common & { date: string; wide?: boolean; onOpenDay?: (date: string) => void }) {
   const [active, setActive] = useState<string | null>(null);
+  const { newHref } = useCalendarActions();
   const past = isPastDay(date, today);
   const isToday = date === today;
   const posts = postsOf(date);
@@ -88,7 +88,8 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
       {isToday && nowAt === items.length ? <NowLine /> : null}
       {!past ? (
         <Link
-          href={newPostAt(addPostTime(date, zone, now, taken))}
+          href={newHref(addPostTime(date, zone, now, taken))}
+          scroll={false}
           aria-label={`Add a post on ${dateWords(date, today)}`}
           data-key={ADD}
           tabIndex={roving(ADD).tabIndex}
@@ -175,10 +176,12 @@ function NowLine() {
 
 /** A suggested time: a dashed mark that starts a post at that time. A post or a draft can be dropped on it to take the time. */
 function SuggestedTime({ at, zone, now, drag, roving }: { at: number; zone: string; now: number; drag: DragControl; roving: Roving }) {
+  const { newHref } = useCalendarActions();
   const target = dropPlace(drag, { kind: 'time', at } satisfies Drop, true);
   return (
     <Link
-      href={newPostAt(at)}
+      href={newHref(at)}
+      scroll={false}
       aria-label={`Write a post for ${whenWords(at, zone, now)}`}
       data-key={roving.itemKey}
       tabIndex={roving.tabIndex}
