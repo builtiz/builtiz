@@ -16,6 +16,9 @@ interface Ready {
   already?: { externalId: string; url: string };
 }
 
+/** How long everything before the send may take for one post. */
+const PREPARE_MS = 60_000;
+
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -92,7 +95,14 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         }
         if (found !== 'absent' && found !== 'cannot_check') return { ...ready, already: found } satisfies Ready;
       }
-      const result = await connector.prepare(ctx, { text: post.text }, signal);
+      // Preparing reads other sites (a mentioned handle, a linked page). All of it gets 60 seconds; a post is
+      // never held longer by a slow site. Nothing was sent, so it is tried again.
+      const deadline = AbortSignal.timeout(PREPARE_MS);
+      const both = signal ? AbortSignal.any([signal, deadline]) : deadline;
+      const result = await Promise.race([
+        connector.prepare(ctx, { text: post.text }, both),
+        new Promise<never>((_, reject) => both.addEventListener('abort', () => reject(new SendError('not_sent', 'preparing the post took too long')), { once: true })),
+      ]);
       if ('kind' in result) throw fail(result);
       return { ...ready, prepared: result.prepared } satisfies Ready;
     },
@@ -102,16 +112,22 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       const ready = prepared as Ready;
       if (ready.already) return ready.already;
       const ctx = { ...networks.base, account: asNetworkAccount(ready.account), secrets: ready.secrets };
+      let used = ready.secrets;
       let outcome = await ready.connector.publish(ctx, ready.prepared, ready.postKey, signal);
       // The pass ended between the renewal check and the send. The network says so before it writes anything,
       // so renewing and sending once more cannot post twice (decided 19 Nov, case 1).
       if (outcome.kind === 'auth' && outcome.expired) {
-        const renewed = await signIn(ready.account, ready.secrets);
-        outcome = await ready.connector.publish({ ...ctx, secrets: renewed }, ready.prepared, ready.postKey, signal);
+        used = await signIn(ready.account, ready.secrets);
+        outcome = await ready.connector.publish({ ...ctx, secrets: used }, ready.prepared, ready.postKey, signal);
         if (outcome.kind === 'auth' && outcome.expired) outcome = { ...outcome, expired: false };
       }
       if (outcome.kind === 'posted') return { externalId: outcome.externalId, url: outcome.url };
-      if (outcome.kind === 'auth') await markNeedsReconnecting(db, ready.account.id, outcome.problem);
+      if (outcome.kind === 'auth') {
+        // Only while the refused sign-in is still the stored one. If the person reconnected meanwhile, nothing
+        // is marked and the post is tried again with the new sign-in: the refusal came before any write.
+        const marked = networks.keys ? await markNeedsReconnecting(db, ready.account.id, outcome.problem, { secrets: used, keys: networks.keys }) : true;
+        if (!marked) throw new SendError('not_sent', 'the sign-in was replaced while this post was being sent');
+      }
       throw fail(outcome);
     },
 

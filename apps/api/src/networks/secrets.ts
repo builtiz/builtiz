@@ -34,7 +34,7 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
   return {
     encrypt(plain, boundTo) {
       const iv = randomBytes(12);
-      const cipher = createCipheriv('aes-256-gcm', firstKey, iv);
+      const cipher = createCipheriv('aes-256-gcm', firstKey, iv, { authTagLength: 16 });
       cipher.setAAD(Buffer.from(boundTo));
       const text = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
       return [firstId, iv.toString('base64url'), text.toString('base64url'), cipher.getAuthTag().toString('base64url')].join('.');
@@ -43,9 +43,12 @@ export function readTokenKeys(value: string | undefined): TokenKeys | undefined 
       const [id, iv, text, tag, ...rest] = stored.split('.');
       const key = keys.get(id ?? '');
       if (!key || !iv || !text || !tag || rest.length > 0) throw new Error('A stored sign-in could not be read: its key is not in TOKEN_KEYS.');
-      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
+      const check = Buffer.from(tag, 'base64url');
+      // A shortened check value is easier to forge: only the full 16 bytes are taken.
+      if (check.length !== 16) throw new Error('A stored sign-in could not be read: it was changed.');
+      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'), { authTagLength: 16 });
       decipher.setAAD(Buffer.from(boundTo));
-      decipher.setAuthTag(Buffer.from(tag, 'base64url'));
+      decipher.setAuthTag(check);
       return Buffer.concat([decipher.update(Buffer.from(text, 'base64url')), decipher.final()]).toString('utf8');
     },
   };

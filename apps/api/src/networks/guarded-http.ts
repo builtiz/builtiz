@@ -34,11 +34,16 @@ for (const [net, bits] of [
   INSIDE.addSubnet(net, bits, 'ipv4');
 }
 for (const [net, bits] of [
-  ['::', 127],
+  ['::', 96], // unspecified, loopback, and IPv4 addresses written the old "compatible" way
   ['fc00::', 7],
   ['fe80::', 10],
   ['ff00::', 8],
   ['64:ff9b::', 96],
+  ['64:ff9b:1::', 48],
+  ['100::', 64],
+  ['2001::', 32],
+  ['2002::', 16], // 6to4: an IPv4 address inside an IPv6 one
+  ['fec0::', 10],
   ['2001:db8::', 32],
 ] as const) {
   INSIDE.addSubnet(net, bits, 'ipv6');
@@ -177,9 +182,16 @@ export function guardedHttp(options: GuardedHttpOptions = {}): Http {
 
 /** A name's TXT records, each record's pieces joined. Empty when the name has none. */
 export async function resolveTxt(name: string): Promise<string[]> {
+  let timer: NodeJS.Timeout | undefined;
   try {
-    return (await dnsResolveTxt(name)).map((pieces) => pieces.join(''));
+    // A name server that never answers must not hold a post: give up after 3 seconds.
+    const late = new Promise<string[][]>((resolve) => {
+      timer = setTimeout(() => resolve([]), 3_000);
+    });
+    return (await Promise.race([dnsResolveTxt(name), late])).map((pieces) => pieces.join(''));
   } catch {
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }

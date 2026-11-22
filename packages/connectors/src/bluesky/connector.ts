@@ -15,7 +15,7 @@ import {
 } from '../contract.js';
 import { buildLinkPreview } from '../link-preview.js';
 import { RULES, overLimit } from '../rules.js';
-import { BLUESKY_DEFAULTS, readHandle, resolveHandle, resolveServer, type BlueskyConfig } from './identity.js';
+import { BLUESKY_DEFAULTS, isHandle, readHandle, resolveHandle, resolveServer, type BlueskyConfig } from './identity.js';
 import { findMarks } from './text.js';
 import { newTid } from './tid.js';
 
@@ -45,7 +45,9 @@ function body(answer: HttpAnswer): Record<string, unknown> {
 /** The network's own words for an answer, for the log and support: its status and error name. Never a pass or a password. */
 function detail(answer: HttpAnswer): string {
   const { error, message } = body(answer) as ErrorBody;
-  return `answered ${answer.status}${error ? ` ${error}` : ''}${message ? `: ${String(message).slice(0, 200)}` : ''}`;
+  // One line, whatever the network sent: its text goes to a log and must not be able to start a line of its own.
+  const plain = (value: unknown, max: number) => String(value).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').slice(0, max);
+  return `answered ${answer.status}${error ? ` ${plain(error, 60)}` : ''}${message ? `: ${plain(message, 200)}` : ''}`;
 }
 
 const errorName = (answer: HttpAnswer) => String((body(answer) as ErrorBody).error ?? '');
@@ -120,7 +122,8 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
         throw new ConnectRefused('network_unreachable', 'the sign-in answer was not for this account');
       }
       if (session.active === false) throw new ConnectRefused('account_cannot_post', `the account is ${String(session.status ?? 'not active')}`);
-      const account: NetworkAccount = { networkAccountId: did, handle: typeof session.handle === 'string' ? session.handle : handle, name: '', serverUrl };
+      // The handle the server answers is taken only when it is a handle; otherwise the one the person typed and the account's record named back.
+      const account: NetworkAccount = { networkAccountId: did, handle: isHandle(session.handle) ? session.handle : handle, name: '', serverUrl };
       // The name the person shows on Bluesky. Nice to have: a failure here never stops a connect.
       try {
         const url = new URL(xrpc(account, 'app.bsky.actor.getProfile'));
@@ -150,7 +153,9 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
       if (answer.status !== 200) {
         const name = errorName(answer);
         if (name.startsWith('Account')) throw new SignInEnded('account_cannot_post', detail(answer));
-        if (name === 'ExpiredToken' || name === 'InvalidToken' || answer.status === 401) throw new SignInEnded('needs_reconnecting', detail(answer));
+        // Any other refusal that is not "wait" or a failure on Bluesky's side will not get better by trying again
+        // (the account is gone, the pass is not one Bluesky knows): the person connects again.
+        if (answer.status >= 400 && answer.status < 500 && answer.status !== 429) throw new SignInEnded('needs_reconnecting', detail(answer));
         throw new Error(`refresh ${detail(answer)}`);
       }
       const session = body(answer);
@@ -176,7 +181,7 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
         const index = { byteStart: mark.byteStart, byteEnd: mark.byteEnd };
         if (mark.kind === 'link') facets.push({ index, features: [{ $type: 'app.bsky.richtext.facet#link', uri: mark.uri }] });
         if (mark.kind === 'tag') facets.push({ index, features: [{ $type: 'app.bsky.richtext.facet#tag', tag: mark.tag }] });
-        if (mark.kind === 'mention' && lookedUp < MENTIONS_MAX) {
+        if (mark.kind === 'mention' && lookedUp < MENTIONS_MAX && !signal?.aborted) {
           lookedUp += 1;
           // A handle that leads nowhere stays plain text, as Bluesky's own app leaves it.
           const did = await resolveHandle(mark.handle, ctx, config).catch(() => undefined);
@@ -268,7 +273,8 @@ export function classifyCreate(answer: HttpAnswer, account: NetworkAccount, post
   const text = detail(answer);
   if (answer.status >= 200 && answer.status < 300) return { kind: 'posted', ...found(account, postKey) };
   if (answer.status === 429) return { kind: 'limited', retryAt: retryAt(answer, now), detail: text };
-  if (answer.status >= 500) return { kind: 'unknown', detail: text };
+  // 408, 409 and 425 can come from something between us and Bluesky after the request was passed on: check first.
+  if (answer.status >= 500 || answer.status === 408 || answer.status === 409 || answer.status === 425) return { kind: 'unknown', detail: text };
   if (name === 'ExpiredToken' || name === 'InvalidToken') return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: text };
   if (name.startsWith('Account')) return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: text };
   if (answer.status === 401 || name === 'AuthMissing' || name === 'AuthenticationRequired') {

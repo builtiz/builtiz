@@ -152,15 +152,35 @@ async function holdScheduled(tx: TxDatabase, socialAccountId: string, problem: P
  * The network refused our sign-in for good: the account needs reconnecting, and its scheduled posts go on
  * hold now, so the person sees all of them at once instead of one at each post's time.
  */
-export async function markNeedsReconnecting(db: Database, socialAccountId: string, problem: Extract<Problem, 'needs_reconnecting' | 'account_cannot_post'>): Promise<void> {
-  await inTransaction(db, async ({ db: tx }) => {
+export async function markNeedsReconnecting(
+  db: Database,
+  socialAccountId: string,
+  problem: Extract<Problem, 'needs_reconnecting' | 'account_cannot_post'>,
+  /** The sign-in the network refused. When the stored one is no longer it, the person reconnected meanwhile: nothing is marked. */
+  refused?: { secrets: Secrets; keys: TokenKeys },
+): Promise<boolean> {
+  return inTransaction(db, async ({ db: tx }) => {
+    if (refused) {
+      const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, socialAccountId)).for('update');
+      if (stored && readStored(refused.keys, socialAccountId, stored.secrets) !== JSON.stringify(refused.secrets)) return false;
+    }
     const [row] = await tx
       .update(socialAccounts)
       .set({ status: 'needs_reconnecting', problem })
       .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.status, 'connected')))
       .returning({ id: socialAccounts.id });
     if (row) await holdScheduled(tx, socialAccountId, problem);
+    return true;
   });
+}
+
+/** A stored sign-in as text, or undefined when it cannot be read (its key is gone from TOKEN_KEYS, or it was changed). */
+function readStored(keys: TokenKeys, socialAccountId: string, stored: string): string | undefined {
+  try {
+    return JSON.stringify(JSON.parse(keys.decrypt(stored, boundTo(socialAccountId))));
+  } catch {
+    return undefined;
+  }
 }
 
 /** A social account by id, whoever's it is. For the publishing engine only, which works from a post's own row. */
@@ -182,7 +202,10 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
   return inTransaction(db, async ({ db: tx }) => {
     const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update');
     if (!stored) return undefined;
-    const secrets = JSON.parse(keys.decrypt(stored.secrets, boundTo(row.id))) as Secrets;
+    const readable = readStored(keys, row.id, stored.secrets);
+    // A stored sign-in that cannot be read will never work again: the person connects again, and sees why their posts wait.
+    if (readable === undefined) throw new SignInEnded('needs_reconnecting', 'the stored sign-in could not be read');
+    const secrets = JSON.parse(readable) as Secrets;
     const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
     if (refusedIsStale) return secrets;
     if (after === undefined && !connector.needsRefresh(secrets, networks.base.now())) return secrets;
@@ -220,7 +243,9 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       await inTransaction(db, async ({ db: tx }) => {
         const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id)).for('update', { skipLocked: true });
         if (!stored) return;
-        const secrets = JSON.parse(keys.decrypt(stored.secrets, boundTo(account.id))) as Secrets;
+        const readable = readStored(keys, account.id, stored.secrets);
+        if (readable === undefined) throw new SignInEnded('needs_reconnecting', 'the stored sign-in could not be read');
+        const secrets = JSON.parse(readable) as Secrets;
         const fresh = await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, networks.base);
         await tx
           .update(socialAccountSecrets)
@@ -233,7 +258,9 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         await markNeedsReconnecting(db, account.id, error.problem);
         ended += 1;
       } else {
-        console.error(`[social-accounts] a quiet renewal failed and will be tried again: ${error instanceof Error ? error.message : String(error)}`);
+        // Tried again tomorrow, so an account that keeps failing never stands in front of the others.
+        await db.update(socialAccountSecrets).set({ renewedAt: sql`${socialAccountSecrets.renewedAt} + interval '1 day'` }).where(eq(socialAccountSecrets.socialAccountId, account.id));
+        console.error(`[social-accounts] a quiet renewal failed and will be tried again in 1 day: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown'}`);
       }
     }
   }

@@ -15,6 +15,11 @@ export const BLUESKY_DEFAULTS: BlueskyConfig = { plcUrl: 'https://plc.directory'
 const HANDLE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const DID = /^did:(plc:[a-z2-7]{24}|web:[a-z0-9.-]+)$/;
 
+/** True for text in the shape of a handle. */
+export function isHandle(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 253 && HANDLE.test(value);
+}
+
 /**
  * What a person typed, as a handle: without the @, without the profile address
  * around it, in small letters. A name with no dot is taken as a bsky.social name.
@@ -52,10 +57,10 @@ export async function resolveHandle(handle: string, ctx: BaseContext, config: Bl
   }
   // The handle's own DNS record, then its own web address. Either is the owner saying "this is me".
   try {
-    for (const record of await ctx.resolveTxt(`_atproto.${handle}`)) {
-      const did = record.startsWith('did=') ? record.slice(4).trim() : '';
-      if (DID.test(did)) return did;
-    }
+    const named = new Set((await ctx.resolveTxt(`_atproto.${handle}`)).filter((record) => record.startsWith('did=')).map((record) => record.slice(4).trim()));
+    // Two records that name different accounts name none.
+    if (named.size > 1) return undefined;
+    for (const did of named) if (DID.test(did)) return did;
   } catch {
     // No record: try the web address.
   }
@@ -79,8 +84,9 @@ export async function resolveServer(did: string, handle: string, ctx: BaseContex
   const answer = await ctx.http.request({ method: 'GET', url, timeoutMs: 5_000, maxBytes: 100_000 });
   if (answer.status !== 200) return undefined;
   const doc = json(answer.body);
+  // The account's handle is the first at:// name in its record. Only that one counts.
   const names = Array.isArray(doc.alsoKnownAs) ? doc.alsoKnownAs : [];
-  if (!names.includes(`at://${handle}`)) return undefined;
+  if (names.find((name) => typeof name === 'string' && name.startsWith('at://')) !== `at://${handle}`) return undefined;
   const services = Array.isArray(doc.service) ? (doc.service as Array<Record<string, unknown>>) : [];
   const server = services.find((s) => typeof s.id === 'string' && s.id.endsWith('#atproto_pds') && s.type === 'AtprotoPersonalDataServer');
   if (!server || typeof server.serviceEndpoint !== 'string') return undefined;

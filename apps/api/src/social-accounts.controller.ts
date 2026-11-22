@@ -13,9 +13,9 @@ const NOTHING = 'Nothing was connected.';
 const REFUSALS: Record<ConnectProblem, string> = {
   handle_shape: `That is not a Bluesky handle. ${NOTHING} Send \`handle\` as a name like name.bsky.social.`,
   handle_not_found: `Builtiz couldn't find that Bluesky account. ${NOTHING} Check the spelling of the handle.`,
-  main_password: `That is not an app password. ${NOTHING} Make an app password under "App passwords" in Bluesky's settings and send it as \`appPassword\`. Never send a main Bluesky password.`,
+  main_password: `That does not look like an app password. ${NOTHING} An app password has 4 groups of 4 characters. Make one under "App passwords" in Bluesky's settings and send it as \`appPassword\`. Never send a main Bluesky password.`,
   app_password_refused: `Bluesky refused this app password. ${NOTHING} Make a new one under "App passwords" in Bluesky's settings.`,
-  account_cannot_post: `Bluesky says this account can't be used right now. ${NOTHING}`,
+  account_cannot_post: `Bluesky says this account can't post right now. ${NOTHING} Check your account on Bluesky.`,
   limited: `Bluesky asked us to wait. ${NOTHING} Try again in 5 minutes.`,
   network_unreachable: `Builtiz could not reach Bluesky. ${NOTHING} Try again in 1 minute.`,
 };
@@ -73,6 +73,8 @@ export class SocialAccountsController {
     const recent = (this.tries.get(accountId) ?? []).filter((at) => at > now - WINDOW_MS);
     if (recent.length >= TRIES) throw new HttpException({ message: `That was too many tries. ${NOTHING} Try again in 5 minutes.`, problem: 'limited' }, 429);
     this.tries.set(accountId, [...recent, now]);
+    // Accounts whose tries are all older than the window are forgotten, so the list never grows without end.
+    if (this.tries.size > 1000) for (const [key, times] of this.tries) if (times.every((at) => at <= now - WINDOW_MS)) this.tries.delete(key);
 
     const result = await connect(this.db, this.queue, this.networks, accountId, network as SocialNetwork, { handle, password: appPassword });
     if (result.kind === 'turned_off') {

@@ -122,7 +122,7 @@ describe('connecting a Bluesky account', () => {
   it.each([
     ['nobody.test', APP_PASSWORD, 'handle_not_found', "couldn't find"],
     ['not a handle', APP_PASSWORD, 'handle_shape', 'not a Bluesky handle'],
-    ['builder.test', 'My-Main-Password-1', 'main_password', 'not an app password'],
+    ['builder.test', 'My-Main-Password-1', 'main_password', 'does not look like an app password'],
     ['builder.test', 'abcd-abcd-abcd-abcd', 'app_password_refused', 'refused this app password'],
   ])('refuses %s / %s with our own words (%s)', async (typed, password, problem, words) => {
     const person = await api.person();

@@ -6,7 +6,7 @@ import type { Network } from './rules.js';
 export * from './contract.js';
 export * from './rules.js';
 export { blueskyConnector, classifyCreate } from './bluesky/connector.js';
-export { readHandle, type BlueskyConfig } from './bluesky/identity.js';
+export { isHandle, readHandle, type BlueskyConfig } from './bluesky/identity.js';
 export { findMarks } from './bluesky/text.js';
 export { newTid, isTid } from './bluesky/tid.js';
 export { buildLinkPreview, readPage } from './link-preview.js';

@@ -6,7 +6,7 @@ import { guardedHttp, isInside } from '../src/networks/guarded-http.js';
 import { newTokenKey, readTokenKeys } from '../src/networks/secrets.js';
 
 describe('addresses inside a private network', () => {
-  it.each(['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', '::', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '::ffff:7f00:1', 'not an address'])(
+  it.each(['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', '::', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::127.0.0.1', '2002:7f00:1::', 'fec0::1', '64:ff9b:1::1', '100::1', 'not an address'])(
     '%s is inside',
     (address) => expect(isInside(address)).toBe(true),
   );
@@ -46,6 +46,13 @@ describe('the guarded client', () => {
       // Nothing left this machine.
       expect(error.sent, address).toBe(false);
     }
+  });
+
+  it('checks the address a name leads to, not only the name: a name for this machine is refused by the guard itself', async () => {
+    // "localhost" is a name, so only the check after the lookup can refuse it. A refused connection would say something else.
+    const error = await failure(guardedHttp().request({ method: 'GET', url: 'https://localhost/', timeoutMs: 2_000 }));
+    expect(error.message).toBe('the address is inside a private network');
+    expect(error.sent).toBe(false);
   });
 
   it('answers any status, and says "sent" only once the connection opened', async () => {
@@ -94,6 +101,10 @@ describe('stored sign-ins', () => {
     const parts = stored.split('.');
     parts[2] = Buffer.from('other').toString('base64url');
     expect(() => keys.decrypt(parts.join('.'), 'row')).toThrow();
+    // A check value cut short is refused, not accepted as a weaker check.
+    const short = stored.split('.');
+    short[3] = Buffer.from(short[3]!, 'base64url').subarray(0, 4).toString('base64url');
+    expect(() => keys.decrypt(short.join('.'), 'row')).toThrow();
     expect(readTokenKeys(undefined)).toBeUndefined();
     expect(readTokenKeys('  ')).toBeUndefined();
     for (const wrong of ['short:abcd', 'nokey', `a:${Buffer.alloc(32).toString('base64')},a:${Buffer.alloc(32).toString('base64')}`]) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyCreate, countText, findMarks, isTid, newTid, overLimit, readHandle, readPage, RULES } from '../src/index.js';
+import { blueskyConnector, classifyCreate, countText, findMarks, isTid, newTid, overLimit, readHandle, readPage, RULES, SignInEnded } from '../src/index.js';
 
 describe('the rules of each network', () => {
   it('Bluesky counts characters as a person sees them', () => {
@@ -153,5 +153,38 @@ describe('what each answer to a Bluesky create means', () => {
 
   it('a posted post links to the account by its permanent id', () => {
     expect(kind(200)).toMatchObject({ url: 'https://bsky.app/profile/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/post/3kabcdefghijk' });
+  });
+});
+
+describe('renewing a Bluesky sign-in', () => {
+  const connector = blueskyConnector();
+  const account = { networkAccountId: 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa', handle: 'a.test', name: '', serverUrl: 'https://pds.test' };
+  const answering = (status: number, body: unknown) => ({
+    http: { request: async () => ({ status, headers: {}, body: Buffer.from(JSON.stringify(body)) }) },
+    resolveTxt: async () => [],
+    now: () => new Date(),
+  });
+  const refresh = (status: number, body: unknown) => connector.refresh(account, { accessJwt: 'a', refreshJwt: 'r' }, answering(status, body));
+
+  it.each([
+    [400, 'ExpiredToken'],
+    [400, 'InvalidToken'],
+    [401, 'AuthenticationRequired'],
+    // An account Bluesky no longer knows: trying again will never work.
+    [400, 'InvalidRequest'],
+    [403, 'AccountNotFound'],
+  ])('%i %s ends the sign-in: the person connects again', async (status, error) => {
+    await expect(refresh(status, { error, message: 'Could not find user info' })).rejects.toBeInstanceOf(SignInEnded);
+  });
+
+  it.each([429, 500, 502, 503])('%i may be tried again, and ends nothing', async (status) => {
+    const failed = await refresh(status, { error: 'X' }).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect(failed).not.toBeInstanceOf(SignInEnded);
+  });
+
+  it('keeps the network\'s words on one line, so they cannot start a log line of their own', async () => {
+    const failed = (await refresh(500, { error: 'X', message: 'first\n[worker] forged line' }).catch((error: unknown) => error)) as Error;
+    expect(failed.message).not.toContain('\n');
   });
 });

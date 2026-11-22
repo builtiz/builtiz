@@ -3,6 +3,7 @@ import { CHECK_QUEUE, createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/qu
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
+import { SendError } from '../src/http-client.js';
 import { checkPost, claimPost, publishPost, sendClaimed, type PublisherDeps } from '../src/publisher.js';
 import { sweep } from '../src/sweeper.js';
 import { freshDb, queuedJobs, seedPost, testDatabaseUrl } from './helpers.js';
@@ -171,5 +172,55 @@ describe('a claim the sweeper took back', () => {
     expect(await sendClaimed(deps(network), claimed)).toBe('abandoned');
     expect(network.calls).toBe(0);
     expect((await attempts(id))[0]).toMatchObject({ phase: 'abandoned' });
+  });
+});
+
+describe('a try that fails before sending', () => {
+  it('leaves the post alone when the sweeper took the try back and another run claimed the post', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The first run's prepare hangs, then fails.
+    const slow: PublisherDeps = {
+      ...deps(network),
+      network: {
+        name: 'slow',
+        prepare: async () => {
+          await held;
+          throw new SendError('not_sent', 'prepare failed late');
+        },
+        publish: (post) => network.publish(post),
+      },
+    };
+    const first = publishPost(slow, id);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Meanwhile the sweeper takes the try back, and a second run claims the post and is sending it.
+    await handle.db.update(publishAttempts).set({ phase: 'abandoned' }).where(eq(publishAttempts.postId, id));
+    await handle.db.update(posts).set({ status: 'scheduled' }).where(eq(posts.id, id));
+    const second = await claimPost(deps(network), id);
+    expect(typeof second).toBe('object');
+    release();
+    // The late failure of the first run changes nothing: the post is still the second run's.
+    expect(await first).toBe('abandoned');
+    expect((await row(id)).status).toBe('publishing');
+    expect(await sendClaimed(deps(network), second as Exclude<typeof second, string>)).toBe('posted');
+    expect(network.records(id)).toBe(1);
+  });
+
+  it('records a failure before sending as nothing sent, and never arms the try', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork();
+    const failing: PublisherDeps = {
+      ...deps(network),
+      network: { name: 'failing', prepare: async () => Promise.reject(new Error('a page could not be read')), publish: (post) => network.publish(post) },
+    };
+    expect(await publishPost(failing, id)).toBe('not_sent');
+    expect(network.calls).toBe(0);
+    const [attempt] = await attempts(id);
+    expect(attempt).toMatchObject({ phase: 'done', outcome: 'not_sent', armedAt: null });
+    expect((await row(id)).status).toBe('scheduled');
   });
 });

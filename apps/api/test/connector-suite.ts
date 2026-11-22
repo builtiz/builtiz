@@ -8,7 +8,7 @@ import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
-import { connect, disconnect, type Networks } from '../src/networks/social-accounts.js';
+import { connect, disconnect, markNeedsReconnecting, type Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { freshDb, queuedJobs, seedPost, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
 
@@ -184,6 +184,49 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const next = await newPost(account);
       expect(await publishPost(deps, next)).toBe('posted');
       expect(harness.refreshes()).toBe(1);
+    });
+
+    it('renews once when several posts find the pass ended at the same moment', async () => {
+      const account = await start();
+      // Posts of one account are sent one at a time by the queue; this takes that guard away on purpose.
+      const ids = await Promise.all(Array.from({ length: 5 }, () => newPost(account)));
+      harness.expirePass();
+      const results = await Promise.all(ids.map((id) => publishPost(deps, id)));
+      expect(results).toEqual(Array(5).fill('posted'));
+      // One renewal, taken in turn under the row lock: a second one would use a pass the network already replaced.
+      expect(harness.refreshes()).toBe(1);
+      for (const id of ids) expect(harness.records((await row(id)).postKey)).toBe(1);
+    });
+
+    it('a refusal that arrives after the person reconnected marks nothing and holds nothing', async () => {
+      const account = await start();
+      const waiting = await newPost(account, new Date(Date.now() + 3_600_000));
+      const [before] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
+      const old = JSON.parse(networks.keys!.decrypt(before!.secrets, `social_account_secrets:${account.id}:secrets`)) as Record<string, string>;
+      // The person connects again: a new sign-in is stored.
+      await connect(handle.db, queue, networks, account.accountId, 'bluesky', harness.login);
+      const [after] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
+      const fresh = JSON.parse(networks.keys!.decrypt(after!.secrets, `social_account_secrets:${account.id}:secrets`)) as Record<string, string>;
+      // A send that was refused with the old sign-in reports it now.
+      expect(await markNeedsReconnecting(handle.db, account.id, 'needs_reconnecting', { secrets: { ...old, stale: 'yes' }, keys: networks.keys! })).toBe(false);
+      expect(await social(account.id)).toMatchObject({ status: 'connected' });
+      expect((await row(waiting)).status).toBe('scheduled');
+      // The same report about the sign-in that is stored does mark it.
+      expect(await markNeedsReconnecting(handle.db, account.id, 'needs_reconnecting', { secrets: fresh, keys: networks.keys! })).toBe(true);
+      expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting' });
+      expect((await row(waiting)).status).toBe('on_hold');
+    });
+
+    it('a stored sign-in that can no longer be read puts the post on hold, where the person sees it', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      // The key it was stored under is gone from TOKEN_KEYS.
+      const other = { ...networks, keys: readTokenKeys(`other:${Buffer.alloc(32, 9).toString('base64')}`) };
+      const lost: PublisherDeps = { ...deps, network: networkRouter(handle.db, other, fallback) };
+      expect(await publishPost(lost, id)).toBe('on_hold');
+      expect(await row(id)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
+      expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting' });
+      expect(harness.creates()).toBe(0);
     });
 
     it('puts the post on hold when the network refuses the sign-in for good, with every other scheduled post of the account', async () => {
