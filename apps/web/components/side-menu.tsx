@@ -52,10 +52,10 @@ export function SideMenu() {
   return (
     <nav
       aria-label="Main"
-      className="flex shrink-0 items-center gap-2 px-3 pt-2.5 md:sticky md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-[18px] md:overflow-visible md:px-3 md:py-[18px]"
+      className="flex shrink-0 items-center gap-2 px-3 pt-2.5 md:sticky md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-4.5 md:overflow-visible md:px-3 md:py-4.5"
     >
-      <Link href="/" className="flex items-center gap-[9px] rounded-md px-2 py-1 text-lead font-bold">
-        <span aria-hidden="true" className="flex size-[26px] items-center justify-center rounded-md bg-foreground text-body text-card">
+      <Link href="/" className="flex items-center gap-2.25 rounded-md px-2 py-1 text-lead font-bold">
+        <span aria-hidden="true" className="flex size-6.5 items-center justify-center rounded-md bg-foreground text-body text-card">
           b
         </span>
         Builtiz

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { placeOf, recall, remember, type Place, type Remembered } from './last-place';
+import { placeOf, recall, remember, scrollIsBack, wasScrolled, type Place, type Remembered } from './last-place';
 
 /** This tab's session storage, or null in a browser that keeps nothing. */
 export function tabStorage(): Storage | null {
@@ -24,17 +24,11 @@ function scrollNow(): Remembered['scroll'] {
 /** Puts the page and its lists where they were. Answers true once everything is there (the content may still be loading). */
 function scrollTo(target: Remembered['scroll']): boolean {
   window.scrollTo(0, target.page);
-  let there = Math.abs(window.scrollY - target.page) < 2;
   for (const [name, top] of Object.entries(target.lists)) {
     const list = document.querySelector<HTMLElement>(`[data-keep-scroll="${CSS.escape(name)}"]`);
-    if (!list) {
-      there &&= top === 0;
-      continue;
-    }
-    list.scrollTop = top;
-    there &&= Math.abs(list.scrollTop - top) < 2;
+    if (list) list.scrollTop = top;
   }
-  return there;
+  return scrollIsBack(scrollNow(), target);
 }
 
 /**
@@ -60,7 +54,7 @@ export function useLastPlace(account: string | null, path: string, search: strin
     remember(storage, account, place, { address });
     before.current = place;
     const target = recall(storage, account, place)?.scroll;
-    if (!target || (target.page === 0 && Object.values(target.lists).every((top) => top === 0))) return;
+    if (!target || !wasScrolled(target)) return;
     settling.current = true;
     const started = Date.now();
     const stop = () => {

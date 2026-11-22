@@ -129,7 +129,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
       <div className="flex min-h-0 flex-1 gap-3">
         <Section
           aria-label="Your drafts and posts"
-          className={`${draftOpen ? 'hidden lg:flex' : 'flex'} w-full lg:sticky lg:top-3.5 lg:max-h-[calc(100dvh-28px)] lg:w-list lg:shrink-0 lg:self-start`}
+          className={`${draftOpen ? 'hidden lg:flex' : 'flex'} w-full lg:sticky lg:top-3.5 lg:max-h-pane lg:w-list lg:shrink-0 lg:self-start`}
         >
           <Tabs value={view} onValueChange={(next) => router.replace(writeListAddress(next as WriteList, path), { scroll: false })} className="min-h-0 flex-1 gap-0">
             <div className="flex flex-col gap-2 border-b p-2.5">
@@ -159,7 +159,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                 <Button asChild variant={draftOpen ? 'secondary' : 'default'}>
                   <Link href="/drafts/new">
                     <Plus aria-hidden="true" />
-                    New draft
+                    New post
                   </Link>
                 </Button>
               </div>

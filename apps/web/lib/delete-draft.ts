@@ -5,15 +5,24 @@ import { deleteDraft, isNotFound, restoreDraft } from './drafts-api';
 import { forgetKept } from './kept-text';
 import { draftDeleted, loadDrafts } from './drafts-store';
 import { deleteOpenDraft } from './use-draft-saver';
+import { currentAccount } from './current-account';
+import { dropDraft, putBack } from './last-place';
+import { tabStorage } from './use-last-place';
 
 /** After a delete: one sentence and Undo, for 10 seconds (docs/ui-copy.md, "Toast with Undo"). */
 export function offerUndo(id: string): void {
+  // The menu never leads to a deleted draft: what it remembered of this one is dropped, and put back by Undo.
+  const account = currentAccount();
+  const remembered = dropDraft(tabStorage(), account, id);
   toast('Draft deleted.', {
     action: {
       label: 'Undo',
       onClick: () => {
         restoreDraft(id).then(
-          () => loadDrafts(true),
+          () => {
+            putBack(tabStorage(), account, remembered);
+            loadDrafts(true);
+          },
           () => toast("Builtiz couldn't bring this draft back. Nothing was changed."),
         );
       },

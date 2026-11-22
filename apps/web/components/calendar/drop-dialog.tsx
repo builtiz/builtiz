@@ -73,7 +73,7 @@ export function DropDialog({
               {waiting ? 'Scheduling…' : `Schedule for ${when}`}
             </Button>
           ) : null}
-          <Button variant="secondary" className="w-full" onClick={onClose}>
+          <Button size="lg" variant="secondary" className="w-full" onClick={onClose}>
             Keep as draft
           </Button>
         </div>

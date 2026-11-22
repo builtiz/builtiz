@@ -19,7 +19,7 @@ const OPEN_HINT = 'Open a draft and press Schedule.';
 export function DraftsTray({ drag }: { drag: DragControl }) {
   const { total } = useDrafts();
   return (
-    <Section aria-label="Drafts" className="hidden w-tray shrink-0 self-start xl:sticky xl:top-3.5 xl:flex xl:max-h-[calc(100dvh-28px)]">
+    <Section aria-label="Drafts" className="hidden w-tray shrink-0 self-start xl:sticky xl:top-3.5 xl:flex xl:max-h-pane">
       <SectionHeader title={total ? `Drafts (${total})` : 'Drafts'} />
       <p className="px-4 pt-2.5 text-xs text-ink-secondary">{drag.enabled ? HINT : OPEN_HINT}</p>
       <DraftsList drag={drag} />
@@ -77,7 +77,7 @@ function DraftsList({ drag, onOpen }: { drag: DragControl; onOpen?: () => void }
                 onClick={onOpen}
                 {...dragSource(drag, { kind: 'draft', id: draft.id, words: draft.title || draft.excerpt || 'Untitled draft' }, drag.enabled)}
                 data-dragging={drag.dragged?.kind === 'draft' && drag.dragged.id === draft.id ? '' : undefined}
-                className={`flex flex-col gap-0.5 rounded-lg border bg-card px-2.5 py-2 outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-dragging:opacity-50 pointer-coarse:min-h-11 ${drag.enabled ? 'cursor-grab' : ''}`}
+                className={`flex flex-col gap-0.5 rounded-lg border bg-card px-2.5 py-2 transition-colors duration-150 hover:bg-muted select-none data-dragging:opacity-50 pointer-coarse:min-h-11 ${drag.enabled ? 'cursor-grab' : ''}`}
               >
                 <span className="truncate font-semibold">{draft.title || draft.excerpt || 'Untitled draft'}</span>
                 {draft.title ? <span className="line-clamp-2 text-xs text-ink-secondary [overflow-wrap:anywhere]">{draft.excerpt || 'No text yet'}</span> : null}

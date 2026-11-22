@@ -1,12 +1,12 @@
 'use client';
 
 import type { PostSummary } from '@builtiz/contracts';
-import { Ellipsis } from 'lucide-react';
-import { useRef, type KeyboardEvent } from 'react';
+import { Ellipsis, PencilLine } from 'lucide-react';
+import { memo, useRef, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { showsStateWord } from '../../lib/calendar-dates';
+import { canMove, showsStateWord } from '../../lib/calendar-dates';
 import { rowActions } from '../../lib/schedule-actions';
 import { timeWords } from '../../lib/schedule-times';
 import { useUndoFor } from '../../lib/undo-offers';
@@ -61,8 +61,8 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
   return (
     <div
       data-dragging={drag.dragged?.kind === 'post' && drag.dragged.post.id === post.id ? '' : undefined}
-      className={`group/card relative min-w-0 rounded-lg border transition-colors duration-150 hover:bg-muted focus-within:bg-muted data-dragging:opacity-50 ${
-        failed ? 'border-not-posted-foreground/30 bg-not-posted hover:bg-not-posted focus-within:bg-not-posted' : 'bg-card'
+      className={`group/card relative min-w-0 rounded-lg border transition-colors duration-150 select-none data-dragging:opacity-50 ${
+        failed ? 'border-not-posted-foreground/30 bg-not-posted hover:border-not-posted-foreground/70' : 'bg-card hover:border-input-edge'
       }`}
     >
       <Link
@@ -77,13 +77,14 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
         tabIndex={roving.tabIndex}
         onFocus={roving.onFocus}
         {...dragSource(drag, { kind: 'post', post }, movable)}
-        className={`flex min-w-0 flex-col gap-1 rounded-lg p-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 ${movable ? 'cursor-grab' : ''}`}
+        className={`flex min-w-0 flex-col gap-1 rounded-lg p-2 text-left pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''}`}
       >
         {/* The time line: a dot in the state's colour, the time, and at the right the network's mark, before the "…" button. */}
         <span className="flex items-center gap-1.5 pr-6 text-xs font-semibold whitespace-nowrap tabular-nums text-foreground pointer-coarse:pr-10">
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[post.state]}`} />
           {timeWords(at, zone)}
-          <span className="ml-auto flex items-center text-ink-secondary">
+          {/* Between 1024 and 1280 px a week column has no room for both: the mark gives way while "…" shows. */}
+          <span className="ml-auto flex items-center text-ink-secondary lg:max-xl:group-focus-within/card:hidden lg:max-xl:group-hover/card:hidden">
             <PostNetwork network={post.network} compact />
           </span>
         </span>
@@ -91,11 +92,11 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
         {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
         <span className={`[overflow-wrap:anywhere] text-ink-secondary ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
         {failed ? <span className="text-xs text-not-posted-foreground">Nothing was posted.</span> : null}
-        {long && post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Changes not in the post yet</span> : null}
+        {post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Changes not in the post yet</span> : null}
       </Link>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button ref={menuButton} onKeyDown={toCard} variant="ghost" size="icon-sm" tabIndex={-1} aria-label={`More for ${name}`} className="absolute top-0.5 right-0.5 size-6 opacity-0 transition-opacity duration-150 group-hover/card:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100">
+          <Button ref={menuButton} onKeyDown={toCard} variant="ghost" size="icon-sm" tabIndex={-1} aria-label={`More for ${name}`} className="absolute top-0.5 right-0.5 size-6 opacity-0 transition-opacity duration-150 group-hover/card:opacity-100 group-focus-within/card:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100">
             <Ellipsis aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
@@ -114,27 +115,49 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
   );
 }
 
+/** The states a chip says in words, since colour alone must not carry them. */
+const CHIP_WORD: Partial<Record<PostSummary['state'], string>> = { failed: 'Failed', posting: 'Posting now', checking: 'Checking' };
+
 /**
- * A post as a chip in a day of the month: time, network mark and first words in the state's colour, the state said
- * for screen readers. Not a Tab stop: the keyboard moves between days and opens one with Enter.
+ * A post as a chip in a day of the month: time, network mark and first words in the state's colour. A state that
+ * is news (Failed, Posting now, Checking) is the chip's first word; the others are said for screen readers. A
+ * scheduled post whose draft has words the post lacks carries a pencil mark. Not a Tab stop: the keyboard moves
+ * between days and opens one with Enter.
  */
-export function PostChip({ post, zone, drag }: { post: PostSummary; zone: string; drag: DragControl }) {
-  const actions = useCalendarActions();
-  const movable = drag.enabled;
-  return (
-    <Link
-      href={actions.postHref(post.draftId)}
-      scroll={false}
-      tabIndex={-1}
-      data-post-id={post.id}
-      data-draft-id={post.draftId}
-      {...dragSource(drag, { kind: 'post', post }, movable)}
-      className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs outline-none transition-[filter] duration-150 hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable ? 'cursor-grab' : ''} ${STATE_FILL[post.state]}`}
-    >
-      <span className="shrink-0 font-semibold tabular-nums">{timeWords(Date.parse(post.publishAt), zone)}</span>
-      <PostNetwork network={post.network} compact />
-      <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>
-      <span className="truncate">{post.excerpt || post.title || 'No text yet'}</span>
-    </Link>
-  );
-}
+export const PostChip = memo(
+  function PostChip({ post, zone, drag }: { post: PostSummary; zone: string; drag: DragControl }) {
+    const actions = useCalendarActions();
+    const movable = drag.enabled;
+    const word = CHIP_WORD[post.state];
+    return (
+      <Link
+        href={actions.postHref(post.draftId)}
+        scroll={false}
+        tabIndex={-1}
+        data-post-id={post.id}
+        data-draft-id={post.draftId}
+        data-dragging={drag.dragged?.kind === 'post' && drag.dragged.post.id === post.id ? '' : undefined}
+        {...dragSource(drag, { kind: 'post', post }, movable)}
+        className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-[filter,opacity] duration-150 select-none hover:brightness-95 data-dragging:opacity-50 pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''} ${STATE_FILL[post.state]}`}
+      >
+        <span className="shrink-0 font-semibold tabular-nums">{timeWords(Date.parse(post.publishAt), zone)}</span>
+        <PostNetwork network={post.network} compact />
+        {word ? <span className="shrink-0 font-semibold">{word}</span> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
+        {post.changed && post.state === 'scheduled' ? (
+          <span title="Changes not in the post yet" className="inline-flex shrink-0 items-center">
+            <PencilLine aria-hidden="true" className="size-3" />
+            <span className="sr-only">Changes not in the post yet. </span>
+          </span>
+        ) : null}
+        <span className="truncate">{post.excerpt || post.title || 'No text yet'}</span>
+      </Link>
+    );
+  },
+  // The drag control is new on every pointer move; a chip changes only with its post or when it is the one dragged.
+  (before, after) =>
+    before.post === after.post &&
+    before.zone === after.zone &&
+    before.drag.enabled === after.drag.enabled &&
+    before.drag.press === after.drag.press &&
+    (before.drag.dragged?.kind === 'post' && before.drag.dragged.post.id === before.post.id) === (after.drag.dragged?.kind === 'post' && after.drag.dragged.post.id === after.post.id),
+);

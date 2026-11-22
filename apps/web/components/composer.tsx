@@ -13,14 +13,15 @@ import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
 import { addressOf, backAddress, writeListAddress } from '../lib/calendar-address';
-import { dateWords, dayOf, isDate, takenTimes, upcomingRange } from '../lib/calendar-dates';
+import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled, changeTimeWithUndo } from '../lib/post-actions';
+import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { toast } from 'sonner';
-import { paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, updateFromDraft } from '../lib/schedule-actions';
-import { readFields, refuseTime, timesInWords, toLocal, whenWithCity, type LocalTime } from '../lib/schedule-times';
+import { paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, TEST_NETWORK_LINE, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
+import { whenWithCity, type LocalTime } from '../lib/schedule-times';
+import { timeFields, unappliedWords } from '../lib/composer-time';
 import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
 import { Input } from '@/components/ui/input';
@@ -54,6 +55,8 @@ export interface ComposerPanel {
   onCreated(id: string): void;
   /** The draft was scheduled: the panel closes and its card takes the keyboard. */
   onScheduled(post: Post): void;
+  /** Another draft takes this one's place in the panel (a copy of words the post did not take). */
+  onOpen(draftId: string): void;
 }
 
 /**
@@ -133,19 +136,55 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     [confirmSchedule, focusMain, panel, saver, scheduling],
   );
 
-  /** Save time: Change time to what the two fields show, with Undo. Answers a sentence when nothing was changed. */
-  const saveTime = useCallback(async (at: number): Promise<string | null> => (post ? changeTimeWithUndo(post, at, zone.shown, owner) : null), [owner, post, zone.shown]);
+  /**
+   * Update post: one press puts whatever changed into the post, the words first and then the time (`at`, when the
+   * fields ask for another one), with Undo for the time. Answers a sentence when the time was not changed.
+   */
+  const onUpdate = useCallback(
+    async (at: number | null): Promise<string | null> => {
+      if (!post || updating) return null;
+      setActionProblem(null);
+      setUpdating(true);
+      let current: Post = post;
+      if (paneActions(saver.snapshot()).changed) {
+        const result = await updateFromDraft(actionsFor(owner), saver, post.id);
+        if (!result.ok) {
+          setUpdating(false);
+          setActionProblem(result.message);
+          return null;
+        }
+        postChangedHere(result.value);
+        current = result.value;
+        // With a new time too, the time's own message (with Undo) says it all.
+        if (at === null) toast(`Post updated. ${scheduledSentence(result.value, zone.shown, Date.now())}`);
+      }
+      const problem = at === null ? null : await changeTimeWithUndo(current, at, zone.shown, owner);
+      setUpdating(false);
+      return problem;
+    },
+    [owner, post, saver, updating, zone.shown],
+  );
 
-  const onUpdate = useCallback(async () => {
-    if (!post || updating) return;
-    setActionProblem(null);
-    setUpdating(true);
-    const result = await updateFromDraft(actionsFor(owner), saver, post.id);
-    setUpdating(false);
-    if (!result.ok) return setActionProblem(result.message);
-    postChangedHere(result.value);
-    toast(`Post updated. ${scheduledSentence(result.value, zone.shown, Date.now())}`);
-  }, [owner, post, saver, updating, zone.shown]);
+  // Leaving a scheduled post with words it does not have: a message that stays offers "Update post", so edits
+  // never silently stay out of the post. Opening the post again takes the message away.
+  const leaving = useRef({ zone: zone.shown, owner });
+  leaving.current = { zone: zone.shown, owner };
+  useEffect(() => {
+    if (post) dismissUnapplied(post.id);
+  }, [post?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      void saver.flush().then(() => {
+        // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
+        if (!left.current) return;
+        const offer = unappliedOnLeaving(saver.snapshot());
+        if (offer) offerUpdateAfterLeaving(offer, leaving.current.zone, leaving.current.owner);
+      });
+    };
+  }, [saver]);
 
   const onMoveToDrafts = useCallback(() => {
     if (!post) return;
@@ -164,8 +203,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     const id = await copyToNewDraft({ title: words, text: newer }, owner);
     setCopying(false);
     if (!id) return setActionProblem("Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again.");
-    router.push(`/drafts/${id}`);
-  }, [copying, owner, router, saver]);
+    // Over the Calendar the copy opens in the same panel.
+    if (panel) panel.onOpen(id);
+    else router.push(`/drafts/${id}`);
+  }, [copying, owner, panel, router, saver]);
 
   const changeText = useCallback((next: string) => saver.change({ text: next }), [saver]);
 
@@ -192,9 +233,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           <EmptyState
             title="Builtiz couldn't find this draft"
             action={
-              <Button variant="secondary" asChild>
-                <Link href="/">See your drafts</Link>
-              </Button>
+              panel ? (
+                <Button variant="secondary" onClick={panel.onClose}>
+                  Close
+                </Button>
+              ) : (
+                <Button variant="secondary" asChild>
+                  <Link href="/">See your drafts</Link>
+                </Button>
+              )
             }
           >
             <p>It may have been deleted.</p>
@@ -248,8 +295,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   return (
     <Section aria-label="Open draft" className="flex-1">
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
-      <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-3 py-2">
-        <Button variant="ghost" size="sm" asChild className={panel ? 'invisible' : 'lg:invisible'} tabIndex={panel ? -1 : undefined} aria-hidden={panel ? true : undefined}>
+      <div className={`flex min-h-pane-header items-center gap-3 border-b px-4 py-2 ${panel ? 'justify-end' : 'justify-between'}`}>
+        <Button variant="ghost" size="sm" asChild className={panel ? 'hidden' : '-ml-2 lg:invisible'}>
           <Link href={post ? (backTo ?? writeListAddress(post.state === 'posted' ? 'posted' : post.state === 'failed' ? 'failed' : 'scheduled')) : '/'}>
             <ArrowLeft aria-hidden="true" />
             {post ? (backTo ? 'Calendar' : post.state === 'posted' ? 'Posted' : post.state === 'failed' ? 'Failed' : 'Scheduled') : 'All drafts'}
@@ -281,11 +328,6 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
-          {offered.main === 'update' ? (
-            <Button ref={mainButton} data-main-action variant={actionProblem ? 'secondary' : 'default'} aria-disabled={updating} onClick={() => void onUpdate()}>
-              {updating ? 'Updating…' : 'Update post'}
-            </Button>
-          ) : null}
         </div>
       </div>
       {post ? <PostLine post={post} zone={zone.shown} onMoveToDrafts={onMoveToDrafts} /> : null}
@@ -295,13 +337,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           zone={zone.shown}
           askedAt={askedAt}
           post={post?.state === 'scheduled' ? post : null}
-          busy={scheduling}
+          wordsChanged={offered.changed}
+          busy={scheduling || updating}
           refused={actionProblem !== null}
-          primary={offered.main !== 'update'}
-          buttonRef={offered.main === 'update' ? undefined : mainButton}
+          buttonRef={mainButton}
           dateRef={dateField}
           onSchedule={(at) => void scheduleAt(at)}
-          onSaveTime={saveTime}
+          onUpdate={onUpdate}
         />
       ) : null}
 
@@ -447,7 +489,7 @@ function PostLine({ post, zone, onMoveToDrafts }: { post: Post; zone: string; on
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
       {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${when}`}</Badge> : null}
-      {post.state === 'posting' ? <Badge variant="scheduled">Posting now</Badge> : null}
+      {post.state === 'posting' ? <StateBadge state="posting" /> : null}
       {post.state === 'checking' ? (
         <>
           <StateBadge state="checking" />
@@ -456,8 +498,8 @@ function PostLine({ post, zone, onMoveToDrafts }: { post: Post; zone: string; on
       ) : null}
       {post.state === 'failed' ? (
         <>
-          <Badge variant="not-posted">Failed</Badge>
-          <span>Nothing was posted.</span>
+          <StateBadge state="failed" />
+          <span>Nothing was posted. Move it to drafts to schedule it again.</span>
           <Button variant="secondary" size="sm" onClick={onMoveToDrafts}>
             Move to drafts
           </Button>
@@ -465,7 +507,7 @@ function PostLine({ post, zone, onMoveToDrafts }: { post: Post; zone: string; on
       ) : null}
       {post.state === 'posted' ? (
         <>
-          <Badge variant="posted">Posted</Badge>
+          <StateBadge state="posted" />
           <span>{whenWithCity(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span>
           <span>Posted on the test network.</span>
         </>
@@ -477,34 +519,37 @@ function PostLine({ post, zone, onMoveToDrafts }: { post: Post; zone: string; on
 /**
  * When the post posts, always in view: a date field and a time field in the account's zone, and one button. For a
  * new draft they start on the time a suggested time in the Calendar asked for, or the next open time
- * (lib/next-free-time.ts) over the posts of the next 30 days, and the blue button says "Schedule". For a scheduled
- * post they show its time; changing them shows "Save time" (Change time, with Undo). A time that cannot be used is
- * said under the fields, and the button is neutral until it is fixed. The rules are in lib/schedule-times.ts.
+ * (lib/next-free-time.ts) over the posts of the next 30 days, fixed once those are read, and the blue button says
+ * "Schedule". For a scheduled post they show its time, and one button, "Update post", puts whatever changed into
+ * the post (the words, the time, or both), with a line beside it that says what is not in the post yet. A time
+ * that cannot be used is said under the fields, and the button is neutral until it is fixed. What the fields show
+ * and refuse is plain code (lib/composer-time.ts).
  */
 function ScheduleRow({
   zone,
   askedAt,
   post,
+  wordsChanged,
   busy,
   refused,
-  primary,
   buttonRef,
   dateRef,
   onSchedule,
-  onSaveTime,
+  onUpdate,
 }: {
   zone: string;
   askedAt: number | null;
   /** The scheduled post, or null for a draft not scheduled yet. */
   post: Post | null;
+  /** True when the draft's words differ from the scheduled post's. */
+  wordsChanged: boolean;
   busy: boolean;
   refused: boolean;
-  /** Whether this row's button is the pane's blue one (not while "Update post" is). */
-  primary: boolean;
-  buttonRef?: Ref<HTMLButtonElement>;
+  buttonRef: Ref<HTMLButtonElement>;
   dateRef: Ref<HTMLInputElement>;
   onSchedule: (at: number) => void;
-  onSaveTime: (at: number) => Promise<string | null>;
+  /** Update post: the words, and the time when `at` is one. Answers a sentence when the time was not changed. */
+  onUpdate: (at: number | null) => Promise<string | null>;
 }) {
   const now = useNow();
   const today = dayOf(now, zone);
@@ -514,19 +559,19 @@ function ScheduleRow({
   const [typed, setTyped] = useState<LocalTime | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [pressed, setPressed] = useState(false);
-  const [saving, setSaving] = useState(false);
   const timeRef = useRef<HTMLInputElement>(null);
   const dateId = useId();
   const timeId = useId();
   const noteId = useId();
+  // The next open time is worked out once, when the upcoming posts are known, and never moves under the person.
+  const offered = useRef<number | null>(null);
+  if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
 
-  const askedPassed = !post && askedAt !== null && refuseTime(askedAt, now) !== null;
-  const start = post ? Date.parse(post.publishAt) : askedAt !== null && !askedPassed ? askedAt : nextFreeTime(now, zone, takenTimes(upcoming.posts));
-  const shown = typed ?? toLocal(start, zone);
-  const read = readFields(shown, zone, now);
-  const changed = post ? typed !== null && read.at !== Date.parse(post.publishAt) : true;
-  // A time the person has not touched is not complained about; a typed one is, as it is typed.
-  const refusal = problem ?? (typed !== null || pressed ? (post && !changed ? null : read.refusal) : null);
+  const fields = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed, problem, zone, now });
+  const waiting = fields.shown === null;
+  const shown = fields.shown ?? { date: '', time: '' };
+  const unapplied = { words: !!post && wordsChanged, time: fields.timeChanged };
+  const pending = unappliedWords(unapplied);
   const type = (next: LocalTime) => {
     setTyped(next);
     setProblem(null);
@@ -534,22 +579,19 @@ function ScheduleRow({
   };
 
   const press = async () => {
-    if (busy || saving) return;
-    const asked = readFields(shown, zone, Date.now());
-    if (asked.at === null || asked.refusal) {
+    if (busy || waiting) return;
+    const asked = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed: true, problem: null, zone, now: Date.now() });
+    if (asked.refusal || asked.at === null) {
       setPressed(true);
       // The keyboard goes to the field to change.
       timeRef.current?.focus();
       return;
     }
     if (!post) return onSchedule(asked.at);
-    setSaving(true);
-    const answer = await onSaveTime(asked.at);
-    setSaving(false);
-    setProblem(answer);
+    setProblem(await onUpdate(asked.timeChanged ? asked.at : null));
   };
 
-  const label = post ? (saving ? 'Saving…' : 'Save time') : busy ? 'Scheduling…' : 'Schedule';
+  const label = post ? (busy ? 'Updating…' : 'Update post') : busy ? 'Scheduling…' : 'Schedule';
   return (
     <div className="flex flex-col gap-1.5 border-b px-4 py-2.5">
       <div className="flex flex-wrap items-end gap-2">
@@ -557,7 +599,7 @@ function ScheduleRow({
           <label htmlFor={dateId} className="text-xs font-semibold text-ink-secondary">
             Date
           </label>
-          <Input ref={dateRef} id={dateId} type="date" value={shown.date} required className="w-auto" aria-describedby={noteId} onChange={(event) => type({ ...shown, date: event.target.value })} />
+          <Input ref={dateRef} id={dateId} type="date" value={shown.date} required disabled={waiting} className="w-auto" aria-describedby={noteId} onChange={(event) => type({ ...shown, date: event.target.value })} />
         </div>
         <div className="flex min-w-0 flex-col gap-1">
           <label htmlFor={timeId} className="text-xs font-semibold text-ink-secondary">
@@ -570,33 +612,34 @@ function ScheduleRow({
             step={300}
             value={shown.time}
             required
+            disabled={waiting}
             className="w-auto"
-            aria-invalid={refusal ? true : undefined}
+            aria-invalid={fields.refusal ? true : undefined}
             aria-describedby={noteId}
             onChange={(event) => type({ ...shown, time: event.target.value })}
           />
         </div>
-        {/* It refuses a second press while it waits, so the keyboard keeps its place. Neutral while a refusal shows. */}
-        {!post || changed ? (
+        {/* One button. It refuses a second press while it waits, so the keyboard keeps its place. Neutral while a refusal shows. */}
+        {!post || pending ? (
           <Button
             ref={buttonRef}
             data-main-action
-            variant={primary && !refusal && !refused ? 'default' : 'secondary'}
+            variant={!fields.refusal && !refused ? 'default' : 'secondary'}
             className="h-10 pointer-coarse:h-11"
-            aria-disabled={busy || saving}
+            aria-disabled={busy || waiting}
             onClick={() => void press()}
           >
             {label}
           </Button>
         ) : null}
+        {pending ? <span className="self-center text-xs text-needs-you-foreground">{pending}</span> : null}
       </div>
       <p id={noteId} className="text-xs text-ink-secondary">
-        {isDate(shown.date) ? `${dateWords(shown.date, today)}. ` : null}
-        {timesInWords(zone)}.{askedPassed && typed === null ? ' The time you picked has passed. This is the next open time.' : null}
+        {fields.note} {TEST_NETWORK_LINE}
       </p>
       {/* Always there, so a refusal that appears while typing is read when the reader is free, and one after a press at once. */}
-      <p aria-live={pressed ? 'assertive' : 'polite'} className={refusal ? 'text-not-posted-foreground' : 'sr-only'}>
-        {refusal}
+      <p aria-live={pressed ? 'assertive' : 'polite'} className={fields.refusal ? 'text-not-posted-foreground' : 'sr-only'}>
+        {fields.refusal}
       </p>
     </div>
   );

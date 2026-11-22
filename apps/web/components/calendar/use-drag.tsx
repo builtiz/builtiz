@@ -70,13 +70,25 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
         move.preventDefault();
         place();
       };
+      // The page scrolled under a still pointer: the place under it is another one now.
+      const onScroll = () => {
+        if (machine.dragging()) machine.move(at.current.x, at.current.y, placeAt(at.current.x, at.current.y));
+      };
+      /** The look of a drag goes: the cursor, the text selection, the hold on the pointer. */
+      const calm = () => {
+        document.body.style.userSelect = '';
+        point('');
+        if (captured && source.hasPointerCapture(pointer)) source.releasePointerCapture(pointer);
+        captured = false;
+      };
       const end = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('pointercancel', onLost);
+        window.removeEventListener('blur', onLost);
+        window.removeEventListener('scroll', onScroll, true);
         window.removeEventListener('keydown', onKey, true);
-        document.body.style.userSelect = '';
-        point('');
+        calm();
         stop.current = null;
         // A click follows a release at once. If none came (released off the card), the next click is not swallowed.
         window.setTimeout(() => machine.swallowClick(), 0);
@@ -92,28 +104,43 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
         if (answer.kind === 'say') toast(answer.message);
         if (answer.kind === 'drop') dropped.current(result.item, answer.target);
       };
-      const onCancel = (cancel: globalThis.PointerEvent) => {
-        if (cancel.pointerId !== pointer) return;
+      // The browser took the pointer away, or the window lost it: no release will come, so the drag ends here.
+      const onLost = (lost: Event) => {
+        if (lost instanceof PointerEvent && lost.pointerId !== pointer) return;
         machine.cancel();
+        machine.release();
         end();
       };
+      // Escape calls the drag off, but the button is still down: the listeners stay until it comes up, so the
+      // click after that release is swallowed and the card does not open (lib/pointer-drag.ts).
       const onKey = (key: KeyboardEvent) => {
         if (key.key !== 'Escape' || !machine.dragging()) return;
         key.preventDefault();
         key.stopPropagation();
         machine.cancel();
-        end();
+        calm();
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onCancel);
+      window.addEventListener('pointercancel', onLost);
+      window.addEventListener('blur', onLost);
+      window.addEventListener('scroll', onScroll, { capture: true, passive: true });
       window.addEventListener('keydown', onKey, true);
       stop.current = () => {
         machine.cancel();
+        machine.release();
         end();
       };
     },
     [enabled, machine],
+  );
+  const swallowClick = useCallback(
+    (event: MouseEvent) => {
+      if (!machine.swallowClick()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [machine],
   );
   // Leaving the Calendar in the middle of a drag ends it.
   useEffect(() => () => stop.current?.(), []);
@@ -125,13 +152,9 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
       over: state.over,
       blocked: state.item ? blockedOf(state.item) : null,
       press,
-      swallowClick: (event: MouseEvent) => {
-        if (!machine.swallowClick()) return;
-        event.preventDefault();
-        event.stopPropagation();
-      },
+      swallowClick,
     }),
-    [enabled, machine, press, state.item, state.over],
+    [enabled, press, state.item, state.over, swallowClick],
   );
 
   const item = state.item;

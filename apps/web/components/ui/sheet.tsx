@@ -41,15 +41,16 @@ function SheetContent({
         onPointerDownOutside={keepForMessages}
         onInteractOutside={keepForMessages}
         className={cn(
-          "fixed inset-y-0 right-0 z-50 flex w-full flex-col gap-3 overflow-y-auto bg-background p-3 text-body shadow-card ring-1 ring-foreground/10 duration-150 outline-none sm:max-w-sheet data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+          "fixed inset-y-0 right-0 z-50 flex w-full flex-col gap-1.5 overflow-y-auto bg-background px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-body shadow-card ring-1 ring-foreground/10 duration-150 outline-none sm:max-w-sheet data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
           className
         )}
         {...props}
       >
-        <div className="flex min-h-9 items-center justify-between gap-3 pl-1.5">
+        {/* The name and the way out stay in view while the panel scrolls. */}
+        <div className="sticky top-0 z-10 -mx-3 flex min-h-9 items-center justify-between gap-3 bg-background px-3 pt-3 pb-1.5 pl-4.5">
           <SheetPrimitive.Title className="text-title font-bold tracking-[-0.01em]">{title}</SheetPrimitive.Title>
           <SheetPrimitive.Close asChild>
-            <Button variant="ghost" size="icon" className="pointer-coarse:size-11">
+            <Button variant="ghost" size="icon" className="hover:bg-accent pointer-coarse:size-11">
               <XIcon />
               <span className="sr-only">Close</span>
             </Button>

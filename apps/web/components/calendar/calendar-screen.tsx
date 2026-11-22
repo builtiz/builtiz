@@ -4,6 +4,7 @@ import type { PostSummary } from '@builtiz/contracts';
 import { ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { toast } from 'sonner';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,6 +16,8 @@ import {
   daysOf,
   dayOf,
   draftDropTime,
+  emptyWords,
+  SAME_DAY,
   firstWeekday,
   isDate,
   monthGrid,
@@ -53,6 +56,9 @@ import { DropDialog } from './drop-dialog';
 import { DraftsSheet, DraftsTray } from './drafts-tray';
 import { MonthView } from './month-view';
 import { PostPanel } from './post-panel';
+
+/** One empty list for every day without posts, so a day is not drawn again for nothing. */
+const NO_POSTS: PostSummary[] = [];
 
 const VIEW_WORDS: Record<CalendarView, string> = { day: 'Day', week: 'Week', month: 'Month' };
 const STEP_WORDS: Record<CalendarView, [string, string]> = {
@@ -110,13 +116,14 @@ export function CalendarScreen() {
     if (oldList) router.replace(oldList);
   }, [oldList, router]);
 
+  const openDay = useCallback((day: string) => go('day', day), [go]);
   const days = useMemo(() => daysOf(view, date, first), [view, date, first]);
   const range = useMemo(() => rangeOf(days, tz), [days, tz]);
   const shown = useCalendarRange(range.from, range.to);
   const soon = useMemo(() => upcomingRange(today, tz), [today, tz]);
   const upcoming = useCalendarRange(soon.from, soon.to);
   const byDay = useMemo(() => postsByDay(shown.posts, tz), [shown.posts, tz]);
-  const postsOf = useCallback((day: string) => byDay.get(day) ?? [], [byDay]);
+  const postsOf = useCallback((day: string) => byDay.get(day) ?? NO_POSTS, [byDay]);
   const taken = useMemo(() => takenTimes([...shown.posts, ...upcoming.posts]), [shown.posts, upcoming.posts]);
   // Every failed post of the account, whatever its date (`view=failed`). A post the Calendar sees fail is read into it.
   const failedList = usePosts('failed').list;
@@ -138,7 +145,8 @@ export function CalendarScreen() {
       const pressNow = Date.now();
       if (item.kind === 'post') {
         const plan = planMove(item.post, target, tz, pressNow);
-        if (plan.kind === 'refuse') return failureToast(plan.message);
+        // A drop on its own day is not a failure: one plain sentence says what to do instead.
+        if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void toast(plan.message) : failureToast(plan.message);
         if (plan.kind === 'move') void moveOnCalendar(item.post, plan.at, tz, zone.account);
         return;
       }
@@ -193,6 +201,7 @@ export function CalendarScreen() {
       return;
     }
     wasPlain.current = true;
+    closing.current = false;
     const draftId = openedDraft.current;
     openedDraft.current = null;
     if (!draftId) return;
@@ -203,11 +212,20 @@ export function CalendarScreen() {
     }, 60);
     return () => window.clearTimeout(timer);
   }, [panelDraft, panelOpen]);
+  /** True from the moment the panel is asked to close until it is gone: a late first save must not reopen it. */
+  const closing = useRef(false);
   const closePanel = useCallback(() => {
+    closing.current = true;
     if (wasPlain.current) router.back();
     else router.replace(plain, { scroll: false });
   }, [plain, router]);
-  const onCreated = useCallback((draftId: string) => router.replace(panelAddress(view, date, { kind: 'post', draftId }), { scroll: false }), [date, router, view]);
+  const onCreated = useCallback(
+    (draftId: string) => {
+      if (!closing.current) router.replace(panelAddress(view, date, { kind: 'post', draftId }), { scroll: false });
+    },
+    [date, router, view],
+  );
+  const onOpenInPanel = useCallback((draftId: string) => router.replace(panelAddress(view, date, { kind: 'post', draftId }), { scroll: false }), [date, router, view]);
   const onScheduled = useCallback(
     (post: { id: string }) => {
       closePanel();
@@ -244,7 +262,7 @@ export function CalendarScreen() {
   const tray = view === 'week' || view === 'day';
   const empty = shown.status === 'ready' && shown.posts.length === 0;
   const status = [
-    empty ? (view === 'month' ? 'Nothing is scheduled this month. Open a day to see its suggested times.' : 'Nothing is scheduled here yet. Press a suggested time to write a post for it.') : null,
+    empty ? emptyWords(view, days, today) : null,
     !shown.complete ? 'These days hold more posts than Builtiz shows at once. Open a day to see all of its posts.' : null,
     shown.stale ? "Builtiz couldn't check these just now. They may be out of date." : null,
   ].filter(Boolean);
@@ -253,7 +271,7 @@ export function CalendarScreen() {
     <CalendarActionsContext.Provider value={actions}>
     {/* Arrow keys move between the views; Enter or Space opens one, so passing a view does not load it. */}
     <Tabs value={view} onValueChange={(next) => go(next as CalendarView, date)} activationMode="manual" className="flex min-h-0 flex-1 flex-col gap-3">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-card px-3 py-2.5 shadow-card sm:px-[18px]">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-card px-3 py-2.5 shadow-card sm:px-4.5">
         <h1 className="sr-only">Calendar</h1>
         {(
           <div className="flex items-center gap-1">
@@ -327,8 +345,8 @@ export function CalendarScreen() {
           {status.length > 0 ? <p className="px-4 pt-2.5 text-xs text-ink-secondary">{status.join(' ')}</p> : null}
 
           {(['day', 'week', 'month'] as const).map((name) => (
-            <TabsContent key={name} value={name} className="flex min-h-0 flex-col text-body">
-              {shown.status === 'loading' ? <ColumnsLoading rows={name === 'month' ? 5 : 1} /> : null}
+            <TabsContent key={name} value={name} tabIndex={-1} className="flex min-h-0 flex-col text-body">
+              {shown.status === 'loading' ? <ViewLoading view={name} weeks={name === 'month' ? monthGrid(date, first).length : 1} /> : null}
               {shown.status === 'failed' || shown.status === 'turned_off' ? (
                 <EmptyState
                   role="alert"
@@ -343,7 +361,7 @@ export function CalendarScreen() {
                 </EmptyState>
               ) : null}
               {shown.status === 'ready' && name === 'month' ? (
-                <MonthView weeks={monthGrid(date, first)} month={date.slice(0, 7)} zone={tz} today={today} now={now} taken={taken} postsOf={postsOf} drag={drag} onOpenDay={(day) => go('day', day)} />
+                <MonthView weeks={monthGrid(date, first)} month={date.slice(0, 7)} zone={tz} today={today} now={now} taken={taken} postsOf={postsOf} drag={drag} onOpenDay={openDay} />
               ) : null}
               {shown.status === 'ready' && name !== 'month' ? (
                 <DayColumns days={days} wide={name === 'day'} zone={tz} today={today} now={now} taken={taken} postsOf={postsOf} drag={drag} onOpenDay={(day) => go('day', day)} />
@@ -387,7 +405,7 @@ export function CalendarScreen() {
         />
       ) : null}
       <DraftsSheet open={draftsOpen} onOpenChange={setDraftsOpen} />
-      {panel ? <PostPanel panel={panel} onClose={closePanel} onCreated={onCreated} onScheduled={onScheduled} /> : null}
+      {panel ? <PostPanel panel={panel} onClose={closePanel} onCreated={onCreated} onScheduled={onScheduled} onOpen={onOpenInPanel} /> : null}
       {ghost}
     </Tabs>
     </CalendarActionsContext.Provider>
@@ -408,7 +426,7 @@ function JumpToDate({ title, date, onGo }: { title: string; date: string; onGo: 
       }}
     >
       <PopoverTrigger asChild>
-        <button type="button" data-calendar-title aria-label={`${title}. Go to a date`} className="rounded-md px-1 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
+        <button type="button" data-calendar-title aria-label={`${title}. Go to a date`} className="rounded-md px-1 hover:bg-accent pointer-coarse:min-h-11">
           {title}
         </button>
       </PopoverTrigger>
@@ -435,19 +453,27 @@ function JumpToDate({ title, date, onGo }: { title: string; date: string; onGo: 
   );
 }
 
-/** Loading, in the shape of the days: nothing jumps when the posts arrive. */
-function ColumnsLoading({ rows }: { rows: number }) {
+/** Loading, in the shape of the view that is coming: one column for Day, seven for Week, the weekday row and every week for Month. */
+function ViewLoading({ view, weeks }: { view: CalendarView; weeks: number }) {
+  const columns = view === 'day' ? 1 : 7;
   return (
     <div className="flex flex-col gap-2 p-2">
       <span role="status" className="sr-only">
         Loading your calendar…
       </span>
-      {Array.from({ length: rows }, (_, row) => (
-        <div key={row} className="grid grid-cols-1 gap-2 lg:grid-cols-7">
+      {view === 'month' ? (
+        <div className="grid grid-cols-7 gap-1">
           {Array.from({ length: 7 }, (_, day) => (
-            <div key={day} className={`flex flex-col gap-2 rounded-xl bg-background p-2 ${day > 0 ? 'max-lg:hidden' : ''}`}>
-              <Skeleton className="h-4 w-1/2" />
-              <Skeleton className="h-12 w-full" />
+            <Skeleton key={day} className="h-4 bg-accent" />
+          ))}
+        </div>
+      ) : null}
+      {Array.from({ length: weeks }, (_, week) => (
+        <div key={week} className={view === 'day' ? 'grid grid-cols-1 gap-2' : view === 'week' ? 'grid grid-cols-1 gap-2 lg:grid-cols-7' : 'grid grid-cols-7 gap-1'}>
+          {Array.from({ length: columns }, (_, day) => (
+            <div key={day} className={`flex flex-col gap-2 rounded-xl bg-background p-2 ${view === 'week' && day > 0 ? 'max-lg:hidden' : ''} ${view === 'month' ? 'min-h-14 sm:min-h-28' : ''}`}>
+              <Skeleton className="h-4 w-1/2 bg-accent" />
+              <Skeleton className={`w-full bg-accent ${view === 'month' ? 'h-4 max-sm:hidden' : 'h-12'}`} />
             </div>
           ))}
         </div>

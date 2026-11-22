@@ -94,7 +94,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
           data-key={ADD}
           tabIndex={roving(ADD).tabIndex}
           onFocus={roving(ADD).onFocus}
-          className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
+          className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-ink-secondary hover:bg-accent hover:text-foreground pointer-coarse:min-h-11"
         >
           <Plus aria-hidden="true" className="size-3.5" />
           Add post
@@ -156,7 +156,7 @@ function DayHeading({
         tabIndex={roving.tabIndex}
         onFocus={roving.onFocus}
         onClick={() => onOpenDay(date)}
-        className="flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
+        className="flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-accent pointer-coarse:min-h-11"
       >
         {inner}
       </button>
@@ -187,7 +187,7 @@ function SuggestedTime({ at, zone, now, drag, roving }: { at: number; zone: stri
       tabIndex={roving.tabIndex}
       onFocus={roving.onFocus}
       {...target}
-      className="flex items-center gap-1 rounded-lg border border-dashed border-input-edge/60 px-2 py-1.5 text-xs text-ink-secondary transition-colors duration-150 outline-none hover:border-input-edge hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-over:border-primary data-over:bg-card data-over:text-foreground pointer-coarse:min-h-11"
+      className="flex items-center gap-1 rounded-lg border border-dashed border-input-edge/60 px-2 py-1.5 text-xs text-ink-secondary transition-colors duration-150 hover:border-input-edge hover:bg-card hover:text-foreground data-over:border-primary data-over:bg-card data-over:text-foreground pointer-coarse:min-h-11"
     >
       <Plus aria-hidden="true" className="size-3.5" />
       <span className="tabular-nums">{timeWords(at, zone)}</span>

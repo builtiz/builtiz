@@ -35,6 +35,9 @@ export type Result<T> = { ok: true; value: T } | { ok: false; message: string };
 /** Until a social account is connected, every post goes to the test network (decided 21 Nov). */
 export const NO_SOCIAL_ACCOUNT = 'No social account is connected yet. Builtiz posts to a test network, so nothing appears on X, LinkedIn or Bluesky.';
 
+/** The same, in one line, under the composer's date and time. */
+export const TEST_NETWORK_LINE = 'No social account is connected yet, so this posts to a test network.';
+
 const NOTHING_SCHEDULED = 'Nothing was scheduled.';
 const NOTHING_CHANGED = 'Nothing was changed.';
 const POST_NOT_CHANGED = 'The post was not changed.';

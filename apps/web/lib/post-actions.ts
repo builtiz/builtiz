@@ -12,7 +12,7 @@ import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
 import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast } from './toasts';
-import { alreadyScheduledSentence, movedSentence, moveToDrafts, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
+import { alreadyScheduledSentence, movedSentence, moveToDrafts, scheduledSentence, UNAPPLIED_ON_LEAVING, updateAfterLeaving, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
 import { theSession } from './session-store';
 import { setOpenDraftPost } from './use-draft-saver';
 
@@ -92,6 +92,8 @@ export function alreadyScheduled(post: Post, zone: string): void {
 
 /** After Change time or Update post: the row and the open draft show the post as the API answered it. */
 export function changed(post: Post): void {
+  // The post has the draft's words again: a message that offered to put them in has nothing left to offer.
+  if (!post.changed) toast.dismiss(`unapplied-${post.id}`);
   postChanged(post);
   setOpenDraftPost(post.draftId, post);
 }
@@ -180,6 +182,39 @@ export async function moveOnCalendar(post: PostSummary, at: number, zone: string
   if (!result.ok) return failureToast(result.message);
   changed(result.value);
   offerMoveUndo(owner, post.publishAt, result.value, (moved) => movedSentence(moved, zone, Date.now()));
+}
+
+const unappliedId = (postId: string) => `unapplied-${postId}`;
+
+/**
+ * After leaving a scheduled post whose draft holds words the post does not have: a message that stays, with
+ * "Update post". The press sends the revision that was saved when the person left, for the account they left as,
+ * so it applies only the words they saw; if the draft changed since, the API says so and nothing changes.
+ */
+export function offerUpdateAfterLeaving(offer: { postId: string; revision: number }, zone: string, owner: string | null): void {
+  const id = unappliedId(offer.postId);
+  toast(UNAPPLIED_ON_LEAVING, {
+    id,
+    duration: Number.POSITIVE_INFINITY,
+    closeButton: true,
+    action: {
+      label: 'Update post',
+      onClick: (event) => {
+        event.preventDefault();
+        void updateAfterLeaving(actionsFor(owner), offer).then((result) => {
+          toast.dismiss(id);
+          if (!result.ok) return failureToast(result.message);
+          changed(result.value);
+          toast(`Post updated. ${scheduledSentence(result.value, zone, Date.now())}`);
+        });
+      },
+    },
+  });
+}
+
+/** The post is open again: its own pane says what is not in it yet, so the message goes. */
+export function dismissUnapplied(postId: string): void {
+  toast.dismiss(unappliedId(postId));
 }
 
 /** Move to drafts at once, with Undo. Answers false when the API refused, after saying why. */

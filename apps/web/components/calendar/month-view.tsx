@@ -1,8 +1,8 @@
 'use client';
 
 import type { PostSummary } from '@builtiz/contracts';
-import { useRef, useState, type KeyboardEvent } from 'react';
-import { chipsOf, dateWords, gridKeyMove, isPastDay, weekdayWords } from '../../lib/calendar-dates';
+import { memo, useCallback, useRef, useState, type KeyboardEvent } from 'react';
+import { chipsOf, dateWords, dropKey, gridKeyMove, isPastDay, weekdayWords } from '../../lib/calendar-dates';
 import { STATE_DOT, STATE_WORDS } from '../post-state';
 import { DayColumns } from './day-columns';
 import { dropPlace, type DragControl } from './drag';
@@ -54,6 +54,11 @@ export function MonthView({
     requestAnimationFrame(() => below.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   };
 
+  // The same function for every day and every draw, so a day is drawn again only when it changes.
+  const latestPick = useRef(pick);
+  latestPick.current = pick;
+  const pickDay = useCallback((date: string) => latestPick.current(date), []);
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const from = (event.target as HTMLElement).closest<HTMLElement>('[data-day]')?.dataset.day;
     if (!from) return;
@@ -90,8 +95,8 @@ export function MonthView({
                 drag={drag}
                 chosen={date === chosen}
                 tabStop={date === tabDay}
-                onFocusDay={() => setKeyDay(date)}
-                onPick={() => pick(date)}
+                onFocusDay={setKeyDay}
+                onPick={pickDay}
                 onOpenDay={onOpenDay}
               />
             ))}
@@ -111,7 +116,7 @@ export function MonthView({
   );
 }
 
-function MonthDay({
+const MonthDay = memo(function MonthDay({
   date,
   inMonth,
   zone,
@@ -132,8 +137,8 @@ function MonthDay({
   drag: DragControl;
   chosen: boolean;
   tabStop: boolean;
-  onFocusDay: () => void;
-  onPick: () => void;
+  onFocusDay: (date: string) => void;
+  onPick: (date: string) => void;
   onOpenDay: (date: string) => void;
 }) {
   const past = isPastDay(date, today);
@@ -159,18 +164,19 @@ function MonthDay({
         type="button"
         data-day={date}
         tabIndex={tabStop ? 0 : -1}
-        onFocus={onFocusDay}
+        onFocus={() => onFocusDay(date)}
         aria-pressed={chosen}
         aria-label={name}
-        onClick={onPick}
-        className="flex flex-1 flex-col items-center gap-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent pointer-coarse:min-h-11 sm:hidden"
+        onClick={() => onPick(date)}
+        className="flex flex-1 flex-col items-center gap-1 rounded-md aria-pressed:bg-accent pointer-coarse:min-h-11 sm:hidden"
       >
         {number}
         <span aria-hidden="true" className="flex flex-wrap items-center justify-center gap-0.5">
           {posts.slice(0, DOTS).map((post) => (
-            <span key={post.id} title={STATE_WORDS[post.state]} className={`size-1.5 rounded-full ${STATE_DOT[post.state]}`} />
+            // A failed post is a small diamond, not a round dot: told by shape as well as colour.
+            <span key={post.id} title={STATE_WORDS[post.state]} className={`size-1.5 ${post.state === 'failed' ? 'rotate-45' : 'rounded-full'} ${STATE_DOT[post.state]}`} />
           ))}
-          {posts.length > DOTS ? <span className="text-[10px] leading-none font-semibold text-ink-secondary">{`${DOTS}+`}</span> : null}
+          {posts.length > DOTS ? <span className="text-xs leading-none font-semibold text-ink-secondary">{`${DOTS}+`}</span> : null}
         </span>
       </button>
       {/* Wider: the day's number opens it as a day, then up to 3 chips. */}
@@ -179,10 +185,10 @@ function MonthDay({
           type="button"
           data-day={date}
           tabIndex={tabStop ? 0 : -1}
-          onFocus={onFocusDay}
+          onFocus={() => onFocusDay(date)}
           onClick={() => onOpenDay(date)}
           aria-label={`Show ${name} as a day`}
-          className="flex w-fit items-center justify-center rounded-full outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          className="flex w-fit items-center justify-center rounded-full hover:bg-accent pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         >
           {number}
         </button>
@@ -195,7 +201,7 @@ function MonthDay({
             tabIndex={-1}
             onClick={() => onOpenDay(date)}
             aria-label={`+${more} more on ${dateWords(date, today)}`}
-            className="w-fit rounded px-1.5 py-0.5 text-xs font-semibold text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
+            className="w-fit rounded px-1.5 py-0.5 text-xs font-semibold text-ink-secondary hover:bg-accent hover:text-foreground pointer-coarse:min-h-11"
           >
             {`+${more} more`}
           </button>
@@ -203,4 +209,22 @@ function MonthDay({
       </div>
     </div>
   );
-}
+},
+// The drag control is new on every pointer move: a day is drawn again only when what it shows changes, or when the
+// drag starts, ends, or moves onto or off it.
+(before, after) => {
+  const key = dropKey({ kind: 'day', date: after.date });
+  return (
+    before.date === after.date &&
+    before.inMonth === after.inMonth &&
+    before.zone === after.zone &&
+    before.today === after.today &&
+    before.posts === after.posts &&
+    before.chosen === after.chosen &&
+    before.tabStop === after.tabStop &&
+    before.onOpenDay === after.onOpenDay &&
+    before.drag.enabled === after.drag.enabled &&
+    before.drag.dragged === after.drag.dragged &&
+    (before.drag.over === key) === (after.drag.over === key)
+  );
+});

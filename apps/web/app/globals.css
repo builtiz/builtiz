@@ -98,6 +98,7 @@
   --spacing-menu: 13.25rem; /* 212px: the side menu */
   --spacing-list: 20rem; /* 320px: the list pane of a place */
   --spacing-tray: 13rem; /* 208px: the drafts tray beside the Calendar */
+  --spacing-pane: calc(100dvh - 28px); /* the tallest a pane that stays while the page scrolls can be */
   --container-sheet: 46rem; /* 736px: a panel over a place, wide enough for the 680px writing column */
   --spacing-pane-header: 3.25rem; /* 52px: the strip at the top of a pane */
   --radius-sm: calc(var(--radius) * 0.6);
@@ -134,6 +135,12 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+}
+
+/* A button that waits for an answer looks like it waits. It keeps the keyboard's place, so it is not switched off. */
+[data-slot='button'][aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 /* A phone or tablet: every control is tall enough for a finger. */
