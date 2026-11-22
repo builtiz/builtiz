@@ -12,6 +12,7 @@
     "worker": "node --env-file-if-exists=../../.env dist/worker.js",
     "migrate": "node --env-file-if-exists=../../.env dist/migrate.js",
     "keygen": "node dist/keygen.js",
+    "bluesky-stand-in": "node dist/dev-bluesky.js",
     "test": "vitest run"
   },
   "dependencies": {

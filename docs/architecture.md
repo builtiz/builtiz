@@ -1,6 +1,6 @@
 # Architecture
 
-As of 20 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
+As of 22 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
 
 ## Pieces
 
@@ -12,6 +12,7 @@ As of 20 Nov 2026. The decision and costs are in the Decision Register and Bluep
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
 | Database | `packages/db` (Drizzle, Postgres) | Schema, client, migrations. |
 | Shared shapes | `packages/contracts` | The shapes and limits the API answers in and the web app reads, written once, with checks the web app runs on every answer. |
+| Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky is the first. Never touches the database or the queue (`docs/connectors.md`). |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
 
 ## How a post goes out
@@ -21,12 +22,12 @@ The queue part of the v1 publishing pipeline, on the `posts` table (one network 
 1. `POST /api/drafts/:id/schedule {revision, publishAt}` (Schedule, below) copies the draft's words into a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job. Jobs carry only the post ID and are keyed by account, so one account has one post going at a time.
 2. The worker (`worker.ts`) runs up to `PUBLISH_CONCURRENCY` posts at once (default 10), polling every second.
 3. `claimPost` (`publisher.ts`), one transaction: the post moves to `publishing` only if it is still `scheduled`, due by the database clock, past its `not_before` time, and `PUBLISHING_PAUSED` is not set; an attempt row is written in phase `preparing`. A duplicate job or a second worker finds nothing to claim.
-4. `sendClaimed` arms the attempt (`preparing` to `sending`, refused if the sweeper abandoned it), calls the network once through the shared HTTP client (`http-client.ts`, 20-second timeout), logs the outcome, and records it with the post's new state in one transaction, retrying the write for up to 9 minutes.
-5. Outcomes: confirmed is `posted`; provably not sent (the connection never opened) goes back to `scheduled` with a back-off and a fresh job; a definite refusal (4xx) is `failed`; anything unclear (timeout after connecting, reset, 5xx, 429) is `unconfirmed` with a check job.
-6. `checkPost` reads the network by post ID: found is `posted`, absent is `failed`; a read error throws and the queue retries it with growing waits.
+4. `sendClaimed` first prepares (for a social account: renews the sign-in when due, saves the post's key, marks links, builds the link preview; it never creates a post, so a failure there means nothing was sent). It then arms the attempt (`preparing` to `sending`, refused if the sweeper abandoned it), calls the network once (20-second timeout), logs the outcome, and records it with the post's new state in one transaction, retrying the write for up to 9 minutes.
+5. Outcomes: confirmed is `posted`; provably not sent (the connection never opened) goes back to `scheduled` with a back-off and a fresh job; a definite refusal is `failed`; anything unclear (timeout after connecting, reset, a server error) is `unconfirmed` with a check job. Two more since 22 Nov, both answered by the network before it wrote anything: a refused sign-in puts the post `on_hold` until the person reconnects, and a limit sends it back to `scheduled` for the time the network named.
+6. `checkPost` reads the network by the post's key: found is `posted`, absent is `failed`; a network that cannot say leaves it `unconfirmed`; a read error throws and the queue retries it with growing waits.
 7. `sweep` (`sweeper.ts`, every 5 minutes, one run at a time): a claim that never armed within 10 minutes goes back to `scheduled`; a send with no outcome after 10 minutes becomes `unconfirmed`; a `scheduled` post more than 10 minutes late gets a fresh job; an `unconfirmed` post with no check in the last hour gets one.
 
-Only fake networks exist today: `fake-network.ts` in the same process (tests, scripted outcomes), and `http-fake-network.ts`, which calls the load test's fake network server over HTTP when `FAKE_NETWORK_URL` is set.
+The publisher has one network, `networkRouter` (`networks/network-router.ts`). A post with a social account goes through that network's connector; a post with none goes to Builtiz's test network, as before: `fake-network.ts` in the same process, or `http-fake-network.ts`, which calls the load test's fake network server over HTTP when `FAKE_NETWORK_URL` is set.
 
 ## Drafts
 
@@ -119,6 +120,45 @@ A scheduled post's edited words never stay out of the post in silence: its pane 
 The menu remembers where the person was in each place (`last-place.ts`, tested; `use-last-place.ts` joins it to the browser): for Write and for the Calendar, the last address of this tab and the scroll of the page and of its lists (`data-keep-scroll`), in session storage under `builtiz:last-place:<account>`. The menu's link to a place the person is not in opens that address and puts the scroll back; the link to the place they are in opens its start. Only an address of this app, in that place, is followed. A deleted draft is dropped from what is remembered, and put back by Undo (`dropDraft`, `putBack`). A sign-out removes every `builtiz:last-place:` key.
 
 What the browser keeps of the Calendar belongs to the account: the ranges in memory (emptied at sign-out with the lists of posts), and the last view chosen, in local storage under `builtiz:calendar-view:<account>`. That key holds only a view's name; it stays after sign-out and is read only for its own account.
+
+## Social accounts and networks
+
+Built 22 Nov 2026 (the Connect Bluesky slice). A person connects their Bluesky account with an app password; Schedule and Post now then post there, through the engine above. The research, the contract and how to add a network: `docs/connectors.md`.
+
+| Table or column | Holds |
+|---|---|
+| `social_accounts` | A person's account on a network, connected to Builtiz: `account_id` (whose it is), `network`, `network_account_id` (the permanent id at the network; a handle can change), `handle`, `name`, `server_url` (Bluesky: the person's own server), `status` (`connected`, `needs_reconnecting`, `disconnected`), `problem`, `connected_at`, `disconnected_at`. One row per account, network and network account: connecting the same account again is the same row |
+| `social_account_secrets` | One row per social account: the sign-in, encrypted, and `renewed_at`. No route answers it. Deleted at a disconnect. A Bluesky app password is never stored, only the pass Bluesky gave for it |
+| `posts.social_account_id` | Where the post goes. Empty means the test network |
+| `posts.post_key` | The key Builtiz chose for the post at the network (Bluesky: the record key), saved before anything is sent |
+| `posts.url`, `posts.problem` | The post's address once posted; why it failed or waits, as one of our own codes (`PROBLEMS` in `packages/connectors`) |
+| `posts.status` adds `on_hold` | Waiting for its social account. Nothing is sent while it waits |
+
+| Route | Does |
+|---|---|
+| `GET /api/social-accounts` | The account's social accounts, oldest first, each with `state`, `problem` and how many of its posts are on hold; `turnedOn` (false when `TOKEN_KEYS` is not set); `onTestNetwork`, the scheduled posts that go to the test network. A disconnected account is listed only while it has posts on hold |
+| `POST /api/social-accounts/bluesky {handle, appPassword}` | Connect and Reconnect. Looks up the handle, signs in at the person's server, and in one transaction writes the account, its encrypted sign-in, and schedules again every post on hold whose time is still ahead. A refusal answers a plain sentence and a `problem` code. At most 10 tries per account in 5 minutes |
+| `DELETE /api/social-accounts/:id` | Disconnect: the sign-in is deleted here and ended at Bluesky; the account's scheduled posts go on hold and are kept |
+| `POST /api/social-accounts/:id/test-network-posts` | Sets the account's scheduled posts on the test network to post on this social account, at their own times |
+| `POST /api/drafts/:id/schedule` | Also takes `socialAccountId`. Left out, the post goes to the oldest connected social account, or to the test network when none is connected. A post on hold is scheduled again like a failed one |
+| `PATCH /api/posts/:id {socialAccountId}` | Changes where a scheduled post goes, under its row lock |
+
+A post answers `network` (`bluesky`, or `test`), `socialAccount` (`id`, `network`, `handle`, `state`), `url` and `problem`; its `state` may be `on_hold`. On hold posts are in the Scheduled list and its count.
+
+Rules, each with a test (`apps/api/test/connectors.test.ts`, `social-accounts.test.ts`, `guarded-http.test.ts`, `packages/connectors/test/rules.test.ts`):
+
+- **Exactly once holds for a real network.** The claim is unchanged. The post's key is chosen once and saved before the first send; every later try uses the same key. A lost reply is settled by reading that key back (Bluesky answers exactly, with no sign-in). Before any second try, the network is asked whether the first already posted; if it did, nothing is sent. A used key stores no second record at Bluesky.
+- **Each answer of a network means one thing,** written as a table with a test per row (`classifyCreate`): posted; not sent; refused; sign-in refused (on hold); limited (wait until the time named); unclear (check, never send again unchecked). Bluesky answers a refused sign-in and a limit before it writes anything; a server error is also what a used key answers, so it always goes to the check.
+- **The app password is used once and never stored or logged.** Builtiz keeps the pass Bluesky gives, encrypted with AES-256-GCM from Node's own crypto (`networks/secrets.ts`): `keyId.iv.ciphertext.tag`, bound to its row, so a value copied to another row does not decrypt. Keys come from `TOKEN_KEYS` (newest first; any listed key decrypts, the first encrypts), on the API and the worker. Without it social accounts are turned off; a wrong value stops the start and is never echoed. `pnpm --filter @builtiz/api run keygen` prints a key. A test connects, fails a post and ends a sign-in, then looks for the app password and every pass in the log and in the tables.
+- **One renewal at a time per social account.** `freshSecrets` locks the secrets row, reads it again, renews and saves the new pass before anyone uses it, so a pass Bluesky replaced is never lost to a race. A pass that ended between the check and the send is renewed and the post sent once more: Bluesky says so before it writes. A sign-in not renewed for 30 days is renewed by the worker with each sweep (`renewQuietSignIns`), so it never reaches Bluesky's 90 days unused.
+- **A refused sign-in holds posts, it does not fail them.** The account becomes `needs_reconnecting` and all its scheduled posts go `on_hold` at once. Reconnecting schedules again those whose time is still ahead, each with its job, in the same transaction. A post whose time passed stays on hold for the person (Schedule again, Post now or Move to drafts): Builtiz never posts at a moment the person did not choose.
+- **Disconnect keeps the posts.** Scheduled ones go on hold; posted, posting and checking ones are left as they are. A disconnect and the worker's claim never both win: the post is posted once or on hold.
+- **An address from outside never leads inside.** The handle's server, a link in a post and every redirect are called through `guardedHttp`, which resolves the name itself, refuses any private, local or reserved address, plain http and odd ports, and connects to the address it checked. A handle must be named back by the account's own record, so one handle cannot point at another person's account.
+- **The rules of a network are data** (`packages/connectors/src/rules.ts`): Bluesky takes 300 characters as a person sees them and 3,000 bytes; the test network keeps 280. The API refuses by the rules of the post's network, and the composer counts with the same function.
+- **Links, mentions and hashtags are marked by Builtiz,** by their place in bytes; a mention whose handle leads nowhere stays plain text. The first link gets a link preview built from the page's own title, description and image; a page that cannot be read never stops the post.
+- **Social accounts belong to an account.** Every route names the account; another person's social account answers "not found" or "not connected".
+
+For a local demo with no real account, `pnpm --filter @builtiz/api run bluesky-stand-in` starts a stand-in Bluesky server and `BLUESKY_DEV_URL` points the API and the worker at it. It is refused in production.
 
 ## Queue
 
@@ -259,10 +299,16 @@ The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), s
 - Both draft tables have row-level security on with no policy, set by their migration. With no policy, only the role that owns the tables (the one that ran the migration) and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner today; no test covers another role yet. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
 - The web app's tests cover its plain code: the saving rules, the shared list, the list's age groups and arrow-key moves, what the proxy passes on, and the rules of signing in and out. The screens themselves, and the proxy's route file, were checked by hand in a browser and with `curl`.
 - The claim lives on `posts`, one network per post; it moves to one row per social account in the "More accounts" slice. The first migration was regenerated on 19 Nov, which is fine only because no database was deployed yet.
-- A failed post can only be moved to drafts and scheduled again; Try again comes with the first real network. Builtiz's test network, in the worker's own memory, forgets what it holds when the worker restarts, so a post left Checking across a restart ends Failed.
+- Nothing here has been run against Bluesky's real servers: the connector is proven against a stand-in built from Bluesky's documentation and published server code. A live check with a test account on the hosted copy comes first, the same-key test included; no automatic second send is switched on.
+- A post goes to one social account. Several accounts for one post, and a version per network, are the "More accounts" slice.
+- Images, Bluesky's own sign-in page, and results are not built. A post whose link preview image is over 1,000,000 bytes posts with a preview that has no image.
+- 30 days after a disconnect nothing is cleaned up and no email is sent; posts on hold stay until the person acts. No email says that an account needs reconnecting: the app shows it.
+- The limit of 10 connect tries in 5 minutes is kept in each API copy's memory, so two copies allow 20.
+- Mentions are looked up at post time, at most 10 a post. Bare addresses are marked as links only with a common ending (`.com`, `.dev`, `.io` and about 50 more); any address with `https://` is always marked.
+- A failed post can only be moved to drafts and scheduled again. Builtiz's test network, in the worker's own memory, forgets what it holds when the worker restarts, so a post left Checking across a restart ends Failed.
 - The Drafts list checks each draft for a live post as it walks; with thousands of posted drafts and few drafts left, a page reads many rows (2.4 ms with 1,456 read for 51 shown). A flag on the draft would fix that if it grows.
-- Held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
-- A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet.
+- A post is put on hold only for its social account (needs reconnecting, disconnected). Other held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
+- A network that cannot check exactly (X, LinkedIn) leaves a post `unconfirmed` until the person settles it; nothing does that yet. The shared suite proves the engine leaves such a post Checking and never sends it again.
 - If the connection freezes while a post is being scheduled, the API cannot know whether it was saved, and answers with an error. Sending Schedule again is safe: a draft has one live post, and the second answer is the first post.
 - Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
 - The API's pg-boss client connects through the dedicated pooler in transaction mode and only sends jobs. Confirm on first deploy that sending works there.

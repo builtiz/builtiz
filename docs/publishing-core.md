@@ -15,6 +15,7 @@ A post goes out once, or ends failed with nothing sent, or ends "checking" until
 | `posted` | The network has it, once | Final |
 | `failed` | Not posted, and the network said so or a check proved it | Final (a person's retry comes later) |
 | `unconfirmed` (shown as "Checking") | Sent, reply lost: we don't know yet | The check: found = `posted`, absent = `failed` |
+| `on_hold` | Waiting for its social account, which needs reconnecting or was disconnected (Connect Bluesky, 22 Nov). Written from `publishing` when the network refuses our sign-in before writing anything, and from `scheduled` by a disconnect or when the account is marked. Nothing is sent while it waits | Reconnecting, back to `scheduled` if its time is still ahead; otherwise the person schedules it again or moves it to drafts |
 | `canceled` | Moved back to drafts by the person (Schedule and approve, 21 Nov). Written only from `scheduled` or `failed`; nothing here reads it, so a stale job finds nothing to claim | Final, or Undo within 60 s back to `scheduled` |
 
 Each attempt row has a phase: `preparing` (claimed, nothing sent), `sending` (the request may have left), `done`, `abandoned` (the sweeper took it back; it can no longer arm).
@@ -22,7 +23,7 @@ Each attempt row has a phase: `preparing` (claimed, nothing sent), `sending` (th
 ## One run
 
 1. **Claim**, one transaction: `scheduled` to `publishing` only if still scheduled, due by the database clock, past its not-before time, and publishing is not paused (`PUBLISHING_PAUSED`); insert an attempt in `preparing`.
-2. **Prepare**: nothing for the fake network yet; real networks upload media here.
+2. **Prepare**: nothing for the test network. For a social account: renew the sign-in when due, save the post's key, mark links, build the link preview. It never creates a post, so a failure here is recorded as nothing sent, and the attempt never arms.
 3. **Arm**: the attempt moves to `sending`, only if it is still `preparing`.
 4. **Send**: one create call, 20-second timeout, no retry inside.
 5. **Record** the outcome and the post's state in one transaction, retried for up to 9 minutes if the database blips.
@@ -32,7 +33,9 @@ Each attempt row has a phase: `preparing` (claimed, nothing sent), `sending` (th
 | Posted | The network confirmed | `posted` |
 | Not sent | Provably before the request left: connect refused, name not found, connect timeout, or failed before writing | Back to `scheduled` with a back-off (1, 2, 5, 10, 20, 30, 60 minutes, then hourly) and a fresh job |
 | Rejected | A definite refusal (4xx other than 429) | `failed` |
-| Unknown | Timeout after sending, a reset, 5xx, 429 | `unconfirmed` and a check job |
+| Unknown | Timeout after sending, a reset, 5xx, and a 429 from a network that does not say it refused before writing | `unconfirmed` and a check job |
+| Sign-in refused (22 Nov) | The network refused our sign-in before writing anything. A pass that only ended is renewed and the post sent once more first | `on_hold`; the social account needs reconnecting |
+| Limited (22 Nov) | The network refused before writing anything and named a time (Bluesky's 429) | Back to `scheduled`, not before that time, with a fresh job |
 
 ## The sweeper and the check
 
