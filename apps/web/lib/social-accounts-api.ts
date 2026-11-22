@@ -1,6 +1,6 @@
 /** Calls to the social accounts API through the web app's proxy, with every answer checked against the shared shapes. */
 
-import { CONNECT_PROBLEMS, isConnected, isSocialAccounts, type Connected, type SocialAccounts } from '@builtiz/contracts';
+import { CONNECT_PROBLEMS, isConnected, isSocialAccounts, type Connected, type SocialAccount, type SocialAccounts } from '@builtiz/contracts';
 import { currentAccount } from './current-account';
 import { ACCOUNT_HEADER } from './drafts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -60,21 +60,64 @@ export function refusalOf(status: number, answer: unknown): FormProblem {
   return 'other';
 }
 
+/** The answers that say nothing about whether Bluesky was reached: no answer at all, or a gateway that gave up. */
+export function answerNotKnown(status: number): boolean {
+  return status === 0 || status === 502 || status === 504;
+}
+
 /**
  * Connect, and Reconnect: the same call. The app password goes in this one request's body and nowhere else:
- * it is not kept, not logged, and not part of any problem this throws.
+ * it is not kept, not logged, and not part of any problem this throws. When nothing answered, or a gateway gave
+ * up, the problem is `not_known`: the connect may have worked, and the form must not say "Nothing was connected."
  */
 export async function connectBluesky(input: { handle: string; appPassword: string }, account?: string | null): Promise<Connected> {
   let response: Response;
   try {
     response = await send('/bluesky', { method: 'POST', body: { handle: input.handle, appPassword: input.appPassword } }, account);
   } catch {
-    throw new ConnectRefused('other');
+    throw new ConnectRefused('not_known');
   }
+  if (answerNotKnown(response.status)) throw new ConnectRefused('not_known');
   const answer: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new ConnectRefused(refusalOf(response.status, answer));
   if (!isConnected(answer)) throw new ConnectRefused('other');
   return answer;
+}
+
+/**
+ * After a connect that got no answer: the list read now says whether it worked. It did when the account the
+ * form was for is connected now and was not before (it was not listed, needed reconnecting or was
+ * disconnected). An account that was connected before proves nothing: the same row would be there either way.
+ * Answers the account, or null when the list cannot tell.
+ */
+export function connectedMeanwhile(before: readonly SocialAccount[], now: readonly SocialAccount[], isIt: (account: SocialAccount) => boolean): SocialAccount | null {
+  const found = now.find((account) => isIt(account) && account.state === 'connected');
+  if (!found) return null;
+  const was = before.find((account) => account.id === found.id);
+  return was?.state === 'connected' ? null : found;
+}
+
+export interface ConnectCalls {
+  connect(input: { handle: string; appPassword: string }): Promise<Connected>;
+  list(): Promise<SocialAccounts>;
+}
+
+/**
+ * Connect, with an honest answer when nothing answered: the list is read once, quietly. If the account is
+ * connected now, that is the answer (the counts of posts scheduled again are not known, so none are claimed;
+ * the posts still on hold are the ones the list counts). Otherwise the problem stays `not_known`, and the form
+ * says "Builtiz could not tell if it connected. Check the list, then try again."
+ */
+export async function connectAndSettle(calls: ConnectCalls, input: { handle: string; appPassword: string }, before: readonly SocialAccount[], isIt: (account: SocialAccount) => boolean): Promise<Connected> {
+  try {
+    return await calls.connect(input);
+  } catch (problem) {
+    if (!(problem instanceof ConnectRefused) || problem.problem !== 'not_known') throw problem;
+    const now = await calls.list().catch(() => null);
+    const account = now ? connectedMeanwhile(before, now.accounts, isIt) : null;
+    if (!account) throw problem;
+    return { account, scheduledAgain: 0, nextAt: null, stillOnHold: account.onHold };
+  }
 }
 
 const isOnHold = (value: unknown): value is { onHold: number } => typeof value === 'object' && value !== null && typeof (value as { onHold?: unknown }).onHold === 'number';

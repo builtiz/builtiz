@@ -176,3 +176,43 @@ describe('a draft dropped on the Calendar', () => {
     expect(await scheduleDropped(d, shown, NOW)).toEqual({ ok: false, message: TIME_PASSED });
   });
 });
+
+describe('a move whose answer arrives after another account signed in', () => {
+  it('puts nothing back on screen after a refusal: one account’s post never enters another’s Calendar', async () => {
+    let signedIn = 'acc-1';
+    let refuse: (problem: Error) => void = () => undefined;
+    const s = screen(row);
+    s.stillTheirs = () => signedIn === 'acc-1';
+    const moving = movePost(deps({ changeTime: () => new Promise<Post>((_resolve, reject) => void (refuse = reject)) }), s, row, NEW);
+    expect(s.shown).toEqual([at(NEW)]);
+    signedIn = 'acc-2';
+    refuse(new Refused('Builtiz is posting this now. Nothing was changed.'));
+    expect(await moving).toEqual({ ok: false, message: 'Builtiz is posting this now. Nothing was changed.' });
+    expect(s.shown).toEqual([at(NEW)]);
+    expect(s.goneIds).toEqual([]);
+    expect(s.reread).not.toHaveBeenCalled();
+  });
+
+  it('puts nothing back when the account changed while the post was read again', async () => {
+    let signedIn = 'acc-1';
+    const s = screen(row);
+    s.stillTheirs = () => signedIn === 'acc-1';
+    s.reread = vi.fn(async () => {
+      signedIn = 'acc-2';
+      return null;
+    });
+    const result = await movePost(deps({ changeTime: async () => Promise.reject(new Refused('Too late.')) }), s, row, NEW);
+    expect(result).toEqual({ ok: false, message: 'Too late.' });
+    expect(s.shown).toEqual([at(NEW)]);
+    expect(s.goneIds).toEqual([]);
+  });
+
+  it('shows and sends nothing when the account already changed', async () => {
+    const s = screen(row);
+    s.stillTheirs = () => false;
+    const d = deps();
+    expect(await movePost(d, s, row, NEW)).toEqual({ ok: false, message: NO_ANSWER });
+    expect(s.shown).toEqual([]);
+    expect(d.api.changeTime).not.toHaveBeenCalled();
+  });
+});

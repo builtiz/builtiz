@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from 'react';
+import { ConnectDialogHost } from '@/components/connect-dialog-host';
 import { ReconnectBanner } from '@/components/reconnect-banner';
 import { SessionGate } from '@/components/session-gate';
 import { SideMenu } from '@/components/side-menu';
@@ -17,6 +18,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <ReconnectBanner />
           {children}
         </main>
+        {/* The one connect form: it opens over the place the person is in, and loads its code only then. */}
+        <ConnectDialogHost />
       </div>
     </SessionGate>
   );

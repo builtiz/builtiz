@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { connectBluesky, ConnectRefused, disconnectSocialAccount, listSocialAccounts, moveTestNetworkPosts, refusalOf, SocialAccountsProblem } from './social-accounts-api';
+import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, disconnectSocialAccount, listSocialAccounts, moveTestNetworkPosts, refusalOf, SocialAccountsProblem } from './social-accounts-api';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const account = { id: ID, network: 'bluesky', handle: 'demo.bsky.social', name: 'Demo', state: 'connected', problem: null, connectedAt: '2026-11-20T10:00:00Z', onHold: 0 };
@@ -56,8 +56,19 @@ describe('Connect', () => {
     expect(JSON.stringify(refused) + String(refused) + (refused as Error).message).not.toContain('abcd-efgh');
   });
 
-  it('is "could not connect" when nothing answers, or the answer has another shape', async () => {
+  it('is "not known", never "nothing was connected", when nothing answers or a gateway gave up', async () => {
     answerWith(new Error('offline'));
+    await expect(connectBluesky({ handle: 'demo', appPassword: 'abcd-efgh-ijkl-mnop' }, 'acc-1')).rejects.toMatchObject({ problem: 'not_known' });
+    for (const status of [502, 504]) {
+      answerWith(json(status, { message: 'Builtiz did not answer.' }));
+      await expect(connectBluesky({ handle: 'demo', appPassword: 'abcd-efgh-ijkl-mnop' }, 'acc-1')).rejects.toMatchObject({ problem: 'not_known' });
+    }
+    expect([0, 502, 504].map(answerNotKnown)).toEqual([true, true, true]);
+    expect([200, 400, 401, 429, 500, 503].map(answerNotKnown)).toEqual([false, false, false, false, false, false]);
+  });
+
+  it('is "could not connect" when Builtiz answered that it failed, or the answer has another shape', async () => {
+    answerWith(json(500, { message: 'Builtiz could not do this.' }));
     await expect(connectBluesky({ handle: 'demo', appPassword: 'abcd-efgh-ijkl-mnop' }, 'acc-1')).rejects.toMatchObject({ problem: 'other' });
     answerWith(json(200, { account: { id: ID } }));
     await expect(connectBluesky({ handle: 'demo', appPassword: 'abcd-efgh-ijkl-mnop' }, 'acc-1')).rejects.toMatchObject({ problem: 'other' });
@@ -88,5 +99,49 @@ describe('the other calls', () => {
     expect(fetched.mock.calls[0]![1].method).toBe('POST');
     answerWith(json(404, { message: 'gone' }));
     await expect(disconnectSocialAccount(ID, 'acc-1')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('a connect that got no answer', () => {
+  type Row = Parameters<typeof connectedMeanwhile>[0][number];
+  const row = (more: Partial<Row> = {}): Row => ({ ...(account as Row), ...more });
+  const isIt = (one: Row) => one.id === ID;
+  const input = { handle: 'demo', appPassword: 'abcd-efgh-ijkl-mnop' };
+  const listOf = (accounts: Row[]) => async () => ({ accounts, turnedOn: true, onTestNetwork: 0 });
+  const noAnswer = async () => Promise.reject(new ConnectRefused('not_known'));
+
+  it('worked when the account is connected now and was not before', () => {
+    expect(connectedMeanwhile([], [row()], isIt)?.id).toBe(ID);
+    expect(connectedMeanwhile([row({ state: 'needs_reconnecting' })], [row()], isIt)?.id).toBe(ID);
+    expect(connectedMeanwhile([row({ state: 'disconnected' })], [row()], isIt)?.id).toBe(ID);
+  });
+
+  it('cannot tell when it is not connected now, is another account, or was connected before', () => {
+    expect(connectedMeanwhile([], [], isIt)).toBeNull();
+    expect(connectedMeanwhile([row({ state: 'needs_reconnecting' })], [row({ state: 'needs_reconnecting' })], isIt)).toBeNull();
+    expect(connectedMeanwhile([], [row({ id: 'another' })], isIt)).toBeNull();
+    // Reconnecting a connected account: the row would be there either way, so it proves nothing.
+    expect(connectedMeanwhile([row()], [row()], isIt)).toBeNull();
+  });
+
+  it('reads the list once, quietly, and treats an account that is now connected as success', async () => {
+    const list = vi.fn(listOf([row({ onHold: 2 })]));
+    const result = await connectAndSettle({ connect: noAnswer, list }, input, [row({ state: 'needs_reconnecting', onHold: 5 })], isIt);
+    expect(list).toHaveBeenCalledTimes(1);
+    // No count of posts scheduled again is claimed; the posts still on hold are the ones the list counts.
+    expect(result).toEqual({ account: row({ onHold: 2 }), scheduledAgain: 0, nextAt: null, stillOnHold: 2 });
+  });
+
+  it('says it could not tell when the list does not show it connected, or cannot be read', async () => {
+    await expect(connectAndSettle({ connect: noAnswer, list: listOf([]) }, input, [], isIt)).rejects.toMatchObject({ problem: 'not_known' });
+    await expect(connectAndSettle({ connect: noAnswer, list: async () => Promise.reject(new Error('offline')) }, input, [], isIt)).rejects.toMatchObject({ problem: 'not_known' });
+  });
+
+  it('does not read the list after an answer: a connect that worked, or one that was refused', async () => {
+    const list = vi.fn(listOf([row()]));
+    const worked = { account: row(), scheduledAgain: 1, nextAt: '2026-11-24T17:00:00Z', stillOnHold: 0 };
+    expect(await connectAndSettle({ connect: async () => worked, list }, input, [], isIt)).toBe(worked);
+    await expect(connectAndSettle({ connect: async () => Promise.reject(new ConnectRefused('app_password_refused')), list }, input, [], isIt)).rejects.toMatchObject({ problem: 'app_password_refused' });
+    expect(list).not.toHaveBeenCalled();
   });
 });

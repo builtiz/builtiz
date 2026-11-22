@@ -120,10 +120,15 @@ export function refreshCalendar(): void {
   }
 }
 
-/** A post was made, changed or read here: its row moves to its place in every range that holds its time, and leaves the others. */
-export function calendarPostChanged(post: PostSummary): void {
-  changedAt.set(post.id, ++clock);
+/**
+ * A post was made, changed or read here: its row moves to its place in every range that holds its time, and
+ * leaves the others. `forAccount`: the account the action that brings this row started for. A row for another
+ * account than the one signed in now is refused: one account's posts never enter another's ranges.
+ */
+export function calendarPostChanged(post: PostSummary, forAccount?: string | null): void {
   const account = currentAccount();
+  if (forAccount !== undefined && forAccount !== account) return;
+  changedAt.set(post.id, ++clock);
   for (const [key, entry] of entries) {
     // A post is one account's: another account's ranges never take it.
     if (entry.account !== account) continue;

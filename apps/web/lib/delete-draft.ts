@@ -1,6 +1,6 @@
 'use client';
 
-import { toast } from 'sonner';
+import { say } from './toasts';
 import { deleteDraft, isNotFound, restoreDraft } from './drafts-api';
 import { forgetKept } from './kept-text';
 import { draftDeleted, loadDrafts } from './drafts-store';
@@ -14,7 +14,7 @@ export function offerUndo(id: string): void {
   // The menu never leads to a deleted draft: what it remembered of this one is dropped, and put back by Undo.
   const account = currentAccount();
   const remembered = dropDraft(tabStorage(), account, id);
-  toast('Draft deleted.', {
+  say('Draft deleted.', {
     action: {
       label: 'Undo',
       onClick: () => {
@@ -23,7 +23,7 @@ export function offerUndo(id: string): void {
             putBack(tabStorage(), account, remembered);
             loadDrafts(true);
           },
-          () => toast("Builtiz couldn't bring this draft back. Nothing was changed."),
+          () => say("Builtiz couldn't bring this draft back. Nothing was changed."),
         );
       },
     },
@@ -37,7 +37,7 @@ export async function deleteWithUndo(id: string): Promise<boolean> {
   const throughComposer = deleteOpenDraft(id);
   if (throughComposer) {
     if (!(await throughComposer)) {
-      toast("Builtiz couldn't delete this draft. Nothing was deleted.");
+      say("Builtiz couldn't delete this draft. Nothing was deleted.");
       return false;
     }
     draftDeleted(id);
@@ -48,7 +48,7 @@ export async function deleteWithUndo(id: string): Promise<boolean> {
       await deleteDraft(id);
     } catch (problem) {
       if (!isNotFound(problem)) {
-        toast("Builtiz couldn't delete this draft. Nothing was deleted.");
+        say("Builtiz couldn't delete this draft. Nothing was deleted.");
         return false;
       }
     }

@@ -13,6 +13,8 @@ vi.mock('./posts-api', () => ({
 }));
 vi.mock('./drafts-api', () => ({ isTurnedOff: (problem: unknown) => (problem as { status?: number }).status === 503 }));
 vi.mock('./drafts-store', () => ({ excerptOf: (text: string) => text }));
+let signedIn: string | null = 'acc-1';
+vi.mock('./current-account', () => ({ currentAccount: () => signedIn }));
 
 const store = await import('./posts-store');
 
@@ -44,6 +46,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   calls.length = 0;
   countCalls.length = 0;
+  signedIn = 'acc-1';
   store.resetPostsStore();
 });
 afterEach(() => vi.useRealTimers());
@@ -319,5 +322,44 @@ describe('searching the lists of posts', () => {
     store.postChanged(row('b', 240));
     expect(s.list.posts.map((r) => r.id)).toEqual(['b']);
     s.unsubscribe();
+  });
+});
+
+describe('a row for another account than the one signed in now', () => {
+  it('is refused: an answer that arrives after the account changed touches no list and no count', async () => {
+    const scheduled = watch('scheduled');
+    const failed = watch('failed');
+    const stop = store.subscribeCountsForTest(() => undefined);
+    calls[0]!.answer({ posts: [row('b', 60)], total: 1, next: null });
+    calls[1]!.answer({ posts: [], total: 0, next: null });
+    countCalls[0]!({ scheduled: 1, posted: 0, failed: 0 });
+    await flush();
+    // Another person signed in on this browser; the first account's answers arrive now.
+    signedIn = 'acc-2';
+    store.postChanged(row('a', 30), true, 'acc-1');
+    store.postChanged(row('b', 90), false, 'acc-1');
+    store.postChanged(row('c', 10, { state: 'failed' }), false, 'acc-1');
+    store.postRemoved('b', 'acc-1');
+    expect(scheduled.list.posts.map((p) => [p.id, p.publishAt])).toEqual([['b', row('b', 60).publishAt]]);
+    expect(scheduled.list.total).toBe(1);
+    expect(failed.list.posts).toEqual([]);
+    expect(store.readForTest().counts).toEqual({ scheduled: 1, posted: 0, failed: 0 });
+    expect(calls).toHaveLength(2);
+    expect(countCalls).toHaveLength(1);
+    stop();
+    scheduled.unsubscribe();
+    failed.unsubscribe();
+  });
+
+  it('a row for the account signed in now is taken, named or not', async () => {
+    const scheduled = watch('scheduled');
+    calls[0]!.answer({ posts: [], total: 0, next: null });
+    await flush();
+    store.postChanged(row('a', 30), true, 'acc-1');
+    store.postChanged(row('b', 60), true);
+    expect(scheduled.list.posts.map((p) => p.id)).toEqual(['a', 'b']);
+    store.postRemoved('a', 'acc-1');
+    expect(scheduled.list.posts.map((p) => p.id)).toEqual(['b']);
+    scheduled.unsubscribe();
   });
 });

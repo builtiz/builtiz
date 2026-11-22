@@ -51,9 +51,12 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  closeDisabled = false,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  /** While the dialog waits for an answer it cannot be closed: the X says so and refuses the press, keeping the keyboard's place. */
+  closeDisabled?: boolean
 }) {
   return (
     <DialogPortal>
@@ -73,6 +76,10 @@ function DialogContent({
               variant="ghost"
               className="absolute top-2 right-2 pointer-coarse:size-11"
               size="icon-sm"
+              aria-disabled={closeDisabled || undefined}
+              onClick={(event) => {
+                if (closeDisabled) event.preventDefault()
+              }}
             >
               <XIcon
               />

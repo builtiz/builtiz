@@ -2,6 +2,7 @@
 
 import type { Post, PostCounts, PostState, PostSummary, PostView } from '@builtiz/contracts';
 import { useSyncExternalStore } from 'react';
+import { currentAccount } from './current-account';
 import { isTurnedOff } from './drafts-api';
 import { excerptOf } from './drafts-store';
 import { calendarPostChanged, calendarPostRemoved, calendarPostSaved } from './calendar-store';
@@ -239,10 +240,22 @@ export function loadMorePosts(view: PostView): void {
 }
 
 /**
- * A post was made, changed or read: its row moves to its place in its list, and leaves the other list.
- * `isNew` counts it as one more (Schedule, an Undo of Move to drafts).
+ * True when a row or a change is for the account signed in on this browser now. The lists here are that
+ * account's: an answer that arrives for an account that was signed in before is refused, so one account's posts
+ * never enter another's lists. `forAccount` is the account the action started for; left out, it is a change
+ * made this moment by whoever is signed in.
  */
-export function postChanged(post: Post | PostSummary, isNew = false): void {
+function theirs(forAccount: string | null | undefined): boolean {
+  return forAccount === undefined || forAccount === currentAccount();
+}
+
+/**
+ * A post was made, changed or read: its row moves to its place in its list, and leaves the other list.
+ * `isNew` counts it as one more (Schedule, an Undo of Move to drafts). `forAccount`: the account the action
+ * that brings this row started for; a row for another account than the one signed in now is refused.
+ */
+export function postChanged(post: Post | PostSummary, isNew = false, forAccount?: string | null): void {
+  if (!theirs(forAccount)) return;
   postsSeen([rowOf(post)]);
   // The Calendar holds the same post: its row changes there too, with no request.
   calendarPostChanged(rowOf(post));
@@ -271,8 +284,9 @@ export function postChanged(post: Post | PostSummary, isNew = false): void {
   }
 }
 
-/** A post was moved to drafts: its row goes, and its list has one fewer. */
-export function postRemoved(id: string): void {
+/** A post was moved to drafts: its row goes, and its list has one fewer. Refused for another account than the one signed in now. */
+export function postRemoved(id: string, forAccount?: string | null): void {
+  if (!theirs(forAccount)) return;
   calendarPostRemoved(id);
   count(id, null, false);
   for (const view of VIEWS) {

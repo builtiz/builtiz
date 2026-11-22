@@ -9,8 +9,9 @@ import { listSocialAccounts } from './social-accounts-api';
 /**
  * The one list of social accounts in the browser, for the Builtiz account signed in: the Social accounts
  * screen, the banner on every screen and the composer's chip all read it. It is read once per session, then
- * changed row by row (a connect, a disconnect), and read again only when a post is seen on hold for a reason
- * this list does not know yet. It is emptied at sign-out with the other lists (components/session-gate.tsx).
+ * changed row by row (a connect, a disconnect) and read once more behind the row for its counts, and read again
+ * when a post is seen on hold for a reason this list does not know yet. An answer asked before a change made
+ * here never brings the old row back. It is emptied at sign-out with the other lists (components/session-gate.tsx).
  */
 export interface SocialAccountsState {
   /** The Builtiz account this list belongs to. Null before the first read. */
@@ -103,22 +104,31 @@ export function socialAccountsRead(): Promise<SocialAccountsState | null> {
   });
 }
 
+/**
+ * After every change made here: a list answer that was asked before the change is dropped (it would bring the
+ * old row back), and the list is read once more, behind what is shown, for the counts beside the row. When the
+ * list was not read yet, the change has no row to show, and the fresh read brings it.
+ */
+function changedHere(change: (now: SocialAccountsState) => SocialAccountsState): void {
+  asked += 1;
+  if (state.owner !== currentAccount()) return;
+  if (state.status === 'ready') set(change(state));
+  loadSocialAccounts(state.status === 'ready');
+}
+
 /** A connect or a reconnect worked: the one row appears or changes in place. */
 export function socialAccountConnected(account: SocialAccount): void {
-  if (state.status !== 'ready') return;
-  set({ ...state, accounts: withAccount(state.accounts, account) });
+  changedHere((now) => ({ ...now, accounts: withAccount(now.accounts, account) }));
 }
 
 /** A disconnect worked: the row goes, or stays as disconnected while it has posts on hold. */
 export function socialAccountDisconnected(id: string, onHold: number): void {
-  if (state.status !== 'ready') return;
-  set({ ...state, accounts: afterDisconnect(state.accounts, id, onHold) });
+  changedHere((now) => ({ ...now, accounts: afterDisconnect(now.accounts, id, onHold) }));
 }
 
 /** The scheduled posts on the test network were set to post on a social account: none are left there. */
 export function testNetworkPostsMoved(): void {
-  if (state.status !== 'ready') return;
-  set({ ...state, onTestNetwork: 0 });
+  changedHere((now) => ({ ...now, onTestNetwork: 0 }));
 }
 
 /** For a sign-out and tests: start again from nothing. */

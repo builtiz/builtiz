@@ -12,7 +12,7 @@ import { rowAfterKey } from '../lib/draft-list';
 import { actionsFor, moveToDraftsWithUndo, changeTimeWithUndo } from '../lib/post-actions';
 import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts } from '../lib/posts-store';
 import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
-import { connectedOf, rowNote, testNetworkNote } from '../lib/social-accounts';
+import { connectedOf, needsYou, rowNote, testNetworkNote } from '../lib/social-accounts';
 import { useSocialAccounts } from '../lib/social-accounts-store';
 import { aheadGroup, pastGroup, rowWords, zoneSentence } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
@@ -111,7 +111,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
             </Button>
           }
         >
-          <p>Nothing was changed. Check your connection, then try again.</p>
+          <p>Nothing was changed. Check your internet, then try again.</p>
         </EmptyState>
       ) : null}
       {status === 'turned_off' ? (
@@ -190,7 +190,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     <span className="truncate font-semibold">{post.title || 'Untitled post'}</span>
                     <span className="truncate text-ink-secondary">{post.excerpt}</span>
                     <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <StateBadge state={post.state} />
+                      <StateBadge state={post.state} needsYou={needsYou(post)} />
                       {post.changed && post.state === 'scheduled' ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
                       <PostNetwork post={post} />
                     </span>

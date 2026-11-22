@@ -249,7 +249,7 @@ describe('a drag always answers', () => {
     expect(cannotMove({ state: 'posting' })).toBe('Builtiz is posting this now. Nothing was changed.');
     expect(cannotMove({ state: 'checking' })).toBe('Builtiz is posting this now. Nothing was changed.');
     // On hold: it waits for its social account, so it has no time to move to.
-    expect(cannotMove({ state: 'on_hold' })).toBe('This post is on hold, so nothing was posted. Open it to see why.');
+    expect(cannotMove({ state: 'on_hold' })).toBe('This post is on hold. Nothing was posted. Open it to see why.');
     expect(canMove({ state: 'on_hold' })).toBe(false);
     expect(cannotMove({ state: 'failed' })).toBe('This post failed, so nothing was posted. Open it to schedule it again.');
   });

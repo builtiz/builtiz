@@ -1,32 +1,32 @@
 'use client';
 
-import type { SocialAccount } from '@builtiz/contracts';
 import { useCallback, useState } from 'react';
 import { browserStorage } from './kept-text';
-import { readChoice, writeChoice } from './social-account-choice';
-import { chosenAccount, connectedOf } from './social-accounts';
+import { readChoices, rememberChoice, type Choices } from './social-account-choice';
 import { useSocialAccounts, type SocialAccountsState } from './social-accounts-store';
 
 /**
- * The social accounts in memory, with the one a new post goes to: the account remembered in this browser for
- * the Builtiz account `owner` while it is still connected, else the oldest connected one, else none.
+ * The social accounts in memory, with what the Builtiz account `owner` chose in this browser: the account chosen
+ * last and the one chosen for each draft (lib/social-account-choice.ts). Which account a draft shows and is sent
+ * to is plain code (lib/social-accounts.ts `placeFor`).
  */
 export function useSocialChoice(owner: string | null): {
   social: SocialAccountsState;
-  connected: SocialAccount[];
-  chosen: SocialAccount | null;
-  remembered: string | null;
-  /** The person chose an account for new posts: it is remembered for `owner` in this browser. */
-  choose(id: string): void;
+  choices: Choices;
+  /** The person chose an account in a draft's chip: it is the last choice, and the draft's own once it has an id. */
+  choose(socialAccountId: string, draftId: string | null): void;
 } {
   const social = useSocialAccounts();
-  const [remembered, setRemembered] = useState(() => readChoice(browserStorage(), owner));
+  const [choices, setChoices] = useState(() => readChoices(browserStorage(), owner));
   const choose = useCallback(
-    (id: string) => {
-      writeChoice(browserStorage(), owner, id);
-      setRemembered(id);
+    (socialAccountId: string, draftId: string | null) => {
+      setChoices((known) => {
+        // Already kept: nothing to write, and the screen is not drawn again.
+        if (known.last === socialAccountId && (!draftId || known.drafts[draftId] === socialAccountId)) return known;
+        return rememberChoice(browserStorage(), owner, socialAccountId, draftId, known);
+      });
     },
     [owner],
   );
-  return { social, connected: connectedOf(social.accounts), chosen: chosenAccount(social.accounts, remembered), remembered, choose };
+  return { social, choices, choose };
 }

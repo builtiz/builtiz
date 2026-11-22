@@ -1,0 +1,85 @@
+import type { SocialAccount } from '@builtiz/contracts';
+import { afterEach, describe, expect, it } from 'vitest';
+import { bannerFor, bannerShownAt, closeConnectForm, formAsked, openConnectForm, readFormForTest, reconnectAddress } from './connect-form';
+
+const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
+  id: 'sa-1',
+  network: 'bluesky',
+  handle: 'demo.bsky.social',
+  name: 'Demo',
+  state: 'connected',
+  problem: null,
+  connectedAt: '2026-11-20T10:00:00Z',
+  onHold: 0,
+  ...more,
+});
+
+describe('the banner on every screen', () => {
+  it('is not there while every social account is connected or disconnected', () => {
+    expect(bannerFor([])).toBeNull();
+    expect(bannerFor([account(), account({ id: 'sa-2', state: 'disconnected', onHold: 2 })])).toBeNull();
+  });
+
+  it('names the one account that needs reconnecting, says how many posts are on hold, and opens its form right here', () => {
+    const waiting = account({ state: 'needs_reconnecting', problem: 'needs_reconnecting' });
+    expect(bannerFor([waiting])).toEqual({ words: 'Bluesky (@demo.bsky.social) needs reconnecting.', button: 'Reconnect', accountId: 'sa-1', href: null });
+    expect(bannerFor([{ ...waiting, onHold: 1 }])?.words).toBe('Bluesky (@demo.bsky.social) needs reconnecting. 1 post is on hold.');
+    expect(bannerFor([{ ...waiting, onHold: 3 }])?.words).toBe('Bluesky (@demo.bsky.social) needs reconnecting. 3 posts are on hold.');
+  });
+
+  it('counts several, and leads to the list', () => {
+    const waiting = [account({ state: 'needs_reconnecting', onHold: 1 }), account({ id: 'sa-2', state: 'needs_reconnecting', onHold: 2 })];
+    expect(bannerFor(waiting)).toEqual({ words: '2 social accounts need reconnecting. 3 posts are on hold.', button: 'See social accounts', accountId: null, href: '/social-accounts' });
+  });
+
+  it('is hidden on the Social accounts screen, whose rows already say it', () => {
+    expect(bannerShownAt('/social-accounts')).toBe(false);
+    expect(bannerShownAt('/')).toBe(true);
+    expect(bannerShownAt('/calendar')).toBe(true);
+    expect(bannerShownAt('/drafts/abc')).toBe(true);
+  });
+});
+
+describe('what an address opens', () => {
+  const accounts = [account(), account({ id: 'sa-2', state: 'needs_reconnecting' }), account({ id: 'sa-3', state: 'disconnected', onHold: 1 })];
+
+  it('opens nothing and changes nothing when the address asks for nothing', () => {
+    expect(formAsked({ reconnect: null, connect: null }, accounts, true)).toEqual({ open: null, clear: false });
+  });
+
+  it('opens the form for the person’s own account, in any state', () => {
+    for (const id of ['sa-1', 'sa-2', 'sa-3']) expect(formAsked({ reconnect: id, connect: null }, accounts, true)).toEqual({ open: { accountId: id }, clear: true });
+    expect(reconnectAddress('sa-2')).toBe('/social-accounts?reconnect=sa-2');
+  });
+
+  it('opens nothing for an id the list does not hold, and takes the parameter away', () => {
+    expect(formAsked({ reconnect: 'someone-else', connect: null }, accounts, true)).toEqual({ open: null, clear: true });
+    expect(formAsked({ reconnect: '', connect: null }, accounts, true)).toEqual({ open: null, clear: true });
+  });
+
+  it('opens the form for a new social account', () => {
+    expect(formAsked({ reconnect: null, connect: '1' }, accounts, true)).toEqual({ open: { accountId: null }, clear: true });
+  });
+
+  it('opens nothing where social accounts are turned off', () => {
+    expect(formAsked({ reconnect: 'sa-2', connect: null }, accounts, false)).toEqual({ open: null, clear: true });
+    expect(formAsked({ reconnect: null, connect: '1' }, accounts, false)).toEqual({ open: null, clear: true });
+  });
+});
+
+describe('the one connect form', () => {
+  afterEach(() => closeConnectForm());
+
+  it('opens for one social account at a time, and each opening is a form of its own', () => {
+    openConnectForm('sa-2');
+    const first = readFormForTest();
+    expect(first).toMatchObject({ accountId: 'sa-2', opener: null });
+    openConnectForm(null);
+    expect(readFormForTest()).toBe(first);
+    closeConnectForm();
+    expect(readFormForTest()).toBeNull();
+    openConnectForm(null);
+    expect(readFormForTest()?.accountId).toBeNull();
+    expect(readFormForTest()?.turn).toBe(first!.turn + 1);
+  });
+});

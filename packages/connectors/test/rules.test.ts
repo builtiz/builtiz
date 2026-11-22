@@ -31,13 +31,13 @@ describe('the rules of each network', () => {
 
 describe('a Bluesky post key', () => {
   it('has the shape Bluesky asks for, and no two are the same', () => {
-    const keys = new Set(Array.from({ length: 2000 }, () => newTid()));
-    expect(keys.size).toBe(2000);
+    const keys = new Set(Array.from({ length: 20_000 }, () => newTid()));
+    expect(keys.size).toBe(20_000);
     for (const key of keys) expect(isTid(key)).toBe(true);
   });
 
   it('sorts by time', () => {
-    expect(newTid(1_700_000_000_000) < newTid(1_800_000_000_000)).toBe(true);
+    expect(newTid(Date.now() + 1_000) < newTid(Date.now() + 100_000_000)).toBe(true);
   });
 });
 

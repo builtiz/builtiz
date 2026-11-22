@@ -229,6 +229,19 @@ describe('the Calendar posts', () => {
     w.unsubscribe();
   });
 
+  it('a row for another account than the one signed in now is refused', async () => {
+    const mine = watch(WEEK);
+    calls[0]!.answer({ posts: [row('b', 40)], complete: true });
+    await flush();
+    // An answer that started for another account arrives while acc-1 is signed in here.
+    store.calendarPostChanged(row('a', 30), 'acc-2');
+    store.calendarPostChanged(row('b', 50), 'acc-2');
+    expect(mine.range.posts.map((p) => [p.id, p.publishAt])).toEqual([['b', row('b', 40).publishAt]]);
+    store.calendarPostChanged(row('a', 30), 'acc-1');
+    expect(mine.range.posts.map((p) => p.id)).toEqual(['a', 'b']);
+    mine.unsubscribe();
+  });
+
   it('a change made here never reaches the ranges of another account', async () => {
     const other = watch(WEEK, 'acc-2');
     calls[0]!.answer({ posts: [], complete: true });

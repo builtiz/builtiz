@@ -5,7 +5,7 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { toast } from 'sonner';
+import { say } from '../lib/toasts';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -103,7 +103,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
         const title = original.title ? Array.from(`Copy of ${original.title}`).slice(0, TITLE_MAX).join('') : '';
         await createDraft({ id: copyId, title, text: original.text });
       } catch {
-        toast("Builtiz couldn't duplicate this draft. Nothing was changed.");
+        say("Builtiz couldn't duplicate this draft. Nothing was changed.");
         return;
       }
       loadDrafts(true);
@@ -190,7 +190,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                     </Button>
                   }
                 >
-                  <p>Nothing was changed. Check your connection, then try again.</p>
+                  <p>Nothing was changed. Check your internet, then try again.</p>
                 </EmptyState>
               ) : null}
               {status === 'turned_off' ? (

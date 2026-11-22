@@ -1,0 +1,126 @@
+'use client';
+
+import type { SocialAccount } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
+import { useSyncExternalStore } from 'react';
+
+/**
+ * What the frame of every screen needs of social accounts, kept small so no screen loads the rest for it: the
+ * banner's words, the addresses that open the connect form, what such an address opens, and the one connect
+ * form of the app, which opens over the place the person is in (components/connect-dialog-host.tsx). Plain
+ * code with tests (connect-form.test.ts).
+ */
+
+/** The place a link to the social accounts screen opens: the list, the connect form, or the form for one account. */
+export const SOCIAL_ACCOUNTS = '/social-accounts';
+export const connectAddress = () => `${SOCIAL_ACCOUNTS}?connect=1`;
+export const reconnectAddress = (id: string) => `${SOCIAL_ACCOUNTS}?reconnect=${encodeURIComponent(id)}`;
+
+// ---------------------------------------------------------------------------------------------------------
+// The banner on every screen
+// ---------------------------------------------------------------------------------------------------------
+
+export interface BannerWords {
+  words: string;
+  button: 'Reconnect' | 'See social accounts';
+  /** "Reconnect" opens the form for this social account, over the place the person is in. */
+  accountId: string | null;
+  /** "See social accounts" leads here. */
+  href: string | null;
+}
+
+/** At most 2 sentences and 1 button: what stopped, and that the posts are on hold (kept, not posted). */
+export function bannerFor(accounts: readonly SocialAccount[]): BannerWords | null {
+  const waiting = accounts.filter((account) => account.state === 'needs_reconnecting');
+  const first = waiting[0];
+  if (!first) return null;
+  const held = waiting.reduce((sum, account) => sum + account.onHold, 0);
+  if (waiting.length === 1) {
+    const name = RULES[first.network].name;
+    const words =
+      held === 0
+        ? `${name} (@${first.handle}) needs reconnecting.`
+        : held === 1
+          ? `${name} (@${first.handle}) needs reconnecting. 1 post is on hold.`
+          : `${name} (@${first.handle}) needs reconnecting. ${held} posts are on hold.`;
+    return { words, button: 'Reconnect', accountId: first.id, href: null };
+  }
+  const words =
+    held === 0
+      ? `${waiting.length} social accounts need reconnecting.`
+      : held === 1
+        ? `${waiting.length} social accounts need reconnecting. 1 post is on hold.`
+        : `${waiting.length} social accounts need reconnecting. ${held} posts are on hold.`;
+  return { words, button: 'See social accounts', accountId: null, href: SOCIAL_ACCOUNTS };
+}
+
+/** The banner is not shown on the Social accounts screen: its rows already say it and carry the button. */
+export function bannerShownAt(path: string | null): boolean {
+  return path !== SOCIAL_ACCOUNTS;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// What an address opens
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * What `?reconnect=<id>` or `?connect=1` opens once the social accounts are read. The person's own account, in
+ * any state, opens the form for it (Reconnect, or Connect again). An id the list does not hold opens nothing.
+ * Where social accounts are turned off, nothing opens. `clear`: the address named a form, and is put back to the
+ * place's own, so closing the form, a reload or Back do not open it again.
+ */
+export function formAsked(
+  asked: { reconnect: string | null; connect: string | null },
+  accounts: readonly Pick<SocialAccount, 'id'>[],
+  turnedOn: boolean,
+): { open: { accountId: string | null } | null; clear: boolean } {
+  if (asked.reconnect === null && !asked.connect) return { open: null, clear: false };
+  if (!turnedOn) return { open: null, clear: true };
+  if (asked.reconnect !== null) return { open: accounts.some((account) => account.id === asked.reconnect) ? { accountId: asked.reconnect } : null, clear: true };
+  return { open: { accountId: null }, clear: true };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The one connect form
+// ---------------------------------------------------------------------------------------------------------
+
+export interface OpenForm {
+  /** The social account to reconnect or connect again; null for a new one. */
+  accountId: string | null;
+  /** What had the keyboard when the form opened: it gets it back when the form closes without a connect. */
+  opener: HTMLElement | null;
+  /** Counts the openings, so each one is a form of its own. */
+  turn: number;
+}
+
+let open: OpenForm | null = null;
+let turns = 0;
+const listeners = new Set<() => void>();
+
+function set(next: OpenForm | null): void {
+  open = next;
+  for (const listener of listeners) listener();
+}
+
+/** Opens the connect form over the place the person is in. One form at a time: a second ask while one is open does nothing. */
+export function openConnectForm(accountId: string | null): void {
+  if (open) return;
+  const active = typeof document === 'undefined' ? null : document.activeElement;
+  turns += 1;
+  set({ accountId, opener: active && active instanceof HTMLElement && active !== document.body ? active : null, turn: turns });
+}
+
+export function closeConnectForm(): void {
+  if (open) set(null);
+}
+
+export const readFormForTest = (): OpenForm | null => open;
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useConnectForm(): OpenForm | null {
+  return useSyncExternalStore(subscribe, () => open, () => null);
+}

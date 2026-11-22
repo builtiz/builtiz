@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { cannotMove, placeTakes, releaseAnswer, type Drop } from '../../lib/calendar-dates';
-import { toast } from 'sonner';
+import { say } from '../../lib/toasts';
 import { createPointerDrag, type PointerDragState } from '../../lib/pointer-drag';
 import { timeWords } from '../../lib/schedule-times';
 import type { DragControl, Dragged } from './drag';
@@ -101,7 +101,7 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
         end();
         if (!result) return;
         const answer = releaseAnswer(blocked, result.place);
-        if (answer.kind === 'say') toast(answer.message);
+        if (answer.kind === 'say') say(answer.message);
         if (answer.kind === 'drop') dropped.current(result.item, answer.target);
       };
       // The browser took the pointer away, or the window lost it: no release will come, so the drag ends here.

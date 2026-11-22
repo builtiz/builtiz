@@ -9,10 +9,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { canMove, showsStateWord } from '../../lib/calendar-dates';
 import { rowActions } from '../../lib/schedule-actions';
 import { timeWords } from '../../lib/schedule-times';
-import { rowNote } from '../../lib/social-accounts';
+import { needsYou, rowNote } from '../../lib/social-accounts';
 import { useUndoFor } from '../../lib/undo-offers';
 import { PostNetwork } from '../network-mark';
-import { StateBadge, STATE_DOT, STATE_FILL, STATE_WORDS } from '../post-state';
+import { NEEDS_YOU, StateBadge, STATE_DOT, STATE_FILL, STATE_WORDS } from '../post-state';
 import { useCalendarActions } from './calendar-actions';
 import { firstShown } from '../../lib/focus';
 import { dragSource, type DragControl } from './drag';
@@ -66,7 +66,7 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
   return (
     <div
       data-dragging={drag.dragged?.kind === 'post' && drag.dragged.post.id === post.id ? '' : undefined}
-      className={`group/card relative min-w-0 rounded-lg border transition-colors duration-150 select-none data-dragging:opacity-50 ${
+      className={`group/card @container/card relative min-w-0 rounded-lg border transition-colors duration-150 select-none data-dragging:opacity-50 ${
         failed
           ? 'border-not-posted-foreground/30 bg-not-posted hover:border-not-posted-foreground/70'
           : onHold
@@ -88,18 +88,30 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
         {...dragSource(drag, { kind: 'post', post }, movable)}
         className={`flex min-w-0 flex-col gap-1 rounded-lg p-2 text-left pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''}`}
       >
-        {/* The time line: a dot in the state's colour, the time, and at the right the network's mark, before the "…" button. */}
-        <span className="flex items-center gap-1.5 pr-6 text-xs font-semibold whitespace-nowrap tabular-nums text-foreground pointer-coarse:pr-10">
+        {/*
+          The time line: a dot in the state's colour, the time, and at the right the network's mark, before the "…"
+          button. The card's own width decides what fits (a week column at 1280 px is under 100 px wide):
+          - 160 px and wider: the mark sits beside room kept for "…".
+          - narrower: no room is kept, and the mark gives way while "…" shows.
+          - under 112 px a long time ("12:30 PM") leaves no room for the mark at all: it sits before the words
+            instead, so it never hangs over the card's edge.
+        */}
+        <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap tabular-nums text-foreground @min-[10rem]/card:pr-6 pointer-coarse:pr-10">
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[post.state]}`} />
           {timeWords(at, zone)}
-          {/* Between 1024 and 1280 px a week column has no room for both: the mark gives way while "…" shows. */}
-          <span className="ml-auto flex items-center text-ink-secondary lg:max-xl:group-focus-within/card:hidden lg:max-xl:group-hover/card:hidden">
+          <span className="ml-auto flex items-center text-ink-secondary @max-[7rem]/card:hidden @max-[10rem]/card:group-focus-within/card:hidden @max-[10rem]/card:group-hover/card:hidden">
             <PostNetwork post={post} compact />
           </span>
         </span>
-        {showsStateWord(post.state, isToday) ? <StateBadge state={post.state} /> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
+        {showsStateWord(post.state, isToday) ? <StateBadge state={post.state} needsYou={needsYou(post)} /> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
-        <span className={`[overflow-wrap:anywhere] text-ink-secondary ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
+        <span className="flex min-w-0 items-start gap-1 text-ink-secondary">
+          {/* The mark's place in a card too narrow to hold it on the time line. */}
+          <span className="mt-0.5 hidden items-center @max-[7rem]/card:flex">
+            <PostNetwork post={post} compact />
+          </span>
+          <span className={`min-w-0 [overflow-wrap:anywhere] ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
+        </span>
         {note ? <span className={`text-xs [overflow-wrap:anywhere] ${failed ? 'text-not-posted-foreground' : 'text-needs-you-foreground'}`}>{note}</span> : null}
         {post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Edited · post not updated</span> : null}
       </Link>
@@ -138,7 +150,7 @@ export const PostChip = memo(
   function PostChip({ post, zone, drag }: { post: PostSummary; zone: string; drag: DragControl }) {
     const actions = useCalendarActions();
     const movable = drag.enabled;
-    const word = CHIP_WORD[post.state];
+    const word = needsYou(post) ? NEEDS_YOU : CHIP_WORD[post.state];
     return (
       <Link
         href={actions.postHref(post.draftId)}

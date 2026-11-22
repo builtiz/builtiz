@@ -13,12 +13,14 @@
 import { POST_NOW_SECONDS, type Post } from '@builtiz/contracts';
 import { overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver, Snapshot } from './draft-saver';
+import { NotThisAccount } from './owned-work';
 import { refuseTime, whenWithCity } from './schedule-times';
-import { FAILED_LINE, heldPastItsTime, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE } from './social-accounts';
+import type { SocialAccount } from '@builtiz/contracts';
+import { FAILED_LINE, NO_SOCIAL_ACCOUNT, scheduledAgain, TEST_NETWORK_LINE } from './social-accounts';
 
 export { FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE };
 
-/** Where a new post goes: a connected social account, or null for the test network (none is connected). */
+/** Where a new post goes: the social account its chip shows, or null for the test network (no account can be chosen). */
 export interface Place {
   id: string;
   network: PostNetwork;
@@ -60,8 +62,10 @@ const POST_NOT_CHANGED = 'The post was not changed.';
 export function refuseText(text: string, network: PostNetwork = 'test'): string | null {
   if (text.trim() === '') return 'Write something first.';
   const over = overLimit(network, text);
-  if (over > 0) return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
-  return null;
+  if (over <= 0) return null;
+  // On a social account the sentence names the network, as the API's does.
+  if (network !== 'test') return over === 1 ? `Cut 1 character to post this on ${RULES[network].name}.` : `Cut ${over} characters to post this on ${RULES[network].name}.`;
+  return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
 }
 
 type SaverView = Pick<DraftSaver, 'flush' | 'snapshot'>;
@@ -100,11 +104,17 @@ export async function scheduleDraft(deps: ActionDeps, saver: SaverView, at: numb
   }
 }
 
-/** The social account as the call names it. Left out for the test network: the API then chooses, as it always did. */
+/**
+ * The social account as the call names it: always the one the chip shows. It is left out only when the chip
+ * shows the test network, which it does only when no account can be chosen, and the API then chooses the same.
+ */
 const placed = (place: Place | null): { socialAccountId?: string } => (place ? { socialAccountId: place.id } : {});
 
-/** The message after Post now, for as long as Undo works. */
+/** The message after Post now, for as long as Undo works. It names the network when the post has a social account. */
 export const POSTING_SOON = `Posting in ${POST_NOW_SECONDS} seconds.`;
+export function postingSoonWords(post: Pick<Post, 'network'>): string {
+  return post.network === 'test' ? POSTING_SOON : `Posting on ${RULES[post.network].name} in ${POST_NOW_SECONDS} seconds.`;
+}
 
 /** A scheduled post this close to its time is about to be posted: the pane says so and offers Undo, not a time to change. */
 export const SOON_MS = (POST_NOW_SECONDS + 5) * 1000;
@@ -121,6 +131,20 @@ export function msUntilSoon(post: Pick<Post, 'state' | 'publishAt'> | null, now:
   if (now - at > OVERDUE_MS) return null;
   return Math.max(0, at - SOON_MS - now);
 }
+/**
+ * The longest wait a browser's timer keeps: a longer one fires at once. A post scheduled 25 or more days ahead
+ * would say "This will be posted in a few seconds" and lose its date and time fields.
+ */
+export const LONGEST_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * How long to set the timer for, when `wait` is how long is left: never longer than a timer keeps. When it
+ * fires, `msUntilSoon` is asked again, and the timer is set again until nothing is left.
+ */
+export function nextTimerWait(wait: number): number {
+  return Math.min(Math.max(0, wait), LONGEST_TIMER_MS);
+}
+
 /** The message after that Undo. */
 export const NOT_POSTED_IN_DRAFTS = 'Not posted. It is in your drafts.';
 
@@ -202,18 +226,44 @@ export async function changeAccount(deps: ActionDeps, postId: string, socialAcco
   }
 }
 
+/** How a change of a scheduled post's social account shows, and whether the person it is for is still signed in here. */
+export interface AccountScreen {
+  show(post: Post): void;
+  /** False once another account is signed in on this browser: nothing of this post is put on screen any more. */
+  stillTheirs(): boolean;
+}
+
+/**
+ * A scheduled post is set to post on another social account. It shows there at once; if the API refuses, it
+ * shows as it was, and the API's sentence is answered. Null when done. Nothing is put on screen, neither the
+ * answer nor the put-back, once another account is signed in: one account's posts never enter another's lists.
+ */
+export async function changeAccountOnScreen(deps: ActionDeps, screen: AccountScreen, post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'state'>): Promise<string | null> {
+  if (!screen.stillTheirs()) return deps.sentenceOf(new NotThisAccount(), `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`);
+  screen.show({ ...post, network: account.network, socialAccount: { id: account.id, network: account.network, handle: account.handle, state: account.state } });
+  const result = await changeAccount(deps, post.id, account.id);
+  if (!screen.stillTheirs()) return result.ok ? null : result.message;
+  if (!result.ok) {
+    screen.show(post);
+    return result.message;
+  }
+  screen.show(result.value);
+  return null;
+}
+
 export type MainAction = 'schedule' | 'schedule_again' | 'update' | 'change_time' | null;
 export type MenuAction = 'schedule_again' | 'change_time' | 'move_to_drafts';
 
 /** What the open draft's pane offers: one blue button, the "…" menu, and whether the post lacks the newest words. */
-export function paneActions(snapshot: Pick<Snapshot, 'text' | 'post'>): { main: MainAction; menu: MenuAction[]; changed: boolean } {
+export function paneActions(snapshot: Pick<Snapshot, 'text' | 'post'>, elsewhere = false): { main: MainAction; menu: MenuAction[]; changed: boolean } {
   const { post } = snapshot;
   if (!post) return { main: 'schedule', menu: [], changed: false };
   // A failed post is scheduled again in one press, from the words on screen: no trip through Drafts first.
   if (post.state === 'failed') return { main: 'schedule_again', menu: ['move_to_drafts'], changed: false };
   // On hold: once its social account is connected again its time has passed, and it is scheduled again like a
-  // failed post. Until then it waits for the reconnect, and only Move to drafts is offered.
-  if (post.state === 'on_hold') return { main: heldPastItsTime(post) ? 'schedule_again' : null, menu: ['move_to_drafts'], changed: false };
+  // failed post. Until then it waits for the reconnect, and only Move to drafts is offered, unless the person
+  // set it to another connected account in the chip (`elsewhere`): then it is scheduled again for that one.
+  if (post.state === 'on_hold') return { main: scheduledAgain(post, elsewhere) ? 'schedule_again' : null, menu: ['move_to_drafts'], changed: false };
   if (post.state !== 'scheduled') return { main: null, menu: [], changed: false };
   // Compared with the words on screen, so the line appears as the person types, before the save.
   const changed = post.text !== snapshot.text;
@@ -233,6 +283,8 @@ export function rowActions(postState: Post['state']): MenuAction[] {
 export function scheduledSentence(post: Pick<Post, 'publishAt'> & Partial<Pick<Post, 'state' | 'network'>>, zone: string, now: number): string {
   // Its social account needs reconnecting: the post waits for that, and "Scheduled" would promise too much.
   if (post.state === 'on_hold') return `On hold until you reconnect ${RULES[post.network ?? 'test'].name}. It then posts on ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
+  // A post on a social account names its network; one on the test network appears nowhere, and names none.
+  if (post.network && post.network !== 'test') return `Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)} on ${RULES[post.network].name}.`;
   return `Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
 }
 
@@ -269,10 +321,11 @@ export interface PostPane {
  * to go) are the post's, shown read-only: newer words typed in the draft are named as not posted, never shown
  * under "Posted" as if they were.
  */
-export function postPane(snapshot: Pick<Snapshot, 'text' | 'post'>): PostPane {
+export function postPane(snapshot: Pick<Snapshot, 'text' | 'post'>, elsewhere = false): PostPane {
   const { post, text } = snapshot;
-  // A failed post never posted: its draft is edited and scheduled again, like any draft.
-  if (!post || post.state === 'scheduled' || post.state === 'failed' || heldPastItsTime(post)) return { editable: true, text, unposted: null, copy: false };
+  // A failed post never posted: its draft is edited and scheduled again, like any draft. So is a post on hold
+  // past its time, or one the person set to another account.
+  if (!post || post.state === 'scheduled' || scheduledAgain(post, elsewhere)) return { editable: true, text, unposted: null, copy: false };
   const differs = post.text !== text;
   if (!differs) return { editable: false, text: post.text, unposted: null, copy: false };
   // On hold, waiting for its social account: it will be scheduled again with the words it has.

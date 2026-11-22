@@ -4,7 +4,6 @@ import type { PostSummary } from '@builtiz/contracts';
 import { ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { toast } from 'sonner';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -40,13 +39,13 @@ import { actionsFor, alreadyScheduled, moveOnCalendar, moveToDraftsWithUndo, sch
 import { failedToRead, loadPosts, usePostCounts, usePosts } from '../../lib/posts-store';
 import { timesInWords } from '../../lib/schedule-times';
 import { browserStorage } from '../../lib/kept-text';
-import { readChoice } from '../../lib/social-account-choice';
+import { readChoices } from '../../lib/social-account-choice';
 import { ACCOUNTS_NOT_READ, chosenAccount, connectedOf, testNetworkNote } from '../../lib/social-accounts';
 import { socialAccountsRead, useSocialAccounts } from '../../lib/social-accounts-store';
 import type { SocialAccount } from '@builtiz/contracts';
 import { theSession } from '../../lib/session-store';
 import { ensureZone, useTimeZone } from '../../lib/time-zone';
-import { failureToast } from '../../lib/toasts';
+import { failureToast, say } from '../../lib/toasts';
 import { flushOpenDraft } from '../../lib/use-draft-saver';
 import { useFinePointer, useNow } from '../../lib/use-now';
 import { EmptyState } from '../empty-state';
@@ -154,7 +153,7 @@ export function CalendarScreen() {
       if (item.kind === 'post') {
         const plan = planMove(item.post, target, tz, pressNow);
         // A drop on its own day is not a failure: one plain sentence says what to do instead.
-        if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void toast(plan.message) : failureToast(plan.message);
+        if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void say(plan.message) : failureToast(plan.message);
         if (plan.kind === 'move') void moveOnCalendar(item.post, plan.at, tz, zone.account);
         return;
       }
@@ -168,7 +167,8 @@ export function CalendarScreen() {
         const read = await socialAccountsRead();
         if (!theSession().stillSignedInAs(owner)) return;
         if (!read) return setDropping((open) => (open && open.at === at ? { ...open, problem: ACCOUNTS_NOT_READ } : open));
-        const account = chosenAccount(read.accounts, readChoice(browserStorage(), owner));
+        // The account this draft was set to in its chip, else where a new post starts: the same rule as the composer's.
+        const account = chosenAccount(read.accounts, readChoices(browserStorage(), owner), item.id);
         const result = await readDroppedDraft((id) => api.read(id), flushOpenDraft, item.id, account);
         if (!theSession().stillSignedInAs(owner)) return;
         setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value, account } : { ...open, problem: result.message }) : open));
@@ -193,7 +193,7 @@ export function CalendarScreen() {
     }
     const result = await scheduleDropped(actionsFor(owner), asked.draft, asked.at, asked.account);
     if (!result.ok) return say(result.message);
-    if (result.value.existed) alreadyScheduled(result.value.post, accountZone);
+    if (result.value.existed) alreadyScheduled(result.value.post, accountZone, owner);
     else scheduled(result.value.post, accountZone, owner);
     scheduledFromDrop.current = result.value.post.id;
     setDropping((open) => (open && open.at === asked.at ? null : open));
@@ -373,7 +373,7 @@ export function CalendarScreen() {
                     </Button>
                   }
                 >
-                  <p>Nothing was changed. Check your connection, then try again.</p>
+                  <p>Nothing was changed. Check your internet, then try again.</p>
                 </EmptyState>
               ) : null}
               {shown.status === 'ready' && name === 'month' ? (

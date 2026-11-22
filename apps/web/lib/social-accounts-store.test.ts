@@ -91,16 +91,76 @@ describe('the social accounts in the browser', () => {
     expect(store.readForTest()).toMatchObject({ status: 'ready', accounts: [{ id: 'sa-1' }] });
   });
 
-  it('a connect changes the one row, with no request: a new one at the end, a known one in its place', async () => {
+  it('a connect changes the one row at once: a new one at the end, a known one in its place; then reads once more behind it', async () => {
     await open(answerOf([account({ state: 'needs_reconnecting', problem: 'needs_reconnecting', onHold: 3 }), account({ id: 'sa-2', handle: 'second.bsky.social' })]));
     store.socialAccountConnected(account({ onHold: 1 }));
     expect(store.readForTest().accounts.map((row) => [row.id, row.state, row.onHold])).toEqual([
       ['sa-1', 'connected', 1],
       ['sa-2', 'connected', 0],
     ]);
+    // The row is there before any answer; the quiet read behind it is for the counts beside the row.
+    expect(store.readForTest().status).toBe('ready');
+    expect(calls).toHaveLength(2);
     store.socialAccountConnected(account({ id: 'sa-3', handle: 'third.bsky.social' }));
     expect(store.readForTest().accounts.map((row) => row.id)).toEqual(['sa-1', 'sa-2', 'sa-3']);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('a list answer asked before a connect never brings the old row back', async () => {
+    await open(answerOf([account({ state: 'needs_reconnecting', problem: 'needs_reconnecting', onHold: 3 })]));
+    // A quiet read is on its way (a post was seen on hold) when the person reconnects.
+    store.loadSocialAccounts(true);
+    expect(calls).toHaveLength(2);
+    store.socialAccountConnected(account());
+    expect(calls).toHaveLength(3);
+    // The old answer arrives late, with the row as it was before the reconnect.
+    calls[1]!.answer(answerOf([account({ state: 'needs_reconnecting', problem: 'needs_reconnecting', onHold: 3 })]));
+    await tick();
+    expect(store.readForTest().accounts[0]).toMatchObject({ state: 'connected', onHold: 0 });
+    // The read asked after the change is the one that counts.
+    calls[2]!.answer(answerOf([account({ onHold: 1 })]));
+    await tick();
+    expect(store.readForTest().accounts[0]).toMatchObject({ state: 'connected', onHold: 1 });
+  });
+
+  it('a list answer asked before a disconnect, or before the test network posts were moved, never brings the old state back', async () => {
+    await open(answerOf([account(), account({ id: 'sa-2', handle: 'second.bsky.social' })], { onTestNetwork: 4 }));
+    store.loadSocialAccounts(true);
+    store.socialAccountDisconnected('sa-2', 0);
+    calls[1]!.answer(answerOf([account(), account({ id: 'sa-2', handle: 'second.bsky.social' })], { onTestNetwork: 4 }));
+    await tick();
+    expect(store.readForTest().accounts.map((row) => row.id)).toEqual(['sa-1']);
+    store.testNetworkPostsMoved();
+    calls[2]!.answer(answerOf([account()], { onTestNetwork: 4 }));
+    await tick();
+    expect(store.readForTest().onTestNetwork).toBe(0);
+    // Each change read once more, quietly; the last of those reads is taken.
+    expect(calls).toHaveLength(4);
+    calls[3]!.answer(answerOf([account()], { onTestNetwork: 0 }));
+    await tick();
+    expect(store.readForTest()).toMatchObject({ status: 'ready', onTestNetwork: 0 });
+  });
+
+  it('a connect made while the first read is still on its way drops that read and reads again', async () => {
+    store.subscribeForTest(() => undefined);
     expect(calls).toHaveLength(1);
+    store.socialAccountConnected(account());
+    expect(calls).toHaveLength(2);
+    // The first answer was asked before the connect: it does not have the new row, and is dropped.
+    calls[0]!.answer(answerOf([]));
+    await tick();
+    expect(store.readForTest().status).toBe('loading');
+    calls[1]!.answer(answerOf([account()]));
+    await tick();
+    expect(store.readForTest().accounts.map((row) => row.id)).toEqual(['sa-1']);
+  });
+
+  it('a quiet read after a change that fails keeps the changed row', async () => {
+    await open(answerOf([account({ state: 'needs_reconnecting' })]));
+    store.socialAccountConnected(account());
+    calls[1]!.fail();
+    await tick();
+    expect(store.readForTest()).toMatchObject({ status: 'ready', accounts: [{ id: 'sa-1', state: 'connected' }] });
   });
 
   it('a disconnect keeps the row, as disconnected, only while it has posts on hold', async () => {
@@ -109,7 +169,6 @@ describe('the social accounts in the browser', () => {
     expect(store.readForTest().accounts[0]).toMatchObject({ id: 'sa-1', state: 'disconnected', problem: null, onHold: 4 });
     store.socialAccountDisconnected('sa-2', 0);
     expect(store.readForTest().accounts.map((row) => row.id)).toEqual(['sa-1']);
-    expect(calls).toHaveLength(1);
   });
 
   it('knows no post goes to the test network once they were set to post on a social account', async () => {

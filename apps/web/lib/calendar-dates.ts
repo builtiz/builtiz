@@ -309,7 +309,7 @@ export const CANNOT_MOVE: Record<Exclude<PostSummary['state'], 'scheduled'>, str
   posting: 'Builtiz is posting this now. Nothing was changed.',
   checking: 'Builtiz is posting this now. Nothing was changed.',
   failed: 'This post failed, so nothing was posted. Open it to schedule it again.',
-  on_hold: 'This post is on hold, so nothing was posted. Open it to see why.',
+  on_hold: 'This post is on hold. Nothing was posted. Open it to see why.',
 };
 export const DAY_PASSED = 'That day has passed. Nothing was changed.';
 export const SAME_DAY = "This post is already on that day. To change its time, open it.";

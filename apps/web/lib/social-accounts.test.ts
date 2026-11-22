@@ -1,12 +1,20 @@
 import type { Connected, Post, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
+import type { Choices } from './social-account-choice';
 import {
   bannerFor,
   canChangeAccount,
+  cannotPostWords,
   checkBeforeSending,
+  chipFor,
+  chipLabel,
   chipName,
+  choiceWords,
+  choosableOf,
   chosenAccount,
   connectedWords,
+  connectKind,
+  countOwner,
   countWords,
   disconnectedWords,
   disconnectQuestion,
@@ -16,6 +24,7 @@ import {
   formKind,
   formWords,
   heldPastItsTime,
+  needsYou,
   looksLikeAppPassword,
   networkOf,
   onHoldCount,
@@ -23,20 +32,24 @@ import {
   placeLine,
   postLine,
   postPlaceLine,
+  postsAtDisconnect,
   problemWords,
   rowNote,
   rowWords,
+  scheduledAgain,
   scheduledFor,
+  seePostsAddress,
+  sentElsewhere,
   shownHandle,
   testNetworkNote,
   testNetworkNotice,
   testPostsMovedWords,
   textCount,
+  waitsForNetwork,
   type FormProblem,
 } from './social-accounts';
 
 const NOW = Date.parse('2026-11-22T18:00:00Z');
-const ZONE = 'America/Los_Angeles';
 
 const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   id: 'sa-1',
@@ -75,8 +88,8 @@ describe('the connect form, before anything is sent', () => {
     }
   });
 
-  it('treats any other password as the main password, and sends nothing', () => {
-    expect(checkBeforeSending({ handle: 'demo.bsky.social', appPassword: 'My-Main-Password-1' })).toEqual({ ok: false, problem: 'main_password' });
+  it('sends nothing with a password of any other shape: it may be the main password', () => {
+    expect(checkBeforeSending({ handle: 'demo.bsky.social', appPassword: 'My-Main-Password-1' })).toEqual({ ok: false, problem: 'password_shape' });
     expect(checkBeforeSending({ handle: 'demo.bsky.social', appPassword: '' })).toEqual({ ok: false, problem: 'no_password' });
   });
 
@@ -109,23 +122,30 @@ describe('what the connect form says for each problem', () => {
     expect(words('main_password')).toBe('That looks like your main Bluesky password. Use an app password instead.');
     expect(words('no_password')).toBe('Paste an app password from Bluesky.');
     expect(words('app_password_refused')).toBe('Bluesky refused this app password. Make a new one in Bluesky and paste it here.');
-    expect(words('account_cannot_post')).toBe("Bluesky says this account can't be used right now.");
-    expect(words('limited')).toBe('Bluesky asked us to wait. Try again in 5 minutes.');
+    expect(words('password_shape')).toBe('This does not look like an app password. An app password has 4 groups of 4 characters.');
+    expect(words('account_cannot_post')).toBe("Bluesky says this account can't post right now. Check your account on Bluesky.");
+    expect(words('limited')).toBe('Bluesky asked Builtiz to wait. Try again in 5 minutes.');
     expect(words('network_unreachable')).toBe('Builtiz could not reach Bluesky. Try again in 1 minute.');
     expect(words('turned_off')).toBe('Social accounts are not turned on for this copy of Builtiz.');
     expect(words('other')).toBe('Builtiz could not connect right now. Nothing was connected. Try again in 1 minute.');
   });
 
+  it('says it does not know, never "Nothing was connected", when nothing answered', () => {
+    expect(words('not_known')).toBe('Builtiz could not tell if it connected. Check the list, then try again.');
+    expect(fieldOf('not_known')).toBeNull();
+    expect(emptiesPassword('not_known')).toBe(false);
+  });
+
   it('puts each problem beside the field it is about, and empties only a password Bluesky will not take', () => {
     expect((['handle_shape', 'handle_not_found', 'no_handle'] as const).map(fieldOf)).toEqual(['handle', 'handle', 'handle']);
-    expect((['main_password', 'app_password_refused', 'no_password'] as const).map(fieldOf)).toEqual(['password', 'password', 'password']);
+    expect((['main_password', 'password_shape', 'app_password_refused', 'no_password'] as const).map(fieldOf)).toEqual(['password', 'password', 'password', 'password']);
     expect((['account_cannot_post', 'limited', 'network_unreachable', 'turned_off', 'other'] as const).map(fieldOf)).toEqual([null, null, null, null, null]);
-    expect((['main_password', 'app_password_refused'] as const).map(emptiesPassword)).toEqual([true, true]);
+    expect((['main_password', 'password_shape', 'app_password_refused'] as const).map(emptiesPassword)).toEqual([true, true, true]);
     expect((['handle_not_found', 'limited', 'network_unreachable', 'other', 'no_password'] as const).map(emptiesPassword)).toEqual([false, false, false, false, false]);
   });
 
   it('never shows a code: every sentence is plain words', () => {
-    const all: FormProblem[] = ['handle_not_found', 'handle_shape', 'main_password', 'app_password_refused', 'account_cannot_post', 'limited', 'network_unreachable', 'no_handle', 'no_password', 'turned_off', 'other'];
+    const all: FormProblem[] = ['handle_not_found', 'handle_shape', 'main_password', 'app_password_refused', 'account_cannot_post', 'limited', 'network_unreachable', 'no_handle', 'no_password', 'password_shape', 'turned_off', 'not_known', 'other'];
     for (const problem of all) expect(problemWords(problem, 'demo')).not.toMatch(/_|\d{3}/);
   });
 
@@ -137,26 +157,46 @@ describe('what the connect form says for each problem', () => {
   });
 });
 
-describe('the messages after a connect', () => {
+describe('the message after a connect', () => {
   const connected = (more: Partial<Connected> = {}): Connected => ({ account: account(), scheduledAgain: 0, nextAt: null, stillOnHold: 0, ...more });
 
-  it('a first connect says where new posts will post', () => {
-    expect(connectedWords(connected(), false, ZONE, NOW)).toEqual({ first: 'Connected @demo.bsky.social. New posts will post on Bluesky.', stillOnHold: null });
+  it('knows what kind of connect it was from the list before it', () => {
+    expect(connectKind([], 'sa-1')).toBe('first');
+    expect(connectKind([account({ id: 'sa-2' })], 'sa-1')).toBe('another');
+    expect(connectKind([account({ state: 'needs_reconnecting' })], 'sa-1')).toBe('reconnect');
+    expect(connectKind([account()], 'sa-1')).toBe('reconnect');
+    expect(connectKind([account({ state: 'disconnected' })], 'sa-1')).toBe('connect_again');
   });
 
-  it('a reconnect says how many posts on hold are scheduled again, and when the next one posts, in the account zone', () => {
-    expect(connectedWords(connected({ scheduledAgain: 3, nextAt: '2026-11-24T17:00:00Z' }), true, ZONE, NOW).first).toBe(
-      'Reconnected @demo.bsky.social. 3 posts on hold are scheduled again. The next one posts on Tue, Nov 24, 9:00 AM (Los Angeles time).',
-    );
-    expect(connectedWords(connected({ scheduledAgain: 1, nextAt: '2026-11-24T17:00:00Z' }), true, ZONE, NOW).first).toBe(
-      'Reconnected @demo.bsky.social. 1 post on hold is scheduled again. It posts on Tue, Nov 24, 9:00 AM (Los Angeles time).',
-    );
-    expect(connectedWords(connected(), true, ZONE, NOW).first).toBe('Reconnected @demo.bsky.social. Builtiz can post on Bluesky again.');
+  it('the first social account says where new posts will post, a later one only that it is connected', () => {
+    expect(connectedWords(connected(), 'first')).toEqual({ words: 'Connected @demo.bsky.social. New posts will post on Bluesky.', seePosts: false });
+    expect(connectedWords(connected(), 'another')).toEqual({ words: 'Connected @demo.bsky.social.', seePosts: false });
   });
 
-  it('says which posts stay on hold because their time passed, by the plural rule', () => {
-    expect(connectedWords(connected({ stillOnHold: 2 }), true, ZONE, NOW).stillOnHold).toBe('2 posts are still on hold because their time passed.');
-    expect(connectedWords(connected({ stillOnHold: 1 }), true, ZONE, NOW).stillOnHold).toBe('1 post is still on hold because its time passed.');
+  it('a reconnect is one short message: how many posts are scheduled again, by the plural rule', () => {
+    expect(connectedWords(connected(), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social.', seePosts: false });
+    expect(connectedWords(connected({ scheduledAgain: 1, nextAt: '2026-11-24T17:00:00Z' }), 'reconnect').words).toBe('Reconnected @demo.bsky.social. 1 post is scheduled again.');
+    expect(connectedWords(connected({ scheduledAgain: 3, nextAt: '2026-11-24T17:00:00Z' }), 'reconnect').words).toBe('Reconnected @demo.bsky.social. 3 posts are scheduled again.');
+  });
+
+  it('a disconnected account connected again says so, with the same second sentence', () => {
+    expect(connectedWords(connected(), 'connect_again').words).toBe('Connected @demo.bsky.social again.');
+    expect(connectedWords(connected({ scheduledAgain: 2 }), 'connect_again').words).toBe('Connected @demo.bsky.social again. 2 posts are scheduled again.');
+  });
+
+  it('adds how many posts need a new time because theirs passed, and offers "See posts"', () => {
+    expect(connectedWords(connected({ stillOnHold: 1 }), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social. 1 post needs a new time.', seePosts: true });
+    expect(connectedWords(connected({ scheduledAgain: 2, stillOnHold: 3 }), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social. 2 posts are scheduled again. 3 posts need a new time.', seePosts: true });
+    expect(connectedWords(connected({ stillOnHold: 2 }), 'connect_again').words).toBe('Connected @demo.bsky.social again. 2 posts need a new time.');
+  });
+
+  it('"See posts" opens the one post that needs a new time, else the Scheduled list', () => {
+    const late = (id: string, accountId = 'sa-1') => ({ draftId: id, state: 'on_hold' as const, socialAccount: { id: accountId, network: 'bluesky' as const, handle: 'demo.bsky.social', state: 'connected' as const } });
+    expect(seePostsAddress(1, [late('d7'), { draftId: 'd8', state: 'scheduled', socialAccount: late('d8').socialAccount }, late('d9', 'sa-2')], 'sa-1')).toBe('/drafts/d7?view=scheduled');
+    expect(seePostsAddress(2, [late('d7'), late('d8')], 'sa-1')).toBe('/?view=scheduled');
+    // Not among the posts read so far, or more of them than the count says: the list, never a guess.
+    expect(seePostsAddress(1, [], 'sa-1')).toBe('/?view=scheduled');
+    expect(seePostsAddress(1, [late('d7'), late('d8')], 'sa-1')).toBe('/?view=scheduled');
   });
 });
 
@@ -167,7 +207,8 @@ describe('a row of the list', () => {
 
   it('needs the person when it needs reconnecting, with Reconnect on the row', () => {
     expect(rowWords(account({ state: 'needs_reconnecting', problem: 'needs_reconnecting', onHold: 4 }))).toEqual({ state: 'Needs reconnecting', needsYou: true, line: '4 posts on hold', button: 'Reconnect', canDisconnect: true });
-    expect(rowWords(account({ state: 'needs_reconnecting', problem: 'account_cannot_post', onHold: 4 })).line).toBe("Bluesky says this account can't post right now.");
+    expect(rowWords(account({ state: 'needs_reconnecting', problem: 'account_cannot_post', onHold: 4 })).line).toBe("Bluesky says this account can't post right now. Check your account on Bluesky.");
+    expect(cannotPostWords('bluesky')).toEqual({ what: "Bluesky says this account can't post right now.", next: 'Check your account on Bluesky.' });
   });
 
   it('a disconnected one says how many posts are on hold, and offers Connect again', () => {
@@ -177,11 +218,18 @@ describe('a row of the list', () => {
   });
 });
 
-describe('scheduled posts that go to the test network although an account is connected', () => {
-  it('are named with one button, which names the oldest account when there are several', () => {
-    expect(testNetworkNotice([account()], 3)).toEqual({ words: '3 scheduled posts are not set to post on Bluesky.', button: 'Post them on Bluesky', accountId: 'sa-1' });
-    expect(testNetworkNotice([account()], 1)).toEqual({ words: '1 scheduled post is not set to post on Bluesky.', button: 'Post it on Bluesky', accountId: 'sa-1' });
-    expect(testNetworkNotice([account(), account({ id: 'sa-2', handle: 'second.bsky.social' })], 3)?.button).toBe('Post them on @demo.bsky.social');
+describe('scheduled posts with no social account although one is connected', () => {
+  it('are named with what it means and one button, by the plural rule', () => {
+    expect(testNetworkNotice([account()], 3)).toEqual({ words: '3 scheduled posts have no social account, so they will not appear anywhere.', button: 'Move them to Bluesky', accountId: 'sa-1' });
+    expect(testNetworkNotice([account()], 1)).toEqual({ words: '1 scheduled post has no social account, so it will not appear anywhere.', button: 'Move it to Bluesky', accountId: 'sa-1' });
+  });
+
+  it('say which account they will post as when several are connected: the oldest', () => {
+    const two = [account(), account({ id: 'sa-2', handle: 'second.bsky.social' })];
+    expect(testNetworkNotice(two, 3)).toEqual({ words: '3 scheduled posts have no social account, so they will not appear anywhere. They will post as @demo.bsky.social.', button: 'Move them to Bluesky', accountId: 'sa-1' });
+    expect(testNetworkNotice(two, 1)?.words).toBe('1 scheduled post has no social account, so it will not appear anywhere. It will post as @demo.bsky.social.');
+    // An account that needs reconnecting is not one of the several.
+    expect(testNetworkNotice([account(), account({ id: 'sa-2', state: 'needs_reconnecting' })], 1)?.words).toBe('1 scheduled post has no social account, so it will not appear anywhere.');
   });
 
   it('are not mentioned with none, or with no connected account to move them to', () => {
@@ -199,7 +247,7 @@ describe('scheduled posts that go to the test network although an account is con
   it('are explained under Change time', () => {
     expect(testNetworkNote('bluesky', 1)).toBeNull();
     expect(testNetworkNote('test', 0)).toBe('No social account is connected yet. Builtiz posts to a test network, so nothing appears on X, LinkedIn or Bluesky.');
-    expect(testNetworkNote('test', 1)).toBe('This post goes to the test network, so it will not appear on Bluesky. Open it to choose a social account.');
+    expect(testNetworkNote('test', 1)).toBe('This post has no social account, so it will not appear anywhere. Open it to choose one.');
   });
 });
 
@@ -213,7 +261,19 @@ describe('Disconnect', () => {
       keep: 'Keep connected',
     });
     expect(disconnectQuestion(account(), 1).body).toBe('Its 1 scheduled post will be on hold, not deleted. Connect it again to schedule it.');
-    expect(disconnectQuestion(account(), 0).body).toBe('Builtiz will no longer post to it. Posts already posted stay on Bluesky.');
+    expect(disconnectQuestion(account(), 0).body).toBe('Builtiz will stop posting on it. Posts already posted stay on Bluesky.');
+  });
+
+  it('says the posts stay on hold when the account needs reconnecting, since they are on hold already', () => {
+    expect(disconnectQuestion(account({ state: 'needs_reconnecting' }), 'on_hold').body).toBe('Its posts stay on hold, not deleted. Connect it again to schedule them.');
+  });
+
+  it('chooses what the question says about the posts from the account and the Scheduled list in memory', () => {
+    const rows = [post(), post({ id: 'p2' })];
+    expect(postsAtDisconnect(account(), { complete: true, posts: rows }, NOW)).toBe(2);
+    expect(postsAtDisconnect(account(), { complete: false, posts: rows }, NOW)).toBeNull();
+    expect(postsAtDisconnect(account({ state: 'needs_reconnecting', onHold: 2 }), { complete: true, posts: rows }, NOW)).toBe('on_hold');
+    expect(postsAtDisconnect(account({ state: 'needs_reconnecting', onHold: 0 }), { complete: false, posts: [] }, NOW)).toBe(0);
   });
 
   it('is worded without a number when the number is not known exactly', () => {
@@ -237,78 +297,199 @@ describe('Disconnect', () => {
 });
 
 describe('the banner on every screen', () => {
-  it('is not shown while nothing needs reconnecting', () => {
-    expect(bannerFor([])).toBeNull();
-    expect(bannerFor([account(), account({ id: 'sa-2', state: 'disconnected', onHold: 2 })])).toBeNull();
-  });
-
-  it('names the one account that needs reconnecting and its posts on hold, with Reconnect', () => {
-    expect(bannerFor([account({ state: 'needs_reconnecting', onHold: 4 })])).toEqual({ words: 'Bluesky (@demo.bsky.social) needs reconnecting. 4 posts are on hold.', button: 'Reconnect', href: '/social-accounts?reconnect=sa-1' });
-    expect(bannerFor([account({ state: 'needs_reconnecting', onHold: 1 })])?.words).toBe('Bluesky (@demo.bsky.social) needs reconnecting. 1 post is on hold.');
-    expect(bannerFor([account({ state: 'needs_reconnecting', onHold: 0 })])?.words).toBe('Bluesky (@demo.bsky.social) needs reconnecting.');
-  });
-
-  it('counts several, and leads to the list', () => {
-    const two = [account({ state: 'needs_reconnecting', onHold: 4 }), account({ id: 'sa-2', state: 'needs_reconnecting', onHold: 1 }), account({ id: 'sa-3' })];
-    expect(bannerFor(two)).toEqual({ words: '2 social accounts need reconnecting. 5 posts are on hold.', button: 'See social accounts', href: '/social-accounts' });
-    expect(bannerFor(two.map((row) => ({ ...row, onHold: 0 })))?.words).toBe('2 social accounts need reconnecting.');
-  });
-
-  it('is at most 2 sentences', () => {
+  it('has its words in the small module the frame loads, and is at most 2 sentences', () => {
     const words = bannerFor([account({ state: 'needs_reconnecting', onHold: 4 })])!.words;
+    expect(words).toBe('Bluesky (@demo.bsky.social) needs reconnecting. 4 posts are on hold.');
     expect(words.split('. ').length).toBeLessThanOrEqual(2);
   });
 });
 
-describe('where a new post goes', () => {
+describe('where a post goes', () => {
   const second = account({ id: 'sa-2', handle: 'second.bsky.social' });
+  const waiting = account({ state: 'needs_reconnecting', problem: 'needs_reconnecting' });
+  const none: Choices = { last: null, drafts: {} };
+  const chose = (last: string | null, drafts: Record<string, string> = {}): Choices => ({ last, drafts });
 
-  it('is the test network with no connected account', () => {
-    expect(chosenAccount([], null)).toBeNull();
-    expect(chosenAccount([account({ state: 'needs_reconnecting' }), account({ id: 'sa-2', state: 'disconnected' })], 'sa-1')).toBeNull();
+  it('can be set to every account that is connected or needs reconnecting, never a disconnected one', () => {
+    expect(choosableOf([account(), { ...second, state: 'needs_reconnecting' }, account({ id: 'sa-3', state: 'disconnected' })]).map((row) => row.id)).toEqual(['sa-1', 'sa-2']);
+  });
+
+  it('is the test network only when no account can be chosen at all', () => {
+    expect(chosenAccount([], none, null)).toBeNull();
+    expect(chosenAccount([account({ state: 'disconnected' })], chose('sa-1', { d1: 'sa-1' }), 'd1')).toBeNull();
     expect(chipName(null)).toBe('Test network');
+    expect(chipLabel(null)).toBe('Posts on the test network');
   });
 
   it('is the one connected account, with nothing to choose', () => {
-    expect(chosenAccount([account()], null)?.id).toBe('sa-1');
+    expect(chosenAccount([account()], none, null)?.id).toBe('sa-1');
     expect(chipName(account())).toBe('@demo.bsky.social');
+    expect(chipLabel(account())).toBe('Posts on @demo.bsky.social');
   });
 
-  it('is the remembered account while it is connected, else the oldest connected one', () => {
-    expect(chosenAccount([account(), second], 'sa-2')?.id).toBe('sa-2');
-    expect(chosenAccount([account(), second], null)?.id).toBe('sa-1');
-    expect(chosenAccount([account(), { ...second, state: 'needs_reconnecting' }], 'sa-2')?.id).toBe('sa-1');
-    expect(chosenAccount([account(), second], 'gone')?.id).toBe('sa-1');
+  it('a new draft starts on the account chosen last, else the oldest connected one', () => {
+    expect(chosenAccount([account(), second], chose('sa-2'), null)?.id).toBe('sa-2');
+    expect(chosenAccount([account(), second], none, null)?.id).toBe('sa-1');
+    expect(chosenAccount([account(), second], chose('gone'), null)?.id).toBe('sa-1');
   });
 
-  it('a post scheduled again goes back to its own account while that is connected, unless another was picked', () => {
+  it('a reopened draft shows its own account, not the last one chosen elsewhere', () => {
+    // Draft ONE was set to @second, then Draft TWO to @demo, which is now the last choice.
+    const choices = chose('sa-1', { 'draft-one': 'sa-2', 'draft-two': 'sa-1' });
+    expect(chosenAccount([account(), second], choices, 'draft-one')?.id).toBe('sa-2');
+    expect(chosenAccount([account(), second], choices, 'draft-two')?.id).toBe('sa-1');
+    expect(placeFor(null, [account(), second], choices, 'draft-one')?.id).toBe('sa-2');
+    // A draft with no choice of its own starts where a new post does.
+    expect(chosenAccount([account(), second], choices, 'draft-three')?.id).toBe('sa-1');
+  });
+
+  it('an account that goes to needs reconnecting keeps the draft on it', () => {
+    const choices = chose('sa-1', { d1: 'sa-1' });
+    expect(chosenAccount([waiting, second], choices, 'd1')?.id).toBe('sa-1');
+    expect(placeFor(null, [waiting, second], choices, 'd1')?.id).toBe('sa-1');
+    // The same for a new draft whose last choice now needs reconnecting.
+    expect(chosenAccount([waiting, second], chose('sa-1'), null)?.id).toBe('sa-1');
+  });
+
+  it('with no connected account but one needing reconnecting it is that one, never the test network', () => {
+    expect(chosenAccount([waiting], none, null)?.id).toBe('sa-1');
+    expect(chosenAccount([account({ id: 'sa-0', state: 'disconnected' }), waiting, { ...second, state: 'needs_reconnecting' }], none, null)?.id).toBe('sa-1');
+    expect(placeFor(null, [waiting], none, null)?.id).toBe('sa-1');
+    // A connected one comes before an older one that needs reconnecting, when nothing was chosen.
+    expect(chosenAccount([waiting, second], none, null)?.id).toBe('sa-2');
+  });
+
+  it('a remembered account that was disconnected falls back', () => {
+    const gone = account({ state: 'disconnected', onHold: 1 });
+    expect(chosenAccount([gone, second], chose('sa-1', { d1: 'sa-1' }), 'd1')?.id).toBe('sa-2');
+    // The draft's own is gone, the last choice still stands.
+    expect(chosenAccount([gone, second, account({ id: 'sa-3' })], chose('sa-3', { d1: 'sa-1' }), 'd1')?.id).toBe('sa-3');
+    expect(placeFor(null, [gone], chose('sa-1', { d1: 'sa-1' }), 'd1')).toBeNull();
+  });
+
+  it('a post scheduled again goes back to its own account while that can be chosen, unless another was picked', () => {
     const failed = post({ state: 'failed', socialAccount: { id: 'sa-2', network: 'bluesky', handle: 'second.bsky.social', state: 'connected' } });
-    expect(placeFor(failed, [account(), second], null)?.id).toBe('sa-2');
-    expect(placeFor(failed, [account(), second], null, 'sa-1')?.id).toBe('sa-1');
-    expect(placeFor(failed, [account(), { ...second, state: 'disconnected' }], null)?.id).toBe('sa-1');
-    expect(placeFor(null, [account(), second], 'sa-2')?.id).toBe('sa-2');
-    expect(placeFor(null, [], null)).toBeNull();
+    expect(placeFor(failed, [account(), second], none, 'd1')?.id).toBe('sa-2');
+    expect(placeFor(failed, [account(), second], none, 'd1', 'sa-1')?.id).toBe('sa-1');
+    expect(placeFor(failed, [account(), { ...second, state: 'needs_reconnecting' }], none, 'd1')?.id).toBe('sa-2');
+    expect(placeFor(failed, [account(), { ...second, state: 'disconnected' }], none, 'd1')?.id).toBe('sa-1');
+    expect(placeFor(null, [account(), second], chose('sa-2'), null)?.id).toBe('sa-2');
+    expect(placeFor(null, [], none, null)).toBeNull();
+    // A pick that cannot be chosen any more is not used.
+    expect(placeFor(null, [account(), { ...second, state: 'disconnected' }], none, null, 'sa-2')?.id).toBe('sa-1');
   });
 
-  it('a scheduled post can change account with 2 or more connected, or from the test network once one is connected', () => {
-    expect(canChangeAccount(post(), 1)).toBe(false);
-    expect(canChangeAccount(post(), 2)).toBe(true);
-    expect(canChangeAccount(post({ network: 'test', socialAccount: null }), 1)).toBe(true);
-    expect(canChangeAccount(post({ network: 'test', socialAccount: null }), 0)).toBe(false);
-    expect(canChangeAccount(post({ state: 'posting' }), 2)).toBe(false);
-    expect(canChangeAccount(post({ state: 'on_hold' }), 2)).toBe(false);
+  it('a post on hold stays on its account, unless a connected one was picked for it', () => {
+    const held = post({ state: 'on_hold', problem: 'needs_reconnecting', socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', state: 'needs_reconnecting' } });
+    const accounts = [waiting, second];
+    expect(sentElsewhere(held, accounts, null)).toBe(false);
+    expect(sentElsewhere(held, accounts, 'sa-1')).toBe(false);
+    expect(sentElsewhere(held, accounts, 'sa-2')).toBe(true);
+    expect(sentElsewhere(held, [waiting, { ...second, state: 'needs_reconnecting' }], 'sa-2')).toBe(false);
+    expect(sentElsewhere(post(), accounts, 'sa-2')).toBe(false);
+    expect(placeFor(held, accounts, chose('sa-2', { d1: 'sa-2' }), 'd1')?.id).toBe('sa-1');
+    expect(placeFor(held, accounts, none, 'd1', 'sa-2')?.id).toBe('sa-2');
+    expect(scheduledAgain(held)).toBe(false);
+    expect(scheduledAgain(held, true)).toBe(true);
+    expect(scheduledAgain(post({ state: 'failed' }))).toBe(true);
+    expect(scheduledAgain(post())).toBe(false);
+    expect(scheduledAgain(null)).toBe(false);
+  });
+
+  it('a scheduled post can change account when a connected one other than its own exists', () => {
+    expect(canChangeAccount(post(), [account()])).toBe(false);
+    expect(canChangeAccount(post(), [account(), second])).toBe(true);
+    expect(canChangeAccount(post(), [account(), { ...second, state: 'needs_reconnecting' }])).toBe(false);
+    expect(canChangeAccount(post({ network: 'test', socialAccount: null }), [account()])).toBe(true);
+    expect(canChangeAccount(post({ network: 'test', socialAccount: null }), [])).toBe(false);
+    expect(canChangeAccount(post({ state: 'posting' }), [account(), second])).toBe(false);
+    expect(canChangeAccount(post({ state: 'on_hold' }), [account(), second])).toBe(false);
   });
 
   it('says where the post will appear under the date and time', () => {
     expect(placeLine(null)).toBe('No social account is connected yet, so this will not appear on X, LinkedIn or Bluesky.');
     expect(placeLine(account())).toBe('This will post on Bluesky as @demo.bsky.social.');
+    expect(placeLine(waiting)).toBe('This will post on Bluesky as @demo.bsky.social after you reconnect.');
     expect(postPlaceLine(post(), 1)).toBe('This will post on Bluesky as @demo.bsky.social.');
     expect(postPlaceLine(post({ network: 'test', socialAccount: null }), 0)).toBe('No social account is connected yet, so this will not appear on X, LinkedIn or Bluesky.');
-    // Social accounts exist, but none is connected now: "yet" would not be true.
-    expect(placeLine(null, 2)).toBe('No social account is connected right now, so this will not appear on Bluesky.');
-    expect(postPlaceLine(post({ network: 'test', socialAccount: null }), 0, 1)).toBe('No social account is connected right now, so this will not appear on Bluesky.');
-    expect(testNetworkNote('test', 0, 1)).toBe('No social account is connected right now, so this will not appear on Bluesky.');
-    expect(postPlaceLine(post({ network: 'test', socialAccount: null }), 1)).toBe('This post goes to the test network, so it will not appear on Bluesky. Choose a social account for it.');
+    // Social accounts exist, but none can be chosen now: "yet" would not be true.
+    expect(placeLine(null, 2)).toBe('No social account is connected right now, so this will not appear anywhere.');
+    expect(postPlaceLine(post({ network: 'test', socialAccount: null }), 0, 1)).toBe('No social account is connected right now, so this will not appear anywhere.');
+    expect(testNetworkNote('test', 0, 1)).toBe('No social account is connected right now, so this will not appear anywhere.');
+    expect(postPlaceLine(post({ network: 'test', socialAccount: null }), 1)).toBe('This post has no social account, so it will not appear anywhere. Choose one above.');
+  });
+});
+
+describe('the chip above the words', () => {
+  const second = account({ id: 'sa-2', handle: 'second.bsky.social' });
+  const waiting = account({ state: 'needs_reconnecting', problem: 'needs_reconnecting' });
+  const view = (input: Partial<Parameters<typeof chipFor>[0]>) => chipFor({ post: null, again: false, place: null, accounts: [], ready: true, ...input });
+
+  it('a draft shows where Schedule will send it, with a menu when 2 or more accounts can be chosen', () => {
+    expect(view({ place: account(), accounts: [account()] })).toEqual({ ownPlace: false, account: account(), network: 'bluesky', choices: [], waits: null, placeWords: 'This will post on Bluesky as @demo.bsky.social.' });
+    expect(view({ place: second, accounts: [account(), second] }).choices.map((row) => row.id)).toEqual(['sa-1', 'sa-2']);
+    expect(view({ place: second, accounts: [account(), second, account({ id: 'sa-3', state: 'disconnected' })] }).choices.map((row) => row.id)).toEqual(['sa-1', 'sa-2']);
+  });
+
+  it('shows the test network only when no account can be chosen', () => {
+    expect(view({})).toMatchObject({ account: null, network: 'test', choices: [], waits: null, placeWords: 'No social account is connected yet, so this will not appear on X, LinkedIn or Bluesky.' });
+    expect(view({ accounts: [account({ state: 'disconnected' })] })).toMatchObject({ account: null, network: 'test', placeWords: 'No social account is connected right now, so this will not appear anywhere.' });
+  });
+
+  it('a chosen account that needs reconnecting is shown as such, and the line under the fields agrees', () => {
+    const chip = view({ place: waiting, accounts: [waiting, second] });
+    expect(chip.account?.id).toBe('sa-1');
+    expect(chip.network).toBe('bluesky');
+    expect(chip.waits).toEqual({ words: 'Bluesky needs reconnecting. This post will wait on hold until you reconnect.', accountId: 'sa-1' });
+    expect(chip.placeWords).toBe('This will post on Bluesky as @demo.bsky.social after you reconnect.');
+    expect(chip.placeWords).not.toMatch(/Test network|No social account/);
+    // In the menu it is listed with the words after the handle.
+    expect(chip.choices.map(choiceWords)).toEqual([
+      { name: '@demo.bsky.social', note: 'needs reconnecting' },
+      { name: '@second.bsky.social', note: null },
+    ]);
+    // Alone, with nothing else to choose: still named, never the test network.
+    expect(view({ place: waiting, accounts: [waiting] })).toMatchObject({ account: waiting, choices: [], waits: { accountId: 'sa-1' } });
+  });
+
+  it('a scheduled post names its own account, and offers the connected ones when another exists', () => {
+    expect(view({ post: post(), accounts: [account()] })).toMatchObject({ ownPlace: true, account: { id: 'sa-1' }, choices: [], placeWords: 'This will post on Bluesky as @demo.bsky.social.' });
+    expect(view({ post: post(), accounts: [account(), second] }).choices.map((row) => row.id)).toEqual(['sa-1', 'sa-2']);
+    const onTest = view({ post: post({ network: 'test', socialAccount: null }), accounts: [account()] });
+    expect(onTest).toMatchObject({ ownPlace: true, account: null, network: 'test', placeWords: 'This post has no social account, so it will not appear anywhere. Choose one above.' });
+    expect(onTest.choices.map((row) => row.id)).toEqual(['sa-1']);
+  });
+
+  it('a scheduled post whose account needs reconnecting says it will wait', () => {
+    const chip = view({ post: post(), accounts: [waiting, second] });
+    expect(chip.waits?.accountId).toBe('sa-1');
+    expect(chip.placeWords).toBe('This will post on Bluesky as @demo.bsky.social after you reconnect.');
+    expect(chip.choices.map((row) => row.id)).toEqual(['sa-1', 'sa-2']);
+  });
+
+  it('a post on hold opens its chip when another account is connected, so it can be sent there', () => {
+    const held = post({ state: 'on_hold', problem: 'needs_reconnecting', socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', state: 'needs_reconnecting' } });
+    const waitingChip = view({ post: held, place: waiting, accounts: [waiting, second] });
+    expect(waitingChip).toMatchObject({ ownPlace: true, account: { id: 'sa-1' }, waits: null });
+    expect(waitingChip.choices.map((row) => row.id)).toEqual(['sa-1', 'sa-2']);
+    // Nothing to send it to: the chip only says.
+    expect(view({ post: held, place: waiting, accounts: [waiting] }).choices).toEqual([]);
+    expect(view({ post: held, place: waiting, accounts: [waiting, { ...second, state: 'needs_reconnecting' }] }).choices).toEqual([]);
+    // Set to the connected one: the chip shows it, and the line under the fields names it.
+    const sent = view({ post: held, again: true, place: second, accounts: [waiting, second] });
+    expect(sent).toMatchObject({ ownPlace: false, account: { id: 'sa-2' }, waits: null, placeWords: 'This will post on Bluesky as @second.bsky.social.' });
+    expect(sent.choices.map((row) => row.id)).toEqual(['sa-1', 'sa-2']);
+    // A post whose social account was removed can be sent to a connected one too.
+    expect(view({ post: { ...held, socialAccount: null }, accounts: [second] }).choices.map((row) => row.id)).toEqual(['sa-2']);
+  });
+
+  it('a post that is posting, checking or posted only says', () => {
+    for (const state of ['posting', 'checking', 'posted'] as const) expect(view({ post: post({ state }), accounts: [account(), second] }).choices).toEqual([]);
+  });
+
+  it('offers nothing and says nothing under the fields until the social accounts are read, unless the post names its own', () => {
+    expect(view({ ready: false })).toMatchObject({ choices: [], placeWords: '' });
+    expect(view({ ready: false, post: post() })).toMatchObject({ ownPlace: true, choices: [], placeWords: 'This will post on Bluesky as @demo.bsky.social.' });
   });
 });
 
@@ -323,6 +504,13 @@ describe('the count under the text', () => {
     // On hold, waiting for its account: its own network. Past its time, with the account back: the chosen one.
     expect(networkOf(post({ state: 'on_hold', socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', state: 'needs_reconnecting' } }), null)).toBe('bluesky');
     expect(networkOf(post({ state: 'on_hold' }), null)).toBe('test');
+    // On hold and set to another account: that account's rules.
+    expect(networkOf(post({ state: 'on_hold', network: 'test', socialAccount: null }), account(), true)).toBe('bluesky');
+  });
+
+  it('says whose limit it is', () => {
+    expect(countOwner('bluesky')).toBe("Bluesky's limit");
+    expect(countOwner('test')).toBe('Short version, for X and Bluesky');
   });
 
   it('counts 300 characters as a person sees them on Bluesky, and 280 on the test network', () => {
@@ -358,29 +546,33 @@ describe('the count under the text', () => {
 describe('what a post says about itself', () => {
   const held = (state: 'connected' | 'needs_reconnecting' | 'disconnected', problem: Post['problem']) => post({ state: 'on_hold', problem, socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', state } });
 
-  it('on hold: names the reason, says nothing was posted, and offers the button that settles it', () => {
+  it('on hold: names the reason beside the badge, says nothing was posted, and offers the button that opens the form', () => {
     expect(postLine(held('needs_reconnecting', 'needs_reconnecting'))).toEqual({
-      words: 'On hold: Bluesky needs reconnecting. Nothing was posted.',
-      action: { label: 'Reconnect', href: '/social-accounts?reconnect=sa-1' },
+      words: 'Bluesky needs reconnecting. Nothing was posted.',
+      action: { label: 'Reconnect', accountId: 'sa-1' },
       link: null,
     });
     expect(postLine(held('needs_reconnecting', 'account_cannot_post'))).toEqual({
-      words: "On hold: Bluesky says this account can't post right now. Nothing was posted.",
-      action: { label: 'Reconnect', href: '/social-accounts?reconnect=sa-1' },
+      words: "Bluesky says this account can't post right now. Nothing was posted. Check your account on Bluesky.",
+      action: { label: 'Reconnect', accountId: 'sa-1' },
       link: null,
     });
     expect(postLine(held('disconnected', 'disconnected'))).toEqual({
-      words: 'On hold: @demo.bsky.social is disconnected. Nothing was posted.',
-      action: { label: 'Connect again', href: '/social-accounts?reconnect=sa-1' },
+      words: '@demo.bsky.social is disconnected. Nothing was posted.',
+      action: { label: 'Connect again', accountId: 'sa-1' },
       link: null,
     });
+    expect(postLine(post({ state: 'on_hold', socialAccount: null })).words).toBe("This post's social account was removed. Nothing was posted.");
   });
 
-  it('on hold with its account connected again: its time passed, and it is scheduled again in the same pane', () => {
+  it('on hold with its account connected again: it needs the person, who picks a new time in the same pane', () => {
     const late = held('connected', 'needs_reconnecting');
     expect(heldPastItsTime(late)).toBe(true);
-    expect(postLine(late)).toEqual({ words: 'On hold: its time passed while Bluesky was not connected. Nothing was posted.', action: null, link: null });
+    expect(needsYou(late)).toBe(true);
+    expect(postLine(late)).toEqual({ words: "Bluesky was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.", action: null, link: null });
     expect(heldPastItsTime(held('needs_reconnecting', 'needs_reconnecting'))).toBe(false);
+    expect(needsYou(held('needs_reconnecting', 'needs_reconnecting'))).toBe(false);
+    expect(needsYou(held('disconnected', 'disconnected'))).toBe(false);
     expect(heldPastItsTime(post({ state: 'failed' }))).toBe(false);
   });
 
@@ -391,9 +583,13 @@ describe('what a post says about itself', () => {
     expect(postLine(post({ state: 'failed', network: 'test', socialAccount: null })).words).toBe(FAILED_LINE);
   });
 
-  it('scheduled: quiet, unless the network asked us to wait', () => {
+  it('scheduled: quiet, unless the network asked Builtiz to wait', () => {
     expect(postLine(post())).toEqual({ words: null, action: null, link: null });
-    expect(postLine(post({ problem: 'limited' })).words).toBe('Bluesky asked us to wait. Builtiz will post this as soon as Bluesky allows.');
+    expect(postLine(post({ problem: 'limited' })).words).toBe('Bluesky asked Builtiz to wait. Builtiz will post this as soon as Bluesky allows.');
+    expect(waitsForNetwork(post({ problem: 'limited' }))).toBe(true);
+    expect(waitsForNetwork(post())).toBe(false);
+    expect(waitsForNetwork(post({ state: 'failed', problem: 'limited' }))).toBe(false);
+    expect(waitsForNetwork(null)).toBe(false);
   });
 
   it('posted: the outcome sentence, with a link to the post on its network', () => {
@@ -423,5 +619,7 @@ describe('what a post says about itself', () => {
     expect(rowNote(held('needs_reconnecting', 'needs_reconnecting'))).toBe('Bluesky needs reconnecting.');
     expect(rowNote(held('disconnected', 'disconnected'))).toBe('@demo.bsky.social is disconnected.');
     expect(rowNote(held('connected', null))).toBe('Its time passed. Nothing was posted.');
+    // A scheduled post its network asked Builtiz to wait with carries a short note.
+    expect(rowNote(post({ problem: 'limited' }))).toBe('Waiting for Bluesky');
   });
 });
