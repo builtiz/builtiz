@@ -26,6 +26,11 @@ export function setOpenDraftPost(draftId: string, post: Post | null): void {
   if (onScreenSaver?.snapshot().id === draftId) onScreenSaver.setPost(post);
 }
 
+/** The post of the draft that is open on screen, or null. */
+export function openDraftPost(): Post | null {
+  return onScreenSaver?.snapshot().post ?? null;
+}
+
 /** Sends what is typed in the open draft, if it is this one, so an action on it works on the newest text. */
 export async function flushOpenDraft(id: string): Promise<void> {
   if (onScreenSaver?.snapshot().id === id) await onScreenSaver.flush();

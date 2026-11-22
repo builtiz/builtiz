@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { say } from '../lib/toasts';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { NativeSelect } from '@/components/ui/native-select';
 import { sentenceOf } from '@/lib/posts-api';
@@ -50,7 +50,7 @@ export function SettingsTimeZone() {
     setSaving(true);
     try {
       await saveZone(next, zone.account);
-      toast(`Time zone saved. ${zoneSentence(next)}`);
+      say(`Time zone saved. ${zoneSentence(next)}`);
     } catch (failure) {
       setProblem(sentenceOf(failure, "Builtiz couldn't save your time zone. Nothing was changed. Try again."));
     } finally {

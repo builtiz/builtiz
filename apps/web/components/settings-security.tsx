@@ -2,7 +2,7 @@
 
 import { SIGN_IN_NETWORKS, type Device, type SignInNetwork } from '@builtiz/contracts';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { toast } from 'sonner';
+import { say } from '../lib/toasts';
 import { EmptyState } from '@/components/empty-state';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { Badge } from '@/components/ui/badge';
@@ -47,7 +47,7 @@ export function SettingsSecurity() {
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
   // Adding another account to sign in with can come back unfinished. The address says so.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('error')) toast('Adding a way to sign in was not finished. Try again.');
+    if (new URLSearchParams(window.location.search).get('error')) say('Adding a way to sign in was not finished. Try again.');
   }, []);
 
   if (methods === null && devices === null) {
@@ -103,7 +103,7 @@ function PasswordSection({ hasPassword, onChanged }: { hasPassword: boolean | un
       return;
     }
     form.reset();
-    toast('Password saved. Your other devices are signed out.');
+    say('Password saved. Your other devices are signed out.');
     await onChanged();
   };
 
@@ -154,7 +154,7 @@ function DevicesSection({ devices, onChanged }: { devices: Device[] | null | und
     const outcome = await run();
     setBusy(false);
     // A device that is no longer in the list was signed out already: the list is read again either way.
-    toast(problemOf(outcome, 'That device was already signed out.') ?? done);
+    say(problemOf(outcome, 'That device was already signed out.') ?? done);
     await onChanged();
     // The pressed button is gone: the keyboard's place moves to the list, not to the top of the page.
     list.current?.focus();
@@ -210,7 +210,7 @@ function MethodsSection({ email, methods, offered }: { email: string; methods: s
     if (address) window.location.assign(address);
     else {
       setGoing(false);
-      toast(UNREACHABLE);
+      say(UNREACHABLE);
     }
   };
   // An account this copy is not set up for is shown only when the person already signs in with it.

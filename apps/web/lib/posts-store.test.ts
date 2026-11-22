@@ -13,6 +13,8 @@ vi.mock('./posts-api', () => ({
 }));
 vi.mock('./drafts-api', () => ({ isTurnedOff: (problem: unknown) => (problem as { status?: number }).status === 503 }));
 vi.mock('./drafts-store', () => ({ excerptOf: (text: string) => text }));
+let signedIn: string | null = 'acc-1';
+vi.mock('./current-account', () => ({ currentAccount: () => signedIn }));
 
 const store = await import('./posts-store');
 
@@ -26,6 +28,9 @@ const row = (id: string, minutesAhead: number, more: Partial<PostSummary> = {}):
   publishAt: new Date(NOW + minutesAhead * 60_000).toISOString(),
   postedAt: null,
   network: 'test',
+  socialAccount: null,
+  url: null,
+  problem: null,
   changed: false,
   ...more,
 });
@@ -41,6 +46,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   calls.length = 0;
   countCalls.length = 0;
+  signedIn = 'acc-1';
   store.resetPostsStore();
 });
 afterEach(() => vi.useRealTimers());
@@ -273,6 +279,62 @@ describe('the counts beside the lists', () => {
   });
 });
 
+describe('a post on hold scheduled again from the list', () => {
+  const held = (id: string, minutesAgo: number) => row(id, -minutesAgo, { state: 'on_hold', problem: 'needs_reconnecting' });
+
+  it('takes the old row out and puts the new one in, and the counts stay with no request', async () => {
+    const stop = store.subscribeCountsForTest(() => undefined);
+    countCalls[0]!({ scheduled: 2, posted: 0, failed: 0 });
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [held('old', 90), row('b', 60)], total: 2, next: null });
+    await flush();
+    store.postScheduledAgain('old', row('new', 120, { draftId: 'd-old' }), 'acc-1');
+    expect(s.list.posts.map((post) => post.id)).toEqual(['b', 'new']);
+    expect(s.list.total).toBe(2);
+    expect(store.readForTest().counts).toEqual({ scheduled: 2, posted: 0, failed: 0 });
+    expect(countCalls).toHaveLength(1);
+    stop();
+    s.unsubscribe();
+  });
+
+  it('asks for no count when the lists never held the old post', async () => {
+    const stop = store.subscribeCountsForTest(() => undefined);
+    countCalls[0]!({ scheduled: 5, posted: 0, failed: 0 });
+    await flush();
+    store.postScheduledAgain('elsewhere', row('new', 120), 'acc-1');
+    expect(countCalls).toHaveLength(1);
+    expect(store.readForTest().counts).toEqual({ scheduled: 5, posted: 0, failed: 0 });
+    // The next single change counts as before.
+    store.postChanged(row('c', 30), true);
+    expect(store.readForTest().counts).toEqual({ scheduled: 6, posted: 0, failed: 0 });
+    stop();
+  });
+
+  it('writes nothing for another account than the one signed in now', async () => {
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [held('old', 90)], total: 1, next: null });
+    await flush();
+    signedIn = 'acc-2';
+    store.postScheduledAgain('old', row('new', 120), 'acc-1');
+    expect(s.list.posts.map((post) => post.id)).toEqual(['old']);
+    s.unsubscribe();
+  });
+});
+
+describe('the Scheduled list as memory holds it', () => {
+  it('is whole, with the mark of its next page, only when it is read and no search narrows it', async () => {
+    expect(store.scheduledInMemory().whole).toBeNull();
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60)], total: 9, next: 'mark-1' });
+    await flush();
+    expect(store.scheduledInMemory()).toMatchObject({ complete: false, whole: { next: 'mark-1' } });
+    expect(store.scheduledInMemory().whole!.posts.map((post) => post.id)).toEqual(['a']);
+    store.searchPosts('words');
+    expect(store.scheduledInMemory().whole).toBeNull();
+    s.unsubscribe();
+  });
+});
+
 describe('searching the lists of posts', () => {
   it('waits for typing to stop, then reads the list on screen with the words, once', async () => {
     const s = watch('scheduled');
@@ -316,5 +378,44 @@ describe('searching the lists of posts', () => {
     store.postChanged(row('b', 240));
     expect(s.list.posts.map((r) => r.id)).toEqual(['b']);
     s.unsubscribe();
+  });
+});
+
+describe('a row for another account than the one signed in now', () => {
+  it('is refused: an answer that arrives after the account changed touches no list and no count', async () => {
+    const scheduled = watch('scheduled');
+    const failed = watch('failed');
+    const stop = store.subscribeCountsForTest(() => undefined);
+    calls[0]!.answer({ posts: [row('b', 60)], total: 1, next: null });
+    calls[1]!.answer({ posts: [], total: 0, next: null });
+    countCalls[0]!({ scheduled: 1, posted: 0, failed: 0 });
+    await flush();
+    // Another person signed in on this browser; the first account's answers arrive now.
+    signedIn = 'acc-2';
+    store.postChanged(row('a', 30), true, 'acc-1');
+    store.postChanged(row('b', 90), false, 'acc-1');
+    store.postChanged(row('c', 10, { state: 'failed' }), false, 'acc-1');
+    store.postRemoved('b', 'acc-1');
+    expect(scheduled.list.posts.map((p) => [p.id, p.publishAt])).toEqual([['b', row('b', 60).publishAt]]);
+    expect(scheduled.list.total).toBe(1);
+    expect(failed.list.posts).toEqual([]);
+    expect(store.readForTest().counts).toEqual({ scheduled: 1, posted: 0, failed: 0 });
+    expect(calls).toHaveLength(2);
+    expect(countCalls).toHaveLength(1);
+    stop();
+    scheduled.unsubscribe();
+    failed.unsubscribe();
+  });
+
+  it('a row for the account signed in now is taken, named or not', async () => {
+    const scheduled = watch('scheduled');
+    calls[0]!.answer({ posts: [], total: 0, next: null });
+    await flush();
+    store.postChanged(row('a', 30), true, 'acc-1');
+    store.postChanged(row('b', 60), true);
+    expect(scheduled.list.posts.map((p) => p.id)).toEqual(['a', 'b']);
+    store.postRemoved('a', 'acc-1');
+    expect(scheduled.list.posts.map((p) => p.id)).toEqual(['b']);
+    scheduled.unsubscribe();
   });
 });

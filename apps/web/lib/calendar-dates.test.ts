@@ -9,6 +9,7 @@ import {
   draftDropTime,
   firstWeekday,
   emptyWords,
+  canMove,
   cannotMove,
   DAY_PASSED,
   pastKey,
@@ -235,6 +236,7 @@ describe('the state word on a card', () => {
     expect(showsStateWord('posted', false)).toBe(false);
     expect(showsStateWord('posted', true)).toBe(true);
     expect(showsStateWord('failed', false)).toBe(true);
+    expect(showsStateWord('on_hold', false)).toBe(true);
     expect(showsStateWord('posting', true)).toBe(true);
     expect(showsStateWord('checking', false)).toBe(true);
   });
@@ -246,6 +248,9 @@ describe('a drag always answers', () => {
     expect(cannotMove({ state: 'posted' })).toBe("This post was already posted, so it can't be moved.");
     expect(cannotMove({ state: 'posting' })).toBe('Builtiz is posting this now. Nothing was changed.');
     expect(cannotMove({ state: 'checking' })).toBe('Builtiz is posting this now. Nothing was changed.');
+    // On hold: it waits for its social account, so it has no time to move to.
+    expect(cannotMove({ state: 'on_hold' })).toBe('This post is on hold. Nothing was posted. Open it to see why.');
+    expect(canMove({ state: 'on_hold' })).toBe(false);
     expect(cannotMove({ state: 'failed' })).toBe('This post failed, so nothing was posted. Open it to schedule it again.');
   });
 

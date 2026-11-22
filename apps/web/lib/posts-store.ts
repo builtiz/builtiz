@@ -2,11 +2,13 @@
 
 import type { Post, PostCounts, PostState, PostSummary, PostView } from '@builtiz/contracts';
 import { useSyncExternalStore } from 'react';
+import { currentAccount } from './current-account';
 import { isTurnedOff } from './drafts-api';
 import { excerptOf } from './drafts-store';
 import { calendarPostChanged, calendarPostRemoved, calendarPostSaved } from './calendar-store';
 import { listPosts, readPostCounts } from './posts-api';
 import { DUE_SOON_MS, needsWatching, POLL_MS } from './post-watch';
+import { postsSeen } from './posts-seen';
 
 /**
  * The one list of Scheduled posts, of Posted posts and of Failed posts in the browser, like the drafts list
@@ -101,9 +103,9 @@ export function mergeFirstPage(list: PostList, view: PostView, page: { posts: Po
 
 /** A post as a row of a list. */
 export function rowOf(post: Post | PostSummary): PostSummary {
-  const { id, draftId, title, state: postState, publishAt, postedAt, network, changed } = post;
+  const { id, draftId, title, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed } = post;
   const excerpt = 'excerpt' in post ? post.excerpt : excerptOf(post.text);
-  return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, changed };
+  return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, socialAccount, url, problem, changed };
 }
 
 /** Whether a post in this state is in a list: Scheduled holds every post still to post (not posted, not failed), Posted the posted, Failed the failed. */
@@ -150,6 +152,9 @@ export function loadCounts(): void {
   );
 }
 
+/** True while one change takes a post out and puts another in the same list: the counts stay as they are. */
+let countsHeld = false;
+
 /** The state a post has in the lists read so far, or undefined when none of them holds it. */
 function knownState(id: string): PostState | undefined {
   for (const view of VIEWS) {
@@ -161,7 +166,7 @@ function knownState(id: string): PostState | undefined {
 
 /** Keeps the counts right after a change made here, with no request when the lists know where the post was. */
 function count(id: string, after: PostState | null, isNew: boolean): void {
-  if (!state.counts) return;
+  if (!state.counts || countsHeld) return;
   const before = isNew ? null : knownState(id);
   // Not in any list read so far (a post beyond the first page, or changed from the Calendar): the counts are read once more.
   if (before === undefined) return loadCounts();
@@ -207,6 +212,7 @@ export function loadPosts(view: PostView, quiet = false, replace = false): void 
       const merged = quiet && !replace && state[view].status === 'ready' ? mergeFirstPage(state[view], view, page) : page;
       // A list's own total disagrees with the counts: a post changed by itself (it was posted), so they are read once more.
       if (state.counts && state.counts[view] !== page.total) loadCounts();
+      postsSeen(page.posts);
       set(view, { status: 'ready', ...merged, loadingMore: false, stale: false });
     },
     (problem: unknown) => {
@@ -226,6 +232,7 @@ export function loadMorePosts(view: PostView): void {
   listPosts(view, list.next, undefined, state.search).then(
     ({ posts, total, next }) => {
       if (mine !== asked[view]) return;
+      postsSeen(posts);
       const shown = new Set(state[view].posts.map((post) => post.id));
       set(view, { posts: [...state[view].posts, ...posts.filter((post) => !shown.has(post.id))], total, next, loadingMore: false });
     },
@@ -236,10 +243,23 @@ export function loadMorePosts(view: PostView): void {
 }
 
 /**
- * A post was made, changed or read: its row moves to its place in its list, and leaves the other list.
- * `isNew` counts it as one more (Schedule, an Undo of Move to drafts).
+ * True when a row or a change is for the account signed in on this browser now. The lists here are that
+ * account's: an answer that arrives for an account that was signed in before is refused, so one account's posts
+ * never enter another's lists. `forAccount` is the account the action started for; left out, it is a change
+ * made this moment by whoever is signed in.
  */
-export function postChanged(post: Post | PostSummary, isNew = false): void {
+function theirs(forAccount: string | null | undefined): boolean {
+  return forAccount === undefined || forAccount === currentAccount();
+}
+
+/**
+ * A post was made, changed or read: its row moves to its place in its list, and leaves the other list.
+ * `isNew` counts it as one more (Schedule, an Undo of Move to drafts). `forAccount`: the account the action
+ * that brings this row started for; a row for another account than the one signed in now is refused.
+ */
+export function postChanged(post: Post | PostSummary, isNew = false, forAccount?: string | null): void {
+  if (!theirs(forAccount)) return;
+  postsSeen([rowOf(post)]);
   // The Calendar holds the same post: its row changes there too, with no request.
   calendarPostChanged(rowOf(post));
   count(post.id, post.state, isNew);
@@ -267,14 +287,31 @@ export function postChanged(post: Post | PostSummary, isNew = false): void {
   }
 }
 
-/** A post was moved to drafts: its row goes, and its list has one fewer. */
-export function postRemoved(id: string): void {
+/** A post was moved to drafts: its row goes, and its list has one fewer. Refused for another account than the one signed in now. */
+export function postRemoved(id: string, forAccount?: string | null): void {
+  if (!theirs(forAccount)) return;
   calendarPostRemoved(id);
   count(id, null, false);
   for (const view of VIEWS) {
     const list = state[view];
     if (!list.posts.some((post) => post.id === id)) continue;
     set(view, { posts: placeRow(list, view, id, null), total: list.total === null ? null : Math.max(0, list.total - 1) });
+  }
+}
+
+/**
+ * A post on hold was scheduled again from a list: the API set the post on hold aside and made a new one. The
+ * old row goes and the new one takes its place in Scheduled and on the Calendar. Both count in Scheduled, so
+ * the counts stay as they are, with no request. Refused for another account than the one signed in now.
+ */
+export function postScheduledAgain(heldId: string, post: Post | PostSummary, forAccount?: string | null): void {
+  if (!theirs(forAccount)) return;
+  countsHeld = countedIn(post.state) === 'scheduled' && heldId !== post.id;
+  try {
+    if (heldId !== post.id) postRemoved(heldId, forAccount);
+    postChanged(post, heldId !== post.id, forAccount);
+  } finally {
+    countsHeld = false;
   }
 }
 
@@ -295,6 +332,27 @@ function planPoll(): void {
     pollTimer = undefined;
     loadPosts('scheduled', true);
   }, POLL_MS);
+}
+
+/**
+ * Posts changed in a way no one row here can say (a social account was connected or disconnected, so posts went
+ * on hold or were scheduled again): the lists on screen are read again behind their rows, and the others when
+ * they are next opened, which they always are.
+ */
+export function refreshPostLists(): void {
+  for (const view of VIEWS) if (listeners[view].size > 0 && state[view].status === 'ready') loadPosts(view, true);
+  if (state.counts) loadCounts();
+}
+
+/**
+ * The Scheduled list as memory holds it, with no request: `complete` only when it was read to its end with no
+ * search narrowing it, so a count taken from it is exact.
+ */
+export function scheduledInMemory(): { complete: boolean; posts: readonly PostSummary[]; whole: { posts: readonly PostSummary[]; next: string | null } | null } {
+  const list = state.scheduled;
+  const unnarrowed = list.status === 'ready' && state.search.trim() === '';
+  // `whole`: the list from its start with the mark of its next page, when it is read and no search narrows it.
+  return { complete: unnarrowed && list.next === null, posts: list.posts, whole: unnarrowed ? { posts: list.posts, next: list.next } : null };
 }
 
 /** For tests and a sign-out: start again from nothing. */

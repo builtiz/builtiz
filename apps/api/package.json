@@ -11,10 +11,15 @@
     "start": "node --env-file-if-exists=../../.env dist/main.js",
     "worker": "node --env-file-if-exists=../../.env dist/worker.js",
     "migrate": "node --env-file-if-exists=../../.env dist/migrate.js",
+    "keygen": "node dist/keygen.js",
+    "bluesky-stand-in": "node dist/dev-bluesky.js",
+    "bluesky-live-check": "node dist/live-check.js",
+    "rekey": "node --env-file-if-exists=../../.env dist/rekey.js",
     "test": "vitest run"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.27",
+    "@builtiz/connectors": "workspace:*",
     "@builtiz/contracts": "workspace:*",
     "@builtiz/db": "workspace:*",
     "@builtiz/queue": "workspace:*",

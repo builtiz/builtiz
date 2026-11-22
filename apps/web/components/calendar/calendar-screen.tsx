@@ -4,7 +4,6 @@ import type { PostSummary } from '@builtiz/contracts';
 import { ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { toast } from 'sonner';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,6 +31,7 @@ import {
   type Drop,
 } from '../../lib/calendar-dates';
 import { readDroppedDraft, scheduleDropped, type DroppedDraft } from '../../lib/calendar-moves';
+import { placeAtPress } from '../../lib/schedule-actions';
 import { reloadRange, useCalendarRange } from '../../lib/calendar-store';
 import { readDraft } from '../../lib/drafts-api';
 import { ownedBy } from '../../lib/owned-work';
@@ -39,9 +39,14 @@ import { firstShown, focusPost } from '../../lib/focus';
 import { actionsFor, alreadyScheduled, moveOnCalendar, moveToDraftsWithUndo, scheduled, changeTimeWithUndo } from '../../lib/post-actions';
 import { failedToRead, loadPosts, usePostCounts, usePosts } from '../../lib/posts-store';
 import { timesInWords } from '../../lib/schedule-times';
+import { browserStorage } from '../../lib/kept-text';
+import { readChoices } from '../../lib/social-account-choice';
+import { ACCOUNTS_NOT_READ, chosenAccount, connectedOf, testNetworkNote } from '../../lib/social-accounts';
+import { socialAccountsRead, useSocialAccounts } from '../../lib/social-accounts-store';
+import type { SocialAccount } from '@builtiz/contracts';
 import { theSession } from '../../lib/session-store';
 import { ensureZone, useTimeZone } from '../../lib/time-zone';
-import { failureToast } from '../../lib/toasts';
+import { failureToast, say } from '../../lib/toasts';
 import { flushOpenDraft } from '../../lib/use-draft-saver';
 import { useFinePointer, useNow } from '../../lib/use-now';
 import { EmptyState } from '../empty-state';
@@ -137,7 +142,21 @@ export function CalendarScreen() {
     if (failedToRead([...shown.posts, ...upcoming.posts], known, askedFailed.current).length > 0) loadPosts('failed', true);
   }, [failedList, shown.posts, upcoming.posts]);
 
-  const [dropping, setDropping] = useState<{ at: number; draft: DroppedDraft | null; problem: string | null } | null>(null);
+  /** `account`: the social account the dropped draft will post on, read with the draft; null is the test network. */
+  const [dropping, setDropping] = useState<{ at: number; draft: DroppedDraft | null; problem: string | null; account: SocialAccount | null } | null>(null);
+  const social = useSocialAccounts();
+  const socialAccounts = social.accounts;
+  // The social accounts were read again while the dialog is open (a refusal reads them, a connect changes them):
+  // the dialog names where the draft goes now, so the next press sends it where the dialog says.
+  useEffect(() => {
+    if (social.status !== 'ready') return;
+    setDropping((open) => {
+      if (!open?.draft || social.owner !== zone.account) return open;
+      const account = chosenAccount(social.accounts, readChoices(browserStorage(), social.owner), open.draft.id);
+      return (account?.id ?? null) === (open.account?.id ?? null) && account?.state === open.account?.state ? open : { ...open, account };
+    });
+  }, [social, zone.account]);
+  const connectedCount = connectedOf(socialAccounts).length;
   /** The post the drop dialog scheduled: the keyboard goes to its card when the dialog closes. */
   const scheduledFromDrop = useRef<string | null>(null);
   const onDrop = useCallback(
@@ -146,19 +165,26 @@ export function CalendarScreen() {
       if (item.kind === 'post') {
         const plan = planMove(item.post, target, tz, pressNow);
         // A drop on its own day is not a failure: one plain sentence says what to do instead.
-        if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void toast(plan.message) : failureToast(plan.message);
+        if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void say(plan.message) : failureToast(plan.message);
         if (plan.kind === 'move') void moveOnCalendar(item.post, plan.at, tz, zone.account);
         return;
       }
       const at = draftDropTime(target, tz, pressNow, taken);
-      setDropping({ at, draft: null, problem: null });
+      setDropping({ at, draft: null, problem: null, account: null });
       // Bound to the account the drag began under: an answer that arrives after someone else signed in is never shown.
       const owner = zone.account;
       const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { read: (id: string) => readDraft(id, owner) });
-      void readDroppedDraft((id) => api.read(id), flushOpenDraft, item.id).then((result) => {
+      void (async () => {
+        // Where it will post is known before the dialog offers its button: the dialog names it, and the press sends it.
+        const read = await socialAccountsRead();
         if (!theSession().stillSignedInAs(owner)) return;
-        setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value } : { ...open, problem: result.message }) : open));
-      });
+        if (!read) return setDropping((open) => (open && open.at === at ? { ...open, problem: ACCOUNTS_NOT_READ } : open));
+        // The account this draft was set to in its chip, else where a new post starts: the same rule as the composer's.
+        const account = chosenAccount(read.accounts, readChoices(browserStorage(), owner), item.id);
+        const result = await readDroppedDraft((id) => api.read(id), flushOpenDraft, item.id, account);
+        if (!theSession().stillSignedInAs(owner)) return;
+        setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value, account } : { ...open, problem: result.message }) : open));
+      })();
     },
     [taken, tz, zone.account],
   );
@@ -177,9 +203,18 @@ export function CalendarScreen() {
     } catch {
       return say("Builtiz couldn't save your time zone, so nothing was scheduled. Try again.");
     }
-    const result = await scheduleDropped(actionsFor(owner), asked.draft, asked.at);
+    // A post never goes somewhere the dialog did not name: the same rule as the composer's press, in plain code.
+    const read = await socialAccountsRead();
+    if (!theSession().stillSignedInAs(owner)) return;
+    if (!read) return say(ACCOUNTS_NOT_READ);
+    const press = placeAtPress({ shown: { id: asked.account?.id ?? null, state: asked.account?.state }, post: null, accounts: read.accounts, choices: readChoices(browserStorage(), owner), draftId: asked.draft.id });
+    if (!press.ok) {
+      // The dialog now names where it would go, for the next press.
+      return setDropping((open) => (open && open.at === asked.at && open.draft === asked.draft ? { ...open, account: press.place, problem: press.message } : open));
+    }
+    const result = await scheduleDropped(actionsFor(owner), asked.draft, asked.at, press.place);
     if (!result.ok) return say(result.message);
-    if (result.value.existed) alreadyScheduled(result.value.post, accountZone);
+    if (result.value.existed) alreadyScheduled(result.value.post, accountZone, owner);
     else scheduled(result.value.post, accountZone, owner);
     scheduledFromDrop.current = result.value.post.id;
     setDropping((open) => (open && open.at === asked.at ? null : open));
@@ -359,7 +394,7 @@ export function CalendarScreen() {
                     </Button>
                   }
                 >
-                  <p>Nothing was changed. Check your connection, then try again.</p>
+                  <p>Nothing was changed. Check your internet, then try again.</p>
                 </EmptyState>
               ) : null}
               {shown.status === 'ready' && name === 'month' ? (
@@ -379,6 +414,8 @@ export function CalendarScreen() {
           draft={dropping.draft}
           problem={dropping.problem}
           at={dropping.at}
+          account={dropping.account}
+          known={socialAccounts.length}
           zone={tz}
           now={now}
           onConfirm={confirmDrop}
@@ -398,6 +435,7 @@ export function CalendarScreen() {
           onOpenChange={(open) => (open ? undefined : setMoving(null))}
           mode="change_time"
           zone={tz}
+          note={testNetworkNote(moving.network, connectedCount, socialAccounts.length)}
           current={Date.parse(moving.publishAt)}
           onConfirm={confirmMove}
           onCloseAutoFocus={(event) => {

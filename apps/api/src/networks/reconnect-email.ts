@@ -1,0 +1,81 @@
+import { RULES } from '@builtiz/connectors/rules';
+import { accounts, authUsers, memberships, posts, socialAccounts, type Database } from '@builtiz/db';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import type { Email, Mailer } from '../sign-in/mailer.js';
+
+/**
+ * The email an account's owner gets, once, when a social account stops accepting Builtiz's sign-in. The app
+ * shows the same on every screen; this is for the person who is not looking at it. Words follow docs/ui-copy.md:
+ * the fact, whether anything was posted, the time with its city, and what to do. No handle in the subject.
+ */
+export function needsReconnectingEmail(input: {
+  to: string;
+  network: keyof typeof RULES;
+  handle: string;
+  cannotPost: boolean;
+  onHold: number;
+  at: Date;
+  timeZone: string | null;
+  link: string;
+}): Email {
+  const name = RULES[input.network].name;
+  const zone = input.timeZone ?? 'UTC';
+  const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
+  const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
+  // The first sentence: the fact, that nothing was posted since, and the time with its city.
+  const fact = input.cannotPost
+    ? `${name} says @${input.handle} can't post right now, so nothing was posted there after ${when} (${city}).`
+    : `${name} no longer accepts Builtiz's sign-in for @${input.handle}, so nothing was posted there after ${when} (${city}).`;
+  const held =
+    input.onHold === 0
+      ? 'No post is waiting.'
+      : `${input.onHold === 1 ? '1 post is on hold.' : `${input.onHold} posts are on hold.`} Each posts at its time once you reconnect. A post whose time passes first waits for you.`;
+  const next = input.cannotPost
+    ? `Check your account on ${name}, then reconnect it in Builtiz:`
+    : `Reconnect it in Builtiz. You need a new app password from ${name}, under "App passwords" in its settings:`;
+  return {
+    to: input.to,
+    subject: `${name} needs reconnecting`,
+    text: `${fact}\n\n${held}\n\n${next}\n\n${input.link}`,
+  };
+}
+
+/** Sends that email to every owner of the social account's account. A failure is logged and never thrown. */
+export async function emailNeedsReconnecting(db: Database, mailer: Mailer, appUrl: string, socialAccountId: string, now = new Date()): Promise<number> {
+  try {
+    const [account] = await db
+      .select({ row: socialAccounts, timeZone: accounts.timeZone })
+      .from(socialAccounts)
+      .innerJoin(accounts, eq(accounts.id, socialAccounts.accountId))
+      .where(eq(socialAccounts.id, socialAccountId));
+    if (!account || account.row.status !== 'needs_reconnecting') return 0;
+    const [held] = await db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(posts)
+      // The post whose send found the refusal is still being recorded at this moment: it counts too.
+      .where(and(eq(posts.socialAccountId, socialAccountId), inArray(posts.status, ['on_hold', 'publishing'])));
+    const owners = await db
+      .select({ email: authUsers.email })
+      .from(memberships)
+      .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
+      .where(and(eq(memberships.accountId, account.row.accountId), eq(memberships.role, 'owner')));
+    for (const owner of owners) {
+      await mailer.send(
+        needsReconnectingEmail({
+          to: owner.email,
+          network: account.row.network,
+          handle: account.row.handle,
+          cannotPost: account.row.problem === 'account_cannot_post',
+          onHold: held?.total ?? 0,
+          at: now,
+          timeZone: account.timeZone,
+          link: `${appUrl}/social-accounts?reconnect=${socialAccountId}`,
+        }),
+      );
+    }
+    return owners.length;
+  } catch (error) {
+    console.error(`[social-accounts] the email about a reconnect was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+    return 0;
+  }
+}

@@ -1,7 +1,9 @@
 import type { Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
-import { POST_NOW_SECONDS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SHORT_TEXT_LIMIT, UNDO_SECONDS } from '@builtiz/contracts';
-import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, type Database, type PostStatus, type TxDatabase } from '@builtiz/db';
+import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
+import { overLimit, RULES } from '@builtiz/connectors/rules';
+import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
+import { defaultFor, readConnected, readForNewPost } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 
 /**
@@ -24,13 +26,11 @@ const STATE: Record<Exclude<PostStatus, 'canceled'>, PostState> = {
   posted: 'posted',
   unconfirmed: 'checking',
   failed: 'failed',
+  on_hold: 'on_hold',
 };
 /** Not posted yet: the Scheduled list. */
 /** The Scheduled list: posts still on their way. Failed posts have their own list (`view=failed`). */
-const WAITING: PostStatus[] = ['scheduled', 'publishing', 'unconfirmed'];
-
-/** Counted as the database counts them, so an emoji is 1 or more, never a half. */
-const characters = (value: string) => Array.from(value).length;
+const WAITING: PostStatus[] = ['scheduled', 'publishing', 'unconfirmed', 'on_hold'];
 
 const ownPost = (accountId: string, id: string) => and(eq(posts.id, id), eq(posts.accountId, accountId));
 
@@ -42,6 +42,12 @@ const columns = {
   status: posts.status,
   publishAt: posts.publishAt,
   postedAt: posts.postedAt,
+  url: posts.url,
+  problem: posts.problem,
+  socialAccountId: posts.socialAccountId,
+  socialNetwork: socialAccounts.network,
+  socialHandle: socialAccounts.handle,
+  socialStatus: socialAccounts.status,
   // The person's newest words differ from the approved ones: they have changes not in the post yet.
   changed: sql<boolean>`coalesce(${draftTexts.text}, '') <> ${posts.text}`,
 };
@@ -54,6 +60,12 @@ type Row = {
   status: PostStatus;
   publishAt: Date;
   postedAt: Date | null;
+  url: string | null;
+  problem: string | null;
+  socialAccountId: string | null;
+  socialNetwork: SocialNetwork | null;
+  socialHandle: string | null;
+  socialStatus: SocialAccountStatus | null;
   changed: boolean;
 };
 
@@ -66,7 +78,14 @@ function toPost(row: Row): Post {
     state: STATE[row.status as Exclude<PostStatus, 'canceled'>],
     publishAt: row.publishAt.toISOString(),
     postedAt: row.postedAt?.toISOString() ?? null,
-    network: 'test',
+    network: row.socialNetwork ?? 'test',
+    socialAccount:
+      row.socialAccountId && row.socialNetwork && row.socialStatus
+        ? { id: row.socialAccountId, network: row.socialNetwork, handle: row.socialHandle ?? '', state: row.socialStatus }
+        : null,
+    url: row.url,
+    // Only our own codes are answered. A waiting note that no longer applies (a limit that has passed) is not one.
+    problem: (POST_PROBLEMS as readonly string[]).includes(row.problem ?? '') && row.status !== 'posted' ? (row.problem as PostProblem) : null,
     changed: row.changed,
   };
 }
@@ -76,6 +95,7 @@ function selectPosts(db: Reader) {
     .select(columns)
     .from(posts)
     .innerJoin(drafts, eq(drafts.id, posts.draftId))
+    .leftJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
     .leftJoin(draftTexts, and(eq(draftTexts.draftId, posts.draftId), eq(draftTexts.networkFamily, 'short')));
 }
 
@@ -100,11 +120,12 @@ export function refuseTime(publishAt: Date, now = Date.now()): string | undefine
   return undefined;
 }
 
-/** Why words cannot be posted, as a sentence, or undefined when they can. */
-export function refuseText(text: string): string | undefined {
+/** Why words cannot be posted on a network, as a sentence, or undefined when they can. The count is the network's own (packages/connectors, rules). */
+export function refuseText(text: string, network: PostNetwork = 'test'): string | undefined {
   if (text.trim() === '') return 'Write something first.';
-  const over = characters(text) - SHORT_TEXT_LIMIT;
-  if (over > 0) return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
+  const over = overLimit(network, text);
+  if (over > 0 && network === 'test') return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
+  if (over > 0) return over === 1 ? `Cut 1 character to post this on ${RULES[network].name}.` : `Cut ${over} characters to post this on ${RULES[network].name}.`;
   return undefined;
 }
 
@@ -116,7 +137,8 @@ export type ScheduleResult =
   | { kind: 'changed_elsewhere' }
   /** The draft's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
   | { kind: 'not_yet' }
-  | { kind: 'refused'; reason: string };
+  /** `more`: what to do, said after "Nothing was scheduled." */
+  | { kind: 'refused'; reason: string; more?: string };
 
 /**
  * Pressing Schedule: the approval. In one transaction the draft's row is locked (so two tabs pressing at
@@ -134,7 +156,13 @@ export async function schedule(
   accountId: string,
   draftId: string,
   /** `publishAt: 'now'` is Post now: the post waits `POST_NOW_SECONDS`, so the person can still undo it. */
-  input: { revision: number; publishAt: Date | 'now' },
+  /**
+   * `socialAccountId`: where it posts. An id: that social account (connected, or needing a reconnect: the post
+   * then waits on hold). `null`: the test network, refused once a social account could take the post, so a
+   * screen that still says "test network" never sends a post somewhere it did not name. Left out (a caller
+   * that names nothing): the oldest connected social account, else the oldest that needs reconnecting, else the test network.
+   */
+  input: { revision: number; publishAt: Date | 'now'; socialAccountId?: string | null },
 ): Promise<ScheduleResult> {
   return inTransaction(db, async ({ db: tx, executor }) => {
     const [draft] = await tx
@@ -145,27 +173,35 @@ export async function schedule(
       .for('update', { of: drafts });
     if (!draft) return { kind: 'not_found' };
     const existing = await readPostOfDraft(tx, accountId, draftId);
-    if (existing && existing.state !== 'failed') return { kind: 'existing', post: existing };
+    if (existing && existing.state !== 'failed' && existing.state !== 'on_hold') return { kind: 'existing', post: existing };
     if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
     const text = draft.text ?? '';
+    const usable = input.socialAccountId ? undefined : await defaultFor(tx, accountId);
+    if (input.socialAccountId === null && usable) return { kind: 'refused', reason: 'Your social accounts changed.', more: 'Check where this post goes, then try again.' };
+    const place = input.socialAccountId ? await readForNewPost(tx, accountId, input.socialAccountId) : usable;
+    if (input.socialAccountId && !place) return { kind: 'refused', reason: 'That social account is not connected.' };
     // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
     const publishAt = input.publishAt === 'now' ? sql<Date>`date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${POST_NOW_SECONDS})` : input.publishAt;
-    const reason = refuseText(text) ?? (input.publishAt === 'now' ? undefined : refuseTime(input.publishAt));
+    const reason = refuseText(text, place?.network ?? 'test') ?? (input.publishAt === 'now' ? undefined : refuseTime(input.publishAt));
     if (reason) return { kind: 'refused', reason };
     if (existing) {
       const setAside = await tx
         .update(posts)
         .set({ status: 'canceled', canceledAt: sql`now()` })
-        .where(and(ownPost(accountId, existing.id), eq(posts.status, 'failed'), nothingCanStillPost))
+        .where(and(ownPost(accountId, existing.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost))
         .returning({ id: posts.id });
       if (setAside.length === 0) return { kind: 'not_yet' };
     }
+    // A social account that needs reconnecting takes the post on hold: it posts at its time once the person
+    // reconnects, and has no job until then.
+    const waits = place && place.status !== 'connected';
+    const hold = waits ? { status: 'on_hold' as const, problem: place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting' } : {};
     const [row] = await tx
       .insert(posts)
-      .values({ accountId, draftId, text, publishAt })
+      .values({ accountId, draftId, text, publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold })
       .returning({ id: posts.id, publishAt: posts.publishAt });
     if (!row) throw new Error('Insert returned no row.');
-    await queue.schedulePublish(row.id, accountId, row.publishAt, executor);
+    if (!waits) await queue.schedulePublish(row.id, accountId, row.publishAt, executor);
     const post = await readPost(tx, accountId, row.id);
     if (!post) throw new Error('The new post could not be read back.');
     return { kind: 'created', post };
@@ -202,7 +238,8 @@ export async function changeTime(
     const [row] = await tx
       .update(posts)
       // A back-off wait from an earlier "not sent" belongs to the old time.
-      .set({ publishAt, notBefore: null })
+      // A back-off wait, and a wait a network asked for, belong to the old time.
+      .set({ publishAt, notBefore: null, problem: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still))
       .returning({ id: posts.id });
     if (!row) {
@@ -244,6 +281,8 @@ const nothingCanStillPost = sql`not exists (
     and a.phase <> 'abandoned'
     and a.outcome is distinct from 'rejected'
     and a.outcome is distinct from 'not_sent'
+    and a.outcome is distinct from 'auth'
+    and a.outcome is distinct from 'limited'
     and coalesce(a.armed_at, a.claimed_at) > now() - make_interval(mins => ${LATE_SUCCESS_MINUTES})
 )`;
 
@@ -251,12 +290,12 @@ export async function cancel(db: Database, accountId: string, id: string): Promi
   const [row] = await db
     .update(posts)
     .set({ status: 'canceled', canceledAt: sql`now()` })
-    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(eq(posts.status, 'failed'), nothingCanStillPost))))
+    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost))))
     .returning({ draftId: posts.draftId });
   if (row) return { kind: 'done', draftId: row.draftId };
   const post = await readPost(db, accountId, id);
   if (!post) return { kind: 'not_found' };
-  return post.state === 'failed' ? { kind: 'not_yet' } : { kind: 'too_late', post };
+  return post.state === 'failed' || post.state === 'on_hold' ? { kind: 'not_yet' } : { kind: 'too_late', post };
 }
 
 export type RestoreResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late' } | { kind: 'refused'; reason: string };
@@ -283,11 +322,20 @@ export async function restore(
     if (!canceled.recent || (await readPostOfDraft(tx, accountId, canceled.draftId))) return { kind: 'too_late' };
     // Its time may be close, but it must still be ahead: never post at a moment that has passed.
     if (!canceled.ahead) return { kind: 'refused', reason: 'That time has passed. Choose a later time.' };
+    // A post whose social account is not connected comes back on hold, with no job: it waits for the reconnect, as before.
+    const [place] = await tx
+      .select({ status: socialAccounts.status, problem: socialAccounts.problem })
+      .from(posts)
+      .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
+      .where(ownPost(accountId, id))
+      .for('share', { of: socialAccounts });
+    const waits = place !== undefined && place.status !== 'connected';
+    const held = place?.status === 'disconnected' ? 'disconnected' : place?.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
     await tx
       .update(posts)
-      .set({ status: 'scheduled', canceledAt: null })
+      .set({ status: waits ? 'on_hold' : 'scheduled', problem: waits ? held : null, canceledAt: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')));
-    await queue.schedulePublish(id, accountId, canceled.publishAt, executor);
+    if (!waits) await queue.schedulePublish(id, accountId, canceled.publishAt, executor);
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   });
 }
@@ -303,7 +351,7 @@ export type UpdateResult = ChangeResult | { kind: 'changed_elsewhere' };
 export async function updateText(db: Database, accountId: string, id: string, revision: number): Promise<UpdateResult> {
   return inTransaction(db, async ({ db: tx }) => {
     const [row] = await tx
-      .select({ status: posts.status, draftId: posts.draftId })
+      .select({ status: posts.status, draftId: posts.draftId, network: posts.network })
       .from(posts)
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update');
@@ -317,9 +365,32 @@ export async function updateText(db: Database, accountId: string, id: string, re
     if (!draft) return { kind: 'not_found' };
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const text = draft.text ?? '';
-    const reason = refuseText(text);
+    const reason = refuseText(text, row.network === 'fake' ? 'test' : (row.network as PostNetwork));
     if (reason) return { kind: 'refused', reason };
     await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
+    return { kind: 'done', post: (await readPost(tx, accountId, id))! };
+  });
+}
+
+/**
+ * Changes where a scheduled post goes: to one of the account's connected social accounts. Only while the
+ * post is `scheduled`, under its row lock, so the claim either waits and posts to the new account or came
+ * first and this is refused. The words must fit the new network.
+ */
+export async function changeSocialAccount(db: Database, accountId: string, id: string, socialAccountId: string): Promise<ChangeResult> {
+  return inTransaction(db, async ({ db: tx }) => {
+    const [row] = await tx
+      .select({ status: posts.status, text: posts.text })
+      .from(posts)
+      .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
+      .for('update');
+    if (!row) return { kind: 'not_found' };
+    if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
+    const place = await readConnected(tx, accountId, socialAccountId);
+    if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
+    const reason = refuseText(row.text, place.network);
+    if (reason) return { kind: 'refused', reason };
+    await tx.update(posts).set({ socialAccountId: place.id, network: place.network, postKey: null, problem: null, notBefore: null }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   });
 }

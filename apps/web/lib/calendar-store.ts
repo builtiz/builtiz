@@ -7,6 +7,7 @@ import { useSession } from './session-store';
 import { isTurnedOff } from './drafts-api';
 import { listPostRange } from './posts-api';
 import { needsWatching, POLL_MS } from './post-watch';
+import { postsSeen } from './posts-seen';
 
 /**
  * The Calendar's posts in the browser, as plain code with tests (calendar-store.test.ts).
@@ -89,6 +90,7 @@ function load(key: string, quiet: boolean): void {
       const kept = entry.posts.filter((post) => newer.has(post.id));
       const posts = [...answer.posts.filter((post) => !newer.has(post.id)), ...kept].sort(byTime);
       Object.assign(entry, { status: 'ready', posts, complete: answer.complete, stale: false, readAt: Date.now() });
+      postsSeen(answer.posts);
       changed(key, entry);
       planPoll();
     },
@@ -107,10 +109,26 @@ export function reloadRange(from: number, to: number, account: string | null = c
   load(keyOf(account, from, to), false);
 }
 
-/** A post was made, changed or read here: its row moves to its place in every range that holds its time, and leaves the others. */
-export function calendarPostChanged(post: PostSummary): void {
-  changedAt.set(post.id, ++clock);
+/**
+ * Posts changed in a way no one row here can say (a social account was connected or disconnected): the ranges on
+ * screen are read again behind their posts, and every other range the next time it is shown.
+ */
+export function refreshCalendar(): void {
+  for (const [key, entry] of entries) {
+    if (entry.listeners.size > 0 && entry.status === 'ready') load(key, true);
+    else entry.readAt = 0;
+  }
+}
+
+/**
+ * A post was made, changed or read here: its row moves to its place in every range that holds its time, and
+ * leaves the others. `forAccount`: the account the action that brings this row started for. A row for another
+ * account than the one signed in now is refused: one account's posts never enter another's ranges.
+ */
+export function calendarPostChanged(post: PostSummary, forAccount?: string | null): void {
   const account = currentAccount();
+  if (forAccount !== undefined && forAccount !== account) return;
+  changedAt.set(post.id, ++clock);
   for (const [key, entry] of entries) {
     // A post is one account's: another account's ranges never take it.
     if (entry.account !== account) continue;

@@ -1,4 +1,6 @@
 import { Suspense, type ReactNode } from 'react';
+import { ConnectDialogHost } from '@/components/connect-dialog-host';
+import { ReconnectBanner } from '@/components/reconnect-banner';
 import { SessionGate } from '@/components/session-gate';
 import { SideMenu } from '@/components/side-menu';
 
@@ -12,8 +14,12 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <SideMenu />
         </Suspense>
         <main id="main" className="flex min-w-0 flex-1 flex-col gap-3 p-3 md:py-3.5 md:pr-4 md:pl-1">
+          {/* Seen from every place: a social account that needs reconnecting holds its posts until the person acts. */}
+          <ReconnectBanner />
           {children}
         </main>
+        {/* The one connect form: it opens over the place the person is in, and loads its code only then. */}
+        <ConnectDialogHost />
       </div>
     </SessionGate>
   );

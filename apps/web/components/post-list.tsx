@@ -11,10 +11,15 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { rowAfterKey } from '../lib/draft-list';
 import { actionsFor, moveToDraftsWithUndo, changeTimeWithUndo } from '../lib/post-actions';
 import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts } from '../lib/posts-store';
+import { missedNotice, SCHEDULING } from '../lib/missed-posts';
 import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
+import { giveNewTimesNow, useGivingNewTimes } from '../lib/social-post-actions';
+import { connectedOf, needsYou, rowNote, testNetworkNote } from '../lib/social-accounts';
+import { useSocialAccounts } from '../lib/social-accounts-store';
 import { aheadGroup, pastGroup, rowWords, zoneSentence } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
 import { EmptyState } from './empty-state';
+import { PostNetwork } from './network-mark';
 import { Notice } from './notice';
 import { StateBadge } from './post-state';
 import { ScheduleSheet } from './schedule-sheet-lazy';
@@ -28,7 +33,12 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
   const { list, now } = usePosts(view);
   const searching = usePostCounts().search.trim() !== '';
   const zone = useTimeZone();
+  const social = useSocialAccounts();
+  const connectedCount = connectedOf(social.accounts).length;
   const { status, posts, next, loadingMore, stale } = list;
+  const giving = useGivingNewTimes();
+  // The missed posts in the rows held, never while a search narrows them: the press acts on exactly those.
+  const missed = view === 'scheduled' && status === 'ready' ? missedNotice(posts, searching) : null;
   const ref = useRef<HTMLUListElement>(null);
   const [keyRow, setKeyRow] = useState<string | null>(null);
   const [moving, setMoving] = useState<PostSummary | null>(null);
@@ -74,10 +84,26 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
 
   return (
     <>
-      {view === 'scheduled' ? (
+      {/* Only while it is true: once a social account is connected, each row names where its post goes. */}
+      {view === 'scheduled' && social.status === 'ready' && social.accounts.length === 0 ? (
         <div className="flex flex-col gap-2 p-2.5 pb-0">
           <Notice tone="note" role="status">
             {NO_SOCIAL_ACCOUNT}
+          </Notice>
+        </div>
+      ) : null}
+      {/* Posts whose time passed while they waited: one press gives each the next open time (lib/missed-posts.ts). */}
+      {missed ? (
+        <div className="flex flex-col gap-2 p-2.5 pb-0">
+          <Notice
+            role="status"
+            actions={
+              <Button variant="outline" size="sm" aria-disabled={giving || undefined} className="max-w-full pointer-coarse:h-11 aria-disabled:cursor-wait aria-disabled:opacity-60" onClick={() => void giveNewTimesNow(zone.account, zone.shown, { posts: missed.posts })}>
+                {giving ? SCHEDULING : missed.button}
+              </Button>
+            }
+          >
+            {missed.words}
           </Notice>
         </div>
       ) : null}
@@ -105,7 +131,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
             </Button>
           }
         >
-          <p>Nothing was changed. Check your connection, then try again.</p>
+          <p>Nothing was changed. Check your internet, then try again.</p>
         </EmptyState>
       ) : null}
       {status === 'turned_off' ? (
@@ -159,6 +185,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
               const open = post.draftId === openDraftId;
               const inTabOrder = post.id === tabRow ? 0 : -1;
               const actions = rowActions(post.state);
+              const note = rowNote(post);
               return [
                 startsGroup ? (
                   <li key={`group-${group}`} role="presentation" className="px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
@@ -183,10 +210,11 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     <span className="truncate font-semibold">{post.title || 'Untitled post'}</span>
                     <span className="truncate text-ink-secondary">{post.excerpt}</span>
                     <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <StateBadge state={post.state} />
+                      <StateBadge state={post.state} needsYou={needsYou(post)} />
                       {post.changed && post.state === 'scheduled' ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
-                      {post.state === 'failed' ? <span className="text-xs text-ink-secondary">Nothing was posted.</span> : null}
+                      <PostNetwork post={post} />
                     </span>
+                    {note ? <span className="text-xs text-ink-secondary">{note}</span> : null}
                   </Link>
                   {actions.length > 0 ? (
                     <DropdownMenu>
@@ -240,6 +268,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           onOpenChange={(open) => (open ? undefined : setMoving(null))}
           mode="change_time"
           zone={zone.shown}
+          note={testNetworkNote(moving.network, connectedCount, social.accounts.length)}
           current={Date.parse(moving.publishAt)}
           onConfirm={confirmMove}
           onCloseAutoFocus={(event) => {

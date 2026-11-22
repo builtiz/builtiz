@@ -2,7 +2,7 @@ import type { Post } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
 import { ownedBy, NotThisAccount } from './owned-work';
-import { postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
+import { PLACE_NOT_SHOWN, PLACE_NOT_SHOWN_NOW, changeAccount, changeAccountOnScreen, LONGEST_TIMER_MS, nextTimerWait, postingSoonWords, postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, heldInsteadOfPosting, placeAtPress, placed, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
@@ -17,6 +17,9 @@ const post = (more: Partial<Post> = {}): Post => ({
   publishAt: new Date(LATER).toISOString(),
   postedAt: null,
   network: 'test',
+  socialAccount: null,
+  url: null,
+  problem: null,
   changed: false,
   ...more,
 });
@@ -65,6 +68,10 @@ function setUp(api: Partial<ActionApi> = {}) {
     restore: vi.fn(async (id) => {
       calls.push(`restore ${id}`);
       return post();
+    }),
+    changeSocialAccount: vi.fn(async (id, socialAccountId) => {
+      calls.push(`account ${id} ${socialAccountId}`);
+      return post({ network: 'bluesky', socialAccount: { id: socialAccountId, network: 'bluesky', handle: 'demo.bsky.social', state: 'connected' } });
     }),
     ...api,
   };
@@ -232,6 +239,19 @@ describe('the words after an action', () => {
 
   it('name the time with its city', () => {
     expect(scheduledSentence(post(), LA, NOW)).toBe('Scheduled for Sun, Nov 22, 9:00 AM (Los Angeles time).');
+    // A post on a social account names its network.
+    expect(scheduledSentence(post({ network: 'bluesky' }), LA, NOW)).toBe('Scheduled for Sun, Nov 22, 9:00 AM (Los Angeles time) on Bluesky.');
+    // A post that went on hold at once never says "Scheduled".
+    expect(scheduledSentence({ ...post(), state: 'on_hold', network: 'bluesky' }, LA, NOW)).toBe('On hold until you reconnect Bluesky. It then posts on Sun, Nov 22, 9:00 AM (Los Angeles time).');
+    expect(scheduledSentence({ ...post(), state: 'on_hold', network: 'bluesky', problem: 'needs_reconnecting' }, LA, NOW)).toBe('On hold until you reconnect Bluesky. It then posts on Sun, Nov 22, 9:00 AM (Los Angeles time).');
+  });
+
+  it('never promise that a reconnect helps when the network blocks the account', () => {
+    const blocked = { ...post(), state: 'on_hold' as const, network: 'bluesky' as const, problem: 'account_cannot_post' as const };
+    expect(scheduledSentence(blocked, LA, NOW)).toBe("On hold. Bluesky says this account can't post right now.");
+    expect(heldInsteadOfPosting(blocked)).toBe("On hold. Bluesky says this account can't post right now. Nothing was posted.");
+    expect(heldInsteadOfPosting({ network: 'bluesky', problem: 'needs_reconnecting' })).toBe('On hold until you reconnect Bluesky. Nothing was posted.');
+    expect(heldInsteadOfPosting({ network: 'bluesky' })).toBe('On hold until you reconnect Bluesky. Nothing was posted.');
   });
 
   it('say what was already true when Schedule found an earlier post, and that nothing was done', () => {
@@ -333,8 +353,10 @@ describe('Post now', () => {
     const result = await postNow(deps, saver({}));
     expect(result.ok).toBe(true);
     expect(calls).toEqual(['schedule d1 3 now']);
-    expect(deps.api.schedule).toHaveBeenCalledWith('d1', { revision: 3, now: true });
+    expect(deps.api.schedule).toHaveBeenCalledWith('d1', { revision: 3, now: true, socialAccountId: null });
     expect(POSTING_SOON).toBe('Posting in 15 seconds.');
+    expect(postingSoonWords(post())).toBe('Posting in 15 seconds.');
+    expect(postingSoonWords(post({ network: 'bluesky' }))).toBe('Posting on Bluesky in 15 seconds.');
   });
 
   it('keeps the draft checks: words that cannot be posted, or a save that did not land, post nothing', async () => {
@@ -387,5 +409,275 @@ describe('a post about to be posted', () => {
   it('is not asked of a post that is not waiting, or of no post', () => {
     expect(msUntilSoon(post('posted'), at)).toBeNull();
     expect(msUntilSoon(null, at)).toBeNull();
+  });
+});
+
+const BLUESKY = { id: 'sa-1', network: 'bluesky' as const };
+const account = (state: 'connected' | 'needs_reconnecting' | 'disconnected') => ({ id: 'sa-1', network: 'bluesky' as const, handle: 'demo.bsky.social', state });
+
+describe('a new draft scheduled before its first save', () => {
+  it('is saved by the press, and scheduled under the id that save gave it', async () => {
+    const { deps, calls } = setUp();
+    const fresh = saver({ id: null, exists: false, saveState: 'unsaved', revision: null }, { id: 'd-new', exists: true, saveState: 'saved', revision: 1 });
+    expect(await scheduleDraft(deps, fresh, LATER)).toMatchObject({ ok: true });
+    expect(calls).toEqual([`schedule d-new 1 ${new Date(LATER).toISOString()}`]);
+    const again = saver({ id: null, exists: false, saveState: 'unsaved', revision: null }, { id: 'd-new', exists: true, saveState: 'saved', revision: 1 });
+    expect(await postNow(deps, again)).toMatchObject({ ok: true });
+    expect(calls.at(-1)).toBe('schedule d-new 1 now');
+  });
+});
+
+describe('where a post goes', () => {
+  it('Schedule and Post now always say where: the social account shown, or null for the test network, never left out', async () => {
+    const { deps } = setUp();
+    await scheduleDraft(deps, saver({}), LATER, BLUESKY);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountId: 'sa-1' });
+    await postNow(deps, saver({}), BLUESKY);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, now: true, socialAccountId: 'sa-1' });
+    // The test network is named too, as null: the API then never chooses an account connected meanwhile.
+    await scheduleDraft(deps, saver({}), LATER);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountId: null });
+    await scheduleDraft(deps, saver({}), LATER, null);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountId: null });
+    await postNow(deps, saver({}));
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, now: true, socialAccountId: null });
+    await postNow(deps, saver({}), null);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, now: true, socialAccountId: null });
+    for (const [, input] of vi.mocked(deps.api.schedule).mock.calls) expect(Object.keys(input)).toContain('socialAccountId');
+    expect(placed(null)).toEqual({ socialAccountId: null });
+    expect(placed(BLUESKY)).toEqual({ socialAccountId: 'sa-1' });
+  });
+
+  it('Schedule again names the place the same way: null on the test network, the id otherwise', async () => {
+    const { deps } = setUp();
+    await scheduleDraft(deps, saver({ post: post({ state: 'failed' }) }), LATER, null);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountId: null });
+    await scheduleDraft(deps, saver({ post: post({ state: 'failed', network: 'bluesky' }) }), LATER, BLUESKY);
+    expect(deps.api.schedule).toHaveBeenLastCalledWith('d1', { revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountId: 'sa-1' });
+  });
+
+  it('a refusal shows the API sentence and reads the social accounts again, so the chip corrects itself', async () => {
+    const CHANGED = 'Your social accounts changed. Nothing was scheduled. Check where this post goes, then try again.';
+    const { deps } = setUp({ schedule: vi.fn(async () => Promise.reject(new Refused(CHANGED))) });
+    const reread = vi.fn();
+    const watched = { ...deps, scheduleRefused: reread };
+    expect(await scheduleDraft(watched, saver({}), LATER, null)).toEqual({ ok: false, message: CHANGED });
+    expect(reread).toHaveBeenCalledTimes(1);
+    expect(await postNow(watched, saver({}), null)).toEqual({ ok: false, message: CHANGED });
+    expect(reread).toHaveBeenCalledTimes(2);
+    // Nothing is read again when the call worked, or when nothing was sent.
+    const fine = setUp();
+    const quiet = vi.fn();
+    await scheduleDraft({ ...fine.deps, scheduleRefused: quiet }, saver({}), LATER, null);
+    await postNow({ ...fine.deps, scheduleRefused: quiet }, saver({ text: '' }), null);
+    expect(quiet).not.toHaveBeenCalled();
+  });
+
+  it('counts the text by the rules of the network it goes to: 300 as people see them on Bluesky, 280 on the test network', async () => {
+    expect(refuseText('a'.repeat(300), 'bluesky')).toBeNull();
+    // On a social account the sentence names the network, as the API's does.
+    expect(refuseText('a'.repeat(301), 'bluesky')).toBe('Cut 1 character to post this on Bluesky.');
+    expect(refuseText('a'.repeat(312), 'bluesky')).toBe('Cut 12 characters to post this on Bluesky.');
+    // A family emoji is 1 character as a person sees it, and several as the test network counts.
+    expect(refuseText('👨‍👩‍👧'.repeat(301), 'bluesky')).toBe('Cut 1 character to post this on Bluesky.');
+    expect(refuseText('👨‍👩‍👧'.repeat(100), 'bluesky')).toBeNull();
+    expect(refuseText('a'.repeat(290), 'test')).toBe('Cut 10 characters to post this.');
+    const { deps, calls } = setUp();
+    expect(await scheduleDraft(deps, saver({ text: 'a'.repeat(290) }), LATER, BLUESKY)).toMatchObject({ ok: true });
+    expect(await scheduleDraft(deps, saver({ text: 'a'.repeat(290) }), LATER)).toEqual({ ok: false, message: 'Cut 10 characters to post this. Nothing was scheduled.' });
+    expect(await postNow(deps, saver({ text: 'a'.repeat(301) }), BLUESKY)).toEqual({ ok: false, message: 'Cut 1 character to post this on Bluesky. Nothing was posted.' });
+    expect(await updateFromDraft(deps, saver({ text: 'a'.repeat(290) }), 'p1', 'bluesky')).toMatchObject({ ok: true });
+    expect(calls.filter((call) => call.startsWith('schedule'))).toHaveLength(1);
+  });
+
+  it('changes a scheduled post to another social account, and shows the API sentence when it is too late', async () => {
+    const { deps, calls } = setUp();
+    expect(await changeAccount(deps, 'p1', 'sa-2')).toMatchObject({ ok: true, value: { network: 'bluesky', socialAccount: { id: 'sa-2' } } });
+    expect(calls).toEqual(['account p1 sa-2']);
+    const late = setUp({ changeSocialAccount: async () => Promise.reject(new Refused('Builtiz is posting this now. Nothing was changed.')) });
+    expect(await changeAccount(late.deps, 'p1', 'sa-2')).toEqual({ ok: false, message: 'Builtiz is posting this now. Nothing was changed.' });
+    const silent = setUp({ changeSocialAccount: async () => Promise.reject(new Error('offline')) });
+    expect(await changeAccount(silent.deps, 'p1', 'sa-2')).toEqual({ ok: false, message: 'Builtiz did not answer. The post was not changed. Try again.' });
+  });
+});
+
+describe('the place at the press', () => {
+  const NONE = { last: null, drafts: {} };
+  const CHANGED = 'Your social accounts changed. Nothing was scheduled. Check where this post goes, then try again.';
+  const CHANGED_NOW = 'Your social accounts changed. Nothing was posted. Check where this post goes, then try again.';
+  const row = (id: string, state: 'connected' | 'needs_reconnecting' | 'disconnected' = 'connected') => ({ id, state, network: 'bluesky' as const });
+  const press = (shown: Parameters<typeof placeAtPress>[0]['shown'], accounts: ReturnType<typeof row>[], more: Partial<Parameters<typeof placeAtPress>[0]> = {}) =>
+    placeAtPress({ shown, post: null, accounts, choices: NONE, draftId: 'd1', ...more });
+
+  it('sends where the chip showed when the accounts just read give the same place', () => {
+    expect(press({ id: null }, [])).toEqual({ ok: true, place: null });
+    expect(press({ id: 'sa-1', state: 'connected' }, [row('sa-1')])).toEqual({ ok: true, place: row('sa-1') });
+    expect(press({ id: 'sa-1' }, [row('sa-1')])).toEqual({ ok: true, place: row('sa-1') });
+    // An account that needed reconnecting when the chip showed it still does: the post waits on hold, as the chip said.
+    expect(press({ id: 'sa-1', state: 'needs_reconnecting' }, [row('sa-1', 'needs_reconnecting')])).toMatchObject({ ok: true });
+    // The account picked in the chip is where it goes.
+    expect(press({ id: 'sa-2', state: 'connected' }, [row('sa-1'), row('sa-2')], { picked: 'sa-2' })).toEqual({ ok: true, place: row('sa-2') });
+  });
+
+  it('sends nothing while the chip is not shown yet', () => {
+    // Nothing changed: the accounts were only still being read, and the sentence says that.
+    expect(press(null, [])).toEqual({ ok: false, place: null, message: PLACE_NOT_SHOWN });
+    expect(press(null, [row('sa-1')])).toEqual({ ok: false, place: row('sa-1'), message: PLACE_NOT_SHOWN });
+    expect(press(null, [row('sa-1')], { now: true })).toEqual({ ok: false, place: row('sa-1'), message: PLACE_NOT_SHOWN_NOW });
+  });
+
+  it('sends nothing when an account was connected meanwhile: the chip showed the test network', () => {
+    expect(press({ id: null }, [row('sa-1')])).toEqual({ ok: false, place: row('sa-1'), message: CHANGED });
+    expect(press({ id: null }, [row('sa-1')], { now: true })).toEqual({ ok: false, place: row('sa-1'), message: CHANGED_NOW });
+  });
+
+  it('sends nothing when the account shown was disconnected meanwhile', () => {
+    expect(press({ id: 'sa-1', state: 'connected' }, [row('sa-1', 'disconnected')])).toEqual({ ok: false, place: null, message: CHANGED });
+    expect(press({ id: 'sa-1', state: 'connected' }, [])).toEqual({ ok: false, place: null, message: CHANGED });
+    // Another account takes its place: still not the one shown.
+    expect(press({ id: 'sa-1', state: 'connected' }, [row('sa-1', 'disconnected'), row('sa-2')])).toEqual({ ok: false, place: row('sa-2'), message: CHANGED });
+  });
+
+  it('sends nothing when the account shown now needs reconnecting: the post would wait on hold, which the chip did not say', () => {
+    expect(press({ id: 'sa-1', state: 'connected' }, [row('sa-1', 'needs_reconnecting')])).toEqual({ ok: false, place: row('sa-1', 'needs_reconnecting'), message: CHANGED });
+    expect(press({ id: 'sa-1', state: 'connected' }, [row('sa-1', 'needs_reconnecting')], { now: true }).ok).toBe(false);
+    // With another connected account the place itself moves there.
+    expect(press({ id: 'sa-1', state: 'connected' }, [row('sa-1', 'needs_reconnecting'), row('sa-2')])).toEqual({ ok: false, place: row('sa-2'), message: CHANGED });
+  });
+});
+
+describe('a post on hold', () => {
+  const held = (state: 'connected' | 'needs_reconnecting' | 'disconnected') => post({ state: 'on_hold', network: 'bluesky', socialAccount: account(state), problem: state === 'disconnected' ? 'disconnected' : 'needs_reconnecting' });
+
+  it('waits for its social account: no main button, Move to drafts in the menu, and its words are read-only', () => {
+    for (const state of ['needs_reconnecting', 'disconnected'] as const) {
+      expect(paneActions(snapshot({ post: held(state) }))).toEqual({ main: null, menu: ['move_to_drafts'], changed: false });
+      expect(postPane(snapshot({ post: held(state) }))).toEqual({ editable: false, text: 'Hello', unposted: null, copy: false });
+    }
+  });
+
+  it('is scheduled again like a failed post once its social account is connected again: its time passed while it waited', () => {
+    expect(paneActions(snapshot({ post: held('connected') }))).toEqual({ main: 'schedule_again', menu: ['move_to_drafts'], changed: false });
+    expect(postPane(snapshot({ post: held('connected'), text: 'Newer' }))).toEqual({ editable: true, text: 'Newer', unposted: null, copy: false });
+  });
+
+  it('set to another connected account in its chip, it is scheduled again for that one, with the words on screen', () => {
+    expect(paneActions(snapshot({ post: held('needs_reconnecting') }), true)).toEqual({ main: 'schedule_again', menu: ['move_to_drafts'], changed: false });
+    expect(postPane(snapshot({ post: held('needs_reconnecting'), text: 'Newer' }), true)).toEqual({ editable: true, text: 'Newer', unposted: null, copy: false });
+    expect(paneActions(snapshot({ post: held('disconnected') }), true).main).toBe('schedule_again');
+    // Only a post on hold: a scheduled or a posted one is not changed by it.
+    expect(paneActions(snapshot({ post: post() }), true).main).toBe('change_time');
+    expect(postPane(snapshot({ post: post({ state: 'posted' }) }), true).editable).toBe(false);
+  });
+
+  it('Schedule again and Post now send the account it was set to', async () => {
+    const { deps } = setUp();
+    await scheduleDraft(deps, saver({ post: held('needs_reconnecting') }), LATER, { id: 'sa-2', network: 'bluesky' });
+    expect(vi.mocked(deps.api.schedule).mock.calls[0]![1]).toMatchObject({ socialAccountId: 'sa-2' });
+    await postNow(deps, saver({ post: held('needs_reconnecting') }), { id: 'sa-2', network: 'bluesky' });
+    expect(vi.mocked(deps.api.schedule).mock.calls[1]![1]).toEqual({ revision: 3, now: true, socialAccountId: 'sa-2' });
+  });
+
+  it('names draft words it does not have, and offers a copy, while it waits', () => {
+    expect(postPane(snapshot({ post: held('needs_reconnecting'), text: 'Newer' }))).toEqual({
+      editable: false,
+      text: 'Hello',
+      unposted: 'This post is on hold with its earlier text. Your changes are not in it.',
+      copy: true,
+    });
+  });
+
+  it('offers Move to drafts in a row, never Change time: it has no time to change until it is scheduled again', () => {
+    expect(rowActions('on_hold')).toEqual(['move_to_drafts']);
+  });
+
+  it('has nothing to offer on leaving: only a scheduled post takes an Update', () => {
+    expect(unappliedOnLeaving(snapshot({ post: held('needs_reconnecting'), text: 'Newer' }), LATER, NOW)).toBeNull();
+  });
+});
+
+describe('a timer for a post far ahead', () => {
+  it('is never set for longer than a browser keeps, so it does not fire at once', () => {
+    const DAY = 24 * 3_600_000;
+    expect(LONGEST_TIMER_MS).toBe(2_147_483_647);
+    expect(nextTimerWait(40 * DAY)).toBe(LONGEST_TIMER_MS);
+    expect(nextTimerWait(LONGEST_TIMER_MS + 1)).toBe(LONGEST_TIMER_MS);
+    expect(nextTimerWait(20 * DAY)).toBe(20 * DAY);
+    expect(nextTimerWait(0)).toBe(0);
+    expect(nextTimerWait(-5)).toBe(0);
+  });
+
+  it('a post 40 days ahead is not "about to be posted": the wait is set again each time it fires, until its time is near', () => {
+    const DAY = 24 * 3_600_000;
+    const at = NOW + 40 * DAY;
+    const far = { state: 'scheduled' as const, publishAt: new Date(at).toISOString() };
+    let now = NOW;
+    let fired = 0;
+    for (;;) {
+      const wait = msUntilSoon(far, now);
+      if (wait === 0) break;
+      expect(wait).toBeGreaterThan(0);
+      now += nextTimerWait(wait!);
+      fired += 1;
+      expect(fired).toBeLessThan(5);
+    }
+    // 40 days is more than one timer keeps: it took 2, and "soon" is true only 20 seconds before the time.
+    expect(fired).toBe(2);
+    expect(now).toBe(at - SOON_MS);
+  });
+});
+
+describe('an answer that arrives after another account signed in', () => {
+  const second = { id: 'sa-2', network: 'bluesky' as const, handle: 'second.bsky.social', state: 'connected' as const };
+  const onScreen = (theirs: () => boolean) => {
+    const shown: Array<string | null> = [];
+    return { shown, show: (p: Post) => void shown.push(p.socialAccount?.id ?? null), stillTheirs: theirs };
+  };
+
+  it('a changed social account shows at once, then as the API answered', async () => {
+    const { deps } = setUp();
+    const screen = onScreen(() => true);
+    expect(await changeAccountOnScreen(deps, screen, post(), second)).toBeNull();
+    expect(screen.shown).toEqual(['sa-2', 'sa-2']);
+  });
+
+  it('a refused change puts the post back as it was, with the API sentence', async () => {
+    const { deps } = setUp({ changeSocialAccount: async () => Promise.reject(new Refused('Builtiz is posting this now. Nothing was changed.')) });
+    const screen = onScreen(() => true);
+    expect(await changeAccountOnScreen(deps, screen, post(), second)).toBe('Builtiz is posting this now. Nothing was changed.');
+    expect(screen.shown).toEqual(['sa-2', null]);
+  });
+
+  it('touches no list: neither the answer nor the put-back is shown once the account changed', async () => {
+    let signedIn = 'acc-1';
+    const theirs = () => signedIn === 'acc-1';
+    // The answer arrives after the account changed.
+    let answer: (p: Post) => void = () => undefined;
+    const slow = setUp({ changeSocialAccount: () => new Promise<Post>((resolve) => void (answer = resolve)) });
+    const screen = onScreen(theirs);
+    const waiting = changeAccountOnScreen(slow.deps, screen, post(), second);
+    expect(screen.shown).toEqual(['sa-2']);
+    signedIn = 'acc-2';
+    answer(post({ network: 'bluesky', socialAccount: second }));
+    await waiting;
+    expect(screen.shown).toEqual(['sa-2']);
+    // The same for a refusal: the first account's post is not put back into the second account's lists.
+    signedIn = 'acc-1';
+    let refuse: (problem: Error) => void = () => undefined;
+    const refused = setUp({ changeSocialAccount: () => new Promise<Post>((_resolve, reject) => void (refuse = reject)) });
+    const other = onScreen(theirs);
+    const late = changeAccountOnScreen(refused.deps, other, post(), second);
+    signedIn = 'acc-2';
+    refuse(new Refused('Builtiz is posting this now. Nothing was changed.'));
+    expect(await late).toBe('Builtiz is posting this now. Nothing was changed.');
+    expect(other.shown).toEqual(['sa-2']);
+  });
+
+  it('sends and shows nothing when the account already changed before the press', async () => {
+    const { deps, calls } = setUp();
+    const screen = onScreen(() => false);
+    expect(await changeAccountOnScreen(deps, screen, post(), second)).toBe('Builtiz did not answer. The post was not changed. Try again.');
+    expect(screen.shown).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });

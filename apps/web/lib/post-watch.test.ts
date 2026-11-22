@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { nextSettleCheck, SETTLE_EVERY_MS, SETTLE_TRIES } from './post-watch';
 
 const NOW = Date.parse('2026-11-22T20:00:00Z');
-const post = (state: 'scheduled' | 'posting' | 'checking' | 'posted' | 'failed', secondsAhead = 15) => ({ state, publishAt: new Date(NOW + secondsAhead * 1000).toISOString() });
+const post = (state: 'scheduled' | 'posting' | 'checking' | 'posted' | 'failed' | 'on_hold', secondsAhead = 15) => ({ state, publishAt: new Date(NOW + secondsAhead * 1000).toISOString() });
 
 describe('reading one post after Post now', () => {
   it('first just after its time, then every few seconds while it is posting or checked', () => {
@@ -16,6 +16,8 @@ describe('reading one post after Post now', () => {
   it('stops once it is posted or failed, when it is gone (Undo), and after a few tries', () => {
     expect(nextSettleCheck(post('posted'), NOW, 1)).toBeNull();
     expect(nextSettleCheck(post('failed'), NOW, 1)).toBeNull();
+    // On hold: it waits for the person to reconnect, not for the clock.
+    expect(nextSettleCheck(post('on_hold'), NOW, 1)).toBeNull();
     expect(nextSettleCheck(null, NOW, 0)).toBeNull();
     expect(nextSettleCheck(post('posting'), NOW, SETTLE_TRIES)).toBeNull();
   });

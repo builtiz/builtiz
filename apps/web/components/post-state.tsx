@@ -8,15 +8,20 @@ export const STATE_WORDS: Record<PostState, string> = {
   posted: 'Posted',
   checking: 'Checking',
   failed: 'Failed',
+  on_hold: 'On hold',
 };
 
-/** The colour pair of each state. Checking is grey: Builtiz is making sure, and the person has nothing to do. */
-export const STATE_TONE: Record<PostState, 'scheduled' | 'posted' | 'not-posted' | 'secondary'> = {
+/**
+ * The colour pair of each state. Checking is grey: Builtiz is making sure, and the person has nothing to do. On
+ * hold is peach, the pair of "only the person can settle it": the post waits for them to reconnect.
+ */
+export const STATE_TONE: Record<PostState, 'scheduled' | 'posted' | 'not-posted' | 'secondary' | 'needs-you'> = {
   scheduled: 'scheduled',
   posting: 'scheduled',
   posted: 'posted',
   checking: 'secondary',
   failed: 'not-posted',
+  on_hold: 'needs-you',
 };
 
 /** The fill and text of a small mark in a state's colour (a Month chip). */
@@ -26,6 +31,7 @@ export const STATE_FILL: Record<PostState, string> = {
   posted: 'bg-posted text-posted-foreground',
   checking: 'bg-accent text-ink-secondary',
   failed: 'bg-not-posted text-not-posted-foreground',
+  on_hold: 'bg-needs-you text-needs-you-foreground',
 };
 
 /** A dot in a state's colour, for a day of the month on a phone. Its words are beside it, for screen readers. */
@@ -35,9 +41,13 @@ export const STATE_DOT: Record<PostState, string> = {
   posted: 'bg-posted-foreground',
   checking: 'bg-muted-foreground',
   failed: 'bg-not-posted-foreground',
+  on_hold: 'bg-needs-you-foreground',
 };
 
-/** A post's state in words, as a badge. */
-export function StateBadge({ state }: { state: PostState }) {
-  return <Badge variant={STATE_TONE[state]}>{STATE_WORDS[state]}</Badge>;
+/** The glossary's word for a post only the person can settle: one on hold whose time passed (lib/social-accounts.ts `needsYou`). */
+export const NEEDS_YOU = 'Needs you';
+
+/** A post's state in words, as a badge. `needsYou`: a post on hold past its time says "Needs you", so two kinds of waiting never look the same. */
+export function StateBadge({ state, needsYou = false }: { state: PostState; needsYou?: boolean }) {
+  return <Badge variant={STATE_TONE[state]}>{needsYou ? NEEDS_YOU : STATE_WORDS[state]}</Badge>;
 }

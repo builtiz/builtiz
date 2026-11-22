@@ -28,6 +28,9 @@ const row = (id: string, hoursAhead: number, more: Partial<PostSummary> = {}): P
   publishAt: new Date(NOW + hoursAhead * HOUR).toISOString(),
   postedAt: null,
   network: 'test',
+  socialAccount: null,
+  url: null,
+  problem: null,
   changed: false,
   ...more,
 });
@@ -224,6 +227,19 @@ describe('the Calendar posts', () => {
     await flush();
     expect(store.readForTest('acc-1', WEEK.from, WEEK.to).posts).toEqual([]);
     w.unsubscribe();
+  });
+
+  it('a row for another account than the one signed in now is refused', async () => {
+    const mine = watch(WEEK);
+    calls[0]!.answer({ posts: [row('b', 40)], complete: true });
+    await flush();
+    // An answer that started for another account arrives while acc-1 is signed in here.
+    store.calendarPostChanged(row('a', 30), 'acc-2');
+    store.calendarPostChanged(row('b', 50), 'acc-2');
+    expect(mine.range.posts.map((p) => [p.id, p.publishAt])).toEqual([['b', row('b', 40).publishAt]]);
+    store.calendarPostChanged(row('a', 30), 'acc-1');
+    expect(mine.range.posts.map((p) => p.id)).toEqual(['a', 'b']);
+    mine.unsubscribe();
   });
 
   it('a change made here never reaches the ranges of another account', async () => {

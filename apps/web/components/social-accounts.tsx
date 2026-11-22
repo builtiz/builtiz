@@ -1,0 +1,288 @@
+'use client';
+
+import type { SocialAccount } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
+import { Ellipsis } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Skeleton } from '@/components/ui/skeleton';
+import { refreshCalendar } from '../lib/calendar-store';
+import { formAsked, openConnectForm } from '../lib/connect-form';
+import { ownedBy } from '../lib/owned-work';
+import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
+import { theSession } from '../lib/session-store';
+import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
+import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
+import { loadSocialAccounts, socialAccountDisconnected, testNetworkPostsMoved, useSocialAccounts } from '../lib/social-accounts-store';
+import { movedWithUndo } from '../lib/social-post-actions';
+import { failureToast, say } from '../lib/toasts';
+import { AccountPicture } from './account-picture';
+import { EmptyState } from './empty-state';
+import { Notice } from './notice';
+import { Section } from './section';
+import { TopBar } from './top-bar';
+
+/**
+ * The Social accounts place: the accounts Builtiz posts to, one row each, and the one way to connect another.
+ * There is one network today, so "Connect Bluesky" opens its form at once. The form is the one of the app's
+ * frame (components/connect-dialog-host.tsx). What every row, message and question says is plain code
+ * (lib/social-accounts.ts); the list is the one in memory (lib/social-accounts-store.ts).
+ */
+export function SocialAccountsScreen() {
+  const social = useSocialAccounts();
+  const router = useRouter();
+  const params = useSearchParams();
+  // Everything this screen sends belongs to the account that opened it.
+  const [owner] = useState(() => theSession().account());
+  const [asking, setAsking] = useState<{ account: SocialAccount; scheduled: number | null | 'on_hold' } | null>(null);
+  /** True once the question was answered with Disconnect: the keyboard then goes to the list, not back to the row. */
+  const confirmed = useRef(false);
+  /** The account the question is about, kept while the question closes. */
+  const askedFor = useRef<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  const { status, accounts, turnedOn, onTestNetwork } = social;
+
+  // The count of posts on the test network changes elsewhere (a post is scheduled or posted): this screen reads
+  // the list once more, behind what it shows, each time it is opened.
+  const statusAtOpen = useRef(status);
+  useEffect(() => {
+    if (statusAtOpen.current === 'ready') loadSocialAccounts(true);
+  }, []);
+
+  // A link opens this place with the form for one account (`?reconnect=<id>`) or for a new one (`?connect=1`).
+  // What it opens is plain code (lib/connect-form.ts `formAsked`). The address is then put back to the place's
+  // own, so closing the form, a reload or Back do not open it again.
+  const reconnect = params.get('reconnect');
+  const connect = params.get('connect');
+  useEffect(() => {
+    if (status !== 'ready') return;
+    const asked = formAsked({ reconnect, connect }, accounts, turnedOn);
+    if (asked.open) openConnectForm(asked.open.accountId);
+    if (asked.clear) router.replace(SOCIAL_ACCOUNTS, { scroll: false });
+    // Only when the address asks: the accounts are read at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reconnect, connect, status]);
+
+  const calls = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
+    disconnect: (id: string) => disconnectSocialAccount(id, owner),
+    moveTestPosts: (id: string) => moveTestNetworkPosts(id, owner),
+  });
+
+  /** Posts went on hold or were scheduled again: the lists and the Calendar in memory show it the next time they are seen. */
+  const postsChanged = () => {
+    refreshPostLists();
+    refreshCalendar();
+  };
+
+  const disconnect = async (account: SocialAccount) => {
+    if (busy) return;
+    confirmed.current = true;
+    setBusy(true);
+    try {
+      const { onHold } = await calls.disconnect(account.id);
+      socialAccountDisconnected(account.id, onHold);
+      postsChanged();
+      say(disconnectedWords(account.handle, onHold));
+    } catch (problem) {
+      // Already gone (disconnected in another tab): the list is read again, and says so by itself.
+      if (isGone(problem)) loadSocialAccounts(true);
+      failureToast(isGone(problem) ? 'This social account was already disconnected. Nothing was changed.' : DISCONNECT_FAILED);
+    }
+    setBusy(false);
+    // The pressed row may be gone: the keyboard's place moves to the list, not to the top of the page.
+    requestAnimationFrame(() => list.current?.focus());
+  };
+
+  const notice = status === 'ready' ? testNetworkNotice(accounts, onTestNetwork) : null;
+  const moveTestPosts = async () => {
+    if (busy || !notice) return;
+    const to = accounts.find((account) => account.id === notice.accountId);
+    if (!to) return;
+    setBusy(true);
+    try {
+      const moved = await calls.moveTestPosts(to.id);
+      testNetworkPostsMoved();
+      postsChanged();
+      // The message, with Undo for 30 seconds: it puts back exactly the posts this move answered (lib/test-posts-undo.ts).
+      movedWithUndo(moved, to, owner);
+    } catch {
+      failureToast(TEST_POSTS_FAILED);
+    }
+    setBusy(false);
+    requestAnimationFrame(() => list.current?.focus());
+  };
+
+  const connectButton = <Button onClick={() => openConnectForm(null)}>Connect Bluesky</Button>;
+
+  return (
+    <>
+      {/* One blue button on the screen: here, or in the middle of the screen while there is no social account yet. */}
+      <TopBar title="Social accounts">{status === 'ready' && turnedOn && accounts.length > 0 ? connectButton : null}</TopBar>
+      <div className="mx-auto flex w-full max-w-column flex-col gap-3">
+        {status === 'ready' && !turnedOn ? (
+          <Notice tone="note" role="status">
+            {NOT_TURNED_ON}
+          </Notice>
+        ) : null}
+        {notice ? (
+          <Notice
+            role="status"
+            actions={
+              <Button variant="outline" size="sm" aria-disabled={busy || undefined} className="max-w-full pointer-coarse:h-11" onClick={() => void moveTestPosts()}>
+                <span className="truncate">{notice.button}</span>
+              </Button>
+            }
+          >
+            {notice.words}
+          </Notice>
+        ) : null}
+        <Section aria-label="Your social accounts" aria-busy={status === 'idle' || status === 'loading' || undefined}>
+          {status === 'idle' || status === 'loading' ? (
+            <div className="flex flex-col gap-4 px-4 py-4 sm:px-[22px]">
+              <span role="status" className="sr-only">
+                Loading your social accounts…
+              </span>
+              {[0, 1].map((row) => (
+                <div key={row} className="flex items-center gap-3">
+                  <Skeleton className="size-9 rounded-lg" />
+                  <div className="flex flex-1 flex-col gap-2">
+                    <Skeleton className="h-4 w-40" />
+                    <Skeleton className="h-3 w-24" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {status === 'failed' ? (
+            <EmptyState
+              role="alert"
+              title="Builtiz couldn't read your social accounts"
+              action={
+                <Button variant="secondary" onClick={() => loadSocialAccounts()}>
+                  Try again
+                </Button>
+              }
+            >
+              <p>Nothing was changed. Check your internet, then try again.</p>
+            </EmptyState>
+          ) : null}
+          {status === 'ready' && accounts.length === 0 ? (
+            <EmptyState title="No social account connected yet" action={turnedOn ? connectButton : null}>
+              {turnedOn ? <p>Connect Bluesky to post there. It is free and takes about 1 minute.</p> : null}
+              <p>{turnedOn ? 'You can write and schedule posts first. They will not appear anywhere until you choose a social account for them.' : 'You can write and schedule posts. They will not appear anywhere.'}</p>
+            </EmptyState>
+          ) : null}
+          {status === 'ready' && accounts.length > 0 ? (
+            <ul ref={list} tabIndex={-1} data-accounts-list aria-label="Your social accounts" className="rounded-2xl px-4 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-[22px]">
+              {accounts.map((account) => (
+                <AccountRow
+                  key={account.id}
+                  account={account}
+                  canConnect={turnedOn}
+                  busy={busy}
+                  onReconnect={() => openConnectForm(account.id)}
+                  onDisconnect={() => {
+                    confirmed.current = false;
+                    askedFor.current = account.id;
+                    setAsking({ account, scheduled: postsAtDisconnect(account, scheduledInMemory(), Date.now()) });
+                  }}
+                />
+              ))}
+            </ul>
+          ) : null}
+        </Section>
+      </div>
+
+      <AlertDialog open={asking !== null} onOpenChange={(open) => (open ? undefined : setAsking(null))}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // After Escape or "Keep connected" ("Keep it") the keyboard goes back to that row's "…" button, which opened the
+            // question through its menu. After Disconnect the row may be gone: the list takes it (`disconnect`).
+            const id = askedFor.current;
+            const back = !confirmed.current && id ? list.current?.querySelector<HTMLElement>(`[data-account="${CSS.escape(id)}"] [data-account-menu]`) : null;
+            if (!back) return;
+            event.preventDefault();
+            back.focus();
+          }}
+        >
+          {asking ? <DisconnectQuestion account={asking.account} scheduled={asking.scheduled} onConfirm={() => void disconnect(asking.account)} /> : null}
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
+/** The question before a disconnect, which Builtiz cannot undo: the sign-in is deleted (docs/ui-copy.md, Confirmation). */
+function DisconnectQuestion({ account, scheduled, onConfirm }: { account: SocialAccount; scheduled: number | null | 'on_hold'; onConfirm: () => void }) {
+  const words = disconnectQuestion(account, scheduled);
+  return (
+    <>
+      <AlertDialogHeader>
+        <AlertDialogTitle className="[overflow-wrap:anywhere]">{words.title}</AlertDialogTitle>
+        <AlertDialogDescription>{words.body}</AlertDialogDescription>
+        {/* Reconnect is the lighter way when only the app password changed. */}
+        {account.state !== 'disconnected' ? <p className="text-body text-ink-secondary">{words.tip}</p> : null}
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel className="pointer-coarse:h-11">{words.keep}</AlertDialogCancel>
+        <AlertDialogAction variant="destructive" className="pointer-coarse:h-11" onClick={onConfirm}>
+          {words.confirm}
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </>
+  );
+}
+
+/** One social account: its network's mark, its @name and name, its state, and the buttons that act on it. */
+function AccountRow({ account, canConnect, busy, onReconnect, onDisconnect }: { account: SocialAccount; canConnect: boolean; busy: boolean; onReconnect: () => void; onDisconnect: () => void }) {
+  const words = rowWords(account);
+  const network = RULES[account.network].name;
+  return (
+    <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-b py-3 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-ring">
+      <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="row" />
+      <span className="flex min-w-0 flex-1 basis-40 flex-col">
+        <span className="truncate font-semibold">{`@${account.handle}`}</span>
+        <span className="truncate text-xs text-muted-foreground">{account.name ? `${account.name} · ${network}` : network}</span>
+        {words.line ? <span className="mt-0.5 text-xs text-ink-secondary">{words.line}</span> : null}
+      </span>
+      <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+        {words.needsYou ? <Badge variant="needs-you">{words.state}</Badge> : <span className="text-xs text-muted-foreground">{words.state}</span>}
+        {words.button && canConnect ? (
+          <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-label={`${words.button} @${account.handle}`} onClick={onReconnect}>
+            {words.button}
+          </Button>
+        ) : null}
+        {words.canDisconnect ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" data-account-menu aria-label={`More for @${account.handle}`} className="pointer-coarse:size-11">
+                <Ellipsis aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {/* A connected account is reconnected from here: after making a new app password in Bluesky. */}
+              {account.state === 'connected' && canConnect ? <DropdownMenuItem onSelect={onReconnect}>Reconnect</DropdownMenuItem> : null}
+              <DropdownMenuItem disabled={busy} onSelect={onDisconnect}>
+                Disconnect
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </span>
+    </li>
+  );
+}

@@ -10,8 +10,9 @@
  */
 
 import type { Draft, Post, PostSummary } from '@builtiz/contracts';
-import type { ActionDeps, Result } from './schedule-actions';
-import { refuseText } from './schedule-actions';
+import type { ActionDeps, Place, Result } from './schedule-actions';
+import { NotThisAccount } from './owned-work';
+import { placed, refuseText } from './schedule-actions';
 import { refuseTime } from './schedule-times';
 
 const NOTHING_CHANGED = 'Nothing was changed.';
@@ -25,6 +26,8 @@ export interface MoveScreen {
   gone(id: string): void;
   /** Reads the post as it is now: null when it is gone, undefined when it could not be read. */
   reread(id: string): Promise<PostSummary | null | undefined>;
+  /** False once another account is signed in on this browser: nothing of this post is put on screen any more. Left out: always theirs. */
+  stillTheirs?(): boolean;
 }
 
 /** The words when the same post is already moving: the second move or Undo is not sent. */
@@ -36,20 +39,27 @@ export const NO_ANSWER = `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`
  * Moves a post to `at`. It shows at its new time at once; then as the API answered. When the API refuses, the
  * post is read again and shown as it is now (posting may have started, or another tab moved it), never as the
  * copy the drag began with. If it cannot be read, the copy from before the move is shown. `from` makes the API
- * change it only while it is still at that time.
+ * change it only while it is still at that time. Once another account is signed in on this browser nothing is
+ * put on screen, neither the answer nor the put-back: one account's posts never enter another's lists.
  */
 export async function movePost(deps: ActionDeps, screen: MoveScreen, post: PostSummary, at: number, from?: string): Promise<Result<Post>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
+  const theirs = () => screen.stillTheirs?.() ?? true;
+  if (!theirs()) return { ok: false, message: deps.sentenceOf(new NotThisAccount(), NO_ANSWER) };
   screen.show({ ...post, publishAt: new Date(at).toISOString() });
   try {
     const moved = await deps.api.changeTime(post.id, new Date(at).toISOString(), from);
     return { ok: true, value: moved };
   } catch (problem) {
+    const message = deps.sentenceOf(problem, NO_ANSWER);
+    if (!theirs()) return { ok: false, message };
     const now = await screen.reread(post.id).catch(() => undefined);
+    // Asked again: the read took time, and its answer is the first account's too.
+    if (!theirs()) return { ok: false, message };
     if (now === null) screen.gone(post.id);
     else screen.show(now ?? post);
-    return { ok: false, message: deps.sentenceOf(problem, NO_ANSWER) };
+    return { ok: false, message };
   }
 }
 
@@ -115,12 +125,13 @@ export interface DroppedDraft {
  * Reads the dropped draft, after sending what was typed in it on this tab. Answers why it cannot be scheduled
  * (no words, too long) as a sentence, or the draft.
  */
-export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string): Promise<Result<DroppedDraft>> {
+export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string, place: Place | null = null): Promise<Result<DroppedDraft>> {
   try {
     await flush(id);
     const draft = await read(id);
     if (draft.post) return { ok: false, message: 'This draft is already scheduled. Nothing was changed.' };
-    const words = refuseText(draft.text);
+    // Counted by the rules of the social account it will go to (the test network when none is connected).
+    const words = refuseText(draft.text, place?.network ?? 'test');
     if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
     return { ok: true, value: { id: draft.id, title: draft.title, text: draft.text, revision: draft.revision } };
   } catch {
@@ -128,13 +139,14 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
   }
 }
 
-/** Schedule from the dialog: the draft's revision the dialog showed, at `at`. */
-export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number): Promise<Result<{ post: Post; existed: boolean }>> {
+/** Schedule from the dialog: the draft's revision the dialog showed, at `at`, on the place the dialog named (null: the test network, sent as null). */
+export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number, place: Place | null = null): Promise<Result<{ post: Post; existed: boolean }>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
   try {
-    return { ok: true, value: await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString() }) };
+    return { ok: true, value: await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...placed(place) }) };
   } catch (problem) {
+    deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
   }
 }

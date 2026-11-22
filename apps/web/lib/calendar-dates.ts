@@ -293,11 +293,11 @@ export function readDropKey(key: string | null | undefined): Drop | null {
 
 /**
  * Whether a card says its state in words. Most cards of a day are in the state the day implies (scheduled ahead,
- * posted behind), so a small dot is enough. The word shows when it is news: Failed, Posting now, Checking, and
+ * posted behind), so a small dot is enough. The word shows when it is news: Failed, On hold, Posting now, Checking, and
  * "Posted" on today, where posted and scheduled posts mix.
  */
 export function showsStateWord(state: PostSummary['state'], isToday: boolean): boolean {
-  if (state === 'failed' || state === 'posting' || state === 'checking') return true;
+  if (state === 'failed' || state === 'on_hold' || state === 'posting' || state === 'checking') return true;
   return state === 'posted' && isToday;
 }
 
@@ -309,6 +309,7 @@ export const CANNOT_MOVE: Record<Exclude<PostSummary['state'], 'scheduled'>, str
   posting: 'Builtiz is posting this now. Nothing was changed.',
   checking: 'Builtiz is posting this now. Nothing was changed.',
   failed: 'This post failed, so nothing was posted. Open it to schedule it again.',
+  on_hold: 'This post is on hold. Nothing was posted. Open it to see why.',
 };
 export const DAY_PASSED = 'That day has passed. Nothing was changed.';
 export const SAME_DAY = "This post is already on that day. To change its time, open it.";
@@ -323,7 +324,7 @@ export function emptyWords(view: CalendarView, days: readonly string[], today: s
 
 /**
  * Why a picked-up post cannot move, as a sentence, or null when it can. Every post can be picked up, so a drag
- * always answers: a post that is posted, posting or failed says why it stays.
+ * always answers: a post that is posted, posting, failed or on hold says why it stays.
  */
 export function cannotMove(post: Pick<PostSummary, 'state'>): string | null {
   return post.state === 'scheduled' ? null : CANNOT_MOVE[post.state];

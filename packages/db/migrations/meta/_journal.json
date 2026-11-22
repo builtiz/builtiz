@@ -36,6 +36,20 @@
       "when": 1795305471312,
       "tag": "0004_schedule_and_approve",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795362402167,
+      "tag": "0005_connect_bluesky",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795381924541,
+      "tag": "0006_social_account_picture",
+      "breakpoints": true
     }
   ]
 }

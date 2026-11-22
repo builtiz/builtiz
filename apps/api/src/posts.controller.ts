@@ -19,7 +19,7 @@ import { accounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
-import { cancel, changeTime, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, updateText } from './posts.js';
+import { cancel, changeSocialAccount, changeTime, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, updateText } from './posts.js';
 import { DB, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,6 +46,17 @@ function readTime(value: unknown, nothing: string, field = 'publishAt'): Date {
   return new Date(value);
 }
 
+/** The social account a call names, when it names one. */
+function readSocialAccount(value: unknown, nothing: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  // `null` names the test network, on purpose.
+  if (value === null) return null;
+  if (typeof value !== 'string' || !UUID.test(value)) {
+    throw new BadRequestException(`Builtiz couldn't read which social account you mean. ${nothing} Send \`socialAccountId\` as the id of one of your social accounts.`);
+  }
+  return value.toLowerCase();
+}
+
 function readRevision(value: unknown, nothing: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > REVISION_MAX) {
     throw new BadRequestException(`The request did not say which save of the draft it means. ${nothing} Send \`revision\` as the number from your last read.`);
@@ -56,6 +67,7 @@ function readRevision(value: unknown, nothing: string): number {
 /** A post that is posting, checking or posted can no longer change. A failed one is moved to drafts instead. */
 function tooLate(post: ApiPost, edit = false): ConflictException {
   if (post.state === 'failed') return new ConflictException('This post failed. Nothing was posted. Schedule it again to send it.');
+  if (post.state === 'on_hold') return new ConflictException('This post is on hold. Nothing was posted. Reconnect its social account, or schedule it again.');
   if (edit && post.state === 'posted') return new ConflictException(TOO_LATE_EDIT);
   if (post.state === 'posted') return new ConflictException('This post was posted. Nothing was changed.');
   return new ConflictException(edit ? `Builtiz is posting this now. ${TOO_LATE_EDIT}` : POSTING_NOW);
@@ -79,8 +91,9 @@ export class PostsController {
     @Body() body: unknown,
     @Res({ passthrough: true }) response: { status(code: number): unknown },
   ): Promise<ApiPost> {
-    const nothing = 'Nothing was scheduled.';
-    const input = fields(body, `The request had no time in it. ${nothing} Send \`revision\` and \`publishAt\` as a JSON object.`);
+    const input = fields(body, 'The request had no time in it. Nothing was scheduled. Send `revision` and `publishAt` as a JSON object.');
+    // Post now is answered in its own words: the person pressed "Post now", not "Schedule".
+    const nothing = input.now === true ? 'Nothing was posted.' : 'Nothing was scheduled.';
     const revision = readRevision(input.revision, nothing);
     if (input.now !== undefined && input.publishAt !== undefined) {
       throw new BadRequestException(`Builtiz can post now or at a time. ${nothing} Send \`publishAt\` or \`now\`, not both.`);
@@ -89,8 +102,9 @@ export class PostsController {
       throw new BadRequestException(`Builtiz couldn't read the time. ${nothing} Send \`now\` as \`true\` to post now, or send \`publishAt\`.`);
     }
     const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
+    const socialAccountId = readSocialAccount(input.socialAccountId, nothing);
     if (!UUID.test(id)) throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
-    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt });
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountId !== undefined ? { socialAccountId } : {}) });
     switch (result.kind) {
       case 'created':
         return result.post;
@@ -104,7 +118,7 @@ export class PostsController {
       case 'not_yet':
         throw new ConflictException(`Builtiz is still making sure this post was not posted. ${nothing} Try again in 15 minutes.`);
       case 'refused':
-        throw new BadRequestException(`${result.reason} ${nothing}`);
+        throw new BadRequestException(`${result.reason} ${nothing}${result.more ? ` ${result.more}` : ''}`);
     }
   }
 
@@ -165,6 +179,18 @@ export class PostsController {
   async changeTime(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
     const nothing = 'Nothing was changed.';
     const input = fields(body, `The request had no time in it. ${nothing} Send \`publishAt\` as a JSON object.`);
+    // With `socialAccountId` and no time, the call changes where a scheduled post goes.
+    const socialAccountId = readSocialAccount(input.socialAccountId, nothing);
+    if (socialAccountId === null) throw new BadRequestException(`A scheduled post can be moved to a social account, not off one. ${nothing} Send \`socialAccountId\` as the id of one of your social accounts.`);
+    if (socialAccountId && input.publishAt === undefined) {
+      if (!UUID.test(id)) throw postNotFound();
+      const moved = await changeSocialAccount(this.db, currentAccount(request), id, socialAccountId);
+      if (moved.kind === 'done') return moved.post;
+      if (moved.kind === 'not_found') throw postNotFound();
+      if (moved.kind === 'refused') throw new BadRequestException(`${moved.reason} ${nothing}`);
+      throw tooLate(moved.post);
+    }
+    if (socialAccountId) throw new BadRequestException(`Builtiz changes a post's time or its social account, one at a time. ${nothing} Send \`publishAt\` or \`socialAccountId\`, not both.`);
     const publishAt = readTime(input.publishAt, nothing);
     const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
     if (!UUID.test(id)) throw postNotFound();

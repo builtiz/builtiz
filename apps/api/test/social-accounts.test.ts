@@ -1,0 +1,625 @@
+import { connectors } from '@builtiz/connectors';
+import { startBlueskyStandIn, type BlueskyStandIn, type StandInAccount } from '@builtiz/connectors/testing';
+import { posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { guardedHttp } from '../src/networks/guarded-http.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { emailNeedsReconnecting, needsReconnectingEmail } from '../src/networks/reconnect-email.js';
+import { readTokenKeys } from '../src/networks/secrets.js';
+import { markNeedsReconnecting, reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
+import { memoryMailer } from '../src/sign-in/mailer.js';
+import { publishPost, type PublisherDeps } from '../src/publisher.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let stand: BlueskyStandIn;
+let networks: Networks;
+let deps: PublisherDeps;
+let builder: StandInAccount;
+
+const APP_PASSWORD = 'cana-ryap-ppas-swrd';
+
+let extra: TestApp | undefined;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  await forgetEveryone(handle);
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  stand = await startBlueskyStandIn();
+  builder = stand.addAccount('builder.test', APP_PASSWORD, 'Bea Builder');
+  stand.addAccount('friend.test');
+  networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BLUESKY_DEV_URL: stand.url });
+  deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
+  api = await testApp(handle, queue, { networks });
+});
+beforeEach(async () => {
+  // Every test starts with an empty Bluesky and no social accounts. Each test's person is new.
+  stand.records.length = 0;
+  stand.creates = 0;
+  stand.refreshes = 0;
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
+});
+afterAll(async () => {
+  await extra?.close();
+  await api.close();
+  await stand.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+const connect = (person: TestPerson, handleTyped = 'builder.test', appPassword = APP_PASSWORD) =>
+  person.agent.post('/api/social-accounts/bluesky').send({ handle: handleTyped, appPassword });
+
+async function draft(person: TestPerson, text: string) {
+  const made = await person.agent.post('/api/drafts').send({ title: '', text }).expect(201);
+  return made.body as { id: string; revision: number };
+}
+const inAnHour = () => new Date(Date.now() + 3_600_000).toISOString();
+async function schedule(person: TestPerson, text: string, more: Record<string, unknown> = {}) {
+  const made = await draft(person, text);
+  return person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: inAnHour(), ...more });
+}
+function expectStatus<T extends { status: number; body: any }>(answer: T, status: number): T {
+  expect(answer.status, JSON.stringify(answer.body)).toBe(status);
+  return answer;
+}
+/** Makes a scheduled post due now and runs the publisher on it, as the worker does. */
+async function post(id: string) {
+  await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
+  return publishPost(deps, id);
+}
+
+describe('connecting a Bluesky account', () => {
+  it('connects with a handle and an app password, and answers the account without anything secret', async () => {
+    const person = await api.person();
+    const empty = await person.agent.get('/api/social-accounts').expect(200);
+    expect(empty.body).toEqual({ accounts: [], turnedOn: true, onTestNetwork: 0 });
+
+    const answer = await connect(person, '@Builder.test').expect(200);
+    expect(answer.body).toMatchObject({
+      account: { network: 'bluesky', handle: 'builder.test', name: 'Bea Builder', state: 'connected', problem: null, onHold: 0 },
+      scheduledAgain: 0,
+      nextAt: null,
+      stillOnHold: 0,
+    });
+    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'onHold', 'problem', 'state']);
+    const listed = await person.agent.get('/api/social-accounts').expect(200);
+    expect(listed.body.accounts).toHaveLength(1);
+    expect(JSON.stringify([answer.body, listed.body])).not.toMatch(/stand\.|Jwt|password/i);
+  });
+
+  it('never stores the app password, stores the pass encrypted, and writes neither to the log', async () => {
+    const lines: string[] = [];
+    const spies = (['log', 'error', 'warn', 'info'] as const).map((method) => vi.spyOn(console, method).mockImplementation((...args) => void lines.push(args.map(String).join(' '))));
+    try {
+      const person = await api.person();
+      await connect(person, 'builder.test', 'wron-gapp-pass-word').expect(400);
+      const { body } = await connect(person).expect(200);
+      const scheduled = expectStatus(await schedule(person, 'a post that will be refused'), 201);
+      stand.next('refused');
+      await post(scheduled.body.id);
+      stand.endSignIns();
+      stand.expirePasses();
+      const second = await schedule(person, 'a post whose sign-in ended');
+      await post(second.body.id);
+
+      const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
+      const everything = JSON.stringify(await handle.pool.query('select * from social_accounts, social_account_secrets')) + lines.join('\n');
+      expect(everything).not.toContain(APP_PASSWORD);
+      expect(everything).not.toContain('wron-gapp-pass-word');
+      // A pass from the stand-in always starts with "stand.": none is stored or logged as it is.
+      expect(everything).not.toMatch(/stand\.[A-Za-z0-9_-]{10,}/);
+      expect(stored!.secrets.split('.')).toHaveLength(4);
+      expect(lines.join('\n')).toContain('connect refused: app_password_refused');
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it.each([
+    ['nobody.test', APP_PASSWORD, 'handle_not_found', "couldn't find"],
+    ['not a handle', APP_PASSWORD, 'handle_shape', 'not a Bluesky handle'],
+    ['builder.test', 'My-Main-Password-1', 'main_password', 'does not look like an app password'],
+    ['builder.test', 'abcd-abcd-abcd-abcd', 'app_password_refused', 'refused this app password'],
+  ])('refuses %s / %s with our own words (%s)', async (typed, password, problem, words) => {
+    const person = await api.person();
+    const refused = await connect(person, typed, password).expect(400);
+    expect(refused.body.problem).toBe(problem);
+    expect(refused.body.message).toContain(words);
+    expect(refused.body.message).toContain('Nothing was connected.');
+    // Never the network's own words.
+    expect(refused.body.message).not.toMatch(/AuthenticationRequired|Invalid identifier/);
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toEqual([]);
+  });
+
+  it('refuses a handle whose account does not name it back', async () => {
+    const person = await api.person();
+    // The lookup answers builder's id for another name; builder's own record names only builder.test.
+    const impostor = stand.addAccount('impostor.test');
+    impostor.did = builder.did;
+    const refused = await connect(person, 'impostor.test').expect(400);
+    expect(refused.body.problem).toBe('handle_not_found');
+  });
+
+  it('says so when this copy of Builtiz is not set up to keep sign-ins', async () => {
+    extra = await testApp(handle, queue, { networks: createNetworks({ BLUESKY_DEV_URL: stand.url }) });
+    const person = await extra.person();
+    expect((await person.agent.get('/api/social-accounts').expect(200)).body.turnedOn).toBe(false);
+    const refused = await connect(person).expect(503);
+    expect(refused.body.message).toBe('Social accounts are not turned on for this copy of Builtiz. Nothing was connected.');
+  });
+
+  it('allows 10 tries in 5 minutes, so Builtiz cannot be used to guess a password', async () => {
+    const person = await api.person();
+    for (let i = 0; i < 10; i += 1) await connect(person, 'builder.test', 'abcd-abcd-abcd-abcd').expect(400);
+    const stopped = await connect(person).expect(429);
+    // Builtiz's own limit, said as Builtiz's: never "Bluesky asked us to wait".
+    expect(stopped.body.problem).toBe('too_many_tries');
+    expect(stopped.body.message).toContain('Nothing was connected.');
+  });
+
+  it('keeps one person away from another person\'s social account', async () => {
+    const first = await api.person();
+    const second = await api.person();
+    const { body } = await connect(first).expect(200);
+    const id = body.account.id as string;
+    expect((await second.agent.get('/api/social-accounts')).body.accounts).toEqual([]);
+    await second.agent.delete(`/api/social-accounts/${id}`).expect(404);
+    await second.agent.post(`/api/social-accounts/${id}/test-network-posts`).expect(404);
+    const refused = expectStatus(await schedule(second, 'mine, to your account', { socialAccountId: id }), 400);
+    expect(refused.body.message).toBe('That social account is not connected. Nothing was scheduled.');
+    expect((await first.agent.get('/api/social-accounts')).body.accounts[0].state).toBe('connected');
+  });
+});
+
+describe('posting to Bluesky', () => {
+  it('a scheduled post goes to the connected account, once, with its link marked and a link preview', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    const text = `Shipping today 🚀 ${stand.pageUrl} thanks @friend.test and @nobody.test #buildinpublic`;
+    const scheduled = expectStatus(await schedule(person, text), 201);
+    expect(scheduled.body).toMatchObject({ network: 'bluesky', socialAccount: { handle: 'builder.test', state: 'connected' }, url: null, problem: null });
+
+    expect(await post(scheduled.body.id)).toBe('posted');
+    expect(await publishPost(deps, scheduled.body.id)).toBe('skipped');
+    expect(stand.records).toHaveLength(1);
+    const { record, did, rkey } = stand.records[0]!;
+    expect(did).toBe(builder.did);
+    expect(record).toMatchObject({ $type: 'app.bsky.feed.post', text });
+    expect(typeof record.createdAt).toBe('string');
+    const facets = record.facets as Array<{ index: { byteStart: number; byteEnd: number }; features: Array<Record<string, string>> }>;
+    const shown = (facet: (typeof facets)[number]) => Buffer.from(text).subarray(facet.index.byteStart, facet.index.byteEnd).toString();
+    expect(facets.map((facet) => [facet.features[0]!.$type, shown(facet)])).toEqual([
+      ['app.bsky.richtext.facet#link', stand.pageUrl],
+      // A handle that leads to an account is a mention; one that leads nowhere stays plain text.
+      ['app.bsky.richtext.facet#mention', '@friend.test'],
+      ['app.bsky.richtext.facet#tag', '#buildinpublic'],
+    ]);
+    expect(record.embed).toMatchObject({
+      $type: 'app.bsky.embed.external',
+      external: { uri: stand.pageUrl, title: 'A page about Builtiz', description: 'What the page says.', thumb: { $type: 'blob', mimeType: 'image/png' } },
+    });
+
+    const read = await person.agent.get(`/api/posts/${scheduled.body.id}`).expect(200);
+    expect(read.body).toMatchObject({ state: 'posted', url: `https://bsky.app/profile/${builder.did}/post/${rkey}`, problem: null });
+  });
+
+  it('a page that cannot be read never stops the post: it posts without a preview', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    const scheduled = expectStatus(await schedule(person, `gone ${stand.url}/no-such-page and inside https://169.254.169.254/latest`), 201);
+    expect(await post(scheduled.body.id)).toBe('posted');
+    expect(stand.records[0]!.record.embed).toBeUndefined();
+    expect((stand.records[0]!.record.facets as unknown[]).length).toBe(2);
+  });
+
+  it('a key that was used answers no second record, and the connector calls it unclear, not failed', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, body.account.id));
+    const connector = networks.connectors.bluesky;
+    // A second sign-in at the stand-in, to call the connector directly.
+    const { secrets } = await connector.connect({ handle: 'builder.test', password: APP_PASSWORD }, networks.base);
+    const ctx = { ...networks.base, account: { networkAccountId: row!.networkAccountId, handle: row!.handle, name: '', serverUrl: row!.serverUrl }, secrets };
+    const key = connector.newPostKey();
+    expect((await connector.publish(ctx, { record: { $type: 'app.bsky.feed.post', text: 'once' } }, key)).kind).toBe('posted');
+    expect((await connector.publish(ctx, { record: { $type: 'app.bsky.feed.post', text: 'twice' } }, key)).kind).toBe('unknown');
+    expect(stand.recordsOf(builder.did, key)).toBe(1);
+    expect(await connector.findPost(ctx, key)).toMatchObject({ url: `https://bsky.app/profile/${builder.did}/post/${key}` });
+    expect(await connector.findPost(ctx, connector.newPostKey())).toBe('absent');
+    stand.failReads(1);
+    await expect(connector.findPost(ctx, key)).rejects.toThrow();
+  });
+
+  it('counts the way Bluesky counts: 300 characters fit there, and 281 do not fit the test network', async () => {
+    const person = await api.person();
+    const long = 'a'.repeat(290);
+    const onTest = expectStatus(await schedule(person, long), 400);
+    expect(onTest.body.message).toBe('Cut 10 characters to post this. Nothing was scheduled.');
+    await connect(person).expect(200);
+    // With a social account connected and none named, the post goes to it.
+    const onBluesky = expectStatus(await schedule(person, long), 201);
+    expect(onBluesky.body.network).toBe('bluesky');
+    const tooLong = expectStatus(await schedule(person, 'a'.repeat(301)), 400);
+    expect(tooLong.body.message).toBe('Cut 1 character to post this on Bluesky. Nothing was scheduled.');
+    // An emoji made of several parts is 1 character on Bluesky.
+    expectStatus(await schedule(person, `${'a'.repeat(299)}👨‍👩‍👧‍👦`), 201);
+  });
+});
+
+describe('posts scheduled before an account was connected', () => {
+  it('stay on the test network until the person sets them to post on the account; then they post there', async () => {
+    const person = await api.person();
+    const before = expectStatus(await schedule(person, 'scheduled before connecting'), 201);
+    expect(before.body).toMatchObject({ network: 'test', socialAccount: null });
+    const done = expectStatus(await schedule(person, 'already posted on the test network'), 201);
+    expect(await post(done.body.id)).toBe('posted');
+
+    const { body } = await connect(person).expect(200);
+    expect((await person.agent.get('/api/social-accounts')).body.onTestNetwork).toBe(1);
+    // Connecting changed nothing by itself.
+    expect((await person.agent.get(`/api/posts/${before.body.id}`)).body.network).toBe('test');
+
+    const moved = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts`).expect(200);
+    expect(moved.body).toMatchObject({ moved: 1 });
+    expect((await person.agent.get('/api/social-accounts')).body.onTestNetwork).toBe(0);
+    expect((await person.agent.get(`/api/posts/${done.body.id}`)).body).toMatchObject({ network: 'test', state: 'posted' });
+    expect(await post(before.body.id)).toBe('posted');
+    expect(stand.records.map((r) => r.record.text)).toEqual(['scheduled before connecting']);
+  });
+
+  it('one scheduled post can be set to a social account, only while it is scheduled', async () => {
+    const person = await api.person();
+    const before = expectStatus(await schedule(person, 'one post'), 201);
+    const { body } = await connect(person).expect(200);
+    const changed = await person.agent.patch(`/api/posts/${before.body.id}`).send({ socialAccountId: body.account.id }).expect(200);
+    expect(changed.body).toMatchObject({ network: 'bluesky', socialAccount: { id: body.account.id } });
+    expect(await post(before.body.id)).toBe('posted');
+    const late = await person.agent.patch(`/api/posts/${before.body.id}`).send({ socialAccountId: body.account.id }).expect(409);
+    expect(late.body.message).toBe('This post was posted. Nothing was changed.');
+    await person.agent.patch(`/api/posts/${before.body.id}`).send({ socialAccountId: 'nope' }).expect(400);
+  });
+});
+
+describe('disconnecting and reconnecting', () => {
+  it('disconnect keeps the posts: scheduled ones go on hold, posted ones stay posted, and the sign-in is gone here and at Bluesky', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const id = body.account.id as string;
+    const posted = expectStatus(await schedule(person, 'posted before the disconnect'), 201);
+    expect(await post(posted.body.id)).toBe('posted');
+    const waiting = expectStatus(await schedule(person, 'waiting'), 201);
+
+    const gone = await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+    expect(gone.body).toEqual({ onHold: 1 });
+    expect((await person.agent.get(`/api/posts/${posted.body.id}`)).body.state).toBe('posted');
+    expect((await person.agent.get(`/api/posts/${waiting.body.id}`)).body).toMatchObject({ state: 'on_hold', problem: 'disconnected', socialAccount: { state: 'disconnected' } });
+    expect(await handle.db.select().from(socialAccountSecrets)).toHaveLength(0);
+    // Bluesky ended the sign-in too: the pass Builtiz held no longer renews.
+    expect(stand.refreshes).toBe(0);
+    await person.agent.delete(`/api/social-accounts/${id}`).expect(404);
+
+    // Still listed while it has posts on hold, so the person sees why they wait.
+    const listed = await person.agent.get('/api/social-accounts').expect(200);
+    expect(listed.body.accounts).toMatchObject([{ id, state: 'disconnected', onHold: 1 }]);
+    // On hold is in the Scheduled list and its count, not in Failed.
+    expect((await person.agent.get('/api/posts/counts')).body).toMatchObject({ scheduled: 1, failed: 0 });
+    // A new post cannot go to it.
+    const refused = expectStatus(await schedule(person, 'to a disconnected account', { socialAccountId: id }), 400);
+    expect(refused.body.message).toContain('not connected');
+
+    const back = await connect(person).expect(200);
+    expect(back.body).toMatchObject({ account: { id, state: 'connected', onHold: 0 }, scheduledAgain: 1, stillOnHold: 0 });
+    expect(back.body.nextAt).toBe((await person.agent.get(`/api/posts/${waiting.body.id}`)).body.publishAt);
+    expect(await post(waiting.body.id)).toBe('posted');
+    expect(stand.records).toHaveLength(2);
+  });
+
+  it('a disconnected account with nothing on hold leaves the list', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    await person.agent.delete(`/api/social-accounts/${body.account.id}`).expect(200);
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toEqual([]);
+  });
+
+  it('a post on hold can be moved to drafts, or scheduled again in one call once the account is back', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    const first = await draft(person, 'on hold, then to drafts');
+    const one = await person.agent.post(`/api/drafts/${first.id}/schedule`).send({ revision: first.revision, publishAt: inAnHour() }).expect(201);
+    const second = await draft(person, 'on hold, then scheduled again');
+    const two = await person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: inAnHour() }).expect(201);
+    stand.endSignIns();
+    stand.expirePasses();
+    expect(await post(one.body.id)).toBe('on_hold');
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toMatchObject([{ state: 'needs_reconnecting', problem: 'needs_reconnecting', onHold: 2 }]);
+    const held = await person.agent.patch(`/api/posts/${two.body.id}`).send({ publishAt: inAnHour() }).expect(409);
+    expect(held.body.message).toBe('This post is on hold. Nothing was posted. Reconnect its social account, or schedule it again.');
+
+    await person.agent.post(`/api/posts/${one.body.id}/cancel`).expect(200);
+    // Its time has passed, so a reconnect does not post it by itself.
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 60_000) }).where(eq(posts.id, two.body.id));
+    const back = await connect(person).expect(200);
+    expect(back.body).toMatchObject({ scheduledAgain: 0, stillOnHold: 1 });
+    const again = await person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: inAnHour() }).expect(201);
+    expect(again.body).toMatchObject({ state: 'scheduled', network: 'bluesky' });
+    expect(again.body.id).not.toBe(two.body.id);
+    expect(stand.records).toHaveLength(0);
+  });
+});
+
+describe('scheduling while the account needs reconnecting', () => {
+  it('puts the new post on hold for that account, never on the test network, and a reconnect schedules it', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    const first = expectStatus(await schedule(person, 'the post that finds the sign-in ended'), 201);
+    stand.endSignIns();
+    stand.expirePasses();
+    expect(await post(first.body.id)).toBe('on_hold');
+    const made = expectStatus(await schedule(person, 'written while it needs reconnecting'), 201);
+    expect(made.body).toMatchObject({ state: 'on_hold', network: 'bluesky', problem: 'needs_reconnecting' });
+    expect(await publishPost(deps, made.body.id)).toBe('skipped');
+    const back = await connect(person).expect(200);
+    expect(back.body.scheduledAgain).toBe(1);
+    expect(await post(made.body.id)).toBe('posted');
+    expect(stand.records.map((r) => r.record.text)).toEqual(['written while it needs reconnecting']);
+  });
+});
+
+describe('a post never goes somewhere the screen did not name', () => {
+  it('a call that names the test network is refused once a social account could take the post', async () => {
+    const person = await api.person();
+    // Nothing connected: naming the test network is right.
+    const onTest = expectStatus(await schedule(person, 'named for the test network', { socialAccountId: null }), 201);
+    expect(onTest.body.network).toBe('test');
+    // Another tab connects Bluesky. A screen that still says "test network" presses Schedule.
+    await connect(person).expect(200);
+    const refused = expectStatus(await schedule(person, 'the screen said test network', { socialAccountId: null }), 400);
+    expect(refused.body.message).toBe('Your social accounts changed. Nothing was scheduled. Check where this post goes, then try again.');
+    expect(stand.records).toHaveLength(0);
+    // The same holds while the account only needs reconnecting.
+    stand.endSignIns();
+    stand.expirePasses();
+    const due = expectStatus(await schedule(person, 'finds the sign-in ended'), 201);
+    expect(await post(due.body.id)).toBe('on_hold');
+    expectStatus(await schedule(person, 'still says test network', { socialAccountId: null }), 400);
+    // A scheduled post cannot be moved off a social account by a null either.
+    await person.agent.patch(`/api/posts/${onTest.body.id}`).send({ socialAccountId: null }).expect(400);
+  });
+});
+
+describe('a post written at the moment of a reconnect', () => {
+  it('waits for a change to its social account to finish, so it is never left on hold on a connected account', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const made = await draft(person, 'written while the social account is changing');
+    // Another change is writing the social account's row, exactly as a reconnect or a disconnect does (an update
+    // of its own columns). The post's link to the account does not wait for that by itself; the read in schedule does.
+    const holder = await handle.pool.connect();
+    try {
+      await holder.query('begin');
+      await holder.query('update social_accounts set handle = handle where id = $1', [body.account.id]);
+      let answered = false;
+      const scheduling = person.agent
+        .post(`/api/drafts/${made.id}/schedule`)
+        .send({ revision: made.revision, publishAt: inAnHour(), socialAccountId: body.account.id })
+        .then((answer) => {
+          answered = true;
+          return answer;
+        });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      // Schedule reads the social account in a way that waits for that change.
+      expect(answered).toBe(false);
+      await holder.query('commit');
+      expect((await scheduling).status).toBe(201);
+      // The same for a call that names no social account.
+      const second = await draft(person, 'names no social account');
+      await holder.query('begin');
+      await holder.query('update social_accounts set handle = handle where id = $1', [body.account.id]);
+      let answeredToo = false;
+      const defaulted = person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: inAnHour() }).then((answer) => ((answeredToo = true), answer));
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(answeredToo).toBe(false);
+      await holder.query('commit');
+      expect((await defaulted).status).toBe(201);
+    } finally {
+      await holder.query('rollback').catch(() => undefined);
+      holder.release();
+    }
+  });
+});
+
+describe('undo and a new time keep what is true', () => {
+  it('Undo of Move to drafts brings a post on hold back on hold, not scheduled', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const waiting = expectStatus(await schedule(person, 'held, moved to drafts, then undone'), 201);
+    await person.agent.delete(`/api/social-accounts/${body.account.id}`).expect(200);
+    await person.agent.post(`/api/posts/${waiting.body.id}/cancel`).expect(200);
+    const back = await person.agent.post(`/api/posts/${waiting.body.id}/restore`).expect(200);
+    expect(back.body).toMatchObject({ state: 'on_hold', problem: 'disconnected' });
+    expect(await publishPost(deps, waiting.body.id)).toBe('skipped');
+    // Reconnecting schedules it, as for any post on hold.
+    expect((await connect(person).expect(200)).body.scheduledAgain).toBe(1);
+  });
+
+  it('a new time ends a wait the network asked for', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    const limited = expectStatus(await schedule(person, 'limited, then moved'), 201);
+    stand.next('limited');
+    expect(await post(limited.body.id)).toBe('limited');
+    expect((await person.agent.get(`/api/posts/${limited.body.id}`)).body.problem).toBe('limited');
+    const moved = await person.agent.patch(`/api/posts/${limited.body.id}`).send({ publishAt: inAnHour() }).expect(200);
+    expect(moved.body).toMatchObject({ state: 'scheduled', problem: null });
+    // A new social account ends such a wait too.
+    await handle.db.update(posts).set({ problem: 'limited' }).where(eq(posts.id, limited.body.id));
+    const account = (await person.agent.get('/api/social-accounts')).body.accounts[0].id;
+    const again = await person.agent.patch(`/api/posts/${limited.body.id}`).send({ socialAccountId: account }).expect(200);
+    expect(again.body.problem).toBeNull();
+  });
+});
+
+describe('moving test network posts can be undone', () => {
+  it('Undo puts back only the posts the move took, only while they are still scheduled there, and never a post the person put on Bluesky', async () => {
+    const person = await api.person();
+    const other = await api.person();
+    const one = expectStatus(await schedule(person, 'first on the test network'), 201);
+    const two = expectStatus(await schedule(person, 'second on the test network'), 201);
+    const { body } = await connect(person).expect(200);
+    // Scheduled on Bluesky from the start: the move never took it, and Undo must leave it there.
+    const own = expectStatus(await schedule(person, 'scheduled on Bluesky from the start'), 201);
+    const moved = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts`).expect(200);
+    expect(moved.body.moved).toBe(2);
+    expect(typeof moved.body.undo).toBe('string');
+    // The sealed value says nothing readable about the posts.
+    expect(moved.body.undo).not.toContain(one.body.id);
+    // One of them is posted before the Undo.
+    expect(await post(one.body.id)).toBe('posted');
+    // Another person cannot use it, odd input is refused in plain words, and a changed value does not open.
+    await other.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: moved.body.undo }).expect(409);
+    await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ postIds: [own.body.id] }).expect(400);
+    const changed = `${moved.body.undo.slice(0, -4)}AAAA`;
+    expect((await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: changed }).expect(409)).body.message).toBe(
+      'This Undo no longer works. Nothing was changed. Open each post to choose where it goes.',
+    );
+    const undone = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: moved.body.undo }).expect(200);
+    expect(undone.body).toEqual({ moved: 1 });
+    expect((await person.agent.get(`/api/posts/${two.body.id}`)).body).toMatchObject({ network: 'test', socialAccount: null, state: 'scheduled' });
+    expect((await person.agent.get(`/api/posts/${one.body.id}`)).body).toMatchObject({ network: 'bluesky', state: 'posted' });
+    expect((await person.agent.get(`/api/posts/${own.body.id}`)).body).toMatchObject({ network: 'bluesky', socialAccount: { id: body.account.id }, state: 'scheduled' });
+    // Pressed again: nothing more moves.
+    expect((await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: moved.body.undo }).expect(200)).body).toEqual({ moved: 0 });
+  });
+
+  it('an Undo older than 2 minutes no longer works, and a move with nothing to take offers none', async () => {
+    const person = await api.person();
+    const waiting = expectStatus(await schedule(person, 'on the test network'), 201);
+    const { body } = await connect(person).expect(200);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 3 * 60_000);
+    let moved;
+    try {
+      moved = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts`).expect(200);
+    } finally {
+      clock.mockRestore();
+    }
+    await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: moved.body.undo }).expect(409);
+    expect((await person.agent.get(`/api/posts/${waiting.body.id}`)).body.network).toBe('bluesky');
+    expect((await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts`).expect(200)).body).toEqual({ moved: 0, undo: null });
+  });
+});
+
+describe('the picture and the email', () => {
+  it('keeps the picture the person shows on Bluesky, and answers it', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    expect(body.account.avatarUrl).toBe('https://cdn.example.test/avatar.png');
+    expect((await person.agent.get('/api/social-accounts')).body.accounts[0].avatarUrl).toBe('https://cdn.example.test/avatar.png');
+  });
+
+  it('emails the owner once when a social account stops accepting the sign-in, with the count and no handle in the subject', async () => {
+    const mailer = memoryMailer();
+    const telling: Networks = { ...networks, onNeedsReconnecting: (id) => void told.push(emailNeedsReconnecting(handle.db, mailer, 'https://app.builtiz.test', id, new Date('2026-11-24T22:03:00Z'))) };
+    const told: Promise<number>[] = [];
+    const worker: PublisherDeps = { ...deps, network: networkRouter(handle.db, telling, new FakeNetwork()) };
+    const person = await api.person();
+    await person.agent.patch('/api/account').send({ timeZone: 'America/Los_Angeles' }).expect(200);
+    const { body } = await connect(person).expect(200);
+    const first = expectStatus(await schedule(person, 'finds the sign-in ended'), 201);
+    expectStatus(await schedule(person, 'waits with it'), 201);
+    stand.endSignIns();
+    stand.expirePasses();
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, first.body.id));
+    expect(await publishPost(worker, first.body.id)).toBe('on_hold');
+    // A second post that finds the same state tells nobody again.
+    const later = expectStatus(await schedule(person, 'written afterwards'), 201);
+    expect(await publishPost(worker, later.body.id)).toBe('skipped');
+    expect(await Promise.all(told)).toEqual([1]);
+    expect(mailer.sent).toHaveLength(1);
+    const [mail] = mailer.sent;
+    expect(mail!.to).toBe(person.email);
+    expect(mail!.subject).toBe('Bluesky needs reconnecting');
+    // The first sentence: the fact, that nothing was posted, and the time with its city.
+    expect(mail!.text.split('\n')[0]).toBe("Bluesky no longer accepts Builtiz's sign-in for @builder.test, so nothing was posted there after Tue, Nov 24, 2:03 PM (Los Angeles time).");
+    expect(mail!.text).toContain('2 posts are on hold. Each posts at its time once you reconnect.');
+    expect(mail!.text).toContain(`https://app.builtiz.test/social-accounts?reconnect=${body.account.id}`);
+    expect(mail!.text).not.toMatch(/stand\.|ExpiredToken|Token/);
+  });
+});
+
+describe('the reconnect email is sent once', () => {
+  it('a second refusal for an account that already needs reconnecting tells nobody', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const told: string[] = [];
+    expect(await markNeedsReconnecting(handle.db, body.account.id, 'needs_reconnecting', undefined, (id) => told.push(id))).toBe(true);
+    expect(await markNeedsReconnecting(handle.db, body.account.id, 'needs_reconnecting', undefined, (id) => told.push(id))).toBe(true);
+    // Two at the same moment, after a reconnect: still one.
+    await connect(person).expect(200);
+    await Promise.all([
+      markNeedsReconnecting(handle.db, body.account.id, 'needs_reconnecting', undefined, (id) => told.push(id)),
+      markNeedsReconnecting(handle.db, body.account.id, 'needs_reconnecting', undefined, (id) => told.push(id)),
+    ]);
+    expect(told).toEqual([body.account.id, body.account.id]);
+  });
+
+  it('with no post waiting, the email says so and promises nothing about posts on hold', () => {
+    const mail = needsReconnectingEmail({ to: 'a@b.test', network: 'bluesky', handle: 'a.test', cannotPost: false, onHold: 0, at: new Date('2026-11-24T22:03:00Z'), timeZone: null, link: 'https://x.test' });
+    expect(mail.text).toContain('No post is waiting.');
+    expect(mail.text).not.toContain('Each posts at its time');
+    expect(mail.text.split('\n')[0]).toContain('(universal time)');
+    expect(mail.subject.length).toBeLessThanOrEqual(50);
+  });
+});
+
+describe('replacing the key that encrypts stored sign-ins', () => {
+  it('stores every sign-in again under the newest key, after which the old key can go', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
+    const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
+    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0 });
+    const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
+    expect(stored!.secrets.startsWith('newer.')).toBe(true);
+    // With only the new key, posting still works; with only the old one the row is counted as unreadable and left alone.
+    const onlyNew: Networks = { ...networks, keys: readTokenKeys(newKey)! };
+    const scheduled = expectStatus(await schedule(person, 'after the key was replaced'), 201);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
+    expect(await publishPost({ ...deps, network: networkRouter(handle.db, onlyNew, new FakeNetwork()) }, scheduled.body.id)).toBe('posted');
+    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1 });
+    expect((await handle.db.select().from(socialAccountSecrets))[0]!.secrets.startsWith('newer.')).toBe(true);
+  });
+});
+
+describe('a sign-in nobody used for 30 days', () => {
+  it('is renewed quietly, so it never runs out; one the network refuses marks the account', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0 });
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0 });
+    // The renewed pass works.
+    const scheduled = expectStatus(await schedule(person, 'after a quiet renewal'), 201);
+    expect(await post(scheduled.body.id)).toBe('posted');
+
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` });
+    stand.endSignIns();
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1 });
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toMatchObject([{ id: body.account.id, state: 'needs_reconnecting' }]);
+  });
+});
+
+describe('a real address is never reached through a handle', () => {
+  it('the guarded client used in production refuses the stand-in on this machine', async () => {
+    const real = connectors({ bluesky: { handleLookupUrl: stand.url, plcUrl: `${stand.url}/plc` } }).bluesky;
+    await expect(real.connect({ handle: 'builder.test', password: APP_PASSWORD }, { http: guardedHttp(), resolveTxt: async () => [], now: () => new Date() })).rejects.toMatchObject({ problem: 'network_unreachable' });
+  });
+});

@@ -8,8 +8,8 @@ const NOW = Date.parse('2026-11-23T17:00:00Z');
 const OLD = Date.parse('2026-11-24T17:00:00Z');
 const NEW = Date.parse('2026-11-25T17:00:00Z');
 
-const row: PostSummary = { id: 'p1', draftId: 'd1', title: '', excerpt: 'Hi', state: 'scheduled', publishAt: new Date(OLD).toISOString(), postedAt: null, network: 'test', changed: false };
-const post = (more: Partial<Post> = {}): Post => ({ id: 'p1', draftId: 'd1', title: '', text: 'Hi', state: 'scheduled', publishAt: new Date(NEW).toISOString(), postedAt: null, network: 'test', changed: false, ...more });
+const row: PostSummary = { id: 'p1', draftId: 'd1', title: '', excerpt: 'Hi', state: 'scheduled', publishAt: new Date(OLD).toISOString(), postedAt: null, network: 'test', socialAccount: null, url: null, problem: null, changed: false };
+const post = (more: Partial<Post> = {}): Post => ({ id: 'p1', draftId: 'd1', title: '', text: 'Hi', state: 'scheduled', publishAt: new Date(NEW).toISOString(), postedAt: null, network: 'test', socialAccount: null, url: null, problem: null, changed: false, ...more });
 const draft = (more: Partial<Draft> = {}): Draft => ({ id: 'd2', title: 'T', text: 'Words', revision: 4, createdAt: '', updatedAt: '', post: null, ...more });
 
 class Refused extends Error {
@@ -170,9 +170,60 @@ describe('a draft dropped on the Calendar', () => {
     const d = deps();
     const shown = { id: 'd2', title: 'T', text: 'Words', revision: 4 };
     await scheduleDropped(d, shown, NEW);
-    expect(d.api.schedule).toHaveBeenCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString() });
+    // The test network is named, as null: the place is never left out.
+    expect(d.api.schedule).toHaveBeenLastCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString(), socialAccountId: null });
+    await scheduleDropped(d, shown, NEW, { id: 'sa-1', network: 'bluesky' });
+    expect(d.api.schedule).toHaveBeenLastCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString(), socialAccountId: 'sa-1' });
     const changed = deps({ schedule: vi.fn(async () => Promise.reject(new Refused('This draft was changed somewhere else. Nothing was scheduled.'))) });
     expect(await scheduleDropped(changed, shown, NEW)).toEqual({ ok: false, message: 'This draft was changed somewhere else. Nothing was scheduled.' });
     expect(await scheduleDropped(d, shown, NOW)).toEqual({ ok: false, message: TIME_PASSED });
+  });
+
+  it('a refusal reads the social accounts again, so the dialog names where the draft goes now', async () => {
+    const CHANGED = 'Your social accounts changed. Nothing was scheduled. Check where this post goes, then try again.';
+    const reread = vi.fn();
+    const refusing = { ...deps({ schedule: vi.fn(async () => Promise.reject(new Refused(CHANGED))) }), scheduleRefused: reread };
+    expect(await scheduleDropped(refusing, { id: 'd2', title: 'T', text: 'Words', revision: 4 }, NEW, null)).toEqual({ ok: false, message: CHANGED });
+    expect(reread).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a move whose answer arrives after another account signed in', () => {
+  it('puts nothing back on screen after a refusal: one account’s post never enters another’s Calendar', async () => {
+    let signedIn = 'acc-1';
+    let refuse: (problem: Error) => void = () => undefined;
+    const s = screen(row);
+    s.stillTheirs = () => signedIn === 'acc-1';
+    const moving = movePost(deps({ changeTime: () => new Promise<Post>((_resolve, reject) => void (refuse = reject)) }), s, row, NEW);
+    expect(s.shown).toEqual([at(NEW)]);
+    signedIn = 'acc-2';
+    refuse(new Refused('Builtiz is posting this now. Nothing was changed.'));
+    expect(await moving).toEqual({ ok: false, message: 'Builtiz is posting this now. Nothing was changed.' });
+    expect(s.shown).toEqual([at(NEW)]);
+    expect(s.goneIds).toEqual([]);
+    expect(s.reread).not.toHaveBeenCalled();
+  });
+
+  it('puts nothing back when the account changed while the post was read again', async () => {
+    let signedIn = 'acc-1';
+    const s = screen(row);
+    s.stillTheirs = () => signedIn === 'acc-1';
+    s.reread = vi.fn(async () => {
+      signedIn = 'acc-2';
+      return null;
+    });
+    const result = await movePost(deps({ changeTime: async () => Promise.reject(new Refused('Too late.')) }), s, row, NEW);
+    expect(result).toEqual({ ok: false, message: 'Too late.' });
+    expect(s.shown).toEqual([at(NEW)]);
+    expect(s.goneIds).toEqual([]);
+  });
+
+  it('shows and sends nothing when the account already changed', async () => {
+    const s = screen(row);
+    s.stillTheirs = () => false;
+    const d = deps();
+    expect(await movePost(d, s, row, NEW)).toEqual({ ok: false, message: NO_ANSWER });
+    expect(s.shown).toEqual([]);
+    expect(d.api.changeTime).not.toHaveBeenCalled();
   });
 });

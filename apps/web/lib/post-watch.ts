@@ -16,11 +16,11 @@ export const SETTLE_TRIES = 8;
 
 /**
  * When to read one post again after Post now: just after its time, then every few seconds while it is posting or
- * being checked. Null once it is settled (posted, failed), gone, or the tries are used up; the lists' own slower
+ * being checked. Null once it is settled (posted, failed, on hold), gone, or the tries are used up; the lists' own slower
  * reading takes over then.
  */
 export function nextSettleCheck(post: Pick<PostSummary, 'state' | 'publishAt'> | null, now: number, tries: number): number | null {
-  if (!post || post.state === 'posted' || post.state === 'failed' || tries >= SETTLE_TRIES) return null;
+  if (!post || post.state === 'posted' || post.state === 'failed' || post.state === 'on_hold' || tries >= SETTLE_TRIES) return null;
   if (post.state === 'scheduled') return Math.max(Date.parse(post.publishAt) + 1_500 - now, 1_000);
   return SETTLE_EVERY_MS;
 }

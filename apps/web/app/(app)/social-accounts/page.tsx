@@ -1,7 +1,14 @@
-import { NotReady } from '@/components/not-ready';
+import type { Metadata } from 'next';
+import { Suspense } from 'react';
+import { SocialAccountsScreen } from '@/components/social-accounts';
 
-export const metadata = { title: 'Social accounts' };
+export const metadata: Metadata = { title: 'Social accounts' };
 
 export default function SocialAccounts() {
-  return <NotReady title="Social accounts">Here you will connect your X, LinkedIn and Bluesky accounts.</NotReady>;
+  // The address can ask for the connect form (`?connect=1`, `?reconnect=<id>`), and is known only in the browser.
+  return (
+    <Suspense>
+      <SocialAccountsScreen />
+    </Suspense>
+  );
 }

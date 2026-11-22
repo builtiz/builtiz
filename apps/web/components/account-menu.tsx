@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { say } from '../lib/toasts';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -47,7 +47,7 @@ export function AccountMenu() {
     setPageInert(false);
     trigger.current?.focus();
     if (result === 'unsaved') return setAsking(theSession().unsavedTitles());
-    toast(UNREACHABLE);
+    say(UNREACHABLE);
   };
 
   return (
