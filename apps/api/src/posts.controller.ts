@@ -158,6 +158,9 @@ export class PostsController {
     const result = await cancel(this.db, currentAccount(request), id);
     if (result.kind === 'done') return { draftId: result.draftId };
     if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'not_yet') {
+      throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
+    }
     throw tooLate(result.post);
   }
 

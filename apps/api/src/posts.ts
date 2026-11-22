@@ -1,8 +1,8 @@
 import type { Post, PostPage, PostState, PostSummary, PostView } from '@builtiz/contracts';
 import { SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SHORT_TEXT_LIMIT, UNDO_SECONDS } from '@builtiz/contracts';
-import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, type Database, type PostStatus, type TxDatabase } from '@builtiz/db';
+import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, type Database, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, asc, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 /**
  * Schedule and approve: the queries behind `/api/drafts/:id/schedule` and `/api/posts`.
@@ -193,17 +193,43 @@ export async function changeTime(
  * Move to drafts: the post is canceled and will never post; the draft is back in Drafts. Only from
  * `scheduled` or `failed`. Posting now, Checking and Posted are refused: the claim already won.
  */
-export type CancelResult = { kind: 'done'; draftId: string } | { kind: 'not_found' } | { kind: 'too_late'; post: Post };
+export type CancelResult =
+  | { kind: 'done'; draftId: string }
+  | { kind: 'not_found' }
+  | { kind: 'too_late'; post: Post }
+  /** Failed, but a send whose reply was lost could still be recorded as posted for a while. */
+  | { kind: 'not_yet' };
+
+/**
+ * How long after a try was armed a late "posted" can still be recorded for it: the 5-minute hard limit of
+ * a publish run plus the 9 minutes the outcome is retried (docs/publishing-core.md), rounded up.
+ */
+const LATE_SUCCESS_MINUTES = 15;
+
+/**
+ * A failed post may go back to drafts only when nothing can still turn it into "posted": every try either
+ * provably sent nothing (refused, not sent, or never armed), or was armed long enough ago that no late
+ * outcome can arrive. Otherwise the person could schedule the draft again and the same words post twice.
+ */
+const nothingCanStillPost = sql`not exists (
+  select 1 from ${publishAttempts} a
+  where a.post_id = ${posts.id}
+    and a.phase <> 'abandoned'
+    and a.outcome is distinct from 'rejected'
+    and a.outcome is distinct from 'not_sent'
+    and coalesce(a.armed_at, a.claimed_at) > now() - make_interval(mins => ${LATE_SUCCESS_MINUTES})
+)`;
 
 export async function cancel(db: Database, accountId: string, id: string): Promise<CancelResult> {
   const [row] = await db
     .update(posts)
     .set({ status: 'canceled', canceledAt: sql`now()` })
-    .where(and(ownPost(accountId, id), inArray(posts.status, ['scheduled', 'failed'] satisfies PostStatus[])))
+    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(eq(posts.status, 'failed'), nothingCanStillPost))))
     .returning({ draftId: posts.draftId });
   if (row) return { kind: 'done', draftId: row.draftId };
   const post = await readPost(db, accountId, id);
-  return post ? { kind: 'too_late', post } : { kind: 'not_found' };
+  if (!post) return { kind: 'not_found' };
+  return post.state === 'failed' ? { kind: 'not_yet' } : { kind: 'too_late', post };
 }
 
 export type RestoreResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late' } | { kind: 'refused'; reason: string };

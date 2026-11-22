@@ -283,11 +283,29 @@ describe('Move to drafts, and Undo', () => {
     }
   });
 
-  it('moves a failed post back to drafts', async () => {
+  it('moves a failed post back to drafts when the network refused it', async () => {
     const post = await schedulePost(me, { text: 'Refused', publishAt: inMinutes(30) });
-    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, post.id));
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
+    network.next('rejected');
+    expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('failed');
     await me.agent.post(`/api/posts/${post.id}/cancel`).expect(200);
     expect((await postRow(post.id)).status).toBe('canceled');
+  });
+
+  it('keeps a failed post whose send was unclear until a late success can no longer arrive', async () => {
+    // The send's reply was lost, and the check then found nothing. A late "posted" could still be
+    // recorded for a while (publisher.ts lets a confirmed success win over failed). Moving it to
+    // drafts now could let the same words post twice, so it is refused until that window has passed.
+    const post = await schedulePost(me, { text: 'Unclear', publishAt: inMinutes(30) });
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
+    network.next('unknown_unsent');
+    expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('unconfirmed');
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, post.id));
+    const refused = await me.agent.post(`/api/posts/${post.id}/cancel`).expect(409);
+    expect(refused.body.message).toMatch(/still making sure/);
+    expect((await postRow(post.id)).status).toBe('failed');
+    await handle.db.execute(sql`update publish_attempts set armed_at = now() - interval '16 minutes', claimed_at = now() - interval '16 minutes' where post_id = ${post.id}`);
+    await me.agent.post(`/api/posts/${post.id}/cancel`).expect(200);
   });
 
   it('Undo puts the post back as it was, with a fresh job', async () => {
