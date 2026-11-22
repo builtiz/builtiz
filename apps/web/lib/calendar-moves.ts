@@ -27,23 +27,29 @@ export interface MoveScreen {
   reread(id: string): Promise<PostSummary | null | undefined>;
 }
 
+/** The words when the same post is already moving: the second move or Undo is not sent. */
+export const STILL_MOVING = 'This post is still moving. Nothing was changed.';
+/** The words when nothing answered: the Undo stays offered, to try again. */
+export const NO_ANSWER = `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`;
+
 /**
  * Moves a post to `at`. It shows at its new time at once; then as the API answered. When the API refuses, the
  * post is read again and shown as it is now (posting may have started, or another tab moved it), never as the
- * copy the drag began with. If it cannot be read, the copy from before the move is shown.
+ * copy the drag began with. If it cannot be read, the copy from before the move is shown. `from` makes the API
+ * change it only while it is still at that time.
  */
-export async function movePost(deps: ActionDeps, screen: MoveScreen, post: PostSummary, at: number): Promise<Result<Post>> {
+export async function movePost(deps: ActionDeps, screen: MoveScreen, post: PostSummary, at: number, from?: string): Promise<Result<Post>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
   screen.show({ ...post, publishAt: new Date(at).toISOString() });
   try {
-    const moved = await deps.api.changeTime(post.id, new Date(at).toISOString());
+    const moved = await deps.api.changeTime(post.id, new Date(at).toISOString(), from);
     return { ok: true, value: moved };
   } catch (problem) {
     const now = await screen.reread(post.id).catch(() => undefined);
     if (now === null) screen.gone(post.id);
     else screen.show(now ?? post);
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) };
+    return { ok: false, message: deps.sentenceOf(problem, NO_ANSWER) };
   }
 }
 
@@ -65,13 +71,36 @@ export function createMoveGuard() {
     busy: (id: string) => moving.has(id),
   };
 }
+export type MoveGuard = ReturnType<typeof createMoveGuard>;
+
+/** A drag on the Calendar, or Change time from a sheet: one at a time per post. */
+export async function guardedMove(deps: ActionDeps, guard: MoveGuard, screen: MoveScreen, post: PostSummary, at: number): Promise<Result<Post>> {
+  if (!guard.begin(post.id)) return { ok: false, message: STILL_MOVING };
+  try {
+    // From the time on screen: if another tab moved it meanwhile, the API says so and nothing changes.
+    return await movePost(deps, screen, post, at, post.publishAt);
+  } finally {
+    guard.end(post.id);
+  }
+}
+
+/** What an Undo of a move answers: done, or a sentence, and whether the Undo stays offered (nothing answered). */
+export type UndoResult = { ok: true; value: Post } | { ok: false; message: string; keepUndo: boolean };
 
 /**
- * Whether Undo of a move may still put the post back: only while it is still scheduled at the time that move
- * gave it. After a newer change (another move, Change time elsewhere, posting started) Undo changes nothing.
+ * Undo of a move: the post goes back to `back`, and only while it is still where the move put it (`moved`): the
+ * API checks that in the same change (`ifPublishAt`), so a newer change in another tab is never overwritten. When
+ * nothing answered, the Undo stays offered.
  */
-export function undoStillFits(current: Pick<PostSummary, 'state' | 'publishAt'> | null | undefined, movedTo: string): boolean {
-  return !!current && current.state === 'scheduled' && Date.parse(current.publishAt) === Date.parse(movedTo);
+export async function undoMove(deps: ActionDeps, guard: MoveGuard, screen: MoveScreen, moved: PostSummary, back: string): Promise<UndoResult> {
+  if (!guard.begin(moved.id)) return { ok: false, message: STILL_MOVING, keepUndo: true };
+  try {
+    const result = await movePost(deps, screen, moved, Date.parse(back), moved.publishAt);
+    if (result.ok) return result;
+    return { ok: false, message: result.message, keepUndo: result.message === NO_ANSWER };
+  } finally {
+    guard.end(moved.id);
+  }
 }
 
 /** A draft dropped on the Calendar, as the dialog shows it: its words and the save the press approves. */

@@ -1,6 +1,6 @@
 import type { Draft, Post, PostSummary } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { createMoveGuard, movePost, readDroppedDraft, scheduleDropped, undoStillFits, type MoveScreen } from './calendar-moves';
+import { createMoveGuard, guardedMove, movePost, NO_ANSWER, readDroppedDraft, scheduleDropped, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
 import type { ActionApi, ActionDeps } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
@@ -53,7 +53,7 @@ describe('moving a post on the Calendar', () => {
     const result = await movePost(d, s, row, NEW);
     expect(s.shown).toEqual([at(NEW)]);
     expect(d.api.changeTime).toHaveBeenCalledTimes(1);
-    expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString());
+    expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString(), undefined);
     expect(result).toEqual({ ok: true, value: post() });
     expect(s.reread).not.toHaveBeenCalled();
   });
@@ -98,13 +98,52 @@ describe('overlapping moves and Undo', () => {
     expect(guard.begin('p1')).toBe(true);
   });
 
-  it('Undo puts it back only while it is still where that move put it', () => {
-    const movedTo = new Date(NEW).toISOString();
-    expect(undoStillFits({ state: 'scheduled', publishAt: movedTo }, movedTo)).toBe(true);
-    // Moved again since, posting started, or gone: Undo changes nothing.
-    expect(undoStillFits({ state: 'scheduled', publishAt: new Date(OLD).toISOString() }, movedTo)).toBe(false);
-    expect(undoStillFits({ state: 'posting', publishAt: movedTo }, movedTo)).toBe(false);
-    expect(undoStillFits(null, movedTo)).toBe(false);
+  it('a drag or Change time while the same post is still moving is not sent', async () => {
+    const guard = createMoveGuard();
+    let answer!: (post: Post) => void;
+    const d = deps({ changeTime: vi.fn(() => new Promise<Post>((resolve) => (answer = resolve))) });
+    const first = guardedMove(d, guard, screen(), row, NEW);
+    expect(await guardedMove(d, guard, screen(), row, NEW + 3_600_000)).toEqual({ ok: false, message: STILL_MOVING });
+    expect(d.api.changeTime).toHaveBeenCalledTimes(1);
+    // It sends the time on screen, so a move made meanwhile in another tab is not overwritten.
+    expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString(), row.publishAt);
+    answer(post());
+    expect((await first).ok).toBe(true);
+    expect(guard.busy('p1')).toBe(false);
+  });
+});
+
+describe('Undo of a move', () => {
+  const moved: PostSummary = { ...row, publishAt: new Date(NEW).toISOString() };
+
+  it('puts it back only from the time the move set, in one request', async () => {
+    const d = deps();
+    const result = await undoMove(d, createMoveGuard(), screen(), moved, row.publishAt);
+    expect(d.api.changeTime).toHaveBeenCalledTimes(1);
+    expect(d.api.changeTime).toHaveBeenCalledWith('p1', row.publishAt, moved.publishAt);
+    expect(result.ok).toBe(true);
+  });
+
+  it('after a newer change elsewhere it changes nothing, says the API sentence, and offers Undo no more', async () => {
+    const s = screen({ ...row, publishAt: new Date(NEW + 7_200_000).toISOString() });
+    const d = deps({ changeTime: vi.fn(async () => Promise.reject(new Refused("This post's time changed somewhere else. Nothing was changed."))) });
+    const result = await undoMove(d, createMoveGuard(), s, moved, row.publishAt);
+    expect(result).toEqual({ ok: false, message: "This post's time changed somewhere else. Nothing was changed.", keepUndo: false });
+    // The card shows where the post really is now.
+    expect(s.shown.at(-1)).toBe(at(NEW + 7_200_000));
+  });
+
+  it('when nothing answers, it says so and keeps the Undo to try again', async () => {
+    const result = await undoMove(deps({ changeTime: vi.fn(async () => Promise.reject(new Error('offline'))) }), createMoveGuard(), screen(undefined), moved, row.publishAt);
+    expect(result).toEqual({ ok: false, message: NO_ANSWER, keepUndo: true });
+  });
+
+  it('is not sent while the post is still moving', async () => {
+    const guard = createMoveGuard();
+    guard.begin('p1');
+    const d = deps();
+    expect(await undoMove(d, guard, screen(), moved, row.publishAt)).toEqual({ ok: false, message: STILL_MOVING, keepUndo: true });
+    expect(d.api.changeTime).not.toHaveBeenCalled();
   });
 });
 

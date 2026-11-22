@@ -116,14 +116,14 @@ describe('the Failed list', () => {
     store.postChanged(row('a', -1, { state: 'failed' }));
     expect(f.list.posts.map((r) => r.id)).toEqual(['a', 'old']);
     expect(f.list.total).toBe(2);
-    // A failed post is still in Scheduled (not posted yet), as the API lists it.
-    expect(s.list.posts.map((r) => r.id)).toEqual(['a']);
+    // A failed post leaves Scheduled: it is only in Failed, as the API lists it.
+    expect(s.list.posts).toEqual([]);
+    expect(s.list.total).toBe(0);
     store.postChanged(row('a', -1, { state: 'failed' }));
     expect(f.list.total).toBe(2);
     store.postRemoved('a');
     expect(f.list.posts.map((r) => r.id)).toEqual(['old']);
     expect(f.list.total).toBe(1);
-    expect(s.list.total).toBe(0);
     f.unsubscribe();
     s.unsubscribe();
   });
@@ -136,6 +136,17 @@ describe('the Failed list', () => {
     expect(f.list.posts).toEqual([]);
     expect(f.list.total).toBe(0);
     f.unsubscribe();
+  });
+});
+
+describe('failed posts the Calendar sees', () => {
+  it('asks about each unknown failed post once, never again and again', () => {
+    const asked = new Set<string>();
+    const shown = [row('a', -1, { state: 'failed' }), row('b', -2, { state: 'failed' }), row('c', 5)];
+    expect(store.failedToRead(shown, new Set(['b']), asked)).toEqual(['a']);
+    // The Failed list answered without it (moved to drafts elsewhere, or beyond its first page): no new read.
+    expect(store.failedToRead(shown, new Set(['b']), asked)).toEqual([]);
+    expect(store.failedToRead([...shown, row('d', -3, { state: 'failed' })], new Set(['b']), asked)).toEqual(['d']);
   });
 });
 

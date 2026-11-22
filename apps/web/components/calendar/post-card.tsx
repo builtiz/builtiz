@@ -2,6 +2,7 @@
 
 import type { PostSummary } from '@builtiz/contracts';
 import { Ellipsis } from 'lucide-react';
+import { useRef, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -9,6 +10,7 @@ import { draftFrom } from '../../lib/calendar-address';
 import { canMove } from '../../lib/calendar-dates';
 import { rowActions } from '../../lib/schedule-actions';
 import { timeWords } from '../../lib/schedule-times';
+import { useUndoFor } from '../../lib/undo-offers';
 import { PostNetwork } from '../network-mark';
 import { StateBadge, STATE_FILL, STATE_WORDS } from '../post-state';
 import { useCalendarActions } from './calendar-actions';
@@ -34,6 +36,26 @@ export function PostCard({ post, zone, long, drag, roving }: { post: PostSummary
   const words = post.excerpt || post.title || 'No text yet';
   const menu = rowActions(post.state);
   const name = post.title || post.excerpt || 'Untitled draft';
+  const undo = useUndoFor(post.id);
+  const card = useRef<HTMLAnchorElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  /** The item of the day that takes the keyboard once this card is gone: the next one, else the one before. */
+  const nextItem = () => {
+    const items = [...(card.current?.closest('li')?.querySelectorAll<HTMLElement>('[data-key]') ?? [])];
+    const at = items.indexOf(card.current!);
+    return items[at + 1] ?? items[at - 1] ?? null;
+  };
+  // The card is the day's stop; its "…" is one arrow to the right, and back with the left arrow.
+  const toMenu = (event: KeyboardEvent<HTMLAnchorElement>) => {
+    if (event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    menuButton.current?.focus();
+  };
+  const toCard = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    card.current?.focus();
+  };
   return (
     <div
       data-dragging={drag.dragged?.kind === 'post' && drag.dragged.post.id === post.id ? '' : undefined}
@@ -42,6 +64,9 @@ export function PostCard({ post, zone, long, drag, roving }: { post: PostSummary
       }`}
     >
       <Link
+        ref={card}
+        onKeyDown={toMenu}
+        aria-keyshortcuts="ArrowRight"
         href={draftFrom(post.draftId, actions.back)}
         data-key={roving.itemKey}
         data-post-id={post.id}
@@ -66,7 +91,7 @@ export function PostCard({ post, zone, long, drag, roving }: { post: PostSummary
       </Link>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" tabIndex={roving.tabIndex} aria-label={`More for ${name}`} className="absolute top-0.5 right-0.5 size-6 pointer-coarse:size-11">
+          <Button ref={menuButton} onKeyDown={toCard} variant="ghost" size="icon-sm" tabIndex={-1} aria-label={`More for ${name}`} className="absolute top-0.5 right-0.5 size-6 pointer-coarse:size-11">
             <Ellipsis aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
@@ -75,7 +100,8 @@ export function PostCard({ post, zone, long, drag, roving }: { post: PostSummary
             <Link href={draftFrom(post.draftId, actions.back)}>Open</Link>
           </DropdownMenuItem>
           {menu.includes('change_time') ? <DropdownMenuItem onSelect={() => actions.changeTime(post)}>Change time</DropdownMenuItem> : null}
-          {menu.includes('move_to_drafts') ? <DropdownMenuItem onSelect={() => actions.moveToDrafts(post)}>Move to drafts</DropdownMenuItem> : null}
+          {undo ? <DropdownMenuItem onSelect={undo}>Undo last move</DropdownMenuItem> : null}
+          {menu.includes('move_to_drafts') ? <DropdownMenuItem onSelect={() => actions.moveToDrafts(post, nextItem())}>Move to drafts</DropdownMenuItem> : null}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

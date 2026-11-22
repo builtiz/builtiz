@@ -6,12 +6,13 @@ import { createDraft, newId, readDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelPost, changePostTime, readPost, restorePost, schedulePost, sentenceOf, updatePost } from './posts-api';
-import { createMoveGuard, movePost, undoStillFits, type MoveScreen } from './calendar-moves';
+import { createMoveGuard, guardedMove, undoMove, type MoveScreen } from './calendar-moves';
+import { offerUndo } from './undo-offers';
 import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
 import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast } from './toasts';
-import { alreadyScheduledSentence, movedSentence, moveToDrafts, moveToTime, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
+import { alreadyScheduledSentence, movedSentence, moveToDrafts, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
 import { theSession } from './session-store';
 import { setOpenDraftPost } from './use-draft-saver';
 
@@ -27,7 +28,7 @@ export function actionsFor(owner: string | null): ActionDeps {
   const api: ActionApi = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     schedule: (draftId: string, input: { revision: number; publishAt: string }) => schedulePost(draftId, input, owner),
     update: (postId: string, revision: number) => updatePost(postId, revision, owner),
-    changeTime: (postId: string, publishAt: string) => changePostTime(postId, publishAt, owner),
+    changeTime: (postId: string, publishAt: string, ifPublishAt?: string) => changePostTime(postId, publishAt, owner, ifPublishAt),
     cancel: (postId: string) => cancelPost(postId, owner),
     restore: (postId: string) => restorePost(postId, owner),
   });
@@ -113,48 +114,61 @@ function screenFor(owner: string | null): MoveScreen {
 
 /** One move per post at a time (drag, Change time, their Undo). */
 const moves = createMoveGuard();
-const CHANGED_SINCE = 'This post changed since. Nothing was changed.';
 
 /**
- * Undo of a move: the post goes back to `back` only while it is still where the move put it (`movedTo`). After a
- * newer change it changes nothing and says so. The keyboard lands on the post again.
+ * The toast of a move, with Undo for 30 seconds. One per post: a newer move of the same post replaces it. The same
+ * Undo is offered in the post's "…" menu while the toast is up, so it is reached without a shortcut. Undo puts
+ * the post back only while it is still where this move put it (the API checks); when nothing answered, the Undo
+ * stays to try again.
  */
-async function undoMove(owner: string | null, zone: string, id: string, movedTo: string, back: string, words: (post: Post) => string): Promise<void> {
-  if (!moves.begin(id)) return;
-  try {
-    const screen = screenFor(owner);
-    const now = await screen.reread(id);
-    if (!undoStillFits(now, movedTo)) {
-      toast.dismiss(`move-${id}`);
-      if (now === null) screen.gone(id);
-      else if (now) screen.show(now);
-      return void toast(CHANGED_SINCE);
+function offerMoveUndo(owner: string | null, before: string, after: Post, words: (post: Post) => string): void {
+  const id = `move-${after.id}`;
+  let busy = false;
+  const run = async () => {
+    if (busy) return;
+    busy = true;
+    const result = await undoMove(actionsFor(owner), moves, screenFor(owner), rowOf(after), before);
+    busy = false;
+    if (!result.ok) {
+      if (result.keepUndo) return failureToast(result.message);
+      takeBack();
+      toast.dismiss(id);
+      return failureToast(result.message);
     }
-    const undone = await movePost(actionsFor(owner), screen, now!, Date.parse(back));
-    if (!undone.ok) return failureToast(undone.message);
-    changed(undone.value);
+    takeBack();
+    changed(result.value);
     // A new toast without Undo: the old one's Undo would put the post back again.
-    toast.dismiss(`move-${id}`);
-    toast(words(undone.value));
-    focusPost(id);
-  } finally {
-    moves.end(id);
-  }
-}
-
-/** The toast of a move, with Undo for 30 seconds. One per post: a newer move of the same post replaces it. */
-function offerMoveUndo(owner: string | null, zone: string, before: string, after: Post, words: (post: Post) => string): void {
+    toast.dismiss(id);
+    toast(words(result.value));
+    focusPost(after.id);
+  };
+  const takeBack = offerUndo(after.id, () => void run());
   toast(words(after), {
-    id: `move-${after.id}`,
+    id,
     duration: UNDO_MS,
-    action: { label: 'Undo', onClick: () => void undoMove(owner, zone, after.id, after.publishAt, before, words) },
+    onDismiss: () => takeBack(),
+    onAutoClose: () => takeBack(),
+    action: {
+      label: 'Undo',
+      onClick: (event) => {
+        // The toast stays until the Undo is settled, so a try that got no answer can be tried again.
+        event.preventDefault();
+        void run();
+      },
+    },
   });
 }
 
-/** After Change time: the new time, and Undo for 30 seconds, which puts the post back at its old time. */
-export function timeChanged(before: Pick<Post, 'publishAt'>, after: Post, zone: string, owner: string | null): void {
-  changed(after);
-  offerMoveUndo(owner, zone, before.publishAt, after, (post) => scheduledSentence(post, zone, Date.now()));
+/**
+ * Change time from a sheet: one move per post at a time, from the time the person saw. Answers a sentence for the
+ * sheet when nothing was changed, or null when done, with Undo for 30 seconds.
+ */
+export async function changeTimeWithUndo(post: Post | PostSummary, at: number, zone: string, owner: string | null): Promise<string | null> {
+  const result = await guardedMove(actionsFor(owner), moves, screenFor(owner), rowOf(post), at);
+  if (!result.ok) return result.message;
+  changed(result.value);
+  offerMoveUndo(owner, post.publishAt, result.value, (moved) => scheduledSentence(moved, zone, Date.now()));
+  return null;
 }
 
 /**
@@ -162,15 +176,10 @@ export function timeChanged(before: Pick<Post, 'publishAt'>, after: Post, zone: 
  * with the API's sentence. One move per post at a time; Undo for 30 seconds moves it back.
  */
 export async function moveOnCalendar(post: PostSummary, at: number, zone: string, owner: string | null): Promise<void> {
-  if (!moves.begin(post.id)) return;
-  try {
-    const result = await movePost(actionsFor(owner), screenFor(owner), post, at);
-    if (!result.ok) return failureToast(result.message);
-    changed(result.value);
-    offerMoveUndo(owner, zone, post.publishAt, result.value, (moved) => movedSentence(moved, zone, Date.now()));
-  } finally {
-    moves.end(post.id);
-  }
+  const result = await guardedMove(actionsFor(owner), moves, screenFor(owner), post, at);
+  if (!result.ok) return failureToast(result.message);
+  changed(result.value);
+  offerMoveUndo(owner, post.publishAt, result.value, (moved) => movedSentence(moved, zone, Date.now()));
 }
 
 /** Move to drafts at once, with Undo. Answers false when the API refused, after saying why. */

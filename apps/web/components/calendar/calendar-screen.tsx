@@ -35,9 +35,8 @@ import { readDraft } from '../../lib/drafts-api';
 import { ownedBy } from '../../lib/owned-work';
 import { createDragState } from '../../lib/drag-state';
 import { focusPost } from '../../lib/focus';
-import { actionsFor, alreadyScheduled, moveOnCalendar, moveToDraftsWithUndo, scheduled, timeChanged } from '../../lib/post-actions';
-import { loadPosts, usePosts } from '../../lib/posts-store';
-import { moveToTime } from '../../lib/schedule-actions';
+import { actionsFor, alreadyScheduled, moveOnCalendar, moveToDraftsWithUndo, scheduled, changeTimeWithUndo } from '../../lib/post-actions';
+import { failedToRead, loadPosts, usePosts } from '../../lib/posts-store';
 import { timesInWords } from '../../lib/schedule-times';
 import { theSession } from '../../lib/session-store';
 import { ensureZone, useTimeZone } from '../../lib/time-zone';
@@ -120,10 +119,12 @@ export function CalendarScreen() {
   const failedList = usePosts('failed').list;
   const failedTotal = failedList.status === 'ready' ? (failedList.total ?? 0) : 0;
   const firstFailed = failedList.posts[0];
+  // Each unknown failed post is asked about once (lib/posts-store.ts `failedToRead`), so the list is never read in a loop.
+  const askedFailed = useRef(new Set<string>());
   useEffect(() => {
     if (failedList.status !== 'ready') return;
     const known = new Set(failedList.posts.map((post) => post.id));
-    if ([...shown.posts, ...upcoming.posts].some((post) => post.state === 'failed' && !known.has(post.id))) loadPosts('failed', true);
+    if (failedToRead([...shown.posts, ...upcoming.posts], known, askedFailed.current).length > 0) loadPosts('failed', true);
   }, [failedList, shown.posts, upcoming.posts]);
 
   // Drag and drop, with a mouse or a trackpad. The dragged card fades one frame after the drag starts (lib/drag-state.ts).
@@ -194,16 +195,19 @@ export function CalendarScreen() {
     () => ({
       back,
       changeTime: (post) => setMoving(post),
-      moveToDrafts: (post) => void moveToDraftsWithUndo(post.id, zone.account),
+      moveToDrafts: (post, next) =>
+        void moveToDraftsWithUndo(post.id, zone.account).then((moved) => {
+          // The card is gone: the keyboard stays in its day, on the next item.
+          if (moved) requestAnimationFrame(() => next?.focus());
+        }),
     }),
     [back, zone.account],
   );
   const confirmMove = useCallback(
     async (at: number): Promise<string | null> => {
       if (!moving) return null;
-      const result = await moveToTime(actionsFor(zone.account), moving.id, at);
-      if (!result.ok) return result.message;
-      timeChanged(moving, result.value, tz, zone.account);
+      const problem = await changeTimeWithUndo(moving, at, tz, zone.account);
+      if (problem) return problem;
       return null;
     },
     [moving, tz, zone.account],
@@ -320,7 +324,7 @@ export function CalendarScreen() {
             </TabsContent>
           ))}
           <TabsContent value="list" className="flex min-h-0 flex-col text-body">
-            <ListView date={date} anyFailed={failedTotal > 0} />
+            {failedList.status === 'ready' || failedList.status === 'failed' ? <ListView date={date} anyFailed={failedTotal > 0} /> : <ColumnsLoading rows={1} />}
           </TabsContent>
         </Section>
         {tray ? <DraftsTray drag={drag} /> : null}
@@ -378,7 +382,7 @@ function JumpToDate({ title, date, onGo }: { title: string; date: string; onGo: 
       }}
     >
       <PopoverTrigger asChild>
-        <button type="button" aria-label={`${title}. Go to a date`} className="rounded-md px-1 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
+        <button type="button" data-calendar-title aria-label={`${title}. Go to a date`} className="rounded-md px-1 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
           {title}
         </button>
       </PopoverTrigger>
@@ -409,7 +413,10 @@ function JumpToDate({ title, date, onGo }: { title: string; date: string; onGo: 
 function ListView({ date, anyFailed }: { date: string; anyFailed: boolean }) {
   const router = useRouter();
   const params = useSearchParams();
-  const list = listOf(params.toString(), anyFailed);
+  // Chosen once, when List opens: it never switches by itself when the failed posts change.
+  const [opened] = useState(() => listOf(params.toString(), anyFailed));
+  const named = new URLSearchParams(params.toString()).get('list');
+  const list: CalendarList = named === 'scheduled' || named === 'posted' || (named === 'failed' && anyFailed) ? named : opened === 'failed' && !anyFailed ? 'scheduled' : opened;
   const choose = (next: string) => router.replace(`${addressOf('list', date)}&list=${next}`, { scroll: false });
   const back = `${addressOf('list', date)}&list=${list}`;
   return (
@@ -423,8 +430,7 @@ function ListView({ date, anyFailed }: { date: string; anyFailed: boolean }) {
       </div>
       {(anyFailed ? (['failed', 'scheduled', 'posted'] as const) : (['scheduled', 'posted'] as const)).map((name: CalendarList) => (
         <TabsContent key={name} value={name} className="flex min-h-0 flex-col text-body">
-          {/* With a Failed list beside it, Scheduled shows only what is still to post. */}
-          <PostList view={name} openDraftId={null} backTo={back} hideFailed={name === 'scheduled' && anyFailed} />
+          <PostList view={name} openDraftId={null} backTo={back} />
         </TabsContent>
       ))}
     </Tabs>

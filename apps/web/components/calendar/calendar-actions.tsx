@@ -8,7 +8,8 @@ export interface CalendarActions {
   /** The Calendar address a post opened from here goes back to. */
   back: string;
   changeTime(post: PostSummary): void;
-  moveToDrafts(post: PostSummary): void;
+  /** `next`: where the keyboard goes once the card is gone (the next item of its day). */
+  moveToDrafts(post: PostSummary, next: HTMLElement | null): void;
 }
 
 export const CalendarActionsContext = createContext<CalendarActions>({ back: '/calendar', changeTime: () => undefined, moveToDrafts: () => undefined });

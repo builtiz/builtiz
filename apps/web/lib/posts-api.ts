@@ -77,8 +77,9 @@ export async function listPostRange(from: number, to: number, account?: string |
 
 export const readPost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}`, {}, account), isPost);
 
-export const changePostTime = async (id: string, publishAt: string, account?: string | null) =>
-  readAs(await send(`posts/${id}`, { method: 'PATCH', body: { publishAt } }, account), isPost);
+/** Change time. `ifPublishAt`: only while the post is still at that time (an Undo never overwrites a newer change). */
+export const changePostTime = async (id: string, publishAt: string, account?: string | null, ifPublishAt?: string) =>
+  readAs(await send(`posts/${id}`, { method: 'PATCH', body: ifPublishAt ? { publishAt, ifPublishAt } : { publishAt } }, account), isPost);
 
 export const updatePost = async (id: string, revision: number, account?: string | null) =>
   readAs(await send(`posts/${id}/update`, { method: 'POST', body: { revision } }, account), isPost);

@@ -92,10 +92,21 @@ export function rowOf(post: Post | PostSummary): PostSummary {
   return { id, draftId, title, excerpt, state: postState, publishAt, postedAt, network, changed };
 }
 
-/** Whether a post in this state is in a list: Scheduled holds every post not posted yet (failed ones too), Posted the posted, Failed the failed. */
+/** Whether a post in this state is in a list: Scheduled holds every post still to post (not posted, not failed), Posted the posted, Failed the failed. */
 export function belongsIn(view: PostView, postState: PostState): boolean {
-  if (view === 'scheduled') return postState !== 'posted';
+  if (view === 'scheduled') return postState !== 'posted' && postState !== 'failed';
   return postState === view;
+}
+
+/**
+ * The failed posts the Calendar shows that the Failed list does not hold yet, and that were not asked about
+ * before. Each is asked about once: a post the Failed list never answers (moved to drafts elsewhere, or beyond
+ * its first page) must not make the list read again and again.
+ */
+export function failedToRead(shown: readonly Pick<PostSummary, 'id' | 'state'>[], known: ReadonlySet<string>, asked: Set<string>): string[] {
+  const fresh = [...new Set(shown.filter((post) => post.state === 'failed' && !known.has(post.id) && !asked.has(post.id)).map((post) => post.id))];
+  for (const id of fresh) asked.add(id);
+  return fresh;
 }
 
 /** Reads the first page of a list. `quiet` keeps the rows on screen until the answer is here. */

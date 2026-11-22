@@ -10,9 +10,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Skeleton } from '@/components/ui/skeleton';
 import { draftFrom } from '../lib/calendar-address';
 import { rowAfterKey } from '../lib/draft-list';
-import { actionsFor, moveToDraftsWithUndo, timeChanged } from '../lib/post-actions';
+import { actionsFor, moveToDraftsWithUndo, changeTimeWithUndo } from '../lib/post-actions';
 import { loadMorePosts, loadPosts, usePosts } from '../lib/posts-store';
-import { moveToTime, NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
+import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
 import { aheadGroup, pastGroup, rowWords, zoneSentence } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
 import { EmptyState } from './empty-state';
@@ -25,10 +25,8 @@ import { ScheduleSheet } from './schedule-sheet-lazy';
  * actions. Scheduled is soonest first, grouped by time ahead; Posted is newest first. A row opens its draft.
  * The list's rules are in lib/posts-store.ts; the actions' in lib/schedule-actions.ts.
  */
-export function PostList({ view, openDraftId, backTo, hideFailed }: { view: PostView; openDraftId: string | null; backTo?: string; hideFailed?: boolean }) {
-  const { list: read, now } = usePosts(view);
-  // With a Failed list beside it, Scheduled shows only what is still to post.
-  const list = hideFailed ? { ...read, posts: read.posts.filter((post) => post.state !== 'failed') } : read;
+export function PostList({ view, openDraftId, backTo }: { view: PostView; openDraftId: string | null; backTo?: string }) {
+  const { list, now } = usePosts(view);
   const zone = useTimeZone();
   const { status, posts, next, loadingMore, stale } = list;
   const ref = useRef<HTMLUListElement>(null);
@@ -57,9 +55,8 @@ export function PostList({ view, openDraftId, backTo, hideFailed }: { view: Post
   const confirmMove = useCallback(
     async (at: number): Promise<string | null> => {
       if (!moving) return null;
-      const result = await moveToTime(actionsFor(zone.account), moving.id, at);
-      if (!result.ok) return result.message;
-      timeChanged(moving, result.value, zone.shown, zone.account);
+      const problem = await changeTimeWithUndo(moving, at, zone.shown, zone.account);
+      if (problem) return problem;
       return null;
     },
     [moving, zone.account, zone.shown],

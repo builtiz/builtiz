@@ -17,7 +17,8 @@ import { refuseTime, whenWithCity } from './schedule-times';
 export interface ActionApi {
   schedule(draftId: string, input: { revision: number; publishAt: string }): Promise<{ post: Post; existed: boolean }>;
   update(postId: string, revision: number): Promise<Post>;
-  changeTime(postId: string, publishAt: string): Promise<Post>;
+  /** `ifPublishAt`: change only while the post is still at that time; the API refuses otherwise. */
+  changeTime(postId: string, publishAt: string, ifPublishAt?: string): Promise<Post>;
   cancel(postId: string): Promise<{ draftId: string }>;
   restore(postId: string): Promise<Post>;
 }
@@ -93,12 +94,12 @@ export async function updateFromDraft(deps: ActionDeps, saver: SaverView, postId
   }
 }
 
-/** Change time. */
-export async function moveToTime(deps: ActionDeps, postId: string, at: number): Promise<Result<Post>> {
+/** Change time. `from` is the time the person saw: the API changes nothing if the post moved since. */
+export async function moveToTime(deps: ActionDeps, postId: string, at: number, from?: string): Promise<Result<Post>> {
   const time = refuseTime(at, deps.now());
   if (time) return { ok: false, message: time };
   try {
-    return { ok: true, value: await deps.api.changeTime(postId, new Date(at).toISOString()) };
+    return { ok: true, value: await deps.api.changeTime(postId, new Date(at).toISOString(), from) };
   } catch (problem) {
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) };
   }

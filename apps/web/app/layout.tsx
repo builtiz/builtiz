@@ -28,8 +28,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Skip to the page
         </a>
         {children}
-        {/* F6, not the library's Alt+T: Option+T types a character on a Mac keyboard (docs/design-system.md, shortcuts). */}
-        <Toaster position="bottom-center" duration={10_000} hotkey={["F6"]} containerAriaLabel="Messages" />
+        {/* No shortcut (docs/design-system.md): Undo is also in the post's own "…" menu while its message shows. */}
+        <Toaster position="bottom-center" duration={10_000} hotkey={[]} containerAriaLabel="Messages" />
       </body>
     </html>
   );

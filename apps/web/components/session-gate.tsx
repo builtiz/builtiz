@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { forgetOpenedDrafts } from '@/lib/draft-saver';
 import { resetDraftsStore } from '@/lib/drafts-store';
 import { resetCalendarStore } from '@/lib/calendar-store';
+import { clearUndoOffers } from '@/lib/undo-offers';
 import { resetPostsStore } from '@/lib/posts-store';
 import { forgetZone } from '@/lib/time-zone';
 import { tellWhenRefused } from '@/lib/refused';
@@ -45,6 +46,7 @@ whenForgettingDrafts(() => {
   resetDraftsStore();
   resetPostsStore();
   resetCalendarStore();
+  clearUndoOffers();
   forgetZone();
   forgetOpenedDrafts();
   toast.dismiss();

@@ -16,10 +16,10 @@ import { addressOf, backAddress } from '../lib/calendar-address';
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled, timeChanged } from '../lib/post-actions';
+import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled, changeTimeWithUndo } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { toast } from 'sonner';
-import { moveToTime, paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, updateFromDraft } from '../lib/schedule-actions';
+import { paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, updateFromDraft } from '../lib/schedule-actions';
 import { refuseTime, shortWhenWords, timeWords, whenWithCity } from '../lib/schedule-times';
 import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
@@ -139,10 +139,9 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
   const confirmChangeTime = useCallback(
     async (at: number): Promise<string | null> => {
       if (!post) return null;
-      const result = await moveToTime(actionsFor(owner), post.id, at);
-      if (!result.ok) return result.message;
+      const problem = await changeTimeWithUndo(post, at, zone.shown, owner);
+      if (problem) return problem;
       sheetDone.current = true;
-      timeChanged(post, result.value, zone.shown, owner);
       return null;
     },
     [owner, post, zone.shown],
