@@ -1,6 +1,6 @@
 'use client';
 
-import { UNDO_SECONDS, type Post, type PostSummary } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, UNDO_SECONDS, type Post, type PostSummary } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
@@ -78,8 +78,14 @@ function nowPlaced(post: Post, failedBefore?: string | null): void {
 }
 
 /** Undo of Schedule and of Post now: Move to drafts. When it comes too late, the API's sentence is shown. */
+const undoing = new Set<string>();
+
 function undoToDrafts(post: Post, owner: string | null, said?: string): void {
+  // One Undo per post at a time: a second press (or the message's Undo after the pane's) does nothing.
+  if (undoing.has(post.id)) return;
+  undoing.add(post.id);
   void moveToDrafts(actionsFor(owner), post.id).then((result) => {
+    undoing.delete(post.id);
     if (!result.ok) return failureToast(result.message);
     postRemoved(post.id);
     void backInDrafts(result.value.draftId, owner);
@@ -106,7 +112,8 @@ export function postingSoon(post: Post, owner: string | null, after: AfterSchedu
   nowPlaced(post, after.failedBefore);
   toast(POSTING_SOON, {
     id: postNowToast(post.id),
-    duration: Math.max(1_000, Date.parse(post.publishAt) - Date.now()),
+    // From the press, not from this browser's clock against the API's time.
+    duration: POST_NOW_SECONDS * 1000,
     action: { label: 'Undo', onClick: () => undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS) },
     ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });

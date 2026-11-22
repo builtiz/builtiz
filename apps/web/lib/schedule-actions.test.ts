@@ -380,6 +380,8 @@ describe('a post about to be posted', () => {
     expect(msUntilSoon(post('scheduled'), at - SOON_MS - 60_000)).toBe(60_000);
     // Past its time and still waiting: the worker is about to take it.
     expect(msUntilSoon(post('scheduled'), at + 5_000)).toBe(0);
+    // A minute late, it is no longer "in a few seconds".
+    expect(msUntilSoon(post('scheduled'), at + 61_000)).toBeNull();
   });
 
   it('is not asked of a post that is not waiting, or of no post', () => {

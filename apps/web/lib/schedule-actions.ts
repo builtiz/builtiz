@@ -91,6 +91,7 @@ export const POSTING_SOON = `Posting in ${POST_NOW_SECONDS} seconds.`;
 
 /** A scheduled post this close to its time is about to be posted: the pane says so and offers Undo, not a time to change. */
 export const SOON_MS = (POST_NOW_SECONDS + 5) * 1000;
+const OVERDUE_MS = 60_000;
 
 /**
  * How long until a scheduled post is "about to be posted": 0 when it already is, null when the post is not
@@ -98,7 +99,10 @@ export const SOON_MS = (POST_NOW_SECONDS + 5) * 1000;
  */
 export function msUntilSoon(post: Pick<Post, 'state' | 'publishAt'> | null, now: number): number | null {
   if (!post || post.state !== 'scheduled') return null;
-  return Math.max(0, Date.parse(post.publishAt) - SOON_MS - now);
+  const at = Date.parse(post.publishAt);
+  // Well past its time and still waiting (posting is paused, or the queue is busy): "in a few seconds" would not be true.
+  if (now - at > OVERDUE_MS) return null;
+  return Math.max(0, at - SOON_MS - now);
 }
 /** The message after that Undo. */
 export const NOT_POSTED_IN_DRAFTS = 'Not posted. It is in your drafts.';

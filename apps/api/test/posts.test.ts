@@ -228,12 +228,18 @@ describe('Post now', () => {
     expect(await queuedJobs(handle, 'publish-post', post.body.id)).toHaveLength(1);
     // Undo: the post is set aside before its time, so the claim finds nothing to post.
     await me.agent.post(`/api/posts/${post.body.id}/cancel`).expect(200);
+    // Its time comes: only the Undo keeps the claim from taking it.
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.body.id));
     expect(await claimPost({ db: handle.db, network, queue }, post.body.id)).toBe('skipped');
+    expect(await publishPost({ db: handle.db, network, queue }, post.body.id)).toBe('skipped');
     expect((await postRow(post.body.id)).status).toBe('canceled');
   });
 
   it('posts once when nobody undoes it, and Undo after that is refused in plain words', async () => {
-    const post = await schedulePost(me, { text: 'Out now', publishAt: inMinutes(30) });
+    const draft = await newDraft(me, 'Out now');
+    const post = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true }).expect(201)).body as { id: string };
+    // Before its 15 seconds are over, the claim leaves it alone.
+    expect(await claimPost({ db: handle.db, network, queue }, post.id)).toBe('skipped');
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
     expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('posted');
     expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('skipped');

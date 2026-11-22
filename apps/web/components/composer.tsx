@@ -101,6 +101,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     const timer = window.setTimeout(() => setSoon(true), wait);
     return () => window.clearTimeout(timer);
   }, [soonState, soonAt]);
+  // Edits the post does not have yet keep the row with Update post in view, even in the last seconds.
+  const aboutToPost = soon && !offered.changed;
   const [copying, setCopying] = useState(false);
   // Where the keyboard goes after Schedule and after Move to drafts: the pane's main button, else its date field.
   const mainButton = useRef<HTMLButtonElement>(null);
@@ -360,13 +362,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           ) : null}
         </div>
       </div>
-      {post && !soon ? <PostLine post={post} zone={zone.shown} /> : null}
-      {soon ? (
+      {post && !aboutToPost ? <PostLine post={post} zone={zone.shown} /> : null}
+      {aboutToPost ? (
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
-          <StateBadge state="posting" />
           <span>This will be posted in a few seconds.</span>
           <Button variant="secondary" size="sm" onClick={() => draft.post && undoAboutToPost(draft.post, owner)}>
-            Undo
+            Don't post
           </Button>
         </div>
       ) : offered.main === 'schedule' || offered.main === 'schedule_again' || post?.state === 'scheduled' ? (
@@ -395,6 +396,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         // Schedule again, Update post), unless it is waiting or refused. Caught before the editor makes a new line.
         onKeyDownCapture={(event) => {
           if (!pressesMainButton(event)) return;
+          // A held key repeats: one press, one action.
+          if (event.repeat) return void event.preventDefault();
           event.preventDefault();
           event.stopPropagation();
           const main = mainButton.current;

@@ -148,8 +148,9 @@ export async function schedule(
     if (existing && existing.state !== 'failed') return { kind: 'existing', post: existing };
     if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
     const text = draft.text ?? '';
-    const publishAt = input.publishAt === 'now' ? new Date(Date.now() + POST_NOW_SECONDS * 1000) : input.publishAt;
-    const reason = refuseText(text) ?? (input.publishAt === 'now' ? undefined : refuseTime(publishAt));
+    // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
+    const publishAt = input.publishAt === 'now' ? sql<Date>`date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${POST_NOW_SECONDS})` : input.publishAt;
+    const reason = refuseText(text) ?? (input.publishAt === 'now' ? undefined : refuseTime(input.publishAt));
     if (reason) return { kind: 'refused', reason };
     if (existing) {
       const setAside = await tx
