@@ -504,6 +504,36 @@ describe('the Scheduled and Posted lists', () => {
     expect(failed.body.total).toBe(2);
   });
 
+  it('counts the three lists in one answer, for one account', async () => {
+    await schedulePost(me, { text: 'Waiting one', publishAt: inMinutes(30) });
+    const going = await schedulePost(me, { text: 'Going out', publishAt: inMinutes(40) });
+    const out = await schedulePost(me, { text: 'Out', publishAt: inMinutes(50) });
+    const bad = await schedulePost(me, { text: 'Bad', publishAt: inMinutes(60) });
+    const gone = await schedulePost(me, { text: 'Gone', publishAt: inMinutes(70) });
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, going.id));
+    await handle.db.update(posts).set({ status: 'posted', postedAt: new Date() }).where(eq(posts.id, out.id));
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, bad.id));
+    await me.agent.post(`/api/posts/${gone.id}/cancel`).expect(200);
+    await schedulePost(other, { text: 'Not mine', publishAt: inMinutes(30) });
+    const counts = await me.agent.get('/api/posts/counts').expect(200);
+    expect(counts.body).toEqual({ scheduled: 2, posted: 1, failed: 1 });
+    const fresh = await (await api.person()).agent.get('/api/posts/counts').expect(200);
+    expect(fresh.body).toEqual({ scheduled: 0, posted: 0, failed: 0 });
+  });
+
+  it('searches a list by the words of the post or its title, and keeps the count of the whole list', async () => {
+    await schedulePost(me, { text: 'Shipped the export button', title: 'Export', publishAt: inMinutes(30) });
+    const match = await schedulePost(me, { text: 'Pricing page went live', title: 'Launch', publishAt: inMinutes(40) });
+    const byTitle = await schedulePost(me, { text: 'Something else', title: 'Pricing notes', publishAt: inMinutes(50) });
+    await schedulePost(other, { text: 'Pricing, not mine', publishAt: inMinutes(30) });
+    const found = await me.agent.get('/api/posts?view=scheduled&q=pricing').expect(200);
+    expect(found.body.posts.map((p: { id: string }) => p.id)).toEqual([match.id, byTitle.id]);
+    expect(found.body.total).toBe(3);
+    // % and _ are plain characters, never wildcards.
+    const none = await me.agent.get('/api/posts?view=scheduled&q=%25').expect(200);
+    expect(none.body.posts).toEqual([]);
+  });
+
   it('refuses an unknown view or a broken page mark in plain words', async () => {
     const a = await me.agent.get('/api/posts?view=everything').expect(400);
     expect(a.body.message).toMatch(/Send `view`/);

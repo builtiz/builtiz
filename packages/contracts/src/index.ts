@@ -151,6 +151,17 @@ export function isPostSummary(value: unknown): value is PostSummary {
   );
 }
 
+/** How many posts each list of Write holds. */
+export interface PostCounts {
+  scheduled: number;
+  posted: number;
+  failed: number;
+}
+
+export function isPostCounts(value: unknown): value is PostCounts {
+  return isRecord(value) && typeof value.scheduled === 'number' && typeof value.posted === 'number' && typeof value.failed === 'number';
+}
+
 /** The longest range one Calendar read may ask for: a month view with the days around it. */
 export const RANGE_LATEST_DAYS = 62;
 /** The most posts one Calendar read answers. */

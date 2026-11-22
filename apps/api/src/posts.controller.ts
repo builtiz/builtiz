@@ -14,12 +14,12 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { POST_VIEWS, RANGE_LATEST_DAYS, type Post as ApiPost, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { POST_VIEWS, RANGE_LATEST_DAYS, type Post as ApiPost, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
-import { cancel, changeTime, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, updateText } from './posts.js';
+import { cancel, changeTime, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, updateText } from './posts.js';
 import { DB, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -111,6 +111,7 @@ export class PostsController {
     @Query('after') after: unknown,
     @Query('from') from: unknown,
     @Query('to') to: unknown,
+    @Query('q') q: unknown,
   ): Promise<PostPage | PostRange> {
     if (from !== undefined || to !== undefined) return this.between(request, from, to);
     if (typeof view !== 'string' || !(POST_VIEWS as readonly string[]).includes(view)) {
@@ -120,7 +121,13 @@ export class PostsController {
     if (after !== undefined && after !== '' && !cursor) {
       throw new BadRequestException("Builtiz couldn't read where the last page ended. Send `after` as the `next` value from the page before.");
     }
-    return listPosts(this.db, currentAccount(request), view as PostView, cursor);
+    return listPosts(this.db, currentAccount(request), view as PostView, cursor, typeof q === 'string' ? q : '');
+  }
+
+  /** How many posts each of Write's lists holds. Declared before `posts/:id`, so "counts" is never read as an id. */
+  @Get('posts/counts')
+  async counts(@Req() request: object): Promise<PostCounts> {
+    return countPosts(this.db, currentAccount(request));
   }
 
   private async between(request: object, from: unknown, to: unknown): Promise<PostRange> {

@@ -1,8 +1,8 @@
-import type { Post, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
+import type { Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
 import { RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SHORT_TEXT_LIMIT, UNDO_SECONDS } from '@builtiz/contracts';
 import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, type Database, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 
 /**
  * Schedule and approve: the queries behind `/api/drafts/:id/schedule` and `/api/posts`.
@@ -322,6 +322,25 @@ export function decodeCursor(cursor: string): { publishAt: Date; id: string } | 
   return Number.isNaN(publishAt.getTime()) ? undefined : { publishAt, id };
 }
 
+/** The longest search a list takes. Longer ones are cut, never refused. */
+const SEARCH_MAX = 100;
+
+/** Words to search for, as a pattern in which %, _ and the backslash are plain characters. */
+function containing(search: string): string {
+  return `%${search.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+}
+
+/** How many posts each of Write's lists holds: one walk of `posts_account_status_idx`. */
+export async function countPosts(db: Reader, accountId: string): Promise<PostCounts> {
+  const rows = await db
+    .select({ status: posts.status, total: count() })
+    .from(posts)
+    .where(and(eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])))
+    .groupBy(posts.status);
+  const of = (statuses: PostStatus[]) => rows.filter((row) => statuses.includes(row.status)).reduce((sum, row) => sum + row.total, 0);
+  return { scheduled: of(WAITING), posted: of(['posted']), failed: of(['failed']) };
+}
+
 /**
  * One page of a list. Scheduled: every post not posted yet, soonest first. Posted: newest first. Both
  * walk `posts_account_publish_at_idx` (one forwards, one backwards) and read one page and one more row.
@@ -331,7 +350,10 @@ export async function listPosts(
   accountId: string,
   view: PostView,
   after?: { publishAt: Date; id: string },
+  search = '',
 ): Promise<PostPage> {
+  const words = search.replaceAll('\u0000', '').trim().slice(0, SEARCH_MAX);
+  const matches = words ? or(ilike(drafts.title, containing(words)), ilike(posts.text, containing(words))) : undefined;
   const statuses: PostStatus[] = view === 'scheduled' ? WAITING : view === 'failed' ? ['failed'] : ['posted'];
   const mine = and(eq(posts.accountId, accountId), inArray(posts.status, statuses));
   const mark = after ? sql`(${after.publishAt.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined;
@@ -342,7 +364,7 @@ export async function listPosts(
     : undefined;
   const order = view === 'scheduled' ? [asc(posts.publishAt), asc(posts.id)] : [desc(posts.publishAt), desc(posts.id)];
   const [rows, [total]] = await Promise.all([
-    selectPosts(db).where(and(mine, beyond)).orderBy(...order).limit(PAGE_SIZE + 1),
+    selectPosts(db).where(and(mine, beyond, matches)).orderBy(...order).limit(PAGE_SIZE + 1),
     db.select({ total: count() }).from(posts).where(mine),
   ]);
   const page = rows.slice(0, PAGE_SIZE);
