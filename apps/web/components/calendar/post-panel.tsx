@@ -17,6 +17,7 @@ export function PostPanel({
   onCreated,
   onScheduled,
   onOpen,
+  onNew,
 }: {
   panel: Panel;
   onClose: () => void;
@@ -25,6 +26,8 @@ export function PostPanel({
   onScheduled: (post: Post) => void;
   /** Another draft opens in this panel. */
   onOpen: (draftId: string) => void;
+  /** "Write another": a new post opens in this panel. */
+  onNew: () => void;
 }) {
   // A new post that gets its id stays the same composer: the address changes under it, the typing goes on.
   const born = useRef<{ key: string; draftId: string } | null>(null);
@@ -38,8 +41,9 @@ export function PostPanel({
       },
       onScheduled,
       onOpen,
+      onNew,
     }),
-    [key, onClose, onCreated, onOpen, onScheduled],
+    [key, onClose, onCreated, onNew, onOpen, onScheduled],
   );
   return (
     <Sheet open onOpenChange={(open) => (open ? undefined : onClose())}>

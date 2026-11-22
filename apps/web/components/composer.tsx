@@ -16,10 +16,10 @@ import { addressOf, backAddress, writeListAddress } from '../lib/calendar-addres
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
+import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { toast } from 'sonner';
-import { paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, FAILED_LINE, TEST_NETWORK_LINE, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
+import { paneActions, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, FAILED_LINE, TEST_NETWORK_LINE, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
 import { whenWithCity, type LocalTime } from '../lib/schedule-times';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { theSession } from '../lib/session-store';
@@ -57,6 +57,8 @@ export interface ComposerPanel {
   onScheduled(post: Post): void;
   /** Another draft takes this one's place in the panel (a copy of words the post did not take). */
   onOpen(draftId: string): void;
+  /** "Write another": a new post opens in the panel. */
+  onNew(): void;
 }
 
 /**
@@ -98,8 +100,20 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // A refusal about the words is about the words as they were: new typing clears it.
   useEffect(() => setActionProblem(null), [text]);
 
+  /** What the message after Schedule or Post now offers: "Write another", in Write or in the Calendar's panel. */
+  const writeAnother = useCallback(() => (panel ? panel.onNew() : router.push('/drafts/new')), [panel, router]);
+  /** The post is made: over the Calendar the panel closes; in Write the list shows Scheduled, with this post selected. */
+  const afterScheduling = useCallback(
+    (post: Post) => {
+      if (panel) return panel.onScheduled(post);
+      router.replace(`/drafts/${post.draftId}?view=scheduled`, { scroll: false });
+    },
+    [panel, router],
+  );
+
+  /** `at` is the time the fields show; null is Post now (the API sets the time, a few seconds ahead). */
   const confirmSchedule = useCallback(
-    async (at: number): Promise<string | null> => {
+    async (at: number | null): Promise<string | null> => {
       let accountZone: string;
       try {
         // The first post of an account saves its zone, so every time after this has one zone to be in.
@@ -110,25 +124,25 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // Schedule again: the draft's earlier post failed, and the API sets it aside for the new one.
       const before = saver.snapshot().post;
       const failedBefore = before?.state === 'failed' ? before.id : null;
-      const result = await scheduleDraft(actionsFor(owner), saver, at);
+      const result = at === null ? await postNow(actionsFor(owner), saver) : await scheduleDraft(actionsFor(owner), saver, at);
       if (!result.ok) return result.message;
       const post = result.value.post;
       if (result.value.existed) alreadyScheduled(post, accountZone);
-      // Over the Calendar the new card is already in view: no "Show in Calendar".
-      else scheduled(post, accountZone, owner, panel ? undefined : () => router.push(addressOf('week', dayOf(Date.parse(post.publishAt), accountZone))), failedBefore);
-      panel?.onScheduled(post);
+      else if (at === null) postingSoon(post, owner, { writeAnother, failedBefore });
+      else scheduled(post, accountZone, owner, { writeAnother, failedBefore });
+      afterScheduling(post);
       return null;
     },
-    [owner, panel, router, saver, zone.saved],
+    [afterScheduling, owner, saver, writeAnother, zone.saved],
   );
 
   /** One press of the blue button: Schedule at the date and time the two fields show. */
   const scheduleAt = useCallback(
-    async (at: number) => {
+    async (at: number | null) => {
       if (scheduling) return;
       setActionProblem(null);
       const words = refuseText(saver.snapshot().text);
-      if (words) return setActionProblem(`${words} Nothing was scheduled.`);
+      if (words) return setActionProblem(at === null ? `${words} Nothing was posted.` : `${words} Nothing was scheduled.`);
       setScheduling(true);
       const problem = await confirmSchedule(at);
       setScheduling(false);
@@ -349,13 +363,25 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           buttonRef={mainButton}
           dateRef={dateField}
           onSchedule={(at) => void scheduleAt(at)}
+          onPostNow={() => void scheduleAt(null)}
           onUpdate={onUpdate}
           chosen={chosenTime}
         />
       ) : null}
 
       {/* One calm column, as wide as a comfortable line of text. */}
-      <div className="mx-auto flex w-full max-w-column flex-1 flex-col gap-4 px-5 py-8 sm:px-8 sm:py-10">
+      <div
+        className="mx-auto flex w-full max-w-column flex-1 flex-col gap-4 px-5 py-8 sm:px-8 sm:py-10"
+        // Command or Control with Enter, from the title or the text, presses the pane's main button (Schedule,
+        // Schedule again, Update post), unless it is waiting or refused. Caught before the editor makes a new line.
+        onKeyDownCapture={(event) => {
+          if (!pressesMainButton(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const main = mainButton.current;
+          if (main && main.getAttribute('aria-disabled') !== 'true' && !main.hasAttribute('data-refused')) main.click();
+        }}
+      >
         {actionProblem ? <Notice>{actionProblem}</Notice> : null}
         {pane.unposted ? (
           <Notice
@@ -540,6 +566,7 @@ function ScheduleRow({
   buttonRef,
   dateRef,
   onSchedule,
+  onPostNow,
   onUpdate,
   chosen,
 }: {
@@ -556,6 +583,8 @@ function ScheduleRow({
   buttonRef: Ref<HTMLButtonElement>;
   dateRef: Ref<HTMLInputElement>;
   onSchedule: (at: number) => void;
+  /** Post now: posted a few seconds after the press, with Undo until then. Not offered for a scheduled post. */
+  onPostNow: () => void;
   /** Update post: the words, and the time when `at` is one. Answers a sentence when the time was not changed. */
   onUpdate: (at: number | null) => Promise<string | null>;
   /** Told the time the fields ask for while it differs from the post's and can be used; null otherwise. */
@@ -635,12 +664,21 @@ function ScheduleRow({
           <Button
             ref={buttonRef}
             data-main-action
+            data-refused={fields.refusal || refused ? '' : undefined}
             variant={!fields.refusal && !refused ? 'default' : 'secondary'}
             className="h-10 pointer-coarse:h-11"
             aria-disabled={busy || waiting}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            title="Ctrl+Enter, or Command+Enter on a Mac"
             onClick={() => void press()}
           >
             {label}
+          </Button>
+        ) : null}
+        {/* Quiet beside the blue button: posts in a few seconds, with Undo until then. */}
+        {!post ? (
+          <Button variant="secondary" className="h-10 pointer-coarse:h-11" aria-disabled={busy} onClick={() => (busy ? undefined : onPostNow())}>
+            Post now
           </Button>
         ) : null}
         {pending ? <span className="self-center text-xs text-needs-you-foreground">{pending}</span> : null}

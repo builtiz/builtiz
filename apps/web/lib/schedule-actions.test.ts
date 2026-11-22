@@ -2,7 +2,7 @@ import type { Post } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
 import { ownedBy, NotThisAccount } from './owned-work';
-import { leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps } from './schedule-actions';
+import { postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
@@ -47,7 +47,7 @@ function setUp(api: Partial<ActionApi> = {}) {
   const calls: string[] = [];
   const full: ActionApi = {
     schedule: vi.fn(async (draftId, input) => {
-      calls.push(`schedule ${draftId} ${input.revision} ${input.publishAt}`);
+      calls.push(`schedule ${draftId} ${input.revision} ${'now' in input ? 'now' : input.publishAt}`);
       return { post: post(), existed: false };
     }),
     update: vi.fn(async (id, revision) => {
@@ -324,5 +324,48 @@ describe('scheduling again after a post failed', () => {
     const wait = 'Builtiz is still making sure this post was not posted. Nothing was scheduled. Try again in 15 minutes.';
     const { deps } = setUp({ schedule: async () => Promise.reject(new Refused(wait)) });
     expect(await scheduleDraft(deps, saver({ post: post({ state: 'failed' }) }), LATER)).toEqual({ ok: false, message: wait });
+  });
+});
+
+describe('Post now', () => {
+  it('sends the saved revision with no time: the API posts it a few seconds later', async () => {
+    const { deps, calls } = setUp();
+    const result = await postNow(deps, saver({}));
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual(['schedule d1 3 now']);
+    expect(deps.api.schedule).toHaveBeenCalledWith('d1', { revision: 3, now: true });
+    expect(POSTING_SOON).toBe('Posting in 15 seconds.');
+  });
+
+  it('keeps the draft checks: words that cannot be posted, or a save that did not land, post nothing', async () => {
+    const { deps, calls } = setUp();
+    expect(await postNow(deps, saver({ text: ' ' }))).toEqual({ ok: false, message: 'Write something first. Nothing was posted.' });
+    expect(await postNow(deps, saver({ saveState: 'unsaved' }, { saveState: 'failed' }))).toEqual({ ok: false, message: "Builtiz couldn't save this draft, so nothing was posted. Try again." });
+    expect(calls).toEqual([]);
+  });
+
+  it('Undo is Move to drafts, and says where the post is', async () => {
+    const { deps, calls } = setUp();
+    expect(await moveToDrafts(deps, 'p1')).toEqual({ ok: true, value: { draftId: 'd1' } });
+    expect(calls).toEqual(['cancel p1']);
+    expect(NOT_POSTED_IN_DRAFTS).toBe('Not posted. It is in your drafts.');
+  });
+
+  it('an Undo that comes too late shows the API sentence', async () => {
+    const posting = 'Builtiz is posting this now. Nothing was changed.';
+    const { deps } = setUp({ cancel: async () => Promise.reject(new Refused(posting)) });
+    expect(await moveToDrafts(deps, 'p1')).toEqual({ ok: false, message: posting });
+  });
+});
+
+describe('Command or Control with Enter', () => {
+  const key = (more: object) => ({ key: 'Enter', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...more });
+  it('presses the main button; Enter alone, or with another key held, does not', () => {
+    expect(pressesMainButton(key({ metaKey: true }))).toBe(true);
+    expect(pressesMainButton(key({ ctrlKey: true }))).toBe(true);
+    expect(pressesMainButton(key({}))).toBe(false);
+    expect(pressesMainButton(key({ ctrlKey: true, shiftKey: true }))).toBe(false);
+    expect(pressesMainButton(key({ metaKey: true, altKey: true }))).toBe(false);
+    expect(pressesMainButton(key({ key: 'a', metaKey: true }))).toBe(false);
   });
 });

@@ -225,6 +225,8 @@ export function CalendarScreen() {
     },
     [date, router, view],
   );
+  // "Write another", pressed in a message after the panel closed: a new post opens over the same view.
+  const onNewInPanel = useCallback(() => router.push(panelAddress(view, date, { kind: 'new', at: null }), { scroll: false }), [date, router, view]);
   const onOpenInPanel = useCallback((draftId: string) => router.replace(panelAddress(view, date, { kind: 'post', draftId }), { scroll: false }), [date, router, view]);
   const onScheduled = useCallback(
     (post: { id: string }) => {
@@ -405,7 +407,7 @@ export function CalendarScreen() {
         />
       ) : null}
       <DraftsSheet open={draftsOpen} onOpenChange={setDraftsOpen} />
-      {panel ? <PostPanel panel={panel} onClose={closePanel} onCreated={onCreated} onScheduled={onScheduled} onOpen={onOpenInPanel} /> : null}
+      {panel ? <PostPanel panel={panel} onClose={closePanel} onCreated={onCreated} onScheduled={onScheduled} onOpen={onOpenInPanel} onNew={onNewInPanel} /> : null}
       {ghost}
     </Tabs>
     </CalendarActionsContext.Provider>

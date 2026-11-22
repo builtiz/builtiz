@@ -10,12 +10,13 @@
  * - Every refusal is one sentence the person can act on; the API's own sentences are shown as they are.
  */
 
-import { SHORT_TEXT_LIMIT, type Post } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, SHORT_TEXT_LIMIT, type Post } from '@builtiz/contracts';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, whenWithCity } from './schedule-times';
 
 export interface ActionApi {
-  schedule(draftId: string, input: { revision: number; publishAt: string }): Promise<{ post: Post; existed: boolean }>;
+  /** At a time (`publishAt`), or now (`now`): posted a few seconds after the press, so Undo still works. */
+  schedule(draftId: string, input: { revision: number; publishAt: string } | { revision: number; now: true }): Promise<{ post: Post; existed: boolean }>;
   update(postId: string, revision: number): Promise<Post>;
   /** `ifPublishAt`: change only while the post is still at that time; the API refuses otherwise. */
   changeTime(postId: string, publishAt: string, ifPublishAt?: string): Promise<Post>;
@@ -39,6 +40,7 @@ export const NO_SOCIAL_ACCOUNT = 'No social account is connected yet. Builtiz po
 export const TEST_NETWORK_LINE = 'No social account is connected yet, so this will not appear on X, LinkedIn or Bluesky.';
 
 const NOTHING_SCHEDULED = 'Nothing was scheduled.';
+const NOTHING_POSTED = 'Nothing was posted.';
 const NOTHING_CHANGED = 'Nothing was changed.';
 const POST_NOT_CHANGED = 'The post was not changed.';
 
@@ -82,6 +84,37 @@ export async function scheduleDraft(deps: ActionDeps, saver: SaverView, at: numb
   } catch (problem) {
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
   }
+}
+
+/** The message after Post now, for as long as Undo works. */
+export const POSTING_SOON = `Posting in ${POST_NOW_SECONDS} seconds.`;
+/** The message after that Undo. */
+export const NOT_POSTED_IN_DRAFTS = 'Not posted. It is in your drafts.';
+
+/**
+ * Post now: the approval of the open draft, posted a few seconds after the press. The same checks as Schedule, but
+ * no time to choose: the API sets it, so the Undo in the message always comes before the post. Undo is Move to
+ * drafts (`moveToDrafts`); once posting has started the API refuses it and its sentence is shown.
+ */
+export async function postNow(deps: ActionDeps, saver: SaverView): Promise<Result<{ post: Post; existed: boolean }>> {
+  const before = saver.snapshot();
+  const words = refuseText(before.text);
+  if (words) return { ok: false, message: `${words} ${NOTHING_POSTED}` };
+  const saved = await savedRevision(saver);
+  if (!saved || !before.id) return { ok: false, message: `Builtiz couldn't save this draft, so nothing was posted. Try again.` };
+  // Asked again: the saved text is what is approved.
+  const savedWords = refuseText(saved.text);
+  if (savedWords) return { ok: false, message: `${savedWords} ${NOTHING_POSTED}` };
+  try {
+    return { ok: true, value: await deps.api.schedule(before.id, { revision: saved.revision, now: true }) };
+  } catch (problem) {
+    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_POSTED} Try again.`) };
+  }
+}
+
+/** Command or Control with Enter, and nothing else held: it presses the pane's main button from the title or the text. */
+export function pressesMainButton(key: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
+  return key.key === 'Enter' && (key.metaKey || key.ctrlKey) && !key.altKey && !key.shiftKey;
 }
 
 /** Update post: the draft's newest words become the post's, which keeps its time. */

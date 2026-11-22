@@ -58,7 +58,7 @@ async function readAs<T>(response: Response, hasShape: (value: unknown) => value
 }
 
 /** Schedule: the approval of a draft at its saved `revision`. `existed` is true when Schedule had been pressed before. */
-export async function schedulePost(draftId: string, input: { revision: number; publishAt: string }, account?: string | null): Promise<{ post: Post; existed: boolean }> {
+export async function schedulePost(draftId: string, input: { revision: number; publishAt: string } | { revision: number; now: true }, account?: string | null): Promise<{ post: Post; existed: boolean }> {
   const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
   return { post: await readAs(response, isPost), existed: response.status === 200 };
 }

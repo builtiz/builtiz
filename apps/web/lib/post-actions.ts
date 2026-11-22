@@ -12,7 +12,8 @@ import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
 import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast } from './toasts';
-import { alreadyScheduledSentence, movedSentence, moveToDrafts, scheduledSentence, leavingSentence, updateAfterLeaving, type LeavingOffer, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
+import { nextSettleCheck } from './post-watch';
+import { alreadyScheduledSentence, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, POSTING_SOON, scheduledSentence, leavingSentence, updateAfterLeaving, type LeavingOffer, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
 import { theSession } from './session-store';
 import { setOpenDraftPost } from './use-draft-saver';
 
@@ -26,7 +27,7 @@ const NOT_YOURS = 'You are signed in to another account now. Nothing was changed
  */
 export function actionsFor(owner: string | null): ActionDeps {
   const api: ActionApi = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
-    schedule: (draftId: string, input: { revision: number; publishAt: string }) => schedulePost(draftId, input, owner),
+    schedule: (draftId: string, input: { revision: number; publishAt: string } | { revision: number; now: true }) => schedulePost(draftId, input, owner),
     update: (postId: string, revision: number) => updatePost(postId, revision, owner),
     changeTime: (postId: string, publishAt: string, ifPublishAt?: string) => changePostTime(postId, publishAt, owner, ifPublishAt),
     cancel: (postId: string) => cancelPost(postId, owner),
@@ -57,32 +58,76 @@ function nowScheduled(post: Post): void {
   setOpenDraftPost(post.draftId, post);
 }
 
-/**
- * After Schedule: the fact and the time, and Undo for 30 seconds. `show` adds "Show in Calendar", which opens the
- * Calendar on the post's day. `failedBefore`: the draft's earlier post, which failed and is now set aside: it
- * leaves the Failed list and the Calendar, and the draft was not in Drafts, so Drafts counts no fewer.
- */
-export function scheduled(post: Post, zone: string, owner: string | null, show?: () => void, failedBefore?: string | null): void {
-  if (failedBefore) {
-    postRemoved(failedBefore);
-    postChanged(post, true);
-    setOpenDraftPost(post.draftId, post);
-  } else nowScheduled(post);
-  const deps = actionsFor(owner);
+/** What the message after Schedule or Post now can also offer, and what it must know. */
+export interface AfterSchedule {
+  /** "Write another": opens a new post, in Write or in the Calendar's panel. */
+  writeAnother?: () => void;
+  /**
+   * The draft's earlier post, which failed and is now set aside: it leaves the Failed list and the Calendar, and
+   * the draft was not in Drafts, so Drafts counts no fewer.
+   */
+  failedBefore?: string | null;
+}
+
+/** The new post is in the lists, the Calendar and the open pane. */
+function nowPlaced(post: Post, failedBefore?: string | null): void {
+  if (!failedBefore) return nowScheduled(post);
+  postRemoved(failedBefore);
+  postChanged(post, true);
+  setOpenDraftPost(post.draftId, post);
+}
+
+/** Undo of Schedule and of Post now: Move to drafts. When it comes too late, the API's sentence is shown. */
+function undoToDrafts(post: Post, owner: string | null, said?: string): void {
+  void moveToDrafts(actionsFor(owner), post.id).then((result) => {
+    if (!result.ok) return failureToast(result.message);
+    postRemoved(post.id);
+    void backInDrafts(result.value.draftId, owner);
+    if (said) toast(said);
+  });
+}
+
+/** After Schedule: the fact and the time, Undo for 30 seconds, and "Write another". */
+export function scheduled(post: Post, zone: string, owner: string | null, after: AfterSchedule = {}): void {
+  nowPlaced(post, after.failedBefore);
   toast(scheduledSentence(post, zone, Date.now()), {
     duration: UNDO_MS,
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        void moveToDrafts(deps, post.id).then((result) => {
-          if (!result.ok) return failureToast(result.message);
-          postRemoved(post.id);
-          void backInDrafts(result.value.draftId, owner);
-        });
-      },
-    },
-    ...(show ? { cancel: { label: 'Show in Calendar', onClick: show } } : {}),
+    action: { label: 'Undo', onClick: () => undoToDrafts(post, owner) },
+    ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
+}
+
+/**
+ * After Post now: "Posting in 15 seconds." for exactly as long as Undo works, with "Write another". Then the one
+ * post is read until it is posted or failed (lib/post-watch.ts), so the pane, the lists and the Calendar show
+ * Posting now and the outcome without waiting for their own slower reading.
+ */
+export function postingSoon(post: Post, owner: string | null, after: AfterSchedule = {}): void {
+  nowPlaced(post, after.failedBefore);
+  toast(POSTING_SOON, {
+    duration: Math.max(1_000, Date.parse(post.publishAt) - Date.now()),
+    action: { label: 'Undo', onClick: () => undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS) },
+    ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
+  });
+  const screen = screenFor(owner);
+  let tries = 0;
+  const check = (known: Pick<Post, 'state' | 'publishAt'> | null) => {
+    const wait = nextSettleCheck(known, Date.now(), tries);
+    if (wait === null) return;
+    window.setTimeout(() => {
+      tries += 1;
+      void screen.reread(post.id).then((row) => {
+        // Null: moved to drafts by Undo. Undefined: no answer this time; asked again.
+        if (row === null) return;
+        if (row && row.state !== 'scheduled') {
+          postChanged(row);
+          setOpenDraftPost(post.draftId, { ...post, state: row.state, publishAt: row.publishAt, postedAt: row.postedAt });
+        }
+        check(row ?? known);
+      });
+    }, wait);
+  };
+  check(post);
 }
 
 /**
