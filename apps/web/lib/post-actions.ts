@@ -105,6 +105,7 @@ export function scheduled(post: Post, zone: string, owner: string | null, after:
 export function postingSoon(post: Post, owner: string | null, after: AfterSchedule = {}): void {
   nowPlaced(post, after.failedBefore);
   toast(POSTING_SOON, {
+    id: postNowToast(post.id),
     duration: Math.max(1_000, Date.parse(post.publishAt) - Date.now()),
     action: { label: 'Undo', onClick: () => undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS) },
     ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
@@ -128,6 +129,14 @@ export function postingSoon(post: Post, owner: string | null, after: AfterSchedu
     }, wait);
   };
   check(post);
+}
+
+const postNowToast = (postId: string) => `post-now-${postId}`;
+
+/** Undo from the pane of a post about to be posted: the same as Undo on its message, which then goes. */
+export function undoAboutToPost(post: Post, owner: string | null): void {
+  toast.dismiss(postNowToast(post.id));
+  undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS);
 }
 
 /**

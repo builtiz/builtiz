@@ -2,7 +2,7 @@ import type { Post } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
 import { ownedBy, NotThisAccount } from './owned-work';
-import { postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps } from './schedule-actions';
+import { postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
@@ -367,5 +367,23 @@ describe('Command or Control with Enter', () => {
     expect(pressesMainButton(key({ ctrlKey: true, shiftKey: true }))).toBe(false);
     expect(pressesMainButton(key({ metaKey: true, altKey: true }))).toBe(false);
     expect(pressesMainButton(key({ key: 'a', metaKey: true }))).toBe(false);
+  });
+});
+
+describe('a post about to be posted', () => {
+  const at = Date.parse('2026-11-23T17:00:00.000Z');
+  const post = (state: 'scheduled' | 'posted') => ({ state, publishAt: new Date(at).toISOString() });
+
+  it('is soon from 20 seconds before its time, and says how long until then', () => {
+    expect(msUntilSoon(post('scheduled'), at - 10_000)).toBe(0);
+    expect(msUntilSoon(post('scheduled'), at - SOON_MS)).toBe(0);
+    expect(msUntilSoon(post('scheduled'), at - SOON_MS - 60_000)).toBe(60_000);
+    // Past its time and still waiting: the worker is about to take it.
+    expect(msUntilSoon(post('scheduled'), at + 5_000)).toBe(0);
+  });
+
+  it('is not asked of a post that is not waiting, or of no post', () => {
+    expect(msUntilSoon(post('posted'), at)).toBeNull();
+    expect(msUntilSoon(null, at)).toBeNull();
   });
 });

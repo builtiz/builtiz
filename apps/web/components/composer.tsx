@@ -16,10 +16,10 @@ import { addressOf, backAddress, writeListAddress } from '../lib/calendar-addres
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
+import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { toast } from 'sonner';
-import { paneActions, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, FAILED_LINE, TEST_NETWORK_LINE, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
+import { msUntilSoon, paneActions, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, FAILED_LINE, TEST_NETWORK_LINE, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
 import { whenWithCity, type LocalTime } from '../lib/schedule-times';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { theSession } from '../lib/session-store';
@@ -90,6 +90,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const [updating, setUpdating] = useState(false);
   const offered = paneActions(draft);
   const pane = postPane(draft);
+  // A post about to be posted (Post now, or its time is here): the pane says so and offers Undo, not a time to change.
+  const [soon, setSoon] = useState(false);
+  const soonState = draft.post?.state ?? null;
+  const soonAt = draft.post?.publishAt ?? null;
+  useEffect(() => {
+    const wait = msUntilSoon(soonState && soonAt ? { state: soonState, publishAt: soonAt } : null, Date.now());
+    setSoon(wait === 0);
+    if (wait === null || wait === 0) return;
+    const timer = window.setTimeout(() => setSoon(true), wait);
+    return () => window.clearTimeout(timer);
+  }, [soonState, soonAt]);
   const [copying, setCopying] = useState(false);
   // Where the keyboard goes after Schedule and after Move to drafts: the pane's main button, else its date field.
   const mainButton = useRef<HTMLButtonElement>(null);
@@ -349,8 +360,16 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           ) : null}
         </div>
       </div>
-      {post ? <PostLine post={post} zone={zone.shown} /> : null}
-      {offered.main === 'schedule' || offered.main === 'schedule_again' || post?.state === 'scheduled' ? (
+      {post && !soon ? <PostLine post={post} zone={zone.shown} /> : null}
+      {soon ? (
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
+          <StateBadge state="posting" />
+          <span>This will be posted in a few seconds.</span>
+          <Button variant="secondary" size="sm" onClick={() => draft.post && undoAboutToPost(draft.post, owner)}>
+            Undo
+          </Button>
+        </div>
+      ) : offered.main === 'schedule' || offered.main === 'schedule_again' || post?.state === 'scheduled' ? (
         <ScheduleRow
           key={post ? `${post.id} ${post.publishAt}` : 'new'}
           again={offered.main === 'schedule_again'}
