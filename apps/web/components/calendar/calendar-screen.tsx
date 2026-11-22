@@ -29,8 +29,10 @@ import {
 import { readDroppedDraft, scheduleDropped, type DroppedDraft } from '../../lib/calendar-moves';
 import { reloadRange, useCalendarRange } from '../../lib/calendar-store';
 import { readDraft } from '../../lib/drafts-api';
+import { ownedBy } from '../../lib/owned-work';
 import { actionsFor, alreadyScheduled, moveOnCalendar, scheduled } from '../../lib/post-actions';
 import { zoneName } from '../../lib/schedule-times';
+import { theSession } from '../../lib/session-store';
 import { ensureZone, useTimeZone } from '../../lib/time-zone';
 import { failureToast } from '../../lib/toasts';
 import { flushOpenDraft } from '../../lib/use-draft-saver';
@@ -130,9 +132,13 @@ export function CalendarScreen() {
       }
       const at = draftDropTime(target, tz, pressNow, taken);
       setDropping({ at, draft: null, problem: null });
-      void readDroppedDraft((id) => readDraft(id, zone.account), flushOpenDraft, item.id).then((result) =>
-        setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value } : { ...open, problem: result.message }) : open)),
-      );
+      // Bound to the account the drag began under: an answer that arrives after someone else signed in is never shown.
+      const owner = zone.account;
+      const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { read: (id: string) => readDraft(id, owner) });
+      void readDroppedDraft((id) => api.read(id), flushOpenDraft, item.id).then((result) => {
+        if (!theSession().stillSignedInAs(owner)) return;
+        setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value } : { ...open, problem: result.message }) : open));
+      });
     },
     [taken, tz, zone.account],
   );
