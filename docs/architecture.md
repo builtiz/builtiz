@@ -71,7 +71,7 @@ Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov:
 | Route | Does |
 |---|---|
 | `POST /api/drafts/:id/schedule {revision, publishAt}` | Locks the draft, checks the revision the person saw, the words (1 to 280 characters, the short family's limit) and the time (at least 1 minute and at most a year ahead, by the API's clock), then writes the post and its job in one transaction. 201 with the post; 200 with the same post when the draft is already scheduled |
-| `GET /api/posts?view=scheduled\|posted&after=` | Scheduled: every post not posted yet (Scheduled, Posting now, Checking, Failed), soonest first. Posted: newest first. 50 to a page; `total` counts the view |
+| `GET /api/posts?view=scheduled\|posted\|failed&after=` | Failed: every failed post, newest first, any date. Scheduled: every post not posted yet (Scheduled, Posting now, Checking, Failed), soonest first. Posted: newest first. 50 to a page; `total` counts the view |
 | `GET /api/posts?from=&to=` | The Calendar: every live post (any state but canceled) from `from` (included) to `to` (left out), soonest first, at most 62 days and 1,000 posts (`complete` is false when there were more) |
 | `GET /api/posts/:id` | One post. A canceled one answers "not found" |
 | `PATCH /api/posts/:id {publishAt}` | Change time, only while `scheduled`, with a fresh job in the same transaction |
@@ -101,7 +101,9 @@ Built 21 Nov 2026 (decided that day: Day, Week, Month and List, built by hand wi
 - `calendar-dates.ts`: the days a view shows (the week starts on the day the browser's language says, else Sunday), the range of moments read for them, the day a post is drawn on, the toolbar's title, the suggested times of a day, and what a drop does. Days are dates on the account's clock, moved by calendar days, never by 24 hours, so a day with a clock change keeps its 23 or 25 hours.
 - `calendar-store.ts`: the posts of each range shown, read once and kept in memory per account. A change made here (Schedule, Change time, a drag, Move to drafts, Update post) changes the one row in every range that holds it, with no request; `posts-store.ts` passes each change on. A range on screen is read again only while something in it may change by itself (due within 5 minutes, Posting now, Checking), every 15 seconds and only while the tab is visible. An answer asked for before a change made here never brings the old row back.
 - `calendar-moves.ts`: a dragged post shows at its new time at once and goes back with the API's sentence if the API refuses (posting already started); a draft dropped on a day is read first, and the press schedules the revision the dialog showed.
-- `calendar-address.ts`: the view and date live in the address (`/calendar?view=week&date=2026-11-23`), so Back works. `/week` opens `/calendar`.
+- `calendar-address.ts`: the view and date live in the address (`/calendar?view=week&date=2026-11-23`), so Back works. `/week` opens `/calendar`. A post opened from the Calendar carries the way back (`/drafts/<id>?back=/calendar?…`); only a Calendar address is followed. List opens on Failed when there are failed posts (`&list=`).
+- `drag-state.ts` and `calendar-moves.ts` keep moves safe: one move per post at a time, a refused move reads the post again and shows it as it is, Undo puts it back only while it is still where the move put it, and a newer move's toast replaces the older Undo.
+- `posts-store.ts` also holds the Failed list (`GET /api/posts?view=failed`), which the failed line reads; a post the Calendar sees fail reads it again.
 
 The composer's blue button schedules in one press at the time it shows: the time a suggested time asked for (`/drafts/new?at=`), or the next open time (`next-free-time.ts`) over the posts of the next 30 days, read as one Calendar range.
 

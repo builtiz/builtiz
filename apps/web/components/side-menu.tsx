@@ -35,7 +35,7 @@ export function SideMenu() {
   const list = useRef<HTMLUListElement>(null);
   // On a narrow window the menu is a row that scrolls sideways: the current place is scrolled into view.
   useEffect(() => {
-    list.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    list.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   }, [path]);
 
   return (

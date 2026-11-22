@@ -211,7 +211,7 @@ export function CalendarScreen() {
   const [draftsOpen, setDraftsOpen] = useState(false);
 
   const dated = view !== 'list';
-  const title = dated ? rangeTitle(view, date, first, today) : 'Scheduled and posted';
+  const title = dated ? rangeTitle(view, date, first, today) : 'All posts';
   const tray = view === 'week' || view === 'day';
   const empty = shown.status === 'ready' && shown.posts.length === 0;
   const status = [
@@ -278,7 +278,7 @@ export function CalendarScreen() {
                 tone="not-posted"
                 role="status"
                 actions={
-                  failedTotal === 1 ? (
+                  view === 'list' ? null : failedTotal === 1 ? (
                     <Button variant="outline" size="sm" asChild>
                       <Link href={draftFrom(firstFailed.draftId, back)}>Open it</Link>
                     </Button>
