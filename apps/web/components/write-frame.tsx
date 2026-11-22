@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { writeListAddress, writeListOf, type WriteList } from '../lib/calendar-address';
-import { usePosts } from '../lib/posts-store';
+import { searchPosts, usePostCounts } from '../lib/posts-store';
 import { deleteWithUndo } from '../lib/delete-draft';
 import { createDraft, newId, readDraft, TITLE_MAX } from '../lib/drafts-api';
 import { timeAgo } from '../lib/draft-list';
@@ -57,12 +57,12 @@ export function WriteFrame({ children }: { children: ReactNode }) {
   const draftOpen = path.startsWith('/drafts/');
   const openId = draftOpen ? path.slice('/drafts/'.length) : null;
   const { status, drafts, search, total, now, next, loadingMore } = useDrafts();
-  // The counts beside the filter: each list's own total, read once.
-  const totals = { scheduled: usePosts('scheduled').list.total, posted: usePosts('posted').list.total, failed: usePosts('failed').list.total };
-  const anyFailed = (totals.failed ?? 0) > 0;
+  // The counts beside the filter come from one light read; a list of posts is read only when it is opened.
+  const { counts: totals, search: postSearch } = usePostCounts();
+  const anyFailed = (totals?.failed ?? 0) > 0;
   const view = writeListOf(useSearchParams().toString(), anyFailed);
   const lists: WriteList[] = anyFailed ? ['drafts', 'scheduled', 'posted', 'failed'] : ['drafts', 'scheduled', 'posted'];
-  const countOf = (name: WriteList) => (name === 'drafts' ? total : totals[name]);
+  const countOf = (name: WriteList) => (name === 'drafts' ? total : (totals?.[name] ?? null));
   const searching = search.trim() !== '';
   const list = useRef<HTMLUListElement>(null);
   /** The row the keyboard is on. The list is one Tab stop; arrow keys move inside it. */
@@ -143,16 +143,17 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                   </TabsTrigger>
                 ))}
               </TabsList>
-              <div className={view === 'drafts' ? 'flex items-center gap-2' : 'flex items-center justify-end gap-2'}>
-                <div className={view === 'drafts' ? 'relative min-w-0 flex-1' : 'hidden'}>
+              <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
                   <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     type="search"
-                    value={search}
-                    aria-label="Search your drafts"
-                    placeholder="Search your drafts"
+                    value={view === 'drafts' ? search : postSearch}
+                    aria-label={view === 'drafts' ? 'Search your drafts' : 'Search your posts'}
+                    placeholder={view === 'drafts' ? 'Search your drafts' : 'Search your posts'}
                     className="h-9 border-transparent bg-muted pl-8 text-body md:text-body"
-                    onChange={(event) => searchDrafts(event.target.value)}
+                    // The store waits for typing to stop before it asks: no request per key.
+                    onChange={(event) => (view === 'drafts' ? searchDrafts(event.target.value) : searchPosts(event.target.value))}
                   />
                 </div>
                 {/* The one blue button of the screen, unless an open draft has its own. */}

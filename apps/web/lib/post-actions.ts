@@ -12,7 +12,7 @@ import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
 import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast } from './toasts';
-import { alreadyScheduledSentence, movedSentence, moveToDrafts, scheduledSentence, UNAPPLIED_ON_LEAVING, updateAfterLeaving, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
+import { alreadyScheduledSentence, movedSentence, moveToDrafts, scheduledSentence, leavingSentence, updateAfterLeaving, type LeavingOffer, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
 import { theSession } from './session-store';
 import { setOpenDraftPost } from './use-draft-saver';
 
@@ -187,13 +187,14 @@ export async function moveOnCalendar(post: PostSummary, at: number, zone: string
 const unappliedId = (postId: string) => `unapplied-${postId}`;
 
 /**
- * After leaving a scheduled post whose draft holds words the post does not have: a message that stays, with
+ * After leaving a scheduled post whose draft holds words the post does not have, or with a time chosen but not
+ * applied: a message that stays, with
  * "Update post". The press sends the revision that was saved when the person left, for the account they left as,
  * so it applies only the words they saw; if the draft changed since, the API says so and nothing changes.
  */
-export function offerUpdateAfterLeaving(offer: { postId: string; revision: number }, zone: string, owner: string | null): void {
+export function offerUpdateAfterLeaving(offer: LeavingOffer, zone: string, owner: string | null): void {
   const id = unappliedId(offer.postId);
-  toast(UNAPPLIED_ON_LEAVING, {
+  toast(leavingSentence(offer), {
     id,
     duration: Number.POSITIVE_INFINITY,
     closeButton: true,
@@ -201,11 +202,11 @@ export function offerUpdateAfterLeaving(offer: { postId: string; revision: numbe
       label: 'Update post',
       onClick: (event) => {
         event.preventDefault();
-        void updateAfterLeaving(actionsFor(owner), offer).then((result) => {
+        void updateAfterLeaving(actionsFor(owner), offer).then(({ post, problem }) => {
           toast.dismiss(id);
-          if (!result.ok) return failureToast(result.message);
-          changed(result.value);
-          toast(`Post updated. ${scheduledSentence(result.value, zone, Date.now())}`);
+          if (post) changed(post);
+          if (problem) return failureToast(problem);
+          if (post) toast(`Post updated. ${scheduledSentence(post, zone, Date.now())}`);
         });
       },
     },

@@ -45,11 +45,11 @@ export type Plan =
 
 /**
  * The parts of the address a list passes on. The drafts list takes search words and a page mark; the posts list
- * takes which posts to show and a page mark, or the Calendar's two times (`from`, `to`).
+ * takes which posts to show, a page mark and search words, or the Calendar's two times (`from`, `to`).
  */
 export const SEARCH_NAMES = {
   'drafts-list': ['q', 'after'],
-  'posts-list': ['view', 'after', 'from', 'to'],
+  'posts-list': ['view', 'after', 'q', 'from', 'to'],
 } as const;
 
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
@@ -100,6 +100,8 @@ function route(method: string, path: string[]): Plan {
   }
   if (area === 'posts') {
     const [id, action, ...more] = rest;
+    // How many posts each list holds: one light read, with no part of the address passed on.
+    if (id === 'counts' && action === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/posts/counts', hasBody: false, search: 'none' } : POST_NOT_FOUND;
     if (more.length > 0 || (id !== undefined && !UUID.test(id))) return POST_NOT_FOUND;
     // The list takes only which posts to show and where the last page ended, or the Calendar's range (`SEARCH_NAMES`).
     if (!id) return method === 'GET' ? { kind: 'forward', path: '/api/posts', hasBody: false, search: 'posts-list' } : POST_NOT_FOUND;

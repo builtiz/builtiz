@@ -196,24 +196,50 @@ export function postPane(snapshot: Pick<Snapshot, 'text' | 'post'>): PostPane {
 }
 
 export const UNAPPLIED_ON_LEAVING = 'Your changes are saved as a draft but are not in the post yet.';
+export const UNAPPLIED_TIME_ON_LEAVING = 'The new time you chose is not in the post yet. The post keeps its time.';
 
-/**
- * Leaving a scheduled post's draft with words the post does not have: what "Update post" in the message that
- * follows must send, or null when nothing waits. The words are saved (else nothing can be offered: the save's own
- * notice is on screen), and the offer names the saved revision, so it only ever applies the words the person saw.
- */
-export function unappliedOnLeaving(snapshot: Pick<Snapshot, 'post' | 'text' | 'revision' | 'saveState'>): { postId: string; revision: number } | null {
-  const { post, text, revision, saveState } = snapshot;
-  if (!post || post.state !== 'scheduled' || post.text === text) return null;
-  if (saveState !== 'saved' || revision === null) return null;
-  return { postId: post.id, revision };
+/** What "Update post" in the message after leaving puts into the post: the draft's words at a revision, a new time, or both. */
+export interface LeavingOffer {
+  postId: string;
+  /** The saved revision whose words go into the post; null when the words are already the post's. */
+  revision: number | null;
+  /** The new time, with the time the post had when the person chose it (`from`); null when the time was not changed. */
+  time: { at: number; from: string } | null;
 }
 
-/** Update post from that message: the draft's words at that revision become the post's. */
-export async function updateAfterLeaving(deps: ActionDeps, offer: { postId: string; revision: number }): Promise<Result<Post>> {
+/**
+ * Leaving a scheduled post's draft with something the post does not have: words, a time chosen in the fields but
+ * not applied, or both. Answers what "Update post" in the message that follows must send, or null when nothing
+ * waits. Words are offered only once they are saved (else the save's own notice is on screen), by their saved
+ * revision, so the press only ever applies the words the person saw. A time that cannot be used any more is not
+ * offered.
+ */
+export function unappliedOnLeaving(snapshot: Pick<Snapshot, 'post' | 'text' | 'revision' | 'saveState'>, chosenAt: number | null = null, now = Date.now()): LeavingOffer | null {
+  const { post, text, revision, saveState } = snapshot;
+  if (!post || post.state !== 'scheduled') return null;
+  const words = post.text !== text && saveState === 'saved' && revision !== null ? revision : null;
+  const time = chosenAt !== null && chosenAt !== Date.parse(post.publishAt) && refuseTime(chosenAt, now) === null ? { at: chosenAt, from: post.publishAt } : null;
+  return words === null && time === null ? null : { postId: post.id, revision: words, time };
+}
+
+/** The sentence of that message. */
+export function leavingSentence(offer: LeavingOffer): string {
+  return offer.revision === null ? UNAPPLIED_TIME_ON_LEAVING : UNAPPLIED_ON_LEAVING;
+}
+
+/**
+ * Update post from that message: the words first, then the time, and the time only while the post is still at the
+ * time it had when the person chose (the API checks). Answers the post as it is after, and the first refusal.
+ */
+export async function updateAfterLeaving(deps: ActionDeps, offer: LeavingOffer): Promise<{ post: Post | null; problem: string | null }> {
+  let post: Post | null = null;
   try {
-    return { ok: true, value: await deps.api.update(offer.postId, offer.revision) };
+    if (offer.revision !== null) post = await deps.api.update(offer.postId, offer.revision);
   } catch (problem) {
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`) };
+    return { post: null, problem: deps.sentenceOf(problem, `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`) };
   }
+  if (!offer.time) return { post, problem: null };
+  const moved = await moveToTime(deps, offer.postId, offer.time.at, offer.time.from);
+  // The words may be in the post although the time was refused: the post as it is now is answered either way.
+  return moved.ok ? { post: moved.value, problem: null } : { post, problem: moved.message };
 }

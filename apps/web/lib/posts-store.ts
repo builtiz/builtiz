@@ -1,11 +1,11 @@
 'use client';
 
-import type { Post, PostState, PostSummary, PostView } from '@builtiz/contracts';
+import type { Post, PostCounts, PostState, PostSummary, PostView } from '@builtiz/contracts';
 import { useSyncExternalStore } from 'react';
 import { isTurnedOff } from './drafts-api';
 import { excerptOf } from './drafts-store';
 import { calendarPostChanged, calendarPostRemoved, calendarPostSaved } from './calendar-store';
-import { listPosts } from './posts-api';
+import { listPosts, readPostCounts } from './posts-api';
 import { DUE_SOON_MS, needsWatching, POLL_MS } from './post-watch';
 
 /**
@@ -32,6 +32,10 @@ export interface PostsState {
   failed: PostList;
   /** The time used for "Today" and for the groups. Moves while the list is open. */
   now: number;
+  /** The words in Write's search field while a list of posts is shown: every list of posts is read with them. */
+  search: string;
+  /** How many posts each list holds, whatever the search: read once, then kept right as posts change here. Null until read. */
+  counts: PostCounts | null;
 }
 
 export { DUE_SOON_MS, needsWatching, POLL_MS };
@@ -39,16 +43,26 @@ const TICK_MS = 30_000;
 
 const empty = (): PostList => ({ status: 'idle', posts: [], total: null, next: null, loadingMore: false, stale: false });
 const VIEWS: readonly PostView[] = ['scheduled', 'posted', 'failed'];
-let state: PostsState = { scheduled: empty(), posted: empty(), failed: empty(), now: Date.now() };
+const SEARCH_AFTER_MS = 200;
+const start = (): PostsState => ({ scheduled: empty(), posted: empty(), failed: empty(), now: Date.now(), search: '', counts: null });
+let state: PostsState = start();
 const SERVER_STATE = state;
 const listeners: Record<PostView, Set<() => void>> = { scheduled: new Set(), posted: new Set(), failed: new Set() };
 const asked: Record<PostView, number> = { scheduled: 0, posted: 0, failed: 0 };
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+const countListeners = new Set<() => void>();
+let countsAsked = 0;
 let ticker: ReturnType<typeof setInterval> | undefined;
+
+function tell(): void {
+  for (const group of Object.values(listeners)) for (const listener of group) listener();
+  for (const listener of countListeners) listener();
+}
 
 function set(view: PostView | null, change: Partial<PostList> = {}, now = Date.now()): void {
   state = view ? { ...state, [view]: { ...state[view], ...change }, now } : { ...state, now };
-  for (const group of Object.values(listeners)) for (const listener of group) listener();
+  tell();
   planPoll();
 }
 
@@ -109,15 +123,90 @@ export function failedToRead(shown: readonly Pick<PostSummary, 'id' | 'state'>[]
   return fresh;
 }
 
-/** Reads the first page of a list. `quiet` keeps the rows on screen until the answer is here. */
-export function loadPosts(view: PostView, quiet = false): void {
+/** The list a post in this state is counted in. */
+const countedIn = (postState: PostState): keyof PostCounts => (postState === 'posted' ? 'posted' : postState === 'failed' ? 'failed' : 'scheduled');
+
+/**
+ * The counts after one post changed: one fewer where it was, one more where it is now. `before` or `after` is null
+ * for a post that is new, or gone (moved to drafts).
+ */
+export function countsAfter(counts: PostCounts, before: PostState | null, after: PostState | null): PostCounts {
+  const next = { ...counts };
+  if (before) next[countedIn(before)] = Math.max(0, next[countedIn(before)] - 1);
+  if (after) next[countedIn(after)] += 1;
+  return next;
+}
+
+/** Reads the counts: once when a screen first shows them, and again only when a change here cannot say where a post was. */
+export function loadCounts(): void {
+  const mine = ++countsAsked;
+  readPostCounts().then(
+    (counts) => {
+      if (mine !== countsAsked) return;
+      state = { ...state, counts };
+      tell();
+    },
+    () => undefined,
+  );
+}
+
+/** The state a post has in the lists read so far, or undefined when none of them holds it. */
+function knownState(id: string): PostState | undefined {
+  for (const view of VIEWS) {
+    const row = state[view].posts.find((post) => post.id === id);
+    if (row) return row.state;
+  }
+  return undefined;
+}
+
+/** Keeps the counts right after a change made here, with no request when the lists know where the post was. */
+function count(id: string, after: PostState | null, isNew: boolean): void {
+  if (!state.counts) return;
+  const before = isNew ? null : knownState(id);
+  // Not in any list read so far (a post beyond the first page, or changed from the Calendar): the counts are read once more.
+  if (before === undefined) return loadCounts();
+  if (before === after || (before && after && countedIn(before) === countedIn(after))) return;
+  state = { ...state, counts: countsAfter(state.counts, before, after) };
+  tell();
+}
+
+/**
+ * Changes the search words for the lists of posts. They are read a moment after typing stops, not on every key:
+ * the lists on screen at once behind their rows, the others when they are next opened.
+ */
+export function searchPosts(words: string): void {
+  if (words === state.search) return;
+  state = { ...state, search: words };
+  tell();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(
+    () => {
+      for (const view of VIEWS) {
+        if (listeners[view].size > 0) loadPosts(view, true, true);
+        else {
+          asked[view] += 1;
+          set(view, empty());
+        }
+      }
+    },
+    words === '' ? 0 : SEARCH_AFTER_MS,
+  );
+}
+
+/**
+ * Reads the first page of a list. `quiet` keeps the rows on screen until the answer is here. `replace`: the
+ * answer takes the place of every row shown (the search words changed), instead of joining them.
+ */
+export function loadPosts(view: PostView, quiet = false, replace = false): void {
   const mine = ++asked[view];
   const list = state[view];
   if (!quiet || list.status !== 'ready') set(view, { status: 'loading' });
-  listPosts(view).then(
+  listPosts(view, null, undefined, state.search).then(
     (page) => {
       if (mine !== asked[view]) return;
-      const merged = quiet && state[view].status === 'ready' ? mergeFirstPage(state[view], view, page) : page;
+      const merged = quiet && !replace && state[view].status === 'ready' ? mergeFirstPage(state[view], view, page) : page;
+      // A list's own total disagrees with the counts: a post changed by itself (it was posted), so they are read once more.
+      if (state.counts && state.counts[view] !== page.total) loadCounts();
       set(view, { status: 'ready', ...merged, loadingMore: false, stale: false });
     },
     (problem: unknown) => {
@@ -134,7 +223,7 @@ export function loadMorePosts(view: PostView): void {
   if (list.next === null || list.loadingMore) return;
   const mine = ++asked[view];
   set(view, { loadingMore: true });
-  listPosts(view, list.next).then(
+  listPosts(view, list.next, undefined, state.search).then(
     ({ posts, total, next }) => {
       if (mine !== asked[view]) return;
       const shown = new Set(state[view].posts.map((post) => post.id));
@@ -153,7 +242,9 @@ export function loadMorePosts(view: PostView): void {
 export function postChanged(post: Post | PostSummary, isNew = false): void {
   // The Calendar holds the same post: its row changes there too, with no request.
   calendarPostChanged(rowOf(post));
+  count(post.id, post.state, isNew);
   const row = rowOf(post);
+  const searching = state.search.trim() !== '';
   const wasInSome = VIEWS.some((view) => state[view].posts.some((existing) => existing.id === post.id));
   // First out of the lists it no longer belongs in, then into the ones it does.
   for (const view of VIEWS) {
@@ -167,6 +258,11 @@ export function postChanged(post: Post | PostSummary, isNew = false): void {
     if (!belongsIn(view, post.state) || list.status !== 'ready') continue;
     const known = list.posts.some((existing) => existing.id === post.id);
     const counted = !known && (isNew || wasInSome) ? (list.total ?? 0) + 1 : list.total;
+    // While searching, a post that is not in the results may not match them, so it is not added.
+    if (searching && !known) {
+      set(view, { total: counted });
+      continue;
+    }
     set(view, { posts: placeRow(list, view, post.id, row), total: counted });
   }
 }
@@ -174,6 +270,7 @@ export function postChanged(post: Post | PostSummary, isNew = false): void {
 /** A post was moved to drafts: its row goes, and its list has one fewer. */
 export function postRemoved(id: string): void {
   calendarPostRemoved(id);
+  count(id, null, false);
   for (const view of VIEWS) {
     const list = state[view];
     if (!list.posts.some((post) => post.id === id)) continue;
@@ -205,7 +302,9 @@ export function resetPostsStore(): void {
   for (const view of VIEWS) asked[view] += 1;
   clearTimeout(pollTimer);
   pollTimer = undefined;
-  state = { scheduled: empty(), posted: empty(), failed: empty(), now: Date.now() };
+  clearTimeout(searchTimer);
+  countsAsked += 1;
+  state = start();
 }
 
 function subscribeTo(view: PostView) {
@@ -239,4 +338,18 @@ export const readForTest = (): PostsState => state;
 export function usePosts(view: PostView): { list: PostList; now: number } {
   const read = useSyncExternalStore(subscribers[view], () => state, () => SERVER_STATE);
   return { list: read[view], now: read.now };
+}
+
+function subscribeCounts(listener: () => void): () => void {
+  countListeners.add(listener);
+  // Read once, when a screen first shows them. After that they are kept right here.
+  if (countListeners.size === 1 && state.counts === null) loadCounts();
+  return () => countListeners.delete(listener);
+}
+export const subscribeCountsForTest = subscribeCounts;
+
+/** How many posts each list holds, and the search words of the lists of posts. */
+export function usePostCounts(): { counts: PostCounts | null; search: string } {
+  const read = useSyncExternalStore(subscribeCounts, () => state, () => SERVER_STATE);
+  return { counts: read.counts, search: read.search };
 }

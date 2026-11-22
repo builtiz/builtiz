@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Skeleton } from '@/components/ui/skeleton';
 import { rowAfterKey } from '../lib/draft-list';
 import { actionsFor, moveToDraftsWithUndo, changeTimeWithUndo } from '../lib/post-actions';
-import { loadMorePosts, loadPosts, usePosts } from '../lib/posts-store';
+import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts } from '../lib/posts-store';
 import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
 import { aheadGroup, pastGroup, rowWords, zoneSentence } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
@@ -26,6 +26,7 @@ import { ScheduleSheet } from './schedule-sheet-lazy';
  */
 export function PostList({ view, openDraftId }: { view: PostView; openDraftId: string | null }) {
   const { list, now } = usePosts(view);
+  const searching = usePostCounts().search.trim() !== '';
   const zone = useTimeZone();
   const { status, posts, next, loadingMore, stale } = list;
   const ref = useRef<HTMLUListElement>(null);
@@ -112,7 +113,19 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           <p>This copy of Builtiz can't schedule posts yet. Nothing was changed.</p>
         </EmptyState>
       ) : null}
-      {status === 'ready' && posts.length === 0 ? (
+      {status === 'ready' && posts.length === 0 && searching ? (
+        <EmptyState
+          title="No post has these words"
+          action={
+            <Button variant="secondary" onClick={() => searchPosts('')}>
+              Clear search
+            </Button>
+          }
+        >
+          <p>Builtiz looked in every title and text of this list.</p>
+        </EmptyState>
+      ) : null}
+      {status === 'ready' && posts.length === 0 && !searching ? (
         view === 'scheduled' ? (
           <EmptyState title="Nothing scheduled yet">
             <p>Open a draft and press Schedule, or press a suggested time in the Calendar.</p>

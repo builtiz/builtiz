@@ -172,6 +172,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   useEffect(() => {
     if (post) dismissUnapplied(post.id);
   }, [post?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The time the fields ask for while it is not the post's: said on leaving, so it is never dropped in silence. */
+  const chosenTime = useRef<number | null>(null);
   const left = useRef(false);
   useEffect(() => {
     left.current = false;
@@ -180,7 +182,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       void saver.flush().then(() => {
         // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
         if (!left.current) return;
-        const offer = unappliedOnLeaving(saver.snapshot());
+        const offer = unappliedOnLeaving(saver.snapshot(), chosenTime.current);
         if (offer) offerUpdateAfterLeaving(offer, leaving.current.zone, leaving.current.owner);
       });
     };
@@ -344,6 +346,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           dateRef={dateField}
           onSchedule={(at) => void scheduleAt(at)}
           onUpdate={onUpdate}
+          chosen={chosenTime}
         />
       ) : null}
 
@@ -536,6 +539,7 @@ function ScheduleRow({
   dateRef,
   onSchedule,
   onUpdate,
+  chosen,
 }: {
   zone: string;
   askedAt: number | null;
@@ -550,6 +554,8 @@ function ScheduleRow({
   onSchedule: (at: number) => void;
   /** Update post: the words, and the time when `at` is one. Answers a sentence when the time was not changed. */
   onUpdate: (at: number | null) => Promise<string | null>;
+  /** Told the time the fields ask for while it differs from the post's and can be used; null otherwise. */
+  chosen: { current: number | null };
 }) {
   const now = useNow();
   const today = dayOf(now, zone);
@@ -568,6 +574,7 @@ function ScheduleRow({
   if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
 
   const fields = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed, problem, zone, now });
+  chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
   const waiting = fields.shown === null;
   const shown = fields.shown ?? { date: '', time: '' };
   const unapplied = { words: !!post && wordsChanged, time: fields.timeChanged };

@@ -2,7 +2,7 @@ import type { Post } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
 import { ownedBy, NotThisAccount } from './owned-work';
-import { unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps } from './schedule-actions';
+import { leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
@@ -269,23 +269,41 @@ describe('what the pane shows for a post in each state', () => {
   });
 });
 
-describe('leaving a scheduled post with words it does not have', () => {
-  it('offers Update post for the saved revision', () => {
-    expect(unappliedOnLeaving(snapshot({ text: 'New words', post: post(), revision: 7 }))).toEqual({ postId: 'p1', revision: 7 });
+describe('leaving a scheduled post with something it does not have', () => {
+  const OTHER = LATER + 3_600_000;
+
+  it('offers Update post for the saved revision of new words', () => {
+    expect(unappliedOnLeaving(snapshot({ text: 'New words', post: post(), revision: 7 }))).toEqual({ postId: 'p1', revision: 7, time: null });
   });
 
-  it('offers nothing when the words are the post words, the post is no longer scheduled, or the save has not landed', () => {
+  it('offers a time chosen in the fields but not applied, from the time the post had', () => {
+    expect(unappliedOnLeaving(snapshot({ post: post() }), OTHER, NOW)).toEqual({ postId: 'p1', revision: null, time: { at: OTHER, from: post().publishAt } });
+    expect(unappliedOnLeaving(snapshot({ text: 'New words', post: post(), revision: 7 }), OTHER, NOW)).toEqual({ postId: 'p1', revision: 7, time: { at: OTHER, from: post().publishAt } });
+    expect(leavingSentence({ postId: 'p1', revision: null, time: { at: OTHER, from: '' } })).toBe('The new time you chose is not in the post yet. The post keeps its time.');
+    expect(leavingSentence({ postId: 'p1', revision: 7, time: null })).toBe('Your changes are saved as a draft but are not in the post yet.');
+  });
+
+  it('offers nothing when nothing waits, the post is no longer scheduled, the save has not landed, or the time has passed', () => {
     expect(unappliedOnLeaving(snapshot({ post: post() }))).toBeNull();
+    expect(unappliedOnLeaving(snapshot({ post: post() }), LATER, NOW)).toBeNull();
+    expect(unappliedOnLeaving(snapshot({ post: post() }), NOW - 1, NOW)).toBeNull();
     expect(unappliedOnLeaving(snapshot({ text: 'New words', post: null }))).toBeNull();
-    expect(unappliedOnLeaving(snapshot({ text: 'New words', post: post({ state: 'posted' }) }))).toBeNull();
+    expect(unappliedOnLeaving(snapshot({ text: 'New words', post: post({ state: 'posted' }) }), OTHER, NOW)).toBeNull();
     expect(unappliedOnLeaving(snapshot({ text: 'New words', post: post(), saveState: 'failed' }))).toBeNull();
   });
 
-  it('sends that revision once, and shows the API sentence when the draft changed since', async () => {
+  it('sends the words once, then the time from the time it had, and shows the API sentence when refused', async () => {
     const { deps, calls } = setUp();
-    expect((await updateAfterLeaving(deps, { postId: 'p1', revision: 7 })).ok).toBe(true);
-    expect(calls).toEqual(['update p1 7']);
+    const result = await updateAfterLeaving(deps, { postId: 'p1', revision: 7, time: { at: OTHER, from: post().publishAt } });
+    expect(result.problem).toBeNull();
+    expect(result.post?.publishAt).toBe(new Date(OTHER).toISOString());
+    expect(calls).toEqual(['update p1 7', `change p1 ${new Date(OTHER).toISOString()}`]);
+    expect(deps.api.changeTime).toHaveBeenCalledWith('p1', new Date(OTHER).toISOString(), post().publishAt);
     const refused = setUp({ update: async () => Promise.reject(new Refused('This draft was changed somewhere else. The post was not changed.')) });
-    expect(await updateAfterLeaving(refused.deps, { postId: 'p1', revision: 7 })).toEqual({ ok: false, message: 'This draft was changed somewhere else. The post was not changed.' });
+    expect(await updateAfterLeaving(refused.deps, { postId: 'p1', revision: 7, time: { at: OTHER, from: '' } })).toEqual({ post: null, problem: 'This draft was changed somewhere else. The post was not changed.' });
+    expect(refused.calls).toEqual([]);
+    // The words went in, the time was refused: the post with the new words is answered, and the sentence.
+    const late = setUp({ changeTime: async () => Promise.reject(new Refused("This post's time changed somewhere else. Nothing was changed.")) });
+    expect(await updateAfterLeaving(late.deps, { postId: 'p1', revision: 7, time: { at: OTHER, from: '' } })).toEqual({ post: post(), problem: "This post's time changed somewhere else. Nothing was changed." });
   });
 });

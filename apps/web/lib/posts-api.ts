@@ -1,6 +1,6 @@
 /** Calls to the posts API (Schedule, the Scheduled and Posted lists, Change time, Update post, Move to drafts) and the account's time zone. */
 
-import { isPost, isPostPage, isPostRange, type Post, type PostPage, type PostRange, type PostSummary, type PostView } from '@builtiz/contracts';
+import { isPost, isPostCounts, isPostPage, isPostRange, type Post, type PostCounts, type PostPage, type PostRange, type PostSummary, type PostView } from '@builtiz/contracts';
 import { ACCOUNT_HEADER, ApiProblem } from './drafts-api';
 import { currentAccount } from './current-account';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -63,11 +63,16 @@ export async function schedulePost(draftId: string, input: { revision: number; p
   return { post: await readAs(response, isPost), existed: response.status === 200 };
 }
 
-export async function listPosts(view: PostView, after: string | null = null, account?: string | null): Promise<PostPage> {
+/** One page of a list. `search`: only posts whose words or title hold these words; `total` still counts the whole list. */
+export async function listPosts(view: PostView, after: string | null = null, account?: string | null, search = ''): Promise<PostPage> {
   const query = new URLSearchParams({ view });
   if (after) query.set('after', after);
+  if (search.trim() !== '') query.set('q', search.trim());
   return readAs(await send(`posts?${query.toString()}`, {}, account), isPostPage);
 }
+
+/** How many posts each of Write's lists holds, in one light read. */
+export const readPostCounts = async (account?: string | null): Promise<PostCounts> => readAs(await send('posts/counts', {}, account), isPostCounts);
 
 /** The Calendar's posts from `from` (included) to `to` (left out), soonest first. */
 export async function listPostRange(from: number, to: number, account?: string | null): Promise<PostRange> {

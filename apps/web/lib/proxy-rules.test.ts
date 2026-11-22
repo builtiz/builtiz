@@ -40,6 +40,9 @@ describe('what the proxy passes on', () => {
   it('passes on the posts calls by name, and nothing else under posts', () => {
     expect(planCall(call('GET', 'posts'))).toEqual({ kind: 'forward', path: '/api/posts', hasBody: false, search: 'posts-list' });
     expect(forwarded('GET', `posts/${ID}`)).toBe(`/api/posts/${ID}`);
+    expect(planCall(call('GET', 'posts/counts'))).toEqual({ kind: 'forward', path: '/api/posts/counts', hasBody: false, search: 'none' });
+    expect(forwarded('POST', 'posts/counts')).toBe('refused 404');
+    expect(forwarded('GET', 'posts/counts/more')).toBe('refused 404');
     expect(forwarded('PATCH', `posts/${ID}`)).toBe(`/api/posts/${ID}`);
     expect(forwarded('POST', `posts/${ID}/update`)).toBe(`/api/posts/${ID}/update`);
     expect(forwarded('POST', `posts/${ID}/cancel`)).toBe(`/api/posts/${ID}/cancel`);
@@ -57,7 +60,7 @@ describe('what the proxy passes on', () => {
   });
 
   it('a list passes on only its named parts of the address, the Calendar range among them', () => {
-    expect(SEARCH_NAMES['posts-list']).toEqual(['view', 'after', 'from', 'to']);
+    expect(SEARCH_NAMES['posts-list']).toEqual(['view', 'after', 'q', 'from', 'to']);
     expect(SEARCH_NAMES['drafts-list']).toEqual(['q', 'after']);
   });
 

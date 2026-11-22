@@ -37,7 +37,7 @@ import { readDraft } from '../../lib/drafts-api';
 import { ownedBy } from '../../lib/owned-work';
 import { firstShown, focusPost } from '../../lib/focus';
 import { actionsFor, alreadyScheduled, moveOnCalendar, moveToDraftsWithUndo, scheduled, changeTimeWithUndo } from '../../lib/post-actions';
-import { failedToRead, loadPosts, usePosts } from '../../lib/posts-store';
+import { failedToRead, loadPosts, usePostCounts, usePosts } from '../../lib/posts-store';
 import { timesInWords } from '../../lib/schedule-times';
 import { theSession } from '../../lib/session-store';
 import { ensureZone, useTimeZone } from '../../lib/time-zone';
@@ -127,7 +127,7 @@ export function CalendarScreen() {
   const taken = useMemo(() => takenTimes([...shown.posts, ...upcoming.posts]), [shown.posts, upcoming.posts]);
   // Every failed post of the account, whatever its date (`view=failed`). A post the Calendar sees fail is read into it.
   const failedList = usePosts('failed').list;
-  const failedTotal = failedList.status === 'ready' ? (failedList.total ?? 0) : 0;
+  const failedTotal = usePostCounts().counts?.failed ?? (failedList.status === 'ready' ? (failedList.total ?? 0) : 0);
   const firstFailed = failedList.posts[0];
   // Each unknown failed post is asked about once (lib/posts-store.ts `failedToRead`), so the list is never read in a loop.
   const askedFailed = useRef(new Set<string>());

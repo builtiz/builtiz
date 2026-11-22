@@ -1,13 +1,15 @@
 import type { PostPage, PostSummary, PostView } from '@builtiz/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const calls: Array<{ view: PostView; after: string | null; answer: (page: PostPage) => void; fail: (status: number) => void }> = [];
+const calls: Array<{ view: PostView; after: string | null; search: string; answer: (page: PostPage) => void; fail: (status: number) => void }> = [];
+const countCalls: Array<(counts: { scheduled: number; posted: number; failed: number }) => void> = [];
 
 vi.mock('./posts-api', () => ({
-  listPosts: (view: PostView, after: string | null = null) =>
+  listPosts: (view: PostView, after: string | null = null, _account?: string | null, search = '') =>
     new Promise<PostPage>((resolve, reject) => {
-      calls.push({ view, after, answer: resolve, fail: (status) => reject({ status }) });
+      calls.push({ view, after, search, answer: resolve, fail: (status) => reject({ status }) });
     }),
+  readPostCounts: () => new Promise((resolve) => countCalls.push(resolve)),
 }));
 vi.mock('./drafts-api', () => ({ isTurnedOff: (problem: unknown) => (problem as { status?: number }).status === 503 }));
 vi.mock('./drafts-store', () => ({ excerptOf: (text: string) => text }));
@@ -38,6 +40,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   calls.length = 0;
+  countCalls.length = 0;
   store.resetPostsStore();
 });
 afterEach(() => vi.useRealTimers());
@@ -214,5 +217,104 @@ describe('the first page read again', () => {
   it('is the whole list when it is the last page', () => {
     const list = { status: 'ready' as const, posts: [row('a', 1)], total: 1, next: null, loadingMore: false, stale: false };
     expect(store.mergeFirstPage(list, 'scheduled', { posts: [], total: 0, next: null })).toEqual({ posts: [], total: 0, next: null });
+  });
+});
+
+describe('the counts beside the lists', () => {
+  const counts = () => store.readForTest().counts;
+
+  it('are read once, in one request, and no list is read for them', async () => {
+    const stop = store.subscribeCountsForTest(() => undefined);
+    const again = store.subscribeCountsForTest(() => undefined);
+    expect(countCalls).toHaveLength(1);
+    expect(calls).toHaveLength(0);
+    countCalls[0]!({ scheduled: 4, posted: 9, failed: 1 });
+    await flush();
+    expect(counts()).toEqual({ scheduled: 4, posted: 9, failed: 1 });
+    stop();
+    again();
+  });
+
+  it('stay right after a change made here, with no request', async () => {
+    const stop = store.subscribeCountsForTest(() => undefined);
+    countCalls[0]!({ scheduled: 1, posted: 0, failed: 0 });
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60)], total: 1, next: null });
+    await flush();
+    // Schedule: one more.
+    store.postChanged(row('b', 120), true);
+    expect(counts()).toEqual({ scheduled: 2, posted: 0, failed: 0 });
+    // Change time: the same count.
+    store.postChanged(row('b', 180));
+    expect(counts()).toEqual({ scheduled: 2, posted: 0, failed: 0 });
+    // It failed, then was moved to drafts.
+    store.postChanged(row('a', -1, { state: 'failed' }));
+    expect(counts()).toEqual({ scheduled: 1, posted: 0, failed: 1 });
+    store.postRemoved('b');
+    expect(counts()).toEqual({ scheduled: 0, posted: 0, failed: 1 });
+    expect(countCalls).toHaveLength(1);
+    s.unsubscribe();
+    stop();
+  });
+
+  it('are read once more when a change is to a post no list here holds', async () => {
+    const stop = store.subscribeCountsForTest(() => undefined);
+    countCalls[0]!({ scheduled: 60, posted: 0, failed: 0 });
+    await flush();
+    store.postRemoved('far-down-the-list');
+    expect(countCalls).toHaveLength(2);
+    stop();
+  });
+
+  it('counts one fewer where a post was and one more where it is', () => {
+    expect(store.countsAfter({ scheduled: 2, posted: 5, failed: 0 }, 'posting', 'posted')).toEqual({ scheduled: 1, posted: 6, failed: 0 });
+    expect(store.countsAfter({ scheduled: 0, posted: 5, failed: 0 }, 'scheduled', null)).toEqual({ scheduled: 0, posted: 5, failed: 0 });
+    expect(store.countsAfter({ scheduled: 0, posted: 5, failed: 0 }, null, 'scheduled')).toEqual({ scheduled: 1, posted: 5, failed: 0 });
+  });
+});
+
+describe('searching the lists of posts', () => {
+  it('waits for typing to stop, then reads the list on screen with the words, once', async () => {
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60), row('b', 120)], total: 2, next: null });
+    await flush();
+    store.searchPosts('p');
+    store.searchPosts('pr');
+    store.searchPosts('pricing');
+    await vi.advanceTimersByTimeAsync(199);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatchObject({ view: 'scheduled', search: 'pricing' });
+    // The rows stay until the answer is here, which then takes their place.
+    expect(s.list.posts).toHaveLength(2);
+    calls[1]!.answer({ posts: [row('b', 120)], total: 2, next: null });
+    await flush();
+    expect(s.list.posts.map((r) => r.id)).toEqual(['b']);
+    s.unsubscribe();
+  });
+
+  it('a list not on screen is read with the words when it is opened', async () => {
+    store.searchPosts('pricing');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(0);
+    const p = watch('posted');
+    expect(calls[0]).toMatchObject({ view: 'posted', search: 'pricing' });
+    p.unsubscribe();
+  });
+
+  it('while searching, a changed post that is not in the results is not added', async () => {
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [], total: 0, next: null });
+    await flush();
+    store.searchPosts('pricing');
+    await vi.advanceTimersByTimeAsync(200);
+    calls[1]!.answer({ posts: [row('b', 120)], total: 3, next: null });
+    await flush();
+    store.postChanged(row('z', 30), true);
+    expect(s.list.posts.map((r) => r.id)).toEqual(['b']);
+    store.postChanged(row('b', 240));
+    expect(s.list.posts.map((r) => r.id)).toEqual(['b']);
+    s.unsubscribe();
   });
 });
