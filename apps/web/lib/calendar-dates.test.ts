@@ -8,6 +8,8 @@ import {
   dateWords,
   draftDropTime,
   firstWeekday,
+  gridKeyMove,
+  showsSuggestions,
   isDate,
   monthGrid,
   nowLineAt,
@@ -171,5 +173,32 @@ describe('dropping a post', () => {
 
   it('refuses a time that has passed, in the plain sentence', () => {
     expect(planMove(scheduled, { kind: 'day', date: '2026-11-22' }, LA, now)).toEqual({ kind: 'refuse', message: 'That time has passed. Choose a later time.' });
+  });
+});
+
+describe('the keyboard in the month', () => {
+  const grid = daysOf('month', '2026-11-15', 0);
+  it('moves by a day, a week, and to the ends of the week row', () => {
+    expect(gridKeyMove(grid, '2026-11-11', 'ArrowRight')).toBe('2026-11-12');
+    expect(gridKeyMove(grid, '2026-11-11', 'ArrowLeft')).toBe('2026-11-10');
+    expect(gridKeyMove(grid, '2026-11-11', 'ArrowDown')).toBe('2026-11-18');
+    expect(gridKeyMove(grid, '2026-11-11', 'ArrowUp')).toBe('2026-11-04');
+    expect(gridKeyMove(grid, '2026-11-11', 'Home')).toBe('2026-11-08');
+    expect(gridKeyMove(grid, '2026-11-11', 'End')).toBe('2026-11-14');
+  });
+  it('stops at the edge of the grid and ignores other keys', () => {
+    expect(gridKeyMove(grid, '2026-11-01', 'ArrowUp')).toBeNull();
+    expect(gridKeyMove(grid, '2026-12-05', 'ArrowRight')).toBeNull();
+    expect(gridKeyMove(grid, '2026-11-11', 'a')).toBeNull();
+    expect(gridKeyMove(grid, '2027-01-01', 'ArrowRight')).toBe('2026-11-01');
+  });
+});
+
+describe('suggested times in Week and Day', () => {
+  it('Week shows them only on a day with fewer than 2 posts; Day always', () => {
+    expect(showsSuggestions('week', 0)).toBe(true);
+    expect(showsSuggestions('week', 1)).toBe(true);
+    expect(showsSuggestions('week', 2)).toBe(false);
+    expect(showsSuggestions('day', 12)).toBe(true);
   });
 });

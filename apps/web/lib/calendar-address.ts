@@ -49,3 +49,31 @@ export function rememberView(storage: Storage | null, account: string | null, vi
     // Storage switched off or full: the view is simply not remembered.
   }
 }
+
+/**
+ * Where a post opened from the Calendar goes back to: the Calendar address it was opened from (`?back=`), when
+ * it is one. Anything else is not followed.
+ */
+export function backAddress(value: string | null | undefined): string | null {
+  if (!value || !value.startsWith('/calendar?')) return null;
+  const { view, date } = readAddress(value.slice('/calendar'.length), '', null);
+  if (!isDate(date)) return null;
+  const list = new URLSearchParams(value.slice('/calendar'.length)).get('list');
+  return list && LISTS.includes(list as CalendarList) ? `${addressOf(view, date)}&list=${list}` : addressOf(view, date);
+}
+
+/** A post's draft, opened from the Calendar, with the way back. */
+export function draftFrom(draftId: string, back: string): string {
+  return `/drafts/${draftId}?${new URLSearchParams({ back }).toString()}`;
+}
+
+export const LISTS = ['failed', 'scheduled', 'posted'] as const;
+export type CalendarList = (typeof LISTS)[number];
+
+/** The list the List view opens on: the one the address names, else Failed when there are failed posts, else Scheduled. */
+export function listOf(search: string, anyFailed: boolean): CalendarList {
+  const named = new URLSearchParams(search).get('list');
+  if (named === 'failed' && anyFailed) return 'failed';
+  if (named === 'scheduled' || named === 'posted') return named;
+  return anyFailed ? 'failed' : 'scheduled';
+}

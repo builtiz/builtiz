@@ -11,6 +11,7 @@ vi.mock('./posts-api', () => ({
 }));
 vi.mock('./drafts-api', () => ({ isTurnedOff: (problem: unknown) => (problem as { status?: number }).status === 503 }));
 vi.mock('./current-account', () => ({ currentAccount: () => 'acc-1' }));
+vi.mock('./session-store', () => ({ useSession: () => ({ me: { accountId: 'acc-1' } }) }));
 
 const store = await import('./calendar-store');
 
@@ -222,6 +223,39 @@ describe('the Calendar posts', () => {
     calls[0]!.answer({ posts: [row('a', 2)], complete: true });
     await flush();
     expect(store.readForTest('acc-1', WEEK.from, WEEK.to).posts).toEqual([]);
+    w.unsubscribe();
+  });
+
+  it('a change made here never reaches the ranges of another account', async () => {
+    const other = watch(WEEK, 'acc-2');
+    calls[0]!.answer({ posts: [], complete: true });
+    await flush();
+    store.calendarPostChanged(row('a', 30));
+    expect(other.range.posts).toEqual([]);
+    other.unsubscribe();
+  });
+
+  it('forgets the oldest ranges no longer on screen', async () => {
+    for (let week = 0; week < store.KEPT_RANGES + 3; week += 1) {
+      const w = watch({ from: WEEK.from + week * 7 * 24 * HOUR, to: WEEK.to + week * 7 * 24 * HOUR });
+      calls.at(-1)!.answer({ posts: [], complete: true });
+      await flush();
+      vi.advanceTimersByTime(1_000);
+      w.unsubscribe();
+    }
+    expect(store.sizeForTest()).toBe(store.KEPT_RANGES);
+  });
+
+  it('a tab shown again reads its ranges quietly when they are old', async () => {
+    const w = watch(WEEK);
+    calls[0]!.answer({ posts: [row('a', 30)], complete: true });
+    await flush();
+    store.setVisibleForTest(false);
+    vi.advanceTimersByTime(store.FRESH_MS + 1);
+    expect(calls).toHaveLength(1);
+    store.setVisibleForTest(true);
+    expect(calls).toHaveLength(2);
+    expect(w.range.status).toBe('ready');
     w.unsubscribe();
   });
 });

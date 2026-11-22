@@ -5,8 +5,10 @@ import { toast } from 'sonner';
 import { createDraft, newId, readDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
-import { cancelPost, changePostTime, restorePost, schedulePost, sentenceOf, updatePost } from './posts-api';
-import { movePost } from './calendar-moves';
+import { cancelPost, changePostTime, readPost, restorePost, schedulePost, sentenceOf, updatePost } from './posts-api';
+import { createMoveGuard, movePost, undoStillFits, type MoveScreen } from './calendar-moves';
+import { isNotFound } from './drafts-api';
+import { focusPost } from './focus';
 import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast } from './toasts';
 import { alreadyScheduledSentence, movedSentence, moveToDrafts, moveToTime, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
@@ -93,48 +95,79 @@ export function changed(post: Post): void {
   setOpenDraftPost(post.draftId, post);
 }
 
-/** After Change time: the new time, and Undo for 30 seconds, which puts the post back at its old time. */
-export function timeChanged(before: Pick<Post, 'publishAt'>, after: Post, zone: string, owner: string | null): void {
-  changed(after);
-  const deps = actionsFor(owner);
-  toast(scheduledSentence(after, zone, Date.now()), {
-    duration: UNDO_MS,
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        void moveToTime(deps, after.id, Date.parse(before.publishAt)).then((result) => {
-          if (!result.ok) return failureToast(result.message);
-          changed(result.value);
-          toast(scheduledSentence(result.value, zone, Date.now()));
-        });
-      },
+/** How a move shows in the lists and the Calendar, and how it reads a post again, bound to the account it is for. */
+function screenFor(owner: string | null): MoveScreen {
+  const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { read: (id: string) => readPost(id, owner) });
+  return {
+    show: (row) => postChanged(row),
+    gone: (id) => postRemoved(id),
+    reread: async (id) => {
+      try {
+        return rowOf(await api.read(id));
+      } catch (problem) {
+        return isNotFound(problem) ? null : undefined;
+      }
     },
+  };
+}
+
+/** One move per post at a time (drag, Change time, their Undo). */
+const moves = createMoveGuard();
+const CHANGED_SINCE = 'This post changed since. Nothing was changed.';
+
+/**
+ * Undo of a move: the post goes back to `back` only while it is still where the move put it (`movedTo`). After a
+ * newer change it changes nothing and says so. The keyboard lands on the post again.
+ */
+async function undoMove(owner: string | null, zone: string, id: string, movedTo: string, back: string, words: (post: Post) => string): Promise<void> {
+  if (!moves.begin(id)) return;
+  try {
+    const screen = screenFor(owner);
+    const now = await screen.reread(id);
+    if (!undoStillFits(now, movedTo)) {
+      if (now === null) screen.gone(id);
+      else if (now) screen.show(now);
+      return void toast(CHANGED_SINCE);
+    }
+    const undone = await movePost(actionsFor(owner), screen, now!, Date.parse(back));
+    if (!undone.ok) return failureToast(undone.message);
+    changed(undone.value);
+    toast(words(undone.value), { id: `move-${id}` });
+    focusPost(id);
+  } finally {
+    moves.end(id);
+  }
+}
+
+/** The toast of a move, with Undo for 30 seconds. One per post: a newer move of the same post replaces it. */
+function offerMoveUndo(owner: string | null, zone: string, before: string, after: Post, words: (post: Post) => string): void {
+  toast(words(after), {
+    id: `move-${after.id}`,
+    duration: UNDO_MS,
+    action: { label: 'Undo', onClick: () => void undoMove(owner, zone, after.id, after.publishAt, before, words) },
   });
 }
 
+/** After Change time: the new time, and Undo for 30 seconds, which puts the post back at its old time. */
+export function timeChanged(before: Pick<Post, 'publishAt'>, after: Post, zone: string, owner: string | null): void {
+  changed(after);
+  offerMoveUndo(owner, zone, before.publishAt, after, (post) => scheduledSentence(post, zone, Date.now()));
+}
+
 /**
- * A post dragged on the Calendar: it shows at its new time at once, and goes back if the API refuses, with the
- * API's sentence. Undo for 30 seconds moves it back the same way.
+ * A post dragged on the Calendar: it shows at its new time at once. If the API refuses, it shows as it is now,
+ * with the API's sentence. One move per post at a time; Undo for 30 seconds moves it back.
  */
 export async function moveOnCalendar(post: PostSummary, at: number, zone: string, owner: string | null): Promise<void> {
-  const deps = actionsFor(owner);
-  const show = (row: PostSummary) => postChanged(row);
-  const result = await movePost(deps, show, post, at);
-  if (!result.ok) return failureToast(result.message);
-  changed(result.value);
-  toast(movedSentence(result.value, zone, Date.now()), {
-    duration: UNDO_MS,
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        void movePost(deps, show, rowOf(result.value), Date.parse(post.publishAt)).then((undone) => {
-          if (!undone.ok) return failureToast(undone.message);
-          changed(undone.value);
-          toast(movedSentence(undone.value, zone, Date.now()));
-        });
-      },
-    },
-  });
+  if (!moves.begin(post.id)) return;
+  try {
+    const result = await movePost(actionsFor(owner), screenFor(owner), post, at);
+    if (!result.ok) return failureToast(result.message);
+    changed(result.value);
+    offerMoveUndo(owner, zone, post.publishAt, result.value, (moved) => movedSentence(moved, zone, Date.now()));
+  } finally {
+    moves.end(post.id);
+  }
 }
 
 /** Move to drafts at once, with Undo. Answers false when the API refused, after saying why. */
@@ -155,6 +188,7 @@ export async function moveToDraftsWithUndo(postId: string, owner: string | null)
         void undoMoveToDrafts(deps, postId).then((undone) => {
           if (!undone.ok) return failureToast(undone.message);
           nowScheduled(undone.value);
+          focusPost(postId);
         });
       },
     },

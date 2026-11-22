@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressOf, readAddress, rememberedView, rememberView, viewKey } from './calendar-address';
+import { addressOf, backAddress, draftFrom, listOf, readAddress, rememberedView, rememberView, viewKey } from './calendar-address';
 
 const memory = () => {
   const kept = new Map<string, string>();
@@ -47,5 +47,29 @@ describe('the remembered view', () => {
     expect(() => rememberView(broken, 'acc-1', 'day')).not.toThrow();
     expect(rememberedView(broken, 'acc-1')).toBeNull();
     expect(rememberedView(null, 'acc-1')).toBeNull();
+  });
+});
+
+describe('the way back from a post', () => {
+  it('follows only a Calendar address', () => {
+    expect(backAddress('/calendar?view=month&date=2026-11-01')).toBe('/calendar?view=month&date=2026-11-01');
+    expect(backAddress('/calendar?view=list&date=2026-11-01&list=failed')).toBe('/calendar?view=list&date=2026-11-01&list=failed');
+    expect(backAddress('https://elsewhere.test/calendar?view=week')).toBeNull();
+    expect(backAddress('//elsewhere.test')).toBeNull();
+    expect(backAddress('/calendar?view=week&date=nonsense')).toBeNull();
+    expect(backAddress(null)).toBeNull();
+  });
+
+  it('carries the way back in the draft address', () => {
+    expect(draftFrom('d1', '/calendar?view=list&date=2026-11-01')).toBe('/drafts/d1?back=%2Fcalendar%3Fview%3Dlist%26date%3D2026-11-01');
+  });
+});
+
+describe('which list List opens on', () => {
+  it('Failed first when there are failed posts, else what the address names, else Scheduled', () => {
+    expect(listOf('', true)).toBe('failed');
+    expect(listOf('', false)).toBe('scheduled');
+    expect(listOf('?list=posted', true)).toBe('posted');
+    expect(listOf('?list=failed', false)).toBe('scheduled');
   });
 });

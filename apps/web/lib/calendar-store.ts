@@ -3,6 +3,7 @@
 import type { PostSummary } from '@builtiz/contracts';
 import { useCallback, useSyncExternalStore } from 'react';
 import { currentAccount } from './current-account';
+import { useSession } from './session-store';
 import { isTurnedOff } from './drafts-api';
 import { listPostRange } from './posts-api';
 import { needsWatching, POLL_MS } from './post-watch';
@@ -30,6 +31,8 @@ export interface CalendarRange {
 
 /** A range read once, and not shown for this long, is read again quietly when it is shown again. */
 export const FRESH_MS = 60_000;
+/** Ranges no longer on screen that stay in memory; older ones are forgotten and read again when shown. */
+export const KEPT_RANGES = 12;
 const TICK_MS = 30_000;
 
 interface Entry extends CalendarRange {
@@ -107,7 +110,10 @@ export function reloadRange(from: number, to: number, account: string | null = c
 /** A post was made, changed or read here: its row moves to its place in every range that holds its time, and leaves the others. */
 export function calendarPostChanged(post: PostSummary): void {
   changedAt.set(post.id, ++clock);
+  const account = currentAccount();
   for (const [key, entry] of entries) {
+    // A post is one account's: another account's ranges never take it.
+    if (entry.account !== account) continue;
     const was = entry.posts.some((row) => row.id === post.id);
     const belongs = holds(entry, post);
     if (!was && !belongs) continue;
@@ -150,8 +156,24 @@ function planPoll(): void {
   }, POLL_MS);
 }
 
+/** Back on a tab that was hidden: ranges on screen not read for a while are read quietly, then polling resumes. */
 function onVisibility(): void {
+  if (isVisible()) {
+    for (const [key, entry] of entries) {
+      if (entry.listeners.size > 0 && entry.status === 'ready' && Date.now() - entry.readAt > FRESH_MS) load(key, true);
+    }
+  }
   planPoll();
+}
+
+/** Forgets the oldest ranges no longer on screen, beyond `KEPT_RANGES`. */
+function trim(): void {
+  const idle = [...entries].filter(([, entry]) => entry.listeners.size === 0).sort(([, a], [, b]) => a.readAt - b.readAt);
+  for (const [key, entry] of idle.slice(0, Math.max(0, idle.length - KEPT_RANGES))) {
+    entry.asked += 1;
+    entries.delete(key);
+    shown.delete(key);
+  }
 }
 
 function subscribe(account: string | null, from: number, to: number, listener: () => void): () => void {
@@ -174,6 +196,7 @@ function subscribe(account: string | null, from: number, to: number, listener: (
   planPoll();
   return () => {
     entry.listeners.delete(listener);
+    if (entry.listeners.size === 0) trim();
     if ([...entries.values()].every((other) => other.listeners.size === 0)) {
       clearInterval(ticker);
       ticker = undefined;
@@ -212,12 +235,13 @@ export const subscribeForTest = subscribe;
 export const readForTest = read;
 export function setVisibleForTest(visible: boolean | null): void {
   visibleForTest = visible;
-  planPoll();
+  onVisibility();
 }
+export const sizeForTest = () => entries.size;
 
 /** The posts of a range, for the account signed in on this tab. */
 export function useCalendarRange(from: number, to: number): CalendarRange {
-  const account = currentAccount();
+  const account = useSession().me?.accountId ?? null;
   const listen = useCallback((listener: () => void) => subscribe(account, from, to, listener), [account, from, to]);
   return useSyncExternalStore(
     listen,

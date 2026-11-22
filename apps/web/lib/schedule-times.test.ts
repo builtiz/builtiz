@@ -3,6 +3,7 @@ import {
   aheadGroup,
   shortWhenWords,
   zoneName,
+  timesInWords,
   offsetWords,
   cityOf,
   earliestTime,
@@ -249,5 +250,12 @@ describe('a zone offset for the Settings list', () => {
     expect(offsetWords('Asia/Kolkata', winter)).toBe('GMT+05:30');
     expect(offsetWords('UTC', winter)).toBe('GMT');
     expect(offsetWords('America/Los_Angeles', Date.parse('2026-07-15T12:00:00Z'))).toBe('GMT−07:00');
+  });
+});
+
+describe('the zone said in the Calendar toolbar', () => {
+  it('names the city', () => {
+    expect(timesInWords('America/Los_Angeles')).toBe('Times in Los Angeles');
+    expect(timesInWords('UTC')).toBe('Times in universal time');
   });
 });

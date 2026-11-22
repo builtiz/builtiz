@@ -75,6 +75,8 @@ export async function listPostRange(from: number, to: number, account?: string |
   return readAs(await send(`posts?${query.toString()}`, {}, account), isPostRange);
 }
 
+export const readPost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}`, {}, account), isPost);
+
 export const changePostTime = async (id: string, publishAt: string, account?: string | null) =>
   readAs(await send(`posts/${id}`, { method: 'PATCH', body: { publishAt } }, account), isPost);
 

@@ -17,21 +17,61 @@ import { refuseTime } from './schedule-times';
 const NOTHING_CHANGED = 'Nothing was changed.';
 const NOTHING_SCHEDULED = 'Nothing was scheduled.';
 
+/** How a move shows on screen, and how it learns where a post really is after a refusal. */
+export interface MoveScreen {
+  /** Puts a row on screen (the Calendar and the lists). */
+  show(row: PostSummary): void;
+  /** The post is no longer scheduled anywhere (moved to drafts elsewhere): its card goes. */
+  gone(id: string): void;
+  /** Reads the post as it is now: null when it is gone, undefined when it could not be read. */
+  reread(id: string): Promise<PostSummary | null | undefined>;
+}
+
 /**
- * Moves a post to `at`. `show` puts a row on screen: first the post at its new time, then the post as the API
- * answered it, or the post as it was when the API refused.
+ * Moves a post to `at`. It shows at its new time at once; then as the API answered. When the API refuses, the
+ * post is read again and shown as it is now (posting may have started, or another tab moved it), never as the
+ * copy the drag began with. If it cannot be read, the copy from before the move is shown.
  */
-export async function movePost(deps: ActionDeps, show: (row: PostSummary) => void, post: PostSummary, at: number): Promise<Result<Post>> {
+export async function movePost(deps: ActionDeps, screen: MoveScreen, post: PostSummary, at: number): Promise<Result<Post>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
-  show({ ...post, publishAt: new Date(at).toISOString() });
+  screen.show({ ...post, publishAt: new Date(at).toISOString() });
   try {
     const moved = await deps.api.changeTime(post.id, new Date(at).toISOString());
     return { ok: true, value: moved };
   } catch (problem) {
-    show(post);
+    const now = await screen.reread(post.id).catch(() => undefined);
+    if (now === null) screen.gone(post.id);
+    else screen.show(now ?? post);
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) };
   }
+}
+
+/**
+ * One move per post at a time: a second drag of a post whose move is still on its way is not sent, so two moves
+ * never race each other.
+ */
+export function createMoveGuard() {
+  const moving = new Set<string>();
+  return {
+    begin(id: string): boolean {
+      if (moving.has(id)) return false;
+      moving.add(id);
+      return true;
+    },
+    end(id: string): void {
+      moving.delete(id);
+    },
+    busy: (id: string) => moving.has(id),
+  };
+}
+
+/**
+ * Whether Undo of a move may still put the post back: only while it is still scheduled at the time that move
+ * gave it. After a newer change (another move, Change time elsewhere, posting started) Undo changes nothing.
+ */
+export function undoStillFits(current: Pick<PostSummary, 'state' | 'publishAt'> | null | undefined, movedTo: string): boolean {
+  return !!current && current.state === 'scheduled' && Date.parse(current.publishAt) === Date.parse(movedTo);
 }
 
 /** A draft dropped on the Calendar, as the dialog shows it: its words and the save the press approves. */

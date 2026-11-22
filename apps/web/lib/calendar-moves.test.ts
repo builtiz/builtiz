@@ -1,6 +1,6 @@
 import type { Draft, Post, PostSummary } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { movePost, readDroppedDraft, scheduleDropped } from './calendar-moves';
+import { createMoveGuard, movePost, readDroppedDraft, scheduleDropped, undoStillFits, type MoveScreen } from './calendar-moves';
 import type { ActionApi, ActionDeps } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
@@ -33,38 +33,78 @@ function deps(api: Partial<ActionApi> = {}): ActionDeps {
   };
 }
 
+function screen(now: PostSummary | null | undefined = row) {
+  const shown: string[] = [];
+  const s: MoveScreen & { shown: string[]; goneIds: string[] } = {
+    shown,
+    goneIds: [],
+    show: (r) => void shown.push(`${r.state} ${r.publishAt}`),
+    gone: (id) => void s.goneIds.push(id),
+    reread: vi.fn(async () => now),
+  };
+  return s;
+}
+const at = (t: number, state = 'scheduled') => `${state} ${new Date(t).toISOString()}`;
+
 describe('moving a post on the Calendar', () => {
   it('shows it at the new time at once, then sends Change time once', async () => {
-    const shown: string[] = [];
+    const s = screen();
     const d = deps();
-    const result = await movePost(d, (r) => shown.push(r.publishAt), row, NEW);
-    expect(shown).toEqual([new Date(NEW).toISOString()]);
+    const result = await movePost(d, s, row, NEW);
+    expect(s.shown).toEqual([at(NEW)]);
     expect(d.api.changeTime).toHaveBeenCalledTimes(1);
     expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString());
     expect(result).toEqual({ ok: true, value: post() });
+    expect(s.reread).not.toHaveBeenCalled();
   });
 
-  it('puts the post back and says why when the API refuses (posting already started)', async () => {
-    const shown: string[] = [];
+  it('after a refusal shows the post as it is now, not the copy the drag began with', async () => {
+    const s = screen({ ...row, state: 'posting' });
     const d = deps({ changeTime: vi.fn(async () => Promise.reject(new Refused('Builtiz is posting this now. Nothing was changed.'))) });
-    const result = await movePost(d, (r) => shown.push(r.publishAt), row, NEW);
-    expect(shown).toEqual([new Date(NEW).toISOString(), row.publishAt]);
+    const result = await movePost(d, s, row, NEW);
+    expect(s.shown).toEqual([at(NEW), at(OLD, 'posting')]);
     expect(result).toEqual({ ok: false, message: 'Builtiz is posting this now. Nothing was changed.' });
   });
 
-  it('a lost connection puts it back with a plain sentence', async () => {
-    const shown: string[] = [];
-    const result = await movePost(deps({ changeTime: vi.fn(async () => Promise.reject(new Error('offline'))) }), (r) => shown.push(r.publishAt), row, NEW);
-    expect(shown.at(-1)).toBe(row.publishAt);
+  it('a post moved to drafts elsewhere leaves the Calendar after the refusal', async () => {
+    const s = screen(null);
+    await movePost(deps({ changeTime: vi.fn(async () => Promise.reject(new Refused('Gone.'))) }), s, row, NEW);
+    expect(s.goneIds).toEqual(['p1']);
+  });
+
+  it('when it cannot be read again, it goes back where it was, with a plain sentence', async () => {
+    const s = screen(undefined);
+    const result = await movePost(deps({ changeTime: vi.fn(async () => Promise.reject(new Error('offline'))) }), s, row, NEW);
+    expect(s.shown.at(-1)).toBe(at(OLD));
     expect(result).toEqual({ ok: false, message: 'Builtiz did not answer. Nothing was changed. Try again.' });
   });
 
   it('refuses a time that has passed before anything moves or is sent', async () => {
-    const show = vi.fn();
+    const s = screen();
     const d = deps();
-    expect(await movePost(d, show, row, NOW - 1)).toEqual({ ok: false, message: TIME_PASSED });
-    expect(show).not.toHaveBeenCalled();
+    expect(await movePost(d, s, row, NOW - 1)).toEqual({ ok: false, message: TIME_PASSED });
+    expect(s.shown).toEqual([]);
     expect(d.api.changeTime).not.toHaveBeenCalled();
+  });
+});
+
+describe('overlapping moves and Undo', () => {
+  it('sends one move per post at a time: a second drag while the first is on its way is not sent', () => {
+    const guard = createMoveGuard();
+    expect(guard.begin('p1')).toBe(true);
+    expect(guard.begin('p1')).toBe(false);
+    expect(guard.begin('p2')).toBe(true);
+    guard.end('p1');
+    expect(guard.begin('p1')).toBe(true);
+  });
+
+  it('Undo puts it back only while it is still where that move put it', () => {
+    const movedTo = new Date(NEW).toISOString();
+    expect(undoStillFits({ state: 'scheduled', publishAt: movedTo }, movedTo)).toBe(true);
+    // Moved again since, posting started, or gone: Undo changes nothing.
+    expect(undoStillFits({ state: 'scheduled', publishAt: new Date(OLD).toISOString() }, movedTo)).toBe(false);
+    expect(undoStillFits({ state: 'posting', publishAt: movedTo }, movedTo)).toBe(false);
+    expect(undoStillFits(null, movedTo)).toBe(false);
   });
 });
 

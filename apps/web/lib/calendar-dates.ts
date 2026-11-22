@@ -256,3 +256,22 @@ export function planMove(post: Pick<PostSummary, 'state' | 'publishAt'>, drop: D
 export function draftDropTime(drop: Drop, zone: string, now: number, taken: readonly number[]): number {
   return drop.kind === 'time' ? drop.at : addPostTime(drop.date, zone, now, taken);
 }
+
+/**
+ * The day the keyboard moves to in the month: arrows by a day or a week, Home and End to the start and end of the
+ * week row. Null for any other key, or past the grid's edge.
+ */
+export function gridKeyMove(dates: readonly string[], current: string, key: string): string | null {
+  const at = dates.indexOf(current);
+  if (at === -1) return dates[0] ?? null;
+  const rowStart = at - (at % 7);
+  const to =
+    key === 'ArrowLeft' ? at - 1 : key === 'ArrowRight' ? at + 1 : key === 'ArrowUp' ? at - 7 : key === 'ArrowDown' ? at + 7 : key === 'Home' ? rowStart : key === 'End' ? rowStart + 6 : null;
+  if (to === null || to < 0 || to >= dates.length) return null;
+  return dates[to]!;
+}
+
+/** Which suggested times a day shows: all of them in Day; in Week only on a day with fewer than 2 posts, so busy days stay short. */
+export function showsSuggestions(view: 'day' | 'week', postCount: number): boolean {
+  return view === 'day' || postCount < 2;
+}

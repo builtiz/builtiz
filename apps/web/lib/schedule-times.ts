@@ -295,6 +295,11 @@ export function zoneSentence(zone: string): string {
   return `Times are in ${cityOf(zone)} time.`;
 }
 
+/** Which zone the times are in, said in a toolbar: "Times in Los Angeles", or "Times in universal time". */
+export function timesInWords(zone: string): string {
+  return isUniversal(zone) ? 'Times in universal time' : `Times in ${cityOf(zone)}`;
+}
+
 /** The zone named for a toolbar: "Los Angeles time", or "Universal time". */
 export function zoneName(zone: string): string {
   return isUniversal(zone) ? 'Universal time' : `${cityOf(zone)} time`;
