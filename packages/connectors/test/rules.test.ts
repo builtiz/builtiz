@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blueskyConnector, classifyCreate, countText, findMarks, isTid, newTid, overLimit, readHandle, readPage, RULES, SignInEnded } from '../src/index.js';
+import { blueskyConnector, classifyCreate, pictureAddress, countText, findMarks, isTid, newTid, overLimit, readHandle, readPage, RULES, SignInEnded } from '../src/index.js';
 
 describe('the rules of each network', () => {
   it('Bluesky counts characters as a person sees them', () => {
@@ -186,5 +186,14 @@ describe('renewing a Bluesky sign-in', () => {
   it('keeps the network\'s words on one line, so they cannot start a log line of their own', async () => {
     const failed = (await refresh(500, { error: 'X', message: 'first\n[worker] forged line' }).catch((error: unknown) => error)) as Error;
     expect(failed.message).not.toContain('\n');
+  });
+});
+
+describe('a picture address from the person\'s server', () => {
+  it('is kept only when it is a plain https address', () => {
+    expect(pictureAddress('https://cdn.bsky.app/img/avatar/plain/did:plc:x/abc@jpeg')).toBe('https://cdn.bsky.app/img/avatar/plain/did:plc:x/abc@jpeg');
+    for (const bad of ['http://cdn.test/a.png', 'https://a.test/x\u0000y', 'https://a.test/x"onerror="', 'https://user:pass@a.test/a.png', 'javascript:alert(1)', 'https://', `https://a.test/${'x'.repeat(1000)}`, 42, null]) {
+      expect(pictureAddress(bad), String(bad)).toBeUndefined();
+    }
   });
 });

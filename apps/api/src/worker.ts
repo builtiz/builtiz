@@ -48,7 +48,8 @@ async function main(): Promise<void> {
   // With mail settings and the web app's address, the owner is emailed once when a social account needs
   // reconnecting. Without them the app alone says so.
   const { SMTP_URL: smtpUrl, MAIL_FROM: mailFrom, APP_URL: appUrl } = process.env;
-  if (smtpUrl && mailFrom && appUrl) {
+  if (appUrl && !/^https?:\/\/[^/]+$/.test(appUrl)) console.log('[worker] APP_URL has a path: the reconnect email is off. Set it to the web app\'s address with no path.');
+  else if (smtpUrl && mailFrom && appUrl) {
     const mailer = smtpMailer(smtpUrl, mailFrom);
     networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);
   }

@@ -42,6 +42,13 @@ const { account, secrets } = connected;
 step('connect with the handle and the app password', true, `@${account.handle}, server ${new URL(account.serverUrl).host}`);
 const ctx = { ...base, account, secrets };
 const key = connector.newPostKey();
+// Stopped with Ctrl-C: the test post is still deleted before the command ends.
+process.once('SIGINT', () => {
+  console.log('\nStopped. Deleting the test post…');
+  void (connector.deletePost?.(ctx, key) ?? Promise.resolve())
+    .then(() => console.log('Deleted. Nothing is left on Bluesky.'), () => console.log('Could not delete it. Delete the post starting "Builtiz live check" by hand on Bluesky.'))
+    .finally(() => process.exit(130));
+});
 const text = `Builtiz live check ${new Date().toISOString()}. This post is deleted right away. https://builtiz.com #test`;
 try {
   const prepared = await connector.prepare(ctx, { text });

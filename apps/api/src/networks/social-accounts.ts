@@ -364,14 +364,15 @@ export async function adoptTestPosts(db: Database, accountId: string, id: string
 }
 
 /**
- * Undo of that move: the named posts go back to the test network, each only while it is still scheduled and
+ * Undo of that move: the posts it took go back to the test network, each only while it is still scheduled and
  * still set to this social account. A post that was posted, moved again or put on hold meanwhile stays as it is.
+ * `postIds` must be the move's own list: the route takes it only from the sealed value the move answered.
  */
 export async function undoAdoptTestPosts(db: Database, accountId: string, id: string, postIds: string[]): Promise<number> {
   if (postIds.length === 0) return 0;
   const back = await db
     .update(posts)
-    .set({ socialAccountId: null, network: 'fake', postKey: null, problem: null })
+    .set({ socialAccountId: null, network: 'fake', postKey: null, problem: null, notBefore: null })
     .where(and(eq(posts.accountId, accountId), eq(posts.socialAccountId, id), eq(posts.status, 'scheduled'), inArray(posts.id, postIds)))
     .returning({ id: posts.id });
   return back.length;

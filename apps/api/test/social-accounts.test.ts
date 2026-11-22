@@ -8,9 +8,9 @@ import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { emailNeedsReconnecting } from '../src/networks/reconnect-email.js';
+import { emailNeedsReconnecting, needsReconnectingEmail } from '../src/networks/reconnect-email.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
-import { reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
+import { markNeedsReconnecting, reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -467,26 +467,52 @@ describe('undo and a new time keep what is true', () => {
 });
 
 describe('moving test network posts can be undone', () => {
-  it('Undo puts back only the posts the move took, and only while they are still scheduled there', async () => {
+  it('Undo puts back only the posts the move took, only while they are still scheduled there, and never a post the person put on Bluesky', async () => {
     const person = await api.person();
     const other = await api.person();
     const one = expectStatus(await schedule(person, 'first on the test network'), 201);
     const two = expectStatus(await schedule(person, 'second on the test network'), 201);
     const { body } = await connect(person).expect(200);
+    // Scheduled on Bluesky from the start: the move never took it, and Undo must leave it there.
     const own = expectStatus(await schedule(person, 'scheduled on Bluesky from the start'), 201);
     const moved = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts`).expect(200);
     expect(moved.body.moved).toBe(2);
-    expect([...moved.body.postIds].sort()).toEqual([one.body.id, two.body.id].sort());
+    expect(typeof moved.body.undo).toBe('string');
+    // The sealed value says nothing readable about the posts.
+    expect(moved.body.undo).not.toContain(one.body.id);
     // One of them is posted before the Undo.
     expect(await post(one.body.id)).toBe('posted');
-    // Another person cannot undo it, and odd input is refused in plain words.
-    expect((await other.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ postIds: moved.body.postIds }).expect(200)).body).toEqual({ moved: 0 });
-    await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ postIds: 'all' }).expect(400);
-    // Undo, naming also a post that was never part of the move.
-    const undone = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ postIds: [...moved.body.postIds, own.body.id] }).expect(200);
-    expect(undone.body).toEqual({ moved: 2 });
+    // Another person cannot use it, odd input is refused in plain words, and a changed value does not open.
+    await other.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: moved.body.undo }).expect(409);
+    await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ postIds: [own.body.id] }).expect(400);
+    const changed = `${moved.body.undo.slice(0, -4)}AAAA`;
+    expect((await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: changed }).expect(409)).body.message).toBe(
+      'This Undo no longer works. Nothing was changed. Open each post to choose where it goes.',
+    );
+    const undone = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: moved.body.undo }).expect(200);
+    expect(undone.body).toEqual({ moved: 1 });
     expect((await person.agent.get(`/api/posts/${two.body.id}`)).body).toMatchObject({ network: 'test', socialAccount: null, state: 'scheduled' });
     expect((await person.agent.get(`/api/posts/${one.body.id}`)).body).toMatchObject({ network: 'bluesky', state: 'posted' });
+    expect((await person.agent.get(`/api/posts/${own.body.id}`)).body).toMatchObject({ network: 'bluesky', socialAccount: { id: body.account.id }, state: 'scheduled' });
+    // Pressed again: nothing more moves.
+    expect((await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: moved.body.undo }).expect(200)).body).toEqual({ moved: 0 });
+  });
+
+  it('an Undo older than 2 minutes no longer works, and a move with nothing to take offers none', async () => {
+    const person = await api.person();
+    const waiting = expectStatus(await schedule(person, 'on the test network'), 201);
+    const { body } = await connect(person).expect(200);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 3 * 60_000);
+    let moved;
+    try {
+      moved = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts`).expect(200);
+    } finally {
+      clock.mockRestore();
+    }
+    await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ undo: moved.body.undo }).expect(409);
+    expect((await person.agent.get(`/api/posts/${waiting.body.id}`)).body.network).toBe('bluesky');
+    expect((await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts`).expect(200)).body).toEqual({ moved: 0, undo: null });
   });
 });
 
@@ -520,10 +546,36 @@ describe('the picture and the email', () => {
     const [mail] = mailer.sent;
     expect(mail!.to).toBe(person.email);
     expect(mail!.subject).toBe('Bluesky needs reconnecting');
-    expect(mail!.text).toContain("Bluesky no longer accepts Builtiz's sign-in for @builder.test, so Builtiz stopped posting there on Tue, Nov 24, 2:03 PM (Los Angeles time).");
-    expect(mail!.text).toContain('2 posts are on hold. Nothing was posted.');
+    // The first sentence: the fact, that nothing was posted, and the time with its city.
+    expect(mail!.text.split('\n')[0]).toBe("Bluesky no longer accepts Builtiz's sign-in for @builder.test, so nothing was posted there after Tue, Nov 24, 2:03 PM (Los Angeles time).");
+    expect(mail!.text).toContain('2 posts are on hold. Each posts at its time once you reconnect.');
     expect(mail!.text).toContain(`https://app.builtiz.test/social-accounts?reconnect=${body.account.id}`);
     expect(mail!.text).not.toMatch(/stand\.|ExpiredToken|Token/);
+  });
+});
+
+describe('the reconnect email is sent once', () => {
+  it('a second refusal for an account that already needs reconnecting tells nobody', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const told: string[] = [];
+    expect(await markNeedsReconnecting(handle.db, body.account.id, 'needs_reconnecting', undefined, (id) => told.push(id))).toBe(true);
+    expect(await markNeedsReconnecting(handle.db, body.account.id, 'needs_reconnecting', undefined, (id) => told.push(id))).toBe(true);
+    // Two at the same moment, after a reconnect: still one.
+    await connect(person).expect(200);
+    await Promise.all([
+      markNeedsReconnecting(handle.db, body.account.id, 'needs_reconnecting', undefined, (id) => told.push(id)),
+      markNeedsReconnecting(handle.db, body.account.id, 'needs_reconnecting', undefined, (id) => told.push(id)),
+    ]);
+    expect(told).toEqual([body.account.id, body.account.id]);
+  });
+
+  it('with no post waiting, the email says so and promises nothing about posts on hold', () => {
+    const mail = needsReconnectingEmail({ to: 'a@b.test', network: 'bluesky', handle: 'a.test', cannotPost: false, onHold: 0, at: new Date('2026-11-24T22:03:00Z'), timeZone: null, link: 'https://x.test' });
+    expect(mail.text).toContain('No post is waiting.');
+    expect(mail.text).not.toContain('Each posts at its time');
+    expect(mail.text.split('\n')[0]).toContain('(universal time)');
+    expect(mail.subject.length).toBeLessThanOrEqual(50);
   });
 });
 

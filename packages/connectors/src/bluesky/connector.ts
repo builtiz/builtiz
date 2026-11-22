@@ -73,6 +73,21 @@ function endsAt(pass: string | undefined): number | undefined {
   }
 }
 
+/**
+ * A picture address that is safe to store and show: https, an ordinary length, no space, quote, angle bracket
+ * or control character, and one that reads as an address. The address comes from the person's own server, so
+ * it can name any host.
+ */
+export function pictureAddress(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 1000 || !/^https:\/\/[^\s"'<>\u0000-\u001f\u007f]+$/.test(value)) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Connector {
   const xrpc = (account: Pick<NetworkAccount, 'serverUrl'>, method: string) => `${account.serverUrl}/xrpc/${method}`;
 
@@ -133,7 +148,8 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
         if (profile.status === 200 && typeof name === 'string') account.name = Array.from(name.trim()).slice(0, 100).join('');
         // The person's picture: only an https address of ordinary length is kept.
         const avatar = body(profile).avatar;
-        if (profile.status === 200 && typeof avatar === 'string' && avatar.length <= 1000 && /^https:\/\/[^\s"'<>]+$/.test(avatar)) account.avatarUrl = avatar;
+        const picture = pictureAddress(avatar);
+        if (profile.status === 200 && picture) account.avatarUrl = picture;
       } catch {
         // No name.
       }

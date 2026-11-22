@@ -1,9 +1,10 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Req } from '@nestjs/common';
 import { SOCIAL_NETWORKS, type ConnectProblem, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import type { Database, SocialAccountRow } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
 import { adoptTestPosts, connect, disconnect, list, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
+import type { TokenKeys } from './networks/secrets.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -104,22 +105,52 @@ export class SocialAccountsController {
   /** Sets the account's scheduled posts that go to the test network to post on this social account, at their own times. */
   @Post(':id/test-network-posts')
   @HttpCode(200)
-  async adopt(@Req() request: object, @Param('id') id: string): Promise<{ moved: number; postIds: string[] }> {
+  async adopt(@Req() request: object, @Param('id') id: string): Promise<{ moved: number; undo: string | null }> {
     const notFound = () => new NotFoundException("Builtiz couldn't find this social account, or it is not connected. Nothing was changed.");
     if (!UUID.test(id)) throw notFound();
-    const result = await adoptTestPosts(this.db, currentAccount(request), id.toLowerCase());
+    const accountId = currentAccount(request);
+    const result = await adoptTestPosts(this.db, accountId, id.toLowerCase());
     if (result.kind === 'not_found') throw notFound();
-    return { moved: result.moved, postIds: result.postIds };
+    // Undo carries the posts this move took, sealed (encrypted and bound to this account and social account), so
+    // Undo can only ever put back what the move took, and only for 2 minutes.
+    const keys = this.networks.keys;
+    const undo = keys && result.postIds.length > 0 && result.postIds.length <= UNDO_MOST ? sealUndo(keys, accountId, id.toLowerCase(), result.postIds) : null;
+    return { moved: result.moved, undo };
   }
 
-  /** Undo of that move: the named posts go back to having no social account, each only while it is still scheduled on this one. */
+  /** Undo of that move: the posts it took go back to having no social account, each only while it is still scheduled on this one. */
   @Post(':id/test-network-posts/undo')
   @HttpCode(200)
   async undoAdopt(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<{ moved: number }> {
-    const ids = typeof body === 'object' && body !== null ? (body as { postIds?: unknown }).postIds : undefined;
-    if (!UUID.test(id) || !Array.isArray(ids) || ids.length > 1000 || !ids.every((value) => typeof value === 'string' && UUID.test(value))) {
-      throw new BadRequestException('Builtiz could not read which posts you mean. Nothing was changed. Send `postIds` as the list of ids the move answered.');
+    const sealed = typeof body === 'object' && body !== null ? (body as { undo?: unknown }).undo : undefined;
+    if (!UUID.test(id) || typeof sealed !== 'string' || sealed.length > 200_000) {
+      throw new BadRequestException('Builtiz could not read which move to undo. Nothing was changed. Send `undo` as the value the move answered.');
     }
-    return { moved: await undoAdoptTestPosts(this.db, currentAccount(request), id.toLowerCase(), ids.map((value: string) => value.toLowerCase())) };
+    const accountId = currentAccount(request);
+    const postIds = this.networks.keys ? openUndo(this.networks.keys, accountId, id.toLowerCase(), sealed) : undefined;
+    if (!postIds) throw new ConflictException('This Undo no longer works. Nothing was changed. Open each post to choose where it goes.');
+    return { moved: await undoAdoptTestPosts(this.db, accountId, id.toLowerCase(), postIds) };
+  }
+}
+
+/** The most posts one Undo can carry. A move of more posts offers no Undo. */
+const UNDO_MOST = 1000;
+/** How long an Undo works after its move. */
+const UNDO_MS = 2 * 60_000;
+const undoBinding = (accountId: string, socialAccountId: string) => `undo-move:${accountId}:${socialAccountId}`;
+
+function sealUndo(keys: TokenKeys, accountId: string, socialAccountId: string, postIds: string[]): string {
+  return keys.encrypt(JSON.stringify({ postIds, at: Date.now() }), undoBinding(accountId, socialAccountId));
+}
+
+/** The posts a sealed Undo carries, or undefined when it is not one of this account's, was changed, or is too old. */
+function openUndo(keys: TokenKeys, accountId: string, socialAccountId: string, sealed: string): string[] | undefined {
+  try {
+    const value = JSON.parse(keys.decrypt(sealed, undoBinding(accountId, socialAccountId))) as { postIds?: unknown; at?: unknown };
+    if (typeof value.at !== 'number' || Date.now() - value.at > UNDO_MS || Date.now() < value.at - 60_000) return undefined;
+    if (!Array.isArray(value.postIds) || !value.postIds.every((postId) => typeof postId === 'string' && UUID.test(postId))) return undefined;
+    return value.postIds as string[];
+  } catch {
+    return undefined;
   }
 }

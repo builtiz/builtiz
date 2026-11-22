@@ -22,17 +22,21 @@ export function needsReconnectingEmail(input: {
   const zone = input.timeZone ?? 'UTC';
   const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
   const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
+  // The first sentence: the fact, that nothing was posted since, and the time with its city.
   const fact = input.cannotPost
-    ? `${name} says your account @${input.handle} can't post right now, so Builtiz stopped posting there on ${when} (${city}).`
-    : `${name} no longer accepts Builtiz's sign-in for @${input.handle}, so Builtiz stopped posting there on ${when} (${city}).`;
-  const held = input.onHold === 0 ? 'No post is waiting.' : input.onHold === 1 ? '1 post is on hold. Nothing was posted.' : `${input.onHold} posts are on hold. Nothing was posted.`;
+    ? `${name} says @${input.handle} can't post right now, so nothing was posted there after ${when} (${city}).`
+    : `${name} no longer accepts Builtiz's sign-in for @${input.handle}, so nothing was posted there after ${when} (${city}).`;
+  const held =
+    input.onHold === 0
+      ? 'No post is waiting.'
+      : `${input.onHold === 1 ? '1 post is on hold.' : `${input.onHold} posts are on hold.`} Each posts at its time once you reconnect. A post whose time passes first waits for you.`;
   const next = input.cannotPost
     ? `Check your account on ${name}, then reconnect it in Builtiz:`
     : `Reconnect it in Builtiz. You need a new app password from ${name}, under "App passwords" in its settings:`;
   return {
     to: input.to,
     subject: `${name} needs reconnecting`,
-    text: `${fact}\n\n${held} Posts on hold post at their times once you reconnect. A post whose time passes first waits for you.\n\n${next}\n\n${input.link}`,
+    text: `${fact}\n\n${held}\n\n${next}\n\n${input.link}`,
   };
 }
 
