@@ -113,11 +113,11 @@ interface Connector {
 
 Bluesky's own tests (`apps/api/test/social-accounts.test.ts`, `packages/connectors/test/rules.test.ts`): each row of its error map, counting in six scripts, links, mentions and hashtags by byte, the link preview, a used key, and that no app password or pass is in a log line or stored unencrypted.
 
-**Not proven here:** anything against Bluesky's real servers. A live check on the hosted copy with a test account (create with a key, check, send the same key again, delete) is the next step, and no automatic second send is switched on before it.
+**Not proven here:** anything against Bluesky's real servers. `pnpm --filter @builtiz/api run bluesky-live-check` runs the same connector against a real account (post with a key, read it back, send the same key again, renew, delete) and prints pass or fail per step; its result is recorded here when it has been run. No automatic second send is switched on before it.
 
 ## Later, each its own brief
 
-Images (they need object storage first), Bluesky's own sign-in page, results, the "cannot check" path for a person to settle, the sign-in round trip for X and LinkedIn, the email and the clean-up 30 days after a disconnect.
+Images (they need object storage first), the link preview shown in the composer before posting (once, for every network that needs Builtiz to build it), Bluesky's own sign-in page, results, the "cannot check" path for a person to settle, the sign-in round trip for X and LinkedIn, the clean-up 30 days after a disconnect.
 
 ## Sources
 

@@ -10,7 +10,7 @@ import {
 } from '@builtiz/connectors';
 import { inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
 
 /**
@@ -23,6 +23,8 @@ export interface Networks {
   /** Undefined when `TOKEN_KEYS` is not set: nothing can be connected. */
   keys: TokenKeys | undefined;
   base: BaseContext;
+  /** Told once when a social account goes from connected to needing a reconnect, so its owner can be emailed. Never throws. */
+  onNeedsReconnecting?: (socialAccountId: string) => void;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
@@ -32,6 +34,7 @@ export const asNetworkAccount = (row: SocialAccountRow): NetworkAccount => ({
   handle: row.handle,
   name: row.name,
   serverUrl: row.serverUrl,
+  avatarUrl: row.avatarUrl,
 });
 
 export type ConnectResult =
@@ -76,7 +79,7 @@ export async function connect(
   }
   const { account, secrets } = connected;
   return inTransaction(db, async ({ db: tx, executor }) => {
-    const values = { handle: account.handle, name: account.name, serverUrl: account.serverUrl, status: 'connected' as const, problem: null, disconnectedAt: null };
+    const values = { handle: account.handle, name: account.name, avatarUrl: account.avatarUrl ?? null, serverUrl: account.serverUrl, status: 'connected' as const, problem: null, disconnectedAt: null };
     const [row] = await tx
       .insert(socialAccounts)
       .values({ accountId, network, networkAccountId: account.networkAccountId, ...values })
@@ -158,23 +161,34 @@ export async function markNeedsReconnecting(
   problem: Extract<Problem, 'needs_reconnecting' | 'account_cannot_post'>,
   /** The sign-in the network refused. When the stored one is no longer it, the person reconnected meanwhile: nothing is marked. */
   refused?: { secrets: Secrets; keys: TokenKeys },
+  /** Told after the change is saved, only when the account went from connected to needing a reconnect. */
+  onMarked?: (socialAccountId: string) => void,
 ): Promise<boolean> {
-  return inTransaction(db, async ({ db: tx }) => {
+  const result = await inTransaction(db, async ({ db: tx }) => {
     // The social account's row first, then its sign-in: the same order as connect and disconnect, so the
     // three can never wait on each other in a circle.
     await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, socialAccountId)).for('update');
     if (refused) {
       const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, socialAccountId)).for('update');
-      if (stored && readStored(refused.keys, socialAccountId, stored.secrets) !== JSON.stringify(refused.secrets)) return false;
+      if (stored && readStored(refused.keys, socialAccountId, stored.secrets) !== JSON.stringify(refused.secrets)) return 'replaced' as const;
     }
     const [row] = await tx
       .update(socialAccounts)
       .set({ status: 'needs_reconnecting', problem })
       .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.status, 'connected')))
       .returning({ id: socialAccounts.id });
-    if (row) await holdScheduled(tx, socialAccountId, problem);
-    return true;
+    if (!row) return 'already' as const;
+    await holdScheduled(tx, socialAccountId, problem);
+    return 'marked' as const;
   });
+  if (result === 'marked') {
+    try {
+      onMarked?.(socialAccountId);
+    } catch {
+      // Telling the owner is extra: it never undoes or fails the change.
+    }
+  }
+  return result !== 'replaced';
 }
 
 /** A stored sign-in as text, or undefined when it cannot be read (its key is gone from TOKEN_KEYS, or it was changed). */
@@ -258,7 +272,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       });
     } catch (error) {
       if (error instanceof SignInEnded) {
-        await markNeedsReconnecting(db, account.id, error.problem);
+        await markNeedsReconnecting(db, account.id, error.problem, undefined, networks.onNeedsReconnecting);
         ended += 1;
       } else {
         // Tried again tomorrow, so an account that keeps failing never stands in front of the others.
@@ -338,7 +352,7 @@ export async function readForNewPost(db: Database | TxDatabase, accountId: strin
  * "Post them on Bluesky": the account's scheduled posts that go to the test network are set to post on this
  * social account, at their own times. Only posts still scheduled move; the publish job each already has posts it.
  */
-export async function adoptTestPosts(db: Database, accountId: string, id: string): Promise<{ kind: 'done'; moved: number } | { kind: 'not_found' }> {
+export async function adoptTestPosts(db: Database, accountId: string, id: string): Promise<{ kind: 'done'; moved: number; postIds: string[] } | { kind: 'not_found' }> {
   const account = await readConnected(db, accountId, id);
   if (!account) return { kind: 'not_found' };
   const moved = await db
@@ -346,5 +360,44 @@ export async function adoptTestPosts(db: Database, accountId: string, id: string
     .set({ socialAccountId: account.id, network: account.network })
     .where(and(eq(posts.accountId, accountId), eq(posts.status, 'scheduled'), isNull(posts.socialAccountId)))
     .returning({ id: posts.id });
-  return { kind: 'done', moved: moved.length };
+  return { kind: 'done', moved: moved.length, postIds: moved.map((post) => post.id) };
+}
+
+/**
+ * Undo of that move: the named posts go back to the test network, each only while it is still scheduled and
+ * still set to this social account. A post that was posted, moved again or put on hold meanwhile stays as it is.
+ */
+export async function undoAdoptTestPosts(db: Database, accountId: string, id: string, postIds: string[]): Promise<number> {
+  if (postIds.length === 0) return 0;
+  const back = await db
+    .update(posts)
+    .set({ socialAccountId: null, network: 'fake', postKey: null, problem: null })
+    .where(and(eq(posts.accountId, accountId), eq(posts.socialAccountId, id), eq(posts.status, 'scheduled'), inArray(posts.id, postIds)))
+    .returning({ id: posts.id });
+  return back.length;
+}
+
+/**
+ * Stores every sign-in again under the newest key in TOKEN_KEYS, so an older key can then be removed from
+ * it. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
+ * and left as it is. Never prints a value.
+ */
+export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number }> {
+  const rows = await db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets);
+  let stored = 0;
+  let unreadable = 0;
+  for (const { id } of rows) {
+    await inTransaction(db, async ({ db: tx }) => {
+      const [row] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id)).for('update');
+      if (!row) return;
+      const readable = readStored(keys, id, row.secrets);
+      if (readable === undefined) {
+        unreadable += 1;
+        return;
+      }
+      await tx.update(socialAccountSecrets).set({ secrets: keys.encrypt(readable, boundTo(id)) }).where(eq(socialAccountSecrets.socialAccountId, id));
+      stored += 1;
+    });
+  }
+  return { stored, unreadable };
 }

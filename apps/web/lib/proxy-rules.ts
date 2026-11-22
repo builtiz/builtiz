@@ -117,8 +117,13 @@ function route(method: string, path: string[]): Plan {
     return POST_NOT_FOUND;
   }
   if (area === 'social-accounts') {
-    const [first, action, ...more] = rest;
+    const [first, action, step, ...more] = rest;
     if (more.length > 0) return SOCIAL_ACCOUNT_NOT_FOUND;
+    // The one address three parts deep: the Undo of "Move them to Bluesky", for exactly the posts that move answered.
+    if (step !== undefined) {
+      const undoing = UUID.test(first ?? '') && action === 'test-network-posts' && step === 'undo' && method === 'POST';
+      return undoing ? { kind: 'forward', path: `/api/social-accounts/${first}/test-network-posts/undo`, hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
+    }
     // The list: one read, with no part of the address passed on.
     if (first === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/social-accounts', hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     // Connect and Reconnect, by the network's name. Only the networks this app has a form for.

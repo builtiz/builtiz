@@ -8,7 +8,10 @@ import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
+import { emailNeedsReconnecting } from '../src/networks/reconnect-email.js';
+import { readTokenKeys } from '../src/networks/secrets.js';
+import { reencryptAll, renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
+import { memoryMailer } from '../src/sign-in/mailer.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
@@ -85,7 +88,7 @@ describe('connecting a Bluesky account', () => {
       nextAt: null,
       stillOnHold: 0,
     });
-    expect(Object.keys(answer.body.account).sort()).toEqual(['connectedAt', 'handle', 'id', 'name', 'network', 'onHold', 'problem', 'state']);
+    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'onHold', 'problem', 'state']);
     const listed = await person.agent.get('/api/social-accounts').expect(200);
     expect(listed.body.accounts).toHaveLength(1);
     expect(JSON.stringify([answer.body, listed.body])).not.toMatch(/stand\.|Jwt|password/i);
@@ -264,7 +267,7 @@ describe('posts scheduled before an account was connected', () => {
     expect((await person.agent.get(`/api/posts/${before.body.id}`)).body.network).toBe('test');
 
     const moved = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts`).expect(200);
-    expect(moved.body).toEqual({ moved: 1 });
+    expect(moved.body).toMatchObject({ moved: 1 });
     expect((await person.agent.get('/api/social-accounts')).body.onTestNetwork).toBe(0);
     expect((await person.agent.get(`/api/posts/${done.body.id}`)).body).toMatchObject({ network: 'test', state: 'posted' });
     expect(await post(before.body.id)).toBe('posted');
@@ -460,6 +463,86 @@ describe('undo and a new time keep what is true', () => {
     const account = (await person.agent.get('/api/social-accounts')).body.accounts[0].id;
     const again = await person.agent.patch(`/api/posts/${limited.body.id}`).send({ socialAccountId: account }).expect(200);
     expect(again.body.problem).toBeNull();
+  });
+});
+
+describe('moving test network posts can be undone', () => {
+  it('Undo puts back only the posts the move took, and only while they are still scheduled there', async () => {
+    const person = await api.person();
+    const other = await api.person();
+    const one = expectStatus(await schedule(person, 'first on the test network'), 201);
+    const two = expectStatus(await schedule(person, 'second on the test network'), 201);
+    const { body } = await connect(person).expect(200);
+    const own = expectStatus(await schedule(person, 'scheduled on Bluesky from the start'), 201);
+    const moved = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts`).expect(200);
+    expect(moved.body.moved).toBe(2);
+    expect([...moved.body.postIds].sort()).toEqual([one.body.id, two.body.id].sort());
+    // One of them is posted before the Undo.
+    expect(await post(one.body.id)).toBe('posted');
+    // Another person cannot undo it, and odd input is refused in plain words.
+    expect((await other.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ postIds: moved.body.postIds }).expect(200)).body).toEqual({ moved: 0 });
+    await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ postIds: 'all' }).expect(400);
+    // Undo, naming also a post that was never part of the move.
+    const undone = await person.agent.post(`/api/social-accounts/${body.account.id}/test-network-posts/undo`).send({ postIds: [...moved.body.postIds, own.body.id] }).expect(200);
+    expect(undone.body).toEqual({ moved: 2 });
+    expect((await person.agent.get(`/api/posts/${two.body.id}`)).body).toMatchObject({ network: 'test', socialAccount: null, state: 'scheduled' });
+    expect((await person.agent.get(`/api/posts/${one.body.id}`)).body).toMatchObject({ network: 'bluesky', state: 'posted' });
+  });
+});
+
+describe('the picture and the email', () => {
+  it('keeps the picture the person shows on Bluesky, and answers it', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    expect(body.account.avatarUrl).toBe('https://cdn.example.test/avatar.png');
+    expect((await person.agent.get('/api/social-accounts')).body.accounts[0].avatarUrl).toBe('https://cdn.example.test/avatar.png');
+  });
+
+  it('emails the owner once when a social account stops accepting the sign-in, with the count and no handle in the subject', async () => {
+    const mailer = memoryMailer();
+    const telling: Networks = { ...networks, onNeedsReconnecting: (id) => void told.push(emailNeedsReconnecting(handle.db, mailer, 'https://app.builtiz.test', id, new Date('2026-11-24T22:03:00Z'))) };
+    const told: Promise<number>[] = [];
+    const worker: PublisherDeps = { ...deps, network: networkRouter(handle.db, telling, new FakeNetwork()) };
+    const person = await api.person();
+    await person.agent.patch('/api/account').send({ timeZone: 'America/Los_Angeles' }).expect(200);
+    const { body } = await connect(person).expect(200);
+    const first = expectStatus(await schedule(person, 'finds the sign-in ended'), 201);
+    expectStatus(await schedule(person, 'waits with it'), 201);
+    stand.endSignIns();
+    stand.expirePasses();
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, first.body.id));
+    expect(await publishPost(worker, first.body.id)).toBe('on_hold');
+    // A second post that finds the same state tells nobody again.
+    const later = expectStatus(await schedule(person, 'written afterwards'), 201);
+    expect(await publishPost(worker, later.body.id)).toBe('skipped');
+    expect(await Promise.all(told)).toEqual([1]);
+    expect(mailer.sent).toHaveLength(1);
+    const [mail] = mailer.sent;
+    expect(mail!.to).toBe(person.email);
+    expect(mail!.subject).toBe('Bluesky needs reconnecting');
+    expect(mail!.text).toContain("Bluesky no longer accepts Builtiz's sign-in for @builder.test, so Builtiz stopped posting there on Tue, Nov 24, 2:03 PM (Los Angeles time).");
+    expect(mail!.text).toContain('2 posts are on hold. Nothing was posted.');
+    expect(mail!.text).toContain(`https://app.builtiz.test/social-accounts?reconnect=${body.account.id}`);
+    expect(mail!.text).not.toMatch(/stand\.|ExpiredToken|Token/);
+  });
+});
+
+describe('replacing the key that encrypts stored sign-ins', () => {
+  it('stores every sign-in again under the newest key, after which the old key can go', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
+    const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
+    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0 });
+    const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
+    expect(stored!.secrets.startsWith('newer.')).toBe(true);
+    // With only the new key, posting still works; with only the old one the row is counted as unreadable and left alone.
+    const onlyNew: Networks = { ...networks, keys: readTokenKeys(newKey)! };
+    const scheduled = expectStatus(await schedule(person, 'after the key was replaced'), 201);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
+    expect(await publishPost({ ...deps, network: networkRouter(handle.db, onlyNew, new FakeNetwork()) }, scheduled.body.id)).toBe('posted');
+    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1 });
+    expect((await handle.db.select().from(socialAccountSecrets))[0]!.secrets.startsWith('newer.')).toBe(true);
   });
 });
 

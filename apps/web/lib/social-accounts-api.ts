@@ -127,7 +127,17 @@ const isMoved = (value: unknown): value is { moved: number } => typeof value ===
 /** Disconnect. Answers how many of its posts went on hold. */
 export const disconnectSocialAccount = async (id: string, account?: string | null) => readAs(await send(`/${id}`, { method: 'DELETE' }, account), isOnHold);
 
-/** Sets the scheduled posts on the test network to post on this social account. Answers how many. */
-export const moveTestNetworkPosts = async (id: string, account?: string | null) => readAs(await send(`/${id}/test-network-posts`, { method: 'POST', body: {} }, account), isMoved);
+const isMovedPosts = (value: unknown): value is { moved: number; postIds: string[] } =>
+  isMoved(value) && Array.isArray((value as { postIds?: unknown }).postIds) && (value as unknown as { postIds: unknown[] }).postIds.every((id) => typeof id === 'string');
+
+/** Sets the scheduled posts on the test network to post on this social account. Answers how many, and which: its Undo names exactly those. */
+export const moveTestNetworkPosts = async (id: string, account?: string | null) => readAs(await send(`/${id}/test-network-posts`, { method: 'POST', body: {} }, account), isMovedPosts);
+
+/**
+ * The Undo of that move: puts those posts back to having no social account, each only while it is still
+ * scheduled on this social account. Answers how many were put back.
+ */
+export const undoTestNetworkPostsMove = async (id: string, postIds: readonly string[], account?: string | null) =>
+  readAs(await send(`/${id}/test-network-posts/undo`, { method: 'POST', body: { postIds } }, account), isMoved);
 
 export const isGone = (problem: unknown) => problem instanceof SocialAccountsProblem && problem.status === 404;

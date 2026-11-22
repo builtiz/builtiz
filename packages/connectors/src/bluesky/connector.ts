@@ -131,6 +131,9 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
         const profile = await ctx.http.request({ method: 'GET', url: url.toString(), headers: bearer(session.accessJwt), timeoutMs: 5_000, maxBytes: 100_000 });
         const name = body(profile).displayName;
         if (profile.status === 200 && typeof name === 'string') account.name = Array.from(name.trim()).slice(0, 100).join('');
+        // The person's picture: only an https address of ordinary length is kept.
+        const avatar = body(profile).avatar;
+        if (profile.status === 200 && typeof avatar === 'string' && avatar.length <= 1000 && /^https:\/\/[^\s"'<>]+$/.test(avatar)) account.avatarUrl = avatar;
       } catch {
         // No name.
       }
@@ -238,6 +241,18 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
         return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
       }
       return classifyCreate(answer, ctx.account, postKey, ctx.now());
+    },
+
+    async deletePost(ctx, postKey) {
+      const answer = await ctx.http.request({
+        method: 'POST',
+        url: xrpc(ctx.account, 'com.atproto.repo.deleteRecord'),
+        headers: bearer(ctx.secrets.accessJwt),
+        json: { repo: ctx.account.networkAccountId, collection: COLLECTION, rkey: postKey },
+        timeoutMs: CALL_TIMEOUT_MS,
+        maxBytes: 100_000,
+      });
+      if (answer.status !== 200) throw new Error(`delete ${detail(answer)}`);
     },
 
     async findPost(ctx, postKey): Promise<Found | 'absent'> {

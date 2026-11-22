@@ -158,18 +158,19 @@ export function connectKind(before: readonly Pick<SocialAccount, 'id' | 'state'>
 
 /**
  * The one message after a connect worked: what was connected, how many posts on hold are scheduled again, and
- * how many still need a new time because theirs passed. `seePosts`: the message offers "See posts".
+ * how many still need a new time because theirs passed. `newTimes`: the message offers the button that gives
+ * them new times (lib/missed-posts.ts).
  */
-export function connectedWords(result: Connected, kind: ConnectKind): { words: string; seePosts: boolean } {
+export function connectedWords(result: Connected, kind: ConnectKind): { words: string; newTimes: boolean } {
   const { handle } = result.account;
-  if (kind === 'first') return { words: `Connected @${handle}. New posts will post on ${RULES[result.account.network].name}.`, seePosts: false };
-  if (kind === 'another') return { words: `Connected @${handle}.`, seePosts: false };
+  if (kind === 'first') return { words: `Connected @${handle}. New posts will post on ${RULES[result.account.network].name}.`, newTimes: false };
+  if (kind === 'another') return { words: `Connected @${handle}.`, newTimes: false };
   const sentences = [kind === 'reconnect' ? `Reconnected @${handle}.` : `Connected @${handle} again.`];
   if (result.scheduledAgain === 1) sentences.push('1 post is scheduled again.');
   else if (result.scheduledAgain > 1) sentences.push(`${result.scheduledAgain} posts are scheduled again.`);
   if (result.stillOnHold === 1) sentences.push('1 post needs a new time.');
   else if (result.stillOnHold > 1) sentences.push(`${result.stillOnHold} posts need a new time.`);
-  return { words: sentences.join(' '), seePosts: result.stillOnHold > 0 };
+  return { words: sentences.join(' '), newTimes: result.stillOnHold > 0 };
 }
 
 /**
@@ -303,6 +304,20 @@ export function disconnectedWords(handle: string, onHold: number): string {
   if (onHold <= 0) return `Disconnected @${handle}.`;
   return onHold === 1 ? `Disconnected @${handle}. 1 post is on hold.` : `Disconnected @${handle}. ${onHold} posts are on hold.`;
 }
+
+/**
+ * The message after the Undo of that move. `back`: how many the API put back; `moved`: how many the move had
+ * moved. Fewer came back when some were posted or changed meanwhile.
+ */
+export function testPostsUndoneWords(back: number, moved: number): string {
+  if (back >= moved) return moved === 1 ? '1 post has no social account again.' : `${moved} posts have no social account again.`;
+  if (moved === 1) return 'The post was not moved back. It had already changed.';
+  if (back <= 0) return 'No post was moved back. They had already changed.';
+  const others = moved - back === 1 ? 'The other had already changed.' : 'The others had already changed.';
+  return back === 1 ? `1 of ${moved} posts was moved back. ${others}` : `${back} of ${moved} posts were moved back. ${others}`;
+}
+
+export const TEST_POSTS_UNDO_FAILED = 'Builtiz could not undo that. Nothing was changed. Try again in 1 minute.';
 
 export const DISCONNECT_FAILED = 'Builtiz could not disconnect this social account. Nothing was changed. Try again in 1 minute.';
 export const TEST_POSTS_FAILED = 'Builtiz could not change these posts. Nothing was changed. Try again in 1 minute.';

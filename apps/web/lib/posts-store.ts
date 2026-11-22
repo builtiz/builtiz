@@ -152,6 +152,9 @@ export function loadCounts(): void {
   );
 }
 
+/** True while one change takes a post out and puts another in the same list: the counts stay as they are. */
+let countsHeld = false;
+
 /** The state a post has in the lists read so far, or undefined when none of them holds it. */
 function knownState(id: string): PostState | undefined {
   for (const view of VIEWS) {
@@ -163,7 +166,7 @@ function knownState(id: string): PostState | undefined {
 
 /** Keeps the counts right after a change made here, with no request when the lists know where the post was. */
 function count(id: string, after: PostState | null, isNew: boolean): void {
-  if (!state.counts) return;
+  if (!state.counts || countsHeld) return;
   const before = isNew ? null : knownState(id);
   // Not in any list read so far (a post beyond the first page, or changed from the Calendar): the counts are read once more.
   if (before === undefined) return loadCounts();
@@ -296,6 +299,22 @@ export function postRemoved(id: string, forAccount?: string | null): void {
   }
 }
 
+/**
+ * A post on hold was scheduled again from a list: the API set the post on hold aside and made a new one. The
+ * old row goes and the new one takes its place in Scheduled and on the Calendar. Both count in Scheduled, so
+ * the counts stay as they are, with no request. Refused for another account than the one signed in now.
+ */
+export function postScheduledAgain(heldId: string, post: Post | PostSummary, forAccount?: string | null): void {
+  if (!theirs(forAccount)) return;
+  countsHeld = countedIn(post.state) === 'scheduled' && heldId !== post.id;
+  try {
+    if (heldId !== post.id) postRemoved(heldId, forAccount);
+    postChanged(post, heldId !== post.id, forAccount);
+  } finally {
+    countsHeld = false;
+  }
+}
+
 /** The text of a scheduled post's draft was saved: its row says whether it has changes not in the post yet. */
 export function postDraftSaved(post: Post): void {
   calendarPostSaved(rowOf(post));
@@ -329,9 +348,11 @@ export function refreshPostLists(): void {
  * The Scheduled list as memory holds it, with no request: `complete` only when it was read to its end with no
  * search narrowing it, so a count taken from it is exact.
  */
-export function scheduledInMemory(): { complete: boolean; posts: readonly PostSummary[] } {
+export function scheduledInMemory(): { complete: boolean; posts: readonly PostSummary[]; whole: { posts: readonly PostSummary[]; next: string | null } | null } {
   const list = state.scheduled;
-  return { complete: list.status === 'ready' && list.next === null && state.search.trim() === '', posts: list.posts };
+  const unnarrowed = list.status === 'ready' && state.search.trim() === '';
+  // `whole`: the list from its start with the mark of its next page, when it is read and no search narrows it.
+  return { complete: unnarrowed && list.next === null, posts: list.posts, whole: unnarrowed ? { posts: list.posts, next: list.next } : null };
 }
 
 /** For tests and a sign-out: start again from nothing. */

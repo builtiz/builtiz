@@ -52,7 +52,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       secrets = await freshSecrets(db, networks, account, after);
     } catch (error) {
       if (error instanceof SignInEnded) {
-        await markNeedsReconnecting(db, account.id, error.problem);
+        await markNeedsReconnecting(db, account.id, error.problem, undefined, networks.onNeedsReconnecting);
         throw new SendError('auth', error.message, undefined, { problem: error.problem });
       }
       // A renewal that failed for another reason sent no post: try again later.
@@ -122,7 +122,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (outcome.kind === 'auth') {
         // Only while the refused sign-in is still the stored one. If the person reconnected meanwhile, nothing
         // is marked and the post is tried again with the new sign-in: the refusal came before any write.
-        const marked = networks.keys ? await markNeedsReconnecting(db, ready.account.id, outcome.problem, { secrets: used, keys: networks.keys }) : true;
+        const marked = networks.keys ? await markNeedsReconnecting(db, ready.account.id, outcome.problem, { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting) : true;
         if (!marked) throw new SendError('not_sent', 'the sign-in was replaced while this post was being sent');
       }
       throw fail(outcome);

@@ -286,6 +286,8 @@ export const socialAccounts = pgTable(
     handle: text('handle').notNull(),
     /** The name the person shows on the network. May be empty. */
     name: text('name').notNull().default(''),
+    /** The address of the picture the person shows on the network, read when they connect. Empty when they have none. */
+    avatarUrl: text('avatar_url'),
     /** Where the account's data lives at the network (Bluesky: the person's own server). */
     serverUrl: text('server_url').notNull().default(''),
     status: text('status').$type<SocialAccountStatus>().notNull().default('connected'),

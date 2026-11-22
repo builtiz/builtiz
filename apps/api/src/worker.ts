@@ -5,7 +5,9 @@ import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { networkRouter } from './networks/network-router.js';
 import { createNetworks } from './networks/networks.js';
+import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { renewQuietSignIns } from './networks/social-accounts.js';
+import { smtpMailer } from './sign-in/mailer.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { waitForDatabase } from './startup.js';
@@ -43,6 +45,13 @@ async function main(): Promise<void> {
   // network: in memory, or the out-of-process one the load test runs when FAKE_NETWORK_URL is set.
   const fakeNetworkUrl = process.env.FAKE_NETWORK_URL;
   const networks = createNetworks();
+  // With mail settings and the web app's address, the owner is emailed once when a social account needs
+  // reconnecting. Without them the app alone says so.
+  const { SMTP_URL: smtpUrl, MAIL_FROM: mailFrom, APP_URL: appUrl } = process.env;
+  if (smtpUrl && mailFrom && appUrl) {
+    const mailer = smtpMailer(smtpUrl, mailFrom);
+    networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);
+  }
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const deps: PublisherDeps = { db, network, queue, paused: () => paused };

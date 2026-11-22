@@ -113,6 +113,8 @@ export interface SocialAccount {
   handle: string;
   /** The name the person shows on the network. May be empty. */
   name: string;
+  /** The address of the picture the person shows on the network. Null when they have none. */
+  avatarUrl: string | null;
   state: SocialAccountState;
   /** Why it needs reconnecting. Null while connected. */
   problem: 'needs_reconnecting' | 'account_cannot_post' | null;
@@ -212,6 +214,7 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
     isOneOf(SOCIAL_NETWORKS, value.network) &&
     isText(value.handle) &&
     isText(value.name) &&
+    (value.avatarUrl === null || isText(value.avatarUrl)) &&
     isOneOf(SOCIAL_ACCOUNT_STATES, value.state) &&
     (value.problem === null || value.problem === 'needs_reconnecting' || value.problem === 'account_cannot_post') &&
     isText(value.connectedAt) &&

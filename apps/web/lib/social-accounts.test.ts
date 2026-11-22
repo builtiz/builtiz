@@ -44,6 +44,8 @@ import {
   testNetworkNote,
   testNetworkNotice,
   testPostsMovedWords,
+  testPostsUndoneWords,
+  TEST_POSTS_UNDO_FAILED,
   textCount,
   waitsForNetwork,
   type FormProblem,
@@ -56,6 +58,7 @@ const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   network: 'bluesky',
   handle: 'demo.bsky.social',
   name: 'Demo Builder',
+  avatarUrl: null,
   state: 'connected',
   problem: null,
   connectedAt: '2026-11-20T10:00:00Z',
@@ -182,12 +185,12 @@ describe('the message after a connect', () => {
   });
 
   it('the first social account says where new posts will post, a later one only that it is connected', () => {
-    expect(connectedWords(connected(), 'first')).toEqual({ words: 'Connected @demo.bsky.social. New posts will post on Bluesky.', seePosts: false });
-    expect(connectedWords(connected(), 'another')).toEqual({ words: 'Connected @demo.bsky.social.', seePosts: false });
+    expect(connectedWords(connected(), 'first')).toEqual({ words: 'Connected @demo.bsky.social. New posts will post on Bluesky.', newTimes: false });
+    expect(connectedWords(connected(), 'another')).toEqual({ words: 'Connected @demo.bsky.social.', newTimes: false });
   });
 
   it('a reconnect is one short message: how many posts are scheduled again, by the plural rule', () => {
-    expect(connectedWords(connected(), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social.', seePosts: false });
+    expect(connectedWords(connected(), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social.', newTimes: false });
     expect(connectedWords(connected({ scheduledAgain: 1, nextAt: '2026-11-24T17:00:00Z' }), 'reconnect').words).toBe('Reconnected @demo.bsky.social. 1 post is scheduled again.');
     expect(connectedWords(connected({ scheduledAgain: 3, nextAt: '2026-11-24T17:00:00Z' }), 'reconnect').words).toBe('Reconnected @demo.bsky.social. 3 posts are scheduled again.');
   });
@@ -198,8 +201,8 @@ describe('the message after a connect', () => {
   });
 
   it('adds how many posts need a new time because theirs passed, and offers "See posts"', () => {
-    expect(connectedWords(connected({ stillOnHold: 1 }), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social. 1 post needs a new time.', seePosts: true });
-    expect(connectedWords(connected({ scheduledAgain: 2, stillOnHold: 3 }), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social. 2 posts are scheduled again. 3 posts need a new time.', seePosts: true });
+    expect(connectedWords(connected({ stillOnHold: 1 }), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social. 1 post needs a new time.', newTimes: true });
+    expect(connectedWords(connected({ scheduledAgain: 2, stillOnHold: 3 }), 'reconnect')).toEqual({ words: 'Reconnected @demo.bsky.social. 2 posts are scheduled again. 3 posts need a new time.', newTimes: true });
     expect(connectedWords(connected({ stillOnHold: 2 }), 'connect_again').words).toBe('Connected @demo.bsky.social again. 2 posts need a new time.');
   });
 
@@ -255,6 +258,18 @@ describe('scheduled posts with no social account although one is connected', () 
     expect(testPostsMovedWords(3, account())).toBe('3 posts will post on Bluesky at their times.');
     expect(testPostsMovedWords(1, account())).toBe('1 post will post on Bluesky at its time.');
     expect(testPostsMovedWords(0, account())).toBe('No scheduled post needed this. Nothing was changed.');
+  });
+
+  it('say how many came back after Undo, as whole sentences', () => {
+    expect(testPostsUndoneWords(1, 1)).toBe('1 post has no social account again.');
+    expect(testPostsUndoneWords(4, 4)).toBe('4 posts have no social account again.');
+    expect(testPostsUndoneWords(2, 5)).toBe('2 of 5 posts were moved back. The others had already changed.');
+    expect(testPostsUndoneWords(1, 5)).toBe('1 of 5 posts was moved back. The others had already changed.');
+    expect(testPostsUndoneWords(4, 5)).toBe('4 of 5 posts were moved back. The other had already changed.');
+    expect(testPostsUndoneWords(1, 2)).toBe('1 of 2 posts was moved back. The other had already changed.');
+    expect(testPostsUndoneWords(0, 3)).toBe('No post was moved back. They had already changed.');
+    expect(testPostsUndoneWords(0, 1)).toBe('The post was not moved back. It had already changed.');
+    expect(TEST_POSTS_UNDO_FAILED).toBe('Builtiz could not undo that. Nothing was changed. Try again in 1 minute.');
   });
 
   it('are explained under Change time', () => {

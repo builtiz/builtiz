@@ -79,6 +79,14 @@ describe('what the proxy passes on', () => {
       ['GET', `social-accounts/${ID}/test-network-posts`],
       ['POST', `social-accounts/${ID}/secrets`],
       ['POST', `social-accounts/${ID}/test-network-posts/more`],
+      ['GET', `social-accounts/${ID}/test-network-posts/undo`],
+      ['DELETE', `social-accounts/${ID}/test-network-posts/undo`],
+      ['PATCH', `social-accounts/${ID}/test-network-posts/undo`],
+      ['POST', `social-accounts/${ID}/test-network-posts/undo/more`],
+      ['POST', `social-accounts/${ID}/other/undo`],
+      ['POST', 'social-accounts/not-an-id/test-network-posts/undo'],
+      ['POST', 'social-accounts/bluesky/test-network-posts/undo'],
+      ['POST', 'social-accounts/../test-network-posts/undo'],
     ] as const) {
       expect([method, path, forwarded(method, path)]).toEqual([method, path, 'refused 404']);
     }
@@ -136,6 +144,23 @@ describe('what the proxy passes on', () => {
     }
     expect(forwarded('GET', 'auth/sign-in/email')).toBe('refused 404');
     expect(forwarded('POST', 'me')).toBe('refused 404');
+  });
+});
+
+describe('the Undo of a move of posts to a social account', () => {
+  const path = `social-accounts/${ID}/test-network-posts/undo`;
+
+  it('is passed on as a POST with a JSON body, to exactly its own address', () => {
+    expect(planCall(call('POST', path))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}/test-network-posts/undo`, hasBody: true, search: 'none' });
+  });
+
+  it('has the same checks as every other call that changes something', () => {
+    expect(forwarded('POST', path, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', path, { fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('POST', path, { origin: 'https://evil.example' })).toBe('refused 403');
+    expect(forwarded('POST', path, { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+    expect(forwarded('POST', path, { contentType: 'text/plain' })).toBe('refused 415');
+    expect(forwarded('POST', path, { contentType: null })).toBe('refused 415');
   });
 });
 

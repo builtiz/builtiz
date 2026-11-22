@@ -71,3 +71,10 @@ services:
         value: /app/certs/supabase-ca.crt
       - key: TOKEN_KEYS # The same value as on the API: the worker reads the stored sign-ins to post
         sync: false
+      # With these three, the worker emails the owner once when a social account needs reconnecting.
+      - key: APP_URL # The same value as on the API
+        sync: false
+      - key: SMTP_URL
+        sync: false
+      - key: MAIL_FROM
+        sync: false

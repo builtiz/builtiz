@@ -137,6 +137,8 @@ export interface NetworkAccount {
   name: string;
   /** Where the account's data lives, when the network has such a thing. */
   serverUrl: string;
+  /** The address of the picture the person shows on the network, when they have one. */
+  avatarUrl?: string | null;
 }
 
 export interface CallContext extends BaseContext {
@@ -173,6 +175,8 @@ export interface Connector {
   prepare(ctx: CallContext, content: Content, signal?: AbortSignal): Promise<{ prepared: Prepared } | Exclude<Outcome, { kind: 'posted' }>>;
   /** One create call. Never retries. */
   publish(ctx: CallContext, prepared: Prepared, postKey: string, signal?: AbortSignal): Promise<Outcome>;
+  /** Removes a post from the network by its key. Used by the live check only: Builtiz does not delete a person's posts. */
+  deletePost?(ctx: CallContext, postKey: string): Promise<void>;
   /** Reads the post back by its key. Throws on a read that failed, so the check is tried again. */
   findPost(ctx: BaseContext & { account: NetworkAccount }, postKey: string): Promise<Found | 'absent' | 'cannot_check'>;
 }

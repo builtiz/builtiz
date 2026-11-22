@@ -3,7 +3,7 @@ import { SOCIAL_NETWORKS, type ConnectProblem, type Connected, type SocialAccoun
 import type { Database, SocialAccountRow } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
-import { adoptTestPosts, connect, disconnect, list, type Networks } from './networks/social-accounts.js';
+import { adoptTestPosts, connect, disconnect, list, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,6 +27,7 @@ function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
     network: row.network,
     handle: row.handle,
     name: row.name,
+    avatarUrl: row.avatarUrl,
     state: row.status,
     problem: row.status === 'needs_reconnecting' ? (row.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting') : null,
     connectedAt: row.connectedAt.toISOString(),
@@ -103,11 +104,22 @@ export class SocialAccountsController {
   /** Sets the account's scheduled posts that go to the test network to post on this social account, at their own times. */
   @Post(':id/test-network-posts')
   @HttpCode(200)
-  async adopt(@Req() request: object, @Param('id') id: string): Promise<{ moved: number }> {
+  async adopt(@Req() request: object, @Param('id') id: string): Promise<{ moved: number; postIds: string[] }> {
     const notFound = () => new NotFoundException("Builtiz couldn't find this social account, or it is not connected. Nothing was changed.");
     if (!UUID.test(id)) throw notFound();
     const result = await adoptTestPosts(this.db, currentAccount(request), id.toLowerCase());
     if (result.kind === 'not_found') throw notFound();
-    return { moved: result.moved };
+    return { moved: result.moved, postIds: result.postIds };
+  }
+
+  /** Undo of that move: the named posts go back to having no social account, each only while it is still scheduled on this one. */
+  @Post(':id/test-network-posts/undo')
+  @HttpCode(200)
+  async undoAdopt(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<{ moved: number }> {
+    const ids = typeof body === 'object' && body !== null ? (body as { postIds?: unknown }).postIds : undefined;
+    if (!UUID.test(id) || !Array.isArray(ids) || ids.length > 1000 || !ids.every((value) => typeof value === 'string' && UUID.test(value))) {
+      throw new BadRequestException('Builtiz could not read which posts you mean. Nothing was changed. Send `postIds` as the list of ids the move answered.');
+    }
+    return { moved: await undoAdoptTestPosts(this.db, currentAccount(request), id.toLowerCase(), ids.map((value: string) => value.toLowerCase())) };
   }
 }

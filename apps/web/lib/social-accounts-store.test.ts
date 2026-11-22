@@ -20,6 +20,7 @@ const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   network: 'bluesky',
   handle: 'demo.bsky.social',
   name: 'Demo',
+  avatarUrl: null,
   state: 'connected',
   problem: null,
   connectedAt: '2026-11-20T10:00:00Z',

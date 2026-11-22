@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, disconnectSocialAccount, listSocialAccounts, moveTestNetworkPosts, refusalOf, SocialAccountsProblem } from './social-accounts-api';
+import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, disconnectSocialAccount, listSocialAccounts, moveTestNetworkPosts, refusalOf, SocialAccountsProblem, undoTestNetworkPostsMove } from './social-accounts-api';
 
 const ID = '11111111-2222-4333-8444-555555555555';
-const account = { id: ID, network: 'bluesky', handle: 'demo.bsky.social', name: 'Demo', state: 'connected', problem: null, connectedAt: '2026-11-20T10:00:00Z', onHold: 0 };
+const account = { id: ID, network: 'bluesky', handle: 'demo.bsky.social', name: 'Demo', avatarUrl: null, state: 'connected', problem: null, connectedAt: '2026-11-20T10:00:00Z', onHold: 0 };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 function answerWith(response: Response | Error) {
@@ -95,12 +95,40 @@ describe('the other calls', () => {
     expect(fetched.mock.calls[0]![0]).toBe(`/api/social-accounts/${ID}`);
     expect(fetched.mock.calls[0]![1].method).toBe('DELETE');
     expect(fetched.mock.calls[0]![1].headers).toMatchObject({ 'x-builtiz-client': 'web' });
-    fetched = answerWith(json(200, { moved: 2 }));
-    expect(await moveTestNetworkPosts(ID, 'acc-1')).toEqual({ moved: 2 });
+    fetched = answerWith(json(200, { moved: 2, postIds: ['p1', 'p2'] }));
+    expect(await moveTestNetworkPosts(ID, 'acc-1')).toEqual({ moved: 2, postIds: ['p1', 'p2'] });
     expect(fetched.mock.calls[0]![0]).toBe(`/api/social-accounts/${ID}/test-network-posts`);
     expect(fetched.mock.calls[0]![1].method).toBe('POST');
     answerWith(json(404, { message: 'gone' }));
     await expect(disconnectSocialAccount(ID, 'acc-1')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('the move of posts with no social account, and its Undo', () => {
+  it('refuses a move answer that does not say which posts were moved', async () => {
+    for (const body of [{ moved: 2 }, { moved: 2, postIds: 'p1' }, { moved: 2, postIds: ['p1', 7] }, { moved: '2', postIds: [] }, null]) {
+      answerWith(json(200, body));
+      await expect(moveTestNetworkPosts(ID, 'acc-1')).rejects.toMatchObject({ status: 502 });
+    }
+  });
+
+  it('sends Undo for exactly the posts named, as a change made by this app for the account it is for', async () => {
+    const fetched = answerWith(json(200, { moved: 1 }));
+    expect(await undoTestNetworkPostsMove(ID, ['p1', 'p2'], 'acc-1')).toEqual({ moved: 1 });
+    const [address, init] = fetched.mock.calls[0]!;
+    expect(address).toBe(`/api/social-accounts/${ID}/test-network-posts/undo`);
+    expect(init.method).toBe('POST');
+    expect(init.headers).toMatchObject({ 'x-builtiz-client': 'web', 'content-type': 'application/json', 'x-builtiz-account': 'acc-1' });
+    expect(JSON.parse(String(init.body))).toEqual({ postIds: ['p1', 'p2'] });
+  });
+
+  it('refuses an Undo answer of another shape, and says when nothing answered', async () => {
+    answerWith(json(200, { postIds: [] }));
+    await expect(undoTestNetworkPostsMove(ID, ['p1'], 'acc-1')).rejects.toMatchObject({ status: 502 });
+    answerWith(json(409, { message: 'no' }));
+    await expect(undoTestNetworkPostsMove(ID, ['p1'], 'acc-1')).rejects.toMatchObject({ status: 409 });
+    answerWith(new Error('offline'));
+    await expect(undoTestNetworkPostsMove(ID, ['p1'], 'acc-1')).rejects.toBeInstanceOf(SocialAccountsProblem);
   });
 });
 

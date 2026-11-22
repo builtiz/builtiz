@@ -24,12 +24,13 @@ import { formAsked, openConnectForm } from '../lib/connect-form';
 import { ownedBy } from '../lib/owned-work';
 import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
-import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice, testPostsMovedWords } from '../lib/social-accounts';
+import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
 import { loadSocialAccounts, socialAccountDisconnected, testNetworkPostsMoved, useSocialAccounts } from '../lib/social-accounts-store';
+import { movedWithUndo } from '../lib/social-post-actions';
 import { failureToast, say } from '../lib/toasts';
+import { AccountPicture } from './account-picture';
 import { EmptyState } from './empty-state';
-import { NetworkIcon } from './network-mark';
 import { Notice } from './notice';
 import { Section } from './section';
 import { TopBar } from './top-bar';
@@ -113,10 +114,11 @@ export function SocialAccountsScreen() {
     if (!to) return;
     setBusy(true);
     try {
-      const { moved } = await calls.moveTestPosts(to.id);
+      const moved = await calls.moveTestPosts(to.id);
       testNetworkPostsMoved();
       postsChanged();
-      say(testPostsMovedWords(moved, to));
+      // The message, with Undo for 30 seconds: it puts back exactly the posts this move answered (lib/test-posts-undo.ts).
+      movedWithUndo(moved, to, owner);
     } catch {
       failureToast(TEST_POSTS_FAILED);
     }
@@ -251,9 +253,7 @@ function AccountRow({ account, canConnect, busy, onReconnect, onDisconnect }: { 
   const network = RULES[account.network].name;
   return (
     <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-b py-3 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-ring">
-      <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-ink-secondary">
-        <NetworkIcon network={account.network} className="size-4" />
-      </span>
+      <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="row" />
       <span className="flex min-w-0 flex-1 basis-40 flex-col">
         <span className="truncate font-semibold">{`@${account.handle}`}</span>
         <span className="truncate text-xs text-muted-foreground">{account.name ? `${account.name} · ${network}` : network}</span>

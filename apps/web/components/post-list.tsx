@@ -11,7 +11,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { rowAfterKey } from '../lib/draft-list';
 import { actionsFor, moveToDraftsWithUndo, changeTimeWithUndo } from '../lib/post-actions';
 import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts } from '../lib/posts-store';
+import { missedNotice, SCHEDULING } from '../lib/missed-posts';
 import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
+import { giveNewTimesNow, useGivingNewTimes } from '../lib/social-post-actions';
 import { connectedOf, needsYou, rowNote, testNetworkNote } from '../lib/social-accounts';
 import { useSocialAccounts } from '../lib/social-accounts-store';
 import { aheadGroup, pastGroup, rowWords, zoneSentence } from '../lib/schedule-times';
@@ -34,6 +36,8 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
   const social = useSocialAccounts();
   const connectedCount = connectedOf(social.accounts).length;
   const { status, posts, next, loadingMore, stale } = list;
+  const giving = useGivingNewTimes();
+  const missed = view === 'scheduled' && status === 'ready' ? missedNotice(posts) : null;
   const ref = useRef<HTMLUListElement>(null);
   const [keyRow, setKeyRow] = useState<string | null>(null);
   const [moving, setMoving] = useState<PostSummary | null>(null);
@@ -84,6 +88,21 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
         <div className="flex flex-col gap-2 p-2.5 pb-0">
           <Notice tone="note" role="status">
             {NO_SOCIAL_ACCOUNT}
+          </Notice>
+        </div>
+      ) : null}
+      {/* Posts whose time passed while they waited: one press gives each the next open time (lib/missed-posts.ts). */}
+      {missed ? (
+        <div className="flex flex-col gap-2 p-2.5 pb-0">
+          <Notice
+            role="status"
+            actions={
+              <Button variant="outline" size="sm" aria-disabled={giving || undefined} className="max-w-full pointer-coarse:h-11 aria-disabled:cursor-wait aria-disabled:opacity-60" onClick={() => void giveNewTimesNow(zone.account, zone.shown, true)}>
+                {giving ? SCHEDULING : missed.button}
+              </Button>
+            }
+          >
+            {missed.words}
           </Notice>
         </div>
       ) : null}

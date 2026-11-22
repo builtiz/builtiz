@@ -279,6 +279,62 @@ describe('the counts beside the lists', () => {
   });
 });
 
+describe('a post on hold scheduled again from the list', () => {
+  const held = (id: string, minutesAgo: number) => row(id, -minutesAgo, { state: 'on_hold', problem: 'needs_reconnecting' });
+
+  it('takes the old row out and puts the new one in, and the counts stay with no request', async () => {
+    const stop = store.subscribeCountsForTest(() => undefined);
+    countCalls[0]!({ scheduled: 2, posted: 0, failed: 0 });
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [held('old', 90), row('b', 60)], total: 2, next: null });
+    await flush();
+    store.postScheduledAgain('old', row('new', 120, { draftId: 'd-old' }), 'acc-1');
+    expect(s.list.posts.map((post) => post.id)).toEqual(['b', 'new']);
+    expect(s.list.total).toBe(2);
+    expect(store.readForTest().counts).toEqual({ scheduled: 2, posted: 0, failed: 0 });
+    expect(countCalls).toHaveLength(1);
+    stop();
+    s.unsubscribe();
+  });
+
+  it('asks for no count when the lists never held the old post', async () => {
+    const stop = store.subscribeCountsForTest(() => undefined);
+    countCalls[0]!({ scheduled: 5, posted: 0, failed: 0 });
+    await flush();
+    store.postScheduledAgain('elsewhere', row('new', 120), 'acc-1');
+    expect(countCalls).toHaveLength(1);
+    expect(store.readForTest().counts).toEqual({ scheduled: 5, posted: 0, failed: 0 });
+    // The next single change counts as before.
+    store.postChanged(row('c', 30), true);
+    expect(store.readForTest().counts).toEqual({ scheduled: 6, posted: 0, failed: 0 });
+    stop();
+  });
+
+  it('writes nothing for another account than the one signed in now', async () => {
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [held('old', 90)], total: 1, next: null });
+    await flush();
+    signedIn = 'acc-2';
+    store.postScheduledAgain('old', row('new', 120), 'acc-1');
+    expect(s.list.posts.map((post) => post.id)).toEqual(['old']);
+    s.unsubscribe();
+  });
+});
+
+describe('the Scheduled list as memory holds it', () => {
+  it('is whole, with the mark of its next page, only when it is read and no search narrows it', async () => {
+    expect(store.scheduledInMemory().whole).toBeNull();
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60)], total: 9, next: 'mark-1' });
+    await flush();
+    expect(store.scheduledInMemory()).toMatchObject({ complete: false, whole: { next: 'mark-1' } });
+    expect(store.scheduledInMemory().whole!.posts.map((post) => post.id)).toEqual(['a']);
+    store.searchPosts('words');
+    expect(store.scheduledInMemory().whole).toBeNull();
+    s.unsubscribe();
+  });
+});
+
 describe('searching the lists of posts', () => {
   it('waits for typing to stop, then reads the list on screen with the words, once', async () => {
     const s = watch('scheduled');

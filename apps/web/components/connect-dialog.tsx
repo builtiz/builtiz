@@ -1,7 +1,6 @@
 'use client';
 
 import type { Connected, SocialAccount } from '@builtiz/contracts';
-import { useRouter } from 'next/navigation';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -10,8 +9,8 @@ import { refreshCalendar } from '../lib/calendar-store';
 import { closeConnectForm, type OpenForm } from '../lib/connect-form';
 import { ownedBy } from '../lib/owned-work';
 import { rereadOpenPost } from '../lib/post-actions';
-import { listPosts } from '../lib/posts-api';
-import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
+import { newTimesButton } from '../lib/missed-posts';
+import { refreshPostLists } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
 import {
   APP_PASSWORD_EXPLAINED,
@@ -26,18 +25,18 @@ import {
   formKind,
   formWords,
   problemWords,
-  SCHEDULED_LIST,
-  seePostsAddress,
   shownHandle,
   type FormProblem,
 } from '../lib/social-accounts';
 import { connectAndSettle, connectBluesky, ConnectRefused, listSocialAccounts } from '../lib/social-accounts-api';
 import { loadSocialAccounts, socialAccountConnected, useSocialAccounts } from '../lib/social-accounts-store';
+import { giveNewTimesNow } from '../lib/social-post-actions';
+import { useTimeZone } from '../lib/time-zone';
 import { say } from '../lib/toasts';
 import { CardMessage, Field, MainButton, PasswordInput } from './sign-in/pieces';
 
-/** How long the message about posts that need a new time stays: long enough to read and to press "See posts". */
-const SEE_POSTS_MS = 30_000;
+/** How long the message about posts that need a new time stays: long enough to read and to press its button. */
+const NEW_TIMES_MS = 30_000;
 
 /**
  * The form that connects a Bluesky account, or reconnects one: a handle and an app password. It opens over the
@@ -49,8 +48,8 @@ const SEE_POSTS_MS = 30_000;
  * problem shows beside the field it is about, the form stays open and the cursor goes to that field.
  */
 export function ConnectDialog({ asked }: { asked: OpenForm }) {
-  const router = useRouter();
   const social = useSocialAccounts();
+  const zone = useTimeZone();
   // Everything this form sends belongs to the account that opened it.
   const [owner] = useState(() => theSession().account());
   /** The social account to reconnect, as it was when the form opened; null for a new one. */
@@ -81,18 +80,6 @@ export function ConnectDialog({ asked }: { asked: OpenForm }) {
     requestAnimationFrame(() => (field === 'handle' ? handleField.current : field === 'password' ? passwordField.current : null)?.focus());
   };
 
-  /** "See posts": the one post that needs a new time, when the posts read so far (or one more read) hold it; else the Scheduled list. */
-  const seePosts = async (result: Connected) => {
-    const id = result.account.id;
-    let address = seePostsAddress(result.stillOnHold, scheduledInMemory().posts, id);
-    if (address === SCHEDULED_LIST && result.stillOnHold === 1) {
-      const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { list: () => listPosts('scheduled', null, owner) });
-      const page = await api.list().catch(() => null);
-      if (page) address = seePostsAddress(result.stillOnHold, page.posts, id);
-    }
-    if (theSession().stillSignedInAs(owner)) router.push(address);
-  };
-
   const onConnected = (result: Connected, before: readonly SocialAccount[]) => {
     // The one row appears or changes in place, and the counts beside it are read once more behind it
     // (lib/social-accounts-store.ts). Posts went from on hold to scheduled: the lists and the Calendar read again.
@@ -104,7 +91,8 @@ export function ConnectDialog({ asked }: { asked: OpenForm }) {
     connected.current = result.account.id;
     closeConnectForm();
     const said = connectedWords(result, connectKind(before, result.account.id));
-    say(said.words, said.seePosts ? { duration: SEE_POSTS_MS, action: { label: 'See posts', onClick: () => void seePosts(result) } } : {});
+    // Posts still need a new time: one press gives each the next open time (lib/missed-posts.ts), for the account this form was opened by.
+    say(said.words, said.newTimes ? { duration: NEW_TIMES_MS, action: { label: newTimesButton(result.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone.shown, false) } } : {});
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {

@@ -12,6 +12,7 @@ import { offerUndo } from '../lib/delete-draft';
 import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
+import { pictureOf } from '../lib/account-picture';
 import { addressOf, backAddress, writeListAddress } from '../lib/calendar-address';
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
@@ -46,8 +47,8 @@ import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
 import { Input } from '@/components/ui/input';
 import type { Post, SocialAccount } from '@builtiz/contracts';
+import { AccountPicture } from './account-picture';
 import { EmptyState } from './empty-state';
-import { NetworkIcon } from './network-mark';
 import { StateBadge } from './post-state';
 import { Notice } from './notice';
 import { Section } from './section';
@@ -495,7 +496,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         {/* Where this post goes, above its words: one chip, also with one account, so more accounts need no new control. */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           {ready || chip.ownPlace ? (
-            <AccountChip network={chip.network} account={chip.account} choices={chip.choices} busy={changingAccount} onChoose={onChooseAccount} />
+            <AccountChip network={chip.network} account={chip.account} picture={pictureOf(social.accounts, chip.account?.id)} choices={chip.choices} busy={changingAccount} onChoose={onChooseAccount} />
           ) : social.status === 'failed' ? (
             <>
               <span role="alert" className="text-xs text-not-posted-foreground">
@@ -671,19 +672,22 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 function AccountChip({
   network,
   account,
+  picture,
   choices,
   busy,
   onChoose,
 }: {
   network: Post['network'];
   account: Pick<SocialAccount, 'id' | 'handle'> | null;
+  /** The address of the account's picture, when the list in memory has a usable one (lib/account-picture.ts). */
+  picture: string | null;
   choices: SocialAccount[];
   busy: boolean;
   onChoose: (account: SocialAccount) => void;
 }) {
   const face = (
     <>
-      <NetworkIcon network={network} className="size-3.5" />
+      <AccountPicture network={network} avatarUrl={picture} size="chip" />
       <span className="truncate">{chipName(account)}</span>
     </>
   );
@@ -718,7 +722,7 @@ function AccountChip({
             const words = choiceWords(choice);
             return (
               <DropdownMenuRadioItem key={choice.id} value={choice.id} className="pointer-coarse:min-h-11">
-                <NetworkIcon network={choice.network} className="size-3.5" />
+                <AccountPicture network={choice.network} avatarUrl={choice.avatarUrl} size="chip" />
                 {/* The words sit under the handle, so a long handle is never cut to make room for them. */}
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{words.name}</span>

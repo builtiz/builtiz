@@ -187,7 +187,7 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
         }
         case 'app.bsky.actor.getProfile': {
           const account = byDid(url.searchParams.get('actor') ?? '');
-          return account ? send(res, 200, { did: account.did, handle: account.handle, displayName: account.name }) : send(res, 400, { error: 'InvalidRequest', message: 'Profile not found' });
+          return account ? send(res, 200, { did: account.did, handle: account.handle, displayName: account.name, avatar: 'https://cdn.example.test/avatar.png' }) : send(res, 400, { error: 'InvalidRequest', message: 'Profile not found' });
         }
         case 'com.atproto.repo.uploadBlob': {
           if (!bearer(req, 'access')) return send(res, 400, { error: 'ExpiredToken', message: 'Token has expired' });
@@ -211,6 +211,13 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
           stand.records.push({ did: String(repo), rkey: String(rkey), record: record as Record<string, unknown> });
           if (step === 'lost_reply') return void req.socket.destroy();
           return send(res, 200, { uri: `at://${String(repo)}/app.bsky.feed.post/${String(rkey)}`, cid: 'bafyrei', validationStatus: 'valid' });
+        }
+        case 'com.atproto.repo.deleteRecord': {
+          if (!bearer(req, 'access')) return send(res, 400, { error: 'ExpiredToken', message: 'Token has expired' });
+          const { repo, rkey } = input();
+          const at = stand.records.findIndex((r) => r.did === String(repo) && r.rkey === String(rkey));
+          if (at >= 0) stand.records.splice(at, 1);
+          return send(res, 200, {});
         }
         case 'com.atproto.repo.getRecord': {
           if (failingReads > 0) {
