@@ -396,11 +396,12 @@ describe('a post written at the moment of a reconnect', () => {
     const person = await api.person();
     const { body } = await connect(person).expect(200);
     const made = await draft(person, 'written while the social account is changing');
-    // Another change holds the social account's row, as a reconnect or a disconnect does.
+    // Another change is writing the social account's row, exactly as a reconnect or a disconnect does (an update
+    // of its own columns). The post's link to the account does not wait for that by itself; the read in schedule does.
     const holder = await handle.pool.connect();
     try {
       await holder.query('begin');
-      await holder.query('select 1 from social_accounts where id = $1 for update', [body.account.id]);
+      await holder.query('update social_accounts set handle = handle where id = $1', [body.account.id]);
       let answered = false;
       const scheduling = person.agent
         .post(`/api/drafts/${made.id}/schedule`)
@@ -417,7 +418,7 @@ describe('a post written at the moment of a reconnect', () => {
       // The same for a call that names no social account.
       const second = await draft(person, 'names no social account');
       await holder.query('begin');
-      await holder.query('select 1 from social_accounts where id = $1 for update', [body.account.id]);
+      await holder.query('update social_accounts set handle = handle where id = $1', [body.account.id]);
       let answeredToo = false;
       const defaulted = person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: inAnHour() }).then((answer) => ((answeredToo = true), answer));
       await new Promise((resolve) => setTimeout(resolve, 700));
