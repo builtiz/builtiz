@@ -149,7 +149,7 @@ function daysBetween(from: string, to: string): number {
 }
 
 /** The calendar date `days` after another. */
-function addDays(date: string, days: number): string {
+export function addDays(date: string, days: number): string {
   const [y, m, d] = date.split('-').map(Number);
   const next = new Date(Date.UTC(y!, m! - 1, d! + days));
   return `${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(next.getUTCDate())}`;
