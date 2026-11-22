@@ -19,7 +19,7 @@ import { nextFreeTime } from '../lib/next-free-time';
 import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { connectAddress, openConnectForm } from '../lib/connect-form';
-import { msUntilSoon, nextTimerWait, paneActions, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
+import { msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
 import {
   ACCOUNTS_NOT_READ,
   ACCOUNTS_NOT_READ_NOW,
@@ -31,8 +31,6 @@ import {
   countWords,
   needsYou,
   networkOf,
-  PLACE_CHANGED,
-  PLACE_CHANGED_NOW,
   placeFor,
   postLine,
   sentElsewhere,
@@ -128,8 +126,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // The chip, the line beside it and the line under the date and time: one answer, so they always agree.
   const chip = chipFor({ post, again, place, accounts: social.accounts, ready });
   /** What the chip shows at this moment, for the press: a post is sent only where the chip said. Null until the chip is there. */
-  const shownPlace = useRef<{ id: string | null } | null>(null);
-  shownPlace.current = ready ? { id: place?.id ?? null } : null;
+  const shownPlace = useRef<ShownPlace>(null);
+  shownPlace.current = ready ? { id: place?.id ?? null, state: place?.state } : null;
   // A choice made in a new draft is kept as that draft's own once its first save gave it an id.
   useEffect(() => {
     if (savedId && picked && !post) choose(picked, savedId);
@@ -187,8 +185,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         return "Builtiz couldn't save your time zone, so nothing was scheduled. Try again.";
       }
       // A post never goes somewhere this pane did not name. What the chip showed at the press is kept, the social
-      // accounts are read, and the place is worked out again from them: when it is not the one shown (the chip
-      // was not there yet, or an account changed meanwhile), nothing is sent and the chip now shows what is true.
+      // accounts are read, and plain code decides (lib/schedule-actions.ts `placeAtPress`): when the place is not
+      // the one shown, nothing is sent and the chip now shows what is true.
       const shown = shownPlace.current;
       const read = await socialAccountsRead();
       if (!read) return at === null ? ACCOUNTS_NOT_READ_NOW : ACCOUNTS_NOT_READ;
@@ -196,8 +194,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const snapshot = saver.snapshot();
       const before = snapshot.post;
       const failedBefore = before?.state === 'failed' || before?.state === 'on_hold' ? before.id : null;
-      const to = placeFor(before, read.accounts, choices, snapshot.exists ? snapshot.id : null, picked);
-      if (!shown || shown.id !== (to?.id ?? null)) return at === null ? PLACE_CHANGED_NOW : PLACE_CHANGED;
+      const press = placeAtPress({ shown, post: before, accounts: read.accounts, choices, draftId: snapshot.exists ? snapshot.id : null, picked, now: at === null });
+      if (!press.ok) return press.message;
+      const to = press.place;
       const result = at === null ? await postNow(actionsFor(owner), saver, to) : await scheduleDraft(actionsFor(owner), saver, at, to);
       if (!result.ok) return result.message;
       const post = result.value.post;
@@ -747,6 +746,8 @@ function PostLine({ post, zone }: { post: Post; zone: string }) {
       {/* The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9). */}
       {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}`}</Badge> : <StateBadge state={post.state} needsYou={needsYou(post)} />}
       {post.state === 'posted' ? <span>{whenWithCity(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span> : null}
+      {/* On hold or "Needs you": the time it was set for, said as a scheduled post's is. */}
+      {post.state === 'on_hold' ? <span className="whitespace-nowrap">{whenWithCity(Date.parse(post.publishAt), zone, now)}</span> : null}
       {line.words ? <span>{line.words}</span> : null}
       {line.link ? (
         <a href={line.link.href} target="_blank" rel="noopener noreferrer" data-slot="quiet-link" className="rounded-sm text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">

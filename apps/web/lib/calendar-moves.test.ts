@@ -170,10 +170,21 @@ describe('a draft dropped on the Calendar', () => {
     const d = deps();
     const shown = { id: 'd2', title: 'T', text: 'Words', revision: 4 };
     await scheduleDropped(d, shown, NEW);
-    expect(d.api.schedule).toHaveBeenCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString() });
+    // The test network is named, as null: the place is never left out.
+    expect(d.api.schedule).toHaveBeenLastCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString(), socialAccountId: null });
+    await scheduleDropped(d, shown, NEW, { id: 'sa-1', network: 'bluesky' });
+    expect(d.api.schedule).toHaveBeenLastCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString(), socialAccountId: 'sa-1' });
     const changed = deps({ schedule: vi.fn(async () => Promise.reject(new Refused('This draft was changed somewhere else. Nothing was scheduled.'))) });
     expect(await scheduleDropped(changed, shown, NEW)).toEqual({ ok: false, message: 'This draft was changed somewhere else. Nothing was scheduled.' });
     expect(await scheduleDropped(d, shown, NOW)).toEqual({ ok: false, message: TIME_PASSED });
+  });
+
+  it('a refusal reads the social accounts again, so the dialog names where the draft goes now', async () => {
+    const CHANGED = 'Your social accounts changed. Nothing was scheduled. Check where this post goes, then try again.';
+    const reread = vi.fn();
+    const refusing = { ...deps({ schedule: vi.fn(async () => Promise.reject(new Refused(CHANGED))) }), scheduleRefused: reread };
+    expect(await scheduleDropped(refusing, { id: 'd2', title: 'T', text: 'Words', revision: 4 }, NEW, null)).toEqual({ ok: false, message: CHANGED });
+    expect(reread).toHaveBeenCalledTimes(1);
   });
 });
 

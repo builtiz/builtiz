@@ -56,7 +56,8 @@ export function refusalOf(status: number, answer: unknown): FormProblem {
   if (status === 503) return 'turned_off';
   const problem = typeof answer === 'object' && answer !== null ? (answer as { problem?: unknown }).problem : undefined;
   if ((status === 400 || status === 429) && typeof problem === 'string' && (CONNECT_PROBLEMS as readonly string[]).includes(problem)) return problem as FormProblem;
-  if (status === 429) return 'limited';
+  // A 429 with no code is Builtiz's own limit, never the network's.
+  if (status === 429) return 'too_many_tries';
   return 'other';
 }
 

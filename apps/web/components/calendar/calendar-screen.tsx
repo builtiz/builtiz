@@ -31,6 +31,7 @@ import {
   type Drop,
 } from '../../lib/calendar-dates';
 import { readDroppedDraft, scheduleDropped, type DroppedDraft } from '../../lib/calendar-moves';
+import { placeAtPress } from '../../lib/schedule-actions';
 import { reloadRange, useCalendarRange } from '../../lib/calendar-store';
 import { readDraft } from '../../lib/drafts-api';
 import { ownedBy } from '../../lib/owned-work';
@@ -143,7 +144,18 @@ export function CalendarScreen() {
 
   /** `account`: the social account the dropped draft will post on, read with the draft; null is the test network. */
   const [dropping, setDropping] = useState<{ at: number; draft: DroppedDraft | null; problem: string | null; account: SocialAccount | null } | null>(null);
-  const socialAccounts = useSocialAccounts().accounts;
+  const social = useSocialAccounts();
+  const socialAccounts = social.accounts;
+  // The social accounts were read again while the dialog is open (a refusal reads them, a connect changes them):
+  // the dialog names where the draft goes now, so the next press sends it where the dialog says.
+  useEffect(() => {
+    if (social.status !== 'ready') return;
+    setDropping((open) => {
+      if (!open?.draft || social.owner !== zone.account) return open;
+      const account = chosenAccount(social.accounts, readChoices(browserStorage(), social.owner), open.draft.id);
+      return (account?.id ?? null) === (open.account?.id ?? null) && account?.state === open.account?.state ? open : { ...open, account };
+    });
+  }, [social, zone.account]);
   const connectedCount = connectedOf(socialAccounts).length;
   /** The post the drop dialog scheduled: the keyboard goes to its card when the dialog closes. */
   const scheduledFromDrop = useRef<string | null>(null);
@@ -191,7 +203,16 @@ export function CalendarScreen() {
     } catch {
       return say("Builtiz couldn't save your time zone, so nothing was scheduled. Try again.");
     }
-    const result = await scheduleDropped(actionsFor(owner), asked.draft, asked.at, asked.account);
+    // A post never goes somewhere the dialog did not name: the same rule as the composer's press, in plain code.
+    const read = await socialAccountsRead();
+    if (!theSession().stillSignedInAs(owner)) return;
+    if (!read) return say(ACCOUNTS_NOT_READ);
+    const press = placeAtPress({ shown: { id: asked.account?.id ?? null, state: asked.account?.state }, post: null, accounts: read.accounts, choices: readChoices(browserStorage(), owner), draftId: asked.draft.id });
+    if (!press.ok) {
+      // The dialog now names where it would go, for the next press.
+      return setDropping((open) => (open && open.at === asked.at && open.draft === asked.draft ? { ...open, account: press.place, problem: press.message } : open));
+    }
+    const result = await scheduleDropped(actionsFor(owner), asked.draft, asked.at, press.place);
     if (!result.ok) return say(result.message);
     if (result.value.existed) alreadyScheduled(result.value.post, accountZone, owner);
     else scheduled(result.value.post, accountZone, owner);

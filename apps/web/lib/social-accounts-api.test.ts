@@ -21,8 +21,10 @@ describe('what a refused connect means for the form', () => {
     for (const problem of ['handle_not_found', 'handle_shape', 'main_password', 'app_password_refused', 'account_cannot_post', 'limited', 'network_unreachable']) {
       expect(refusalOf(400, { message: 'Words for another reader.', problem })).toBe(problem);
     }
-    expect(refusalOf(429, { message: 'That was too many tries.', problem: 'limited' })).toBe('limited');
-    expect(refusalOf(429, null)).toBe('limited');
+    expect(refusalOf(429, { message: 'Bluesky asked Builtiz to wait.', problem: 'limited' })).toBe('limited');
+    // Builtiz's own limit has its own code, and a bare "too many" answer is Builtiz's too, never Bluesky's.
+    expect(refusalOf(429, { message: 'That was too many tries.', problem: 'too_many_tries' })).toBe('too_many_tries');
+    expect(refusalOf(429, null)).toBe('too_many_tries');
     expect(refusalOf(503, { message: 'Not turned on.' })).toBe('turned_off');
   });
 

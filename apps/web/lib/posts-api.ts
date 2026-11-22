@@ -2,6 +2,7 @@
 
 import { isPost, isPostCounts, isPostPage, isPostRange, type Post, type PostCounts, type PostPage, type PostRange, type PostSummary, type PostView } from '@builtiz/contracts';
 import { ACCOUNT_HEADER, ApiProblem } from './drafts-api';
+import type { ScheduleInput } from './schedule-actions';
 import { currentAccount } from './current-account';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
@@ -57,8 +58,11 @@ async function readAs<T>(response: Response, hasShape: (value: unknown) => value
   return value;
 }
 
-/** Schedule: the approval of a draft at its saved `revision`. `existed` is true when Schedule had been pressed before. */
-export async function schedulePost(draftId: string, input: ({ revision: number; publishAt: string } | { revision: number; now: true }) & { socialAccountId?: string }, account?: string | null): Promise<{ post: Post; existed: boolean }> {
+/**
+ * Schedule: the approval of a draft at its saved `revision`. `existed` is true when Schedule had been pressed before.
+ * `socialAccountId` is always in the call: an id, or null for the test network (lib/schedule-actions.ts).
+ */
+export async function schedulePost(draftId: string, input: ScheduleInput, account?: string | null): Promise<{ post: Post; existed: boolean }> {
   const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
   return { post: await readAs(response, isPost), existed: response.status === 200 };
 }

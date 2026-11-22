@@ -12,7 +12,7 @@
 import type { Draft, Post, PostSummary } from '@builtiz/contracts';
 import type { ActionDeps, Place, Result } from './schedule-actions';
 import { NotThisAccount } from './owned-work';
-import { refuseText } from './schedule-actions';
+import { placed, refuseText } from './schedule-actions';
 import { refuseTime } from './schedule-times';
 
 const NOTHING_CHANGED = 'Nothing was changed.';
@@ -139,13 +139,14 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
   }
 }
 
-/** Schedule from the dialog: the draft's revision the dialog showed, at `at`. */
+/** Schedule from the dialog: the draft's revision the dialog showed, at `at`, on the place the dialog named (null: the test network, sent as null). */
 export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number, place: Place | null = null): Promise<Result<{ post: Post; existed: boolean }>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
   try {
-    return { ok: true, value: await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...(place ? { socialAccountId: place.id } : {}) }) };
+    return { ok: true, value: await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...placed(place) }) };
   } catch (problem) {
+    deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
   }
 }

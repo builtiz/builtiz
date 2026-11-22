@@ -39,6 +39,10 @@ export function actionsFor(owner: string | null): ActionDeps {
     api,
     now: Date.now,
     sentenceOf: (problem, otherwise) => (problem instanceof NotThisAccount ? NOT_YOURS : sentenceOf(problem, otherwise)),
+    // The social accounts may have changed in another tab: read again behind what is shown, so the chip corrects itself.
+    scheduleRefused: () => {
+      if (stillTheirs(owner)) loadSocialAccounts(true);
+    },
   };
 }
 
@@ -129,7 +133,7 @@ export function postingSoon(post: Post, owner: string | null, after: AfterSchedu
     });
     return;
   }
-  toast(postingSoonWords(post), {
+  say(postingSoonWords(post), {
     id: postNowToast(post.id),
     // From the press, not from this browser's clock against the API's time.
     duration: POST_NOW_SECONDS * 1000,
@@ -346,7 +350,7 @@ export async function moveToDraftsWithUndo(postId: string, owner: string | null)
   if (!stillTheirs(owner)) return false;
   postRemoved(postId, owner);
   void backInDrafts(result.value.draftId, owner);
-  toast('Moved to drafts.', {
+  say('Moved to drafts.', {
     duration: UNDO_MS,
     action: {
       label: 'Undo',

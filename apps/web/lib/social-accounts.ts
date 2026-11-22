@@ -79,13 +79,15 @@ export function cannotPostWords(network: PostNetwork): { what: string; next: str
 }
 
 /** The sentence for a problem. `typed` is the handle field as typed. */
-export function problemWords(problem: FormProblem, typed: string): string {
+export function problemWords(problem: FormProblem, typed: string, kind: FormKind = 'connect'): string {
   const handle = shownHandle(typed);
   switch (problem) {
     case 'no_handle':
       return 'Enter your Bluesky handle, like name.bsky.social.';
     case 'handle_shape':
     case 'handle_not_found':
+      // In Reconnect and Connect again the handle is fixed text: there is no spelling to check.
+      if (kind !== 'connect' && handle) return `Builtiz couldn't find @${handle} on ${RULES.bluesky.name}. It may have been renamed or deleted.`;
       return handle ? `We couldn't find @${handle}. Check the spelling.` : 'Enter your Bluesky handle, like name.bsky.social.';
     case 'no_password':
       return 'Paste an app password from Bluesky.';
@@ -101,6 +103,9 @@ export function problemWords(problem: FormProblem, typed: string): string {
     }
     case 'limited':
       return 'Bluesky asked Builtiz to wait. Try again in 5 minutes.';
+    case 'too_many_tries':
+      // Builtiz's own limit, so Bluesky is not named as the one who asked.
+      return 'That was too many tries. Try again in 5 minutes.';
     case 'network_unreachable':
       return 'Builtiz could not reach Bluesky. Try again in 1 minute.';
     case 'turned_off':
@@ -274,8 +279,11 @@ export function postsAtDisconnect(
   return account.onHold > 0 ? 'on_hold' : 0;
 }
 
-/** The question before a disconnect, which Builtiz cannot undo: the sign-in is deleted. */
-export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'network'>, scheduled: number | null | 'on_hold'): { title: string; body: string; tip: string; confirm: string; keep: string } {
+/**
+ * The question before a disconnect, which Builtiz cannot undo: the sign-in is deleted. An account that needs
+ * reconnecting is not connected, so its second button never says "Keep connected".
+ */
+export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'network'> & Partial<Pick<SocialAccount, 'state'>>, scheduled: number | null | 'on_hold'): { title: string; body: string; tip: string; confirm: string; keep: string } {
   const name = RULES[account.network].name;
   const body =
     scheduled === 'on_hold'
@@ -287,7 +295,7 @@ export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'netw
           : scheduled === 1
             ? 'Its 1 scheduled post will be on hold, not deleted. Connect it again to schedule it.'
             : `Its ${scheduled} scheduled posts will be on hold, not deleted. Connect it again to schedule them.`;
-  return { title: `Disconnect @${account.handle} on ${name}?`, body, tip: 'If you only need a new app password, use Reconnect.', confirm: 'Disconnect', keep: 'Keep connected' };
+  return { title: `Disconnect @${account.handle} on ${name}?`, body, tip: 'If you only need a new app password, use Reconnect.', confirm: 'Disconnect', keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected' };
 }
 
 /** The message after a disconnect. */

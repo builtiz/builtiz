@@ -125,9 +125,22 @@ describe('what the connect form says for each problem', () => {
     expect(words('password_shape')).toBe('This does not look like an app password. An app password has 4 groups of 4 characters.');
     expect(words('account_cannot_post')).toBe("Bluesky says this account can't post right now. Check your account on Bluesky.");
     expect(words('limited')).toBe('Bluesky asked Builtiz to wait. Try again in 5 minutes.');
+    // Builtiz's own limit: Bluesky asked nothing.
+    expect(words('too_many_tries')).toBe('That was too many tries. Try again in 5 minutes.');
+    expect(fieldOf('too_many_tries')).toBeNull();
+    expect(emptiesPassword('too_many_tries')).toBe(false);
     expect(words('network_unreachable')).toBe('Builtiz could not reach Bluesky. Try again in 1 minute.');
     expect(words('turned_off')).toBe('Social accounts are not turned on for this copy of Builtiz.');
     expect(words('other')).toBe('Builtiz could not connect right now. Nothing was connected. Try again in 1 minute.');
+  });
+
+  it('never asks to check the spelling of a handle that is fixed text (Reconnect, Connect again)', () => {
+    const renamed = "Builtiz couldn't find @demo.bsky.social on Bluesky. It may have been renamed or deleted.";
+    expect(problemWords('handle_not_found', 'demo.bsky.social', 'reconnect')).toBe(renamed);
+    expect(problemWords('handle_not_found', 'demo.bsky.social', 'connect_again')).toBe(renamed);
+    expect(problemWords('handle_not_found', 'demo.bsky.social', 'connect')).toBe("We couldn't find @demo.bsky.social. Check the spelling.");
+    // Every other problem says the same in each form.
+    expect(problemWords('app_password_refused', 'demo.bsky.social', 'reconnect')).toBe(words('app_password_refused'));
   });
 
   it('says it does not know, never "Nothing was connected", when nothing answered', () => {
@@ -145,7 +158,7 @@ describe('what the connect form says for each problem', () => {
   });
 
   it('never shows a code: every sentence is plain words', () => {
-    const all: FormProblem[] = ['handle_not_found', 'handle_shape', 'main_password', 'app_password_refused', 'account_cannot_post', 'limited', 'network_unreachable', 'no_handle', 'no_password', 'password_shape', 'turned_off', 'not_known', 'other'];
+    const all: FormProblem[] = ['handle_not_found', 'handle_shape', 'main_password', 'app_password_refused', 'account_cannot_post', 'limited', 'too_many_tries', 'network_unreachable', 'no_handle', 'no_password', 'password_shape', 'turned_off', 'not_known', 'other'];
     for (const problem of all) expect(problemWords(problem, 'demo')).not.toMatch(/_|\d{3}/);
   });
 
@@ -265,6 +278,10 @@ describe('Disconnect', () => {
   });
 
   it('says the posts stay on hold when the account needs reconnecting, since they are on hold already', () => {
+    // It is not connected, so the second button never says "Keep connected".
+    expect(disconnectQuestion(account({ state: 'needs_reconnecting' }), 'on_hold').keep).toBe('Keep it');
+    expect(disconnectQuestion(account({ state: 'needs_reconnecting' }), 0).keep).toBe('Keep it');
+    expect(disconnectQuestion(account(), 0).keep).toBe('Keep connected');
     expect(disconnectQuestion(account({ state: 'needs_reconnecting' }), 'on_hold').body).toBe('Its posts stay on hold, not deleted. Connect it again to schedule them.');
   });
 

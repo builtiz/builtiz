@@ -135,7 +135,7 @@ export function ConnectDialog({ asked }: { asked: OpenForm }) {
     }
   };
 
-  const problemSentence = problem ? problemWords(problem, problemHandle) : null;
+  const problemSentence = problem ? problemWords(problem, problemHandle, kind) : null;
   const fieldProblem = (field: 'handle' | 'password') =>
     about === field ? (
       <p id={problemId} role="alert" className="mt-1.5 text-body text-not-posted-foreground">

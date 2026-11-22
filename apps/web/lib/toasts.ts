@@ -4,8 +4,9 @@ import { toast, type ExternalToast } from 'sonner';
 import { toastMs } from './toast-time';
 
 /**
- * A message. Every message goes through here, so one of 2 or more sentences always stays at least 10 seconds
- * (lib/toast-time.ts).
+ * A message. Every message that goes away by itself goes through here, so one of 2 or more sentences always
+ * stays at least 10 seconds (lib/toast-time.ts). The two that stay until they are closed (`failureToast`, and the
+ * offer to update a post after leaving it) need no such rule.
  */
 export function say(message: string, options: ExternalToast = {}): void {
   toast(message, { ...options, duration: toastMs(message, options.duration) });

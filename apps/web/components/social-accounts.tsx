@@ -208,7 +208,7 @@ export function SocialAccountsScreen() {
       <AlertDialog open={asking !== null} onOpenChange={(open) => (open ? undefined : setAsking(null))}>
         <AlertDialogContent
           onCloseAutoFocus={(event) => {
-            // After Escape or "Keep connected" the keyboard goes back to that row's "…" button, which opened the
+            // After Escape or "Keep connected" ("Keep it") the keyboard goes back to that row's "…" button, which opened the
             // question through its menu. After Disconnect the row may be gone: the list takes it (`disconnect`).
             const id = askedFor.current;
             const back = !confirmed.current && id ? list.current?.querySelector<HTMLElement>(`[data-account="${CSS.escape(id)}"] [data-account-menu]`) : null;

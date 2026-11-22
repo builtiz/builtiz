@@ -91,8 +91,9 @@ export class PostsController {
     @Body() body: unknown,
     @Res({ passthrough: true }) response: { status(code: number): unknown },
   ): Promise<ApiPost> {
-    const nothing = 'Nothing was scheduled.';
-    const input = fields(body, `The request had no time in it. ${nothing} Send \`revision\` and \`publishAt\` as a JSON object.`);
+    const input = fields(body, 'The request had no time in it. Nothing was scheduled. Send `revision` and `publishAt` as a JSON object.');
+    // Post now is answered in its own words: the person pressed "Post now", not "Schedule".
+    const nothing = input.now === true ? 'Nothing was posted.' : 'Nothing was scheduled.';
     const revision = readRevision(input.revision, nothing);
     if (input.now !== undefined && input.publishAt !== undefined) {
       throw new BadRequestException(`Builtiz can post now or at a time. ${nothing} Send \`publishAt\` or \`now\`, not both.`);

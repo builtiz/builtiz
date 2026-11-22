@@ -16,7 +16,8 @@ import type { DraftSaver, Snapshot } from './draft-saver';
 import { NotThisAccount } from './owned-work';
 import { refuseTime, whenWithCity } from './schedule-times';
 import type { SocialAccount } from '@builtiz/contracts';
-import { FAILED_LINE, NO_SOCIAL_ACCOUNT, scheduledAgain, TEST_NETWORK_LINE } from './social-accounts';
+import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, PLACE_CHANGED, PLACE_CHANGED_NOW, placeFor, scheduledAgain, TEST_NETWORK_LINE } from './social-accounts';
+import type { Choices } from './social-account-choice';
 
 export { FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE };
 
@@ -26,8 +27,12 @@ export interface Place {
   network: PostNetwork;
 }
 
-/** What Schedule and Post now send: the saved revision, when, and the social account when one was chosen. */
-export type ScheduleInput = ({ revision: number; publishAt: string } | { revision: number; now: true }) & { socialAccountId?: string };
+/**
+ * What Schedule and Post now send: the saved revision, when, and where. `socialAccountId` is always sent: the
+ * social account the screen showed, or null when it showed the test network. It is never left out, so the API
+ * never chooses a place the screen did not name; when the accounts changed meanwhile, the API refuses.
+ */
+export type ScheduleInput = ({ revision: number; publishAt: string } | { revision: number; now: true }) & { socialAccountId: string | null };
 
 export interface ActionApi {
   /** At a time (`publishAt`), or now (`now`): posted a few seconds after the press, so Undo still works. */
@@ -46,6 +51,11 @@ export interface ActionDeps {
   now(): number;
   /** The sentence of a refusal, or `otherwise` when there was none (no answer). */
   sentenceOf(problem: unknown, otherwise: string): string;
+  /**
+   * The schedule call was refused or not answered: the social accounts may have changed in another tab, so the
+   * list is read again, quietly, and the chip then shows what is true.
+   */
+  scheduleRefused?(): void;
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; message: string };
@@ -100,15 +110,43 @@ export async function scheduleDraft(deps: ActionDeps, saver: SaverView, at: numb
   try {
     return { ok: true, value: await deps.api.schedule(saved.id, { revision: saved.revision, publishAt: new Date(at).toISOString(), ...placed(place) }) };
   } catch (problem) {
+    deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
   }
 }
 
 /**
- * The social account as the call names it: always the one the chip shows. It is left out only when the chip
- * shows the test network, which it does only when no account can be chosen, and the API then chooses the same.
+ * The social account as every schedule call names it: the one the screen shows, or null when it shows the test
+ * network. Never left out: a post must never go somewhere the screen did not name.
  */
-const placed = (place: Place | null): { socialAccountId?: string } => (place ? { socialAccountId: place.id } : {});
+export const placed = (place: Pick<Place, 'id'> | null): { socialAccountId: string | null } => ({ socialAccountId: place ? place.id : null });
+
+/** What the chip showed at the press: a social account's id (and its state), or null for the test network. Null as a whole: the chip was not there yet. */
+export type ShownPlace = { id: string | null; state?: SocialAccount['state'] } | null;
+
+/**
+ * Asked at the press of Schedule, Schedule again, Post now and the Calendar's "Schedule for …", with the social
+ * accounts just read: the place worked out from them (`placeFor`) must be the one the screen showed. When it is
+ * (`ok`), the post is sent there. When the chip was not there yet, or an account was connected, disconnected or
+ * now needs reconnecting meanwhile, nothing is sent: the sentence says so, and `place` is what the screen shows next.
+ */
+export function placeAtPress<T extends Pick<SocialAccount, 'id' | 'state'>>(input: {
+  shown: ShownPlace;
+  post: Pick<Post, 'state' | 'socialAccount'> | null;
+  accounts: readonly T[];
+  choices: Choices;
+  draftId: string | null;
+  picked?: string | null;
+  /** True for Post now: the sentence then says "Nothing was posted." */
+  now?: boolean;
+}): { ok: true; place: T | null } | { ok: false; place: T | null; message: string } {
+  const place = placeFor(input.post, input.accounts, input.choices, input.draftId, input.picked ?? null);
+  const shown = input.shown;
+  // The same account, and in the state the screen showed: one that now needs reconnecting would put the post on hold.
+  const same = shown !== null && shown.id === (place?.id ?? null) && (shown.state === undefined || place === null || shown.state === place.state);
+  if (same) return { ok: true, place };
+  return { ok: false, place, message: input.now ? PLACE_CHANGED_NOW : PLACE_CHANGED };
+}
 
 /** The message after Post now, for as long as Undo works. It names the network when the post has a social account. */
 export const POSTING_SOON = `Posting in ${POST_NOW_SECONDS} seconds.`;
@@ -166,6 +204,7 @@ export async function postNow(deps: ActionDeps, saver: SaverView, place: Place |
   try {
     return { ok: true, value: await deps.api.schedule(saved.id, { revision: saved.revision, now: true, ...placed(place) }) };
   } catch (problem) {
+    deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_POSTED} Try again.`) };
   }
 }
@@ -280,7 +319,9 @@ export function rowActions(postState: Post['state']): MenuAction[] {
 }
 
 /** The toast after Schedule, Change time or Update post: the post's time, with its city. */
-export function scheduledSentence(post: Pick<Post, 'publishAt'> & Partial<Pick<Post, 'state' | 'network'>>, zone: string, now: number): string {
+export function scheduledSentence(post: Pick<Post, 'publishAt'> & Partial<Pick<Post, 'state' | 'network' | 'problem'>>, zone: string, now: number): string {
+  // Its network blocks the account: a reconnect would not help, so none is promised.
+  if (post.state === 'on_hold' && post.problem === 'account_cannot_post') return `On hold. ${cannotPostWords(post.network ?? 'test').what}`;
   // Its social account needs reconnecting: the post waits for that, and "Scheduled" would promise too much.
   if (post.state === 'on_hold') return `On hold until you reconnect ${RULES[post.network ?? 'test'].name}. It then posts on ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
   // A post on a social account names its network; one on the test network appears nowhere, and names none.
@@ -289,7 +330,8 @@ export function scheduledSentence(post: Pick<Post, 'publishAt'> & Partial<Pick<P
 }
 
 /** What Post now answers when the post's social account needs reconnecting: it waits, and nothing is posted in 15 seconds. */
-export function heldInsteadOfPosting(post: Pick<Post, 'network'>): string {
+export function heldInsteadOfPosting(post: Pick<Post, 'network'> & Partial<Pick<Post, 'problem'>>): string {
+  if (post.problem === 'account_cannot_post') return `On hold. ${cannotPostWords(post.network).what} Nothing was posted.`;
   return `On hold until you reconnect ${RULES[post.network].name}. Nothing was posted.`;
 }
 
