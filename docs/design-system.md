@@ -32,7 +32,7 @@ Chosen 20 Nov 2026, with the reasons: Tailwind 4 for styling, shadcn/ui on Radix
 | Radius | 10px controls, 14px top bar, 16px cards | |
 | Shadow | `0 1px 2px rgba(27,29,34,0.05)` | Cards only |
 | Type | Schibsted Grotesk; `text-body` 13px, `text-lead` 15px, `text-title` 17px | Served from the app itself |
-| Sizes | `max-w-column` 680px, `max-w-card` 360px (the one card of a sign-in screen, and a dialog), `w-menu` 212px, `w-list` 320px, `min-h-pane-header` 52px | A screen uses a named size, not a one-off pixel value |
+| Sizes | `max-w-column` 680px, `max-w-card` 360px (the one card of a sign-in screen, and a dialog), `w-menu` 212px, `w-list` 320px, `w-tray` 208px (the drafts tray beside the Calendar), `min-h-pane-header` 52px | A screen uses a named size, not a one-off pixel value |
 | Theme | Light only | Airy was designed as a light look. A dark one is an open decision, not built. The base components' `dark:` styles apply only under a `.dark` class, which nothing sets, so a computer's own dark setting changes nothing |
 
 State is always a pastel pair plus words. Color alone never carries meaning.
@@ -53,8 +53,15 @@ Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary tex
 | `Skeleton` | `ui/skeleton.tsx` | Loading, in the shape of what is coming |
 | `PostEditor` | `post-editor.tsx` | Wherever a post's text is written |
 | `ScheduleSheet` | `schedule-sheet.tsx` (loaded on first open through `schedule-sheet-lazy.tsx`) | Choosing when a post posts: for Schedule and for Change time. Three quick choices with their real times, then a date and a time in 5-minute steps, in the account's zone, which it names by city. The blue button says the choice back ("Schedule for Sun, Nov 22, 9:00 AM"). A time that has passed is refused under the time. The chosen quick choice has a grey fill and a check mark, never colour alone. A dialog on a wide window, a sheet from the bottom on a narrow one; at most 90% of the screen high, scrolling inside, so the blue button is always reachable. On close the screen says where the keyboard goes, as the button that opened it may be gone. Its time rules are in `lib/schedule-times.ts` |
-| `PostList` | `post-list.tsx` | The Scheduled and Posted lists of Write: the time first ("Today, 4:05 PM"), the title, the start of the text, a state badge, and a "…" menu (Change time, Move to drafts). Scheduled is grouped Earlier, Today, Tomorrow, This week, Later; Posted is newest first |
-| `SettingsTimeZone` | `settings-time-zone.tsx` | The account's time zone in Settings: a list of every zone by city |
+| `CalendarScreen` | `calendar/calendar-screen.tsx` | The Calendar place: a toolbar (Today, ‹ ›, the range in words, the view switch, the zone named and linked to Settings, the one blue "New post"), then Day, Week, Month or List. A failed post puts one rose line on top. Its rules are in `lib/calendar-*.ts` |
+| `DayColumns` | `calendar/day-columns.tsx` | Week and Day: a column per day with posts as stacked cards in time order (no hour grid), the Now line on today, and from today on the suggested times as dashed marks and "Add post". Days stack on a narrow window |
+| `MonthView` | `calendar/month-view.tsx` | Month: full weeks, up to 3 chips a day, then "+N more" (opens the day). Under 640 px a day shows dots, and the chosen day's posts show under the month |
+| `PostCard`, `PostChip` | `calendar/post-card.tsx` | A post on the Calendar: time, state badge and words (card), or time and words in the state's fill (chip). Opens the post's draft; a scheduled one drags with a mouse |
+| `DraftsTray` | `calendar/drafts-tray.tsx` | Beside Week and Day from 1280 px: the drafts, to drag onto a day or a suggested time |
+| `DropDialog` | `calendar/drop-dialog.tsx` | After a draft is dropped: its words, the blue "Schedule for {time}" and "Keep as draft". The press is the approval |
+| `StateBadge` | `post-state.tsx` | A post's state, everywhere: Scheduled and Posting now lilac, Posted green, Failed rose, Checking grey (Builtiz is making sure; nothing for the person to do) |
+| `PostList` | `post-list.tsx` | The Scheduled and Posted lists, in the Calendar's List view: the time first ("Today, 4:05 PM"), the title, the start of the text, a state badge, and a "…" menu (Change time, Move to drafts). Scheduled is grouped Earlier, Today, Tomorrow, This week, Later; Posted is newest first |
+| `SettingsTimeZone` | `settings-time-zone.tsx` | The account's time zone in Settings: every zone with its offset and city ("GMT−08:00 · Los Angeles (America)"), from the furthest west. Saved once the choice rests, so arrow keys through the list save once |
 | `NotReady` | `not-ready.tsx` | A menu item whose screen is not built yet |
 | `SessionGate` | `session-gate.tsx` | Stands in front of every place: nothing of anyone's is drawn before Builtiz knows who is asking |
 | `AccountMenu` | `account-menu.tsx` | The signed-in person at the foot of the menu: their email, Settings, Sign out. The same control for everyone, so the menu stays a menu of places |
@@ -66,7 +73,8 @@ Measured contrast (20 Nov, WCAG formula): text on white 16.9 to 1, secondary tex
 | `AlertDialog` | `ui/alert-dialog.tsx` | A question before something that cannot be undone, with two buttons that name what they do. The card's width and padding, a `text-title` question, the quiet button for staying and the rose one for going on |
 | `Badge` (`posted`, `scheduled`, `needs-you`, `not-posted`) | `ui/badge.tsx` | Every state label |
 | `DropdownMenu` | `ui/dropdown-menu.tsx` | The "…" menu on a row |
-| `Tabs` | `ui/tabs.tsx` | Lists of one place side by side (Write: Drafts, Scheduled, Posted). One keyboard stop, arrow keys between tabs. The chosen tab is white on the grey track, with the card shadow. 44 px tall on a touch screen |
+| `NativeSelect` | `ui/native-select.tsx` | A choice from a long list (the time zone): the browser's own list, dressed as a field, 44 px on a touch screen |
+| `Tabs` | `ui/tabs.tsx` | Views of one place side by side (the Calendar's Day, Week, Month, List; List's Scheduled and Posted). One keyboard stop, arrow keys between tabs. The chosen tab is white on the grey track, with the card shadow. 44 px tall on a touch screen |
 | `Button` (`default`, `secondary`, `outline`, `destructive`) | `ui/button.tsx` | `default` is the blue main action. `secondary` is every other button. `outline` sits on a colored notice. `destructive` deletes |
 
 ## The post editor
@@ -82,11 +90,11 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 - **Writing has no boxes.** Where a person writes, the text sits on the page: a large title with no border, then the text. No field outlines and no visible "Title" or "Text" labels (the labels stay for screen readers). One calm column, about 680 pixels wide.
 - **Feedback sits where the eyes are.** The character count is right under the text, quiet until the limit is passed. Then it turns into a peach badge that says how many to cut, and the text past the limit is marked.
 - **Saving is quiet.** A small dot and one word at the top of the draft's pane: "Saved", "Saving…", "Not saved yet". It is seen, not read aloud, because it changes at every pause. A notice appears, and is read aloud, only when the person must act.
-- **The menu holds places, never the person's content.** It is the same on every screen and for every account, so it can be used without looking: Write, Approvals, This week, Social accounts. A place may show a small count. A person's own things (drafts, posts, accounts) are never listed in it: with 200 of them the menu would be a different menu for everyone, and it would move while they work.
+- **The menu holds places, never the person's content.** It is the same on every screen and for every account, so it can be used without looking: Write, Approvals, Calendar, Social accounts. A place may show a small count. A person's own things (drafts, posts, accounts) are never listed in it: with 200 of them the menu would be a different menu for everyone, and it would move while they work.
 - **The things you work on are one click away, inside their place.** A place with many items shows two panes on a wide window: the list stays on the left, the open item is on the right. The list has its own scroll and search, so it works with 5 items or 200. On a narrow window there is one pane at a time, with a way back.
 - **A long list comes in pages and groups.** 50 rows at a time with "Show more drafts", under the headings Today, This week and Older.
 - **A row says what and when, and holds its actions.** A list row shows the title, how long ago it was edited ("2 hours ago", which needs no time zone), the start of the text, and a "…" menu for its actions.
-- **One main action.** One blue button on a screen. Everything else is quiet.
+- **One main action.** One blue button on a screen. Everything else is quiet. A dialog is a screen of its own: while it is open its blue button is the one, and the screen behind is dimmed.
 - **Undo, not a question.** An action that can be undone happens at once, with one sentence and "Undo" for 10 seconds. A dialog is only for what truly cannot be undone. The first is signing out with unsaved text: the question names the action, and its two buttons name what they do ("Sign out and delete", "Stay signed in").
 - **A first visit is never empty.** With nothing yet, the screen opens ready to start: Write opens a blank draft with the cursor in it.
 - **A list is one stop for the keyboard.** Tab enters a list once; arrow keys, Home and End move inside it. The fields of a boxless page show focus with a line at their left.
