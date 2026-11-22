@@ -4,7 +4,11 @@ ALTER TABLE "posts" ALTER COLUMN "account_id" DROP DEFAULT;--> statement-breakpo
 -- sign-in), an account's id, or a made-up name (old load test runs). 'local' was the one person using
 -- Builtiz before sign-in, so those posts move to the oldest account. Any other name that is not an
 -- account moves to one new account with no owner, so no one else's post can go out from a real account.
--- Nothing is deleted.
+-- Nothing is deleted, but nothing moved here posts without a new approval: a moved post still waiting
+-- for its time is canceled, so its draft is back in Drafts. Posted ones are kept as history.
+UPDATE "posts" SET "status" = 'canceled'
+WHERE "status" IN ('scheduled', 'failed', 'unconfirmed')
+	AND NOT EXISTS (SELECT 1 FROM "accounts" a WHERE a."id"::text = "posts"."account_id");--> statement-breakpoint
 UPDATE "posts" SET "account_id" = (SELECT "id"::text FROM "accounts" ORDER BY "created_at", "id" LIMIT 1)
 WHERE "account_id" = 'local' AND EXISTS (SELECT 1 FROM "accounts");--> statement-breakpoint
 WITH made AS (
@@ -29,6 +33,7 @@ SELECT "draft_id", 'short', left("text", 10000) FROM "posts";--> statement-break
 ALTER TABLE "posts" ALTER COLUMN "draft_id" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "posts" ADD COLUMN "approved_at" timestamp (3) with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
 ALTER TABLE "posts" ADD COLUMN "canceled_at" timestamp (3) with time zone;--> statement-breakpoint
+UPDATE "posts" SET "canceled_at" = now() WHERE "status" = 'canceled';--> statement-breakpoint
 ALTER TABLE "posts" ADD CONSTRAINT "posts_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "posts" ADD CONSTRAINT "posts_draft_id_drafts_id_fk" FOREIGN KEY ("draft_id") REFERENCES "public"."drafts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "posts_draft_live_idx" ON "posts" USING btree ("draft_id") WHERE "posts"."status" <> 'canceled';--> statement-breakpoint

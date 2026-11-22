@@ -73,6 +73,11 @@ describe('migration 0004', () => {
       expect(byText['from before sign-in']).toBe(owned);
       expect(byText['already an account']).toBe(owned);
       expect(byText['from a load test']).not.toBe(owned);
+      // Nothing moved posts without a new approval: the waiting one is canceled, the posted one kept.
+      const states = await client.query(`select text, status, canceled_at is not null as canceled from posts order by text`);
+      const status = Object.fromEntries(states.rows.map((r: { text: string; status: string }) => [r.text, r.status]));
+      expect(status).toEqual({ 'already an account': 'failed', 'from a load test': 'canceled', 'from before sign-in': 'posted' });
+      expect(states.rows.find((r: { text: string }) => r.text === 'from a load test').canceled).toBe(true);
       const members = await client.query(`select count(*)::int as n from memberships where account_id = $1`, [byText['from a load test']]);
       expect(members.rows[0].n).toBe(0);
       const zone = await client.query(`select time_zone from accounts`);
