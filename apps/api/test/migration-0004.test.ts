@@ -52,16 +52,18 @@ describe('migration 0004', () => {
         `insert into posts (account_id, text, status, publish_at) values
            ('local', 'from before sign-in', 'posted', now() - interval '1 day'),
            ('account-7', 'from a load test', 'scheduled', now() + interval '1 day'),
+           ('local', 'reply lost', 'unconfirmed', now() - interval '1 hour'),
            ($1, 'already an account', 'failed', now())`,
         [owned],
       );
+      await client.query(`update posts set created_at = now() - interval '2 days'`);
       await runMigrations(url);
 
       const { rows } = await client.query(
         `select p.text, p.account_id::text as account, d.account_id::text as draft_account, t.text as draft_text, p.approved_at is not null as approved
            from posts p join drafts d on d.id = p.draft_id join draft_texts t on t.draft_id = d.id order by p.text`,
       );
-      expect(rows).toHaveLength(3);
+      expect(rows).toHaveLength(4);
       for (const row of rows as Array<Record<string, unknown>>) {
         expect(row.draft_text).toBe(row.text);
         expect(row.draft_account).toBe(row.account);
@@ -76,8 +78,10 @@ describe('migration 0004', () => {
       // Nothing moved posts without a new approval: the waiting one is canceled, the posted one kept.
       const states = await client.query(`select text, status, canceled_at is not null as canceled from posts order by text`);
       const status = Object.fromEntries(states.rows.map((r: { text: string; status: string }) => [r.text, r.status]));
-      expect(status).toEqual({ 'already an account': 'failed', 'from a load test': 'canceled', 'from before sign-in': 'posted' });
-      expect(states.rows.find((r: { text: string }) => r.text === 'from a load test').canceled).toBe(true);
+      expect(status).toEqual({ 'already an account': 'failed', 'from a load test': 'canceled', 'from before sign-in': 'posted', 'reply lost': 'unconfirmed' });
+      // Canceled at the time it was made, so Undo (within a minute of a person's own Move to drafts) never brings it back.
+      const old = await client.query(`select canceled_at < now() - interval '1 hour' as long_ago from posts where text = 'from a load test'`);
+      expect(old.rows[0].long_ago).toBe(true);
       const members = await client.query(`select count(*)::int as n from memberships where account_id = $1`, [byText['from a load test']]);
       expect(members.rows[0].n).toBe(0);
       const zone = await client.query(`select time_zone from accounts`);
