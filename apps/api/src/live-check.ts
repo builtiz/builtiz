@@ -1,4 +1,4 @@
-import { connectors, type Outcome } from '@builtiz/connectors';
+import { ConnectRefused, connectors, type Outcome } from '@builtiz/connectors';
 import { guardedHttp, resolveTxt } from './networks/guarded-http.js';
 
 /**
@@ -12,7 +12,10 @@ import { guardedHttp, resolveTxt } from './networks/guarded-http.js';
  */
 const handle = process.env.BLUESKY_HANDLE;
 const password = process.env.BLUESKY_APP_PASSWORD;
-if (!handle || !password) throw new Error('Set BLUESKY_HANDLE and BLUESKY_APP_PASSWORD (an app password, never the main password).');
+if (!handle || !password) {
+  console.log('Set BLUESKY_HANDLE and BLUESKY_APP_PASSWORD (an app password, never the main password). Nothing was posted.');
+  process.exit(2);
+}
 const devUrl = process.env.BLUESKY_DEV_URL;
 const connector = connectors(devUrl ? { bluesky: { handleLookupUrl: devUrl, plcUrl: `${devUrl}/plc` } } : {}).bluesky;
 const base = { http: guardedHttp({ allowLocal: Boolean(devUrl) }), resolveTxt, now: () => new Date() };
@@ -24,14 +27,25 @@ const step = (name: string, ok: boolean, note = '') => {
 };
 const said = (outcome: Outcome) => (outcome.kind === 'posted' ? outcome.url : `${outcome.kind}: ${outcome.detail}`);
 
-const { account, secrets } = await connector.connect({ handle, password }, base);
+/** One line about an error, never its stack. The connector's messages hold the network's own words, never a password or a pass. */
+const why = (error: unknown) => (error instanceof ConnectRefused ? `${error.problem}: ${error.message}` : error instanceof Error ? error.message : 'unknown');
+
+let connected;
+try {
+  connected = await connector.connect({ handle, password }, base);
+} catch (error) {
+  step('connect with the handle and the app password', false, why(error));
+  console.log('\nNothing was posted.');
+  process.exit(1);
+}
+const { account, secrets } = connected;
 step('connect with the handle and the app password', true, `@${account.handle}, server ${new URL(account.serverUrl).host}`);
 const ctx = { ...base, account, secrets };
 const key = connector.newPostKey();
 const text = `Builtiz live check ${new Date().toISOString()}. This post is deleted right away. https://builtiz.com #test`;
 try {
   const prepared = await connector.prepare(ctx, { text });
-  step('prepare (links, hashtags, link preview)', 'prepared' in prepared, 'prepared' in prepared ? '' : `${prepared.kind}: ${prepared.detail}`);
+  step('prepare (links, hashtags, link preview)', 'prepared' in prepared, 'prepared' in prepared ? `preview: ${'embed' in (prepared.prepared.record as object) ? 'yes' : 'no'}` : `${prepared.kind}: ${prepared.detail}`);
   if (!('prepared' in prepared)) throw new Error('prepare was refused');
   const first = await connector.publish(ctx, prepared.prepared, key);
   step('post once with a key Builtiz chose', first.kind === 'posted', said(first));
@@ -40,19 +54,21 @@ try {
   // and Builtiz must not read it as "failed, send again": unclear (to be checked) or refused are both safe.
   const second = await connector.publish(ctx, prepared.prepared, key);
   step('send the same key again: no second post, and not read as posted', second.kind === 'unknown' || second.kind === 'rejected', said(second));
-  step('the post is still there, once', (await connector.findPost(ctx, key)) !== 'absent');
+  step('the post is still there, under its one key', (await connector.findPost(ctx, key)) !== 'absent');
   step('a key that was never used reads as absent', (await connector.findPost(ctx, connector.newPostKey())) === 'absent');
   const renewed = await connector.refresh(account, secrets, base);
   step('renew the sign-in', Boolean(renewed.accessJwt && renewed.refreshJwt));
   ctx.secrets = renewed;
+} catch (error) {
+  step('the run stopped early', false, why(error));
 } finally {
   try {
     await connector.deletePost?.(ctx, key);
     step('delete the test post', (await connector.findPost(ctx, key)) === 'absent');
   } catch (error) {
-    step('delete the test post', false, error instanceof Error ? error.message : 'unknown');
+    step('delete the test post', false, `${why(error)}. Delete it by hand on Bluesky if it is there`);
   }
-  await connector.signOut(account, ctx.secrets, base);
+  await connector.signOut(account, ctx.secrets, base).catch(() => undefined);
 }
 console.log(failed === 0 ? '\nEvery step passed.' : `\n${failed} step${failed === 1 ? '' : 's'} failed.`);
 process.exitCode = failed === 0 ? 0 : 1;
