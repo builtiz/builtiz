@@ -59,10 +59,15 @@ function nowScheduled(post: Post): void {
 
 /**
  * After Schedule: the fact and the time, and Undo for 30 seconds. `show` adds "Show in Calendar", which opens the
- * Calendar on the post's day.
+ * Calendar on the post's day. `failedBefore`: the draft's earlier post, which failed and is now set aside: it
+ * leaves the Failed list and the Calendar, and the draft was not in Drafts, so Drafts counts no fewer.
  */
-export function scheduled(post: Post, zone: string, owner: string | null, show?: () => void): void {
-  nowScheduled(post);
+export function scheduled(post: Post, zone: string, owner: string | null, show?: () => void, failedBefore?: string | null): void {
+  if (failedBefore) {
+    postRemoved(failedBefore);
+    postChanged(post, true);
+    setOpenDraftPost(post.draftId, post);
+  } else nowScheduled(post);
   const deps = actionsFor(owner);
   toast(scheduledSentence(post, zone, Date.now()), {
     duration: UNDO_MS,

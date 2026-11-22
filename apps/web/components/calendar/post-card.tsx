@@ -103,7 +103,8 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
         <DropdownMenuContent align="end">
           <DropdownMenuItem asChild>
             <Link href={actions.postHref(post.draftId)} scroll={false}>
-              Open
+              {/* A failed post is opened to pick a time and schedule it again. */}
+              {menu.includes('schedule_again') ? 'Schedule again' : 'Open'}
             </Link>
           </DropdownMenuItem>
           {menu.includes('change_time') ? <DropdownMenuItem onSelect={() => actions.changeTime(post)}>Change time</DropdownMenuItem> : null}

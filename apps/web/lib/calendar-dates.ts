@@ -308,7 +308,7 @@ export const CANNOT_MOVE: Record<Exclude<PostSummary['state'], 'scheduled'>, str
   posted: "This post was already posted, so it can't be moved.",
   posting: 'Builtiz is posting this now. Nothing was changed.',
   checking: 'Builtiz is posting this now. Nothing was changed.',
-  failed: 'This post failed. Nothing was posted. Move it to drafts to schedule it again.',
+  failed: 'This post failed, so nothing was posted. Open it to schedule it again.',
 };
 export const DAY_PASSED = 'That day has passed. Nothing was changed.';
 export const SAME_DAY = "It's already on that day. Drop it on a suggested time, or open it to change the time.";

@@ -126,14 +126,18 @@ export async function undoMoveToDrafts(deps: ActionDeps, postId: string): Promis
   }
 }
 
-export type MainAction = 'schedule' | 'update' | 'change_time' | null;
-export type MenuAction = 'change_time' | 'move_to_drafts';
+export type MainAction = 'schedule' | 'schedule_again' | 'update' | 'change_time' | null;
+export type MenuAction = 'schedule_again' | 'change_time' | 'move_to_drafts';
+
+/** The line over a failed post's date and time: what happened, whether anything was posted, and what to do. */
+export const FAILED_LINE = 'This post failed, so nothing was posted. Pick a time and schedule it again.';
 
 /** What the open draft's pane offers: one blue button, the "…" menu, and whether the post lacks the newest words. */
 export function paneActions(snapshot: Pick<Snapshot, 'text' | 'post'>): { main: MainAction; menu: MenuAction[]; changed: boolean } {
   const { post } = snapshot;
   if (!post) return { main: 'schedule', menu: [], changed: false };
-  if (post.state === 'failed') return { main: null, menu: ['move_to_drafts'], changed: false };
+  // A failed post is scheduled again in one press, from the words on screen: no trip through Drafts first.
+  if (post.state === 'failed') return { main: 'schedule_again', menu: ['move_to_drafts'], changed: false };
   if (post.state !== 'scheduled') return { main: null, menu: [], changed: false };
   // Compared with the words on screen, so the line appears as the person types, before the save.
   const changed = post.text !== snapshot.text;
@@ -143,7 +147,7 @@ export function paneActions(snapshot: Pick<Snapshot, 'text' | 'post'>): { main: 
 /** What a row of the Scheduled list offers in its "…" menu. */
 export function rowActions(postState: Post['state']): MenuAction[] {
   if (postState === 'scheduled') return ['change_time', 'move_to_drafts'];
-  if (postState === 'failed') return ['move_to_drafts'];
+  if (postState === 'failed') return ['schedule_again', 'move_to_drafts'];
   return [];
 }
 
@@ -160,7 +164,6 @@ export function movedSentence(post: Pick<Post, 'publishAt'>, zone: string, now: 
 /** The toast when Schedule found the draft already had a post: what is true, and that nothing was done. No Undo. */
 export function alreadyScheduledSentence(post: Pick<Post, 'state' | 'publishAt'>, zone: string, now: number): string {
   if (post.state === 'posted' || post.state === 'posting' || post.state === 'checking') return 'This draft was already posted. Nothing was scheduled.';
-  if (post.state === 'failed') return 'This draft was already scheduled, and that post failed. Nothing was posted. Move it to drafts to schedule it again.';
   return `This draft was already scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}. Nothing was changed.`;
 }
 
@@ -177,21 +180,20 @@ export interface PostPane {
 
 /**
  * What the pane shows for the open draft's post in each state. While it is scheduled the draft is edited, and
- * Update post sends the words. Once it is posting, checking, posted or failed, the words that went (or were meant
+ * Update post sends the words; a failed one is edited the same way and scheduled again. Once it is posting, checking or posted, the words that went (or were meant
  * to go) are the post's, shown read-only: newer words typed in the draft are named as not posted, never shown
  * under "Posted" as if they were.
  */
 export function postPane(snapshot: Pick<Snapshot, 'text' | 'post'>): PostPane {
   const { post, text } = snapshot;
-  if (!post || post.state === 'scheduled') return { editable: true, text, unposted: null, copy: false };
+  // A failed post never posted: its draft is edited and scheduled again, like any draft.
+  if (!post || post.state === 'scheduled' || post.state === 'failed') return { editable: true, text, unposted: null, copy: false };
   const differs = post.text !== text;
   if (!differs) return { editable: false, text: post.text, unposted: null, copy: false };
   const unposted =
     post.state === 'posted'
       ? 'The earlier version was posted. Your changes were not.'
-      : post.state === 'failed'
-        ? 'These changes were not posted.'
-        : 'Builtiz is posting the earlier version. Your changes were not added.';
+      : 'Builtiz is posting the earlier version. Your changes were not added.';
   return { editable: false, text: post.text, unposted, copy: true };
 }
 

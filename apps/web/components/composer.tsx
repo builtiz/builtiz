@@ -19,7 +19,7 @@ import { nextFreeTime } from '../lib/next-free-time';
 import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { toast } from 'sonner';
-import { paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, TEST_NETWORK_LINE, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
+import { paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, FAILED_LINE, TEST_NETWORK_LINE, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
 import { whenWithCity, type LocalTime } from '../lib/schedule-times';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { theSession } from '../lib/session-store';
@@ -107,12 +107,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       } catch {
         return "Builtiz couldn't save your time zone, so nothing was scheduled. Try again.";
       }
+      // Schedule again: the draft's earlier post failed, and the API sets it aside for the new one.
+      const before = saver.snapshot().post;
+      const failedBefore = before?.state === 'failed' ? before.id : null;
       const result = await scheduleDraft(actionsFor(owner), saver, at);
       if (!result.ok) return result.message;
       const post = result.value.post;
       if (result.value.existed) alreadyScheduled(post, accountZone);
       // Over the Calendar the new card is already in view: no "Show in Calendar".
-      else scheduled(post, accountZone, owner, panel ? undefined : () => router.push(addressOf('week', dayOf(Date.parse(post.publishAt), accountZone))));
+      else scheduled(post, accountZone, owner, panel ? undefined : () => router.push(addressOf('week', dayOf(Date.parse(post.publishAt), accountZone))), failedBefore);
       panel?.onScheduled(post);
       return null;
     },
@@ -318,7 +321,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               Delete draft
             </Button>
           ) : null}
-          {post && post.state === 'scheduled' ? (
+          {post && (post.state === 'scheduled' || post.state === 'failed') ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button ref={menuButton} variant="ghost" size="icon" aria-label="More for this post" className="pointer-coarse:size-11">
@@ -332,10 +335,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           ) : null}
         </div>
       </div>
-      {post ? <PostLine post={post} zone={zone.shown} onMoveToDrafts={onMoveToDrafts} /> : null}
-      {offered.main === 'schedule' || post?.state === 'scheduled' ? (
+      {post ? <PostLine post={post} zone={zone.shown} /> : null}
+      {offered.main === 'schedule' || offered.main === 'schedule_again' || post?.state === 'scheduled' ? (
         <ScheduleRow
           key={post ? `${post.id} ${post.publishAt}` : 'new'}
+          again={offered.main === 'schedule_again'}
           zone={zone.shown}
           askedAt={askedAt}
           post={post?.state === 'scheduled' ? post : null}
@@ -485,7 +489,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 }
 
 /** Where the draft's post is: its state and time, and whether it lacks the newest words. */
-function PostLine({ post, zone, onMoveToDrafts }: { post: Post; zone: string; onMoveToDrafts: () => void }) {
+function PostLine({ post, zone }: { post: Post; zone: string }) {
   const now = Date.now();
   // The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9).
   const when = whenWithCity(Date.parse(post.publishAt), zone, now);
@@ -502,10 +506,7 @@ function PostLine({ post, zone, onMoveToDrafts }: { post: Post; zone: string; on
       {post.state === 'failed' ? (
         <>
           <StateBadge state="failed" />
-          <span>Nothing was posted. Move it to drafts to schedule it again.</span>
-          <Button variant="secondary" size="sm" onClick={onMoveToDrafts}>
-            Move to drafts
-          </Button>
+          <span>{FAILED_LINE}</span>
         </>
       ) : null}
       {post.state === 'posted' ? (
@@ -532,6 +533,7 @@ function ScheduleRow({
   zone,
   askedAt,
   post,
+  again,
   wordsChanged,
   busy,
   refused,
@@ -545,6 +547,8 @@ function ScheduleRow({
   askedAt: number | null;
   /** The scheduled post, or null for a draft not scheduled yet. */
   post: Post | null;
+  /** True for a draft whose post failed: it is scheduled like a new draft, and the button says "Schedule again". */
+  again?: boolean;
   /** True when the draft's words differ from the scheduled post's. */
   wordsChanged: boolean;
   busy: boolean;
@@ -598,7 +602,7 @@ function ScheduleRow({
     setProblem(await onUpdate(asked.timeChanged ? asked.at : null));
   };
 
-  const label = post ? (busy ? 'Updating…' : 'Update post') : busy ? 'Scheduling…' : 'Schedule';
+  const label = post ? (busy ? 'Updating…' : 'Update post') : busy ? 'Scheduling…' : again ? 'Schedule again' : 'Schedule';
   return (
     <div className="flex flex-col gap-1.5 border-b px-4 py-2.5">
       <div className="flex flex-wrap items-end gap-2">

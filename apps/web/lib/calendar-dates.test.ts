@@ -246,7 +246,7 @@ describe('a drag always answers', () => {
     expect(cannotMove({ state: 'posted' })).toBe("This post was already posted, so it can't be moved.");
     expect(cannotMove({ state: 'posting' })).toBe('Builtiz is posting this now. Nothing was changed.');
     expect(cannotMove({ state: 'checking' })).toBe('Builtiz is posting this now. Nothing was changed.');
-    expect(cannotMove({ state: 'failed' })).toBe('This post failed. Nothing was posted. Move it to drafts to schedule it again.');
+    expect(cannotMove({ state: 'failed' })).toBe('This post failed, so nothing was posted. Open it to schedule it again.');
   });
 
   it('a post that cannot move says why wherever it is released, and no place lights up for it', () => {

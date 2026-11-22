@@ -213,11 +213,11 @@ describe('what the open draft offers', () => {
     expect(paneActions({ text: 'Hello again', post: post() })).toEqual({ main: 'update', menu: ['change_time', 'move_to_drafts'], changed: true });
   });
 
-  it('is only Move to drafts for a failed post, and nothing once posting started', () => {
-    expect(paneActions({ text: 'Hello', post: post({ state: 'failed' }) }).menu).toEqual(['move_to_drafts']);
+  it('is Schedule again for a failed post, and nothing once posting started', () => {
+    expect(paneActions({ text: 'Hello', post: post({ state: 'failed' }) })).toEqual({ main: 'schedule_again', menu: ['move_to_drafts'], changed: false });
     for (const state of ['posting', 'checking', 'posted'] as const) expect(paneActions({ text: 'x', post: post({ state }) })).toEqual({ main: null, menu: [], changed: false });
     expect(rowActions('scheduled')).toEqual(['change_time', 'move_to_drafts']);
-    expect(rowActions('failed')).toEqual(['move_to_drafts']);
+    expect(rowActions('failed')).toEqual(['schedule_again', 'move_to_drafts']);
     expect(rowActions('posting')).toEqual([]);
   });
 
@@ -246,8 +246,12 @@ describe('what the pane shows for a post in each state', () => {
     expect(postPane({ text: 'Hello again', post: post() })).toEqual({ editable: true, text: 'Hello again', unposted: null, copy: false });
   });
 
-  it('is the post\'s own words, read-only, once posting started or failed', () => {
-    for (const state of ['posting', 'checking', 'posted', 'failed'] as const) {
+  it('a failed post never posted: its draft is edited and scheduled again', () => {
+    expect(postPane({ text: 'Hello, edited', post: post({ state: 'failed' }) })).toEqual({ editable: true, text: 'Hello, edited', unposted: null, copy: false });
+  });
+
+  it('is the post\'s own words, read-only, once posting started', () => {
+    for (const state of ['posting', 'checking', 'posted'] as const) {
       expect(postPane({ text: 'Hello', post: post({ state }) })).toEqual({ editable: false, text: 'Hello', unposted: null, copy: false });
     }
   });
@@ -257,7 +261,6 @@ describe('what the pane shows for a post in each state', () => {
     expect(newer('posted')).toEqual({ editable: false, text: 'Hello', unposted: 'The earlier version was posted. Your changes were not.', copy: true });
     expect(newer('posting').unposted).toBe('Builtiz is posting the earlier version. Your changes were not added.');
     expect(newer('checking').unposted).toBe('Builtiz is posting the earlier version. Your changes were not added.');
-    expect(newer('failed')).toEqual({ editable: false, text: 'Hello', unposted: 'These changes were not posted.', copy: true });
   });
 
   it('keeps the line when an edit raced the post: the change badge goes, the outcome stays', () => {
@@ -305,5 +308,21 @@ describe('leaving a scheduled post with something it does not have', () => {
     // The words went in, the time was refused: the post with the new words is answered, and the sentence.
     const late = setUp({ changeTime: async () => Promise.reject(new Refused("This post's time changed somewhere else. Nothing was changed.")) });
     expect(await updateAfterLeaving(late.deps, { postId: 'p1', revision: 7, time: { at: OTHER, from: '' } })).toEqual({ post: post(), problem: "This post's time changed somewhere else. Nothing was changed." });
+  });
+});
+
+describe('scheduling again after a post failed', () => {
+  it('schedules the draft of a failed post like any draft, from the saved revision', async () => {
+    const { deps, calls } = setUp();
+    const failed = saver({ post: post({ state: 'failed' }) });
+    const result = await scheduleDraft(deps, failed, LATER);
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual([`schedule d1 3 ${new Date(LATER).toISOString()}`]);
+  });
+
+  it('shows the API sentence as given while a late post could still arrive', async () => {
+    const wait = 'Builtiz is still making sure this post was not posted. Nothing was scheduled. Try again in 15 minutes.';
+    const { deps } = setUp({ schedule: async () => Promise.reject(new Refused(wait)) });
+    expect(await scheduleDraft(deps, saver({ post: post({ state: 'failed' }) }), LATER)).toEqual({ ok: false, message: wait });
   });
 });
