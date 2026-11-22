@@ -47,7 +47,7 @@ const FIELD = '-ml-3.5 border-l-2 border-transparent pl-3 transition-colors dura
  * The open draft: a title and a text on a page with no boxes. The saving
  * rules live in lib/draft-saver.ts; this file only shows what the saver says.
  */
-export function Composer({ draftId }: { draftId?: string }) {
+export function Composer({ draftId, startAt }: { draftId?: string; startAt?: number | null }) {
   const router = useRouter();
   const { saver, draft } = useDraftSaver(draftId);
   const [deleting, setDeleting] = useState(false);
@@ -64,12 +64,8 @@ export function Composer({ draftId }: { draftId?: string }) {
   const [owner] = useState(() => theSession().account());
   const zone = useTimeZone();
   const [sheet, setSheet] = useState<'schedule' | 'change_time' | null>(null);
-  /** The time a suggested time in the Calendar asked for (`?at=`), read once when the draft opens. */
-  const [askedAt] = useState<number | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const asked = Date.parse(new URLSearchParams(window.location.search).get('at') ?? '');
-    return Number.isNaN(asked) ? null : asked;
-  });
+  /** The time a suggested time in the Calendar asked for, kept from when the draft opened. */
+  const [askedAt] = useState<number | null>(() => startAt ?? null);
   /** The time the blue Schedule button offers, which "Change time" opens the sheet on. */
   const offeredAt = useRef<number | null>(null);
   const [scheduling, setScheduling] = useState(false);

@@ -97,6 +97,7 @@
   --container-card: 22.5rem; /* 360px: the one card of a sign-in screen */
   --spacing-menu: 13.25rem; /* 212px: the side menu */
   --spacing-list: 20rem; /* 320px: the list pane of a place */
+  --spacing-tray: 13rem; /* 208px: the drafts tray beside the Calendar */
   --spacing-pane-header: 3.25rem; /* 52px: the strip at the top of a pane */
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8); /* 8px: small buttons */
@@ -138,6 +139,7 @@
 @media (pointer: coarse) {
   [data-slot='button'],
   [data-slot='input'],
+  [data-slot='native-select'],
   [data-slot='dropdown-menu-item'],
   [data-slot='dropdown-menu-trigger'],
   [data-slot='menu-link'],

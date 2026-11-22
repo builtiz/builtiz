@@ -1,7 +1,6 @@
-import { NotReady } from '@/components/not-ready';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'This week' };
-
+/** "This week" became the Calendar (21 Nov 2026). An old link opens it. */
 export default function Week() {
-  return <NotReady title="This week">Here you will see the posts of your week.</NotReady>;
+  redirect('/calendar');
 }

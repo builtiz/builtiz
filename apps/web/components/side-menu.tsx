@@ -8,7 +8,7 @@ import { AccountMenu } from './account-menu';
 const ITEMS = [
   { href: '/', label: 'Write' },
   { href: '/approvals', label: 'Approvals' },
-  { href: '/week', label: 'This week' },
+  { href: '/calendar', label: 'Calendar' },
   { href: '/social-accounts', label: 'Social accounts' },
 ] as const;
 
