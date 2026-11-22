@@ -7,7 +7,7 @@ import { useState, type KeyboardEvent } from 'react';
 import { addPostTime, dateWords, isPastDay, nowLineAt, showsSuggestions, suggestedTimes, weekdayWords, type Drop } from '../../lib/calendar-dates';
 import { rowAfterKey } from '../../lib/draft-list';
 import { timeWords, whenWords } from '../../lib/schedule-times';
-import { dropTarget, type DragControl } from './drag';
+import { dropPlace, type DragControl } from './drag';
 import { PostCard, type Roving } from './post-card';
 
 /** The address of a new post at a time: the composer's Schedule button offers that time. */
@@ -42,7 +42,6 @@ const ADD = 'add';
 const HEAD = 'head';
 
 function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, drag }: Common & { date: string; wide?: boolean; onOpenDay?: (date: string) => void }) {
-  const [over, setOver] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const past = isPastDay(date, today);
   const isToday = date === today;
@@ -51,7 +50,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
   // Posts and suggested times, in time order; the Now line goes between them on today.
   const items = [...posts.map((post) => ({ at: Date.parse(post.publishAt), post })), ...slots.map((at) => ({ at, post: null }))].sort((a, b) => a.at - b.at);
   const nowAt = isToday ? nowLineAt(items.map((item) => ({ publishAt: new Date(item.at).toISOString() })), now) : -1;
-  const target = dropTarget(drag, { kind: 'day', date }, !past, setOver);
+  const target = dropPlace(drag, { kind: 'day', date }, !past);
   const count = posts.length === 1 ? '1 post' : `${posts.length} posts`;
 
   const keyOf = (item: (typeof items)[number]) => (item.post ? item.post.id : `slot-${item.at}`);
@@ -73,7 +72,6 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
     <li
       {...target}
       onKeyDown={onKeyDown}
-      data-over={over ? '' : undefined}
       className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1.5 transition-colors duration-150 data-over:bg-accent data-over:ring-2 data-over:ring-ring ${past ? 'bg-background/60' : 'bg-background'}`}
     >
       <DayHeading date={date} today={today} isToday={isToday} past={past} wide={wide} count={count} onOpenDay={onOpenDay} roving={roving(HEAD)} />
@@ -81,7 +79,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
         <div key={keyOf(item)} className="contents">
           {index === nowAt ? <NowLine /> : null}
           {item.post ? (
-            <PostCard post={item.post} zone={zone} long={wide} drag={drag} roving={roving(keyOf(item))} />
+            <PostCard post={item.post} zone={zone} long={wide} isToday={isToday} drag={drag} roving={roving(keyOf(item))} />
           ) : (
             <SuggestedTime at={item.at} zone={zone} now={now} drag={drag} roving={roving(keyOf(item))} />
           )}
@@ -95,7 +93,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
           data-key={ADD}
           tabIndex={roving(ADD).tabIndex}
           onFocus={roving(ADD).onFocus}
-          className="mt-auto flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
+          className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
         >
           <Plus aria-hidden="true" className="size-3.5" />
           Add post
@@ -177,8 +175,7 @@ function NowLine() {
 
 /** A suggested time: a dashed mark that starts a post at that time. A post or a draft can be dropped on it to take the time. */
 function SuggestedTime({ at, zone, now, drag, roving }: { at: number; zone: string; now: number; drag: DragControl; roving: Roving }) {
-  const [over, setOver] = useState(false);
-  const target = dropTarget(drag, { kind: 'time', at } satisfies Drop, true, setOver);
+  const target = dropPlace(drag, { kind: 'time', at } satisfies Drop, true);
   return (
     <Link
       href={newPostAt(at)}
@@ -187,7 +184,6 @@ function SuggestedTime({ at, zone, now, drag, roving }: { at: number; zone: stri
       tabIndex={roving.tabIndex}
       onFocus={roving.onFocus}
       {...target}
-      data-over={over ? '' : undefined}
       className="flex items-center gap-1 rounded-lg border border-dashed border-input-edge/60 px-2 py-1.5 text-xs text-ink-secondary transition-colors duration-150 outline-none hover:border-input-edge hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-over:border-primary data-over:bg-card data-over:text-foreground pointer-coarse:min-h-11"
     >
       <Plus aria-hidden="true" className="size-3.5" />

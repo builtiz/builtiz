@@ -139,6 +139,18 @@ export function refuseTime(instant: number, now: number): string | null {
   return null;
 }
 
+export const CHOOSE_TIME = 'Choose a date and a time.';
+
+/**
+ * A date and a time typed in the composer's two fields: the moment they mean, and why it cannot be used (as a
+ * sentence), or null when it can.
+ */
+export function readFields(local: LocalTime, zone: string, now: number): { at: number | null; refusal: string | null } {
+  const at = fromLocal(local, zone);
+  if (at === null) return { at: null, refusal: CHOOSE_TIME };
+  return { at, refusal: refuseTime(at, now) };
+}
+
 /** Days from one calendar date to another (`2026-11-21` to `2026-11-22` is 1). */
 function daysBetween(from: string, to: string): number {
   const day = (value: string) => {

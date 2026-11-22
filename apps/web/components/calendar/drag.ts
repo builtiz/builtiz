@@ -1,49 +1,38 @@
 import type { PostSummary } from '@builtiz/contracts';
-import type { DragEvent } from 'react';
-import type { Drop } from '../../lib/calendar-dates';
+import type { MouseEvent, PointerEvent } from 'react';
+import { dropKey, type Drop } from '../../lib/calendar-dates';
 
 /** What is being dragged on the Calendar: a scheduled post, or a draft from the tray. */
-export type Dragged = { kind: 'post'; post: PostSummary } | { kind: 'draft'; id: string };
+export type Dragged = { kind: 'post'; post: PostSummary } | { kind: 'draft'; id: string; words: string };
 
-/** The Calendar's drag, handed to each view. `enabled` is false on a touch screen: posts move with Change time there. */
+/**
+ * The Calendar's drag, handed to each view (use-drag.tsx; the rules are in lib/pointer-drag.ts). `enabled` is false
+ * on a touch screen: posts move with the card's "…" menu there.
+ */
 export interface DragControl {
   enabled: boolean;
-  /** What is dragged, as drawn (one frame late, for the faded card). */
+  /** What is dragged, once the pointer has moved far enough. */
   dragged: Dragged | null;
-  /** What is dragged at this moment: drops read this, never the drawn state. */
-  current(): Dragged | null;
-  start(dragged: Dragged, event: DragEvent): void;
-  end(): void;
-  drop(target: Drop): void;
+  /** The key of the drop place under the pointer. */
+  over: string | null;
+  press(item: Dragged, event: PointerEvent): void;
+  /** For the click that follows a drag: it must not open the card. */
+  swallowClick(event: MouseEvent): void;
 }
 
-/** Starts a drag: the browser needs some data to drag at all, and shows a move, not a copy. */
-export function beginDrag(event: DragEvent, id: string): void {
-  event.dataTransfer.effectAllowed = 'move';
-  event.dataTransfer.setData('text/plain', id);
+/** A drag that does nothing, where things only open (the drafts sheet). */
+export const NO_DRAG: DragControl = { enabled: false, dragged: null, over: null, press: () => undefined, swallowClick: () => undefined };
+
+/** What makes a card or a tray draft something to drag. The browser's own link drag is turned off. */
+export function dragSource(drag: DragControl, item: Dragged, movable: boolean) {
+  const base = { draggable: false, onDragStart: (event: { preventDefault(): void }) => event.preventDefault() };
+  if (!movable) return base;
+  return { ...base, onPointerDown: (event: PointerEvent) => drag.press(item, event), onClickCapture: drag.swallowClick };
 }
 
-/** The handlers that make an element a place to drop on, when the thing dragged may land there. */
-export function dropTarget(drag: DragControl, target: Drop, allowed: boolean, setOver: (over: boolean) => void) {
+/** What marks an element as a place to drop on (`data-drop`), and as the one under the pointer (`data-over`). No handlers. */
+export function dropPlace(drag: DragControl, target: Drop, allowed: boolean) {
   if (!drag.enabled || !allowed) return {};
-  return {
-    onDragOver: (event: DragEvent) => {
-      // Only Builtiz's own cards and drafts land here; a file or text dragged in from elsewhere does not.
-      if (!drag.current()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.dataTransfer.dropEffect = 'move';
-      setOver(true);
-    },
-    onDragLeave: (event: DragEvent) => {
-      if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) setOver(false);
-    },
-    onDrop: (event: DragEvent) => {
-      if (!drag.current()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setOver(false);
-      drag.drop(target);
-    },
-  };
+  const key = dropKey(target);
+  return { 'data-drop': key, 'data-over': drag.dragged && drag.over === key ? '' : undefined };
 }

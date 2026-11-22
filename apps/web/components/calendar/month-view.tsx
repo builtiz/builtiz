@@ -5,7 +5,7 @@ import { useRef, useState, type KeyboardEvent } from 'react';
 import { chipsOf, dateWords, gridKeyMove, isPastDay, weekdayWords } from '../../lib/calendar-dates';
 import { STATE_DOT, STATE_WORDS } from '../post-state';
 import { DayColumns } from './day-columns';
-import { dropTarget, type DragControl } from './drag';
+import { dropPlace, type DragControl } from './drag';
 import { PostChip } from './post-card';
 
 /** Dots a day shows on a phone before "6+". */
@@ -136,12 +136,11 @@ function MonthDay({
   onPick: () => void;
   onOpenDay: (date: string) => void;
 }) {
-  const [over, setOver] = useState(false);
   const past = isPastDay(date, today);
   const isToday = date === today;
   const { shown, more } = chipsOf(posts);
   const count = posts.length === 1 ? '1 post' : `${posts.length} posts`;
-  const target = dropTarget(drag, { kind: 'day', date }, !past, setOver);
+  const target = dropPlace(drag, { kind: 'day', date }, !past);
   const name = `${isToday ? 'Today, ' : ''}${dateWords(date, today)}, ${count}`;
   const number = (
     <span
@@ -153,7 +152,6 @@ function MonthDay({
   return (
     <div
       {...target}
-      data-over={over ? '' : undefined}
       className={`flex min-h-14 min-w-0 flex-col gap-0.5 rounded-lg p-1 transition-colors duration-150 data-over:bg-accent data-over:ring-2 data-over:ring-ring sm:min-h-28 ${inMonth ? 'bg-background' : 'bg-background/50'}`}
     >
       {/* On a phone: the day is a button that shows its posts under the month. */}

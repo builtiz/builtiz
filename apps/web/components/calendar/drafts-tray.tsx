@@ -6,9 +6,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Skeleton } from '@/components/ui/skeleton';
 import { loadDrafts, loadMoreDrafts, useDrafts } from '../../lib/drafts-store';
 import { Section, SectionHeader } from '../section';
-import { beginDrag, type DragControl } from './drag';
+import { dragSource, NO_DRAG, type DragControl } from './drag';
 
-const HINT = 'Drag a draft onto a day or a suggested time to schedule it, or open a draft and press Schedule.';
+const HINT = 'Drag a draft onto a day to schedule it.';
 const OPEN_HINT = 'Open a draft and press Schedule.';
 
 /**
@@ -29,7 +29,6 @@ export function DraftsTray({ drag }: { drag: DragControl }) {
 /** Below 1280 px: the same drafts in a sheet, opened from the toolbar's "Drafts" button. A draft opens to be scheduled. */
 export function DraftsSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { total } = useDrafts();
-  const still: DragControl = { enabled: false, dragged: null, current: () => null, start: () => undefined, end: () => undefined, drop: () => undefined };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[90dvh] flex-col gap-3 overflow-hidden max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]">
@@ -37,7 +36,7 @@ export function DraftsSheet({ open, onOpenChange }: { open: boolean; onOpenChang
           <DialogTitle className="text-title font-bold">{total ? `Drafts (${total})` : 'Drafts'}</DialogTitle>
           <DialogDescription className="text-body text-ink-secondary">{OPEN_HINT}</DialogDescription>
         </div>
-        <DraftsList drag={still} />
+        <DraftsList drag={NO_DRAG} />
       </DialogContent>
     </Dialog>
   );
@@ -72,11 +71,9 @@ function DraftsList({ drag }: { drag: DragControl }) {
             <li key={draft.id}>
               <Link
                 href={`/drafts/${draft.id}`}
-                draggable={drag.enabled}
-                onDragStart={drag.enabled ? (event) => (beginDrag(event, draft.id), drag.start({ kind: 'draft', id: draft.id }, event)) : undefined}
-                onDragEnd={drag.enabled ? drag.end : undefined}
+                {...dragSource(drag, { kind: 'draft', id: draft.id, words: draft.title || draft.excerpt || 'Untitled draft' }, drag.enabled)}
                 data-dragging={drag.dragged?.kind === 'draft' && drag.dragged.id === draft.id ? '' : undefined}
-                className={`flex flex-col gap-0.5 rounded-lg border bg-card px-2.5 py-2 outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-dragging:opacity-50 pointer-coarse:min-h-11 ${drag.enabled ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                className={`flex flex-col gap-0.5 rounded-lg border bg-card px-2.5 py-2 outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-dragging:opacity-50 pointer-coarse:min-h-11 ${drag.enabled ? 'cursor-grab' : ''}`}
               >
                 <span className="truncate font-semibold">{draft.title || draft.excerpt || 'Untitled draft'}</span>
                 {draft.title ? <span className="line-clamp-2 text-xs text-ink-secondary [overflow-wrap:anywhere]">{draft.excerpt || 'No text yet'}</span> : null}

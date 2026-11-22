@@ -12,7 +12,7 @@ import type { PostSummary } from '@builtiz/contracts';
 import { AHEAD_MS, DEFAULT_TIMES, LOOK_DAYS, nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
 import { addDays, fromLocal, refuseTime, toLocal } from './schedule-times';
 
-export const CALENDAR_VIEWS = ['day', 'week', 'month', 'list'] as const;
+export const CALENDAR_VIEWS = ['day', 'week', 'month'] as const;
 export type CalendarView = (typeof CALENDAR_VIEWS)[number];
 
 /** A weekday, as `Date#getUTCDay` counts: 0 is Sunday. */
@@ -91,12 +91,11 @@ export function monthGrid(date: string, first: Weekday): string[][] {
   return weeks;
 }
 
-/** The dates a view shows. List shows no days of its own. */
+/** The dates a view shows. */
 export function daysOf(view: CalendarView, date: string, first: Weekday): string[] {
   if (view === 'day') return [date];
   if (view === 'week') return weekOf(date, first);
-  if (view === 'month') return monthGrid(date, first).flat();
-  return [];
+  return monthGrid(date, first).flat();
 }
 
 /** The first moment of a date in the zone. */
@@ -152,7 +151,7 @@ export function dateWords(date: string, today: string): string {
  * crosses a year), "Monday, Nov 23" for a day (with the year when it is not this year), "November 2026" for a month.
  */
 export function rangeTitle(view: CalendarView, date: string, first: Weekday, today: string): string {
-  if (view === 'month' || view === 'list') return `${MONTHS[Number(date.slice(5, 7)) - 1]} ${year(date)}`;
+  if (view === 'month') return `${MONTHS[Number(date.slice(5, 7)) - 1]} ${year(date)}`;
   if (view === 'day') {
     const words = `${weekdayWords(date)}, ${short(date)} ${dayNumber(date)}`;
     return year(date) === year(today) ? words : `${words}, ${year(date)}`;
@@ -274,4 +273,28 @@ export function gridKeyMove(dates: readonly string[], current: string, key: stri
 /** Which suggested times a day shows: all of them in Day; in Week only on a day with fewer than 2 posts, so busy days stay short. */
 export function showsSuggestions(view: 'day' | 'week', postCount: number): boolean {
   return view === 'day' || postCount < 2;
+}
+
+/** A drop place as the screen marks it (`data-drop`): `day:2026-11-24`, or `time:<moment>`. */
+export function dropKey(drop: Drop): string {
+  return drop.kind === 'day' ? `day:${drop.date}` : `time:${drop.at}`;
+}
+
+/** The drop a mark means, or null when it is not one. */
+export function readDropKey(key: string | null | undefined): Drop | null {
+  if (!key) return null;
+  if (key.startsWith('day:')) return isDate(key.slice(4)) ? { kind: 'day', date: key.slice(4) } : null;
+  if (!key.startsWith('time:')) return null;
+  const at = Number(key.slice(5));
+  return Number.isFinite(at) && at > 0 ? { kind: 'time', at } : null;
+}
+
+/**
+ * Whether a card says its state in words. Most cards of a day are in the state the day implies (scheduled ahead,
+ * posted behind), so a small dot is enough. The word shows when it is news: Failed, Posting now, Checking, and
+ * "Posted" on today, where posted and scheduled posts mix.
+ */
+export function showsStateWord(state: PostSummary['state'], isToday: boolean): boolean {
+  if (state === 'failed' || state === 'posting' || state === 'checking') return true;
+  return state === 'posted' && isToday;
 }

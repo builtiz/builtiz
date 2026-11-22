@@ -3,6 +3,7 @@ import {
   aheadGroup,
   shortWhenWords,
   zoneName,
+  readFields,
   timesInWords,
   offsetWords,
   cityOf,
@@ -257,5 +258,17 @@ describe('the zone said in the Calendar toolbar', () => {
   it('names the city', () => {
     expect(timesInWords('America/Los_Angeles')).toBe('Times in Los Angeles');
     expect(timesInWords('UTC')).toBe('Times in universal time');
+  });
+});
+
+describe('the date and time fields of the composer', () => {
+  const LA = 'America/Los_Angeles';
+  const now = fromLocal({ date: '2026-11-23', time: '10:00' }, LA)!;
+  it('reads the moment the two fields mean in the account zone', () => {
+    expect(readFields({ date: '2026-11-24', time: '09:15' }, LA, now)).toEqual({ at: fromLocal({ date: '2026-11-24', time: '09:15' }, LA), refusal: null });
+  });
+  it('refuses a time that has passed, and fields not filled in, in a sentence', () => {
+    expect(readFields({ date: '2026-11-23', time: '09:00' }, LA, now).refusal).toBe(TIME_PASSED);
+    expect(readFields({ date: '', time: '09:00' }, LA, now)).toEqual({ at: null, refusal: 'Choose a date and a time.' });
   });
 });

@@ -7,15 +7,15 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { draftFrom } from '../../lib/calendar-address';
-import { canMove } from '../../lib/calendar-dates';
+import { canMove, showsStateWord } from '../../lib/calendar-dates';
 import { rowActions } from '../../lib/schedule-actions';
 import { timeWords } from '../../lib/schedule-times';
 import { useUndoFor } from '../../lib/undo-offers';
 import { PostNetwork } from '../network-mark';
-import { StateBadge, STATE_FILL, STATE_WORDS } from '../post-state';
+import { StateBadge, STATE_DOT, STATE_FILL, STATE_WORDS } from '../post-state';
 import { useCalendarActions } from './calendar-actions';
 import { firstShown } from '../../lib/focus';
-import { beginDrag, type DragControl } from './drag';
+import { dragSource, type DragControl } from './drag';
 
 /** How a card takes part in its day's keyboard list: one Tab stop per day, arrow keys inside. */
 export interface Roving {
@@ -25,11 +25,12 @@ export interface Roving {
 }
 
 /**
- * A post on the Calendar: its time, its state in its colour and in words, its network, and the start of its text.
- * It opens the post's draft. Its "…" menu holds Open, Change time and Move to drafts, so a post moves by keyboard
+ * A post on the Calendar: its time (with a dot in its state's colour and its network's mark), then two lines of
+ * its words. The state is said in words only when it is news (lib/calendar-dates.ts `showsStateWord`). It opens
+ * the post's draft. Its "…" menu holds Open, Change time and Move to drafts, so a post moves by keyboard
  * or touch in two steps. With a mouse, a scheduled post can also be dragged.
  */
-export function PostCard({ post, zone, long, drag, roving }: { post: PostSummary; zone: string; long?: boolean; drag: DragControl; roving: Roving }) {
+export function PostCard({ post, zone, long, isToday, drag, roving }: { post: PostSummary; zone: string; long?: boolean; isToday: boolean; drag: DragControl; roving: Roving }) {
   const actions = useCalendarActions();
   const at = Date.parse(post.publishAt);
   const movable = drag.enabled && canMove(post);
@@ -73,26 +74,26 @@ export function PostCard({ post, zone, long, drag, roving }: { post: PostSummary
         data-post-id={post.id}
         tabIndex={roving.tabIndex}
         onFocus={roving.onFocus}
-        draggable={movable}
-        onDragStart={movable ? (event) => (beginDrag(event, post.id), drag.start({ kind: 'post', post }, event)) : (event) => event.preventDefault()}
-        onDragEnd={movable ? drag.end : undefined}
-        className={`flex min-w-0 flex-col gap-1 rounded-lg p-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 ${movable ? 'cursor-grab active:cursor-grabbing' : ''}`}
+        {...dragSource(drag, { kind: 'post', post }, movable)}
+        className={`flex min-w-0 flex-col gap-1 rounded-lg p-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 ${movable ? 'cursor-grab' : ''}`}
       >
-        {/* The first line leaves room for the "…" button at its right. */}
-        <span className="flex items-center gap-1 pr-6 text-xs font-semibold whitespace-nowrap tabular-nums text-foreground pointer-coarse:pr-10">
+        {/* The time line: a dot in the state's colour, the time, and at the right the network's mark, before the "…" button. */}
+        <span className="flex items-center gap-1.5 pr-6 text-xs font-semibold whitespace-nowrap tabular-nums text-foreground pointer-coarse:pr-10">
+          <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[post.state]}`} />
           {timeWords(at, zone)}
-          {long ? null : <PostNetwork network={post.network} compact />}
+          <span className="ml-auto flex items-center text-ink-secondary">
+            <PostNetwork network={post.network} compact />
+          </span>
         </span>
-        <StateBadge state={post.state} />
+        {showsStateWord(post.state, isToday) ? <StateBadge state={post.state} /> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
         <span className={`[overflow-wrap:anywhere] text-ink-secondary ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
-        {long ? <PostNetwork network={post.network} /> : null}
         {failed ? <span className="text-xs text-not-posted-foreground">Nothing was posted.</span> : null}
         {long && post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Changes not in the post yet</span> : null}
       </Link>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button ref={menuButton} onKeyDown={toCard} variant="ghost" size="icon-sm" tabIndex={-1} aria-label={`More for ${name}`} className="absolute top-0.5 right-0.5 size-6 pointer-coarse:size-11">
+          <Button ref={menuButton} onKeyDown={toCard} variant="ghost" size="icon-sm" tabIndex={-1} aria-label={`More for ${name}`} className="absolute top-0.5 right-0.5 size-6 opacity-0 transition-opacity duration-150 group-hover/card:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100">
             <Ellipsis aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
@@ -121,9 +122,7 @@ export function PostChip({ post, zone, drag }: { post: PostSummary; zone: string
       href={draftFrom(post.draftId, actions.back)}
       tabIndex={-1}
       data-post-id={post.id}
-      draggable={movable}
-      onDragStart={movable ? (event) => (beginDrag(event, post.id), drag.start({ kind: 'post', post }, event)) : (event) => event.preventDefault()}
-      onDragEnd={movable ? drag.end : undefined}
+      {...dragSource(drag, { kind: 'post', post }, movable)}
       className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs outline-none transition-[filter] duration-150 hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 ${STATE_FILL[post.state]}`}
     >
       <span className="shrink-0 font-semibold tabular-nums">{timeWords(Date.parse(post.publishAt), zone)}</span>

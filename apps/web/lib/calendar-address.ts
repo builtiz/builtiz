@@ -56,10 +56,9 @@ export function rememberView(storage: Storage | null, account: string | null, vi
  */
 export function backAddress(value: string | null | undefined): string | null {
   if (!value || !value.startsWith('/calendar?')) return null;
-  const { view, date } = readAddress(value.slice('/calendar'.length), '', null);
-  if (!isDate(date)) return null;
-  const list = new URLSearchParams(value.slice('/calendar'.length)).get('list');
-  return list && LISTS.includes(list as CalendarList) ? `${addressOf(view, date)}&list=${list}` : addressOf(view, date);
+  const query = new URLSearchParams(value.slice('/calendar?'.length));
+  const [view, date] = [query.get('view'), query.get('date')];
+  return isView(view) && isDate(date) ? addressOf(view, date) : null;
 }
 
 /** A post's draft, opened from the Calendar, with the way back. */
@@ -67,13 +66,24 @@ export function draftFrom(draftId: string, back: string): string {
   return `/drafts/${draftId}?${new URLSearchParams({ back }).toString()}`;
 }
 
-export const LISTS = ['failed', 'scheduled', 'posted'] as const;
-export type CalendarList = (typeof LISTS)[number];
+/** The lists of Write: drafts, and the posts made from them. Failed shows only when there are failed posts. */
+export const WRITE_LISTS = ['drafts', 'scheduled', 'posted', 'failed'] as const;
+export type WriteList = (typeof WRITE_LISTS)[number];
 
-/** The list the List view opens on: the one the address names, else Failed when there are failed posts, else Scheduled. */
-export function listOf(search: string, anyFailed: boolean): CalendarList {
-  const named = new URLSearchParams(search).get('list');
-  if (named === 'failed' && anyFailed) return 'failed';
-  if (named === 'scheduled' || named === 'posted') return named;
-  return anyFailed ? 'failed' : 'scheduled';
+/** The list Write shows: the one its address names (`/?view=scheduled`), else Drafts. Failed only when there are failed posts. */
+export function writeListOf(search: string, anyFailed: boolean): WriteList {
+  const named = new URLSearchParams(search).get('view');
+  if (named === 'failed') return anyFailed ? 'failed' : 'drafts';
+  return named === 'scheduled' || named === 'posted' ? named : 'drafts';
+}
+
+/** The address of a list of Write. */
+export const writeListAddress = (list: WriteList, path = '/') => (list === 'drafts' ? path : `${path}?view=${list}`);
+
+/** The Calendar had a List view once: its address now opens Write on Scheduled (or on the list it named). */
+export function oldListAddress(search: string): string | null {
+  const query = new URLSearchParams(search);
+  if (query.get('view') !== 'list') return null;
+  const list = query.get('list');
+  return writeListAddress(list === 'failed' || list === 'posted' ? list : 'scheduled');
 }

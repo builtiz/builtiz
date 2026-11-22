@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressOf, backAddress, draftFrom, listOf, readAddress, rememberedView, rememberView, viewKey } from './calendar-address';
+import { addressOf, backAddress, draftFrom, oldListAddress, readAddress, rememberedView, rememberView, viewKey, writeListAddress, writeListOf } from './calendar-address';
 
 const memory = () => {
   const kept = new Map<string, string>();
@@ -53,7 +53,7 @@ describe('the remembered view', () => {
 describe('the way back from a post', () => {
   it('follows only a Calendar address', () => {
     expect(backAddress('/calendar?view=month&date=2026-11-01')).toBe('/calendar?view=month&date=2026-11-01');
-    expect(backAddress('/calendar?view=list&date=2026-11-01&list=failed')).toBe('/calendar?view=list&date=2026-11-01&list=failed');
+    expect(backAddress('/calendar?view=list&date=2026-11-01')).toBeNull();
     expect(backAddress('https://elsewhere.test/calendar?view=week')).toBeNull();
     expect(backAddress('//elsewhere.test')).toBeNull();
     expect(backAddress('/calendar?view=week&date=nonsense')).toBeNull();
@@ -61,15 +61,32 @@ describe('the way back from a post', () => {
   });
 
   it('carries the way back in the draft address', () => {
-    expect(draftFrom('d1', '/calendar?view=list&date=2026-11-01')).toBe('/drafts/d1?back=%2Fcalendar%3Fview%3Dlist%26date%3D2026-11-01');
+    expect(draftFrom('d1', '/calendar?view=week&date=2026-11-01')).toBe('/drafts/d1?back=%2Fcalendar%3Fview%3Dweek%26date%3D2026-11-01');
   });
 });
 
-describe('which list List opens on', () => {
-  it('Failed first when there are failed posts, else what the address names, else Scheduled', () => {
-    expect(listOf('', true)).toBe('failed');
-    expect(listOf('', false)).toBe('scheduled');
-    expect(listOf('?list=posted', true)).toBe('posted');
-    expect(listOf('?list=failed', false)).toBe('scheduled');
+describe('the lists of Write', () => {
+  it('opens on Drafts, and on the list the address names', () => {
+    expect(writeListOf('', true)).toBe('drafts');
+    expect(writeListOf('?view=scheduled', false)).toBe('scheduled');
+    expect(writeListOf('?view=posted', false)).toBe('posted');
+    expect(writeListOf('?view=nonsense', false)).toBe('drafts');
+  });
+
+  it('shows Failed only when there are failed posts', () => {
+    expect(writeListOf('?view=failed', true)).toBe('failed');
+    expect(writeListOf('?view=failed', false)).toBe('drafts');
+  });
+
+  it('writes the list into the address, and keeps Drafts plain', () => {
+    expect(writeListAddress('drafts')).toBe('/');
+    expect(writeListAddress('scheduled')).toBe('/?view=scheduled');
+    expect(writeListAddress('failed', '/drafts/d1')).toBe('/drafts/d1?view=failed');
+  });
+
+  it('an old Calendar List address opens Write on the list it meant', () => {
+    expect(oldListAddress('?view=list&date=2026-11-23')).toBe('/?view=scheduled');
+    expect(oldListAddress('?view=list&list=failed')).toBe('/?view=failed');
+    expect(oldListAddress('?view=week')).toBeNull();
   });
 });

@@ -8,6 +8,9 @@ import {
   dateWords,
   draftDropTime,
   firstWeekday,
+  dropKey,
+  readDropKey,
+  showsStateWord,
   gridKeyMove,
   showsSuggestions,
   isDate,
@@ -200,5 +203,31 @@ describe('suggested times in Week and Day', () => {
     expect(showsSuggestions('week', 1)).toBe(true);
     expect(showsSuggestions('week', 2)).toBe(false);
     expect(showsSuggestions('day', 12)).toBe(true);
+  });
+});
+
+describe('drop places', () => {
+  it('a day or a time is marked by a key, and read back', () => {
+    expect(dropKey({ kind: 'day', date: '2026-11-24' })).toBe('day:2026-11-24');
+    expect(readDropKey('day:2026-11-24')).toEqual({ kind: 'day', date: '2026-11-24' });
+    expect(readDropKey(dropKey({ kind: 'time', at: 1795000000000 }))).toEqual({ kind: 'time', at: 1795000000000 });
+  });
+  it('anything else is not a place', () => {
+    expect(readDropKey('day:2026-02-30')).toBeNull();
+    expect(readDropKey('time:soon')).toBeNull();
+    expect(readDropKey('')).toBeNull();
+    expect(readDropKey(null)).toBeNull();
+  });
+});
+
+describe('the state word on a card', () => {
+  it('shows only when it is news', () => {
+    expect(showsStateWord('scheduled', false)).toBe(false);
+    expect(showsStateWord('scheduled', true)).toBe(false);
+    expect(showsStateWord('posted', false)).toBe(false);
+    expect(showsStateWord('posted', true)).toBe(true);
+    expect(showsStateWord('failed', false)).toBe(true);
+    expect(showsStateWord('posting', true)).toBe(true);
+    expect(showsStateWord('checking', false)).toBe(true);
   });
 });
