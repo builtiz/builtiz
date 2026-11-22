@@ -160,6 +160,9 @@ export async function markNeedsReconnecting(
   refused?: { secrets: Secrets; keys: TokenKeys },
 ): Promise<boolean> {
   return inTransaction(db, async ({ db: tx }) => {
+    // The social account's row first, then its sign-in: the same order as connect and disconnect, so the
+    // three can never wait on each other in a circle.
+    await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, socialAccountId)).for('update');
     if (refused) {
       const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, socialAccountId)).for('update');
       if (stored && readStored(refused.keys, socialAccountId, stored.secrets) !== JSON.stringify(refused.secrets)) return false;

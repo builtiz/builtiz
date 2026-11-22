@@ -2,7 +2,7 @@ import type { Post } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
 import { ownedBy, NotThisAccount } from './owned-work';
-import { changeAccount, changeAccountOnScreen, LONGEST_TIMER_MS, nextTimerWait, postingSoonWords, postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, heldInsteadOfPosting, placeAtPress, placed, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
+import { PLACE_NOT_SHOWN, PLACE_NOT_SHOWN_NOW, changeAccount, changeAccountOnScreen, LONGEST_TIMER_MS, nextTimerWait, postingSoonWords, postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, heldInsteadOfPosting, placeAtPress, placed, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
@@ -520,9 +520,10 @@ describe('the place at the press', () => {
   });
 
   it('sends nothing while the chip is not shown yet', () => {
-    expect(press(null, [])).toEqual({ ok: false, place: null, message: CHANGED });
-    expect(press(null, [row('sa-1')])).toEqual({ ok: false, place: row('sa-1'), message: CHANGED });
-    expect(press(null, [row('sa-1')], { now: true })).toEqual({ ok: false, place: row('sa-1'), message: CHANGED_NOW });
+    // Nothing changed: the accounts were only still being read, and the sentence says that.
+    expect(press(null, [])).toEqual({ ok: false, place: null, message: PLACE_NOT_SHOWN });
+    expect(press(null, [row('sa-1')])).toEqual({ ok: false, place: row('sa-1'), message: PLACE_NOT_SHOWN });
+    expect(press(null, [row('sa-1')], { now: true })).toEqual({ ok: false, place: row('sa-1'), message: PLACE_NOT_SHOWN_NOW });
   });
 
   it('sends nothing when an account was connected meanwhile: the chip showed the test network', () => {

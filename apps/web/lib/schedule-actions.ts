@@ -130,6 +130,10 @@ export type ShownPlace = { id: string | null; state?: SocialAccount['state'] } |
  * (`ok`), the post is sent there. When the chip was not there yet, or an account was connected, disconnected or
  * now needs reconnecting meanwhile, nothing is sent: the sentence says so, and `place` is what the screen shows next.
  */
+/** A press that came before the screen showed where the post goes. */
+export const PLACE_NOT_SHOWN = 'Builtiz was still reading your social accounts. Nothing was scheduled. Try again.';
+export const PLACE_NOT_SHOWN_NOW = 'Builtiz was still reading your social accounts. Nothing was posted. Try again.';
+
 export function placeAtPress<T extends Pick<SocialAccount, 'id' | 'state'>>(input: {
   shown: ShownPlace;
   post: Pick<Post, 'state' | 'socialAccount'> | null;
@@ -145,6 +149,8 @@ export function placeAtPress<T extends Pick<SocialAccount, 'id' | 'state'>>(inpu
   // The same account, and in the state the screen showed: one that now needs reconnecting would put the post on hold.
   const same = shown !== null && shown.id === (place?.id ?? null) && (shown.state === undefined || place === null || shown.state === place.state);
   if (same) return { ok: true, place };
+  // No chip was on screen yet: nothing changed, the accounts were only still being read.
+  if (shown === null) return { ok: false, place, message: input.now ? PLACE_NOT_SHOWN_NOW : PLACE_NOT_SHOWN };
   return { ok: false, place, message: input.now ? PLACE_CHANGED_NOW : PLACE_CHANGED };
 }
 

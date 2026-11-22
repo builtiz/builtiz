@@ -391,6 +391,46 @@ describe('a post never goes somewhere the screen did not name', () => {
   });
 });
 
+describe('a post written at the moment of a reconnect', () => {
+  it('waits for a change to its social account to finish, so it is never left on hold on a connected account', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const made = await draft(person, 'written while the social account is changing');
+    // Another change holds the social account's row, as a reconnect or a disconnect does.
+    const holder = await handle.pool.connect();
+    try {
+      await holder.query('begin');
+      await holder.query('select 1 from social_accounts where id = $1 for update', [body.account.id]);
+      let answered = false;
+      const scheduling = person.agent
+        .post(`/api/drafts/${made.id}/schedule`)
+        .send({ revision: made.revision, publishAt: inAnHour(), socialAccountId: body.account.id })
+        .then((answer) => {
+          answered = true;
+          return answer;
+        });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      // Schedule reads the social account in a way that waits for that change.
+      expect(answered).toBe(false);
+      await holder.query('commit');
+      expect((await scheduling).status).toBe(201);
+      // The same for a call that names no social account.
+      const second = await draft(person, 'names no social account');
+      await holder.query('begin');
+      await holder.query('select 1 from social_accounts where id = $1 for update', [body.account.id]);
+      let answeredToo = false;
+      const defaulted = person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: inAnHour() }).then((answer) => ((answeredToo = true), answer));
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(answeredToo).toBe(false);
+      await holder.query('commit');
+      expect((await defaulted).status).toBe(201);
+    } finally {
+      await holder.query('rollback').catch(() => undefined);
+      holder.release();
+    }
+  });
+});
+
 describe('undo and a new time keep what is true', () => {
   it('Undo of Move to drafts brings a post on hold back on hold, not scheduled', async () => {
     const person = await api.person();
@@ -414,6 +454,11 @@ describe('undo and a new time keep what is true', () => {
     expect((await person.agent.get(`/api/posts/${limited.body.id}`)).body.problem).toBe('limited');
     const moved = await person.agent.patch(`/api/posts/${limited.body.id}`).send({ publishAt: inAnHour() }).expect(200);
     expect(moved.body).toMatchObject({ state: 'scheduled', problem: null });
+    // A new social account ends such a wait too.
+    await handle.db.update(posts).set({ problem: 'limited' }).where(eq(posts.id, limited.body.id));
+    const account = (await person.agent.get('/api/social-accounts')).body.accounts[0].id;
+    const again = await person.agent.patch(`/api/posts/${limited.body.id}`).send({ socialAccountId: account }).expect(200);
+    expect(again.body.problem).toBeNull();
   });
 });
 
