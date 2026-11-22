@@ -114,6 +114,8 @@ export type ScheduleResult =
   | { kind: 'existing'; post: Post }
   | { kind: 'not_found' }
   | { kind: 'changed_elsewhere' }
+  /** The draft's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
+  | { kind: 'not_yet' }
   | { kind: 'refused'; reason: string };
 
 /**
@@ -121,6 +123,10 @@ export type ScheduleResult =
  * once take turns), its words are copied into a new post with the chosen time, and the post's publish job
  * is written. A post is never saved without its job, and a draft never has two live posts (the partial
  * unique index `posts_draft_live_idx` is the backstop).
+ *
+ * Schedule again: when the draft's post failed, the same press sets that post aside (canceled, by the
+ * same rule as Move to drafts: only once nothing can still turn it into "posted") and writes the new one,
+ * so a person never has to move a failed post anywhere first.
  */
 export async function schedule(
   db: Database,
@@ -138,11 +144,19 @@ export async function schedule(
       .for('update', { of: drafts });
     if (!draft) return { kind: 'not_found' };
     const existing = await readPostOfDraft(tx, accountId, draftId);
-    if (existing) return { kind: 'existing', post: existing };
+    if (existing && existing.state !== 'failed') return { kind: 'existing', post: existing };
     if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
     const text = draft.text ?? '';
     const reason = refuseText(text) ?? refuseTime(input.publishAt);
     if (reason) return { kind: 'refused', reason };
+    if (existing) {
+      const setAside = await tx
+        .update(posts)
+        .set({ status: 'canceled', canceledAt: sql`now()` })
+        .where(and(ownPost(accountId, existing.id), eq(posts.status, 'failed'), nothingCanStillPost))
+        .returning({ id: posts.id });
+      if (setAside.length === 0) return { kind: 'not_yet' };
+    }
     const [row] = await tx
       .insert(posts)
       .values({ accountId, draftId, text, publishAt: input.publishAt })

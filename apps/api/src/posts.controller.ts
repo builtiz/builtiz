@@ -55,7 +55,7 @@ function readRevision(value: unknown, nothing: string): number {
 
 /** A post that is posting, checking or posted can no longer change. A failed one is moved to drafts instead. */
 function tooLate(post: ApiPost, edit = false): ConflictException {
-  if (post.state === 'failed') return new ConflictException('This post failed. Nothing was posted. Move it to drafts to change it.');
+  if (post.state === 'failed') return new ConflictException('This post failed. Nothing was posted. Schedule it again to send it.');
   if (edit && post.state === 'posted') return new ConflictException(TOO_LATE_EDIT);
   if (post.state === 'posted') return new ConflictException('This post was posted. Nothing was changed.');
   return new ConflictException(edit ? `Builtiz is posting this now. ${TOO_LATE_EDIT}` : POSTING_NOW);
@@ -95,6 +95,8 @@ export class PostsController {
         throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
       case 'changed_elsewhere':
         throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then schedule it.`);
+      case 'not_yet':
+        throw new ConflictException(`Builtiz is still making sure this post was not posted. ${nothing} Try again in 15 minutes.`);
       case 'refused':
         throw new BadRequestException(`${result.reason} ${nothing}`);
     }

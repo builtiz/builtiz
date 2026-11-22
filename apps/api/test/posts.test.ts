@@ -216,6 +216,40 @@ describe('pressing Schedule', () => {
   });
 });
 
+describe('Schedule again, after a post failed', () => {
+  it('schedules the draft again in one press: the failed post is set aside and a new one waits for its time', async () => {
+    const draft = await newDraft(me);
+    const first = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() }).expect(201);
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, first.body.id));
+    const again = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(90).toISOString() }).expect(201);
+    expect(again.body.id).not.toBe(first.body.id);
+    expect(again.body.state).toBe('scheduled');
+    expect((await postRow(first.body.id)).status).toBe('canceled');
+    const live = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(live.filter((row) => row.status !== 'canceled')).toHaveLength(1);
+    expect(await queuedJobs(handle, 'publish-post', again.body.id)).toHaveLength(1);
+  });
+
+  it('waits while a failed post could still turn out posted, and changes nothing', async () => {
+    const post = await schedulePost(me, { text: 'Maybe out', publishAt: inMinutes(30) });
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, post.id));
+    // A try that was armed a moment ago: its answer may still arrive.
+    await handle.db.execute(sql`insert into publish_attempts (post_id, phase, claimed_at, armed_at) values (${post.id}, 'sending', now(), now())`);
+    const draft = await me.agent.get(`/api/drafts/${post.draftId}`).expect(200);
+    const answer = await me.agent.post(`/api/drafts/${post.draftId}/schedule`).send({ revision: draft.body.revision, publishAt: inMinutes(90).toISOString() }).expect(409);
+    expect(answer.body.message).toMatch(/still making sure this post was not posted\. Nothing was scheduled\./);
+    expect((await postRow(post.id)).status).toBe('failed');
+  });
+
+  it('refuses a time that has passed without setting the failed post aside', async () => {
+    const post = await schedulePost(me, { text: 'Failed one', publishAt: inMinutes(30) });
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, post.id));
+    const draft = await me.agent.get(`/api/drafts/${post.draftId}`).expect(200);
+    await me.agent.post(`/api/drafts/${post.draftId}/schedule`).send({ revision: draft.body.revision, publishAt: new Date(Date.now() - 60_000).toISOString() }).expect(400);
+    expect((await postRow(post.id)).status).toBe('failed');
+  });
+});
+
 describe('Change time', () => {
   it('moves the post to the new time with a fresh job; the old job finds nothing to claim', async () => {
     const post = await schedulePost(me, { text: 'Later please', publishAt: inMinutes(30) });
