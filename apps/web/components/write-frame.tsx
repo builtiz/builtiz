@@ -2,13 +2,17 @@
 
 import { Ellipsis, Plus, Search } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { writeListAddress, writeListOf, type WriteList } from '../lib/calendar-address';
+import { usePosts } from '../lib/posts-store';
 import { deleteWithUndo } from '../lib/delete-draft';
 import { createDraft, newId, readDraft, TITLE_MAX } from '../lib/drafts-api';
 import { timeAgo } from '../lib/draft-list';
@@ -18,9 +22,28 @@ import { flushOpenDraft } from '../lib/use-draft-saver';
 import { EmptyState } from './empty-state';
 import { Section } from './section';
 
+// The lists of posts load when one is first opened, not with the page.
+const PostList = dynamic(() => import('./post-list').then((piece) => piece.PostList), { ssr: false, loading: () => <ListLoading /> });
+
+function ListLoading() {
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      {[0, 1, 2].map((row) => (
+        <div key={row} className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-1/3" />
+          <Skeleton className="h-4 w-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const LIST_WORDS: Record<WriteList, string> = { drafts: 'Drafts', scheduled: 'Scheduled', posted: 'Posted', failed: 'Failed' };
+
 /**
- * The Write screen: the list of drafts on the left, the open draft on the right. Scheduled and posted posts
- * live in the Calendar (its List view holds the Scheduled and Posted lists). The list stays while drafts are opened, so moving between drafts is
+ * The Write screen: the lists on the left, the open draft on the right. One filter at the top of the list chooses
+ * Drafts, Scheduled or Posted, each with its count, plus Failed while there are failed posts; the choice is in the
+ * address (`/?view=scheduled`), so a link and Back open the same list. The list stays while drafts are opened, so moving between drafts is
  * one click. On a narrow window there is room for one pane: the list at
  * Write, the draft once one is open.
  *
@@ -34,6 +57,12 @@ export function WriteFrame({ children }: { children: ReactNode }) {
   const draftOpen = path.startsWith('/drafts/');
   const openId = draftOpen ? path.slice('/drafts/'.length) : null;
   const { status, drafts, search, total, now, next, loadingMore } = useDrafts();
+  // The counts beside the filter: each list's own total, read once.
+  const totals = { scheduled: usePosts('scheduled').list.total, posted: usePosts('posted').list.total, failed: usePosts('failed').list.total };
+  const anyFailed = (totals.failed ?? 0) > 0;
+  const view = writeListOf(useSearchParams().toString(), anyFailed);
+  const lists: WriteList[] = anyFailed ? ['drafts', 'scheduled', 'posted', 'failed'] : ['drafts', 'scheduled', 'posted'];
+  const countOf = (name: WriteList) => (name === 'drafts' ? total : totals[name]);
   const searching = search.trim() !== '';
   const list = useRef<HTMLUListElement>(null);
   /** The row the keyboard is on. The list is one Tab stop; arrow keys move inside it. */
@@ -42,8 +71,8 @@ export function WriteFrame({ children }: { children: ReactNode }) {
 
   // Nobody should meet an empty screen: with no drafts at all, a blank draft is ready to type in.
   useEffect(() => {
-    if (status === 'ready' && total === 0 && drafts.length === 0 && !searching && path === '/') router.replace('/drafts/new');
-  }, [drafts.length, path, router, searching, status, total]);
+    if (view === 'drafts' && status === 'ready' && total === 0 && drafts.length === 0 && !searching && path === '/') router.replace('/drafts/new');
+  }, [drafts.length, path, router, searching, status, total, view]);
 
   const moveInList = useCallback(
     (event: KeyboardEvent<HTMLUListElement>) => {
@@ -99,13 +128,23 @@ export function WriteFrame({ children }: { children: ReactNode }) {
       <h1 className="sr-only">Write</h1>
       <div className="flex min-h-0 flex-1 gap-3">
         <Section
-          aria-label="Your drafts"
+          aria-label="Your drafts and posts"
           className={`${draftOpen ? 'hidden lg:flex' : 'flex'} w-full lg:sticky lg:top-3.5 lg:max-h-[calc(100dvh-28px)] lg:w-list lg:shrink-0 lg:self-start`}
         >
-          <div className="flex min-h-0 flex-1 flex-col">
+          <Tabs value={view} onValueChange={(next) => router.replace(writeListAddress(next as WriteList, path), { scroll: false })} className="min-h-0 flex-1 gap-0">
             <div className="flex flex-col gap-2 border-b p-2.5">
-              <div className="flex items-center gap-2">
-                <div className="relative min-w-0 flex-1">
+              {/* One filter for the whole list. One stop for the keyboard: arrow keys move between the lists. */}
+              {/* Four lists do not fit one row of this pane: with Failed they stand two by two. */}
+              <TabsList aria-label="Show" className={anyFailed ? 'grid h-auto! w-full grid-cols-2 gap-0.5' : 'w-full'}>
+                {lists.map((name) => (
+                  <TabsTrigger key={name} value={name} className={anyFailed ? 'h-8 pointer-coarse:h-11' : undefined}>
+                    {LIST_WORDS[name]}
+                    {countOf(name) ? <span className="font-normal text-muted-foreground tabular-nums">{countOf(name)}</span> : null}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <div className={view === 'drafts' ? 'flex items-center gap-2' : 'flex items-center justify-end gap-2'}>
+                <div className={view === 'drafts' ? 'relative min-w-0 flex-1' : 'hidden'}>
                   <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     type="search"
@@ -125,7 +164,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                 </Button>
               </div>
             </div>
-            <div aria-busy={status === 'loading'} className="flex min-h-0 flex-1 flex-col text-body">
+            <TabsContent value="drafts" aria-busy={status === 'loading'} className="flex min-h-0 flex-col text-body">
               {status === 'loading' ? (
                 // The same shape as the rows, so nothing jumps when they arrive.
                 <div className="flex flex-col gap-4 p-4">
@@ -238,8 +277,13 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                   ) : null}
                 </ul>
               ) : null}
-            </div>
-          </div>
+            </TabsContent>
+            {lists.slice(1).map((name) => (
+              <TabsContent key={name} value={name} className="flex min-h-0 flex-col text-body">
+                <PostList view={name as Exclude<WriteList, 'drafts'>} openDraftId={openId} />
+              </TabsContent>
+            ))}
+          </Tabs>
         </Section>
 
         <div className={`${draftOpen ? 'flex' : 'hidden lg:flex'} min-w-0 flex-1 flex-col gap-3`}>{children}</div>

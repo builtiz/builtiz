@@ -8,7 +8,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
-import { draftFrom } from '../lib/calendar-address';
 import { rowAfterKey } from '../lib/draft-list';
 import { actionsFor, moveToDraftsWithUndo, changeTimeWithUndo } from '../lib/post-actions';
 import { loadMorePosts, loadPosts, usePosts } from '../lib/posts-store';
@@ -21,11 +20,11 @@ import { StateBadge } from './post-state';
 import { ScheduleSheet } from './schedule-sheet-lazy';
 
 /**
- * The Scheduled or the Posted list of Write: each row says when first, then what, its state, and holds its
+ * The Scheduled, the Posted or the Failed list of Write: each row says when first, then what, its state, and holds its
  * actions. Scheduled is soonest first, grouped by time ahead; Posted is newest first. A row opens its draft.
  * The list's rules are in lib/posts-store.ts; the actions' in lib/schedule-actions.ts.
  */
-export function PostList({ view, openDraftId, backTo }: { view: PostView; openDraftId: string | null; backTo?: string }) {
+export function PostList({ view, openDraftId }: { view: PostView; openDraftId: string | null }) {
   const { list, now } = usePosts(view);
   const zone = useTimeZone();
   const { status, posts, next, loadingMore, stale } = list;
@@ -158,7 +157,7 @@ export function PostList({ view, openDraftId, backTo }: { view: PostView; openDr
                   className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
                 >
                   <Link
-                    href={backTo ? draftFrom(post.draftId, backTo) : `/drafts/${post.draftId}`}
+                    href={`/drafts/${post.draftId}?view=${view}`}
                     data-row={post.id}
                     data-post-id={post.id}
                     tabIndex={inTabOrder}

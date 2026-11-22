@@ -12,18 +12,18 @@ import { offerUndo } from '../lib/delete-draft';
 import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
-import { addressOf, backAddress } from '../lib/calendar-address';
-import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
+import { addressOf, backAddress, writeListAddress } from '../lib/calendar-address';
+import { dateWords, dayOf, isDate, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
 import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled, changeTimeWithUndo } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { toast } from 'sonner';
 import { paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, updateFromDraft } from '../lib/schedule-actions';
-import { refuseTime, shortWhenWords, timeWords, whenWithCity } from '../lib/schedule-times';
+import { readFields, refuseTime, timesInWords, toLocal, whenWithCity, type LocalTime } from '../lib/schedule-times';
 import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
-import { ScheduleSheet } from './schedule-sheet-lazy';
+import { Input } from '@/components/ui/input';
 import type { Post } from '@builtiz/contracts';
 import { EmptyState } from './empty-state';
 import { StateBadge } from './post-state';
@@ -65,39 +65,22 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
   // Everything this pane schedules belongs to the account that opened it, as its saver does.
   const [owner] = useState(() => theSession().account());
   const zone = useTimeZone();
-  const [sheet, setSheet] = useState<'schedule' | 'change_time' | null>(null);
   /** The time a suggested time in the Calendar asked for, kept from when the draft opened. */
   const [askedAt] = useState<number | null>(() => startAt ?? null);
-  /** The time the blue Schedule button offers, which "Change time" opens the sheet on. */
-  const offeredAt = useRef<number | null>(null);
   const [scheduling, setScheduling] = useState(false);
   const [actionProblem, setActionProblem] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const offered = paneActions(draft);
   const pane = postPane(draft);
   const [copying, setCopying] = useState(false);
-  // Where the keyboard goes when the sheet closes, and after Move to drafts: the pane's blue button that shows then.
+  // Where the keyboard goes after Schedule and after Move to drafts: the pane's main button, else its date field.
   const mainButton = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
-  const openedFrom = useRef<'main' | 'menu'>('main');
-  const sheetDone = useRef(false);
-  const openSheet = useCallback((mode: 'schedule' | 'change_time', from: 'main' | 'menu') => {
-    openedFrom.current = from;
-    sheetDone.current = false;
-    setSheet(mode);
-  }, []);
-  const focusMain = useCallback(() => (mainButton.current ?? titleField.current)?.focus(), []);
+  const dateField = useRef<HTMLInputElement>(null);
+  const focusMain = useCallback(() => (mainButton.current ?? dateField.current ?? titleField.current)?.focus(), []);
   // A refusal about the words is about the words as they were: new typing clears it.
   useEffect(() => setActionProblem(null), [text]);
-
-  const onSchedule = useCallback(() => {
-    setActionProblem(null);
-    // Text that cannot be posted is refused before the sheet opens, in the API's own words.
-    const words = refuseText(saver.snapshot().text);
-    if (words) return setActionProblem(`${words} Nothing was scheduled.`);
-    openSheet('schedule', 'main');
-  }, [openSheet, saver]);
 
   const confirmSchedule = useCallback(
     async (at: number): Promise<string | null> => {
@@ -110,7 +93,6 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
       }
       const result = await scheduleDraft(actionsFor(owner), saver, at);
       if (!result.ok) return result.message;
-      sheetDone.current = true;
       const post = result.value.post;
       if (result.value.existed) alreadyScheduled(post, accountZone);
       else scheduled(post, accountZone, owner, () => router.push(addressOf('week', dayOf(Date.parse(post.publishAt), accountZone))));
@@ -119,7 +101,7 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
     [owner, router, saver, zone.saved],
   );
 
-  /** One press of the blue button: Schedule at the time it shows. */
+  /** One press of the blue button: Schedule at the date and time the two fields show. */
   const scheduleAt = useCallback(
     async (at: number) => {
       if (scheduling) return;
@@ -136,16 +118,8 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
     [confirmSchedule, focusMain, saver, scheduling],
   );
 
-  const confirmChangeTime = useCallback(
-    async (at: number): Promise<string | null> => {
-      if (!post) return null;
-      const problem = await changeTimeWithUndo(post, at, zone.shown, owner);
-      if (problem) return problem;
-      sheetDone.current = true;
-      return null;
-    },
-    [owner, post, zone.shown],
-  );
+  /** Save time: Change time to what the two fields show, with Undo. Answers a sentence when nothing was changed. */
+  const saveTime = useCallback(async (at: number): Promise<string | null> => (post ? changeTimeWithUndo(post, at, zone.shown, owner) : null), [owner, post, zone.shown]);
 
   const onUpdate = useCallback(async () => {
     if (!post || updating) return;
@@ -260,9 +234,9 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
       <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-3 py-2">
         <Button variant="ghost" size="sm" asChild className="lg:invisible">
-          <Link href={post ? (backTo ?? addressOf('week', dayOf(Date.parse(post.publishAt), zone.shown))) : '/'}>
+          <Link href={post ? (backTo ?? writeListAddress(post.state === 'posted' ? 'posted' : post.state === 'failed' ? 'failed' : 'scheduled')) : '/'}>
             <ArrowLeft aria-hidden="true" />
-            {post ? 'Calendar' : 'All drafts'}
+            {post ? (backTo ? 'Calendar' : post.state === 'posted' ? 'Posted' : post.state === 'failed' ? 'Failed' : 'Scheduled') : 'All drafts'}
           </Link>
         </Button>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -287,50 +261,31 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {offered.menu.includes('change_time') ? <DropdownMenuItem onSelect={() => openSheet('change_time', 'menu')}>Change time</DropdownMenuItem> : null}
                 <DropdownMenuItem onSelect={onMoveToDrafts}>Move to drafts</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : null}
-          {offered.main === 'schedule' ? (
-            <ScheduleButtons
-              zone={zone.shown}
-              askedAt={askedAt}
-              offered={offeredAt}
-              busy={scheduling}
-              refused={actionProblem !== null}
-              buttonRef={mainButton}
-              onSchedule={(at) => void scheduleAt(at)}
-              onChooseTime={onSchedule}
-            />
           ) : null}
           {offered.main === 'update' ? (
             <Button ref={mainButton} data-main-action variant={actionProblem ? 'secondary' : 'default'} aria-disabled={updating} onClick={() => void onUpdate()}>
               {updating ? 'Updating…' : 'Update post'}
             </Button>
           ) : null}
-          {offered.main === 'change_time' ? (
-            <Button ref={mainButton} data-main-action onClick={() => openSheet('change_time', 'main')}>
-              Change time
-            </Button>
-          ) : null}
         </div>
       </div>
       {post ? <PostLine post={post} zone={zone.shown} onMoveToDrafts={onMoveToDrafts} /> : null}
-      {sheet ? (
-        <ScheduleSheet
-          open
-          onOpenChange={(open) => (open ? undefined : setSheet(null))}
-          mode={sheet}
+      {offered.main === 'schedule' || post?.state === 'scheduled' ? (
+        <ScheduleRow
+          key={post ? `${post.id} ${post.publishAt}` : 'new'}
           zone={zone.shown}
-          current={sheet === 'change_time' && post ? Date.parse(post.publishAt) : (offeredAt.current ?? undefined)}
-          onConfirm={sheet === 'change_time' ? confirmChangeTime : confirmSchedule}
-          onCloseAutoFocus={(event) => {
-            // The button that opened the sheet may be gone (Schedule becomes Change time): the one that shows now takes the keyboard.
-            event.preventDefault();
-            const back = !sheetDone.current && openedFrom.current === 'menu' ? menuButton.current : null;
-            (back?.isConnected ? back : (mainButton.current ?? menuButton.current ?? titleField.current))?.focus();
-          }}
+          askedAt={askedAt}
+          post={post?.state === 'scheduled' ? post : null}
+          busy={scheduling}
+          refused={actionProblem !== null}
+          primary={offered.main !== 'update'}
+          buttonRef={offered.main === 'update' ? undefined : mainButton}
+          dateRef={dateField}
+          onSchedule={(at) => void scheduleAt(at)}
+          onSaveTime={saveTime}
         />
       ) : null}
 
@@ -504,61 +459,129 @@ function PostLine({ post, zone, onMoveToDrafts }: { post: Post; zone: string; on
 }
 
 /**
- * The blue Schedule button, with the time it schedules at: the time a suggested time in the Calendar asked for, or
- * the next open time (lib/next-free-time.ts) over the posts of the next 30 days. One press schedules. "Change time"
- * beside it opens the sheet on that time.
+ * When the post posts, always in view: a date field and a time field in the account's zone, and one button. For a
+ * new draft they start on the time a suggested time in the Calendar asked for, or the next open time
+ * (lib/next-free-time.ts) over the posts of the next 30 days, and the blue button says "Schedule". For a scheduled
+ * post they show its time; changing them shows "Save time" (Change time, with Undo). A time that cannot be used is
+ * said under the fields, and the button is neutral until it is fixed. The rules are in lib/schedule-times.ts.
  */
-function ScheduleButtons({
+function ScheduleRow({
   zone,
   askedAt,
-  offered,
+  post,
   busy,
   refused,
+  primary,
   buttonRef,
+  dateRef,
   onSchedule,
-  onChooseTime,
+  onSaveTime,
 }: {
   zone: string;
   askedAt: number | null;
-  offered: { current: number | null };
+  /** The scheduled post, or null for a draft not scheduled yet. */
+  post: Post | null;
   busy: boolean;
   refused: boolean;
-  buttonRef: Ref<HTMLButtonElement>;
+  /** Whether this row's button is the pane's blue one (not while "Update post" is). */
+  primary: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
+  dateRef: Ref<HTMLInputElement>;
   onSchedule: (at: number) => void;
-  onChooseTime: () => void;
+  onSaveTime: (at: number) => Promise<string | null>;
 }) {
   const now = useNow();
   const today = dayOf(now, zone);
   const { from, to } = useMemo(() => upcomingRange(today, zone), [today, zone]);
   const upcoming = useCalendarRange(from, to);
-  const askedPassed = askedAt !== null && refuseTime(askedAt, now) !== null;
-  const at = askedAt !== null && !askedPassed ? askedAt : nextFreeTime(now, zone, takenTimes(upcoming.posts));
-  offered.current = at;
+  /** What the person typed in the fields. Until they do, the fields follow the offered time (or the post's). */
+  const [typed, setTyped] = useState<LocalTime | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pressed, setPressed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const timeRef = useRef<HTMLInputElement>(null);
+  const dateId = useId();
+  const timeId = useId();
+  const noteId = useId();
+
+  const askedPassed = !post && askedAt !== null && refuseTime(askedAt, now) !== null;
+  const start = post ? Date.parse(post.publishAt) : askedAt !== null && !askedPassed ? askedAt : nextFreeTime(now, zone, takenTimes(upcoming.posts));
+  const shown = typed ?? toLocal(start, zone);
+  const read = readFields(shown, zone, now);
+  const changed = post ? typed !== null && read.at !== Date.parse(post.publishAt) : true;
+  // A time the person has not touched is not complained about; a typed one is, as it is typed.
+  const refusal = problem ?? (typed !== null || pressed ? (post && !changed ? null : read.refusal) : null);
+  const type = (next: LocalTime) => {
+    setTyped(next);
+    setProblem(null);
+    setPressed(false);
+  };
+
+  const press = async () => {
+    if (busy || saving) return;
+    const asked = readFields(shown, zone, Date.now());
+    if (asked.at === null || asked.refusal) {
+      setPressed(true);
+      // The keyboard goes to the field to change.
+      timeRef.current?.focus();
+      return;
+    }
+    if (!post) return onSchedule(asked.at);
+    setSaving(true);
+    const answer = await onSaveTime(asked.at);
+    setSaving(false);
+    setProblem(answer);
+  };
+
+  const label = post ? (saving ? 'Saving…' : 'Save time') : busy ? 'Scheduling…' : 'Schedule';
   return (
-    <>
-      {/* The time picked in the Calendar passed while the draft was open: said, so the new time is no surprise. */}
-      {askedPassed ? (
-        <span role="status" className="text-xs text-ink-secondary">
-          {`${timeWords(askedAt, zone)} has passed. Next open time:`}
-        </span>
-      ) : null}
-      <Button variant="secondary" onClick={onChooseTime} onPointerEnter={preloadSheet} onFocus={preloadSheet}>
-        Pick a time
-      </Button>
-      {/* It refuses a second press while it waits, so the keyboard keeps its place. Neutral while a refusal shows. */}
-      <Button
-        ref={buttonRef}
-        data-main-action
-        variant={refused ? 'secondary' : 'default'}
-        aria-disabled={busy}
-        aria-label={busy ? undefined : `Schedule for ${whenWithCity(at, zone, now)}`}
-        onClick={() => onSchedule(at)}
-      >
-        {busy ? 'Scheduling…' : `Schedule · ${shortWhenWords(at, zone, now)}`}
-      </Button>
-    </>
+    <div className="flex flex-col gap-1.5 border-b px-4 py-2.5">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          <label htmlFor={dateId} className="text-xs font-semibold text-ink-secondary">
+            Date
+          </label>
+          <Input ref={dateRef} id={dateId} type="date" value={shown.date} required className="w-auto" aria-describedby={noteId} onChange={(event) => type({ ...shown, date: event.target.value })} />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1">
+          <label htmlFor={timeId} className="text-xs font-semibold text-ink-secondary">
+            Time
+          </label>
+          <Input
+            ref={timeRef}
+            id={timeId}
+            type="time"
+            step={300}
+            value={shown.time}
+            required
+            className="w-auto"
+            aria-invalid={refusal ? true : undefined}
+            aria-describedby={noteId}
+            onChange={(event) => type({ ...shown, time: event.target.value })}
+          />
+        </div>
+        {/* It refuses a second press while it waits, so the keyboard keeps its place. Neutral while a refusal shows. */}
+        {!post || changed ? (
+          <Button
+            ref={buttonRef}
+            data-main-action
+            variant={primary && !refusal && !refused ? 'default' : 'secondary'}
+            className="h-10 pointer-coarse:h-11"
+            aria-disabled={busy || saving}
+            onClick={() => void press()}
+          >
+            {label}
+          </Button>
+        ) : null}
+      </div>
+      <p id={noteId} className="text-xs text-ink-secondary">
+        {isDate(shown.date) ? `${dateWords(shown.date, today)}. ` : null}
+        {timesInWords(zone)}.{askedPassed && typed === null ? ' The time you picked has passed. This is the next open time.' : null}
+      </p>
+      {/* Always there, so a refusal that appears while typing is read when the reader is free, and one after a press at once. */}
+      <p aria-live={pressed ? 'assertive' : 'polite'} className={refusal ? 'text-not-posted-foreground' : 'sr-only'}>
+        {refusal}
+      </p>
+    </div>
   );
 }
-
-/** Starts loading the schedule sheet before it is opened, so it opens at once. */
-const preloadSheet = () => void import('./schedule-sheet');
