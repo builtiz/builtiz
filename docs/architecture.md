@@ -71,10 +71,10 @@ Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov:
 | Route | Does |
 |---|---|
 | `POST /api/drafts/:id/schedule {revision, publishAt}` | Locks the draft, checks the revision the person saw, the words (1 to 280 characters, the short family's limit) and the time (at least 1 minute and at most a year ahead, by the API's clock), then writes the post and its job in one transaction. 201 with the post; 200 with the same post when the draft is already scheduled |
-| `GET /api/posts?view=scheduled\|posted\|failed&after=` | Failed: every failed post, newest first, any date. Scheduled: every post not posted yet (Scheduled, Posting now, Checking, Failed), soonest first. Posted: newest first. 50 to a page; `total` counts the view |
+| `GET /api/posts?view=scheduled\|posted\|failed&after=` | Failed: every failed post, newest first, any date. Scheduled: every post still on its way (Scheduled, Posting now, Checking), soonest first; failed posts are only in Failed. Posted: newest first. 50 to a page; `total` counts the view |
 | `GET /api/posts?from=&to=` | The Calendar: every live post (any state but canceled) from `from` (included) to `to` (left out), soonest first, at most 62 days and 1,000 posts (`complete` is false when there were more) |
 | `GET /api/posts/:id` | One post. A canceled one answers "not found" |
-| `PATCH /api/posts/:id {publishAt}` | Change time, only while `scheduled`, with a fresh job in the same transaction |
+| `PATCH /api/posts/:id {publishAt, ifPublishAt?}` | Change time, only while `scheduled`, with a fresh job in the same transaction. With `ifPublishAt`, only while the post is still at that time; otherwise 409 "This post's time changed somewhere else. Nothing was changed." (Undo sends it, so it never undoes a later change) |
 | `POST /api/posts/:id/update {revision}` | Update post: copies the draft's words at that revision into the post, which keeps its time |
 | `POST /api/posts/:id/cancel` | Move to drafts, from `scheduled` or `failed` |
 | `POST /api/posts/:id/restore` | Undo of Move to drafts, within 60 seconds, while its time is still ahead and the draft has no other post |

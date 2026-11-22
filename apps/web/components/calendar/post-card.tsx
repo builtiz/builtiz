@@ -14,6 +14,7 @@ import { useUndoFor } from '../../lib/undo-offers';
 import { PostNetwork } from '../network-mark';
 import { StateBadge, STATE_FILL, STATE_WORDS } from '../post-state';
 import { useCalendarActions } from './calendar-actions';
+import { firstShown } from '../../lib/focus';
 import { beginDrag, type DragControl } from './drag';
 
 /** How a card takes part in its day's keyboard list: one Tab stop per day, arrow keys inside. */
@@ -43,7 +44,7 @@ export function PostCard({ post, zone, long, drag, roving }: { post: PostSummary
   const nextItem = () => {
     const items = [...(card.current?.closest('li')?.querySelectorAll<HTMLElement>('[data-key]') ?? [])];
     const at = items.indexOf(card.current!);
-    return items[at + 1] ?? items[at - 1] ?? null;
+    return items[at + 1] ?? items[at - 1] ?? firstShown(document.querySelectorAll<HTMLElement>('[data-calendar-title]'));
   };
   // The card is the day's stop; its "…" is one arrow to the right, and back with the left arrow.
   const toMenu = (event: KeyboardEvent<HTMLAnchorElement>) => {

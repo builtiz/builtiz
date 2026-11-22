@@ -275,6 +275,22 @@ describe('Change time only from the time last seen', () => {
   });
 });
 
+describe('Change time from the time last seen, once posting started', () => {
+  it('answers the posting sentence, not "changed somewhere else", and queues no job', async () => {
+    const post = await schedulePost(me, { text: 'Going out', publishAt: inMinutes(60) });
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
+    const before = (await queuedJobs(handle, 'publish-post', post.id)).length;
+    const answer = await me.agent
+      .patch(`/api/posts/${post.id}`)
+      .send({ publishAt: inMinutes(120).toISOString(), ifPublishAt: new Date(post.publishAt).toISOString() })
+      .expect(409);
+    expect(answer.body.message).toBe('Builtiz is posting this now. Nothing was changed.');
+    expect((await queuedJobs(handle, 'publish-post', post.id)).length).toBe(before);
+    const bad = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: inMinutes(120).toISOString(), ifPublishAt: 'soon' }).expect(400);
+    expect(bad.body.message).toMatch(/Send `ifPublishAt`/);
+  });
+});
+
 describe('Move to drafts, and Undo', () => {
   it('cancels the post, puts the draft back in Drafts, and the job finds nothing to claim', async () => {
     const post = await schedulePost(me, { text: 'Not yet', publishAt: inMinutes(30) });

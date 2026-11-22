@@ -39,9 +39,9 @@ function fields(body: unknown, nothing: string): Record<string, unknown> {
   return body as Record<string, unknown>;
 }
 
-function readTime(value: unknown, nothing: string): Date {
+function readTime(value: unknown, nothing: string, field = 'publishAt'): Date {
   if (typeof value !== 'string' || !ISO_TIME.test(value) || Number.isNaN(Date.parse(value))) {
-    throw new BadRequestException(`Builtiz couldn't read the time. ${nothing} Send \`publishAt\` as a date and time, like \`2026-12-01T09:05:00-08:00\`.`);
+    throw new BadRequestException(`Builtiz couldn't read the time. ${nothing} Send \`${field}\` as a date and time, like \`2026-12-01T09:05:00-08:00\`.`);
   }
   return new Date(value);
 }
@@ -151,7 +151,7 @@ export class PostsController {
     const nothing = 'Nothing was changed.';
     const input = fields(body, `The request had no time in it. ${nothing} Send \`publishAt\` as a JSON object.`);
     const publishAt = readTime(input.publishAt, nothing);
-    const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing);
+    const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
     if (!UUID.test(id)) throw postNotFound();
     const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt);
     if (result.kind === 'done') return result.post;

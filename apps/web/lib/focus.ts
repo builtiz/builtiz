@@ -13,6 +13,9 @@ export function firstShown(elements: Iterable<HTMLElement>): HTMLElement | null 
 export function focusPost(id: string): void {
   if (typeof window === 'undefined') return;
   requestAnimationFrame(() => {
+    // An answer can come back after the person clicked somewhere else: never take the keyboard from a field they chose.
+    const now = document.activeElement;
+    if (now && now !== document.body && !now.closest('[data-sonner-toaster], [data-post-id], [role="menu"]') && now.isConnected) return;
     const target =
       firstShown(document.querySelectorAll<HTMLElement>(`[data-post-id="${CSS.escape(id)}"]`)) ??
       firstShown(document.querySelectorAll<HTMLElement>('[data-main-action]')) ??
