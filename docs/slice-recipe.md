@@ -14,7 +14,17 @@ Slice 1 took about ten rounds with Chintan. Almost every round was a step below 
 8. **Reviews until quiet** (rule 9 there). Run the three audits and a critical review of the whole pull request, docs and commit list included. Fix, then run the critical review again. Stop when a review returns no must-fix. Slice 1 needed four; each found real defects the author's own check missed.
 9. **Hand over running.** A demo database of its own with realistic data and at least 100 rows; the web app, the API and the table viewer up; the links; five things to try; and the three lists (proven by a test, checked by hand, not checked).
 
-Keep a slice thin. If it needs a new base (a library, a shared component, a change to how the API reads requests), that is a pull request of its own, first. Slice 1 carried the whole web base and grew to about 10,000 lines.
+Keep a slice thin, but whole. Thin means one job for a person, with nothing unrelated carried along; it never means the smallest version of that job. If it needs a new base that other slices will share (a shared component, a change to how the API reads requests), that is a pull request of its own, first. Slice 1 carried the whole web base and grew to about 10,000 lines. A library that only this feature uses (a calendar for the calendar) comes with the feature.
+
+
+## Design for the person, not the slice
+
+Building is fast; a person's time is not. Before the brief, and again before asking Chintan anything:
+
+- **Walk the journey.** Write down the jobs a person comes to do, and count the clicks for each, today and in the design. Cut clicks first: a sensible default the person can change beats a form they must fill.
+- **Build what people expect of the thing.** A calendar has Day, Week and Month views, a click on an empty time to fill it, and dragging to move. Ship what every product in the category has, from the screen study, in the same slice. Do not offer a smaller version to keep the pull request small, and do not split the expected parts into later slices.
+- **Then look for more value.** After the expected parts, list what would save the person more time or worry, and build each one that is feasible now. Put the rest in the brief as "later", with the reason.
+- **Recommend as if it were yours to choose.** Lead with the design you would pick for the user, not the safest for the slice. Say the real cost (review rounds, tests, measured time) in one line beside it.
 
 
 ## Before building: research
