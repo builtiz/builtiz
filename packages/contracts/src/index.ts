@@ -91,7 +91,7 @@ export interface PostSummary {
 }
 
 /** `scheduled`: every post not posted yet, soonest first (Scheduled, Posting now, Checking, Failed). `posted`: posted, newest first. */
-export const POST_VIEWS = ['scheduled', 'posted'] as const;
+export const POST_VIEWS = ['scheduled', 'posted', 'failed'] as const;
 export type PostView = (typeof POST_VIEWS)[number];
 
 export interface PostPage {

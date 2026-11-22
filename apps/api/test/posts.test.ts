@@ -458,6 +458,19 @@ describe('the Scheduled and Posted lists', () => {
     expect(new Set(seen).size).toBe(120);
   });
 
+  it('lists failed posts on their own, newest first, whatever their date', async () => {
+    const old = await schedulePost(me, { text: 'Failed long ago', publishAt: inMinutes(30) });
+    const recent = await schedulePost(me, { text: 'Failed now', publishAt: inMinutes(40) });
+    await schedulePost(me, { text: 'Still waiting', publishAt: inMinutes(50) });
+    await handle.db.update(posts).set({ status: 'failed', publishAt: new Date(Date.now() - 90 * 86_400_000) }).where(eq(posts.id, old.id));
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, recent.id));
+    const failedOther = await schedulePost(other, { text: 'Not mine', publishAt: inMinutes(30) });
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, failedOther.id));
+    const failed = await me.agent.get('/api/posts?view=failed').expect(200);
+    expect(failed.body.posts.map((p: { id: string }) => p.id)).toEqual([recent.id, old.id]);
+    expect(failed.body.total).toBe(2);
+  });
+
   it('refuses an unknown view or a broken page mark in plain words', async () => {
     const a = await me.agent.get('/api/posts?view=everything').expect(400);
     expect(a.body.message).toMatch(/Send `view`/);

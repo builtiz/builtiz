@@ -322,7 +322,7 @@ export async function listPosts(
   view: PostView,
   after?: { publishAt: Date; id: string },
 ): Promise<PostPage> {
-  const statuses: PostStatus[] = view === 'scheduled' ? WAITING : ['posted'];
+  const statuses: PostStatus[] = view === 'scheduled' ? WAITING : view === 'failed' ? ['failed'] : ['posted'];
   const mine = and(eq(posts.accountId, accountId), inArray(posts.status, statuses));
   const mark = after ? sql`(${after.publishAt.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined;
   const beyond = mark

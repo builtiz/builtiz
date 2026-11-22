@@ -102,7 +102,7 @@ export class PostsController {
 
   /**
    * The Calendar's posts between `from` and `to`; or one page of the Scheduled list (`view=scheduled`,
-   * soonest first) or the Posted list (`view=posted`, newest first).
+   * soonest first) the Posted list (`view=posted`, newest first) or the failed posts (`view=failed`, newest first).
    */
   @Get('posts')
   async list(
@@ -114,7 +114,7 @@ export class PostsController {
   ): Promise<PostPage | PostRange> {
     if (from !== undefined || to !== undefined) return this.between(request, from, to);
     if (typeof view !== 'string' || !(POST_VIEWS as readonly string[]).includes(view)) {
-      throw new BadRequestException('Builtiz needs to know which posts to show. Send `view` as `scheduled` or `posted`.');
+      throw new BadRequestException('Builtiz needs to know which posts to show. Send `view` as `scheduled`, `posted` or `failed`.');
     }
     const cursor = typeof after === 'string' && after !== '' ? decodeCursor(after) : undefined;
     if (after !== undefined && after !== '' && !cursor) {
