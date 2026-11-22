@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressOf, panelAddress, readPanel, backAddress, draftFrom, oldListAddress, readAddress, rememberedView, rememberView, viewKey, writeListAddress, writeListOf } from './calendar-address';
+import { addressOf, panelAddress, panelComposer, readPanel, backAddress, draftFrom, oldListAddress, readAddress, rememberedView, rememberView, viewKey, writeListAddress, writeListOf } from './calendar-address';
 
 const memory = () => {
   const kept = new Map<string, string>();
@@ -106,5 +106,18 @@ describe('the panel over the Calendar', () => {
   it('reads nothing from an address without one, or with an id that is not one', () => {
     expect(readPanel('?view=week')).toBeNull();
     expect(readPanel('?post=../../etc')).toBeNull();
+  });
+});
+
+describe('the composer a panel holds', () => {
+  const ID = '0ce95f69-226d-4262-baff-d9c0e44a985b';
+  it('a new post stays the same composer when its first save gives it an address', () => {
+    const fresh = panelComposer({ kind: 'new', at: 42 }, null);
+    expect(fresh).toEqual({ key: 'new 42', draftId: undefined, isNew: true });
+    expect(panelComposer({ kind: 'post', draftId: ID }, { key: fresh.key, draftId: ID })).toEqual({ key: 'new 42', draftId: undefined, isNew: true });
+  });
+  it('another post is another composer, opened by its draft', () => {
+    expect(panelComposer({ kind: 'post', draftId: ID }, null)).toEqual({ key: ID, draftId: ID, isNew: false });
+    expect(panelComposer({ kind: 'post', draftId: ID }, { key: 'new 42', draftId: 'other' })).toEqual({ key: ID, draftId: ID, isNew: false });
   });
 });

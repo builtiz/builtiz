@@ -84,3 +84,46 @@ export function forgetPlaces(storage: Storage | null): void {
     // Nothing was kept.
   }
 }
+
+/**
+ * A draft was deleted: no remembered address names it any more, so the menu never opens a deleted draft. Write
+ * falls back to its list (keeping the filter), the Calendar to the same view without the panel. Answers what was
+ * remembered before, to put back if the delete is undone.
+ */
+export function dropDraft(storage: Storage | null, account: string | null, draftId: string): Partial<Record<Place, Remembered>> {
+  const before: Partial<Record<Place, Remembered>> = {};
+  for (const place of PLACES) {
+    const kept = recall(storage, account, place);
+    if (!kept || !kept.address.includes(draftId)) continue;
+    before[place] = kept;
+    const [path, search = ''] = kept.address.split('?');
+    const query = new URLSearchParams(search);
+    query.delete('post');
+    const rest = query.toString();
+    const base = place === 'write' ? PLACE_START.write : path!;
+    remember(storage, account, place, { address: rest ? `${base}?${rest}` : base, scroll: kept.scroll });
+  }
+  return before;
+}
+
+/** The delete was undone: what was remembered before it is remembered again. */
+export function putBack(storage: Storage | null, account: string | null, before: Partial<Record<Place, Remembered>>): void {
+  for (const place of PLACES) {
+    const kept = before[place];
+    if (kept) remember(storage, account, place, kept);
+  }
+}
+
+/** True when a remembered scroll is worth putting back: something was scrolled. */
+export function wasScrolled(scroll: Remembered['scroll']): boolean {
+  return scroll.page > 0 || Object.values(scroll.lists).some((top) => top > 0);
+}
+
+/**
+ * Whether the scroll is where it was. `lists` holds each list on screen now; a remembered list that is not there
+ * yet (its rows are loading) is not there, unless it was at its top.
+ */
+export function scrollIsBack(now: Remembered['scroll'], target: Remembered['scroll']): boolean {
+  if (Math.abs(now.page - target.page) >= 2) return false;
+  return Object.entries(target.lists).every(([name, top]) => (name in now.lists ? Math.abs(now.lists[name]! - top) < 2 : top === 0));
+}

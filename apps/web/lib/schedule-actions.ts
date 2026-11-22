@@ -191,3 +191,26 @@ export function postPane(snapshot: Pick<Snapshot, 'text' | 'post'>): PostPane {
         : 'Builtiz is posting the earlier version. Your changes were not added.';
   return { editable: false, text: post.text, unposted, copy: true };
 }
+
+export const UNAPPLIED_ON_LEAVING = 'Your changes are saved as a draft but are not in the post yet.';
+
+/**
+ * Leaving a scheduled post's draft with words the post does not have: what "Update post" in the message that
+ * follows must send, or null when nothing waits. The words are saved (else nothing can be offered: the save's own
+ * notice is on screen), and the offer names the saved revision, so it only ever applies the words the person saw.
+ */
+export function unappliedOnLeaving(snapshot: Pick<Snapshot, 'post' | 'text' | 'revision' | 'saveState'>): { postId: string; revision: number } | null {
+  const { post, text, revision, saveState } = snapshot;
+  if (!post || post.state !== 'scheduled' || post.text === text) return null;
+  if (saveState !== 'saved' || revision === null) return null;
+  return { postId: post.id, revision };
+}
+
+/** Update post from that message: the draft's words at that revision become the post's. */
+export async function updateAfterLeaving(deps: ActionDeps, offer: { postId: string; revision: number }): Promise<Result<Post>> {
+  try {
+    return { ok: true, value: await deps.api.update(offer.postId, offer.revision) };
+  } catch (problem) {
+    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`) };
+  }
+}

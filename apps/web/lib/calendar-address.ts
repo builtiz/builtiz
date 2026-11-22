@@ -114,3 +114,14 @@ export function panelAddress(view: CalendarView, date: string, panel: Panel): st
   else query.set('new', panel.at === null ? 'next' : new Date(panel.at).toISOString());
   return `/calendar?${query.toString()}`;
 }
+
+/**
+ * The composer a panel holds, by its key, and the draft it is told to open. A new post that is saved for the first
+ * time gets an id and the address changes from `&new=` to `&post=`: it is still the same composer (`born`), so
+ * the typing goes on and nothing is read again.
+ */
+export function panelComposer(panel: Panel, born: { key: string; draftId: string } | null): { key: string; draftId: string | undefined; isNew: boolean } {
+  if (panel.kind === 'new') return { key: `new ${panel.at ?? 'next'}`, draftId: undefined, isNew: true };
+  if (born && born.draftId === panel.draftId) return { key: born.key, draftId: undefined, isNew: true };
+  return { key: panel.draftId, draftId: panel.draftId, isNew: false };
+}

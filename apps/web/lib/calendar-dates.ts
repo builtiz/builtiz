@@ -243,6 +243,8 @@ export function dropTime(publishAt: number, drop: Drop, zone: string): number | 
 export function planMove(post: Pick<PostSummary, 'state' | 'publishAt'>, drop: Drop, zone: string, now: number): { kind: 'none' } | { kind: 'refuse'; message: string } | { kind: 'move'; at: number } {
   if (!canMove(post)) return { kind: 'none' };
   const at = dropTime(Date.parse(post.publishAt), drop, zone);
+  // Dropped on its own day it keeps its time: said, so the drag does not end in silence.
+  if (at === Date.parse(post.publishAt) && drop.kind === 'day') return { kind: 'refuse', message: SAME_DAY };
   if (at === null || at === Date.parse(post.publishAt)) return { kind: 'none' };
   const refusal = refuseTime(at, now);
   return refusal ? { kind: 'refuse', message: refusal } : { kind: 'move', at };
@@ -309,6 +311,15 @@ export const CANNOT_MOVE: Record<Exclude<PostSummary['state'], 'scheduled'>, str
   failed: 'This post failed. Nothing was posted. Move it to drafts to schedule it again.',
 };
 export const DAY_PASSED = 'That day has passed. Nothing was changed.';
+export const SAME_DAY = "It's already on that day. Drop it on a suggested time, or open it to change the time.";
+
+/** What a view says when it holds no post: where to start when days are still ahead, the plain fact when all have passed. */
+export function emptyWords(view: CalendarView, days: readonly string[], today: string): string {
+  const allPast = days.every((day) => isPastDay(day, today));
+  if (view === 'month') return allPast ? 'Nothing was posted this month.' : 'Nothing is scheduled this month. Open a day to see its suggested times.';
+  if (allPast) return view === 'week' ? 'Nothing was posted this week.' : 'Nothing was posted on this day.';
+  return 'Nothing is scheduled here yet. Press a suggested time to write a post for it.';
+}
 
 /**
  * Why a picked-up post cannot move, as a sentence, or null when it can. Every post can be picked up, so a drag

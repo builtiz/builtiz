@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forgetPlaces, menuAddress, placeKey, placeOf, recall, remember } from './last-place';
+import { dropDraft, forgetPlaces, menuAddress, placeKey, placeOf, putBack, recall, remember, scrollIsBack, wasScrolled } from './last-place';
 
 function memory() {
   const kept = new Map<string, string>();
@@ -76,5 +76,48 @@ describe('where a person was in each place', () => {
     expect(storage.kept.get('builtiz:account')).toBe('acc-1');
     expect(() => remember(null, 'acc-1', 'calendar', { address: month })).not.toThrow();
     expect(() => forgetPlaces(null)).not.toThrow();
+  });
+});
+
+describe('a deleted draft', () => {
+  const ID = '0ce95f69-226d-4262-baff-d9c0e44a985b';
+
+  it('is never where the menu leads: Write opens its list on the same filter, the Calendar the same view', () => {
+    const storage = memory();
+    remember(storage, 'acc-1', 'write', { address: `/drafts/${ID}?view=scheduled`, scroll: { page: 0, lists: { scheduled: 300 } } });
+    remember(storage, 'acc-1', 'calendar', { address: `/calendar?view=month&date=2026-11-22&post=${ID}` });
+    dropDraft(storage, 'acc-1', ID);
+    expect(recall(storage, 'acc-1', 'write')).toEqual({ address: '/?view=scheduled', scroll: { page: 0, lists: { scheduled: 300 } } });
+    expect(recall(storage, 'acc-1', 'calendar')?.address).toBe('/calendar?view=month&date=2026-11-22');
+  });
+
+  it('leaves other addresses alone, and Undo puts back what was remembered', () => {
+    const storage = memory();
+    remember(storage, 'acc-1', 'write', { address: '/drafts/another' });
+    expect(dropDraft(storage, 'acc-1', ID)).toEqual({});
+    expect(recall(storage, 'acc-1', 'write')?.address).toBe('/drafts/another');
+    remember(storage, 'acc-1', 'write', { address: `/drafts/${ID}` });
+    const before = dropDraft(storage, 'acc-1', ID);
+    expect(recall(storage, 'acc-1', 'write')?.address).toBe('/');
+    putBack(storage, 'acc-1', before);
+    expect(recall(storage, 'acc-1', 'write')?.address).toBe(`/drafts/${ID}`);
+  });
+});
+
+describe('putting the scroll back', () => {
+  it('is tried only when something was scrolled', () => {
+    expect(wasScrolled({ page: 0, lists: { drafts: 0 } })).toBe(false);
+    expect(wasScrolled({ page: 0, lists: { drafts: 40 } })).toBe(true);
+    expect(wasScrolled({ page: 300, lists: {} })).toBe(true);
+  });
+
+  it('is done when the page and every remembered list are where they were', () => {
+    const target = { page: 640, lists: { scheduled: 900 } };
+    expect(scrollIsBack({ page: 640, lists: { scheduled: 900 } }, target)).toBe(true);
+    expect(scrollIsBack({ page: 639, lists: { scheduled: 901 } }, target)).toBe(true);
+    // The page is shorter while its content loads; a list not drawn yet is not there.
+    expect(scrollIsBack({ page: 200, lists: { scheduled: 900 } }, target)).toBe(false);
+    expect(scrollIsBack({ page: 640, lists: {} }, target)).toBe(false);
+    expect(scrollIsBack({ page: 0, lists: {} }, { page: 0, lists: { drafts: 0 } })).toBe(true);
   });
 });

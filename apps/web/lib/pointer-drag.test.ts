@@ -51,19 +51,37 @@ describe('dragging with the pointer', () => {
     expect(drag.release()).toBeNull();
   });
 
-  it('swallows the click once after a real drag, also a canceled one, and never the next click', () => {
+  it('swallows the click once after a real drag, and never the next click', () => {
     const { drag } = setUp();
     drag.press('a', 0, 0);
     drag.move(50, 0, 'day:2026-11-24');
     drag.release();
     expect(drag.swallowClick()).toBe(true);
     expect(drag.swallowClick()).toBe(false);
+    // A new press starts clean.
+    drag.press('a', 0, 0);
+    drag.release();
+    expect(drag.swallowClick()).toBe(false);
+  });
+
+  it('Escape mid-drag, then the release: the click after that release is swallowed, so the card does not open', () => {
+    const { drag } = setUp();
     drag.press('a', 0, 0);
     drag.move(50, 0, null);
     drag.cancel();
+    // The button is still down: nothing to swallow yet, and the screen keeps listening.
+    expect(drag.awaitingRelease()).toBe(true);
+    expect(drag.swallowClick()).toBe(false);
+    expect(drag.release()).toBeNull();
+    expect(drag.awaitingRelease()).toBe(false);
     expect(drag.swallowClick()).toBe(true);
-    // A new press starts clean.
+    expect(drag.swallowClick()).toBe(false);
+  });
+
+  it('a cancel before any drag began swallows nothing', () => {
+    const { drag } = setUp();
     drag.press('a', 0, 0);
+    drag.cancel();
     drag.release();
     expect(drag.swallowClick()).toBe(false);
   });

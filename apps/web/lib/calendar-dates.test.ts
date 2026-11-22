@@ -8,6 +8,7 @@ import {
   dateWords,
   draftDropTime,
   firstWeekday,
+  emptyWords,
   cannotMove,
   DAY_PASSED,
   pastKey,
@@ -174,7 +175,9 @@ describe('dropping a post', () => {
   });
 
   it('sends nothing for the same moment or for a post that cannot move', () => {
-    expect(planMove(scheduled, { kind: 'day', date: '2026-11-24' }, LA, now)).toEqual({ kind: 'none' });
+    expect(planMove(scheduled, { kind: 'time', at: at('2026-11-24', '09:15') }, LA, now)).toEqual({ kind: 'none' });
+    // On its own day it says so, and what to do instead.
+    expect(planMove(scheduled, { kind: 'day', date: '2026-11-24' }, LA, now)).toEqual({ kind: 'refuse', message: "It's already on that day. Drop it on a suggested time, or open it to change the time." });
     expect(planMove(post('c', at('2026-11-24', '09:00'), 'posting'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
     expect(planMove(post('d', at('2026-11-24', '09:00'), 'failed'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
   });
@@ -264,5 +267,15 @@ describe('a drag always answers', () => {
     expect(placeTakes(null, pastKey('2026-11-20'))).toBe(false);
     expect(releaseAnswer(null, null)).toEqual({ kind: 'nothing' });
     expect(releaseAnswer(null, 'nonsense')).toEqual({ kind: 'nothing' });
+  });
+});
+
+describe('what an empty view says', () => {
+  it('points to the suggested times while days are ahead, and states the fact when all have passed', () => {
+    expect(emptyWords('week', ['2026-11-20', '2026-11-21'], '2026-11-21')).toBe('Nothing is scheduled here yet. Press a suggested time to write a post for it.');
+    expect(emptyWords('week', ['2026-11-13', '2026-11-14'], '2026-11-21')).toBe('Nothing was posted this week.');
+    expect(emptyWords('day', ['2026-11-13'], '2026-11-21')).toBe('Nothing was posted on this day.');
+    expect(emptyWords('month', ['2026-10-01', '2026-10-31'], '2026-11-21')).toBe('Nothing was posted this month.');
+    expect(emptyWords('month', ['2026-11-01', '2026-11-30'], '2026-11-21')).toBe('Nothing is scheduled this month. Open a day to see its suggested times.');
   });
 });
