@@ -2,13 +2,17 @@
 
 import { Ellipsis, Plus, Search } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { writeListAddress, writeListOf, type WriteList } from '../lib/calendar-address';
+import { searchPosts, usePostCounts } from '../lib/posts-store';
 import { deleteWithUndo } from '../lib/delete-draft';
 import { createDraft, newId, readDraft, TITLE_MAX } from '../lib/drafts-api';
 import { timeAgo } from '../lib/draft-list';
@@ -18,9 +22,28 @@ import { flushOpenDraft } from '../lib/use-draft-saver';
 import { EmptyState } from './empty-state';
 import { Section } from './section';
 
+// The lists of posts load when one is first opened, not with the page.
+const PostList = dynamic(() => import('./post-list').then((piece) => piece.PostList), { ssr: false, loading: () => <ListLoading /> });
+
+function ListLoading() {
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      {[0, 1, 2].map((row) => (
+        <div key={row} className="flex flex-col gap-2">
+          <Skeleton className="h-4 w-1/3" />
+          <Skeleton className="h-4 w-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const LIST_WORDS: Record<WriteList, string> = { drafts: 'Drafts', scheduled: 'Scheduled', posted: 'Posted', failed: 'Failed' };
+
 /**
- * The Write screen: the list of drafts on the left, the open draft on the
- * right. The list stays while drafts are opened, so moving between drafts is
+ * The Write screen: the lists on the left, the open draft on the right. One filter at the top of the list chooses
+ * Drafts, Scheduled or Posted, each with its count, plus Failed while there are failed posts; the choice is in the
+ * address (`/?view=scheduled`), so a link and Back open the same list. The list stays while drafts are opened, so moving between drafts is
  * one click. On a narrow window there is room for one pane: the list at
  * Write, the draft once one is open.
  *
@@ -34,6 +57,12 @@ export function WriteFrame({ children }: { children: ReactNode }) {
   const draftOpen = path.startsWith('/drafts/');
   const openId = draftOpen ? path.slice('/drafts/'.length) : null;
   const { status, drafts, search, total, now, next, loadingMore } = useDrafts();
+  // The counts beside the filter come from one light read; a list of posts is read only when it is opened.
+  const { counts: totals, search: postSearch } = usePostCounts();
+  const anyFailed = (totals?.failed ?? 0) > 0;
+  const view = writeListOf(useSearchParams().toString(), anyFailed);
+  const lists: WriteList[] = anyFailed ? ['drafts', 'scheduled', 'posted', 'failed'] : ['drafts', 'scheduled', 'posted'];
+  const countOf = (name: WriteList) => (name === 'drafts' ? total : (totals?.[name] ?? null));
   const searching = search.trim() !== '';
   const list = useRef<HTMLUListElement>(null);
   /** The row the keyboard is on. The list is one Tab stop; arrow keys move inside it. */
@@ -42,8 +71,8 @@ export function WriteFrame({ children }: { children: ReactNode }) {
 
   // Nobody should meet an empty screen: with no drafts at all, a blank draft is ready to type in.
   useEffect(() => {
-    if (status === 'ready' && total === 0 && drafts.length === 0 && !searching && path === '/') router.replace('/drafts/new');
-  }, [drafts.length, path, router, searching, status, total]);
+    if (view === 'drafts' && status === 'ready' && total === 0 && drafts.length === 0 && !searching && path === '/') router.replace('/drafts/new');
+  }, [drafts.length, path, router, searching, status, total, view]);
 
   const moveInList = useCallback(
     (event: KeyboardEvent<HTMLUListElement>) => {
@@ -99,144 +128,163 @@ export function WriteFrame({ children }: { children: ReactNode }) {
       <h1 className="sr-only">Write</h1>
       <div className="flex min-h-0 flex-1 gap-3">
         <Section
-          aria-label="Drafts"
-          aria-busy={status === 'loading'}
-          className={`${draftOpen ? 'hidden lg:flex' : 'flex'} w-full lg:sticky lg:top-3.5 lg:max-h-[calc(100dvh-28px)] lg:w-list lg:shrink-0 lg:self-start`}
+          aria-label="Your drafts and posts"
+          className={`${draftOpen ? 'hidden lg:flex' : 'flex'} w-full lg:sticky lg:top-3.5 lg:max-h-pane lg:w-list lg:shrink-0 lg:self-start`}
         >
-          <div className="flex flex-col gap-2 border-b p-2.5">
-            <div className="flex items-center justify-between gap-2 pl-1.5">
-              <h2 className="text-lead font-bold">Drafts</h2>
-              <Button asChild>
-                <Link href="/drafts/new">
-                  <Plus aria-hidden="true" />
-                  New draft
-                </Link>
-              </Button>
-            </div>
-            <div className="relative">
-              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                type="search"
-                value={search}
-                aria-label="Search your drafts"
-                placeholder="Search your drafts"
-                className="h-9 border-transparent bg-muted pl-8 text-body md:text-body"
-                onChange={(event) => searchDrafts(event.target.value)}
-              />
-            </div>
-          </div>
-          {status === 'loading' ? (
-            // The same shape as the rows, so nothing jumps when they arrive.
-            <div className="flex flex-col gap-4 p-4">
-              <span role="status" className="sr-only">
-                Loading your drafts…
-              </span>
-              {[0, 1, 2].map((row) => (
-                <div key={row} className="flex flex-col gap-2">
-                  <Skeleton className="h-4 w-2/3" />
-                  <Skeleton className="h-4 w-full" />
+          <Tabs value={view} onValueChange={(next) => router.replace(writeListAddress(next as WriteList, path), { scroll: false })} className="min-h-0 flex-1 gap-0">
+            <div className="flex flex-col gap-2 border-b p-2.5">
+              {/* One filter for the whole list. One stop for the keyboard: arrow keys move between the lists. */}
+              {/* Four lists do not fit one row of this pane: with Failed they stand two by two. */}
+              <TabsList aria-label="Show" className={anyFailed ? 'grid h-auto! w-full grid-cols-2 gap-0.5' : 'w-full'}>
+                {lists.map((name) => (
+                  <TabsTrigger key={name} value={name} className={anyFailed ? 'h-8 pointer-coarse:h-11' : undefined}>
+                    {LIST_WORDS[name]}
+                    {countOf(name) ? <span className="font-normal text-muted-foreground tabular-nums">{countOf(name)}</span> : null}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    type="search"
+                    value={view === 'drafts' ? search : postSearch}
+                    aria-label={view === 'drafts' ? 'Search your drafts' : 'Search your posts'}
+                    placeholder={view === 'drafts' ? 'Search your drafts' : 'Search your posts'}
+                    className="h-9 border-transparent bg-muted pl-8 text-body md:text-body"
+                    // The store waits for typing to stop before it asks: no request per key.
+                    onChange={(event) => (view === 'drafts' ? searchDrafts(event.target.value) : searchPosts(event.target.value))}
+                  />
                 </div>
-              ))}
+                {/* The one blue button of the screen, unless an open draft has its own. */}
+                <Button asChild variant={draftOpen ? 'secondary' : 'default'}>
+                  <Link href="/drafts/new">
+                    <Plus aria-hidden="true" />
+                    New post
+                  </Link>
+                </Button>
+              </div>
             </div>
-          ) : null}
-          {status === 'failed' ? (
-            <EmptyState
-              role="alert"
-              title="Builtiz couldn't load your drafts"
-              action={
-                <Button variant="secondary" onClick={() => loadDrafts()}>
-                  Try again
-                </Button>
-              }
-            >
-              <p>Nothing was changed. Check your connection, then try again.</p>
-            </EmptyState>
-          ) : null}
-          {status === 'turned_off' ? (
-            <EmptyState title="Drafts are not turned on here yet">
-              <p>This copy of Builtiz can't save drafts yet. Nothing was changed.</p>
-            </EmptyState>
-          ) : null}
-          {status === 'ready' && count === 0 && searching ? (
-            <EmptyState
-              title="No draft has these words"
-              action={
-                <Button variant="secondary" onClick={() => searchDrafts('')}>
-                  Clear search
-                </Button>
-              }
-            >
-              <p>Builtiz looked in every title and text.</p>
-            </EmptyState>
-          ) : null}
-          {status === 'ready' && count === 0 && !searching ? (
-            <EmptyState title="Your drafts appear here">
-              <p>Write your first draft. Builtiz saves it as you type.</p>
-            </EmptyState>
-          ) : null}
-          {status === 'ready' && count > 0 ? (
-            <ul ref={list} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
-              {drafts.map((draft, index) => {
-                const open = draft.id === openId;
-                const inTabOrder = draft.id === tabRow ? 0 : -1;
-                // Rows are grouped by age, so a long list can be scanned: a heading starts each group.
-                const group = ageGroup(draft.updatedAt, now);
-                const before = drafts[index - 1];
-                const startsGroup = !before || ageGroup(before.updatedAt, now) !== group;
-                return [
-                  startsGroup ? (
-                    <li key={`group-${group}`} role="presentation" className="px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
-                      {group}
-                    </li>
-                  ) : null,
-                  <li
-                    key={draft.id}
-                    className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
-                  >
-                    <Link
-                      href={`/drafts/${draft.id}`}
-                      data-row={draft.id}
-                      tabIndex={inTabOrder}
-                      aria-current={open ? 'page' : undefined}
-                      onFocus={() => setKeyRow(draft.id)}
-                      className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
-                    >
-                      {/* A draft with no title is named by how it starts, so no two rows read the same. */}
-                      <span className="truncate font-semibold">{draft.title || draft.excerpt || 'Untitled draft'}</span>
-                      {draft.title ? <span className="truncate text-ink-secondary">{draft.excerpt || 'No text yet'}</span> : null}
-                      <span className="text-xs text-ink-secondary">{`Edited ${timeAgo(draft.updatedAt, now)}`}</span>
-                    </Link>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          tabIndex={inTabOrder}
-                          aria-label="More for this draft"
-                          className="self-start mt-1.5 pointer-coarse:size-11"
-                        >
-                          <Ellipsis aria-hidden="true" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => void duplicate(draft.id)}>Duplicate draft</DropdownMenuItem>
-                        <DropdownMenuItem variant="destructive" onSelect={() => void onDelete(draft.id)}>
-                          Delete draft
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </li>,
-                ];
-              })}
-              {next !== null ? (
-                <li className="p-1.5">
-                  <Button variant="secondary" className="w-full" disabled={loadingMore} onClick={loadMoreDrafts}>
-                    {loadingMore ? 'Loading more drafts…' : 'Show more drafts'}
-                  </Button>
-                </li>
+            <TabsContent value="drafts" aria-busy={status === 'loading'} className="flex min-h-0 flex-col text-body">
+              {status === 'loading' ? (
+                // The same shape as the rows, so nothing jumps when they arrive.
+                <div className="flex flex-col gap-4 p-4">
+                  <span role="status" className="sr-only">
+                    Loading your drafts…
+                  </span>
+                  {[0, 1, 2].map((row) => (
+                    <div key={row} className="flex flex-col gap-2">
+                      <Skeleton className="h-4 w-2/3" />
+                      <Skeleton className="h-4 w-full" />
+                    </div>
+                  ))}
+                </div>
               ) : null}
-            </ul>
-          ) : null}
+              {status === 'failed' ? (
+                <EmptyState
+                  role="alert"
+                  title="Builtiz couldn't load your drafts"
+                  action={
+                    <Button variant="secondary" onClick={() => loadDrafts()}>
+                      Try again
+                    </Button>
+                  }
+                >
+                  <p>Nothing was changed. Check your connection, then try again.</p>
+                </EmptyState>
+              ) : null}
+              {status === 'turned_off' ? (
+                <EmptyState title="Drafts are not turned on here yet">
+                  <p>This copy of Builtiz can't save drafts yet. Nothing was changed.</p>
+                </EmptyState>
+              ) : null}
+              {status === 'ready' && count === 0 && searching ? (
+                <EmptyState
+                  title="No draft has these words"
+                  action={
+                    <Button variant="secondary" onClick={() => searchDrafts('')}>
+                      Clear search
+                    </Button>
+                  }
+                >
+                  <p>Builtiz looked in every title and text.</p>
+                </EmptyState>
+              ) : null}
+              {status === 'ready' && count === 0 && !searching ? (
+                <EmptyState title="Your drafts appear here">
+                  <p>Write your first draft. Builtiz saves it as you type.</p>
+                </EmptyState>
+              ) : null}
+              {status === 'ready' && count > 0 ? (
+                <ul ref={list} data-keep-scroll="drafts" onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
+                  {drafts.map((draft, index) => {
+                    const open = draft.id === openId;
+                    const inTabOrder = draft.id === tabRow ? 0 : -1;
+                    // Rows are grouped by age, so a long list can be scanned: a heading starts each group.
+                    const group = ageGroup(draft.updatedAt, now);
+                    const before = drafts[index - 1];
+                    const startsGroup = !before || ageGroup(before.updatedAt, now) !== group;
+                    return [
+                      startsGroup ? (
+                        <li key={`group-${group}`} role="presentation" className="px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
+                          {group}
+                        </li>
+                      ) : null,
+                      <li
+                        key={draft.id}
+                        className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
+                      >
+                        <Link
+                          href={`/drafts/${draft.id}`}
+                          data-row={draft.id}
+                          tabIndex={inTabOrder}
+                          aria-current={open ? 'page' : undefined}
+                          onFocus={() => setKeyRow(draft.id)}
+                          className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
+                        >
+                          {/* A draft with no title is named by how it starts, so no two rows read the same. */}
+                          <span className="truncate font-semibold">{draft.title || draft.excerpt || 'Untitled draft'}</span>
+                          {draft.title ? <span className="truncate text-ink-secondary">{draft.excerpt || 'No text yet'}</span> : null}
+                          <span className="text-xs text-ink-secondary">{`Edited ${timeAgo(draft.updatedAt, now)}`}</span>
+                        </Link>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              tabIndex={inTabOrder}
+                              aria-label={`More for ${draft.title || draft.excerpt || 'Untitled draft'}`}
+                              className="self-start mt-1.5 pointer-coarse:size-11"
+                            >
+                              <Ellipsis aria-hidden="true" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => void duplicate(draft.id)}>Duplicate draft</DropdownMenuItem>
+                            <DropdownMenuItem variant="destructive" onSelect={() => void onDelete(draft.id)}>
+                              Delete draft
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </li>,
+                    ];
+                  })}
+                  {next !== null ? (
+                    <li className="p-1.5">
+                      <Button variant="secondary" className="w-full" disabled={loadingMore} onClick={loadMoreDrafts}>
+                        {loadingMore ? 'Loading more drafts…' : 'Show more drafts'}
+                      </Button>
+                    </li>
+                  ) : null}
+                </ul>
+              ) : null}
+            </TabsContent>
+            {lists.slice(1).map((name) => (
+              <TabsContent key={name} value={name} className="flex min-h-0 flex-col text-body">
+                <PostList view={name as Exclude<WriteList, 'drafts'>} openDraftId={openId} />
+              </TabsContent>
+            ))}
+          </Tabs>
         </Section>
 
         <div className={`${draftOpen ? 'flex' : 'hidden lg:flex'} min-w-0 flex-1 flex-col gap-3`}>{children}</div>

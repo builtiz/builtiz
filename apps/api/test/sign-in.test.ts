@@ -37,8 +37,14 @@ const CLOSED_ROUTES: Array<['get' | 'post' | 'patch' | 'delete', string]> = [
   ['patch', `/api/drafts/${SOME_ID}`],
   ['delete', `/api/drafts/${SOME_ID}`],
   ['post', `/api/drafts/${SOME_ID}/restore`],
-  ['post', '/api/posts'],
+  ['post', `/api/drafts/${SOME_ID}/schedule`],
+  ['get', '/api/posts?view=scheduled'],
   ['get', `/api/posts/${SOME_ID}`],
+  ['patch', `/api/posts/${SOME_ID}`],
+  ['post', `/api/posts/${SOME_ID}/cancel`],
+  ['post', `/api/posts/${SOME_ID}/restore`],
+  ['post', `/api/posts/${SOME_ID}/update`],
+  ['patch', '/api/account'],
   ['get', '/api/me'],
   ['post', '/api/password'],
 ];
@@ -176,7 +182,8 @@ describe('a call that changes something, from anywhere but the web app', () => {
         person.agent.post('/api/drafts').set('origin', origin).send({ title: 'planted' }),
         person.agent.patch(`/api/drafts/${draft.body.id}`).set('origin', origin).send({ title: 'changed', revision: 1 }),
         person.agent.delete(`/api/drafts/${draft.body.id}`).set('origin', origin),
-        person.agent.post('/api/posts').set('origin', origin).send({ text: 'planted', publishAt: new Date(Date.now() + 3_600_000).toISOString() }),
+        person.agent.post(`/api/drafts/${draft.body.id}/schedule`).set('origin', origin).send({ revision: 1, publishAt: new Date(Date.now() + 3_600_000).toISOString() }),
+        person.agent.patch('/api/account').set('origin', origin).send({ timeZone: 'Asia/Tokyo' }),
         person.agent.post('/api/password').set('origin', origin).send({ password: 'attacker-chosen-pw' }),
         person.agent.post('/api/setup').set('origin', origin).send({ code: 'aaaa-bbbb-cccc' }),
       ];
@@ -191,7 +198,8 @@ describe('a call that changes something, from anywhere but the web app', () => {
   it('a form body is never read, so a form from another page cannot plant a draft, a post or a password', async () => {
     api = await testApp(handle, queue);
     const person = await api.person();
-    const post = await person.agent.post('/api/posts').type('form').send({ text: 'planted', publishAt: '2030-01-01T09:00:00Z' });
+    const draft = await person.agent.post('/api/drafts').send({ title: 'Real', text: 'real words' }).expect(201);
+    const post = await person.agent.post(`/api/drafts/${draft.body.id}/schedule`).type('form').send({ revision: '1', publishAt: '2030-01-01T09:00:00Z' });
     expect(post.status).toBe(400);
     const password = await person.agent.post('/api/password').type('form').send({ password: 'attacker-chosen-pw' });
     expect(password.status).toBe(400);

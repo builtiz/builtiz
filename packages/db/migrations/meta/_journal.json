@@ -29,6 +29,13 @@
       "when": 1795216211941,
       "tag": "0003_sign_in",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795305471312,
+      "tag": "0004_schedule_and_approve",
+      "breakpoints": true
     }
   ]
 }

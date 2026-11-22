@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { checkPost, claimPost, publishPost, sendClaimed, type PublisherDeps } from '../src/publisher.js';
 import { sweep } from '../src/sweeper.js';
-import { freshDb, queuedJobs, testDatabaseUrl } from './helpers.js';
+import { freshDb, queuedJobs, seedPost, testDatabaseUrl } from './helpers.js';
 
 let handle: DbHandle;
 let queue: Queue;
@@ -25,8 +25,7 @@ function deps(network: FakeNetwork, paused = false): PublisherDeps {
 }
 
 async function newPost(publishAt = new Date(Date.now() - 1_000)): Promise<string> {
-  const [post] = await handle.db.insert(posts).values({ text: 'hello', publishAt, accountId: 'acct-1' }).returning();
-  return post!.id;
+  return (await seedPost(handle, { text: 'hello', publishAt })).id;
 }
 
 async function row(id: string) {

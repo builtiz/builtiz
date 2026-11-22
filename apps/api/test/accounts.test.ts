@@ -13,7 +13,7 @@ import { issuePass, readPass } from '../src/sign-in/first-person.js';
 import request from 'supertest';
 import { announceFirstPersonCode } from '../src/sign-in/auth.js';
 import { authSignInMethods } from '@builtiz/db';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
+import { forgetEveryone, freshDb, schedulePost, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
 
 let handle: DbHandle;
 let queue: Queue;
@@ -204,13 +204,16 @@ describe("another person's post", () => {
     api = await testApp(handle, queue);
     const one = await api.person();
     const two = await api.person();
-    const body = { text: `mine ${randomUUID()}`, publishAt: new Date(Date.now() + 3_600_000).toISOString() };
-    const created = await one.agent.post('/api/posts').send(body).expect(201);
-    expect(created.body.accountId).toBe(one.accountId);
-    await one.agent.get(`/api/posts/${created.body.id}`).expect(200);
-    const refused = await two.agent.get(`/api/posts/${created.body.id}`).expect(404);
+    const body = { text: `mine ${randomUUID()}`, publishAt: new Date(Date.now() + 3_600_000) };
+    const created = await schedulePost(one, body);
+    const [row] = await handle.db.select().from(posts).where(eq(posts.id, created.id));
+    expect(row!.accountId).toBe(one.accountId);
+    await one.agent.get(`/api/posts/${created.id}`).expect(200);
+    const refused = await two.agent.get(`/api/posts/${created.id}`).expect(404);
     expect(JSON.stringify(refused.body)).not.toContain(body.text);
-    await handle.db.delete(posts).where(eq(posts.id, created.body.id));
+    const list = await two.agent.get('/api/posts?view=scheduled').expect(200);
+    expect(list.body.posts).toEqual([]);
+    await handle.db.delete(posts).where(eq(posts.id, created.id));
   });
 });
 

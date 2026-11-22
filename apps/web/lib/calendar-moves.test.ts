@@ -1,0 +1,178 @@
+import type { Draft, Post, PostSummary } from '@builtiz/contracts';
+import { describe, expect, it, vi } from 'vitest';
+import { createMoveGuard, guardedMove, movePost, NO_ANSWER, readDroppedDraft, scheduleDropped, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
+import type { ActionApi, ActionDeps } from './schedule-actions';
+import { TIME_PASSED } from './schedule-times';
+
+const NOW = Date.parse('2026-11-23T17:00:00Z');
+const OLD = Date.parse('2026-11-24T17:00:00Z');
+const NEW = Date.parse('2026-11-25T17:00:00Z');
+
+const row: PostSummary = { id: 'p1', draftId: 'd1', title: '', excerpt: 'Hi', state: 'scheduled', publishAt: new Date(OLD).toISOString(), postedAt: null, network: 'test', changed: false };
+const post = (more: Partial<Post> = {}): Post => ({ id: 'p1', draftId: 'd1', title: '', text: 'Hi', state: 'scheduled', publishAt: new Date(NEW).toISOString(), postedAt: null, network: 'test', changed: false, ...more });
+const draft = (more: Partial<Draft> = {}): Draft => ({ id: 'd2', title: 'T', text: 'Words', revision: 4, createdAt: '', updatedAt: '', post: null, ...more });
+
+class Refused extends Error {
+  constructor(readonly sentence: string) {
+    super(sentence);
+  }
+}
+
+function deps(api: Partial<ActionApi> = {}): ActionDeps {
+  return {
+    api: {
+      schedule: vi.fn(async () => ({ post: post(), existed: false })),
+      update: vi.fn(),
+      changeTime: vi.fn(async (_id: string, at: string) => post({ publishAt: at })),
+      cancel: vi.fn(),
+      restore: vi.fn(),
+      ...api,
+    } as ActionApi,
+    now: () => NOW,
+    sentenceOf: (problem, otherwise) => (problem instanceof Refused ? problem.sentence : otherwise),
+  };
+}
+
+function screen(now: PostSummary | null | undefined = row) {
+  const shown: string[] = [];
+  const s: MoveScreen & { shown: string[]; goneIds: string[] } = {
+    shown,
+    goneIds: [],
+    show: (r) => void shown.push(`${r.state} ${r.publishAt}`),
+    gone: (id) => void s.goneIds.push(id),
+    reread: vi.fn(async () => now),
+  };
+  return s;
+}
+const at = (t: number, state = 'scheduled') => `${state} ${new Date(t).toISOString()}`;
+
+describe('moving a post on the Calendar', () => {
+  it('shows it at the new time at once, then sends Change time once', async () => {
+    const s = screen();
+    const d = deps();
+    const result = await movePost(d, s, row, NEW);
+    expect(s.shown).toEqual([at(NEW)]);
+    expect(d.api.changeTime).toHaveBeenCalledTimes(1);
+    expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString(), undefined);
+    expect(result).toEqual({ ok: true, value: post() });
+    expect(s.reread).not.toHaveBeenCalled();
+  });
+
+  it('after a refusal shows the post as it is now, not the copy the drag began with', async () => {
+    const s = screen({ ...row, state: 'posting' });
+    const d = deps({ changeTime: vi.fn(async () => Promise.reject(new Refused('Builtiz is posting this now. Nothing was changed.'))) });
+    const result = await movePost(d, s, row, NEW);
+    expect(s.shown).toEqual([at(NEW), at(OLD, 'posting')]);
+    expect(result).toEqual({ ok: false, message: 'Builtiz is posting this now. Nothing was changed.' });
+  });
+
+  it('a post moved to drafts elsewhere leaves the Calendar after the refusal', async () => {
+    const s = screen(null);
+    await movePost(deps({ changeTime: vi.fn(async () => Promise.reject(new Refused('Gone.'))) }), s, row, NEW);
+    expect(s.goneIds).toEqual(['p1']);
+  });
+
+  it('when it cannot be read again, it goes back where it was, with a plain sentence', async () => {
+    const s = screen(undefined);
+    const result = await movePost(deps({ changeTime: vi.fn(async () => Promise.reject(new Error('offline'))) }), s, row, NEW);
+    expect(s.shown.at(-1)).toBe(at(OLD));
+    expect(result).toEqual({ ok: false, message: 'Builtiz did not answer. Nothing was changed. Try again.' });
+  });
+
+  it('refuses a time that has passed before anything moves or is sent', async () => {
+    const s = screen();
+    const d = deps();
+    expect(await movePost(d, s, row, NOW - 1)).toEqual({ ok: false, message: TIME_PASSED });
+    expect(s.shown).toEqual([]);
+    expect(d.api.changeTime).not.toHaveBeenCalled();
+  });
+});
+
+describe('overlapping moves and Undo', () => {
+  it('sends one move per post at a time: a second drag while the first is on its way is not sent', () => {
+    const guard = createMoveGuard();
+    expect(guard.begin('p1')).toBe(true);
+    expect(guard.begin('p1')).toBe(false);
+    expect(guard.begin('p2')).toBe(true);
+    guard.end('p1');
+    expect(guard.begin('p1')).toBe(true);
+  });
+
+  it('a drag or Change time while the same post is still moving is not sent', async () => {
+    const guard = createMoveGuard();
+    let answer!: (post: Post) => void;
+    const d = deps({ changeTime: vi.fn(() => new Promise<Post>((resolve) => (answer = resolve))) });
+    const first = guardedMove(d, guard, screen(), row, NEW);
+    expect(await guardedMove(d, guard, screen(), row, NEW + 3_600_000)).toEqual({ ok: false, message: STILL_MOVING });
+    expect(d.api.changeTime).toHaveBeenCalledTimes(1);
+    // It sends the time on screen, so a move made meanwhile in another tab is not overwritten.
+    expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString(), row.publishAt);
+    answer(post());
+    expect((await first).ok).toBe(true);
+    expect(guard.busy('p1')).toBe(false);
+  });
+});
+
+describe('Undo of a move', () => {
+  const moved: PostSummary = { ...row, publishAt: new Date(NEW).toISOString() };
+
+  it('puts it back only from the time the move set, in one request', async () => {
+    const d = deps();
+    const result = await undoMove(d, createMoveGuard(), screen(), moved, row.publishAt);
+    expect(d.api.changeTime).toHaveBeenCalledTimes(1);
+    expect(d.api.changeTime).toHaveBeenCalledWith('p1', row.publishAt, moved.publishAt);
+    expect(result.ok).toBe(true);
+  });
+
+  it('after a newer change elsewhere it changes nothing, says the API sentence, and offers Undo no more', async () => {
+    const s = screen({ ...row, publishAt: new Date(NEW + 7_200_000).toISOString() });
+    const d = deps({ changeTime: vi.fn(async () => Promise.reject(new Refused("This post's time changed somewhere else. Nothing was changed."))) });
+    const result = await undoMove(d, createMoveGuard(), s, moved, row.publishAt);
+    expect(result).toEqual({ ok: false, message: "This post's time changed somewhere else. Nothing was changed.", keepUndo: false });
+    // The card shows where the post really is now.
+    expect(s.shown.at(-1)).toBe(at(NEW + 7_200_000));
+  });
+
+  it('when nothing answers, it says so and keeps the Undo to try again', async () => {
+    const result = await undoMove(deps({ changeTime: vi.fn(async () => Promise.reject(new Error('offline'))) }), createMoveGuard(), screen(undefined), moved, row.publishAt);
+    expect(result).toEqual({ ok: false, message: NO_ANSWER, keepUndo: true });
+  });
+
+  it('is not sent while the post is still moving', async () => {
+    const guard = createMoveGuard();
+    guard.begin('p1');
+    const d = deps();
+    expect(await undoMove(d, guard, screen(), moved, row.publishAt)).toEqual({ ok: false, message: STILL_MOVING, keepUndo: true });
+    expect(d.api.changeTime).not.toHaveBeenCalled();
+  });
+});
+
+describe('a draft dropped on the Calendar', () => {
+  it('sends what was typed first, then reads it, so the press approves the save the dialog shows', async () => {
+    const order: string[] = [];
+    const result = await readDroppedDraft(
+      async (id) => (order.push(`read ${id}`), draft()),
+      async (id) => void order.push(`flush ${id}`),
+      'd2',
+    );
+    expect(order).toEqual(['flush d2', 'read d2']);
+    expect(result).toEqual({ ok: true, value: { id: 'd2', title: 'T', text: 'Words', revision: 4 } });
+  });
+
+  it('refuses words that cannot be posted, and a draft already scheduled', async () => {
+    const flush = async () => undefined;
+    expect(await readDroppedDraft(async () => draft({ text: '  ' }), flush, 'd2')).toEqual({ ok: false, message: 'Write something first. Nothing was scheduled.' });
+    expect(await readDroppedDraft(async () => draft({ post: post() }), flush, 'd2')).toEqual({ ok: false, message: 'This draft is already scheduled. Nothing was changed.' });
+    expect(await readDroppedDraft(async () => Promise.reject(new Error('offline')), flush, 'd2')).toEqual({ ok: false, message: "Builtiz couldn't open this draft. Nothing was scheduled. Try again." });
+  });
+
+  it('schedules the revision the dialog showed, and shows the API sentence when it changed elsewhere', async () => {
+    const d = deps();
+    const shown = { id: 'd2', title: 'T', text: 'Words', revision: 4 };
+    await scheduleDropped(d, shown, NEW);
+    expect(d.api.schedule).toHaveBeenCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString() });
+    const changed = deps({ schedule: vi.fn(async () => Promise.reject(new Refused('This draft was changed somewhere else. Nothing was scheduled.'))) });
+    expect(await scheduleDropped(changed, shown, NEW)).toEqual({ ok: false, message: 'This draft was changed somewhere else. Nothing was scheduled.' });
+    expect(await scheduleDropped(d, shown, NOW)).toEqual({ ok: false, message: TIME_PASSED });
+  });
+});

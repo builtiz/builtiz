@@ -15,7 +15,7 @@
  * - A save that fails is tried again by itself a few times.
  */
 
-import type { Draft } from '@builtiz/contracts';
+import type { Draft, Post } from '@builtiz/contracts';
 
 /** Unsaved text kept in the browser. `revision` is the save it was typed on top of. */
 export interface KeptText {
@@ -83,6 +83,10 @@ export interface Snapshot {
   settleFailed: boolean;
   /** Goes up when the text was replaced from outside the editor, so the editor starts again with it. */
   textReplacements: number;
+  /** The save the API holds, which Schedule and Update post name. Null before the first save. */
+  revision: number | null;
+  /** The post approved from this draft, while it is not canceled (as the API last said). */
+  post: Post | null;
 }
 
 export interface DraftSaver {
@@ -99,6 +103,8 @@ export interface DraftSaver {
   saveAsNew(): Promise<void>;
   /** Deletes the draft. False when the API refused, and saving carries on. */
   delete(): Promise<boolean>;
+  /** The draft was scheduled, its post changed, or it was moved to drafts (null). */
+  setPost(post: Post | null): void;
 }
 
 const DEFAULT_SAVE_AFTER_MS = 800;
@@ -157,6 +163,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
    * before (in a session that ended) and may have reached the API.
    */
   let resumedFirstSave = false;
+  let post: Post | null = null;
 
   let shown: Snapshot = {
     phase: 'ready',
@@ -169,6 +176,8 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     other: null,
     settleFailed: false,
     textReplacements: 0,
+    revision: null,
+    post: null,
   };
   const listeners = new Set<() => void>();
   if (startWith !== null) {
@@ -176,12 +185,12 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     const hasKept = deps.kept.read(startWith) !== null || deps.kept.read(null)?.id === startWith;
     shown =
       cached && !hasKept
-        ? { ...shown, id: startWith, exists: true, title: cached.title, text: cached.text, saveState: 'saved' }
+        ? { ...shown, id: startWith, exists: true, title: cached.title, text: cached.text, saveState: 'saved', revision: cached.revision, post: cached.post }
         : { ...shown, id: startWith, exists: true, phase: 'loading' };
   }
 
   function show(change: Partial<Snapshot> = {}): void {
-    shown = { ...shown, id, title, text, exists: created, ...change };
+    shown = { ...shown, id, title, text, exists: created, revision, post, ...change };
     for (const listener of listeners) listener();
   }
 
@@ -191,6 +200,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
 
   function adopt(draft: Draft): void {
     revision = draft.revision;
+    post = draft.post;
     saved = { title: draft.title, text: draft.text };
     remember(draft);
   }
@@ -266,6 +276,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         answer = await deps.api.save(id as string, { ...sent, revision: revision as number });
         revision = answer.revision;
       }
+      post = answer.post;
       // Compared with what was typed, not with the API's answer, so a repaired character never starts a second save.
       saved = typed;
       edits += 1;
@@ -292,6 +303,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
           // The API already holds exactly this text: an earlier save of it got there first (from a screen
           // just left, or a save whose answer was lost). Nothing differs, so there is nothing to ask.
           revision = newest.revision;
+          post = newest.post;
           saved = typed;
           edits += 1;
           remember({ ...newest, title: typed.title, text: typed.text });
@@ -509,6 +521,13 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       // Text the API never took stays kept in the browser: after Undo, opening the draft brings it back.
       opened.delete(id);
       return true;
+    },
+
+    setPost(next) {
+      post = next;
+      const cached = id ? opened.get(id) : undefined;
+      if (cached) remember({ ...cached, post: next });
+      show();
     },
   };
 }

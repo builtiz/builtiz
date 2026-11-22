@@ -156,3 +156,34 @@ describe('the shared list of drafts', () => {
     w.unsubscribe();
   });
 });
+
+describe('a draft that is scheduled, and comes back', () => {
+  const at = (id: string, updatedAt: string) => ({ id, title: id, excerpt: '', updatedAt });
+
+  it('leaves the list when scheduled, and comes back in its place by edit time, with no request', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [at('c', '2026-11-20T15:00:00.000Z'), at('b', '2026-11-20T13:00:00.000Z'), at('a', '2026-11-20T11:00:00.000Z')], total: 3, next: null });
+    await flush();
+    store.draftScheduled('b');
+    expect(w.state.drafts.map((d) => d.id)).toEqual(['c', 'a']);
+    expect(w.state.total).toBe(2);
+    store.draftReturned({ id: 'b', title: 'b', text: 'back', updatedAt: '2026-11-20T13:00:00.000Z' });
+    expect(w.state.drafts.map((d) => d.id)).toEqual(['c', 'b', 'a']);
+    expect(w.state.total).toBe(3);
+    // Told twice, it is still one row.
+    store.draftReturned({ id: 'b', title: 'b', text: 'back', updatedAt: '2026-11-20T13:00:00.000Z' });
+    expect(w.state.total).toBe(3);
+    expect(calls).toHaveLength(1);
+    w.unsubscribe();
+  });
+
+  it('is counted but not shown when it belongs to a page not read yet', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [at('c', '2026-11-20T15:00:00.000Z')], total: 60, next: 'mark' });
+    await flush();
+    store.draftReturned({ id: 'old', title: '', text: '', updatedAt: '2026-01-01T00:00:00.000Z' });
+    expect(w.state.drafts.map((d) => d.id)).toEqual(['c']);
+    expect(w.state.total).toBe(61);
+    w.unsubscribe();
+  });
+});

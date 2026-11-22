@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { clientAddress, isJson, PASSED_ON, planCall, type Call } from './proxy-rules';
+import { clientAddress, isJson, PASSED_ON, planCall, SEARCH_NAMES, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -32,6 +32,48 @@ describe('what the proxy passes on', () => {
     expect(forwarded('GET', `drafts/${ID}/restore`)).toBe('refused 404');
     expect(forwarded('POST', `drafts/${ID}/anything`)).toBe('refused 404');
     expect(forwarded('DELETE', 'drafts')).toBe('refused 404');
+    expect(forwarded('POST', `drafts/${ID}/schedule`)).toBe(`/api/drafts/${ID}/schedule`);
+    expect(forwarded('GET', `drafts/${ID}/schedule`)).toBe('refused 404');
+    expect(forwarded('POST', `drafts/${ID}/schedule/more`)).toBe('refused 404');
+  });
+
+  it('passes on the posts calls by name, and nothing else under posts', () => {
+    expect(planCall(call('GET', 'posts'))).toEqual({ kind: 'forward', path: '/api/posts', hasBody: false, search: 'posts-list' });
+    expect(forwarded('GET', `posts/${ID}`)).toBe(`/api/posts/${ID}`);
+    expect(planCall(call('GET', 'posts/counts'))).toEqual({ kind: 'forward', path: '/api/posts/counts', hasBody: false, search: 'none' });
+    expect(forwarded('POST', 'posts/counts')).toBe('refused 404');
+    expect(forwarded('GET', 'posts/counts/more')).toBe('refused 404');
+    expect(forwarded('PATCH', `posts/${ID}`)).toBe(`/api/posts/${ID}`);
+    expect(forwarded('POST', `posts/${ID}/update`)).toBe(`/api/posts/${ID}/update`);
+    expect(forwarded('POST', `posts/${ID}/cancel`)).toBe(`/api/posts/${ID}/cancel`);
+    expect(forwarded('POST', `posts/${ID}/restore`)).toBe(`/api/posts/${ID}/restore`);
+    for (const [method, path] of [
+      ['POST', 'posts'],
+      ['DELETE', `posts/${ID}`],
+      ['GET', `posts/${ID}/cancel`],
+      ['POST', `posts/${ID}/publish`],
+      ['POST', `posts/${ID}/cancel/more`],
+      ['GET', 'posts/not-an-id'],
+    ] as const) {
+      expect([method, path, forwarded(method, path)]).toEqual([method, path, 'refused 404']);
+    }
+  });
+
+  it('a list passes on only its named parts of the address, the Calendar range among them', () => {
+    expect(SEARCH_NAMES['posts-list']).toEqual(['view', 'after', 'q', 'from', 'to']);
+    expect(SEARCH_NAMES['drafts-list']).toEqual(['q', 'after']);
+  });
+
+  it('passes on a change to the account only as PATCH', () => {
+    expect(forwarded('PATCH', 'account')).toBe('/api/account');
+    expect(forwarded('GET', 'account')).toBe('refused 404');
+    expect(forwarded('PATCH', 'account/other')).toBe('refused 404');
+  });
+
+  it('refuses a change to posts or the account without the page header or as a form', () => {
+    expect(forwarded('POST', `posts/${ID}/cancel`, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('PATCH', 'account', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', `drafts/${ID}/schedule`, { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
   });
 
   it('passes on the sign-in calls this app uses, by name', () => {
@@ -54,7 +96,7 @@ describe('what the proxy passes on', () => {
       expect([path, forwarded('POST', path)]).toEqual([path, 'refused 404']);
       expect([path, forwarded('GET', path)]).toEqual([path, 'refused 404']);
     }
-    for (const path of ['posts', 'status', 'healthz', 'me/extra', 'auth', '']) {
+    for (const path of ['status', 'healthz', 'me/extra', 'auth', '']) {
       expect([path, forwarded('GET', path)]).toEqual([path, 'refused 404']);
     }
     expect(forwarded('GET', 'auth/sign-in/email')).toBe('refused 404');

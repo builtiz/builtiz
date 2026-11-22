@@ -8,7 +8,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       // Builtiz has one light look (docs/design-system.md), so toasts never follow the system theme.
       theme="light"
-      className="toaster group"
+      // Pressable also while a dialog or panel is open, which turns presses off for the rest of the page.
+      className="toaster group pointer-events-auto"
       icons={{
         success: (
           <CircleCheckIcon className="size-4" />

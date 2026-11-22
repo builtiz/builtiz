@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { posts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
@@ -7,7 +6,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { publishPost } from '../src/publisher.js';
-import { freshDb, testApp, testDatabaseUrl, waitFor, type TestPerson } from './helpers.js';
+import { freshDb, schedulePost, testApp, testDatabaseUrl, waitFor, type TestPerson } from './helpers.js';
 
 let handle: DbHandle;
 let queue: Queue;
@@ -44,53 +43,19 @@ describe('HTTP', () => {
     expect(response.headers['x-powered-by']).toBeUndefined();
   });
 
-  it('rejects a post without text', async () => {
-    await me.agent
-      .post('/api/posts')
-      .send({ publishAt: new Date().toISOString() })
-      .expect(400);
-  });
-});
-
-describe('saving a post and queueing its job', () => {
-  it('leaves no post behind when its job cannot be queued', async () => {
-    // A queue that fails on send stands in for the process dying, or the
-    // queue being unreachable, between saving the post and queueing its job.
-    const failingQueue: Queue = {
-      ...queue,
-      schedulePublish: async () => {
-        throw new Error('queue unavailable');
-      },
-    };
-    const failing = await testApp(handle, failingQueue);
-    const failingApp = failing.app;
-    const failingPerson = await failing.person();
-    try {
-      const text = `must not be orphaned ${randomUUID()}`;
-      await failingPerson.agent
-        .post('/api/posts')
-        .send({ text, publishAt: new Date(Date.now() + 60_000).toISOString() })
-        .expect(500);
-
-      const rows = await handle.db.select().from(posts).where(eq(posts.text, text));
-      expect(rows).toHaveLength(0);
-    } finally {
-      await failingApp.close();
-    }
-  });
 });
 
 describe('scheduled publishing through the queue', () => {
   it('publishes a scheduled post on time, once, even when its job is sent twice', async () => {
+    // Scheduled for 2 minutes ahead (the earliest the API takes), then brought forward to 3 s from now.
+    const created = await schedulePost(me, { text: 'first scheduled post', publishAt: new Date(Date.now() + 120_000) });
+    const id = created.id;
     const publishAt = new Date(Date.now() + 3_000);
-    const created = await me.agent
-      .post('/api/posts')
-      .send({ text: 'first scheduled post', publishAt: publishAt.toISOString() })
-      .expect(201);
-    const id: string = created.body.id;
+    await handle.db.update(posts).set({ publishAt }).where(eq(posts.id, id));
+    await queue.schedulePublish(id, me.accountId, publishAt);
 
     // A duplicate delivery of the same job must not post twice.
-    await queue.schedulePublish(id, 'local', publishAt);
+    await queue.schedulePublish(id, me.accountId, publishAt);
 
     const row = await waitFor(async () => {
       const [r] = await handle.db.select().from(posts).where(eq(posts.id, id));
@@ -107,6 +72,6 @@ describe('scheduled publishing through the queue', () => {
     expect(network.published.filter((p) => p.postId === id)).toHaveLength(1);
 
     const fetched = await me.agent.get(`/api/posts/${id}`).expect(200);
-    expect(fetched.body.status).toBe('posted');
+    expect(fetched.body.state).toBe('posted');
   });
 });

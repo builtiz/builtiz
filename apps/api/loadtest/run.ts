@@ -14,7 +14,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync, createWriteStre
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { createDb, inTransaction, posts, runMigrations, type DbHandle } from '@builtiz/db';
+import { accounts, createDb, draftTexts, drafts, inTransaction, posts, runMigrations, type DbHandle } from '@builtiz/db';
 import { createQueue, installQueue, type Queue } from '@builtiz/queue';
 import { check, exactlyOnceHolds, summarize, type CheckResult, type PostRow } from './check.ts';
 import type { LedgerRecord } from './fake-network-server.ts';
@@ -213,6 +213,16 @@ async function sample(handle: DbHandle, runTag: string, workers: Proc[], network
 
 // ---------- scheduling posts the way the API does ----------
 
+/** The load test's accounts, made once per database and reused by every later run. */
+const loadTestAccountIds: string[] = [];
+async function loadTestAccounts(handle: DbHandle, count: number): Promise<string[]> {
+  while (loadTestAccountIds.length < count) {
+    const [row] = await handle.db.insert(accounts).values({}).returning({ id: accounts.id });
+    loadTestAccountIds.push(row!.id);
+  }
+  return loadTestAccountIds.slice(0, count);
+}
+
 async function schedulePosts(
   handle: DbHandle,
   queue: Queue,
@@ -223,12 +233,18 @@ async function schedulePosts(
 ): Promise<number> {
   let next = 0;
   let failed = 0;
+  // Every post belongs to a real account and comes from a draft, as Schedule makes it.
+  const accountIds = await loadTestAccounts(handle, options.accounts);
   async function one(i: number) {
     try {
       await inTransaction(handle.db, async ({ db, executor }) => {
+        const text = `${runTag} ${startIndex + i}`;
+        const accountId = accountIds[(startIndex + i) % accountIds.length]!;
+        const [draft] = await db.insert(drafts).values({ accountId }).returning({ id: drafts.id });
+        await db.insert(draftTexts).values({ draftId: draft!.id, text });
         const [post] = await db
           .insert(posts)
-          .values({ text: `${runTag} ${startIndex + i}`, publishAt: dueTimes[i]!, accountId: `account-${(startIndex + i) % options.accounts}` })
+          .values({ text, publishAt: dueTimes[i]!, accountId, draftId: draft!.id })
           .returning();
         await queue.schedulePublish(post!.id, post!.accountId, post!.publishAt, executor);
       });

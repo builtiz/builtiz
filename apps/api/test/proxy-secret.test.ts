@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { posts, type DbHandle } from '@builtiz/db';
+import { drafts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
@@ -31,7 +31,7 @@ afterAll(async () => {
   await handle.pool.end();
 });
 
-const newPost = () => ({ text: `proxy test ${randomUUID()}`, publishAt: new Date(Date.now() + 3_600_000).toISOString() });
+const newPost = () => ({ title: `proxy test ${randomUUID()}` });
 
 describe('requests that did not come through the web app proxy', () => {
   it('still answers the health checks, which the host calls directly', async () => {
@@ -39,24 +39,24 @@ describe('requests that did not come through the web app proxy', () => {
     await request(app.getHttpServer()).get('/api/readyz').expect(200);
   });
 
-  it('refuses to schedule a post without the secret header, and saves nothing', async () => {
+  it('refuses to save a draft without the secret header, and saves nothing', async () => {
     const body = newPost();
-    const response = await request(app.getHttpServer()).post('/api/posts').send(body).expect(403);
+    const response = await request(app.getHttpServer()).post('/api/drafts').send(body).expect(403);
     expect(response.body.message).toMatch(/nothing was changed/i);
-    expect(await handle.db.select().from(posts).where(eq(posts.text, body.text))).toHaveLength(0);
+    expect(await handle.db.select().from(drafts).where(eq(drafts.title, body.title))).toHaveLength(0);
   });
 
   it('refuses a wrong secret', async () => {
     await request(app.getHttpServer())
-      .post('/api/posts')
+      .post('/api/drafts')
       .set(PROXY_SECRET_HEADER, 'x'.repeat(40))
       .send(newPost())
       .expect(403);
   });
 
   it('accepts the current secret and the previous one, so a rotation drops no request', async () => {
-    await me.agent.post('/api/posts').set(PROXY_SECRET_HEADER, current).send(newPost()).expect(201);
-    await me.agent.post('/api/posts').set(PROXY_SECRET_HEADER, previous).send(newPost()).expect(201);
+    await me.agent.post('/api/drafts').set(PROXY_SECRET_HEADER, current).send(newPost()).expect(201);
+    await me.agent.post('/api/drafts').set(PROXY_SECRET_HEADER, previous).send(newPost()).expect(201);
   });
 });
 

@@ -1,4 +1,4 @@
-import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, posts, runMigrations, type DbHandle } from '@builtiz/db';
+import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, draftTexts, drafts, posts, runMigrations, type DbHandle, type NewPost, type Post } from '@builtiz/db';
 import { installQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -27,6 +27,34 @@ export async function freshDb(): Promise<DbHandle> {
   await handle.db.execute(sql`truncate table ${posts} cascade`);
   await handle.db.execute(sql`delete from pgboss.job where name in ('publish-post', 'check-post')`);
   return handle;
+}
+
+/**
+ * A post straight in the table, as the publishing engine's tests need it: every post belongs to an account
+ * and comes from a draft, so this makes both (a fresh account unless one is named) with the post's text.
+ */
+export async function seedPost(
+  handle: DbHandle,
+  values: Omit<NewPost, 'accountId' | 'draftId'> & { accountId?: string },
+): Promise<Post> {
+  const accountId = values.accountId ?? (await handle.db.insert(accounts).values({}).returning())[0]!.id;
+  const [draft] = await handle.db.insert(drafts).values({ accountId }).returning();
+  await handle.db.insert(draftTexts).values({ draftId: draft!.id, text: values.text });
+  const [post] = await handle.db.insert(posts).values({ ...values, accountId, draftId: draft!.id }).returning();
+  return post!;
+}
+
+/** Writes a draft through the API and schedules it, as a person pressing Schedule does. Answers the post. */
+export async function schedulePost(
+  person: Pick<TestPerson, 'agent'>,
+  input: { text: string; publishAt: Date; title?: string },
+): Promise<{ id: string; draftId: string; state: string; publishAt: string }> {
+  const draft = await person.agent.post('/api/drafts').send({ title: input.title ?? '', text: input.text }).expect(201);
+  const post = await person.agent
+    .post(`/api/drafts/${draft.body.id}/schedule`)
+    .send({ revision: draft.body.revision, publishAt: input.publishAt.toISOString() })
+    .expect(201);
+  return post.body;
 }
 
 export async function waitFor<T>(check: () => Promise<T | undefined>, timeoutMs: number, stepMs = 100): Promise<T> {

@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server';
-import { CLIENT_HEADER, clientAddress, isJson, PASSED_ON, planCall } from '../../../lib/proxy-rules';
+import { CLIENT_HEADER, clientAddress, isJson, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
 
 /**
  * The web app's proxy to the API. Browsers call the web app's own address, so
@@ -83,9 +83,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
 
   const target = new URL(plan.path, base);
   if (plan.search === 'all') target.search = request.nextUrl.search;
-  if (plan.search === 'drafts-list') {
-    // The list takes search words and a page mark. No other part of the address is passed on.
-    for (const name of ['q', 'after']) {
+  if (plan.search === 'drafts-list' || plan.search === 'posts-list') {
+    // A list takes only the named parts of the address (lib/proxy-rules.ts, `SEARCH_NAMES`). Nothing else is passed on.
+    for (const name of SEARCH_NAMES[plan.search]) {
       const value = request.nextUrl.searchParams.get(name);
       if (value) target.searchParams.set(name, value);
     }

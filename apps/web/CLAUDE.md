@@ -10,7 +10,7 @@ Each rule here is a mistake already made once on slice 1. `docs/slice-recipe.md`
 4. **The menu holds places, never the person's content.** The rest of how screens behave is in `docs/design-system.md`. A screen is built only from its components and tokens.
 5. **Rules that protect a person's work live in plain code with tests,** not inside a component (`apps/web/lib/draft-saver.ts` is the model). A component only shows what that code says.
 6. **Prefer Undo to a question.** If an action can be undone, do it at once and offer Undo. Ask first only when it truly cannot be undone.
-7. **Look at it in a browser, wide and narrow,** and use every path yourself before saying it is done. In the report, keep three lists apart: proven by a test, checked by hand, not checked.
+7. **Look at it in a browser, wide and narrow,** and use every path yourself before saying it is done. In the report, keep three lists apart: proven by a test, checked by hand, not checked. Use real input (the browser tool's own click, type and drag), and do it yourself even when a builder agent says it did.
 8. **Measure speed; do not assume it.** Every list and search query is checked with `EXPLAIN` on thousands of rows: it must walk an index and read only the rows it shows (an index whose sort order differs from the query's is not used for sorting). No request per keystroke, and no reading a whole list again after one change. The heaviest code of a screen loads after the page. Put the numbers in the pull request: query times, and the first JavaScript of each screen from a production build.
 9. **Get other eyes on it.** After a large change to a screen, run the UX, design and frontend audits and one independent code review (a fresh agent, given the code and not your conclusions). Fix what they call must-fix before asking Chintan to look.
 
@@ -24,6 +24,7 @@ Each rule here is a mistake already made once on slice 1. `docs/slice-recipe.md`
 - **"Unsaved" is more than the open draft.** Another draft, or another tab, may hold text only the browser has. Before deleting anything kept in the browser, look at all of it.
 - **Anything kept in the browser belongs to an account:** local storage keys, and lists or drafts held in memory. List them in `docs/architecture.md` for sign-in.
 - **`pnpm check:copy` reads only text written in JSX and in API exceptions.** Words in toasts, in template strings and in plain `.ts` files are yours to check.
+- **A drag fired from a script proves nothing.** The browser's own drag and drop started a drag but never delivered the drop, and scripted events hid it. Dragging here is built on pointer events (`lib/pointer-drag.ts`); check it with a real pointer drag, and check every path the way a person uses it.
 - **Adding the styling pipeline or a new package while `next dev` runs** can loop reloads; restart the dev server.
 - **`pnpm dlx shadcn@latest add …` can wait for an answer;** run it with `</dev/null`.
 - **No request per keystroke, and no reading a whole list again after one change.** Wait for typing to stop; change the one row in the browser's list.

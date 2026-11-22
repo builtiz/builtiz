@@ -1,0 +1,410 @@
+import type { Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SHORT_TEXT_LIMIT, UNDO_SECONDS } from '@builtiz/contracts';
+import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, type Database, type PostStatus, type TxDatabase } from '@builtiz/db';
+import type { Queue } from '@builtiz/queue';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+
+/**
+ * Schedule and approve: the queries behind `/api/drafts/:id/schedule` and `/api/posts`.
+ *
+ * Every change that can race the publisher is a conditional UPDATE on the post's status, the same way
+ * the claim is (publisher.ts): a post moves only out of `scheduled` (or `failed`, for Move to drafts),
+ * so a person's change and the worker's claim can never both win. The publishing engine itself is not
+ * changed by any of this (docs/architecture.md, "Schedule and approve").
+ */
+
+type Reader = Database | TxDatabase;
+const EXCERPT_CHARACTERS = 140;
+export const PAGE_SIZE = 50;
+
+/** The database's names for a post's state, in the words people see (docs/ui-copy.md). */
+const STATE: Record<Exclude<PostStatus, 'canceled'>, PostState> = {
+  scheduled: 'scheduled',
+  publishing: 'posting',
+  posted: 'posted',
+  unconfirmed: 'checking',
+  failed: 'failed',
+};
+/** Not posted yet: the Scheduled list. */
+/** The Scheduled list: posts still on their way. Failed posts have their own list (`view=failed`). */
+const WAITING: PostStatus[] = ['scheduled', 'publishing', 'unconfirmed'];
+
+/** Counted as the database counts them, so an emoji is 1 or more, never a half. */
+const characters = (value: string) => Array.from(value).length;
+
+const ownPost = (accountId: string, id: string) => and(eq(posts.id, id), eq(posts.accountId, accountId));
+
+const columns = {
+  id: posts.id,
+  draftId: posts.draftId,
+  title: drafts.title,
+  text: posts.text,
+  status: posts.status,
+  publishAt: posts.publishAt,
+  postedAt: posts.postedAt,
+  // The person's newest words differ from the approved ones: they have changes not in the post yet.
+  changed: sql<boolean>`coalesce(${draftTexts.text}, '') <> ${posts.text}`,
+};
+
+type Row = {
+  id: string;
+  draftId: string;
+  title: string;
+  text: string;
+  status: PostStatus;
+  publishAt: Date;
+  postedAt: Date | null;
+  changed: boolean;
+};
+
+function toPost(row: Row): Post {
+  return {
+    id: row.id,
+    draftId: row.draftId,
+    title: row.title,
+    text: row.text,
+    state: STATE[row.status as Exclude<PostStatus, 'canceled'>],
+    publishAt: row.publishAt.toISOString(),
+    postedAt: row.postedAt?.toISOString() ?? null,
+    network: 'test',
+    changed: row.changed,
+  };
+}
+
+function selectPosts(db: Reader) {
+  return db
+    .select(columns)
+    .from(posts)
+    .innerJoin(drafts, eq(drafts.id, posts.draftId))
+    .leftJoin(draftTexts, and(eq(draftTexts.draftId, posts.draftId), eq(draftTexts.networkFamily, 'short')));
+}
+
+/** One post of the account that is not canceled. A canceled one answers "not found", as a missing one does. */
+export async function readPost(db: Reader, accountId: string, id: string): Promise<Post | undefined> {
+  const [row] = await selectPosts(db).where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])));
+  return row ? toPost(row) : undefined;
+}
+
+/** The draft's post, while it has one that is not canceled. */
+export async function readPostOfDraft(db: Reader, accountId: string, draftId: string): Promise<Post | null> {
+  const [row] = await selectPosts(db).where(
+    and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])),
+  );
+  return row ? toPost(row) : null;
+}
+
+/** Why a time cannot be used, as a sentence, or undefined when it can. Times are judged by the API's clock. */
+export function refuseTime(publishAt: Date, now = Date.now()): string | undefined {
+  if (publishAt.getTime() < now + SCHEDULE_EARLIEST_SECONDS * 1000) return 'That time has passed. Choose a later time.';
+  if (publishAt.getTime() > now + SCHEDULE_LATEST_DAYS * 86_400_000) return 'Choose a time within a year from now.';
+  return undefined;
+}
+
+/** Why words cannot be posted, as a sentence, or undefined when they can. */
+export function refuseText(text: string): string | undefined {
+  if (text.trim() === '') return 'Write something first.';
+  const over = characters(text) - SHORT_TEXT_LIMIT;
+  if (over > 0) return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
+  return undefined;
+}
+
+export type ScheduleResult =
+  | { kind: 'created'; post: Post }
+  /** The draft already has a post that is not canceled: Schedule was pressed twice. */
+  | { kind: 'existing'; post: Post }
+  | { kind: 'not_found' }
+  | { kind: 'changed_elsewhere' }
+  /** The draft's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
+  | { kind: 'not_yet' }
+  | { kind: 'refused'; reason: string };
+
+/**
+ * Pressing Schedule: the approval. In one transaction the draft's row is locked (so two tabs pressing at
+ * once take turns), its words are copied into a new post with the chosen time, and the post's publish job
+ * is written. A post is never saved without its job, and a draft never has two live posts (the partial
+ * unique index `posts_draft_live_idx` is the backstop).
+ *
+ * Schedule again: when the draft's post failed, the same press sets that post aside (canceled, by the
+ * same rule as Move to drafts: only once nothing can still turn it into "posted") and writes the new one,
+ * so a person never has to move a failed post anywhere first.
+ */
+export async function schedule(
+  db: Database,
+  queue: Pick<Queue, 'schedulePublish'>,
+  accountId: string,
+  draftId: string,
+  /** `publishAt: 'now'` is Post now: the post waits `POST_NOW_SECONDS`, so the person can still undo it. */
+  input: { revision: number; publishAt: Date | 'now' },
+): Promise<ScheduleResult> {
+  return inTransaction(db, async ({ db: tx, executor }) => {
+    const [draft] = await tx
+      .select({ id: drafts.id, revision: drafts.revision, text: draftTexts.text })
+      .from(drafts)
+      .leftJoin(draftTexts, and(eq(draftTexts.draftId, drafts.id), eq(draftTexts.networkFamily, 'short')))
+      .where(and(eq(drafts.id, draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)))
+      .for('update', { of: drafts });
+    if (!draft) return { kind: 'not_found' };
+    const existing = await readPostOfDraft(tx, accountId, draftId);
+    if (existing && existing.state !== 'failed') return { kind: 'existing', post: existing };
+    if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
+    const text = draft.text ?? '';
+    // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
+    const publishAt = input.publishAt === 'now' ? sql<Date>`date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${POST_NOW_SECONDS})` : input.publishAt;
+    const reason = refuseText(text) ?? (input.publishAt === 'now' ? undefined : refuseTime(input.publishAt));
+    if (reason) return { kind: 'refused', reason };
+    if (existing) {
+      const setAside = await tx
+        .update(posts)
+        .set({ status: 'canceled', canceledAt: sql`now()` })
+        .where(and(ownPost(accountId, existing.id), eq(posts.status, 'failed'), nothingCanStillPost))
+        .returning({ id: posts.id });
+      if (setAside.length === 0) return { kind: 'not_yet' };
+    }
+    const [row] = await tx
+      .insert(posts)
+      .values({ accountId, draftId, text, publishAt })
+      .returning({ id: posts.id, publishAt: posts.publishAt });
+    if (!row) throw new Error('Insert returned no row.');
+    await queue.schedulePublish(row.id, accountId, row.publishAt, executor);
+    const post = await readPost(tx, accountId, row.id);
+    if (!post) throw new Error('The new post could not be read back.');
+    return { kind: 'created', post };
+  });
+}
+
+export type ChangeResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late'; post: Post } | { kind: 'refused'; reason: string };
+export type TimeChangeResult = ChangeResult | { kind: 'changed_elsewhere'; post: Post };
+
+/** Answers why a post that is not `scheduled` (or not the account's) could not be changed. */
+async function whyNot(db: Reader, accountId: string, id: string): Promise<ChangeResult> {
+  const post = await readPost(db, accountId, id);
+  return post ? { kind: 'too_late', post } : { kind: 'not_found' };
+}
+
+/**
+ * Change time. Only a post still `scheduled` moves; a fresh job is written in the same transaction. The
+ * job queued for the old time may still run: if it runs first, the claim finds the post not yet due and
+ * skips it (publisher.ts checks `publish_at <= now()`), so the post is claimed once, at its new time.
+ */
+export async function changeTime(
+  db: Database,
+  queue: Pick<Queue, 'schedulePublish'>,
+  accountId: string,
+  id: string,
+  publishAt: Date,
+  /** When sent, the time the caller last saw: the change is made only if the post is still at it (an Undo must not undo someone else's later change). */
+  ifPublishAt?: Date,
+): Promise<TimeChangeResult> {
+  const reason = refuseTime(publishAt);
+  if (reason) return (await readPost(db, accountId, id)) ? { kind: 'refused', reason } : { kind: 'not_found' };
+  return inTransaction(db, async ({ db: tx, executor }) => {
+    const still = ifPublishAt ? eq(posts.publishAt, ifPublishAt) : undefined;
+    const [row] = await tx
+      .update(posts)
+      // A back-off wait from an earlier "not sent" belongs to the old time.
+      .set({ publishAt, notBefore: null })
+      .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still))
+      .returning({ id: posts.id });
+    if (!row) {
+      const post = await readPost(tx, accountId, id);
+      if (!post) return { kind: 'not_found' };
+      if (ifPublishAt && post.state === 'scheduled') return { kind: 'changed_elsewhere', post };
+      return { kind: 'too_late', post };
+    }
+    await queue.schedulePublish(id, accountId, publishAt, executor);
+    return { kind: 'done', post: (await readPost(tx, accountId, id))! };
+  });
+}
+
+/**
+ * Move to drafts: the post is canceled and will never post; the draft is back in Drafts. Only from
+ * `scheduled` or `failed`. Posting now, Checking and Posted are refused: the claim already won.
+ */
+export type CancelResult =
+  | { kind: 'done'; draftId: string }
+  | { kind: 'not_found' }
+  | { kind: 'too_late'; post: Post }
+  /** Failed, but a send whose reply was lost could still be recorded as posted for a while. */
+  | { kind: 'not_yet' };
+
+/**
+ * How long after a try was armed a late "posted" can still be recorded for it: the 5-minute hard limit of
+ * a publish run plus the 9 minutes the outcome is retried (docs/publishing-core.md), rounded up.
+ */
+const LATE_SUCCESS_MINUTES = 15;
+
+/**
+ * A failed post may go back to drafts only when nothing can still turn it into "posted": every try either
+ * provably sent nothing (refused, not sent, or never armed), or was armed long enough ago that no late
+ * outcome can arrive. Otherwise the person could schedule the draft again and the same words post twice.
+ */
+const nothingCanStillPost = sql`not exists (
+  select 1 from ${publishAttempts} a
+  where a.post_id = ${posts.id}
+    and a.phase <> 'abandoned'
+    and a.outcome is distinct from 'rejected'
+    and a.outcome is distinct from 'not_sent'
+    and coalesce(a.armed_at, a.claimed_at) > now() - make_interval(mins => ${LATE_SUCCESS_MINUTES})
+)`;
+
+export async function cancel(db: Database, accountId: string, id: string): Promise<CancelResult> {
+  const [row] = await db
+    .update(posts)
+    .set({ status: 'canceled', canceledAt: sql`now()` })
+    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(eq(posts.status, 'failed'), nothingCanStillPost))))
+    .returning({ draftId: posts.draftId });
+  if (row) return { kind: 'done', draftId: row.draftId };
+  const post = await readPost(db, accountId, id);
+  if (!post) return { kind: 'not_found' };
+  return post.state === 'failed' ? { kind: 'not_yet' } : { kind: 'too_late', post };
+}
+
+export type RestoreResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late' } | { kind: 'refused'; reason: string };
+
+/**
+ * Undo of Move to drafts, within a short time of it: the post is scheduled again at its time, with a
+ * fresh job. Refused when its time has passed meanwhile (Builtiz never posts at a moment the person did
+ * not choose), when the draft was scheduled again or deleted, or when the Undo came too late.
+ */
+export async function restore(
+  db: Database,
+  queue: Pick<Queue, 'schedulePublish'>,
+  accountId: string,
+  id: string,
+): Promise<RestoreResult> {
+  return inTransaction(db, async ({ db: tx, executor }) => {
+    const [canceled] = await tx
+      .select({ draftId: posts.draftId, publishAt: posts.publishAt, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})`, ahead: sql<boolean>`${posts.publishAt} > now() + interval '1 second'` })
+      .from(posts)
+      .innerJoin(drafts, and(eq(drafts.id, posts.draftId), isNull(drafts.deletedAt)))
+      .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')))
+      .for('update', { of: drafts });
+    if (!canceled) return (await readPost(tx, accountId, id)) ? { kind: 'too_late' } : { kind: 'not_found' };
+    if (!canceled.recent || (await readPostOfDraft(tx, accountId, canceled.draftId))) return { kind: 'too_late' };
+    // Its time may be close, but it must still be ahead: never post at a moment that has passed.
+    if (!canceled.ahead) return { kind: 'refused', reason: 'That time has passed. Choose a later time.' };
+    await tx
+      .update(posts)
+      .set({ status: 'scheduled', canceledAt: null })
+      .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')));
+    await queue.schedulePublish(id, accountId, canceled.publishAt, executor);
+    return { kind: 'done', post: (await readPost(tx, accountId, id))! };
+  });
+}
+
+export type UpdateResult = ChangeResult | { kind: 'changed_elsewhere' };
+
+/**
+ * Update post: the new approval of an edited scheduled post. The draft's words at the revision the person
+ * saw are copied into the post, which keeps its time. The post's row is locked first, so the claim waits
+ * for this to finish and then posts the new words; or the claim came first, and this is refused with the
+ * outcome sentence for an edit that came too late.
+ */
+export async function updateText(db: Database, accountId: string, id: string, revision: number): Promise<UpdateResult> {
+  return inTransaction(db, async ({ db: tx }) => {
+    const [row] = await tx
+      .select({ status: posts.status, draftId: posts.draftId })
+      .from(posts)
+      .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
+      .for('update');
+    if (!row) return { kind: 'not_found' };
+    if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
+    const [draft] = await tx
+      .select({ revision: drafts.revision, text: draftTexts.text })
+      .from(drafts)
+      .leftJoin(draftTexts, and(eq(draftTexts.draftId, drafts.id), eq(draftTexts.networkFamily, 'short')))
+      .where(and(eq(drafts.id, row.draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)));
+    if (!draft) return { kind: 'not_found' };
+    if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
+    const text = draft.text ?? '';
+    const reason = refuseText(text);
+    if (reason) return { kind: 'refused', reason };
+    await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
+    return { kind: 'done', post: (await readPost(tx, accountId, id))! };
+  });
+}
+
+/** Where a page of a list ended: the post's time and id. Times are kept to the millisecond, so the boundary is exact. */
+export function encodeCursor(row: { publishAt: Date; id: string }): string {
+  return Buffer.from(`${row.publishAt.toISOString()}|${row.id}`).toString('base64url');
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CURSOR_TIME = /^[12]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+export function decodeCursor(cursor: string): { publishAt: Date; id: string } | undefined {
+  const [time, id, ...rest] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
+  if (rest.length > 0 || !time || !id || !CURSOR_TIME.test(time) || !UUID.test(id)) return undefined;
+  const publishAt = new Date(time);
+  return Number.isNaN(publishAt.getTime()) ? undefined : { publishAt, id };
+}
+
+/** The longest search a list takes. Longer ones are cut, never refused. */
+const SEARCH_MAX = 100;
+
+/** Words to search for, as a pattern in which %, _ and the backslash are plain characters. */
+function containing(search: string): string {
+  return `%${search.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+}
+
+/** How many posts each of Write's lists holds: one walk of `posts_account_status_idx`. */
+export async function countPosts(db: Reader, accountId: string): Promise<PostCounts> {
+  const rows = await db
+    .select({ status: posts.status, total: count() })
+    .from(posts)
+    .where(and(eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])))
+    .groupBy(posts.status);
+  const of = (statuses: PostStatus[]) => rows.filter((row) => statuses.includes(row.status)).reduce((sum, row) => sum + row.total, 0);
+  return { scheduled: of(WAITING), posted: of(['posted']), failed: of(['failed']) };
+}
+
+/**
+ * One page of a list. Scheduled: every post not posted yet, soonest first. Posted: newest first. Both
+ * walk `posts_account_publish_at_idx` (one forwards, one backwards) and read one page and one more row.
+ */
+export async function listPosts(
+  db: Reader,
+  accountId: string,
+  view: PostView,
+  after?: { publishAt: Date; id: string },
+  search = '',
+): Promise<PostPage> {
+  const words = search.replaceAll('\u0000', '').trim().slice(0, SEARCH_MAX);
+  const matches = words ? or(ilike(drafts.title, containing(words)), ilike(posts.text, containing(words))) : undefined;
+  const statuses: PostStatus[] = view === 'scheduled' ? WAITING : view === 'failed' ? ['failed'] : ['posted'];
+  const mine = and(eq(posts.accountId, accountId), inArray(posts.status, statuses));
+  const mark = after ? sql`(${after.publishAt.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined;
+  const beyond = mark
+    ? view === 'scheduled'
+      ? sql`(${posts.publishAt}, ${posts.id}) > ${mark}`
+      : sql`(${posts.publishAt}, ${posts.id}) < ${mark}`
+    : undefined;
+  const order = view === 'scheduled' ? [asc(posts.publishAt), asc(posts.id)] : [desc(posts.publishAt), desc(posts.id)];
+  const [rows, [total]] = await Promise.all([
+    selectPosts(db).where(and(mine, beyond, matches)).orderBy(...order).limit(PAGE_SIZE + 1),
+    db.select({ total: count() }).from(posts).where(mine),
+  ]);
+  const page = rows.slice(0, PAGE_SIZE);
+  const last = page.at(-1);
+  return {
+    posts: page.map(toSummary),
+    total: total?.total ?? 0,
+    next: rows.length > PAGE_SIZE && last ? encodeCursor(last) : null,
+  };
+}
+
+/** The Calendar's read: every live post of the account from `from` (included) to `to` (left out), soonest first. */
+export async function listPostsBetween(db: Reader, accountId: string, from: Date, to: Date): Promise<PostRange> {
+  const rows = await selectPosts(db)
+    .where(and(eq(posts.accountId, accountId), gte(posts.publishAt, from), lt(posts.publishAt, to), inArray(posts.status, [...LIVE_POST_STATUSES])))
+    .orderBy(asc(posts.publishAt), asc(posts.id))
+    .limit(RANGE_LIMIT + 1);
+  return { posts: rows.slice(0, RANGE_LIMIT).map(toSummary), complete: rows.length <= RANGE_LIMIT };
+}
+
+function toSummary(row: Row): PostSummary {
+  const { text, ...rest } = toPost(row);
+  const flat = Array.from(text.replace(/\s+/g, ' ').trim());
+  const excerpt = flat.length > EXCERPT_CHARACTERS ? `${flat.slice(0, EXCERPT_CHARACTERS).join('').trimEnd()}…` : flat.join('');
+  return { ...rest, excerpt };
+}

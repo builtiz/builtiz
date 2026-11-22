@@ -7,6 +7,8 @@ import { createDraft, deleteDraft, isNotFound, isConflict, newId, readDraft, sav
 import { browserStorage, keptStore } from './kept-text';
 import { ownedBy } from './owned-work';
 import { draftCreated, draftSaved, loadDrafts } from './drafts-store';
+import { postDraftSaved } from './posts-store';
+import type { Post } from '@builtiz/contracts';
 
 /** The saver of the draft that is open on screen, so a delete from the list can go through it. */
 let onScreenSaver: DraftSaver | null = null;
@@ -19,6 +21,11 @@ export function deleteOpenDraft(id: string): Promise<boolean> | null {
   return onScreenSaver?.snapshot().id === id ? onScreenSaver.delete() : null;
 }
 
+/** The open draft, if it is this one, learns that it was scheduled, its post changed, or it is a draft again. */
+export function setOpenDraftPost(draftId: string, post: Post | null): void {
+  if (onScreenSaver?.snapshot().id === draftId) onScreenSaver.setPost(post);
+}
+
 /** Sends what is typed in the open draft, if it is this one, so an action on it works on the newest text. */
 export async function flushOpenDraft(id: string): Promise<void> {
   if (onScreenSaver?.snapshot().id === id) await onScreenSaver.flush();
@@ -29,8 +36,14 @@ export async function flushOpenDraft(id: string): Promise<void> {
  * API, the kept text, the list on screen, and the moments a save must be sent
  * at once (leaving the screen, closing the tab, the connection coming back).
  */
-export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver; draft: Snapshot } {
+export function useDraftSaver(
+  draftId: string | undefined,
+  /** Where the draft is open when not at its own address (a panel over the Calendar): told its id once it is saved, so that place's address can name it. */
+  onCreatedElsewhere?: (id: string) => void,
+): { saver: DraftSaver; draft: Snapshot } {
   const onScreen = useRef(true);
+  const elsewhere = useRef(onCreatedElsewhere);
+  elsewhere.current = onCreatedElsewhere;
   /** The account this draft was opened for. */
   const owned = useRef<string | null>(null);
   const [saver] = useState(() => {
@@ -57,13 +70,16 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
       storable,
       storedLength,
       textMax: TEXT_MAX,
-      onSaved: draftSaved,
+      // A scheduled draft is not in Drafts: its save only tells the Scheduled list whether it has changes.
+      onSaved: (saved) => (saved.post ? postDraftSaved(saved.post) : draftSaved(saved)),
       onCreated: (id, existed) => {
         // An earlier try may or may not have been counted: when the draft was already there, the count is read again.
         if (existed) loadDrafts(true);
         else draftCreated();
         // The address now names the draft, so a reload opens it. The screen stays as it is.
-        if (onScreen.current) window.history.replaceState(null, '', `/drafts/${id}`);
+        if (!onScreen.current) return;
+        if (elsewhere.current) elsewhere.current(id);
+        else window.history.replaceState(null, '', `/drafts/${id}`);
       },
       },
       draftId ?? null,
@@ -73,7 +89,8 @@ export function useDraftSaver(draftId: string | undefined): { saver: DraftSaver;
 
   useEffect(() => {
     // Going back in the browser can show this screen again under a draft's address, with no id handed in.
-    const fromAddress = window.location.pathname.match(/^\/drafts\/([0-9a-f-]{36})$/i)?.[1];
+    // In a panel there is no draft address to read: the panel says which draft it holds.
+    const fromAddress = elsewhere.current ? undefined : window.location.pathname.match(/^\/drafts\/([0-9a-f-]{36})$/i)?.[1];
     void saver.open(draftId ?? fromAddress ?? null);
   }, [draftId, saver]);
 

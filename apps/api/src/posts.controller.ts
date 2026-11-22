@@ -1,42 +1,67 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
+  HttpCode,
   Inject,
   NotFoundException,
   Param,
-  ParseUUIDPipe,
+  Patch,
   Post,
+  Query,
   Req,
+  Res,
 } from '@nestjs/common';
-import { inTransaction, posts, type Database, type Post as PostRow } from '@builtiz/db';
+import { POST_VIEWS, RANGE_LATEST_DAYS, type Post as ApiPost, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { accounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
+import { cancel, changeTime, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, updateText } from './posts.js';
 import { DB, QUEUE } from './tokens.js';
 
-const MAX_TEXT = 5000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REVISION_MAX = 2_147_483_647;
+/** A date and time with its offset or `Z`, as JSON writes it. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
-function parseCreate(body: unknown): { text: string; publishAt: Date } {
-  if (typeof body !== 'object' || body === null) {
-    throw new BadRequestException(
-      'The request had no post in it, so nothing was scheduled. Send the post as a JSON object with `text` and `publishAt`.',
-    );
-  }
-  const { text, publishAt } = body as Record<string, unknown>;
-  if (typeof text !== 'string' || text.trim() === '' || text.length > MAX_TEXT) {
-    throw new BadRequestException(`The post text must have 1 to ${MAX_TEXT} characters. Nothing was scheduled.`);
-  }
-  if (typeof publishAt !== 'string' || Number.isNaN(Date.parse(publishAt))) {
-    throw new BadRequestException(
-      "Builtiz couldn't read the post's time, so nothing was scheduled. Send `publishAt` as a date and time, like `2026-12-01T09:04:00-08:00`.",
-    );
-  }
-  return { text, publishAt: new Date(publishAt) };
+const POSTING_NOW = 'Builtiz is posting this now. Nothing was changed.';
+const TOO_LATE_EDIT = 'The earlier version was posted. Your changes were not.';
+
+function postNotFound(): NotFoundException {
+  return new NotFoundException("Builtiz couldn't find this post. It may have been moved to drafts.");
 }
 
-@Controller('posts')
+function fields(body: unknown, nothing: string): Record<string, unknown> {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new BadRequestException(nothing);
+  return body as Record<string, unknown>;
+}
+
+function readTime(value: unknown, nothing: string, field = 'publishAt'): Date {
+  if (typeof value !== 'string' || !ISO_TIME.test(value) || Number.isNaN(Date.parse(value))) {
+    throw new BadRequestException(`Builtiz couldn't read the time. ${nothing} Send \`${field}\` as a date and time, like \`2026-12-01T09:05:00-08:00\`.`);
+  }
+  return new Date(value);
+}
+
+function readRevision(value: unknown, nothing: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > REVISION_MAX) {
+    throw new BadRequestException(`The request did not say which save of the draft it means. ${nothing} Send \`revision\` as the number from your last read.`);
+  }
+  return value;
+}
+
+/** A post that is posting, checking or posted can no longer change. A failed one is moved to drafts instead. */
+function tooLate(post: ApiPost, edit = false): ConflictException {
+  if (post.state === 'failed') return new ConflictException('This post failed. Nothing was posted. Schedule it again to send it.');
+  if (edit && post.state === 'posted') return new ConflictException(TOO_LATE_EDIT);
+  if (post.state === 'posted') return new ConflictException('This post was posted. Nothing was changed.');
+  return new ConflictException(edit ? `Builtiz is posting this now. ${TOO_LATE_EDIT}` : POSTING_NOW);
+}
+
+@Controller()
 export class PostsController {
   constructor(
     @Inject(DB) private readonly db: Database,
@@ -44,29 +69,182 @@ export class PostsController {
   ) {}
 
   /**
-   * Schedules a post. The row and its publish job are written in one
-   * transaction, so a post is never saved without the job that publishes it.
+   * Schedule: the approval of a draft. Answers the new post (201), or the draft's post again when
+   * Schedule was pressed before (200), so a request sent twice makes one post.
    */
-  @Post()
-  async create(@Req() request: object, @Body() body: unknown): Promise<PostRow> {
-    // The post belongs to the signed-in person's account. The column stays text until posts are reworked.
-    const input = { ...parseCreate(body), accountId: currentAccount(request) };
-    return inTransaction(this.db, async ({ db, executor }) => {
-      const [post] = await db.insert(posts).values(input).returning();
-      if (!post) throw new Error('Insert returned no row.');
-      await this.queue.schedulePublish(post.id, post.accountId, post.publishAt, executor);
-      return post;
-    });
+  @Post('drafts/:id/schedule')
+  async schedule(
+    @Req() request: object,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: { status(code: number): unknown },
+  ): Promise<ApiPost> {
+    const nothing = 'Nothing was scheduled.';
+    const input = fields(body, `The request had no time in it. ${nothing} Send \`revision\` and \`publishAt\` as a JSON object.`);
+    const revision = readRevision(input.revision, nothing);
+    if (input.now !== undefined && input.publishAt !== undefined) {
+      throw new BadRequestException(`Builtiz can post now or at a time. ${nothing} Send \`publishAt\` or \`now\`, not both.`);
+    }
+    if (input.now !== undefined && input.now !== true) {
+      throw new BadRequestException(`Builtiz couldn't read the time. ${nothing} Send \`now\` as \`true\` to post now, or send \`publishAt\`.`);
+    }
+    const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
+    if (!UUID.test(id)) throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt });
+    switch (result.kind) {
+      case 'created':
+        return result.post;
+      case 'existing':
+        response.status(200);
+        return result.post;
+      case 'not_found':
+        throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
+      case 'changed_elsewhere':
+        throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then schedule it.`);
+      case 'not_yet':
+        throw new ConflictException(`Builtiz is still making sure this post was not posted. ${nothing} Try again in 15 minutes.`);
+      case 'refused':
+        throw new BadRequestException(`${result.reason} ${nothing}`);
+    }
   }
 
-  @Get(':id')
-  async get(@Req() request: object, @Param('id', new ParseUUIDPipe()) id: string): Promise<PostRow> {
-    // Another account's post answers "not found", the same as a missing one.
-    const [post] = await this.db
-      .select()
-      .from(posts)
-      .where(and(eq(posts.id, id), eq(posts.accountId, currentAccount(request))));
-    if (!post) throw new NotFoundException();
+  /**
+   * The Calendar's posts between `from` and `to`; or one page of the Scheduled list (`view=scheduled`,
+   * soonest first) the Posted list (`view=posted`, newest first) or the failed posts (`view=failed`, newest first).
+   */
+  @Get('posts')
+  async list(
+    @Req() request: object,
+    @Query('view') view: unknown,
+    @Query('after') after: unknown,
+    @Query('from') from: unknown,
+    @Query('to') to: unknown,
+    @Query('q') q: unknown,
+  ): Promise<PostPage | PostRange> {
+    if (from !== undefined || to !== undefined) return this.between(request, from, to);
+    if (typeof view !== 'string' || !(POST_VIEWS as readonly string[]).includes(view)) {
+      throw new BadRequestException('Builtiz needs to know which posts to show. Send `view` as `scheduled`, `posted` or `failed`.');
+    }
+    const cursor = typeof after === 'string' && after !== '' ? decodeCursor(after) : undefined;
+    if (after !== undefined && after !== '' && !cursor) {
+      throw new BadRequestException("Builtiz couldn't read where the last page ended. Send `after` as the `next` value from the page before.");
+    }
+    return listPosts(this.db, currentAccount(request), view as PostView, cursor, typeof q === 'string' ? q : '');
+  }
+
+  /** How many posts each of Write's lists holds. Declared before `posts/:id`, so "counts" is never read as an id. */
+  @Get('posts/counts')
+  async counts(@Req() request: object): Promise<PostCounts> {
+    return countPosts(this.db, currentAccount(request));
+  }
+
+  private async between(request: object, from: unknown, to: unknown): Promise<PostRange> {
+    const send = 'Send `from` and `to` as dates and times, like `2026-12-01T00:00:00-08:00`.';
+    if (typeof from !== 'string' || typeof to !== 'string') throw new BadRequestException(`Builtiz needs to know which days to show. ${send}`);
+    if (!ISO_TIME.test(from) || !ISO_TIME.test(to) || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) {
+      throw new BadRequestException(`Builtiz couldn't read the days to show. ${send}`);
+    }
+    const start = new Date(from);
+    const end = new Date(to);
+    if (end <= start) throw new BadRequestException('The end of the days to show must be later than the start. Send `to` after `from`.');
+    if (end.getTime() - start.getTime() > RANGE_LATEST_DAYS * 86_400_000) {
+      throw new BadRequestException(`Builtiz shows at most ${RANGE_LATEST_DAYS} days at once. Send a shorter range.`);
+    }
+    return listPostsBetween(this.db, currentAccount(request), start, end);
+  }
+
+  @Get('posts/:id')
+  async read(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
+    const post = UUID.test(id) ? await readPost(this.db, currentAccount(request), id) : undefined;
+    if (!post) throw postNotFound();
     return post;
+  }
+
+  /** Change time: only a post that is still waiting for its time. */
+  @Patch('posts/:id')
+  async changeTime(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
+    const nothing = 'Nothing was changed.';
+    const input = fields(body, `The request had no time in it. ${nothing} Send \`publishAt\` as a JSON object.`);
+    const publishAt = readTime(input.publishAt, nothing);
+    const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
+    if (!UUID.test(id)) throw postNotFound();
+    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt);
+    if (result.kind === 'done') return result.post;
+    if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
+    if (result.kind === 'changed_elsewhere') throw new ConflictException(`This post's time changed somewhere else. ${nothing}`);
+    throw tooLate(result.post);
+  }
+
+  /** Update post: copies the draft's words at `revision` into the post, which keeps its time. */
+  @Post('posts/:id/update')
+  @HttpCode(200)
+  async update(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
+    const nothing = 'The post was not changed.';
+    const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
+    if (!UUID.test(id)) throw postNotFound();
+    const result = await updateText(this.db, currentAccount(request), id, revision);
+    if (result.kind === 'done') return result.post;
+    if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'changed_elsewhere') {
+      throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
+    }
+    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
+    throw tooLate(result.post, true);
+  }
+
+  /** Move to drafts: the post will never post, and its draft is back in Drafts. */
+  @Post('posts/:id/cancel')
+  @HttpCode(200)
+  async cancel(@Req() request: object, @Param('id') id: string): Promise<{ draftId: string }> {
+    if (!UUID.test(id)) throw postNotFound();
+    const result = await cancel(this.db, currentAccount(request), id);
+    if (result.kind === 'done') return { draftId: result.draftId };
+    if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'not_yet') {
+      throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
+    }
+    throw tooLate(result.post);
+  }
+
+  /** Undo of Move to drafts, shortly after it. */
+  @Post('posts/:id/restore')
+  @HttpCode(200)
+  async restore(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
+    if (!UUID.test(id)) throw postNotFound();
+    const result = await restore(this.db, this.queue, currentAccount(request), id);
+    if (result.kind === 'done') return result.post;
+    if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} The post was not scheduled again. Open its draft and schedule it.`);
+    throw new ConflictException("Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again.");
+  }
+
+  /** The account's own settings. Today only its time zone, as a city name such as `America/Los_Angeles`. */
+  @Patch('account')
+  async account(@Req() request: object, @Body() body: unknown): Promise<{ timeZone: string | null }> {
+    const { timeZone, ifUnset } = fields(body, 'The request had no settings in it, so nothing was saved. Send `timeZone` as a JSON object.');
+    if (typeof timeZone !== 'string' || !isTimeZone(timeZone)) {
+      throw new BadRequestException("Builtiz doesn't know that time zone, so nothing was saved. Send `timeZone` as a city name, like `America/Los_Angeles`.");
+    }
+    const account = currentAccount(request);
+    // `ifUnset` is the first Schedule saving the browser's zone: a zone the person already chose (in another tab) stays.
+    const mine = ifUnset === true ? and(eq(accounts.id, account), isNull(accounts.timeZone)) : eq(accounts.id, account);
+    await this.db.update(accounts).set({ timeZone }).where(mine);
+    const [row] = await this.db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, account));
+    return { timeZone: row?.timeZone ?? null };
+  }
+}
+
+const ZONES = new Set(Intl.supportedValuesOf('timeZone'));
+
+/** A time zone this computer knows by a city name, or UTC. */
+export function isTimeZone(value: string): boolean {
+  if (value.length > 64) return false;
+  if (ZONES.has(value) || value === 'UTC') return true;
+  try {
+    // Older names (Asia/Calcutta) are known but not listed.
+    return value.includes('/') && new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone !== '';
+  } catch {
+    return false;
   }
 }

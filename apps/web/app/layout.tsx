@@ -28,7 +28,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Skip to the page
         </a>
         {children}
-        <Toaster position="bottom-center" duration={10_000} />
+        {/* No shortcut (docs/design-system.md): Undo is also in the post's own "…" menu while its message shows. */}
+        <Toaster position="bottom-center" duration={10_000} hotkey={[]} containerAriaLabel="Messages" />
       </body>
     </html>
   );

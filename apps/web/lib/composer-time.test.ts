@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { clockTimeExists, timeFields, unappliedWords, type TimeFieldsInput } from './composer-time';
+import { fromLocal, TIME_PASSED } from './schedule-times';
+
+const LA = 'America/Los_Angeles';
+const at = (date: string, time: string) => fromLocal({ date, time }, LA)!;
+const now = at('2026-11-23', '10:00');
+const base: TimeFieldsInput = { post: null, askedAt: null, offeredAt: at('2026-11-23', '12:30'), typed: null, pressed: false, problem: null, zone: LA, now };
+
+describe('the composer date and time fields', () => {
+  it('a new draft shows the next open time, and nothing until it is known', () => {
+    expect(timeFields(base)).toMatchObject({ shown: { date: '2026-11-23', time: '12:30' }, at: at('2026-11-23', '12:30'), refusal: null });
+    expect(timeFields({ ...base, offeredAt: null })).toMatchObject({ shown: null, at: null });
+  });
+
+  it('a time asked for in the Calendar wins while it can be used; once it passed, the next open time and a note', () => {
+    expect(timeFields({ ...base, askedAt: at('2026-11-24', '09:00') }).shown).toEqual({ date: '2026-11-24', time: '09:00' });
+    const passed = timeFields({ ...base, askedAt: at('2026-11-23', '09:00') });
+    expect(passed.shown).toEqual({ date: '2026-11-23', time: '12:30' });
+    expect(passed.note).toBe('Mon, Nov 23. Times in Los Angeles. The time you picked has passed. This is the next open time.');
+  });
+
+  it('what the person typed stays, whatever the offered time becomes', () => {
+    const typed = { date: '2026-11-25', time: '08:05' };
+    expect(timeFields({ ...base, typed, offeredAt: at('2026-11-23', '17:00') }).shown).toEqual(typed);
+    expect(timeFields({ ...base, typed }).note).toBe('Wed, Nov 25. Times in Los Angeles.');
+  });
+
+  it('a typed time that has passed is refused as it is typed; an untouched one only after a press', () => {
+    expect(timeFields({ ...base, typed: { date: '2026-11-23', time: '09:00' } }).refusal).toBe(TIME_PASSED);
+    const late = { ...base, now: at('2026-11-23', '12:31') };
+    expect(timeFields(late).refusal).toBeNull();
+    expect(timeFields({ ...late, pressed: true }).refusal).toBe(TIME_PASSED);
+    expect(timeFields({ ...base, problem: 'Builtiz did not answer.' }).refusal).toBe('Builtiz did not answer.');
+  });
+
+  it('a scheduled post shows its time; only another time counts as changed', () => {
+    const post = { publishAt: new Date(at('2026-11-24', '09:15')).toISOString() };
+    expect(timeFields({ ...base, post })).toMatchObject({ shown: { date: '2026-11-24', time: '09:15' }, timeChanged: false, refusal: null });
+    expect(timeFields({ ...base, post, typed: { date: '2026-11-24', time: '09:15' } }).timeChanged).toBe(false);
+    expect(timeFields({ ...base, post, typed: { date: '2026-11-24', time: '10:00' } }).timeChanged).toBe(true);
+    // Typed back to a time that passed: refused, since it would change the post.
+    expect(timeFields({ ...base, post, typed: { date: '2026-11-23', time: '09:00' } })).toMatchObject({ timeChanged: true, refusal: TIME_PASSED });
+  });
+
+  it('on the day the clocks go forward, the note names the real moment', () => {
+    const spring = { ...base, now: at('2027-03-10', '10:00'), typed: { date: '2027-03-14', time: '02:30' } };
+    expect(clockTimeExists(spring.typed, LA)).toBe(false);
+    expect(timeFields(spring).note).toBe('Sun, Mar 14. 3:30 AM, clocks go forward. Times in Los Angeles.');
+    expect(clockTimeExists({ date: '2027-03-14', time: '03:30' }, LA)).toBe(true);
+  });
+});
+
+describe('what is not in the post yet', () => {
+  it('is said in one line beside Update post', () => {
+    expect(unappliedWords({ words: true, time: false })).toBe('This post will still be posted with the old text. Press Update post to use your edits.');
+    expect(unappliedWords({ words: false, time: true })).toBe('The time is not changed yet. Press Update post to use the new time.');
+    expect(unappliedWords({ words: true, time: true })).toBe('This post still has its old text and time. Press Update post to use your changes.');
+    expect(unappliedWords({ words: false, time: false })).toBeNull();
+  });
+});

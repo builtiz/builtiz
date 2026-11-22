@@ -27,6 +27,7 @@ A busy builder. Many read English as a second language, often on a phone, someti
 13. **No exclamation marks, semicolons, or dashes used as pauses.**
 14. **US spelling** (canceled, labeled, color) and sentence case everywhere.
 15. **Whole sentences with placeholders.** Never build a sentence from pieces in code: word order changes between languages. Text from outside (draft text, an assistant's chosen name, a handle) is always a placeholder and never goes in an email subject.
+16. **Say what the person sees, not how Builtiz stores it.** To the person there is one thing, their post. Never make them tell a draft from its post, or name a state Builtiz keeps inside ("changes not in the post yet", "move it to drafts to schedule it again"). Say what will happen and the one thing to press: "This post will still be posted with the old text. Press Update post to use your edits." Read every new sentence on its real screen, as someone who has never seen the code.
 
 ## Outcome sentences
 
@@ -61,6 +62,8 @@ Every message about a post uses one of these, word for word:
 | Draft | Text not approved yet | suggestion |
 | Title | A draft's name. Only the person sees it | name, subject |
 | Untitled draft | A draft with no title yet | (blank), no name |
+| Untitled post | A scheduled, posted or failed post with no title | Untitled draft (once it is a post) |
+| Edited · post not updated | A scheduled post whose text was edited after it was scheduled. The post still has the old text until the person presses Update post | Changes not in the post yet, unapplied, pending changes |
 | Saving…, Saved, Not saved yet | Whether Builtiz has the draft's newest text | synced, stored, autosaved |
 | Delete draft, Keep draft | Remove a draft from the person's drafts, or leave it | discard, remove, trash |
 | Post | An approved item with a time. "The X version" is its text for X | target, job, tweet |
@@ -116,7 +119,7 @@ Every message about a post uses one of these, word for word:
 - **Waiting:** a verb ending in "…" ("Reading your page…"). After 10 seconds, say how long it usually takes and that the person can leave.
 - **Empty:** what will appear here, and one way to start. Never fake data.
 - **Confirmation:** a question that names the action and the count, one sentence on what happens, and buttons that name both choices ("Cancel post", "Keep post"). Never "OK", "Yes", "Submit" or a bare "Cancel". When it can't be undone, say "You can't undo this."
-- **Toast with Undo:** one sentence and one action. Undo stays at least 10 seconds and, once the activity log exists, is also there.
+- **Toast with Undo:** one sentence, Undo, and at most one more action ("Write another"). Undo stays at least 10 seconds and, once the activity log exists, is also there.
 - **Banner:** at most 2 sentences and 1 button. It says what stopped and whether posts are safe.
 - **Limit:** the number used, the reset date, every way forward, and "Not now".
 - **Email:** the subject has at most 50 characters, states the fact and holds no draft text. The first sentence repeats the fact, says whether anything was posted, and gives the time with its city.

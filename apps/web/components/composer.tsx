@@ -1,17 +1,33 @@
 'use client';
 
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { lazy, Suspense, useCallback, useEffect, useId, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { offerUndo } from '../lib/delete-draft';
 import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
+import { addressOf, backAddress, writeListAddress } from '../lib/calendar-address';
+import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
+import { useCalendarRange } from '../lib/calendar-store';
+import { nextFreeTime } from '../lib/next-free-time';
+import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
+import { useNow } from '../lib/use-now';
+import { toast } from 'sonner';
+import { msUntilSoon, paneActions, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, FAILED_LINE, TEST_NETWORK_LINE, unappliedOnLeaving, updateFromDraft } from '../lib/schedule-actions';
+import { whenWithCity, type LocalTime } from '../lib/schedule-times';
+import { timeFields, unappliedWords } from '../lib/composer-time';
+import { theSession } from '../lib/session-store';
+import { ensureZone, useTimeZone } from '../lib/time-zone';
+import { Input } from '@/components/ui/input';
+import type { Post } from '@builtiz/contracts';
 import { EmptyState } from './empty-state';
+import { StateBadge } from './post-state';
 import { Notice } from './notice';
 import { Section } from './section';
 
@@ -32,9 +48,28 @@ const FIELD = '-ml-3.5 border-l-2 border-transparent pl-3 transition-colors dura
  * The open draft: a title and a text on a page with no boxes. The saving
  * rules live in lib/draft-saver.ts; this file only shows what the saver says.
  */
-export function Composer({ draftId }: { draftId?: string }) {
+export interface ComposerPanel {
+  /** Closes the panel: the place behind it is as it was. */
+  onClose(): void;
+  /** A new draft got its id: the panel's address can name it. */
+  onCreated(id: string): void;
+  /** The draft was scheduled: the panel closes and its card takes the keyboard. */
+  onScheduled(post: Post): void;
+  /** Another draft takes this one's place in the panel (a copy of words the post did not take). */
+  onOpen(draftId: string): void;
+  /** "Write another": a new post opens in the panel. */
+  onNew(): void;
+}
+
+/**
+ * `panel`: the composer is open in a panel over another place (the Calendar), not at the draft's own address.
+ * Everything works the same; what would leave for another address closes the panel instead.
+ */
+export function Composer({ draftId, startAt, panel }: { draftId?: string; startAt?: number | null; panel?: ComposerPanel }) {
   const router = useRouter();
-  const { saver, draft } = useDraftSaver(draftId);
+  // A post opened from the Calendar goes back to the view it was opened from (`?back=`).
+  const backTo = backAddress(useSearchParams().get('back'));
+  const { saver, draft } = useDraftSaver(draftId, panel?.onCreated);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
   // The editor is shown only once the page runs in the browser. Before that the text is a stand-in that
@@ -44,7 +79,166 @@ export function Composer({ draftId }: { draftId?: string }) {
   const titleId = useId();
   const textId = useId();
   const countId = useId();
-  const { phase, saveState, title, text, exists, other } = draft;
+  const { phase, saveState, title, text, exists, other, post } = draft;
+  // Everything this pane schedules belongs to the account that opened it, as its saver does.
+  const [owner] = useState(() => theSession().account());
+  const zone = useTimeZone();
+  /** The time a suggested time in the Calendar asked for, kept from when the draft opened. */
+  const [askedAt] = useState<number | null>(() => startAt ?? null);
+  const [scheduling, setScheduling] = useState(false);
+  const [actionProblem, setActionProblem] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const offered = paneActions(draft);
+  const pane = postPane(draft);
+  // A post about to be posted (Post now, or its time is here): the pane says so and offers Undo, not a time to change.
+  const [soon, setSoon] = useState(false);
+  const soonState = draft.post?.state ?? null;
+  const soonAt = draft.post?.publishAt ?? null;
+  useEffect(() => {
+    const wait = msUntilSoon(soonState && soonAt ? { state: soonState, publishAt: soonAt } : null, Date.now());
+    setSoon(wait === 0);
+    if (wait === null || wait === 0) return;
+    const timer = window.setTimeout(() => setSoon(true), wait);
+    return () => window.clearTimeout(timer);
+  }, [soonState, soonAt]);
+  // Edits the post does not have yet keep the row with Update post in view, even in the last seconds.
+  const aboutToPost = soon && !offered.changed;
+  const [copying, setCopying] = useState(false);
+  // Where the keyboard goes after Schedule and after Move to drafts: the pane's main button, else its date field.
+  const mainButton = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const titleField = useRef<HTMLInputElement>(null);
+  const dateField = useRef<HTMLInputElement>(null);
+  const focusMain = useCallback(() => (mainButton.current ?? dateField.current ?? titleField.current)?.focus(), []);
+  // A refusal about the words is about the words as they were: new typing clears it.
+  useEffect(() => setActionProblem(null), [text]);
+
+  /** What the message after Schedule or Post now offers: "Write another", in Write or in the Calendar's panel. */
+  const writeAnother = useCallback(() => (panel ? panel.onNew() : router.push('/drafts/new')), [panel, router]);
+  /** The post is made: over the Calendar the panel closes; in Write the list shows Scheduled, with this post selected. */
+  const afterScheduling = useCallback(
+    (post: Post) => {
+      if (panel) return panel.onScheduled(post);
+      router.replace(`/drafts/${post.draftId}?view=scheduled`, { scroll: false });
+    },
+    [panel, router],
+  );
+
+  /** `at` is the time the fields show; null is Post now (the API sets the time, a few seconds ahead). */
+  const confirmSchedule = useCallback(
+    async (at: number | null): Promise<string | null> => {
+      let accountZone: string;
+      try {
+        // The first post of an account saves its zone, so every time after this has one zone to be in.
+        accountZone = await ensureZone(owner, zone.saved);
+      } catch {
+        return "Builtiz couldn't save your time zone, so nothing was scheduled. Try again.";
+      }
+      // Schedule again: the draft's earlier post failed, and the API sets it aside for the new one.
+      const before = saver.snapshot().post;
+      const failedBefore = before?.state === 'failed' ? before.id : null;
+      const result = at === null ? await postNow(actionsFor(owner), saver) : await scheduleDraft(actionsFor(owner), saver, at);
+      if (!result.ok) return result.message;
+      const post = result.value.post;
+      if (result.value.existed) alreadyScheduled(post, accountZone);
+      else if (at === null) postingSoon(post, owner, { writeAnother, failedBefore });
+      else scheduled(post, accountZone, owner, { writeAnother, failedBefore });
+      afterScheduling(post);
+      return null;
+    },
+    [afterScheduling, owner, saver, writeAnother, zone.saved],
+  );
+
+  /** One press of the blue button: Schedule at the date and time the two fields show. */
+  const scheduleAt = useCallback(
+    async (at: number | null) => {
+      if (scheduling) return;
+      setActionProblem(null);
+      const words = refuseText(saver.snapshot().text);
+      if (words) return setActionProblem(at === null ? `${words} Nothing was posted.` : `${words} Nothing was scheduled.`);
+      setScheduling(true);
+      const problem = await confirmSchedule(at);
+      setScheduling(false);
+      if (problem) return setActionProblem(problem);
+      // The keyboard goes to the button that shows now (Change time), not to the page.
+      if (!panel) requestAnimationFrame(focusMain);
+    },
+    [confirmSchedule, focusMain, panel, saver, scheduling],
+  );
+
+  /**
+   * Update post: one press puts whatever changed into the post, the words first and then the time (`at`, when the
+   * fields ask for another one), with Undo for the time. Answers a sentence when the time was not changed.
+   */
+  const onUpdate = useCallback(
+    async (at: number | null): Promise<string | null> => {
+      if (!post || updating) return null;
+      setActionProblem(null);
+      setUpdating(true);
+      let current: Post = post;
+      if (paneActions(saver.snapshot()).changed) {
+        const result = await updateFromDraft(actionsFor(owner), saver, post.id);
+        if (!result.ok) {
+          setUpdating(false);
+          setActionProblem(result.message);
+          return null;
+        }
+        postChangedHere(result.value);
+        current = result.value;
+        // With a new time too, the time's own message (with Undo) says it all.
+        if (at === null) toast(`Post updated. ${scheduledSentence(result.value, zone.shown, Date.now())}`);
+      }
+      const problem = at === null ? null : await changeTimeWithUndo(current, at, zone.shown, owner);
+      setUpdating(false);
+      return problem;
+    },
+    [owner, post, saver, updating, zone.shown],
+  );
+
+  // Leaving a scheduled post with words it does not have: a message that stays offers "Update post", so edits
+  // never silently stay out of the post. Opening the post again takes the message away.
+  const leaving = useRef({ zone: zone.shown, owner });
+  leaving.current = { zone: zone.shown, owner };
+  useEffect(() => {
+    if (post) dismissUnapplied(post.id);
+  }, [post?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The time the fields ask for while it is not the post's: said on leaving, so it is never dropped in silence. */
+  const chosenTime = useRef<number | null>(null);
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      void saver.flush().then(() => {
+        // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
+        if (!left.current) return;
+        const offer = unappliedOnLeaving(saver.snapshot(), chosenTime.current);
+        if (offer) offerUpdateAfterLeaving(offer, leaving.current.zone, leaving.current.owner);
+      });
+    };
+  }, [saver]);
+
+  const onMoveToDrafts = useCallback(() => {
+    if (!post) return;
+    setActionProblem(null);
+    void moveToDraftsWithUndo(post.id, owner).then((moved) => {
+      // The keyboard goes to the Schedule button that comes back, not to the page.
+      if (moved) requestAnimationFrame(focusMain);
+    });
+  }, [focusMain, owner, post]);
+
+  const onCopy = useCallback(async () => {
+    if (copying) return;
+    setActionProblem(null);
+    setCopying(true);
+    const { title: words, text: newer } = saver.snapshot();
+    const id = await copyToNewDraft({ title: words, text: newer }, owner);
+    setCopying(false);
+    if (!id) return setActionProblem("Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again.");
+    // Over the Calendar the copy opens in the same panel.
+    if (panel) panel.onOpen(id);
+    else router.push(`/drafts/${id}`);
+  }, [copying, owner, panel, router, saver]);
 
   const changeText = useCallback((next: string) => saver.change({ text: next }), [saver]);
 
@@ -56,12 +250,13 @@ export function Composer({ draftId }: { draftId?: string }) {
     if (await saver.delete()) {
       draftDeleted(id);
       offerUndo(id);
-      router.push('/');
+      if (panel) panel.onClose();
+      else router.push('/');
       return;
     }
     setDeleting(false);
     setDeleteFailed(true);
-  }, [router, saver]);
+  }, [panel, router, saver]);
 
   if (phase === 'missing' || phase === 'load_failed') {
     return (
@@ -70,9 +265,15 @@ export function Composer({ draftId }: { draftId?: string }) {
           <EmptyState
             title="Builtiz couldn't find this draft"
             action={
-              <Button variant="secondary" asChild>
-                <Link href="/">See your drafts</Link>
-              </Button>
+              panel ? (
+                <Button variant="secondary" onClick={panel.onClose}>
+                  Close
+                </Button>
+              ) : (
+                <Button variant="secondary" asChild>
+                  <Link href="/">See your drafts</Link>
+                </Button>
+              )
             }
           >
             <p>It may have been deleted.</p>
@@ -82,10 +283,7 @@ export function Composer({ draftId }: { draftId?: string }) {
             role="alert"
             title="Builtiz couldn't load this draft"
             action={
-              <Button
-                variant="secondary"
-                onClick={() => void saver.open(draft.id)}
-              >
+              <Button variant="secondary" onClick={() => void saver.open(draft.id)}>
                 Try again
               </Button>
             }
@@ -124,39 +322,104 @@ export function Composer({ draftId }: { draftId?: string }) {
   );
 
   // Counted as the editor marks it, and close to how X counts: most emoji are 2.
-  const used = text.length;
+  const used = pane.text.length;
   const over = used - SHORT_LIMIT;
   return (
     <Section aria-label="Open draft" className="flex-1">
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
-      <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-3 py-2">
-        <Button variant="ghost" size="sm" asChild className="lg:invisible">
-          <Link href="/">
+      <div className={`flex min-h-pane-header items-center gap-3 border-b px-4 py-2 ${panel ? 'justify-end' : 'justify-between'}`}>
+        <Button variant="ghost" size="sm" asChild className={panel ? 'hidden' : '-ml-2 lg:invisible'}>
+          <Link href={post ? (backTo ?? writeListAddress(post.state === 'posted' ? 'posted' : post.state === 'failed' ? 'failed' : 'scheduled')) : '/'}>
             <ArrowLeft aria-hidden="true" />
-            All drafts
+            {post ? (backTo ? 'Calendar' : post.state === 'posted' ? 'Posted' : post.state === 'failed' ? 'Failed' : 'Scheduled') : 'All drafts'}
           </Link>
         </Button>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {/* Seen, not read aloud: it changes on every pause in typing. A save that fails is announced by its notice. */}
           <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
             {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
-            {saveState === 'saving' || saveState === 'unsaved' ? (
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" />
-            ) : null}
+            {saveState === 'saving' || saveState === 'unsaved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" /> : null}
             {saveState === 'saving' ? 'Saving…' : null}
-            {saveState === 'saved' ? 'Saved' : null}
+            {saveState === 'saved' ? (offered.changed ? 'Edits saved · post not updated' : 'Saved') : null}
             {saveState === 'unsaved' ? 'Not saved yet' : null}
           </span>
-          {exists ? (
+          {exists && !post ? (
             <Button variant="secondary" size="sm" disabled={deleting} onClick={() => void onDelete()}>
               Delete draft
             </Button>
           ) : null}
+          {post && (post.state === 'scheduled' || post.state === 'failed') ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button ref={menuButton} variant="ghost" size="icon" aria-label="More for this post" className="pointer-coarse:size-11">
+                  <Ellipsis aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={onMoveToDrafts}>Move to drafts</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
         </div>
       </div>
+      {post && !aboutToPost ? <PostLine post={post} zone={zone.shown} /> : null}
+      {aboutToPost ? (
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
+          <span>This will be posted in a few seconds.</span>
+          <Button variant="secondary" size="sm" onClick={() => draft.post && undoAboutToPost(draft.post, owner)}>
+            Don't post
+          </Button>
+        </div>
+      ) : offered.main === 'schedule' || offered.main === 'schedule_again' || post?.state === 'scheduled' ? (
+        <ScheduleRow
+          key={post ? `${post.id} ${post.publishAt}` : 'new'}
+          again={offered.main === 'schedule_again'}
+          zone={zone.shown}
+          askedAt={askedAt}
+          post={post?.state === 'scheduled' ? post : null}
+          wordsChanged={offered.changed}
+          busy={scheduling || updating}
+          refused={actionProblem !== null}
+          buttonRef={mainButton}
+          dateRef={dateField}
+          onSchedule={(at) => void scheduleAt(at)}
+          onPostNow={() => void scheduleAt(null)}
+          onUpdate={onUpdate}
+          chosen={chosenTime}
+        />
+      ) : null}
 
       {/* One calm column, as wide as a comfortable line of text. */}
-      <div className="mx-auto flex w-full max-w-column flex-1 flex-col gap-4 px-5 py-8 sm:px-8 sm:py-10">
+      <div
+        className="mx-auto flex w-full max-w-column flex-1 flex-col gap-4 px-5 py-8 sm:px-8 sm:py-10"
+        // Command or Control with Enter, from the title or the text, presses the pane's main button (Schedule,
+        // Schedule again, Update post), unless it is waiting or refused. Caught before the editor makes a new line.
+        onKeyDownCapture={(event) => {
+          if (!pressesMainButton(event)) return;
+          // A held key repeats: one press, one action.
+          if (event.repeat) return void event.preventDefault();
+          event.preventDefault();
+          event.stopPropagation();
+          const main = mainButton.current;
+          if (main && main.getAttribute('aria-disabled') !== 'true' && !main.hasAttribute('data-refused')) main.click();
+        }}
+      >
+        {actionProblem ? <Notice>{actionProblem}</Notice> : null}
+        {pane.unposted ? (
+          <Notice
+            tone="not-posted"
+            role="status"
+            actions={
+              pane.copy ? (
+                <Button variant="secondary" size="sm" aria-disabled={copying} onClick={() => void onCopy()}>
+                  {copying ? 'Copying…' : 'Copy to a new draft'}
+                </Button>
+              ) : null
+            }
+          >
+            {pane.unposted}
+          </Notice>
+        ) : null}
         {deleteFailed ? <Notice tone="not-posted">Builtiz couldn't delete this draft. Nothing was deleted. Try again.</Notice> : null}
         {saveState === 'failed' ? (
           <Notice
@@ -211,8 +474,10 @@ export function Composer({ draftId }: { draftId?: string }) {
 
         <div className={FIELD}>
           <input
+            ref={titleField}
             type="text"
             value={title}
+            readOnly={!pane.editable}
             maxLength={TITLE_MAX}
             aria-label="Title"
             aria-describedby={titleId}
@@ -229,18 +494,23 @@ export function Composer({ draftId }: { draftId?: string }) {
           <span id={textId} className="sr-only">
             Text
           </span>
-          {inBrowser ? (
+          {!pane.editable ? (
+            // The post's own words: what went, or was meant to go. They cannot be changed here any more.
+            <p className="min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {pane.text}
+            </p>
+          ) : inBrowser ? (
             <Suspense fallback={standIn}>
-          <PostEditor
-            key={draft.textReplacements}
-            initialText={text}
-            onChange={changeText}
-            limit={SHORT_LIMIT}
-            placeholder="Write what you want to say."
-            labelledBy={textId}
-            describedBy={countId}
-            autoFocus={!draftId && draft.textReplacements === 0}
-          />
+              <PostEditor
+                key={draft.textReplacements}
+                initialText={text}
+                onChange={changeText}
+                limit={SHORT_LIMIT}
+                placeholder="Write what you want to say."
+                labelledBy={textId}
+                describedBy={countId}
+                autoFocus={!draftId && draft.textReplacements === 0}
+              />
             </Suspense>
           ) : (
             standIn
@@ -263,5 +533,185 @@ export function Composer({ draftId }: { draftId?: string }) {
         </div>
       </div>
     </Section>
+  );
+}
+
+/** Where the draft's post is: its state and time, and whether it lacks the newest words. */
+function PostLine({ post, zone }: { post: Post; zone: string }) {
+  const now = Date.now();
+  // The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9).
+  const when = whenWithCity(Date.parse(post.publishAt), zone, now);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
+      {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${when}`}</Badge> : null}
+      {post.state === 'posting' ? <StateBadge state="posting" /> : null}
+      {post.state === 'checking' ? (
+        <>
+          <StateBadge state="checking" />
+          <span>We don't know yet. We are checking with the test network.</span>
+        </>
+      ) : null}
+      {post.state === 'failed' ? (
+        <>
+          <StateBadge state="failed" />
+          <span>{FAILED_LINE}</span>
+        </>
+      ) : null}
+      {post.state === 'posted' ? (
+        <>
+          <StateBadge state="posted" />
+          <span>{whenWithCity(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span>
+          <span>Posted on the test network.</span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * When the post posts, always in view: a date field and a time field in the account's zone, and one button. For a
+ * new draft they start on the time a suggested time in the Calendar asked for, or the next open time
+ * (lib/next-free-time.ts) over the posts of the next 30 days, fixed once those are read, and the blue button says
+ * "Schedule". For a scheduled post they show its time, and one button, "Update post", puts whatever changed into
+ * the post (the words, the time, or both), with a line beside it that says what is not in the post yet. A time
+ * that cannot be used is said under the fields, and the button is neutral until it is fixed. What the fields show
+ * and refuse is plain code (lib/composer-time.ts).
+ */
+function ScheduleRow({
+  zone,
+  askedAt,
+  post,
+  again,
+  wordsChanged,
+  busy,
+  refused,
+  buttonRef,
+  dateRef,
+  onSchedule,
+  onPostNow,
+  onUpdate,
+  chosen,
+}: {
+  zone: string;
+  askedAt: number | null;
+  /** The scheduled post, or null for a draft not scheduled yet. */
+  post: Post | null;
+  /** True for a draft whose post failed: it is scheduled like a new draft, and the button says "Schedule again". */
+  again?: boolean;
+  /** True when the draft's words differ from the scheduled post's. */
+  wordsChanged: boolean;
+  busy: boolean;
+  refused: boolean;
+  buttonRef: Ref<HTMLButtonElement>;
+  dateRef: Ref<HTMLInputElement>;
+  onSchedule: (at: number) => void;
+  /** Post now: posted a few seconds after the press, with Undo until then. Not offered for a scheduled post. */
+  onPostNow: () => void;
+  /** Update post: the words, and the time when `at` is one. Answers a sentence when the time was not changed. */
+  onUpdate: (at: number | null) => Promise<string | null>;
+  /** Told the time the fields ask for while it differs from the post's and can be used; null otherwise. */
+  chosen: { current: number | null };
+}) {
+  const now = useNow();
+  const today = dayOf(now, zone);
+  const { from, to } = useMemo(() => upcomingRange(today, zone), [today, zone]);
+  const upcoming = useCalendarRange(from, to);
+  /** What the person typed in the fields. Until they do, the fields follow the offered time (or the post's). */
+  const [typed, setTyped] = useState<LocalTime | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pressed, setPressed] = useState(false);
+  const timeRef = useRef<HTMLInputElement>(null);
+  const dateId = useId();
+  const timeId = useId();
+  const noteId = useId();
+  // The next open time is worked out once, when the upcoming posts are known, and never moves under the person.
+  const offered = useRef<number | null>(null);
+  if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
+
+  const fields = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed, problem, zone, now });
+  chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
+  const waiting = fields.shown === null;
+  const shown = fields.shown ?? { date: '', time: '' };
+  const unapplied = { words: !!post && wordsChanged, time: fields.timeChanged };
+  const pending = unappliedWords(unapplied);
+  const type = (next: LocalTime) => {
+    setTyped(next);
+    setProblem(null);
+    setPressed(false);
+  };
+
+  const press = async () => {
+    if (busy || waiting) return;
+    const asked = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed: true, problem: null, zone, now: Date.now() });
+    if (asked.refusal || asked.at === null) {
+      setPressed(true);
+      // The keyboard goes to the field to change.
+      timeRef.current?.focus();
+      return;
+    }
+    if (!post) return onSchedule(asked.at);
+    setProblem(await onUpdate(asked.timeChanged ? asked.at : null));
+  };
+
+  const label = post ? (busy ? 'Updating…' : 'Update post') : busy ? 'Scheduling…' : again ? 'Schedule again' : 'Schedule';
+  return (
+    <div className="flex flex-col gap-1.5 border-b px-4 py-2.5">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          <label htmlFor={dateId} className="text-xs font-semibold text-ink-secondary">
+            Date
+          </label>
+          <Input ref={dateRef} id={dateId} type="date" value={shown.date} required disabled={waiting} className="w-auto" aria-describedby={noteId} onChange={(event) => type({ ...shown, date: event.target.value })} />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1">
+          <label htmlFor={timeId} className="text-xs font-semibold text-ink-secondary">
+            Time
+          </label>
+          <Input
+            ref={timeRef}
+            id={timeId}
+            type="time"
+            step={300}
+            value={shown.time}
+            required
+            disabled={waiting}
+            className="w-auto"
+            aria-invalid={fields.refusal ? true : undefined}
+            aria-describedby={noteId}
+            onChange={(event) => type({ ...shown, time: event.target.value })}
+          />
+        </div>
+        {/* One button. It refuses a second press while it waits, so the keyboard keeps its place. Neutral while a refusal shows. */}
+        {!post || pending ? (
+          <Button
+            ref={buttonRef}
+            data-main-action
+            data-refused={fields.refusal || refused ? '' : undefined}
+            variant={!fields.refusal && !refused ? 'default' : 'secondary'}
+            className="h-10 pointer-coarse:h-11"
+            aria-disabled={busy || waiting}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            title="Ctrl+Enter, or Command+Enter on a Mac"
+            onClick={() => void press()}
+          >
+            {label}
+          </Button>
+        ) : null}
+        {/* Quiet beside the blue button: posts in a few seconds, with Undo until then. */}
+        {!post ? (
+          <Button variant="secondary" className="h-10 pointer-coarse:h-11" aria-disabled={busy} onClick={() => (busy ? undefined : onPostNow())}>
+            Post now
+          </Button>
+        ) : null}
+        {pending ? <span className="self-center text-xs text-needs-you-foreground">{pending}</span> : null}
+      </div>
+      <p id={noteId} className="text-xs text-ink-secondary">
+        {fields.note} {TEST_NETWORK_LINE}
+      </p>
+      {/* Always there, so a refusal that appears while typing is read when the reader is free, and one after a press at once. */}
+      <p aria-live={pressed ? 'assertive' : 'polite'} className={fields.refusal ? 'text-not-posted-foreground' : 'sr-only'}>
+        {fields.refusal}
+      </p>
+    </div>
   );
 }

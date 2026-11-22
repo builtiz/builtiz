@@ -1,0 +1,106 @@
+/** Calls to the posts API (Schedule, the Scheduled and Posted lists, Change time, Update post, Move to drafts) and the account's time zone. */
+
+import { isPost, isPostCounts, isPostPage, isPostRange, type Post, type PostCounts, type PostPage, type PostRange, type PostSummary, type PostView } from '@builtiz/contracts';
+import { ACCOUNT_HEADER, ApiProblem } from './drafts-api';
+import { currentAccount } from './current-account';
+import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
+import { refusedForNotSignedIn } from './refused';
+
+export type { Post, PostPage, PostRange, PostSummary, PostView };
+
+/**
+ * The API refused, and said why in a sentence. The API's refusals about posts are already plain words
+ * (docs/ui-copy.md), so a screen shows `sentence` as it is. Null when the answer had none (a lost connection).
+ */
+export class ApiRefusal extends ApiProblem {
+  constructor(
+    status: number,
+    readonly sentence: string | null,
+  ) {
+    super(status);
+  }
+}
+
+/** The sentence to show for a failed call, or `otherwise` when the API gave none. */
+export function sentenceOf(problem: unknown, otherwise: string): string {
+  return problem instanceof ApiRefusal && problem.sentence ? problem.sentence : otherwise;
+}
+
+async function send(path: string, init: { method?: 'POST' | 'PATCH'; body?: object } = {}, account: string | null = currentAccount()): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/${path}`, {
+      method: init.method ?? 'GET',
+      headers: {
+        ...(init.method ? { 'content-type': 'application/json', [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}),
+        ...(account ? { [ACCOUNT_HEADER]: account } : {}),
+      },
+      ...(init.method ? { body: JSON.stringify(init.body ?? {}) } : {}),
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiRefusal(0, null);
+  }
+  if (response.status === 401) refusedForNotSignedIn();
+  if (!response.ok) {
+    const answer = (await response.json().catch(() => null)) as { message?: unknown } | null;
+    // Only the proxy's and the API's own sentences are shown; a 5xx may carry a library's words, which are not.
+    const sentence = response.status < 500 && typeof answer?.message === 'string' ? answer.message : null;
+    throw new ApiRefusal(response.status, sentence);
+  }
+  return response;
+}
+
+async function readAs<T>(response: Response, hasShape: (value: unknown) => value is T): Promise<T> {
+  const value: unknown = await response.json().catch(() => null);
+  if (!hasShape(value)) throw new ApiRefusal(502, null);
+  return value;
+}
+
+/** Schedule: the approval of a draft at its saved `revision`. `existed` is true when Schedule had been pressed before. */
+export async function schedulePost(draftId: string, input: { revision: number; publishAt: string } | { revision: number; now: true }, account?: string | null): Promise<{ post: Post; existed: boolean }> {
+  const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
+  return { post: await readAs(response, isPost), existed: response.status === 200 };
+}
+
+/** One page of a list. `search`: only posts whose words or title hold these words; `total` still counts the whole list. */
+export async function listPosts(view: PostView, after: string | null = null, account?: string | null, search = ''): Promise<PostPage> {
+  const query = new URLSearchParams({ view });
+  if (after) query.set('after', after);
+  if (search.trim() !== '') query.set('q', search.trim());
+  return readAs(await send(`posts?${query.toString()}`, {}, account), isPostPage);
+}
+
+/** How many posts each of Write's lists holds, in one light read. */
+export const readPostCounts = async (account?: string | null): Promise<PostCounts> => readAs(await send('posts/counts', {}, account), isPostCounts);
+
+/** The Calendar's posts from `from` (included) to `to` (left out), soonest first. */
+export async function listPostRange(from: number, to: number, account?: string | null): Promise<PostRange> {
+  const query = new URLSearchParams({ from: new Date(from).toISOString(), to: new Date(to).toISOString() });
+  return readAs(await send(`posts?${query.toString()}`, {}, account), isPostRange);
+}
+
+export const readPost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}`, {}, account), isPost);
+
+/** Change time. `ifPublishAt`: only while the post is still at that time (an Undo never overwrites a newer change). */
+export const changePostTime = async (id: string, publishAt: string, account?: string | null, ifPublishAt?: string) =>
+  readAs(await send(`posts/${id}`, { method: 'PATCH', body: ifPublishAt ? { publishAt, ifPublishAt } : { publishAt } }, account), isPost);
+
+export const updatePost = async (id: string, revision: number, account?: string | null) =>
+  readAs(await send(`posts/${id}/update`, { method: 'POST', body: { revision } }, account), isPost);
+
+const isMoved = (value: unknown): value is { draftId: string } =>
+  typeof value === 'object' && value !== null && typeof (value as { draftId?: unknown }).draftId === 'string';
+
+/** Move to drafts. Answers the draft the post came from. */
+export const cancelPost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}/cancel`, { method: 'POST' }, account), isMoved);
+
+/** Undo of Move to drafts. */
+export const restorePost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}/restore`, { method: 'POST' }, account), isPost);
+
+const isZone = (value: unknown): value is { timeZone: string | null } =>
+  typeof value === 'object' && value !== null && (typeof (value as { timeZone?: unknown }).timeZone === 'string' || (value as { timeZone?: unknown }).timeZone === null);
+
+/** `ifUnset`: save only when the account has no zone yet, and answer the one it has. */
+export const saveAccountZone = async (timeZone: string, account?: string | null, ifUnset = false) =>
+  readAs(await send('account', { method: 'PATCH', body: ifUnset ? { timeZone, ifUnset } : { timeZone } }, account), isZone);
