@@ -305,7 +305,10 @@ export async function defaultFor(db: Database | TxDatabase, accountId: string): 
     .from(socialAccounts)
     .where(and(eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')))
     .orderBy(sql`${socialAccounts.status} <> 'connected'`, asc(socialAccounts.createdAt), asc(socialAccounts.id))
-    .limit(1);
+    .limit(1)
+    // Held until the caller's transaction ends, so a reconnect waits for a post being written for this account
+    // and then schedules it, instead of missing it.
+    .for('share');
   return row;
 }
 
@@ -323,7 +326,8 @@ export async function readForNewPost(db: Database | TxDatabase, accountId: strin
   const [row] = await db
     .select()
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')));
+    .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')))
+    .for('share');
   return row;
 }
 

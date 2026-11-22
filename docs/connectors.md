@@ -33,7 +33,6 @@ Read on 20 Nov 2026 from each network's own documentation, published source and 
 | **Sending twice** | Same key twice: not documented. The published server code refuses it with a plain 500, and nothing is overwritten. Identical text with a new key posts again | Refused: 403 with the words "duplicate content" and no code. People report false alarms | Not documented |
 | **Delete** | `deleteRecord`; deleting twice is fine | `DELETE /2/tweets/:id`, billed | `DELETE /rest/posts/{id}`; deleting twice is fine |
 | **Results** | Likes, reposts, replies, quotes, bookmarks: free, 25 posts a call, no sign-in. Views only to the author, and only from 100 | Likes, reposts, replies, quotes, bookmarks, views: $0.005 per post per day, so five reads cost $0.020 to $0.025 | None for a self-serve app |
-| **Terms that bind us** | No automated replies, mentions, likes or follows. Delete on request. A public contact address. "Builtiz for Bluesky", never "Bluesky Builtiz" | Never the same text across accounts. Show exactly what will be posted. Remove stored X content within 24 hours of a deletion. **Asking a person for their own developer key is barred** | **"Automate posting" with the API is barred**, with no stated exception for scheduling |
 
 ### What each answer means for a post
 
@@ -43,7 +42,7 @@ Every adapter maps every answer to one of six outcomes. The map is data with a t
 |---|---|---|---|
 | **Posted** | 200 | 201 | 201 with the ID in `x-restli-id` |
 | **Not sent** (safe to send again) | The connection never opened; `ExpiredToken` and `InvalidToken` (both 400, answered before any write); `InvalidSwap` | The connection never opened; 402 | The connection never opened; 426 |
-| **Refused** (will not work unchanged) | `InvalidRequest`, `InvalidMimeType`, 413, 501 | 400; 403 naming a reply rule or a video rule | 400, 422 |
+| **Refused** (will not work unchanged) | `InvalidRequest`, `InvalidMimeType`, 413, and any other 4xx (408, 409 and 425 are unclear) | 400; 403 naming a reply rule or a video rule | 400, 422 |
 | **Sign-in refused** | `AuthMissing`, `AuthenticationRequired`; a refused refresh (`ExpiredToken`, `invalid_grant`) means reconnect. `AccountTakedown`, `AccountDeactivated`: the person must fix the account on Bluesky | 401; a refused refresh (400 `invalid_request`) means reconnect. 403 "not permitted": the account is locked or limited | 401 expired, revoked or invalid: reconnect. 403 `ACCESS_DENIED` |
 | **Limited** (wait until a known time) | 429 `RateLimitExceeded`, with the reset time | 429, with the reset time from the 15-minute or the 24-hour headers | 429, until 00:00 UTC |
 | **Unclear** (never send again without a check) | 500 (also what a used key answers), 502, 503, 504, a timeout or a reset after sending | 403 "duplicate content", every 5xx, a timeout or a reset after sending | 409, 408, every 5xx, a timeout or a reset after sending |
@@ -58,7 +57,7 @@ Bluesky's documentation and published server code were read again on 22 Nov 2026
 4. **A link preview's image may be 1,000,000 bytes;** a post's own images 2,000,000 (was 1,000,000).
 5. **A limit is answered before anything is written,** with the time to come back, so the post waits for that time instead of failing.
 
-Two findings still need a decision before X and LinkedIn are built: X's policy bars asking a person for their own developer key (the 18 Nov X decision relies on it), and LinkedIn's API terms bar "automating posting". X now bills every post to the app ($0.015, or $0.20 with a link; read 22 Nov).
+X and LinkedIn each need a decision before they are built; what was found about each network's rules for apps is recorded with the decisions, not here. X's public price list bills every post to the app ($0.015, or $0.20 with a link; read 22 Nov).
 
 ## The contract
 
@@ -90,6 +89,7 @@ interface Connector {
 - **`detail` is the network's own text,** kept on the attempt row for support. A person sees our sentence for the `problem` code, never `detail`.
 - **One HTTP client, given to every connector** (`apps/api/src/networks/guarded-http.ts`). It decides "was it sent" in one place (not sent only if the connection never opened), and it never calls an address inside a private network: the name is resolved there, every address checked, and the connection made to the checked address. A handle's server, a link in a post and a redirect all go through it.
 - **The engine does the rest** (`apps/api/src/networks/`): loads the social account, renews its sign-in under a row lock and saves the new one before using it, saves the post's key before sending, asks the network whether an earlier try already posted (where it can say exactly), and turns an `Outcome` into the publisher's own terms.
+- **The extras of a post get 30 seconds.** Mentions looked up and the link preview share one deadline; after it the post is sent without what was not found.
 - **A sign-in that ended** (answered before any write) is renewed and the post sent once more (decided 19 Nov, case 1). A renewal the network refuses for good marks the account "needs reconnecting" and puts its scheduled posts on hold.
 
 ## The shared suite

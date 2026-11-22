@@ -156,6 +156,8 @@ describe('connecting a Bluesky account', () => {
     const person = await api.person();
     for (let i = 0; i < 10; i += 1) await connect(person, 'builder.test', 'abcd-abcd-abcd-abcd').expect(400);
     const stopped = await connect(person).expect(429);
+    // Builtiz's own limit, said as Builtiz's: never "Bluesky asked us to wait".
+    expect(stopped.body.problem).toBe('too_many_tries');
     expect(stopped.body.message).toContain('Nothing was connected.');
   });
 
@@ -364,6 +366,54 @@ describe('scheduling while the account needs reconnecting', () => {
     expect(back.body.scheduledAgain).toBe(1);
     expect(await post(made.body.id)).toBe('posted');
     expect(stand.records.map((r) => r.record.text)).toEqual(['written while it needs reconnecting']);
+  });
+});
+
+describe('a post never goes somewhere the screen did not name', () => {
+  it('a call that names the test network is refused once a social account could take the post', async () => {
+    const person = await api.person();
+    // Nothing connected: naming the test network is right.
+    const onTest = expectStatus(await schedule(person, 'named for the test network', { socialAccountId: null }), 201);
+    expect(onTest.body.network).toBe('test');
+    // Another tab connects Bluesky. A screen that still says "test network" presses Schedule.
+    await connect(person).expect(200);
+    const refused = expectStatus(await schedule(person, 'the screen said test network', { socialAccountId: null }), 400);
+    expect(refused.body.message).toBe('Your social accounts changed. Nothing was scheduled. Check where this post goes, then try again.');
+    expect(stand.records).toHaveLength(0);
+    // The same holds while the account only needs reconnecting.
+    stand.endSignIns();
+    stand.expirePasses();
+    const due = expectStatus(await schedule(person, 'finds the sign-in ended'), 201);
+    expect(await post(due.body.id)).toBe('on_hold');
+    expectStatus(await schedule(person, 'still says test network', { socialAccountId: null }), 400);
+    // A scheduled post cannot be moved off a social account by a null either.
+    await person.agent.patch(`/api/posts/${onTest.body.id}`).send({ socialAccountId: null }).expect(400);
+  });
+});
+
+describe('undo and a new time keep what is true', () => {
+  it('Undo of Move to drafts brings a post on hold back on hold, not scheduled', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const waiting = expectStatus(await schedule(person, 'held, moved to drafts, then undone'), 201);
+    await person.agent.delete(`/api/social-accounts/${body.account.id}`).expect(200);
+    await person.agent.post(`/api/posts/${waiting.body.id}/cancel`).expect(200);
+    const back = await person.agent.post(`/api/posts/${waiting.body.id}/restore`).expect(200);
+    expect(back.body).toMatchObject({ state: 'on_hold', problem: 'disconnected' });
+    expect(await publishPost(deps, waiting.body.id)).toBe('skipped');
+    // Reconnecting schedules it, as for any post on hold.
+    expect((await connect(person).expect(200)).body.scheduledAgain).toBe(1);
+  });
+
+  it('a new time ends a wait the network asked for', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    const limited = expectStatus(await schedule(person, 'limited, then moved'), 201);
+    stand.next('limited');
+    expect(await post(limited.body.id)).toBe('limited');
+    expect((await person.agent.get(`/api/posts/${limited.body.id}`)).body.problem).toBe('limited');
+    const moved = await person.agent.patch(`/api/posts/${limited.body.id}`).send({ publishAt: inAnHour() }).expect(200);
+    expect(moved.body).toMatchObject({ state: 'scheduled', problem: null });
   });
 });
 

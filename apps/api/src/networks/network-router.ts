@@ -16,8 +16,8 @@ interface Ready {
   already?: { externalId: string; url: string };
 }
 
-/** How long everything before the send may take for one post. */
-const PREPARE_MS = 60_000;
+/** How long the extras of a post (mentions looked up, a link preview) may take before it is sent without them. */
+const PREPARE_MS = 30_000;
 
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -95,14 +95,11 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         }
         if (found !== 'absent' && found !== 'cannot_check') return { ...ready, already: found } satisfies Ready;
       }
-      // Preparing reads other sites (a mentioned handle, a linked page). All of it gets 60 seconds; a post is
-      // never held longer by a slow site. Nothing was sent, so it is tried again.
+      // Preparing reads other sites (a mentioned handle, a linked page). They get 30 seconds between them. After
+      // that the connector stops asking and the post is sent without what was not found in time: a mention
+      // stays plain text, a link has no preview. A slow site never holds a post back.
       const deadline = AbortSignal.timeout(PREPARE_MS);
-      const both = signal ? AbortSignal.any([signal, deadline]) : deadline;
-      const result = await Promise.race([
-        connector.prepare(ctx, { text: post.text }, both),
-        new Promise<never>((_, reject) => both.addEventListener('abort', () => reject(new SendError('not_sent', 'preparing the post took too long')), { once: true })),
-      ]);
+      const result = await connector.prepare(ctx, { text: post.text }, signal ? AbortSignal.any([signal, deadline]) : deadline);
       if ('kind' in result) throw fail(result);
       return { ...ready, prepared: result.prepared } satisfies Ready;
     },

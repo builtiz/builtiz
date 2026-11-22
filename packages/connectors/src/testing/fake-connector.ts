@@ -16,6 +16,8 @@ export class FakeConnector implements Connector {
   creates = 0;
   refreshes = 0;
   signedIn = true;
+  /** Each connect gives a new pass, as a real network does. */
+  connects = 0;
   private readonly script: FakeCreate[] = [];
   private keys = 0;
 
@@ -34,7 +36,7 @@ export class FakeConnector implements Connector {
   }
 
   async connect(input: { handle: string }) {
-    return { account: { networkAccountId: `fake:${input.handle}`, handle: input.handle, name: '', serverUrl: '' }, secrets: { pass: 'fake-pass-1' } };
+    return { account: { networkAccountId: `fake:${input.handle}`, handle: input.handle, name: '', serverUrl: '' }, secrets: { pass: `fake-pass-connect-${(this.connects += 1)}` } };
   }
 
   needsRefresh(secrets: Record<string, string>): boolean {

@@ -137,7 +137,8 @@ export type ScheduleResult =
   | { kind: 'changed_elsewhere' }
   /** The draft's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
   | { kind: 'not_yet' }
-  | { kind: 'refused'; reason: string };
+  /** `more`: what to do, said after "Nothing was scheduled." */
+  | { kind: 'refused'; reason: string; more?: string };
 
 /**
  * Pressing Schedule: the approval. In one transaction the draft's row is locked (so two tabs pressing at
@@ -155,8 +156,13 @@ export async function schedule(
   accountId: string,
   draftId: string,
   /** `publishAt: 'now'` is Post now: the post waits `POST_NOW_SECONDS`, so the person can still undo it. */
-  /** `socialAccountId`: where it posts. Left out, it is the account's oldest connected social account, or the test network when there is none. */
-  input: { revision: number; publishAt: Date | 'now'; socialAccountId?: string },
+  /**
+   * `socialAccountId`: where it posts. An id: that social account (connected, or needing a reconnect: the post
+   * then waits on hold). `null`: the test network, refused once a social account could take the post, so a
+   * screen that still says "test network" never sends a post somewhere it did not name. Left out (a caller
+   * that names nothing): the oldest connected social account, else the oldest that needs reconnecting, else the test network.
+   */
+  input: { revision: number; publishAt: Date | 'now'; socialAccountId?: string | null },
 ): Promise<ScheduleResult> {
   return inTransaction(db, async ({ db: tx, executor }) => {
     const [draft] = await tx
@@ -170,7 +176,9 @@ export async function schedule(
     if (existing && existing.state !== 'failed' && existing.state !== 'on_hold') return { kind: 'existing', post: existing };
     if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
     const text = draft.text ?? '';
-    const place = input.socialAccountId ? await readForNewPost(tx, accountId, input.socialAccountId) : await defaultFor(tx, accountId);
+    const usable = input.socialAccountId ? undefined : await defaultFor(tx, accountId);
+    if (input.socialAccountId === null && usable) return { kind: 'refused', reason: 'Your social accounts changed.', more: 'Check where this post goes, then try again.' };
+    const place = input.socialAccountId ? await readForNewPost(tx, accountId, input.socialAccountId) : usable;
     if (input.socialAccountId && !place) return { kind: 'refused', reason: 'That social account is not connected.' };
     // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
     const publishAt = input.publishAt === 'now' ? sql<Date>`date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${POST_NOW_SECONDS})` : input.publishAt;
@@ -230,7 +238,8 @@ export async function changeTime(
     const [row] = await tx
       .update(posts)
       // A back-off wait from an earlier "not sent" belongs to the old time.
-      .set({ publishAt, notBefore: null })
+      // A back-off wait, and a wait a network asked for, belong to the old time.
+      .set({ publishAt, notBefore: null, problem: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still))
       .returning({ id: posts.id });
     if (!row) {
@@ -313,11 +322,20 @@ export async function restore(
     if (!canceled.recent || (await readPostOfDraft(tx, accountId, canceled.draftId))) return { kind: 'too_late' };
     // Its time may be close, but it must still be ahead: never post at a moment that has passed.
     if (!canceled.ahead) return { kind: 'refused', reason: 'That time has passed. Choose a later time.' };
+    // A post whose social account is not connected comes back on hold, with no job: it waits for the reconnect, as before.
+    const [place] = await tx
+      .select({ status: socialAccounts.status, problem: socialAccounts.problem })
+      .from(posts)
+      .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
+      .where(ownPost(accountId, id))
+      .for('share', { of: socialAccounts });
+    const waits = place !== undefined && place.status !== 'connected';
+    const held = place?.status === 'disconnected' ? 'disconnected' : place?.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
     await tx
       .update(posts)
-      .set({ status: 'scheduled', canceledAt: null })
+      .set({ status: waits ? 'on_hold' : 'scheduled', problem: waits ? held : null, canceledAt: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')));
-    await queue.schedulePublish(id, accountId, canceled.publishAt, executor);
+    if (!waits) await queue.schedulePublish(id, accountId, canceled.publishAt, executor);
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   });
 }
@@ -372,7 +390,7 @@ export async function changeSocialAccount(db: Database, accountId: string, id: s
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
     const reason = refuseText(row.text, place.network);
     if (reason) return { kind: 'refused', reason };
-    await tx.update(posts).set({ socialAccountId: place.id, network: place.network, postKey: null }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
+    await tx.update(posts).set({ socialAccountId: place.id, network: place.network, postKey: null, problem: null, notBefore: null }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   });
 }

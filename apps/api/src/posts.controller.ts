@@ -47,8 +47,10 @@ function readTime(value: unknown, nothing: string, field = 'publishAt'): Date {
 }
 
 /** The social account a call names, when it names one. */
-function readSocialAccount(value: unknown, nothing: string): string | undefined {
+function readSocialAccount(value: unknown, nothing: string): string | null | undefined {
   if (value === undefined) return undefined;
+  // `null` names the test network, on purpose.
+  if (value === null) return null;
   if (typeof value !== 'string' || !UUID.test(value)) {
     throw new BadRequestException(`Builtiz couldn't read which social account you mean. ${nothing} Send \`socialAccountId\` as the id of one of your social accounts.`);
   }
@@ -101,7 +103,7 @@ export class PostsController {
     const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
     const socialAccountId = readSocialAccount(input.socialAccountId, nothing);
     if (!UUID.test(id)) throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
-    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountId ? { socialAccountId } : {}) });
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountId !== undefined ? { socialAccountId } : {}) });
     switch (result.kind) {
       case 'created':
         return result.post;
@@ -115,7 +117,7 @@ export class PostsController {
       case 'not_yet':
         throw new ConflictException(`Builtiz is still making sure this post was not posted. ${nothing} Try again in 15 minutes.`);
       case 'refused':
-        throw new BadRequestException(`${result.reason} ${nothing}`);
+        throw new BadRequestException(`${result.reason} ${nothing}${result.more ? ` ${result.more}` : ''}`);
     }
   }
 
@@ -178,6 +180,7 @@ export class PostsController {
     const input = fields(body, `The request had no time in it. ${nothing} Send \`publishAt\` as a JSON object.`);
     // With `socialAccountId` and no time, the call changes where a scheduled post goes.
     const socialAccountId = readSocialAccount(input.socialAccountId, nothing);
+    if (socialAccountId === null) throw new BadRequestException(`A scheduled post can be moved to a social account, not off one. ${nothing} Send \`socialAccountId\` as the id of one of your social accounts.`);
     if (socialAccountId && input.publishAt === undefined) {
       if (!UUID.test(id)) throw postNotFound();
       const moved = await changeSocialAccount(this.db, currentAccount(request), id, socialAccountId);

@@ -18,6 +18,7 @@ const REFUSALS: Record<ConnectProblem, string> = {
   account_cannot_post: `Bluesky says this account can't post right now. ${NOTHING} Check your account on Bluesky.`,
   limited: `Bluesky asked us to wait. ${NOTHING} Try again in 5 minutes.`,
   network_unreachable: `Builtiz could not reach Bluesky. ${NOTHING} Try again in 1 minute.`,
+  too_many_tries: `That was too many tries. ${NOTHING} Try again in 5 minutes.`,
 };
 
 function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
@@ -71,7 +72,7 @@ export class SocialAccountsController {
     const accountId = currentAccount(request);
     const now = Date.now();
     const recent = (this.tries.get(accountId) ?? []).filter((at) => at > now - WINDOW_MS);
-    if (recent.length >= TRIES) throw new HttpException({ message: `That was too many tries. ${NOTHING} Try again in 5 minutes.`, problem: 'limited' }, 429);
+    if (recent.length >= TRIES) throw new HttpException({ message: REFUSALS.too_many_tries, problem: 'too_many_tries' }, 429);
     this.tries.set(accountId, [...recent, now]);
     // Accounts whose tries are all older than the window are forgotten, so the list never grows without end.
     if (this.tries.size > 1000) for (const [key, times] of this.tries) if (times.every((at) => at <= now - WINDOW_MS)) this.tries.delete(key);

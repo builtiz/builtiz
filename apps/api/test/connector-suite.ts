@@ -217,6 +217,28 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect((await row(waiting)).status).toBe('on_hold');
     });
 
+    it('a send refused with a sign-in the person has since replaced is tried again, and marks nothing', async () => {
+      const account = await start();
+      const id = await newPost(account);
+      const send = harness.connector.publish.bind(harness.connector);
+      let first = true;
+      // The first send is refused; while it was on its way, the person reconnected.
+      harness.connector.publish = async (...args) => {
+        if (!first) return send(...args);
+        first = false;
+        await connect(handle.db, queue, networks, account.accountId, 'bluesky', harness.login);
+        return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: 'refused with the old sign-in' };
+      };
+      expect(await publishPost(deps, id)).toBe('not_sent');
+      expect(await social(account.id)).toMatchObject({ status: 'connected' });
+      const post = await row(id);
+      expect(post.status).toBe('scheduled');
+      // It waits its usual minute, then posts with the new sign-in.
+      await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
+      expect(await publishPost(deps, id)).toBe('posted');
+      expect(harness.records((await row(id)).postKey)).toBe(1);
+    });
+
     it('a stored sign-in that can no longer be read puts the post on hold, where the person sees it', async () => {
       const account = await start();
       const id = await newPost(account);
@@ -335,6 +357,8 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         expect(harness.creates()).toBe(1);
         expect(harness.records(post.postKey)).toBe(1);
       }
+      // A network that cannot check has no way to know: such a post is never put back to scheduled by Builtiz
+      // itself (it stays Checking for the person), so this made-up case proves nothing for it.
       // Every try used one key.
       expect(post.postKey).toBeTruthy();
     });

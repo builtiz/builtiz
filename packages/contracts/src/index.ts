@@ -141,7 +141,7 @@ export interface Connected {
 }
 
 /** Why a connect did not work. The web app shows its own sentence for each, beside the field it is about. */
-export const CONNECT_PROBLEMS = ['handle_not_found', 'handle_shape', 'main_password', 'app_password_refused', 'account_cannot_post', 'limited', 'network_unreachable'] as const;
+export const CONNECT_PROBLEMS = ['handle_not_found', 'handle_shape', 'main_password', 'app_password_refused', 'account_cannot_post', 'limited', 'network_unreachable', 'too_many_tries'] as const;
 export type ConnectProblem = (typeof CONNECT_PROBLEMS)[number];
 
 /** A post as a row in a list. */
