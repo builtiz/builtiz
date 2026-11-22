@@ -129,7 +129,7 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
   };
 
   const words = at === null ? null : whenWords(at, zone, now);
-  const label = words ? `Schedule for ${words}` : mode === 'schedule' ? 'Schedule' : 'Change time';
+  const label = mode === 'schedule' ? (words ? `Schedule for ${words}` : 'Schedule') : words ? `Move to ${words}` : 'Change time';
   const minDate = toLocal(earliestTime(now), zone).date;
   const maxDate = toLocal(latestTime(now), zone).date;
 

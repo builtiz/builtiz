@@ -19,6 +19,7 @@ export function DropDialog({
   now,
   onConfirm,
   onClose,
+  onCloseAutoFocus,
 }: {
   /** Null while the draft is read. */
   draft: DroppedDraft | null;
@@ -28,6 +29,8 @@ export function DropDialog({
   now: number;
   onConfirm: () => Promise<void>;
   onClose: () => void;
+  /** Where the keyboard goes when the dialog closes: the new card, once the draft is scheduled. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const [waiting, setWaiting] = useState(false);
   const busy = useRef(false);
@@ -42,7 +45,7 @@ export function DropDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent className="max-h-[90dvh] gap-4 overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] gap-4 overflow-y-auto" onCloseAutoFocus={onCloseAutoFocus}>
         <div className="flex flex-col gap-1.5 pr-8 pointer-coarse:pr-12">
           <DialogTitle className="text-title font-bold">Schedule this draft?</DialogTitle>
           <DialogDescription className="text-body text-ink-secondary">{zoneSentence(zone)}</DialogDescription>

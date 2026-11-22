@@ -89,6 +89,8 @@ export function SettingsTimeZone() {
               </option>
             ))}
           </NativeSelect>
+          {/* Seen while it saves; the toast says when it is saved. */}
+          {saving ? <span className="text-xs text-ink-secondary">Saving…</span> : null}
           <p id={hintId} className="text-ink-secondary">
             {zone.saved ? zoneSentence(zone.saved) : 'Builtiz uses the time zone of this browser until you schedule your first post.'} Changing it does not move your posts. Each post keeps its moment, shown in the new time zone.
           </p>

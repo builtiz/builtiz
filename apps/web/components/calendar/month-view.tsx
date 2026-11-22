@@ -1,17 +1,20 @@
 'use client';
 
 import type { PostSummary } from '@builtiz/contracts';
-import { useState } from 'react';
-import { chipsOf, dateWords, isPastDay, weekdayWords } from '../../lib/calendar-dates';
+import { useRef, useState, type KeyboardEvent } from 'react';
+import { chipsOf, dateWords, gridKeyMove, isPastDay, weekdayWords } from '../../lib/calendar-dates';
 import { STATE_DOT, STATE_WORDS } from '../post-state';
 import { DayColumns } from './day-columns';
 import { dropTarget, type DragControl } from './drag';
 import { PostChip } from './post-card';
 
+/** Dots a day shows on a phone before "6+". */
+const DOTS = 6;
+
 /**
  * Month: the full weeks of the month, each day with up to 3 chips (time and first words, in the state's colour),
  * then "+N more", which opens that day. On a phone a day shows one dot per post, and tapping it shows its posts
- * under the month.
+ * under the month. The month is one stop for the keyboard: arrow keys move between days, Enter opens one.
  */
 export function MonthView({
   weeks,
@@ -35,12 +38,38 @@ export function MonthView({
   drag: DragControl;
   onOpenDay: (date: string) => void;
 }) {
+  const dates = weeks.flat();
   const [picked, setPicked] = useState<string | null>(null);
-  const chosen = picked && weeks.some((week) => week.includes(picked)) ? picked : weeks.flat().includes(today) ? today : null;
+  const [keyDay, setKeyDay] = useState<string | null>(null);
+  const [said, setSaid] = useState('');
+  const below = useRef<HTMLElement>(null);
+  const chosen = picked && dates.includes(picked) ? picked : dates.includes(today) ? today : null;
+  const tabDay = keyDay && dates.includes(keyDay) ? keyDay : dates.includes(today) ? today : (dates.find((date) => date.startsWith(month)) ?? dates[0]!);
+
+  const pick = (date: string) => {
+    setPicked(date);
+    const count = postsOf(date).length;
+    setSaid(`${dateWords(date, today)}: ${count === 1 ? '1 post' : `${count} posts`}, shown below.`);
+    // The chosen day's posts are under the month: bring them into view.
+    requestAnimationFrame(() => below.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const from = (event.target as HTMLElement).closest<HTMLElement>('[data-day]')?.dataset.day;
+    if (!from) return;
+    const to = gridKeyMove(dates, from, event.key);
+    if (to === null) return;
+    event.preventDefault();
+    setKeyDay(to);
+    // Each day has a phone button and a wide one; the one drawn takes the keyboard.
+    const shownButton = [...event.currentTarget.querySelectorAll<HTMLElement>(`[data-day="${to}"]`)].find((button) => button.offsetParent !== null);
+    shownButton?.focus();
+  };
+
   return (
     <div className="flex flex-col gap-2 p-2">
       {/* Each day says its own weekday and date to a screen reader, so the row of weekdays is only seen. */}
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1" onKeyDown={onKeyDown}>
         <div aria-hidden="true" className="grid grid-cols-7 gap-1">
           {weeks[0]!.map((date) => (
             <span key={date} className="px-1 text-center text-xs font-semibold text-ink-secondary sm:text-left">
@@ -60,16 +89,21 @@ export function MonthView({
                 posts={postsOf(date)}
                 drag={drag}
                 chosen={date === chosen}
-                onPick={() => setPicked(date)}
+                tabStop={date === tabDay}
+                onFocusDay={() => setKeyDay(date)}
+                onPick={() => pick(date)}
                 onOpenDay={onOpenDay}
               />
             ))}
           </div>
         ))}
       </div>
+      <p aria-live="polite" className="sr-only">
+        {said}
+      </p>
       {/* On a phone the chosen day's posts show under the month. */}
       {chosen ? (
-        <section aria-label={`Posts on ${dateWords(chosen, today)}`} className="sm:hidden">
+        <section ref={below} aria-label={`Posts on ${dateWords(chosen, today)}`} className="scroll-mt-3 sm:hidden">
           <DayColumns days={[chosen]} wide zone={zone} today={today} now={now} taken={taken} postsOf={postsOf} drag={drag} />
         </section>
       ) : null}
@@ -85,6 +119,8 @@ function MonthDay({
   posts,
   drag,
   chosen,
+  tabStop,
+  onFocusDay,
   onPick,
   onOpenDay,
 }: {
@@ -95,6 +131,8 @@ function MonthDay({
   posts: PostSummary[];
   drag: DragControl;
   chosen: boolean;
+  tabStop: boolean;
+  onFocusDay: () => void;
   onPick: () => void;
   onOpenDay: (date: string) => void;
 }) {
@@ -104,9 +142,10 @@ function MonthDay({
   const { shown, more } = chipsOf(posts);
   const count = posts.length === 1 ? '1 post' : `${posts.length} posts`;
   const target = dropTarget(drag, { kind: 'day', date }, !past, setOver);
+  const name = `${isToday ? 'Today, ' : ''}${dateWords(date, today)}, ${count}`;
   const number = (
     <span
-      className={`flex size-6 items-center justify-center rounded-full text-xs font-bold tabular-nums ${isToday ? 'bg-primary text-primary-foreground' : inMonth && !past ? 'text-foreground' : 'text-muted-foreground'}`}
+      className={`flex size-6 items-center justify-center rounded-full text-xs tabular-nums ${isToday ? 'font-extrabold text-foreground ring-2 ring-foreground' : inMonth && !past ? 'font-bold text-foreground' : 'font-bold text-muted-foreground'}`}
     >
       {Number(date.slice(8, 10))}
     </span>
@@ -120,25 +159,32 @@ function MonthDay({
       {/* On a phone: the day is a button that shows its posts under the month. */}
       <button
         type="button"
+        data-day={date}
+        tabIndex={tabStop ? 0 : -1}
+        onFocus={onFocusDay}
         aria-pressed={chosen}
-        aria-label={`${isToday ? 'Today, ' : ''}${dateWords(date, today)}, ${count}`}
+        aria-label={name}
         onClick={onPick}
         className="flex flex-1 flex-col items-center gap-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent pointer-coarse:min-h-11 sm:hidden"
       >
         {number}
-        <span aria-hidden="true" className="flex flex-wrap justify-center gap-0.5">
-          {posts.slice(0, 6).map((post) => (
+        <span aria-hidden="true" className="flex flex-wrap items-center justify-center gap-0.5">
+          {posts.slice(0, DOTS).map((post) => (
             <span key={post.id} title={STATE_WORDS[post.state]} className={`size-1.5 rounded-full ${STATE_DOT[post.state]}`} />
           ))}
+          {posts.length > DOTS ? <span className="text-[10px] leading-none font-semibold text-ink-secondary">{`${DOTS}+`}</span> : null}
         </span>
       </button>
       {/* Wider: the day's number opens it as a day, then up to 3 chips. */}
       <div className="hidden min-w-0 flex-col gap-0.5 sm:flex">
         <button
           type="button"
+          data-day={date}
+          tabIndex={tabStop ? 0 : -1}
+          onFocus={onFocusDay}
           onClick={() => onOpenDay(date)}
-          aria-label={`Show ${dateWords(date, today)} as a day, ${count}`}
-          className="w-fit rounded-full outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={`Show ${name} as a day`}
+          className="flex w-fit items-center justify-center rounded-full outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         >
           {number}
         </button>
@@ -148,8 +194,10 @@ function MonthDay({
         {more > 0 ? (
           <button
             type="button"
+            tabIndex={-1}
             onClick={() => onOpenDay(date)}
-            className="w-fit rounded px-1.5 py-0.5 text-xs font-semibold text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`+${more} more on ${dateWords(date, today)}`}
+            className="w-fit rounded px-1.5 py-0.5 text-xs font-semibold text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
           >
             {`+${more} more`}
           </button>

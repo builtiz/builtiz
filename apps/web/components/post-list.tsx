@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
+import { draftFrom } from '../lib/calendar-address';
 import { rowAfterKey } from '../lib/draft-list';
 import { actionsFor, moveToDraftsWithUndo, timeChanged } from '../lib/post-actions';
 import { loadMorePosts, loadPosts, usePosts } from '../lib/posts-store';
@@ -24,8 +25,10 @@ import { ScheduleSheet } from './schedule-sheet-lazy';
  * actions. Scheduled is soonest first, grouped by time ahead; Posted is newest first. A row opens its draft.
  * The list's rules are in lib/posts-store.ts; the actions' in lib/schedule-actions.ts.
  */
-export function PostList({ view, openDraftId }: { view: PostView; openDraftId: string | null }) {
-  const { list, now } = usePosts(view);
+export function PostList({ view, openDraftId, backTo, hideFailed }: { view: PostView; openDraftId: string | null; backTo?: string; hideFailed?: boolean }) {
+  const { list: read, now } = usePosts(view);
+  // With a Failed list beside it, Scheduled shows only what is still to post.
+  const list = hideFailed ? { ...read, posts: read.posts.filter((post) => post.state !== 'failed') } : read;
   const zone = useTimeZone();
   const { status, posts, next, loadingMore, stale } = list;
   const ref = useRef<HTMLUListElement>(null);
@@ -84,7 +87,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
       {status === 'idle' || status === 'loading' ? (
         <div className="flex flex-col gap-4 p-4">
           <span role="status" className="sr-only">
-            {view === 'scheduled' ? 'Loading your scheduled posts…' : 'Loading your posts…'}
+            {view === 'scheduled' ? 'Loading your scheduled posts…' : view === 'failed' ? 'Loading your failed posts…' : 'Loading your posts…'}
           </span>
           {[0, 1, 2].map((row) => (
             <div key={row} className="flex flex-col gap-2">
@@ -118,6 +121,10 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           <EmptyState title="Nothing scheduled yet">
             <p>Open a draft and press Schedule, or press a suggested time in the Calendar.</p>
           </EmptyState>
+        ) : view === 'failed' ? (
+          <EmptyState title="No failed posts">
+            <p>A post that fails appears here, with what to do next.</p>
+          </EmptyState>
         ) : (
           <EmptyState title="Nothing posted yet">
             <p>Your posts appear here once they are posted.</p>
@@ -135,7 +142,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
               const at = Date.parse(view === 'posted' ? (post.postedAt ?? post.publishAt) : post.publishAt);
               const groupOf = (row: PostSummary) => {
                 const time = Date.parse(view === 'posted' ? (row.postedAt ?? row.publishAt) : row.publishAt);
-                return view === 'posted' ? pastGroup(time, zone.shown, now) : aheadGroup(time, zone.shown, now);
+                return view === 'scheduled' ? aheadGroup(time, zone.shown, now) : pastGroup(time, zone.shown, now);
               };
               const group = groupOf(post);
               const before = posts[index - 1];
@@ -154,8 +161,9 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                   className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
                 >
                   <Link
-                    href={`/drafts/${post.draftId}`}
+                    href={backTo ? draftFrom(post.draftId, backTo) : `/drafts/${post.draftId}`}
                     data-row={post.id}
+                    data-post-id={post.id}
                     tabIndex={inTabOrder}
                     aria-current={open ? 'page' : undefined}
                     onFocus={() => setKeyRow(post.id)}
@@ -220,6 +228,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           current={Date.parse(moving.publishAt)}
           onConfirm={confirmMove}
           onCloseAutoFocus={(event) => {
+            // After a change the row may have moved: the keyboard follows it. Else back to its menu button.
             const back = ref.current?.querySelector<HTMLElement>(`[data-row-menu="${movedFrom.current}"]`);
             if (!back) return;
             event.preventDefault();

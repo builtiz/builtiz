@@ -125,6 +125,7 @@ async function undoMove(owner: string | null, zone: string, id: string, movedTo:
     const screen = screenFor(owner);
     const now = await screen.reread(id);
     if (!undoStillFits(now, movedTo)) {
+      toast.dismiss(`move-${id}`);
       if (now === null) screen.gone(id);
       else if (now) screen.show(now);
       return void toast(CHANGED_SINCE);
@@ -132,7 +133,9 @@ async function undoMove(owner: string | null, zone: string, id: string, movedTo:
     const undone = await movePost(actionsFor(owner), screen, now!, Date.parse(back));
     if (!undone.ok) return failureToast(undone.message);
     changed(undone.value);
-    toast(words(undone.value), { id: `move-${id}` });
+    // A new toast without Undo: the old one's Undo would put the post back again.
+    toast.dismiss(`move-${id}`);
+    toast(words(undone.value));
     focusPost(id);
   } finally {
     moves.end(id);

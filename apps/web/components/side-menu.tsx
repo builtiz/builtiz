@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useEffect, useRef } from 'react';
 import { useDrafts } from '../lib/drafts-store';
 import { AccountMenu } from './account-menu';
 
@@ -31,6 +32,11 @@ export function SideMenu() {
   const path = usePathname();
   /** How many drafts there are, shown next to Write. From the same list the Write screen shows. */
   const draftCount = useDrafts().total;
+  const list = useRef<HTMLUListElement>(null);
+  // On a narrow window the menu is a row that scrolls sideways: the current place is scrolled into view.
+  useEffect(() => {
+    list.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [path]);
 
   return (
     <nav
@@ -43,7 +49,7 @@ export function SideMenu() {
         </span>
         Builtiz
       </Link>
-      <ul className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none] md:flex-none md:flex-col md:overflow-visible">
+      <ul ref={list} className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none] md:flex-none md:flex-col md:overflow-visible">
         {ITEMS.map((item) => (
           <li key={item.href}>
             <Link

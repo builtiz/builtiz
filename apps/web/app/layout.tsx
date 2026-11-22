@@ -28,7 +28,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Skip to the page
         </a>
         {children}
-        <Toaster position="bottom-center" duration={10_000} />
+        {/* F6, not the library's Alt+T: Option+T types a character on a Mac keyboard (docs/design-system.md, shortcuts). */}
+        <Toaster position="bottom-center" duration={10_000} hotkey={["F6"]} containerAriaLabel="Messages" />
       </body>
     </html>
   );

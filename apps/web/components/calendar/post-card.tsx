@@ -1,57 +1,108 @@
 'use client';
 
 import type { PostSummary } from '@builtiz/contracts';
+import { Ellipsis } from 'lucide-react';
 import Link from 'next/link';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { draftFrom } from '../../lib/calendar-address';
 import { canMove } from '../../lib/calendar-dates';
+import { rowActions } from '../../lib/schedule-actions';
 import { timeWords } from '../../lib/schedule-times';
+import { PostNetwork } from '../network-mark';
 import { StateBadge, STATE_FILL, STATE_WORDS } from '../post-state';
+import { useCalendarActions } from './calendar-actions';
 import { beginDrag, type DragControl } from './drag';
 
+/** How a card takes part in its day's keyboard list: one Tab stop per day, arrow keys inside. */
+export interface Roving {
+  itemKey: string;
+  tabIndex: 0 | -1;
+  onFocus: () => void;
+}
+
 /**
- * A post on the Calendar: its time, its state in its colour and in words, and the start of its text. It opens
- * the post's draft. With a mouse, a scheduled post can be dragged to another day or a suggested time.
+ * A post on the Calendar: its time, its state in its colour and in words, its network, and the start of its text.
+ * It opens the post's draft. Its "…" menu holds Open, Change time and Move to drafts, so a post moves by keyboard
+ * or touch in two steps. With a mouse, a scheduled post can also be dragged.
  */
-export function PostCard({ post, zone, long, drag }: { post: PostSummary; zone: string; long?: boolean; drag: DragControl }) {
+export function PostCard({ post, zone, long, drag, roving }: { post: PostSummary; zone: string; long?: boolean; drag: DragControl; roving: Roving }) {
+  const actions = useCalendarActions();
   const at = Date.parse(post.publishAt);
   const movable = drag.enabled && canMove(post);
   const failed = post.state === 'failed';
   const words = post.excerpt || post.title || 'No text yet';
+  const menu = rowActions(post.state);
+  const name = post.title || post.excerpt || 'Untitled draft';
   return (
-    <Link
-      href={`/drafts/${post.draftId}`}
-      draggable={movable}
-      onDragStart={movable ? (event) => (beginDrag(event, post.id), drag.start({ kind: 'post', post }, event)) : (event) => event.preventDefault()}
-      onDragEnd={movable ? drag.end : undefined}
+    <div
       data-dragging={drag.dragged?.kind === 'post' && drag.dragged.post.id === post.id ? '' : undefined}
-      className={`flex min-w-0 flex-col gap-1 rounded-lg border p-2 text-left transition-colors duration-150 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-dragging:opacity-50 pointer-coarse:min-h-11 ${
-        failed ? 'border-not-posted-foreground/30 bg-not-posted hover:bg-not-posted' : 'bg-card'
-      } ${movable ? 'cursor-grab active:cursor-grabbing' : ''}`}
+      className={`group/card relative min-w-0 rounded-lg border transition-colors duration-150 hover:bg-muted focus-within:bg-muted data-dragging:opacity-50 ${
+        failed ? 'border-not-posted-foreground/30 bg-not-posted hover:bg-not-posted focus-within:bg-not-posted' : 'bg-card'
+      }`}
     >
-      <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-        <span className="text-xs font-semibold tabular-nums text-foreground">{timeWords(at, zone)}</span>
+      <Link
+        href={draftFrom(post.draftId, actions.back)}
+        data-key={roving.itemKey}
+        data-post-id={post.id}
+        tabIndex={roving.tabIndex}
+        onFocus={roving.onFocus}
+        draggable={movable}
+        onDragStart={movable ? (event) => (beginDrag(event, post.id), drag.start({ kind: 'post', post }, event)) : (event) => event.preventDefault()}
+        onDragEnd={movable ? drag.end : undefined}
+        className={`flex min-w-0 flex-col gap-1 rounded-lg p-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 ${movable ? 'cursor-grab active:cursor-grabbing' : ''}`}
+      >
+        {/* The first line leaves room for the "…" button at its right. */}
+        <span className="flex items-center gap-1 pr-6 text-xs font-semibold whitespace-nowrap tabular-nums text-foreground pointer-coarse:pr-10">
+          {timeWords(at, zone)}
+          {long ? null : <PostNetwork network={post.network} compact />}
+        </span>
         <StateBadge state={post.state} />
-      </span>
-      {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
-      <span className={`[overflow-wrap:anywhere] text-ink-secondary ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
-      {failed ? <span className="text-xs text-not-posted-foreground">Nothing was posted.</span> : null}
-      {long && post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Changes not in the post yet</span> : null}
-    </Link>
+        {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
+        <span className={`[overflow-wrap:anywhere] text-ink-secondary ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
+        {long ? <PostNetwork network={post.network} /> : null}
+        {failed ? <span className="text-xs text-not-posted-foreground">Nothing was posted.</span> : null}
+        {long && post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Changes not in the post yet</span> : null}
+      </Link>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" tabIndex={roving.tabIndex} aria-label={`More for ${name}`} className="absolute top-0.5 right-0.5 size-6 pointer-coarse:size-11">
+            <Ellipsis aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem asChild>
+            <Link href={draftFrom(post.draftId, actions.back)}>Open</Link>
+          </DropdownMenuItem>
+          {menu.includes('change_time') ? <DropdownMenuItem onSelect={() => actions.changeTime(post)}>Change time</DropdownMenuItem> : null}
+          {menu.includes('move_to_drafts') ? <DropdownMenuItem onSelect={() => actions.moveToDrafts(post)}>Move to drafts</DropdownMenuItem> : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }
 
-/** A post as a chip in a day of the month: time and first words in the state's colour, the state said for screen readers. */
+/**
+ * A post as a chip in a day of the month: time, network mark and first words in the state's colour, the state said
+ * for screen readers. Not a Tab stop: the keyboard moves between days and opens one with Enter.
+ */
 export function PostChip({ post, zone, drag }: { post: PostSummary; zone: string; drag: DragControl }) {
+  const actions = useCalendarActions();
   const movable = drag.enabled && canMove(post);
   return (
     <Link
-      href={`/drafts/${post.draftId}`}
+      href={draftFrom(post.draftId, actions.back)}
+      tabIndex={-1}
+      data-post-id={post.id}
       draggable={movable}
       onDragStart={movable ? (event) => (beginDrag(event, post.id), drag.start({ kind: 'post', post }, event)) : (event) => event.preventDefault()}
       onDragEnd={movable ? drag.end : undefined}
-      className={`block truncate rounded px-1.5 py-0.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring ${STATE_FILL[post.state]}`}
+      className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs outline-none transition-[filter] duration-150 hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 ${STATE_FILL[post.state]}`}
     >
-      <span className="font-semibold tabular-nums">{timeWords(Date.parse(post.publishAt), zone)}</span> <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>
-      {post.excerpt || post.title || 'No text yet'}
+      <span className="shrink-0 font-semibold tabular-nums">{timeWords(Date.parse(post.publishAt), zone)}</span>
+      <PostNetwork network={post.network} compact />
+      <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>
+      <span className="truncate">{post.excerpt || post.title || 'No text yet'}</span>
     </Link>
   );
 }

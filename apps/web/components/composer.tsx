@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,7 @@ import { offerUndo } from '../lib/delete-draft';
 import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
-import { addressOf } from '../lib/calendar-address';
+import { addressOf, backAddress } from '../lib/calendar-address';
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
@@ -20,7 +20,7 @@ import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraf
 import { useNow } from '../lib/use-now';
 import { toast } from 'sonner';
 import { moveToTime, paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, updateFromDraft } from '../lib/schedule-actions';
-import { refuseTime, shortWhenWords, whenWithCity } from '../lib/schedule-times';
+import { refuseTime, shortWhenWords, timeWords, whenWithCity } from '../lib/schedule-times';
 import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
 import { ScheduleSheet } from './schedule-sheet-lazy';
@@ -49,6 +49,8 @@ const FIELD = '-ml-3.5 border-l-2 border-transparent pl-3 transition-colors dura
  */
 export function Composer({ draftId, startAt }: { draftId?: string; startAt?: number | null }) {
   const router = useRouter();
+  // A post opened from the Calendar goes back to the view it was opened from (`?back=`).
+  const backTo = backAddress(useSearchParams().get('back'));
   const { saver, draft } = useDraftSaver(draftId);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
@@ -259,7 +261,7 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
       <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-3 py-2">
         <Button variant="ghost" size="sm" asChild className="lg:invisible">
-          <Link href={post ? addressOf('week', dayOf(Date.parse(post.publishAt), zone.shown)) : '/'}>
+          <Link href={post ? (backTo ?? addressOf('week', dayOf(Date.parse(post.publishAt), zone.shown))) : '/'}>
             <ArrowLeft aria-hidden="true" />
             {post ? 'Calendar' : 'All drafts'}
           </Link>
@@ -304,12 +306,12 @@ export function Composer({ draftId, startAt }: { draftId?: string; startAt?: num
             />
           ) : null}
           {offered.main === 'update' ? (
-            <Button ref={mainButton} variant={actionProblem ? 'secondary' : 'default'} aria-disabled={updating} onClick={() => void onUpdate()}>
+            <Button ref={mainButton} data-main-action variant={actionProblem ? 'secondary' : 'default'} aria-disabled={updating} onClick={() => void onUpdate()}>
               {updating ? 'Updating…' : 'Update post'}
             </Button>
           ) : null}
           {offered.main === 'change_time' ? (
-            <Button ref={mainButton} onClick={() => openSheet('change_time', 'main')}>
+            <Button ref={mainButton} data-main-action onClick={() => openSheet('change_time', 'main')}>
               Change time
             </Button>
           ) : null}
@@ -530,16 +532,24 @@ function ScheduleButtons({
   const today = dayOf(now, zone);
   const { from, to } = useMemo(() => upcomingRange(today, zone), [today, zone]);
   const upcoming = useCalendarRange(from, to);
-  const at = askedAt !== null && refuseTime(askedAt, now) === null ? askedAt : nextFreeTime(now, zone, takenTimes(upcoming.posts));
+  const askedPassed = askedAt !== null && refuseTime(askedAt, now) !== null;
+  const at = askedAt !== null && !askedPassed ? askedAt : nextFreeTime(now, zone, takenTimes(upcoming.posts));
   offered.current = at;
   return (
     <>
+      {/* The time picked in the Calendar passed while the draft was open: said, so the new time is no surprise. */}
+      {askedPassed ? (
+        <span role="status" className="text-xs text-ink-secondary">
+          {`${timeWords(askedAt, zone)} has passed. Next open time:`}
+        </span>
+      ) : null}
       <Button variant="secondary" onClick={onChooseTime} onPointerEnter={preloadSheet} onFocus={preloadSheet}>
-        Change time
+        Pick a time
       </Button>
       {/* It refuses a second press while it waits, so the keyboard keeps its place. Neutral while a refusal shows. */}
       <Button
         ref={buttonRef}
+        data-main-action
         variant={refused ? 'secondary' : 'default'}
         aria-disabled={busy}
         aria-label={busy ? undefined : `Schedule for ${whenWithCity(at, zone, now)}`}

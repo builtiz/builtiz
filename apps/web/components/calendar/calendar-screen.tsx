@@ -1,20 +1,23 @@
 'use client';
 
 import type { PostSummary } from '@builtiz/contracts';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { addressOf, readAddress, rememberedView, rememberView } from '../../lib/calendar-address';
+import { addressOf, draftFrom, listOf, readAddress, rememberedView, rememberView, type CalendarList } from '../../lib/calendar-address';
 import {
   daysOf,
   dayOf,
   draftDropTime,
   firstWeekday,
+  isDate,
   monthGrid,
   planMove,
   postsByDay,
@@ -30,8 +33,12 @@ import { readDroppedDraft, scheduleDropped, type DroppedDraft } from '../../lib/
 import { reloadRange, useCalendarRange } from '../../lib/calendar-store';
 import { readDraft } from '../../lib/drafts-api';
 import { ownedBy } from '../../lib/owned-work';
-import { actionsFor, alreadyScheduled, moveOnCalendar, scheduled } from '../../lib/post-actions';
-import { zoneName } from '../../lib/schedule-times';
+import { createDragState } from '../../lib/drag-state';
+import { focusPost } from '../../lib/focus';
+import { actionsFor, alreadyScheduled, moveOnCalendar, moveToDraftsWithUndo, scheduled, timeChanged } from '../../lib/post-actions';
+import { loadPosts, usePosts } from '../../lib/posts-store';
+import { moveToTime } from '../../lib/schedule-actions';
+import { timesInWords } from '../../lib/schedule-times';
 import { theSession } from '../../lib/session-store';
 import { ensureZone, useTimeZone } from '../../lib/time-zone';
 import { failureToast } from '../../lib/toasts';
@@ -42,8 +49,10 @@ import { Notice } from '../notice';
 import { Section } from '../section';
 import { DayColumns } from './day-columns';
 import type { DragControl, Dragged } from './drag';
+import { ScheduleSheet } from '../schedule-sheet-lazy';
+import { CalendarActionsContext, type CalendarActions } from './calendar-actions';
 import { DropDialog } from './drop-dialog';
-import { DraftsTray } from './drafts-tray';
+import { DraftsSheet, DraftsTray } from './drafts-tray';
 import { MonthView } from './month-view';
 
 // The Scheduled and Posted lists load when List is first opened, not with the Calendar.
@@ -107,21 +116,25 @@ export function CalendarScreen() {
   const byDay = useMemo(() => postsByDay(shown.posts, tz), [shown.posts, tz]);
   const postsOf = useCallback((day: string) => byDay.get(day) ?? [], [byDay]);
   const taken = useMemo(() => takenTimes([...shown.posts, ...upcoming.posts]), [shown.posts, upcoming.posts]);
-  const failed = useMemo(() => {
-    const seen = new Map<string, PostSummary>();
-    for (const post of [...shown.posts, ...upcoming.posts]) if (post.state === 'failed') seen.set(post.id, post);
-    return [...seen.values()];
-  }, [shown.posts, upcoming.posts]);
+  // Every failed post of the account, whatever its date (`view=failed`). A post the Calendar sees fail is read into it.
+  const failedList = usePosts('failed').list;
+  const failedTotal = failedList.status === 'ready' ? (failedList.total ?? 0) : 0;
+  const firstFailed = failedList.posts[0];
+  useEffect(() => {
+    if (failedList.status !== 'ready') return;
+    const known = new Set(failedList.posts.map((post) => post.id));
+    if ([...shown.posts, ...upcoming.posts].some((post) => post.state === 'failed' && !known.has(post.id))) loadPosts('failed', true);
+  }, [failedList, shown.posts, upcoming.posts]);
 
-  // Drag and drop, with a mouse or a trackpad.
+  // Drag and drop, with a mouse or a trackpad. The dragged card fades one frame after the drag starts (lib/drag-state.ts).
   const [dragged, setDragged] = useState<Dragged | null>(null);
-  const draggedRef = useRef<Dragged | null>(null);
+  const [dragState] = useState(() => createDragState<Dragged>(setDragged, (run) => requestAnimationFrame(run), (id) => cancelAnimationFrame(id)));
   const [dropping, setDropping] = useState<{ at: number; draft: DroppedDraft | null; problem: string | null } | null>(null);
+  /** The post the drop dialog scheduled: the keyboard goes to its card when the dialog closes. */
+  const scheduledFromDrop = useRef<string | null>(null);
   const onDrop = useCallback(
     (target: Drop) => {
-      const item = draggedRef.current;
-      draggedRef.current = null;
-      setDragged(null);
+      const item = dragState.end();
       if (!item) return;
       const pressNow = Date.now();
       if (item.kind === 'post') {
@@ -140,49 +153,77 @@ export function CalendarScreen() {
         setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value } : { ...open, problem: result.message }) : open));
       });
     },
-    [taken, tz, zone.account],
+    [dragState, taken, tz, zone.account],
   );
   const drag: DragControl = useMemo(
     () => ({
       enabled: fine,
       dragged,
-      start: (item: Dragged, _event: DragEvent) => {
-        draggedRef.current = item;
-        // After the browser has taken its picture of what is dragged, so the picture is not drawn faded.
-        requestAnimationFrame(() => setDragged(item));
-      },
-      end: () => {
-        draggedRef.current = null;
-        setDragged(null);
-      },
+      current: () => dragState.current(),
+      start: (item: Dragged) => dragState.start(item),
+      end: () => void dragState.end(),
       drop: onDrop,
     }),
-    [dragged, fine, onDrop],
+    [dragState, dragged, fine, onDrop],
   );
 
   const confirmDrop = useCallback(async () => {
-    if (!dropping?.draft) return;
+    const asked = dropping;
+    if (!asked?.draft) return;
     const owner = zone.account;
+    // Each answer changes the dialog only while it is still the one it was asked from.
+    const say = (problem: string) => setDropping((open) => (open && open.at === asked.at && open.draft === asked.draft ? { ...open, problem } : open));
     let accountZone: string;
     try {
       accountZone = await ensureZone(owner, zone.saved);
     } catch {
-      return setDropping({ ...dropping, problem: "Builtiz couldn't save your time zone, so nothing was scheduled. Try again." });
+      return say("Builtiz couldn't save your time zone, so nothing was scheduled. Try again.");
     }
-    const result = await scheduleDropped(actionsFor(owner), dropping.draft, dropping.at);
-    if (!result.ok) return setDropping({ ...dropping, problem: result.message });
+    const result = await scheduleDropped(actionsFor(owner), asked.draft, asked.at);
+    if (!result.ok) return say(result.message);
     if (result.value.existed) alreadyScheduled(result.value.post, accountZone);
     else scheduled(result.value.post, accountZone, owner);
-    setDropping(null);
+    scheduledFromDrop.current = result.value.post.id;
+    setDropping((open) => (open && open.at === asked.at ? null : open));
   }, [dropping, zone.account, zone.saved]);
+
+  // A card's "…" menu: Change time in the schedule sheet, and Move to drafts with Undo.
+  const [moving, setMoving] = useState<PostSummary | null>(null);
+  const back = view === 'list' ? addressOf('list', date) : addressOf(view, date);
+  const actions: CalendarActions = useMemo(
+    () => ({
+      back,
+      changeTime: (post) => setMoving(post),
+      moveToDrafts: (post) => void moveToDraftsWithUndo(post.id, zone.account),
+    }),
+    [back, zone.account],
+  );
+  const confirmMove = useCallback(
+    async (at: number): Promise<string | null> => {
+      if (!moving) return null;
+      const result = await moveToTime(actionsFor(zone.account), moving.id, at);
+      if (!result.ok) return result.message;
+      timeChanged(moving, result.value, tz, zone.account);
+      return null;
+    },
+    [moving, tz, zone.account],
+  );
+  const [draftsOpen, setDraftsOpen] = useState(false);
 
   const dated = view !== 'list';
   const title = dated ? rangeTitle(view, date, first, today) : 'Scheduled and posted';
   const tray = view === 'week' || view === 'day';
   const empty = shown.status === 'ready' && shown.posts.length === 0;
+  const status = [
+    empty ? (view === 'month' ? 'Nothing is scheduled this month. Open a day to see its suggested times.' : 'Nothing is scheduled here yet. Press a suggested time to write a post for it.') : null,
+    !shown.complete ? 'These days hold more posts than Builtiz shows at once. Open a day to see all of its posts.' : null,
+    shown.stale ? "Builtiz couldn't check these just now. They may be out of date." : null,
+  ].filter(Boolean);
 
   return (
-    <Tabs value={view} onValueChange={(next) => go(next as CalendarView, date)} className="flex min-h-0 flex-1 flex-col gap-3">
+    <CalendarActionsContext.Provider value={actions}>
+    {/* Arrow keys move between the views; Enter or Space opens one, so passing a view does not load it. */}
+    <Tabs value={view} onValueChange={(next) => go(next as CalendarView, date)} activationMode="manual" className="flex min-h-0 flex-1 flex-col gap-3">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-card px-3 py-2.5 shadow-card sm:px-[18px]">
         <h1 className="sr-only">Calendar</h1>
         {dated ? (
@@ -198,9 +239,9 @@ export function CalendarScreen() {
             </Button>
           </div>
         ) : null}
-        {/* Read when it changes, so a person who moves by keyboard hears which days are shown. */}
+        {/* Read when it changes, so a person who moves by keyboard hears which days are shown. Pressed, it jumps to any date. */}
         <h2 aria-live="polite" className="min-w-0 text-title font-bold tracking-[-0.01em]">
-          {title}
+          {dated ? <JumpToDate title={title} date={date} onGo={(day) => go(view, day)} /> : title}
         </h2>
         <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 sm:ml-auto sm:w-auto">
           <TabsList aria-label="View" className="w-full sm:w-auto">
@@ -210,9 +251,15 @@ export function CalendarScreen() {
               </TabsTrigger>
             ))}
           </TabsList>
-          <Link href="/settings" data-slot="quiet-link" className="text-ink-secondary underline-offset-4 hover:text-foreground hover:underline" aria-label={`Times are in ${zoneName(tz)}. Change it in Settings`}>
-            {zoneName(tz)}
+          <Link href="/settings" data-slot="quiet-link" className="text-ink-secondary underline-offset-4 hover:text-foreground hover:underline" aria-label={`${timesInWords(tz)}. Change it in Settings`}>
+            {timesInWords(tz)}
           </Link>
+          {tray ? (
+            <Button variant="secondary" className="xl:hidden" onClick={() => setDraftsOpen(true)}>
+              <FileText aria-hidden="true" />
+              Drafts
+            </Button>
+          ) : null}
           {/* The one blue button of the screen. */}
           <Button asChild className="ml-auto sm:ml-0">
             <Link href="/drafts/new">
@@ -225,32 +272,28 @@ export function CalendarScreen() {
 
       <div className="flex min-h-0 flex-1 gap-3">
         <Section aria-label={title} className="min-w-0 flex-1">
-          {failed.length > 0 && dated ? (
+          {failedTotal > 0 && firstFailed ? (
             <div className="p-2 pb-0">
               <Notice
                 tone="not-posted"
                 role="status"
                 actions={
-                  <Button variant="outline" size="sm" asChild>
-                    <Link href={`/drafts/${failed[0]!.draftId}`}>{failed.length === 1 ? 'Open it' : 'Open the first'}</Link>
-                  </Button>
+                  failedTotal === 1 ? (
+                    <Button variant="outline" size="sm" asChild>
+                      <Link href={draftFrom(firstFailed.draftId, back)}>Open it</Link>
+                    </Button>
+                  ) : (
+                    <Button variant="outline" size="sm" asChild>
+                      <Link href={`${addressOf('list', date)}&list=failed`}>See all</Link>
+                    </Button>
+                  )
                 }
               >
-                {failed.length === 1 ? '1 post failed. Nothing was posted.' : `${failed.length} posts failed. Nothing was posted.`}
+                {failedTotal === 1 ? '1 post failed. Nothing was posted.' : `${failedTotal} posts failed. Nothing was posted.`}
               </Notice>
             </div>
           ) : null}
-          {dated && shown.status === 'ready' ? (
-            <p className="px-4 pt-2.5 text-xs text-ink-secondary">
-              {empty
-                ? view === 'month'
-                  ? 'Nothing is scheduled this month. Open a day to see its suggested times.'
-                  : 'Nothing is scheduled here yet. Press a suggested time to write a post for it.'
-                : null}
-              {!shown.complete ? ' These days hold more posts than Builtiz shows at once. Open a day to see all of its posts.' : null}
-              {shown.stale ? " Builtiz couldn't check these just now. They may be out of date." : null}
-            </p>
-          ) : null}
+          {dated && status.length > 0 ? <p className="px-4 pt-2.5 text-xs text-ink-secondary">{status.join(' ')}</p> : null}
 
           {(['day', 'week', 'month'] as const).map((name) => (
             <TabsContent key={name} value={name} className="flex min-h-0 flex-col text-body">
@@ -277,34 +320,113 @@ export function CalendarScreen() {
             </TabsContent>
           ))}
           <TabsContent value="list" className="flex min-h-0 flex-col text-body">
-            <ListView />
+            <ListView date={date} anyFailed={failedTotal > 0} />
           </TabsContent>
         </Section>
         {tray ? <DraftsTray drag={drag} /> : null}
       </div>
 
-      {dropping ? <DropDialog draft={dropping.draft} problem={dropping.problem} at={dropping.at} zone={tz} now={now} onConfirm={confirmDrop} onClose={() => setDropping(null)} /> : null}
+      {dropping ? (
+        <DropDialog
+          draft={dropping.draft}
+          problem={dropping.problem}
+          at={dropping.at}
+          zone={tz}
+          now={now}
+          onConfirm={confirmDrop}
+          onClose={() => setDropping(null)}
+          onCloseAutoFocus={(event) => {
+            const id = scheduledFromDrop.current;
+            scheduledFromDrop.current = null;
+            if (!id) return;
+            event.preventDefault();
+            focusPost(id);
+          }}
+        />
+      ) : null}
+      {moving ? (
+        <ScheduleSheet
+          open
+          onOpenChange={(open) => (open ? undefined : setMoving(null))}
+          mode="change_time"
+          zone={tz}
+          current={Date.parse(moving.publishAt)}
+          onConfirm={confirmMove}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            focusPost(moving.id);
+          }}
+        />
+      ) : null}
+      <DraftsSheet open={draftsOpen} onOpenChange={setDraftsOpen} />
     </Tabs>
+    </CalendarActionsContext.Provider>
   );
 }
 
-/** List: the Scheduled and Posted lists, as Write had them. */
-function ListView() {
-  const [list, setList] = useState<'scheduled' | 'posted'>('scheduled');
+/** The range's title, which opens a date field to go to any day. */
+function JumpToDate({ title, date, onGo }: { title: string; date: string; onGo: (date: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(date);
+  const fieldId = useId();
   return (
-    <Tabs value={list} onValueChange={(next) => setList(next as 'scheduled' | 'posted')} className="mx-auto flex w-full max-w-column min-h-0 flex-col gap-0">
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) setValue(date);
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={`${title}. Go to a date`} className="rounded-md px-1 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
+          {title}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent>
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!isDate(value)) return;
+            setOpen(false);
+            onGo(value);
+          }}
+        >
+          <label htmlFor={fieldId} className="font-semibold">
+            Go to a date
+          </label>
+          <Input id={fieldId} type="date" value={value} required onChange={(event) => setValue(event.target.value)} />
+          <Button type="submit" variant="secondary">
+            Go to this date
+          </Button>
+        </form>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** List: Failed first when there are failed posts, then Scheduled and Posted. The list chosen is in the address. */
+function ListView({ date, anyFailed }: { date: string; anyFailed: boolean }) {
+  const router = useRouter();
+  const params = useSearchParams();
+  const list = listOf(params.toString(), anyFailed);
+  const choose = (next: string) => router.replace(`${addressOf('list', date)}&list=${next}`, { scroll: false });
+  const back = `${addressOf('list', date)}&list=${list}`;
+  return (
+    <Tabs value={list} onValueChange={choose} className="mx-auto flex w-full max-w-column min-h-0 flex-col gap-0">
       <div className="p-2.5">
         <TabsList aria-label="Lists" className="w-full">
+          {anyFailed ? <TabsTrigger value="failed">Failed</TabsTrigger> : null}
           <TabsTrigger value="scheduled">Scheduled</TabsTrigger>
           <TabsTrigger value="posted">Posted</TabsTrigger>
         </TabsList>
       </div>
-      <TabsContent value="scheduled" className="flex min-h-0 flex-col text-body">
-        <PostList view="scheduled" openDraftId={null} />
-      </TabsContent>
-      <TabsContent value="posted" className="flex min-h-0 flex-col text-body">
-        <PostList view="posted" openDraftId={null} />
-      </TabsContent>
+      {(anyFailed ? (['failed', 'scheduled', 'posted'] as const) : (['scheduled', 'posted'] as const)).map((name: CalendarList) => (
+        <TabsContent key={name} value={name} className="flex min-h-0 flex-col text-body">
+          {/* With a Failed list beside it, Scheduled shows only what is still to post. */}
+          <PostList view={name} openDraftId={null} backTo={back} hideFailed={name === 'scheduled' && anyFailed} />
+        </TabsContent>
+      ))}
     </Tabs>
   );
 }
