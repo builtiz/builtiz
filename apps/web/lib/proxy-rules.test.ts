@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { clientAddress, isJson, PASSED_ON, planCall, type Call } from './proxy-rules';
+import { clientAddress, isJson, PASSED_ON, planCall, SEARCH_NAMES, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -54,6 +54,11 @@ describe('what the proxy passes on', () => {
     ] as const) {
       expect([method, path, forwarded(method, path)]).toEqual([method, path, 'refused 404']);
     }
+  });
+
+  it('a list passes on only its named parts of the address, the Calendar range among them', () => {
+    expect(SEARCH_NAMES['posts-list']).toEqual(['view', 'after', 'from', 'to']);
+    expect(SEARCH_NAMES['drafts-list']).toEqual(['q', 'after']);
   });
 
   it('passes on a change to the account only as PATCH', () => {

@@ -9,6 +9,7 @@ import { Section } from '@/components/section';
 import { Button } from '@/components/ui/button';
 import { forgetOpenedDrafts } from '@/lib/draft-saver';
 import { resetDraftsStore } from '@/lib/drafts-store';
+import { resetCalendarStore } from '@/lib/calendar-store';
 import { resetPostsStore } from '@/lib/posts-store';
 import { forgetZone } from '@/lib/time-zone';
 import { tellWhenRefused } from '@/lib/refused';
@@ -38,11 +39,12 @@ function DialogLoading() {
   );
 }
 
-// What this tab holds of an account: the list of drafts, the lists of posts, its time zone, the drafts opened before, and any message about one of
+// What this tab holds of an account: the list of drafts, the lists of posts, the Calendar's posts, its time zone, the drafts opened before, and any message about one of
 // them ("Draft deleted. Undo" would otherwise stay on screen for the next person).
 whenForgettingDrafts(() => {
   resetDraftsStore();
   resetPostsStore();
+  resetCalendarStore();
   forgetZone();
   forgetOpenedDrafts();
   toast.dismiss();

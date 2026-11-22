@@ -4,7 +4,9 @@ import type { Post, PostState, PostSummary, PostView } from '@builtiz/contracts'
 import { useSyncExternalStore } from 'react';
 import { isTurnedOff } from './drafts-api';
 import { excerptOf } from './drafts-store';
+import { calendarPostChanged, calendarPostRemoved, calendarPostSaved } from './calendar-store';
 import { listPosts } from './posts-api';
+import { DUE_SOON_MS, needsWatching, POLL_MS } from './post-watch';
 
 /**
  * The one list of Scheduled posts and the one list of Posted posts in the browser, like the drafts list
@@ -30,9 +32,7 @@ export interface PostsState {
   now: number;
 }
 
-export const POLL_MS = 15_000;
-/** A post due within this long may start posting at any moment. */
-export const DUE_SOON_MS = 5 * 60_000;
+export { DUE_SOON_MS, needsWatching, POLL_MS };
 const TICK_MS = 30_000;
 
 const empty = (): PostList => ({ status: 'idle', posts: [], total: null, next: null, loadingMore: false, stale: false });
@@ -47,11 +47,6 @@ function set(view: PostView | null, change: Partial<PostList> = {}, now = Date.n
   state = view ? { ...state, [view]: { ...state[view], ...change }, now } : { ...state, now };
   for (const group of Object.values(listeners)) for (const listener of group) listener();
   planPoll();
-}
-
-/** True while a row of the Scheduled list may change by itself soon, so it is worth reading again. */
-export function needsWatching(posts: readonly Pick<PostSummary, 'state' | 'publishAt'>[], now: number): boolean {
-  return posts.some((post) => post.state === 'posting' || post.state === 'checking' || (post.state === 'scheduled' && Date.parse(post.publishAt) <= now + DUE_SOON_MS));
 }
 
 /** The order of a list: Scheduled soonest first, Posted newest first; the id breaks a tie, as the API's does. */
@@ -139,6 +134,8 @@ export function loadMorePosts(view: PostView): void {
  * `isNew` counts it as one more (Schedule, an Undo of Move to drafts).
  */
 export function postChanged(post: Post | PostSummary, isNew = false): void {
+  // The Calendar holds the same post: its row changes there too, with no request.
+  calendarPostChanged(rowOf(post));
   const view = viewOf(post.state);
   const other: PostView = view === 'scheduled' ? 'posted' : 'scheduled';
   const row = rowOf(post);
@@ -157,6 +154,7 @@ export function postChanged(post: Post | PostSummary, isNew = false): void {
 
 /** A post was moved to drafts: its row goes, and its list has one fewer. */
 export function postRemoved(id: string): void {
+  calendarPostRemoved(id);
   for (const view of ['scheduled', 'posted'] as const) {
     const list = state[view];
     if (!list.posts.some((post) => post.id === id)) continue;
@@ -166,6 +164,7 @@ export function postRemoved(id: string): void {
 
 /** The text of a scheduled post's draft was saved: its row says whether it has changes not in the post yet. */
 export function postDraftSaved(post: Post): void {
+  calendarPostSaved(rowOf(post));
   const list = state[viewOf(post.state)];
   if (list.posts.some((row) => row.id === post.id && row.changed !== post.changed)) postChanged(post);
 }

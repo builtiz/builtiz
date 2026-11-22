@@ -1,12 +1,12 @@
 /** Calls to the posts API (Schedule, the Scheduled and Posted lists, Change time, Update post, Move to drafts) and the account's time zone. */
 
-import { isPost, isPostPage, type Post, type PostPage, type PostSummary, type PostView } from '@builtiz/contracts';
+import { isPost, isPostPage, isPostRange, type Post, type PostPage, type PostRange, type PostSummary, type PostView } from '@builtiz/contracts';
 import { ACCOUNT_HEADER, ApiProblem } from './drafts-api';
 import { currentAccount } from './current-account';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
 
-export type { Post, PostPage, PostSummary, PostView };
+export type { Post, PostPage, PostRange, PostSummary, PostView };
 
 /**
  * The API refused, and said why in a sentence. The API's refusals about posts are already plain words
@@ -67,6 +67,12 @@ export async function listPosts(view: PostView, after: string | null = null, acc
   const query = new URLSearchParams({ view });
   if (after) query.set('after', after);
   return readAs(await send(`posts?${query.toString()}`, {}, account), isPostPage);
+}
+
+/** The Calendar's posts from `from` (included) to `to` (left out), soonest first. */
+export async function listPostRange(from: number, to: number, account?: string | null): Promise<PostRange> {
+  const query = new URLSearchParams({ from: new Date(from).toISOString(), to: new Date(to).toISOString() });
+  return readAs(await send(`posts?${query.toString()}`, {}, account), isPostRange);
 }
 
 export const changePostTime = async (id: string, publishAt: string, account?: string | null) =>

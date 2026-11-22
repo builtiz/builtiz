@@ -43,6 +43,15 @@ export type Plan =
   | { kind: 'refuse'; status: number; message: string }
   | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'all' };
 
+/**
+ * The parts of the address a list passes on. The drafts list takes search words and a page mark; the posts list
+ * takes which posts to show and a page mark, or the Calendar's two times (`from`, `to`).
+ */
+export const SEARCH_NAMES = {
+  'drafts-list': ['q', 'after'],
+  'posts-list': ['view', 'after', 'from', 'to'],
+} as const;
+
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
 const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this draft. It may have been deleted." };
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
@@ -92,7 +101,7 @@ function route(method: string, path: string[]): Plan {
   if (area === 'posts') {
     const [id, action, ...more] = rest;
     if (more.length > 0 || (id !== undefined && !UUID.test(id))) return POST_NOT_FOUND;
-    // The list takes only which posts to show and where the last page ended (lib/proxy-rules.ts, `posts-list`).
+    // The list takes only which posts to show and where the last page ended, or the Calendar's range (`SEARCH_NAMES`).
     if (!id) return method === 'GET' ? { kind: 'forward', path: '/api/posts', hasBody: false, search: 'posts-list' } : POST_NOT_FOUND;
     if (action === undefined) {
       if (method === 'GET') return { kind: 'forward', path: `/api/posts/${id}`, hasBody: false, search: 'none' };
