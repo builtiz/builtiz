@@ -24,6 +24,7 @@ Each rule here is a mistake already made once on slice 1. `docs/slice-recipe.md`
 - **"Unsaved" is more than the open draft.** Another draft, or another tab, may hold text only the browser has. Before deleting anything kept in the browser, look at all of it.
 - **Anything kept in the browser belongs to an account:** local storage keys, and lists or drafts held in memory. List them in `docs/architecture.md` for sign-in.
 - **`pnpm check:copy` reads only text written in JSX and in API exceptions.** Words in toasts, in template strings and in plain `.ts` files are yours to check.
+- **A drag fired from a script proves nothing.** The browser's own drag and drop started a drag but never delivered the drop, and scripted events hid it. Dragging here is built on pointer events (`lib/pointer-drag.ts`); check it with a real pointer drag, and check every path the way a person uses it.
 - **Adding the styling pipeline or a new package while `next dev` runs** can loop reloads; restart the dev server.
 - **`pnpm dlx shadcn@latest add …` can wait for an answer;** run it with `</dev/null`.
 - **No request per keystroke, and no reading a whole list again after one change.** Wait for typing to stop; change the one row in the browser's list.
