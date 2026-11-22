@@ -3,24 +3,30 @@
 import { ArrowLeft, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { toast } from 'sonner';
 import { Skeleton } from '@/components/ui/skeleton';
 import { offerUndo } from '../lib/delete-draft';
 import { SHORT_LIMIT, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
-import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled } from '../lib/post-actions';
+import { addressOf } from '../lib/calendar-address';
+import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
+import { useCalendarRange } from '../lib/calendar-store';
+import { nextFreeTime } from '../lib/next-free-time';
+import { actionsFor, alreadyScheduled, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, scheduled, timeChanged } from '../lib/post-actions';
+import { useNow } from '../lib/use-now';
+import { toast } from 'sonner';
 import { moveToTime, paneActions, postPane, refuseText, scheduleDraft, scheduledSentence, updateFromDraft } from '../lib/schedule-actions';
-import { whenWithCity } from '../lib/schedule-times';
+import { refuseTime, shortWhenWords, whenWithCity } from '../lib/schedule-times';
 import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
 import { ScheduleSheet } from './schedule-sheet-lazy';
 import type { Post } from '@builtiz/contracts';
 import { EmptyState } from './empty-state';
+import { StateBadge } from './post-state';
 import { Notice } from './notice';
 import { Section } from './section';
 
@@ -58,6 +64,15 @@ export function Composer({ draftId }: { draftId?: string }) {
   const [owner] = useState(() => theSession().account());
   const zone = useTimeZone();
   const [sheet, setSheet] = useState<'schedule' | 'change_time' | null>(null);
+  /** The time a suggested time in the Calendar asked for (`?at=`), read once when the draft opens. */
+  const [askedAt] = useState<number | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const asked = Date.parse(new URLSearchParams(window.location.search).get('at') ?? '');
+    return Number.isNaN(asked) ? null : asked;
+  });
+  /** The time the blue Schedule button offers, which "Change time" opens the sheet on. */
+  const offeredAt = useRef<number | null>(null);
+  const [scheduling, setScheduling] = useState(false);
   const [actionProblem, setActionProblem] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const offered = paneActions(draft);
@@ -98,11 +113,29 @@ export function Composer({ draftId }: { draftId?: string }) {
       const result = await scheduleDraft(actionsFor(owner), saver, at);
       if (!result.ok) return result.message;
       sheetDone.current = true;
-      if (result.value.existed) alreadyScheduled(result.value.post, accountZone);
-      else scheduled(result.value.post, accountZone, owner);
+      const post = result.value.post;
+      if (result.value.existed) alreadyScheduled(post, accountZone);
+      else scheduled(post, accountZone, owner, () => router.push(addressOf('week', dayOf(Date.parse(post.publishAt), accountZone))));
       return null;
     },
-    [owner, saver, zone.saved],
+    [owner, router, saver, zone.saved],
+  );
+
+  /** One press of the blue button: Schedule at the time it shows. */
+  const scheduleAt = useCallback(
+    async (at: number) => {
+      if (scheduling) return;
+      setActionProblem(null);
+      const words = refuseText(saver.snapshot().text);
+      if (words) return setActionProblem(`${words} Nothing was scheduled.`);
+      setScheduling(true);
+      const problem = await confirmSchedule(at);
+      setScheduling(false);
+      if (problem) return setActionProblem(problem);
+      // The keyboard goes to the button that shows now (Change time), not to the page.
+      requestAnimationFrame(focusMain);
+    },
+    [confirmSchedule, focusMain, saver, scheduling],
   );
 
   const confirmChangeTime = useCallback(
@@ -111,8 +144,7 @@ export function Composer({ draftId }: { draftId?: string }) {
       const result = await moveToTime(actionsFor(owner), post.id, at);
       if (!result.ok) return result.message;
       sheetDone.current = true;
-      postChangedHere(result.value);
-      toast(scheduledSentence(result.value, zone.shown, Date.now()));
+      timeChanged(post, result.value, zone.shown, owner);
       return null;
     },
     [owner, post, zone.shown],
@@ -231,9 +263,9 @@ export function Composer({ draftId }: { draftId?: string }) {
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
       <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-3 py-2">
         <Button variant="ghost" size="sm" asChild className="lg:invisible">
-          <Link href={post ? `/?view=${post.state === 'posted' ? 'posted' : 'scheduled'}` : '/'}>
+          <Link href={post ? addressOf('week', dayOf(Date.parse(post.publishAt), zone.shown)) : '/'}>
             <ArrowLeft aria-hidden="true" />
-            {post ? (post.state === 'posted' ? 'Posted' : 'Scheduled') : 'All drafts'}
+            {post ? 'Calendar' : 'All drafts'}
           </Link>
         </Button>
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -242,7 +274,7 @@ export function Composer({ draftId }: { draftId?: string }) {
             {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
             {saveState === 'saving' || saveState === 'unsaved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" /> : null}
             {saveState === 'saving' ? 'Saving…' : null}
-            {saveState === 'saved' ? 'Saved' : null}
+            {saveState === 'saved' ? (offered.changed ? 'Saved as draft · not in the post yet' : 'Saved') : null}
             {saveState === 'unsaved' ? 'Not saved yet' : null}
           </span>
           {exists && !post ? (
@@ -264,12 +296,19 @@ export function Composer({ draftId }: { draftId?: string }) {
             </DropdownMenu>
           ) : null}
           {offered.main === 'schedule' ? (
-            <Button ref={mainButton} onClick={onSchedule}>
-              Schedule
-            </Button>
+            <ScheduleButtons
+              zone={zone.shown}
+              askedAt={askedAt}
+              offered={offeredAt}
+              busy={scheduling}
+              refused={actionProblem !== null}
+              buttonRef={mainButton}
+              onSchedule={(at) => void scheduleAt(at)}
+              onChooseTime={onSchedule}
+            />
           ) : null}
           {offered.main === 'update' ? (
-            <Button ref={mainButton} aria-disabled={updating} onClick={() => void onUpdate()}>
+            <Button ref={mainButton} variant={actionProblem ? 'secondary' : 'default'} aria-disabled={updating} onClick={() => void onUpdate()}>
               {updating ? 'Updating…' : 'Update post'}
             </Button>
           ) : null}
@@ -280,14 +319,14 @@ export function Composer({ draftId }: { draftId?: string }) {
           ) : null}
         </div>
       </div>
-      {post ? <PostLine post={post} changed={offered.changed} zone={zone.shown} onMoveToDrafts={onMoveToDrafts} /> : null}
+      {post ? <PostLine post={post} zone={zone.shown} onMoveToDrafts={onMoveToDrafts} /> : null}
       {sheet ? (
         <ScheduleSheet
           open
           onOpenChange={(open) => (open ? undefined : setSheet(null))}
           mode={sheet}
           zone={zone.shown}
-          current={sheet === 'change_time' && post ? Date.parse(post.publishAt) : undefined}
+          current={sheet === 'change_time' && post ? Date.parse(post.publishAt) : (offeredAt.current ?? undefined)}
           onConfirm={sheet === 'change_time' ? confirmChangeTime : confirmSchedule}
           onCloseAutoFocus={(event) => {
             // The button that opened the sheet may be gone (Schedule becomes Change time): the one that shows now takes the keyboard.
@@ -433,7 +472,7 @@ export function Composer({ draftId }: { draftId?: string }) {
 }
 
 /** Where the draft's post is: its state and time, and whether it lacks the newest words. */
-function PostLine({ post, changed, zone, onMoveToDrafts }: { post: Post; changed: boolean; zone: string; onMoveToDrafts: () => void }) {
+function PostLine({ post, zone, onMoveToDrafts }: { post: Post; zone: string; onMoveToDrafts: () => void }) {
   const now = Date.now();
   // The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9).
   const when = whenWithCity(Date.parse(post.publishAt), zone, now);
@@ -443,7 +482,7 @@ function PostLine({ post, changed, zone, onMoveToDrafts }: { post: Post; changed
       {post.state === 'posting' ? <Badge variant="scheduled">Posting now</Badge> : null}
       {post.state === 'checking' ? (
         <>
-          <Badge variant="needs-you">Checking</Badge>
+          <StateBadge state="checking" />
           <span>We don't know yet. We are checking with the test network.</span>
         </>
       ) : null}
@@ -463,7 +502,58 @@ function PostLine({ post, changed, zone, onMoveToDrafts }: { post: Post; changed
           <span>Posted on the test network.</span>
         </>
       ) : null}
-      {changed ? <Badge variant="needs-you">Changes not in the post yet</Badge> : null}
     </div>
   );
 }
+
+/**
+ * The blue Schedule button, with the time it schedules at: the time a suggested time in the Calendar asked for, or
+ * the next open time (lib/next-free-time.ts) over the posts of the next 30 days. One press schedules. "Change time"
+ * beside it opens the sheet on that time.
+ */
+function ScheduleButtons({
+  zone,
+  askedAt,
+  offered,
+  busy,
+  refused,
+  buttonRef,
+  onSchedule,
+  onChooseTime,
+}: {
+  zone: string;
+  askedAt: number | null;
+  offered: { current: number | null };
+  busy: boolean;
+  refused: boolean;
+  buttonRef: Ref<HTMLButtonElement>;
+  onSchedule: (at: number) => void;
+  onChooseTime: () => void;
+}) {
+  const now = useNow();
+  const today = dayOf(now, zone);
+  const { from, to } = useMemo(() => upcomingRange(today, zone), [today, zone]);
+  const upcoming = useCalendarRange(from, to);
+  const at = askedAt !== null && refuseTime(askedAt, now) === null ? askedAt : nextFreeTime(now, zone, takenTimes(upcoming.posts));
+  offered.current = at;
+  return (
+    <>
+      <Button variant="secondary" onClick={onChooseTime} onPointerEnter={preloadSheet} onFocus={preloadSheet}>
+        Change time
+      </Button>
+      {/* It refuses a second press while it waits, so the keyboard keeps its place. Neutral while a refusal shows. */}
+      <Button
+        ref={buttonRef}
+        variant={refused ? 'secondary' : 'default'}
+        aria-disabled={busy}
+        aria-label={busy ? undefined : `Schedule for ${whenWithCity(at, zone, now)}`}
+        onClick={() => onSchedule(at)}
+      >
+        {busy ? 'Scheduling…' : `Schedule · ${shortWhenWords(at, zone, now)}`}
+      </Button>
+    </>
+  );
+}
+
+/** Starts loading the schedule sheet before it is opened, so it opens at once. */
+const preloadSheet = () => void import('./schedule-sheet');

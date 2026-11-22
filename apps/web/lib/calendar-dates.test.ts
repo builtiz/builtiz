@@ -19,6 +19,7 @@ import {
   stepDate,
   suggestedTimes,
   takenTimes,
+  upcomingRange,
   weekOf,
   weekdayOf,
 } from './calendar-dates';
@@ -75,6 +76,12 @@ describe('the days a view shows', () => {
     expect(new Date(week.to).toISOString()).toBe('2026-11-29T08:00:00.000Z');
     // A zone whose clocks go forward at midnight: the day starts at 1:00 AM.
     expect(new Date(startOfDay('2026-09-06', 'America/Santiago')).toISOString()).toBe('2026-09-06T04:00:00.000Z');
+  });
+
+  it('the Schedule button looks through today and the 30 days after it', () => {
+    const range = upcomingRange('2026-11-23', LA);
+    expect(range.from).toBe(startOfDay('2026-11-23', LA));
+    expect(range.to).toBe(startOfDay('2026-12-24', LA));
   });
 
   it('a post is drawn on its date in the account zone, not the browser zone', () => {

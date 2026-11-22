@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { dateWords, isDate } from '../lib/calendar-dates';
 import { rowAfterKey } from '../lib/draft-list';
 import { fromLocal, latestTime, presets, refuseTime, startingTime, toLocal, earliestTime, whenWords, zoneSentence, type LocalTime } from '../lib/schedule-times';
 import { NO_SOCIAL_ACCOUNT } from '../lib/schedule-actions';
@@ -68,6 +69,9 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
   const [waiting, setWaiting] = useState(false);
   const [keyPreset, setKeyPreset] = useState(0);
   const list = useRef<HTMLUListElement>(null);
+  const timeField = useRef<HTMLInputElement>(null);
+  /** True once a press was refused: the sentence is then read at once, not when the reader is free. */
+  const [pressRefused, setPressRefused] = useState(false);
   const dateId = useId();
   const timeId = useId();
   const refusalId = useId();
@@ -87,6 +91,7 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
   const choose = useCallback((next: LocalTime) => {
     setChoice(next);
     setProblem(null);
+    setPressRefused(false);
   }, []);
 
   const moveInList = (event: KeyboardEvent<HTMLUListElement>) => {
@@ -107,8 +112,13 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
     if (late || at === null) {
       setPressedEarly(true);
       setProblem(late);
+      setPressRefused(true);
+      // The keyboard goes to the field to change.
+      timeField.current?.focus();
       return;
     }
+    // Change time pressed on the time the post already has: nothing to change, and nothing is sent.
+    if (mode === 'change_time' && at === current) return onDone();
     busy.current = true;
     setWaiting(true);
     const answer = await onConfirm(at).catch(() => 'Builtiz did not answer. Nothing was changed. Try again.');
@@ -119,7 +129,7 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
   };
 
   const words = at === null ? null : whenWords(at, zone, now);
-  const label = mode === 'schedule' ? (words ? `Schedule for ${words}` : 'Schedule') : words ? `Move to ${words}` : 'Change time';
+  const label = words ? `Schedule for ${words}` : mode === 'schedule' ? 'Schedule' : 'Change time';
   const minDate = toLocal(earliestTime(now), zone).date;
   const maxDate = toLocal(latestTime(now), zone).date;
 
@@ -176,12 +186,15 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
             required
             onChange={(event) => choose({ ...choice, date: event.target.value })}
           />
+          {/* A date field shows the date as numbers on many computers: it is said in words beside it. */}
+          <span className="text-ink-secondary">{isDate(choice.date) ? dateWords(choice.date, toLocal(now, zone).date) : ' '}</span>
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor={timeId} className="font-semibold">
             Time
           </label>
           <Input
+            ref={timeField}
             id={timeId}
             type="time"
             step={300}
@@ -193,14 +206,14 @@ function SheetBody({ mode, zone, current, onConfirm, onDone }: { mode: 'schedule
           />
         </div>
       </div>
-      {shownRefusal ? (
-        <p id={refusalId} role="alert" className="-mt-3 text-not-posted-foreground">
-          {shownRefusal}
-        </p>
-      ) : null}
+      {/* Always there, so a refusal that appears while choosing is read when the reader is free, and one after a press at once. */}
+      <p id={refusalId} aria-live={pressRefused ? 'assertive' : 'polite'} className={shownRefusal ? '-mt-3 text-not-posted-foreground' : 'sr-only'}>
+        {shownRefusal}
+      </p>
 
       {/* It refuses a second press while it waits, instead of being switched off, so the keyboard keeps its place. */}
-      <Button size="lg" className="w-full" aria-disabled={waiting} onClick={() => void confirm()}>
+      {/* Neutral while the time is refused, so it never looks ready to press. */}
+      <Button size="lg" variant={shownRefusal ? 'secondary' : 'default'} className="w-full" aria-disabled={waiting} onClick={() => void confirm()}>
         {waiting ? (mode === 'schedule' ? 'Scheduling…' : 'Changing the time…') : label}
       </Button>
     </>

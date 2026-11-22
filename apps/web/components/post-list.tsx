@@ -4,29 +4,20 @@ import type { PostSummary, PostView } from '@builtiz/contracts';
 import { Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
-import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { rowAfterKey } from '../lib/draft-list';
-import { actionsFor, changed, moveToDraftsWithUndo } from '../lib/post-actions';
+import { actionsFor, moveToDraftsWithUndo, timeChanged } from '../lib/post-actions';
 import { loadMorePosts, loadPosts, usePosts } from '../lib/posts-store';
-import { moveToTime, NO_SOCIAL_ACCOUNT, rowActions, scheduledSentence } from '../lib/schedule-actions';
+import { moveToTime, NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
 import { aheadGroup, pastGroup, rowWords, zoneSentence } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
+import { StateBadge } from './post-state';
 import { ScheduleSheet } from './schedule-sheet-lazy';
-
-/** A post's state in the words people see, as a badge (docs/ui-copy.md glossary). */
-function StateBadge({ state }: { state: PostSummary['state'] }) {
-  if (state === 'posting') return <Badge variant="scheduled">Posting now</Badge>;
-  if (state === 'checking') return <Badge variant="needs-you">Checking</Badge>;
-  if (state === 'failed') return <Badge variant="not-posted">Failed</Badge>;
-  if (state === 'posted') return <Badge variant="posted">Posted</Badge>;
-  return <Badge variant="scheduled">Scheduled</Badge>;
-}
 
 /**
  * The Scheduled or the Posted list of Write: each row says when first, then what, its state, and holds its
@@ -65,8 +56,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
       if (!moving) return null;
       const result = await moveToTime(actionsFor(zone.account), moving.id, at);
       if (!result.ok) return result.message;
-      changed(result.value);
-      toast(scheduledSentence(result.value, zone.shown, Date.now()));
+      timeChanged(moving, result.value, zone.shown, zone.account);
       return null;
     },
     [moving, zone.account, zone.shown],
@@ -126,7 +116,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
       {status === 'ready' && posts.length === 0 ? (
         view === 'scheduled' ? (
           <EmptyState title="Nothing scheduled yet">
-            <p>Open a draft and press Schedule.</p>
+            <p>Open a draft and press Schedule, or press a suggested time in the Calendar.</p>
           </EmptyState>
         ) : (
           <EmptyState title="Nothing posted yet">
@@ -177,7 +167,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     <span className="truncate text-ink-secondary">{post.excerpt}</span>
                     <span className="mt-1 flex flex-wrap items-center gap-1.5">
                       <StateBadge state={post.state} />
-                      {post.changed && post.state === 'scheduled' ? <Badge variant="needs-you">Has changes</Badge> : null}
+                      {post.changed && post.state === 'scheduled' ? <Badge variant="needs-you">Changes not in the post yet</Badge> : null}
                       {post.state === 'failed' ? <span className="text-xs text-ink-secondary">Nothing was posted.</span> : null}
                     </span>
                   </Link>
@@ -189,7 +179,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                           size="icon"
                           tabIndex={inTabOrder}
                           data-row-menu={post.id}
-                          aria-label="More for this post"
+                          aria-label={`More for ${post.title || post.excerpt || 'Untitled draft'}`}
                           className="mt-1.5 self-start pointer-coarse:size-11"
                         >
                           <Ellipsis aria-hidden="true" />

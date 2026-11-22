@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   aheadGroup,
   shortWhenWords,
+  zoneName,
+  offsetWords,
   cityOf,
   earliestTime,
   fromLocal,
@@ -230,5 +232,22 @@ describe('a time short enough for a button', () => {
     expect(shortWhenWords(at('2026-11-26', '12:30'), LA, now)).toBe('Thu 12:30 PM');
     expect(shortWhenWords(at('2026-12-01', '09:00'), LA, now)).toBe('Dec 1, 9:00 AM');
     expect(shortWhenWords(at('2027-01-04', '09:00'), LA, now)).toBe('Jan 4, 2027, 9:00 AM');
+  });
+});
+
+describe('the zone named for a toolbar', () => {
+  it('names the city, or universal time', () => {
+    expect(zoneName('America/Los_Angeles')).toBe('Los Angeles time');
+    expect(zoneName('UTC')).toBe('Universal time');
+  });
+});
+
+describe('a zone offset for the Settings list', () => {
+  it('says hours and minutes from Greenwich at that moment', () => {
+    const winter = Date.parse('2026-01-15T12:00:00Z');
+    expect(offsetWords('America/Los_Angeles', winter)).toBe('GMT−08:00');
+    expect(offsetWords('Asia/Kolkata', winter)).toBe('GMT+05:30');
+    expect(offsetWords('UTC', winter)).toBe('GMT');
+    expect(offsetWords('America/Los_Angeles', Date.parse('2026-07-15T12:00:00Z'))).toBe('GMT−07:00');
   });
 });

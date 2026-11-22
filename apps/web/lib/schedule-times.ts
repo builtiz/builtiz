@@ -295,6 +295,11 @@ export function zoneSentence(zone: string): string {
   return `Times are in ${cityOf(zone)} time.`;
 }
 
+/** The zone named for a toolbar: "Los Angeles time", or "Universal time". */
+export function zoneName(zone: string): string {
+  return isUniversal(zone) ? 'Universal time' : `${cityOf(zone)} time`;
+}
+
 /**
  * A time with its zone named by city, for the first time a screen shows it and for the toasts after an action
  * (docs/ui-copy.md rule 9): "Sun, Nov 22, 9:00 AM (Los Angeles time)".
@@ -308,6 +313,15 @@ export function zoneLabel(zone: string): string {
   const parts = zone.split('/');
   if (parts.length < 2) return zone === 'UTC' ? 'Universal time' : zone;
   return `${cityOf(zone)} (${parts.slice(0, -1).join(', ').replaceAll('_', ' ')})`;
+}
+
+/** How far a zone's clock is from Greenwich at a moment, as Settings shows it: "GMT−08:00", "GMT+05:30", "GMT". */
+export function offsetWords(zone: string, at: number): string {
+  const minutes = Math.round(offsetAt(at, zone) / MINUTE_MS);
+  if (minutes === 0) return 'GMT';
+  const sign = minutes < 0 ? '−' : '+';
+  const size = Math.abs(minutes);
+  return `GMT${sign}${pad(Math.floor(size / 60))}:${pad(size % 60)}`;
 }
 
 /** The zone this browser is in, or UTC when it does not say. */

@@ -148,6 +148,11 @@ export function scheduledSentence(post: Pick<Post, 'publishAt'>, zone: string, n
   return `Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
 }
 
+/** The toast after a post was moved on the Calendar: its new time, with its city. */
+export function movedSentence(post: Pick<Post, 'publishAt'>, zone: string, now: number): string {
+  return `Moved to ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
+}
+
 /** The toast when Schedule found the draft already had a post: what is true, and that nothing was done. No Undo. */
 export function alreadyScheduledSentence(post: Pick<Post, 'state' | 'publishAt'>, zone: string, now: number): string {
   if (post.state === 'posted' || post.state === 'posting' || post.state === 'checking') return 'This draft was already posted. Nothing was scheduled.';

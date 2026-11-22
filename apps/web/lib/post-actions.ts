@@ -1,13 +1,15 @@
 'use client';
 
-import { UNDO_SECONDS, type Post } from '@builtiz/contracts';
+import { UNDO_SECONDS, type Post, type PostSummary } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelPost, changePostTime, restorePost, schedulePost, sentenceOf, updatePost } from './posts-api';
-import { postChanged, postRemoved } from './posts-store';
-import { alreadyScheduledSentence, moveToDrafts, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
+import { movePost } from './calendar-moves';
+import { postChanged, postRemoved, rowOf } from './posts-store';
+import { failureToast } from './toasts';
+import { alreadyScheduledSentence, movedSentence, moveToDrafts, moveToTime, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps } from './schedule-actions';
 import { theSession } from './session-store';
 import { setOpenDraftPost } from './use-draft-saver';
 
@@ -52,8 +54,11 @@ function nowScheduled(post: Post): void {
   setOpenDraftPost(post.draftId, post);
 }
 
-/** After Schedule: the fact and the time, and Undo for 30 seconds. */
-export function scheduled(post: Post, zone: string, owner: string | null): void {
+/**
+ * After Schedule: the fact and the time, and Undo for 30 seconds. `show` adds "Show in Calendar", which opens the
+ * Calendar on the post's day.
+ */
+export function scheduled(post: Post, zone: string, owner: string | null, show?: () => void): void {
   nowScheduled(post);
   const deps = actionsFor(owner);
   toast(scheduledSentence(post, zone, Date.now()), {
@@ -62,12 +67,13 @@ export function scheduled(post: Post, zone: string, owner: string | null): void 
       label: 'Undo',
       onClick: () => {
         void moveToDrafts(deps, post.id).then((result) => {
-          if (!result.ok) return void toast(result.message);
+          if (!result.ok) return failureToast(result.message);
           postRemoved(post.id);
           void backInDrafts(result.value.draftId, owner);
         });
       },
     },
+    ...(show ? { cancel: { label: 'Show in Calendar', onClick: show } } : {}),
   });
 }
 
@@ -87,12 +93,56 @@ export function changed(post: Post): void {
   setOpenDraftPost(post.draftId, post);
 }
 
+/** After Change time: the new time, and Undo for 30 seconds, which puts the post back at its old time. */
+export function timeChanged(before: Pick<Post, 'publishAt'>, after: Post, zone: string, owner: string | null): void {
+  changed(after);
+  const deps = actionsFor(owner);
+  toast(scheduledSentence(after, zone, Date.now()), {
+    duration: UNDO_MS,
+    action: {
+      label: 'Undo',
+      onClick: () => {
+        void moveToTime(deps, after.id, Date.parse(before.publishAt)).then((result) => {
+          if (!result.ok) return failureToast(result.message);
+          changed(result.value);
+          toast(scheduledSentence(result.value, zone, Date.now()));
+        });
+      },
+    },
+  });
+}
+
+/**
+ * A post dragged on the Calendar: it shows at its new time at once, and goes back if the API refuses, with the
+ * API's sentence. Undo for 30 seconds moves it back the same way.
+ */
+export async function moveOnCalendar(post: PostSummary, at: number, zone: string, owner: string | null): Promise<void> {
+  const deps = actionsFor(owner);
+  const show = (row: PostSummary) => postChanged(row);
+  const result = await movePost(deps, show, post, at);
+  if (!result.ok) return failureToast(result.message);
+  changed(result.value);
+  toast(movedSentence(result.value, zone, Date.now()), {
+    duration: UNDO_MS,
+    action: {
+      label: 'Undo',
+      onClick: () => {
+        void movePost(deps, show, rowOf(result.value), Date.parse(post.publishAt)).then((undone) => {
+          if (!undone.ok) return failureToast(undone.message);
+          changed(undone.value);
+          toast(movedSentence(undone.value, zone, Date.now()));
+        });
+      },
+    },
+  });
+}
+
 /** Move to drafts at once, with Undo. Answers false when the API refused, after saying why. */
 export async function moveToDraftsWithUndo(postId: string, owner: string | null): Promise<boolean> {
   const deps = actionsFor(owner);
   const result = await moveToDrafts(deps, postId);
   if (!result.ok) {
-    toast(result.message);
+    failureToast(result.message);
     return false;
   }
   postRemoved(postId);
@@ -103,7 +153,7 @@ export async function moveToDraftsWithUndo(postId: string, owner: string | null)
       label: 'Undo',
       onClick: () => {
         void undoMoveToDrafts(deps, postId).then((undone) => {
-          if (!undone.ok) return void toast(undone.message);
+          if (!undone.ok) return failureToast(undone.message);
           nowScheduled(undone.value);
         });
       },

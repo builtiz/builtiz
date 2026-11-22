@@ -9,7 +9,7 @@
  */
 
 import type { PostSummary } from '@builtiz/contracts';
-import { AHEAD_MS, DEFAULT_TIMES, nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
+import { AHEAD_MS, DEFAULT_TIMES, LOOK_DAYS, nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
 import { addDays, fromLocal, refuseTime, toLocal } from './schedule-times';
 
 export const CALENDAR_VIEWS = ['day', 'week', 'month', 'list'] as const;
@@ -107,6 +107,14 @@ export function startOfDay(date: string, zone: string): number {
 /** The moments a list of days covers, for the API: from the first day's start, to the start of the day after the last. */
 export function rangeOf(days: readonly string[], zone: string): { from: number; to: number } {
   return { from: startOfDay(days[0]!, zone), to: startOfDay(addDays(days.at(-1)!, 1), zone) };
+}
+
+/**
+ * The days the Schedule button looks through for the next open time: today and the 30 after it. Read as one
+ * range, shared by the composer and the Calendar's failed line.
+ */
+export function upcomingRange(today: string, zone: string): { from: number; to: number } {
+  return rangeOf([today, addDays(today, LOOK_DAYS)], zone);
 }
 
 /** The date a moment falls on in the zone: the day a post is drawn on. */
