@@ -313,7 +313,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
             {saveState === 'saving' || saveState === 'unsaved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" /> : null}
             {saveState === 'saving' ? 'Saving…' : null}
-            {saveState === 'saved' ? (offered.changed ? 'Saved as draft · not in the post yet' : 'Saved') : null}
+            {saveState === 'saved' ? (offered.changed ? 'Edits saved · post not updated' : 'Saved') : null}
             {saveState === 'unsaved' ? 'Not saved yet' : null}
           </span>
           {exists && !post ? (

@@ -311,7 +311,7 @@ export const CANNOT_MOVE: Record<Exclude<PostSummary['state'], 'scheduled'>, str
   failed: 'This post failed, so nothing was posted. Open it to schedule it again.',
 };
 export const DAY_PASSED = 'That day has passed. Nothing was changed.';
-export const SAME_DAY = "It's already on that day. Drop it on a suggested time, or open it to change the time.";
+export const SAME_DAY = "This post is already on that day. To change its time, open it.";
 
 /** What a view says when it holds no post: where to start when days are still ahead, the plain fact when all have passed. */
 export function emptyWords(view: CalendarView, days: readonly string[], today: string): string {

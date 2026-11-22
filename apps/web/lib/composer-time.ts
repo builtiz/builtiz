@@ -76,9 +76,9 @@ export interface Unapplied {
 
 /** The line beside "Update post": what one press will put into the post. Null when nothing waits. */
 export function unappliedWords(unapplied: Unapplied): string | null {
-  if (unapplied.words && unapplied.time) return 'Your new words and the new time are not in the post yet.';
-  if (unapplied.words) return 'Your new words are not in the post yet.';
-  if (unapplied.time) return 'The new time is not in the post yet.';
+  if (unapplied.words && unapplied.time) return 'This post still has its old text and time. Press Update post to use your changes.';
+  if (unapplied.words) return 'This post will still be posted with the old text. Press Update post to use your edits.';
+  if (unapplied.time) return 'The time is not changed yet. Press Update post to use the new time.';
   return null;
 }
 

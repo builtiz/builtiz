@@ -37,7 +37,7 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
   const failed = post.state === 'failed';
   const words = post.excerpt || post.title || 'No text yet';
   const menu = rowActions(post.state);
-  const name = post.title || post.excerpt || 'Untitled draft';
+  const name = post.title || post.excerpt || 'Untitled post';
   const undo = useUndoFor(post.id);
   const card = useRef<HTMLAnchorElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -92,7 +92,7 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
         {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
         <span className={`[overflow-wrap:anywhere] text-ink-secondary ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
         {failed ? <span className="text-xs text-not-posted-foreground">Nothing was posted.</span> : null}
-        {post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Changes not in the post yet</span> : null}
+        {post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Edited · post not updated</span> : null}
       </Link>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -145,9 +145,9 @@ export const PostChip = memo(
         <PostNetwork network={post.network} compact />
         {word ? <span className="shrink-0 font-semibold">{word}</span> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {post.changed && post.state === 'scheduled' ? (
-          <span title="Changes not in the post yet" className="inline-flex shrink-0 items-center">
+          <span title="Edited · post not updated" className="inline-flex shrink-0 items-center">
             <PencilLine aria-hidden="true" className="size-3" />
-            <span className="sr-only">Changes not in the post yet. </span>
+            <span className="sr-only">Edited, post not updated. </span>
           </span>
         ) : null}
         <span className="truncate">{post.excerpt || post.title || 'No text yet'}</span>

@@ -282,8 +282,8 @@ describe('leaving a scheduled post with something it does not have', () => {
   it('offers a time chosen in the fields but not applied, from the time the post had', () => {
     expect(unappliedOnLeaving(snapshot({ post: post() }), OTHER, NOW)).toEqual({ postId: 'p1', revision: null, time: { at: OTHER, from: post().publishAt } });
     expect(unappliedOnLeaving(snapshot({ text: 'New words', post: post(), revision: 7 }), OTHER, NOW)).toEqual({ postId: 'p1', revision: 7, time: { at: OTHER, from: post().publishAt } });
-    expect(leavingSentence({ postId: 'p1', revision: null, time: { at: OTHER, from: '' } })).toBe('The new time you chose is not in the post yet. The post keeps its time.');
-    expect(leavingSentence({ postId: 'p1', revision: 7, time: null })).toBe('Your changes are saved as a draft but are not in the post yet.');
+    expect(leavingSentence({ postId: 'p1', revision: null, time: { at: OTHER, from: '' } })).toBe('The time was not changed. This post keeps the time it had.');
+    expect(leavingSentence({ postId: 'p1', revision: 7, time: null })).toBe('Your edits are saved, but this post will still be posted with the old text.');
   });
 
   it('offers nothing when nothing waits, the post is no longer scheduled, the save has not landed, or the time has passed', () => {

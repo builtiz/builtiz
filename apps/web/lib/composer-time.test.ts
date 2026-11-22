@@ -53,9 +53,9 @@ describe('the composer date and time fields', () => {
 
 describe('what is not in the post yet', () => {
   it('is said in one line beside Update post', () => {
-    expect(unappliedWords({ words: true, time: false })).toBe('Your new words are not in the post yet.');
-    expect(unappliedWords({ words: false, time: true })).toBe('The new time is not in the post yet.');
-    expect(unappliedWords({ words: true, time: true })).toBe('Your new words and the new time are not in the post yet.');
+    expect(unappliedWords({ words: true, time: false })).toBe('This post will still be posted with the old text. Press Update post to use your edits.');
+    expect(unappliedWords({ words: false, time: true })).toBe('The time is not changed yet. Press Update post to use the new time.');
+    expect(unappliedWords({ words: true, time: true })).toBe('This post still has its old text and time. Press Update post to use your changes.');
     expect(unappliedWords({ words: false, time: false })).toBeNull();
   });
 });

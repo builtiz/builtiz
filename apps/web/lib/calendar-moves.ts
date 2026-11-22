@@ -28,7 +28,7 @@ export interface MoveScreen {
 }
 
 /** The words when the same post is already moving: the second move or Undo is not sent. */
-export const STILL_MOVING = 'This post is still moving. Nothing was changed.';
+export const STILL_MOVING = 'Builtiz is still saving the last change to this post. Try again in a moment.';
 /** The words when nothing answered: the Undo stays offered, to try again. */
 export const NO_ANSWER = `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`;
 

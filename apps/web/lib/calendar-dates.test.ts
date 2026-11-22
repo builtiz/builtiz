@@ -177,7 +177,7 @@ describe('dropping a post', () => {
   it('sends nothing for the same moment or for a post that cannot move', () => {
     expect(planMove(scheduled, { kind: 'time', at: at('2026-11-24', '09:15') }, LA, now)).toEqual({ kind: 'none' });
     // On its own day it says so, and what to do instead.
-    expect(planMove(scheduled, { kind: 'day', date: '2026-11-24' }, LA, now)).toEqual({ kind: 'refuse', message: "It's already on that day. Drop it on a suggested time, or open it to change the time." });
+    expect(planMove(scheduled, { kind: 'day', date: '2026-11-24' }, LA, now)).toEqual({ kind: 'refuse', message: "This post is already on that day. To change its time, open it." });
     expect(planMove(post('c', at('2026-11-24', '09:00'), 'posting'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
     expect(planMove(post('d', at('2026-11-24', '09:00'), 'failed'), { kind: 'day', date: '2026-11-25' }, LA, now)).toEqual({ kind: 'none' });
   });

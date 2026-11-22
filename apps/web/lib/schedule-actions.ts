@@ -36,7 +36,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; message: string };
 export const NO_SOCIAL_ACCOUNT = 'No social account is connected yet. Builtiz posts to a test network, so nothing appears on X, LinkedIn or Bluesky.';
 
 /** The same, in one line, under the composer's date and time. */
-export const TEST_NETWORK_LINE = 'No social account is connected yet, so this posts to a test network.';
+export const TEST_NETWORK_LINE = 'No social account is connected yet, so this will not appear on X, LinkedIn or Bluesky.';
 
 const NOTHING_SCHEDULED = 'Nothing was scheduled.';
 const NOTHING_CHANGED = 'Nothing was changed.';
@@ -197,8 +197,8 @@ export function postPane(snapshot: Pick<Snapshot, 'text' | 'post'>): PostPane {
   return { editable: false, text: post.text, unposted, copy: true };
 }
 
-export const UNAPPLIED_ON_LEAVING = 'Your changes are saved as a draft but are not in the post yet.';
-export const UNAPPLIED_TIME_ON_LEAVING = 'The new time you chose is not in the post yet. The post keeps its time.';
+export const UNAPPLIED_ON_LEAVING = 'Your edits are saved, but this post will still be posted with the old text.';
+export const UNAPPLIED_TIME_ON_LEAVING = 'The time was not changed. This post keeps the time it had.';
 
 /** What "Update post" in the message after leaving puts into the post: the draft's words at a revision, a new time, or both. */
 export interface LeavingOffer {

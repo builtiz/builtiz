@@ -180,11 +180,11 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                   >
                     {/* When first: it is what the person scans this list for. */}
                     <span className="text-xs font-semibold text-foreground">{rowWords(at, zone.shown, now)}</span>
-                    <span className="truncate font-semibold">{post.title || 'Untitled draft'}</span>
+                    <span className="truncate font-semibold">{post.title || 'Untitled post'}</span>
                     <span className="truncate text-ink-secondary">{post.excerpt}</span>
                     <span className="mt-1 flex flex-wrap items-center gap-1.5">
                       <StateBadge state={post.state} />
-                      {post.changed && post.state === 'scheduled' ? <Badge variant="needs-you">Changes not in the post yet</Badge> : null}
+                      {post.changed && post.state === 'scheduled' ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
                       {post.state === 'failed' ? <span className="text-xs text-ink-secondary">Nothing was posted.</span> : null}
                     </span>
                   </Link>
@@ -196,7 +196,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                           size="icon"
                           tabIndex={inTabOrder}
                           data-row-menu={post.id}
-                          aria-label={`More for ${post.title || post.excerpt || 'Untitled draft'}`}
+                          aria-label={`More for ${post.title || post.excerpt || 'Untitled post'}`}
                           className="mt-1.5 self-start pointer-coarse:size-11"
                         >
                           <Ellipsis aria-hidden="true" />
