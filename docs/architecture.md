@@ -289,7 +289,7 @@ Measured 20 Nov 2026 on a laptop, against 100,000 drafts with 10,000 in one acco
 | Checking who is signed in | about 3 ms added to each call | Measured 20 Nov on a laptop, the middle of 40 calls: a route with no check 1.0 ms, `/api/me` 3.7 ms, the drafts list 4.4 ms. The cookie's session is read with its person, then the membership |
 | Signing in with a password | about 106 ms | Nearly all of it is hashing the password, on purpose. An unknown email takes the same 106 ms, so timing does not say which emails have accounts |
 
-The web app, from a production build (gzip): about 200 KB of JavaScript on any screen (React, Next.js, the shared components), 225 KB on a sign-in screen, 261 KB on Write and on Settings (246 KB on Write before sign-in: the session, the account menu and the two dialogs added 15 KB). The editor (84 KB) is not in that: it loads beside the request for the draft, and the text shows as plain text until it is there. A save changes one row in the browser's list and reads nothing again; search waits 200 ms after the last key.
+The web app, from a production build (gzip): about 200 KB of JavaScript on any screen (React, Next.js, the shared components), 225 KB on a sign-in screen, 261 KB on Write and on Settings (246 KB on Write before sign-in: the session, the account menu and the two dialogs added 15 KB). The editor (84 KB) is not in that: it loads beside the request for the draft. Until it is there the text is a plain text box, drawn by the server too and bound to the draft, so keys typed at once are kept and handed to the editor with the cursor at the end (`lib/early-text.ts`). A save changes one row in the browser's list and reads nothing again; search waits 200 ms after the last key.
 
 ## Request bodies
 

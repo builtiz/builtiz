@@ -17,7 +17,7 @@ Each rule here is a mistake already made once on slice 1. `docs/slice-recipe.md`
 ## Traps already hit here
 
 - **`history.replaceState` changes the address, not the screen.** Next.js keeps the old route's component; going back or to the same route again reuses it.
-- **A text field must not be typable before its code has loaded.** Show a stand-in that cannot be typed in.
+- **Keys typed before a text field's code has loaded must not be lost.** A stand-in that cannot be typed in drops them without a sign: on the hosted copy the editor's code arrives after the page, and Claude.ai's test lost 22 of 300 characters typed at once (23 Nov). The post editor's early form is a plain text box, drawn by the server too, bound to the draft; the editor starts from its text with the cursor at the end (`lib/early-text.ts`). A field whose code fills it from outside must still never overwrite what was typed.
 - **A shortcut that is one letter, or a letter with Alt or Option, takes a key away from someone.** None without a setting to change it.
 - **A field's `autoFocus` does nothing on a page drawn before its code loaded,** and nothing when the field appears after grey shapes. Place the cursor in an effect, once, when the field is there (`SignInCard`).
 - **Anything that outlives the screen belongs to an account.** A saver retries, saves on leaving and saves when a sign-in comes back; by then another person may be signed in. Bind it to the account it was made for (`lib/owned-work.ts`), and never ask "who is signed in now" when writing something that was typed earlier.

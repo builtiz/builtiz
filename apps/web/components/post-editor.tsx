@@ -112,7 +112,8 @@ export function PostEditor({
       <AutoLinkPlugin matchers={MATCHERS} />
       {/* Marks the text past the limit. The count itself is shown by the screen. */}
       <CharacterLimitPlugin charset="UTF-16" maxLength={limit} renderer={hidden} />
-      {autoFocus ? <AutoFocusPlugin /> : null}
+      {/* The cursor goes after the last character, so typing carries on where the person was. */}
+      {autoFocus ? <AutoFocusPlugin defaultSelection="rootEnd" /> : null}
     </LexicalComposer>
   );
 }
