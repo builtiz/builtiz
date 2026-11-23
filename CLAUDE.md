@@ -78,6 +78,7 @@ This repo goes public at launch with its full history. The full rules are in `do
 ## How to talk to Chintan
 
 - Start every reply with a TLDR of one to three short lines.
+- **When a long piece of work ends, or when Chintan asks,** close with a summary of three parts, each in at most three short lines: the goal (what he asked for), the outcome (what is done and proven, what is fixed, what is left), and what needs his hands. Added 23 Nov, after he asked for "a TLDR on the TLDR".
 - Keep the rest short and precise. Plain words, no jargon.
 - Do everything you can yourself. Ask Chintan only for what only he can do, and ask for the smallest step that unblocks you; take it from there.
 - When he must act outside the repo (hosting, DNS, sign-in apps, email, merges), give him one complete prompt to paste into Claude.ai, which drives his browser. The prompt stands on its own: the addresses, the 1Password item names, what to check and what to report. It keeps the guard rails: Claude.ai never types a secret (it places the cursor and he pastes), and it asks for his "yes" before any final Save, Create, Merge or Publish. Save the prompt in the session's notes folder too. Steps he follows by hand are only for what Claude.ai cannot do.
