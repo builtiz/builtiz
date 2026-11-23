@@ -18,10 +18,10 @@ import { addressOf, backAddress, writeListAddress } from '../lib/calendar-addres
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
+import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { connectAddress, openConnectForm } from '../lib/connect-form';
-import { msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
+import { aboutToPostLine, msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
 import {
   ACCOUNTS_NOT_READ,
   ACCOUNTS_NOT_READ_NOW,
@@ -158,6 +158,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // Edits the post does not have yet keep the row with Update post in view, even in the last seconds. A post its
   // network asked Builtiz to wait with is not posted "in a few seconds": its own line says what it waits for.
   const aboutToPost = soon && !offered.changed && !waitsForNetwork(post);
+  const soonLine = aboutToPostLine(post ?? { network: 'test' }, post ? postNowMessageShown(post.id) : false);
   const [copying, setCopying] = useState(false);
   const [changingAccount, setChangingAccount] = useState(false);
   // Where the keyboard goes after Schedule and after Move to drafts: the pane's main button, else its date field.
@@ -487,10 +488,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       {post && !aboutToPost ? <PostLine post={post} zone={zone.shown} /> : null}
       {aboutToPost ? (
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
-          <span>This will be posted in a few seconds.</span>
-          <Button variant="secondary" size="sm" onClick={() => draft.post && undoAboutToPost(draft.post, owner)}>
-            Don't post
-          </Button>
+          <span>{soonLine.words}</span>
+          {soonLine.stop ? (
+            <Button variant="secondary" size="sm" onClick={() => draft.post && undoAboutToPost(draft.post, owner)}>
+              Don't post
+            </Button>
+          ) : null}
         </div>
       ) : offered.main === 'schedule' || offered.main === 'schedule_again' || post?.state === 'scheduled' ? (
         <ScheduleRow

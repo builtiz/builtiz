@@ -160,6 +160,16 @@ export function postingSoonWords(post: Pick<Post, 'network'>): string {
   return post.network === 'test' ? POSTING_SOON : `Posting on ${RULES[post.network].name} in ${POST_NOW_SECONDS} seconds.`;
 }
 
+/**
+ * The post's own line while it is about to be posted. Post now's message already counts down and offers Undo,
+ * so while it shows, the line is quiet and has no button of its own. A post that reached its time by itself
+ * has no message: its line keeps "Don't post".
+ */
+export function aboutToPostLine(post: Pick<Post, 'network'>, messageShown: boolean): { words: string; stop: boolean } {
+  const words = post.network === 'test' ? 'This will be posted in a few seconds.' : `Posting on ${RULES[post.network].name} in a few seconds.`;
+  return { words, stop: !messageShown };
+}
+
 /** A scheduled post this close to its time is about to be posted: the pane says so and offers Undo, not a time to change. */
 export const SOON_MS = (POST_NOW_SECONDS + 5) * 1000;
 const OVERDUE_MS = 60_000;

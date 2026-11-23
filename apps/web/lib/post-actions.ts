@@ -133,6 +133,8 @@ export function postingSoon(post: Post, owner: string | null, after: AfterSchedu
     });
     return;
   }
+  undoInMessage.add(post.id);
+  window.setTimeout(() => undoInMessage.delete(post.id), POST_NOW_SECONDS * 1000);
   say(postingSoonWords(post), {
     id: postNowToast(post.id),
     // From the press, not from this browser's clock against the API's time.
@@ -165,8 +167,13 @@ export function postingSoon(post: Post, owner: string | null, after: AfterSchedu
 
 const postNowToast = (postId: string) => `post-now-${postId}`;
 
+/** Posts whose Post now message still offers Undo. While it does, the post's own pane offers no second button. */
+const undoInMessage = new Set<string>();
+export const postNowMessageShown = (postId: string): boolean => undoInMessage.has(postId);
+
 /** Undo from the pane of a post about to be posted: the same as Undo on its message, which then goes. */
 export function undoAboutToPost(post: Post, owner: string | null): void {
+  undoInMessage.delete(post.id);
   toast.dismiss(postNowToast(post.id));
   undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS);
 }
