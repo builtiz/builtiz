@@ -207,8 +207,9 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                   >
                     {/* When first: it is what the person scans this list for. */}
                     <span className="text-xs font-semibold text-foreground">{rowWords(at, zone.shown, now)}</span>
-                    <span className="truncate font-semibold">{post.title || 'Untitled post'}</span>
-                    <span className="truncate text-ink-secondary">{post.excerpt}</span>
+                    {/* A post with no title is named by how it starts, as a draft is, so no two rows read the same. */}
+                    <span className="truncate font-semibold">{post.title || post.excerpt || 'Untitled post'}</span>
+                    {post.title ? <span className="truncate text-ink-secondary">{post.excerpt}</span> : null}
                     <span className="mt-1 flex flex-wrap items-center gap-1.5">
                       <StateBadge state={post.state} needsYou={needsYou(post)} />
                       {post.changed && post.state === 'scheduled' ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}

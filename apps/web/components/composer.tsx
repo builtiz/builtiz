@@ -1,5 +1,6 @@
 'use client';
 
+import { caretAtEnd, typedBeforeCode } from '../lib/early-text';
 import { ArrowLeft, ChevronDown, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -17,10 +18,10 @@ import { addressOf, backAddress, writeListAddress } from '../lib/calendar-addres
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
+import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { connectAddress, openConnectForm } from '../lib/connect-form';
-import { msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
+import { aboutToPostLine, msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
 import {
   ACCOUNTS_NOT_READ,
   ACCOUNTS_NOT_READ_NOW,
@@ -95,9 +96,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
   // The editor is shown only once the page runs in the browser. Before that the text is a stand-in that
-  // cannot be typed in, so nothing typed early can be lost.
+  // cannot be typed in. Once the page runs, and until the editor's code has arrived, the text is a plain text
+  // box bound to the draft: what is typed there is saved like any text, and the editor starts from it, with
+  // the cursor at the end if the box had it. Without it, keys typed in that gap were lost without a sign.
   const [inBrowser, setInBrowser] = useState(false);
-  useEffect(() => setInBrowser(true), []);
+  /** True while the plain text box holds the cursor, so the editor takes it over when it arrives. */
+  const earlyFocus = useRef(false);
+  const earlyBox = useRef<HTMLTextAreaElement>(null);
   const titleId = useId();
   const textId = useId();
   const countId = useId();
@@ -153,6 +158,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // Edits the post does not have yet keep the row with Update post in view, even in the last seconds. A post its
   // network asked Builtiz to wait with is not posted "in a few seconds": its own line says what it waits for.
   const aboutToPost = soon && !offered.changed && !waitsForNetwork(post);
+  const soonLine = aboutToPostLine(post ?? { network: 'test' }, post ? postNowMessageShown(post.id) : false);
   const [copying, setCopying] = useState(false);
   const [changingAccount, setChangingAccount] = useState(false);
   // Where the keyboard goes after Schedule and after Move to drafts: the pane's main button, else its date field.
@@ -303,6 +309,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   const changeText = useCallback((next: string) => saver.change({ text: next }), [saver]);
 
+  useEffect(() => {
+    // Text typed into the box the server drew, before this page's code ran, is the person's: keep it. Only text
+    // that differs from what the server drew counts as typed, so a draft's own text is never replaced by it.
+    const box = earlyBox.current;
+    const typed = typedBeforeCode(box);
+    if (typed !== null) changeText(typed);
+    if (box && document.activeElement === box) earlyFocus.current = true;
+    setInBrowser(true);
+    // Once, on the first run in the browser.
+  }, []);
+
   /**
    * The chip's choice. For a post not scheduled yet (a draft, a post scheduled again, a post on hold sent to
    * another account) it is where Schedule will send it: it is kept as this draft's own choice, and as the last
@@ -402,11 +419,30 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     );
   }
 
-  /** The draft's text as plain text, in the editor's place and size, until the editor is there. */
-  const standIn = (
-    <p aria-hidden="true" className={`min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] ${text ? '' : 'text-muted-foreground'}`}>
-      {text || 'Write what you want to say.'}
-    </p>
+  /** Until the editor's code has arrived: a plain text box in the editor's place and size, bound to the draft. */
+  const earlyEditor = (
+    <textarea
+      ref={earlyBox}
+      value={text}
+      onChange={(event) => changeText(event.target.value)}
+      onFocus={(event) => {
+        // Handed over from the box the server drew: the cursor goes after the last character, where typing was.
+        if (earlyFocus.current) {
+          const { start, end } = caretAtEnd(event.currentTarget.value);
+          event.currentTarget.setSelectionRange(start, end);
+        }
+        earlyFocus.current = true;
+      }}
+      onBlur={() => {
+        earlyFocus.current = false;
+      }}
+      autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current}
+      aria-labelledby={textId}
+      aria-describedby={countId}
+      placeholder="Write what you want to say."
+      rows={6}
+      className="block min-h-48 w-full resize-none bg-transparent p-0 text-lg leading-[1.55] outline-none placeholder:text-muted-foreground [overflow-wrap:anywhere]"
+    />
   );
 
   // Counted by the rules of the network the post goes to, which the API enforces too (lib/social-accounts.ts).
@@ -452,10 +488,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       {post && !aboutToPost ? <PostLine post={post} zone={zone.shown} /> : null}
       {aboutToPost ? (
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
-          <span>This will be posted in a few seconds.</span>
-          <Button variant="secondary" size="sm" onClick={() => draft.post && undoAboutToPost(draft.post, owner)}>
-            Don't post
-          </Button>
+          <span>{soonLine.words}</span>
+          {soonLine.stop ? (
+            <Button variant="secondary" size="sm" onClick={() => draft.post && undoAboutToPost(draft.post, owner)}>
+              Don't post
+            </Button>
+          ) : null}
         </div>
       ) : offered.main === 'schedule' || offered.main === 'schedule_again' || post?.state === 'scheduled' ? (
         <ScheduleRow
@@ -626,7 +664,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               {pane.text}
             </p>
           ) : inBrowser ? (
-            <Suspense fallback={standIn}>
+            <Suspense fallback={earlyEditor}>
               <PostEditor
                 key={draft.textReplacements}
                 initialText={text}
@@ -635,11 +673,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 placeholder="Write what you want to say."
                 labelledBy={textId}
                 describedBy={countId}
-                autoFocus={!draftId && draft.textReplacements === 0}
+                autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current}
               />
             </Suspense>
           ) : (
-            standIn
+            earlyEditor
           )}
         </div>
         {/* The count stays right under the text, where the eyes already are, and says whose limit it is. */}

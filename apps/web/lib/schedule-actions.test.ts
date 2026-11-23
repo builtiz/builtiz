@@ -2,7 +2,7 @@ import type { Post } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
 import { ownedBy, NotThisAccount } from './owned-work';
-import { PLACE_NOT_SHOWN, PLACE_NOT_SHOWN_NOW, changeAccount, changeAccountOnScreen, LONGEST_TIMER_MS, nextTimerWait, postingSoonWords, postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, heldInsteadOfPosting, placeAtPress, placed, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
+import { aboutToPostLine, PLACE_NOT_SHOWN, PLACE_NOT_SHOWN_NOW, changeAccount, changeAccountOnScreen, LONGEST_TIMER_MS, nextTimerWait, postingSoonWords, postNow, pressesMainButton, POSTING_SOON, NOT_POSTED_IN_DRAFTS, leavingSentence, unappliedOnLeaving, updateAfterLeaving, alreadyScheduledSentence, moveToDrafts, moveToTime, paneActions, postPane, refuseText, scheduledSentence, rowActions, scheduleDraft, heldInsteadOfPosting, placeAtPress, placed, undoMoveToDrafts, updateFromDraft, type ActionApi, type ActionDeps, msUntilSoon, SOON_MS } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
@@ -679,5 +679,13 @@ describe('an answer that arrives after another account signed in', () => {
     expect(await changeAccountOnScreen(deps, screen, post(), second)).toBe('Builtiz did not answer. The post was not changed. Try again.');
     expect(screen.shown).toEqual([]);
     expect(calls).toEqual([]);
+  });
+});
+
+describe('the line of a post that is about to be posted', () => {
+  it('is quiet while the Post now message offers Undo, and keeps its own button otherwise', () => {
+    expect(aboutToPostLine({ network: 'bluesky' }, true)).toEqual({ words: 'Posting on Bluesky in a few seconds.', stop: false });
+    expect(aboutToPostLine({ network: 'bluesky' }, false)).toEqual({ words: 'Posting on Bluesky in a few seconds.', stop: true });
+    expect(aboutToPostLine({ network: 'test' }, true)).toEqual({ words: 'This will be posted in a few seconds.', stop: false });
   });
 });
