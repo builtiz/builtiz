@@ -12,7 +12,7 @@ import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.
 import { smtpMailer } from './sign-in/mailer.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
-import { waitForDatabase } from './startup.js';
+import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
 
 /**
@@ -24,6 +24,7 @@ import { sweep } from './sweeper.js';
  */
 async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
+  refuseTransactionPooler(databaseUrl);
   const concurrency = Number(process.env.PUBLISH_CONCURRENCY ?? 10);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('PUBLISH_CONCURRENCY must be a whole number of 1 or more.');
   const paused = process.env.PUBLISHING_PAUSED === 'true';

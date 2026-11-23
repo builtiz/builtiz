@@ -45,3 +45,23 @@ export async function waitForDatabase({
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
 }
+
+/**
+ * The worker needs a session connection: pg-boss keeps one open. Supabase's transaction pooler (port 6543)
+ * is for the API only, so a worker given that address stops at once with a plain sentence, before any post
+ * is claimed. The address itself is never printed: it holds the password.
+ */
+export function refuseTransactionPooler(databaseUrl: string): void {
+  let port: string;
+  try {
+    port = new URL(databaseUrl).port;
+  } catch {
+    return; // Not a URL: the database client reports that itself.
+  }
+  if (port === '6543') {
+    throw new Error(
+      "The worker's DATABASE_URL points at the transaction pooler (port 6543). Give the worker the direct connection (port 5432); the pooler is for the API.",
+    );
+  }
+}
+
