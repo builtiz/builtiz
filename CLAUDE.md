@@ -8,6 +8,7 @@ Builtiz is the marketing platform for solo builders: it drafts posts in the buil
 2. **Decisions:** the Decision Register is the authority and wins every conflict: https://claude.ai/artifact/USS5XXCi3AwN7accdjqx7Y. Entry point: the Hub, https://claude.ai/artifact/CzyFwywqDkeT2n8EiXmeJQ. If you cannot open them, work from `docs/PROGRESS.md` and ask Chintan for any decision it does not record.
 3. **End:** update `docs/PROGRESS.md` with what changed and what comes next. When code changes something `docs/architecture.md` states, fix it in the same commit.
 4. **One session per phase:** a slice runs as four sessions (research, build, reviews, wrap-up), each handed over through a note. How, in `docs/slice-recipe.md`.
+5. **Token log (until 1 Dec 2026):** before a session closes, run `node scripts/session-tokens.mjs` and add its row to the Token Log. How, in `docs/slice-recipe.md`.
 
 ## Before you…
 
