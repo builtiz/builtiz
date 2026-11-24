@@ -71,7 +71,7 @@ function setUp(api: Partial<ActionApi> = {}) {
     }),
     changeSocialAccount: vi.fn(async (id, socialAccountId) => {
       calls.push(`account ${id} ${socialAccountId}`);
-      return post({ network: 'bluesky', socialAccount: { id: socialAccountId, network: 'bluesky', handle: 'demo.bsky.social', state: 'connected' } });
+      return post({ network: 'bluesky', socialAccount: { id: socialAccountId, network: 'bluesky', handle: 'demo.bsky.social', name: '', state: 'connected' } });
     }),
     ...api,
   };
@@ -413,7 +413,7 @@ describe('a post about to be posted', () => {
 });
 
 const BLUESKY = { id: 'sa-1', network: 'bluesky' as const };
-const account = (state: 'connected' | 'needs_reconnecting' | 'disconnected') => ({ id: 'sa-1', network: 'bluesky' as const, handle: 'demo.bsky.social', state });
+const account = (state: 'connected' | 'needs_reconnecting' | 'disconnected') => ({ id: 'sa-1', network: 'bluesky' as const, handle: 'demo.bsky.social', name: '', state });
 
 describe('a new draft scheduled before its first save', () => {
   it('is saved by the press, and scheduled under the id that save gave it', async () => {
@@ -628,7 +628,7 @@ describe('a timer for a post far ahead', () => {
 });
 
 describe('an answer that arrives after another account signed in', () => {
-  const second = { id: 'sa-2', network: 'bluesky' as const, handle: 'second.bsky.social', state: 'connected' as const };
+  const second = { id: 'sa-2', network: 'bluesky' as const, handle: 'second.bsky.social', name: '', state: 'connected' as const };
   const onScreen = (theirs: () => boolean) => {
     const shown: Array<string | null> = [];
     return { shown, show: (p: Post) => void shown.push(p.socialAccount?.id ?? null), stillTheirs: theirs };

@@ -60,6 +60,7 @@ const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   avatarUrl: null,
   state: 'connected',
   problem: null,
+  signInEndsAt: null,
   connectedAt: '2026-11-20T10:00:00Z',
   onHold: 0,
   ...more,
@@ -74,7 +75,7 @@ const post = (more: Partial<Post> = {}): Post => ({
   publishAt: '2026-11-23T17:00:00Z',
   postedAt: null,
   network: 'bluesky',
-  socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', state: 'connected' },
+  socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', name: '', state: 'connected' },
   url: null,
   problem: null,
   changed: false,
@@ -166,9 +167,9 @@ describe('what the connect form says for each problem', () => {
 
   it('is titled for what it does', () => {
     expect(formWords(formKind(null), '')).toEqual({ title: 'Connect Bluesky', button: 'Connect' });
-    expect(formWords(formKind(account({ state: 'needs_reconnecting' })), 'demo.bsky.social')).toEqual({ title: 'Reconnect @demo.bsky.social', button: 'Reconnect' });
-    expect(formWords(formKind(account({ state: 'connected' })), 'demo.bsky.social')).toEqual({ title: 'Reconnect @demo.bsky.social', button: 'Reconnect' });
-    expect(formWords(formKind(account({ state: 'disconnected' })), 'demo.bsky.social')).toEqual({ title: 'Connect @demo.bsky.social again', button: 'Connect' });
+    expect(formWords(formKind(account({ state: 'needs_reconnecting' })), '@demo.bsky.social')).toEqual({ title: 'Reconnect @demo.bsky.social', button: 'Reconnect' });
+    expect(formWords(formKind(account({ state: 'connected' })), '@demo.bsky.social')).toEqual({ title: 'Reconnect @demo.bsky.social', button: 'Reconnect' });
+    expect(formWords(formKind(account({ state: 'disconnected' })), '@demo.bsky.social')).toEqual({ title: 'Connect @demo.bsky.social again', button: 'Connect' });
   });
 });
 
@@ -303,7 +304,7 @@ describe('Disconnect', () => {
   });
 
   it('knows the number only from a Scheduled list read to its end', () => {
-    const rows = [post(), post({ id: 'p2' }), post({ id: 'p3', state: 'posting' }), post({ id: 'p4', network: 'test', socialAccount: null }), post({ id: 'p5', socialAccount: { id: 'sa-2', network: 'bluesky', handle: 'second.bsky.social', state: 'connected' } })];
+    const rows = [post(), post({ id: 'p2' }), post({ id: 'p3', state: 'posting' }), post({ id: 'p4', network: 'test', socialAccount: null }), post({ id: 'p5', socialAccount: { id: 'sa-2', network: 'bluesky', handle: 'second.bsky.social', name: '', state: 'connected' } })];
     expect(scheduledFor('sa-1', { complete: true, posts: rows }, NOW)).toBe(2);
     expect(scheduledFor('sa-1', { complete: false, posts: rows }, NOW)).toBeNull();
     expect(scheduledFor('sa-9', { complete: true, posts: rows }, NOW)).toBe(0);
@@ -312,9 +313,9 @@ describe('Disconnect', () => {
   });
 
   it('answers what happened', () => {
-    expect(disconnectedWords('demo.bsky.social', 3)).toBe('Disconnected @demo.bsky.social. 3 posts are on hold.');
-    expect(disconnectedWords('demo.bsky.social', 1)).toBe('Disconnected @demo.bsky.social. 1 post is on hold.');
-    expect(disconnectedWords('demo.bsky.social', 0)).toBe('Disconnected @demo.bsky.social.');
+    expect(disconnectedWords('@demo.bsky.social', 3)).toBe('Disconnected @demo.bsky.social. 3 posts are on hold.');
+    expect(disconnectedWords('@demo.bsky.social', 1)).toBe('Disconnected @demo.bsky.social. 1 post is on hold.');
+    expect(disconnectedWords('@demo.bsky.social', 0)).toBe('Disconnected @demo.bsky.social.');
   });
 });
 
@@ -390,7 +391,7 @@ describe('where a post goes', () => {
   });
 
   it('a post scheduled again goes back to its own account while that can be chosen, unless another was picked', () => {
-    const failed = post({ state: 'failed', socialAccount: { id: 'sa-2', network: 'bluesky', handle: 'second.bsky.social', state: 'connected' } });
+    const failed = post({ state: 'failed', socialAccount: { id: 'sa-2', network: 'bluesky', handle: 'second.bsky.social', name: '', state: 'connected' } });
     expect(placeFor(failed, [account(), second], none, 'd1')?.id).toBe('sa-2');
     expect(placeFor(failed, [account(), second], none, 'd1', 'sa-1')?.id).toBe('sa-1');
     expect(placeFor(failed, [account(), { ...second, state: 'needs_reconnecting' }], none, 'd1')?.id).toBe('sa-2');
@@ -402,7 +403,7 @@ describe('where a post goes', () => {
   });
 
   it('a post on hold stays on its account, unless a connected one was picked for it', () => {
-    const held = post({ state: 'on_hold', problem: 'needs_reconnecting', socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', state: 'needs_reconnecting' } });
+    const held = post({ state: 'on_hold', problem: 'needs_reconnecting', socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', name: '', state: 'needs_reconnecting' } });
     const accounts = [waiting, second];
     expect(sentElsewhere(held, accounts, null)).toBe(false);
     expect(sentElsewhere(held, accounts, 'sa-1')).toBe(false);
@@ -490,7 +491,7 @@ describe('the chip above the words', () => {
   });
 
   it('a post on hold opens its chip when another account is connected, so it can be sent there', () => {
-    const held = post({ state: 'on_hold', problem: 'needs_reconnecting', socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', state: 'needs_reconnecting' } });
+    const held = post({ state: 'on_hold', problem: 'needs_reconnecting', socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', name: '', state: 'needs_reconnecting' } });
     const waitingChip = view({ post: held, place: waiting, accounts: [waiting, second] });
     expect(waitingChip).toMatchObject({ ownPlace: true, account: { id: 'sa-1' }, waits: null });
     expect(waitingChip.choices.map((row) => row.id)).toEqual(['sa-1', 'sa-2']);
@@ -524,7 +525,7 @@ describe('the count under the text', () => {
     expect(networkOf(post({ state: 'failed', network: 'test', socialAccount: null }), account())).toBe('bluesky');
     expect(networkOf(post({ state: 'failed' }), null)).toBe('test');
     // On hold, waiting for its account: its own network. Past its time, with the account back: the chosen one.
-    expect(networkOf(post({ state: 'on_hold', socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', state: 'needs_reconnecting' } }), null)).toBe('bluesky');
+    expect(networkOf(post({ state: 'on_hold', socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', name: '', state: 'needs_reconnecting' } }), null)).toBe('bluesky');
     expect(networkOf(post({ state: 'on_hold' }), null)).toBe('test');
     // On hold and set to another account: that account's rules.
     expect(networkOf(post({ state: 'on_hold', network: 'test', socialAccount: null }), account(), true)).toBe('bluesky');
@@ -566,7 +567,7 @@ describe('the count under the text', () => {
 });
 
 describe('what a post says about itself', () => {
-  const held = (state: 'connected' | 'needs_reconnecting' | 'disconnected', problem: Post['problem']) => post({ state: 'on_hold', problem, socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', state } });
+  const held = (state: 'connected' | 'needs_reconnecting' | 'disconnected', problem: Post['problem']) => post({ state: 'on_hold', problem, socialAccount: { id: 'sa-1', network: 'bluesky', handle: 'demo.bsky.social', name: '', state } });
 
   it('on hold: names the reason beside the badge, says nothing was posted, and offers the button that opens the form', () => {
     expect(postLine(held('needs_reconnecting', 'needs_reconnecting'))).toEqual({
@@ -643,5 +644,17 @@ describe('what a post says about itself', () => {
     expect(rowNote(held('connected', null))).toBe('Its time passed. Nothing was posted.');
     // A scheduled post its network asked Builtiz to wait with carries a short note.
     expect(rowNote(post({ problem: 'limited' }))).toBe('Waiting for Bluesky');
+  });
+});
+
+describe('a post LinkedIn cannot be asked about', () => {
+  it('asks the person, with the two answers, and says "Needs you"', async () => {
+    const { postLine, needsYou, rowNote } = await import('./social-accounts');
+    const post = { state: 'checking' as const, network: 'linkedin' as const, socialAccount: { id: 'x', network: 'linkedin' as const, handle: '', name: 'Maya Chen', state: 'connected' as const }, problem: 'unclear' as const, url: null };
+    expect(postLine(post)).toMatchObject({ words: "Builtiz couldn't tell if this reached LinkedIn. Check your profile there.", settle: { yes: "It's on LinkedIn", no: "It's not there" } });
+    expect(needsYou(post)).toBe(true);
+    expect(rowNote(post)).toBe('Check LinkedIn');
+    expect(needsYou({ ...post, problem: null })).toBe(false);
+    expect(postLine({ ...post, problem: null }).settle).toBeUndefined();
   });
 });

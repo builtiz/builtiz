@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { createDraft, newId, readDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
-import { cancelPost, changePostSocialAccount, changePostTime, readPost, restorePost, schedulePost, sentenceOf, updatePost } from './posts-api';
+import { cancelPost, changePostSocialAccount, changePostTime, readPost, restorePost, schedulePost, sentenceOf, settlePost, updatePost } from './posts-api';
 import { createMoveGuard, guardedMove, undoMove, type MoveScreen } from './calendar-moves';
 import { offerUndo } from './undo-offers';
 import { isNotFound } from './drafts-api';
@@ -293,7 +293,7 @@ export async function moveOnCalendar(post: PostSummary, at: number, zone: string
  * The rule is plain code (lib/schedule-actions.ts `changeAccountOnScreen`): an answer that arrives after
  * another account signed in here touches no list.
  */
-export function changeAccountShown(post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'state'>, owner: string | null): Promise<string | null> {
+export function changeAccountShown(post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>, owner: string | null): Promise<string | null> {
   return changeAccountOnScreen(actionsFor(owner), { show: (shown) => changed(shown, owner), stillTheirs: () => stillTheirs(owner) }, post, account);
 }
 
@@ -309,6 +309,21 @@ export async function rereadOpenPost(socialAccountId: string, owner: string | nu
     changed(await api.read(open.id), owner);
   } catch {
     // Not read: the lists read themselves again, and the pane shows the post the next time it is opened.
+  }
+}
+
+/**
+ * The person's answer when Builtiz could not tell whether a post reached its network (LinkedIn cannot be asked):
+ * "It's on LinkedIn" marks it posted, "It's not there" marks it failed, so it can be scheduled again. The pane
+ * and the lists show the answer at once. For the account the press was made for only.
+ */
+export async function settleShown(post: Post, posted: boolean, network: string, owner: string | null): Promise<void> {
+  const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { settle: (id: string, answer: boolean) => settlePost(id, answer, owner) });
+  try {
+    changed(await api.settle(post.id, posted), owner);
+    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Pick a time and schedule it again.');
+  } catch (problem) {
+    failureToast(sentenceOf(problem, 'Builtiz could not save your answer. Nothing was changed. Try again in 1 minute.'));
   }
 }
 

@@ -103,6 +103,9 @@ const isMoved = (value: unknown): value is { draftId: string } =>
 /** Move to drafts. Answers the draft the post came from. */
 export const cancelPost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}/cancel`, { method: 'POST' }, account), isMoved);
 
+/** The person's answer when Builtiz could not tell whether a post reached its network: it is there, or it is not. */
+export const settlePost = async (id: string, posted: boolean, account?: string | null) => readAs(await send(`posts/${id}/settle`, { method: 'POST', body: { posted } }, account), isPost);
+
 /** Undo of Move to drafts. */
 export const restorePost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}/restore`, { method: 'POST' }, account), isPost);
 

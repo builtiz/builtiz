@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, disconnectSocialAccount, listSocialAccounts, moveTestNetworkPosts, refusalOf, SocialAccountsProblem, undoTestNetworkPostsMove } from './social-accounts-api';
 
 const ID = '11111111-2222-4333-8444-555555555555';
-const account = { id: ID, network: 'bluesky', handle: 'demo.bsky.social', name: 'Demo', avatarUrl: null, state: 'connected', problem: null, connectedAt: '2026-11-20T10:00:00Z', onHold: 0 };
+const account = { id: ID, network: 'bluesky', handle: 'demo.bsky.social', name: 'Demo', avatarUrl: null, state: 'connected', problem: null, signInEndsAt: null,
+  connectedAt: '2026-11-20T10:00:00Z', onHold: 0 };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 function answerWith(response: Response | Error) {
@@ -81,9 +82,9 @@ describe('Connect', () => {
 
 describe('the other calls', () => {
   it('read the list, checked against the shared shape', async () => {
-    answerWith(json(200, { accounts: [account], turnedOn: true, onTestNetwork: 3 }));
+    answerWith(json(200, { accounts: [account], turnedOn: true, offered: ['bluesky'], onTestNetwork: 3 }));
     expect(await listSocialAccounts('acc-1')).toMatchObject({ accounts: [{ id: ID }], onTestNetwork: 3 });
-    answerWith(json(200, { accounts: [{ id: ID }], turnedOn: true, onTestNetwork: 3 }));
+    answerWith(json(200, { accounts: [{ id: ID }], turnedOn: true, offered: ['bluesky'], onTestNetwork: 3 }));
     await expect(listSocialAccounts('acc-1')).rejects.toBeInstanceOf(SocialAccountsProblem);
     answerWith(new Error('offline'));
     await expect(listSocialAccounts('acc-1')).rejects.toMatchObject({ status: 0 });
@@ -148,7 +149,7 @@ describe('a connect that got no answer', () => {
   const row = (more: Partial<Row> = {}): Row => ({ ...(account as Row), ...more });
   const isIt = (one: Row) => one.id === ID;
   const input = { handle: 'demo', appPassword: 'abcd-efgh-ijkl-mnop' };
-  const listOf = (accounts: Row[]) => async () => ({ accounts, turnedOn: true, onTestNetwork: 0 });
+  const listOf = (accounts: Row[]) => async () => ({ accounts, turnedOn: true, offered: ['bluesky' as const], onTestNetwork: 0 });
   const noAnswer = async () => Promise.reject(new ConnectRefused('not_known'));
 
   it('worked when the account is connected now and was not before', () => {

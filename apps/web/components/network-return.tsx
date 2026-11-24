@@ -1,0 +1,63 @@
+'use client';
+
+import type { SocialNetwork } from '@builtiz/contracts';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useRef } from 'react';
+import { refreshCalendar } from '../lib/calendar-store';
+import { newTimesButton } from '../lib/missed-posts';
+import { connectedBackWords, readReturn, refusedBackWords, returnPathOf } from '../lib/network-sign-in';
+import { goToNetworkSignIn } from '../lib/network-sign-in-go';
+import { refreshPostLists } from '../lib/posts-store';
+import { theSession } from '../lib/session-store';
+import { loadSocialAccounts, socialAccountsRead } from '../lib/social-accounts-store';
+import { giveNewTimesNow } from '../lib/social-post-actions';
+import { useTimeZone } from '../lib/time-zone';
+import { failureToast, say } from '../lib/toasts';
+
+/** How long the message about posts that need a new time stays: long enough to read and to press its button. */
+const NEW_TIMES_MS = 30_000;
+
+/**
+ * When the person comes back from a network's own sign-in page (LinkedIn), the address says what happened
+ * (lib/network-sign-in.ts `readReturn`). This says it once, as a message, reads the social accounts again, and
+ * puts the address back to the page's own, so a reload or Back never says it twice. It sits in the frame of every
+ * screen: the person comes back to the place they left from.
+ */
+export function NetworkReturn() {
+  const params = useSearchParams();
+  const path = usePathname();
+  const router = useRouter();
+  const zone = useTimeZone().shown;
+  const said = useRef<string | null>(null);
+  const search = params.toString();
+
+  useEffect(() => {
+    const returned = readReturn(search);
+    if (!returned || said.current === search) return;
+    said.current = search;
+    router.replace(returnPathOf({ pathname: path, search: `?${search}` }), { scroll: false });
+    if (returned.kind === 'refused') {
+      const words = refusedBackWords(returned.network, returned.problem);
+      if (words.tryAgain) {
+        say(words.words, { duration: NEW_TIMES_MS, action: { label: 'Try again', onClick: () => void goToNetworkSignIn(returned.network as SocialNetwork, null) } });
+      } else failureToast(words.words);
+      return;
+    }
+    const owner = theSession().account();
+    loadSocialAccounts(true);
+    refreshPostLists();
+    refreshCalendar();
+    void socialAccountsRead().then((state) => {
+      const account = state?.accounts.find((row) => row.id === returned.accountId);
+      if (!account) return;
+      const words = connectedBackWords(account, returned, zone, Date.now());
+      say(
+        words.words,
+        words.newTimes ? { duration: NEW_TIMES_MS, action: { label: newTimesButton(returned.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone, { accountId: account.id }) } } : {},
+      );
+    });
+    // Only when the address changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+  return null;
+}

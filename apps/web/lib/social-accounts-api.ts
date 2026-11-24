@@ -1,6 +1,6 @@
 /** Calls to the social accounts API through the web app's proxy, with every answer checked against the shared shapes. */
 
-import { CONNECT_PROBLEMS, isConnected, isSocialAccounts, type Connected, type SocialAccount, type SocialAccounts } from '@builtiz/contracts';
+import { CONNECT_PROBLEMS, isConnected, isConnectStart, isSocialAccounts, type Connected, type ConnectStart, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { currentAccount } from './current-account';
 import { ACCOUNT_HEADER } from './drafts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -135,6 +135,13 @@ const isOnHold = (value: unknown): value is { onHold: number } => typeof value =
 const isMoved = (value: unknown): value is { moved: number } => typeof value === 'object' && value !== null && typeof (value as { moved?: unknown }).moved === 'number';
 
 /** Disconnect. Answers how many of its posts went on hold. */
+/**
+ * Starts a connect (or a reconnect, with `socialAccountId`) on a network that signs people in on its own page.
+ * Answers the address of that page; the caller sends the browser there. `returnPath`: the page to come back to.
+ */
+export const startNetworkSignIn = async (network: SocialNetwork, socialAccountId: string | null, returnPath: string, account?: string | null): Promise<ConnectStart> =>
+  readAs(await send(`/${network}/start`, { method: 'POST', body: { socialAccountId, returnPath } }, account), isConnectStart);
+
 export const disconnectSocialAccount = async (id: string, account?: string | null) => readAs(await send(`/${id}`, { method: 'DELETE' }, account), isOnHold);
 
 /** What the move answers: how many posts moved, and the value its Undo sends back (null: nothing to undo, or too many posts for an Undo). */

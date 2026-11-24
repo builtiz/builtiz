@@ -23,11 +23,12 @@ const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   avatarUrl: null,
   state: 'connected',
   problem: null,
+  signInEndsAt: null,
   connectedAt: '2026-11-20T10:00:00Z',
   onHold: 0,
   ...more,
 });
-const answerOf = (accounts: SocialAccount[], more: Partial<SocialAccounts> = {}): SocialAccounts => ({ accounts, turnedOn: true, onTestNetwork: 0, ...more });
+const answerOf = (accounts: SocialAccount[], more: Partial<SocialAccounts> = {}): SocialAccounts => ({ accounts, turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, ...more });
 const heldPost = (accountId: string, state: 'needs_reconnecting' | 'disconnected' | 'connected'): PostSummary => ({
   id: `p-${accountId}`,
   draftId: 'd1',
@@ -37,7 +38,7 @@ const heldPost = (accountId: string, state: 'needs_reconnecting' | 'disconnected
   publishAt: '2026-11-23T17:00:00Z',
   postedAt: null,
   network: 'bluesky',
-  socialAccount: { id: accountId, network: 'bluesky', handle: 'demo.bsky.social', state },
+  socialAccount: { id: accountId, network: 'bluesky', handle: 'demo.bsky.social', name: '', state },
   url: null,
   problem: 'needs_reconnecting',
   changed: false,

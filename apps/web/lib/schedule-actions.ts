@@ -293,9 +293,9 @@ export interface AccountScreen {
  * shows as it was, and the API's sentence is answered. Null when done. Nothing is put on screen, neither the
  * answer nor the put-back, once another account is signed in: one account's posts never enter another's lists.
  */
-export async function changeAccountOnScreen(deps: ActionDeps, screen: AccountScreen, post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'state'>): Promise<string | null> {
+export async function changeAccountOnScreen(deps: ActionDeps, screen: AccountScreen, post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>): Promise<string | null> {
   if (!screen.stillTheirs()) return deps.sentenceOf(new NotThisAccount(), `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`);
-  screen.show({ ...post, network: account.network, socialAccount: { id: account.id, network: account.network, handle: account.handle, state: account.state } });
+  screen.show({ ...post, network: account.network, socialAccount: { id: account.id, network: account.network, handle: account.handle, name: account.name, state: account.state } });
   const result = await changeAccount(deps, post.id, account.id);
   if (!screen.stillTheirs()) return result.ok ? null : result.message;
   if (!result.ok) {

@@ -41,7 +41,7 @@ export interface Call {
 
 export type Plan =
   | { kind: 'refuse'; status: number; message: string }
-  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'all' };
+  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'all' };
 
 /**
  * The parts of the address a list passes on. The drafts list takes search words and a page mark; the posts list
@@ -50,16 +50,20 @@ export type Plan =
 export const SEARCH_NAMES = {
   'drafts-list': ['q', 'after'],
   'posts-list': ['view', 'after', 'q', 'from', 'to'],
+  // The return from a network's sign-in page: its code and state, or why the person did not finish.
+  'connect-return': ['code', 'state', 'error'],
 } as const;
 
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
 const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this draft. It may have been deleted." };
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
 const SOCIAL_ACCOUNT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this social account. Nothing was changed." };
-/** The networks a social account can be connected on, each with its own form. */
+/** The networks a social account can be connected on with a form here. */
 const CONNECT_NETWORKS = new Set(['bluesky']);
+/** The networks that sign people in on their own page: a start, and the return the network sends the browser to. */
+const SIGN_IN_PAGE_NETWORKS = new Set(['linkedin']);
 /** What a post can be asked to do, each by POST. */
-const POST_ACTIONS = new Set(['update', 'cancel', 'restore']);
+const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
 const OTHER_SITE: Plan = { kind: 'refuse', status: 403, message: NOT_THROUGH_THE_APP };
 const NOT_JSON: Plan = { kind: 'refuse', status: 415, message: 'Builtiz reads only JSON here, so nothing was changed. Send the body as a JSON object.' };
@@ -126,6 +130,14 @@ function route(method: string, path: string[]): Plan {
     }
     // The list: one read, with no part of the address passed on.
     if (first === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/social-accounts', hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
+    // A network's own sign-in page: Connect starts there (a call of this app's pages), and the network sends the
+    // browser back to the return, a page load from that network's site. The return changes nothing without the
+    // one-time start this person made, so it is passed on as a load from another site, like the sign-in's own.
+    if (SIGN_IN_PAGE_NETWORKS.has(first)) {
+      if (action === 'start' && method === 'POST') return { kind: 'forward', path: `/api/social-accounts/${first}/start`, hasBody: true, search: 'none' };
+      if (action === 'return' && method === 'GET') return { kind: 'forward', path: `/api/social-accounts/${first}/return`, hasBody: false, search: 'connect-return' };
+      return SOCIAL_ACCOUNT_NOT_FOUND;
+    }
     // Connect and Reconnect, by the network's name. Only the networks this app has a form for.
     if (CONNECT_NETWORKS.has(first)) {
       return method === 'POST' && action === undefined ? { kind: 'forward', path: `/api/social-accounts/${first}`, hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;

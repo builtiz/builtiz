@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronDown, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from 'react';
+import { RULES } from '@builtiz/connectors/rules';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -18,7 +19,7 @@ import { addressOf, backAddress, writeListAddress } from '../lib/calendar-addres
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
+import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving, settleShown } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { connectAddress, openConnectForm } from '../lib/connect-form';
 import { aboutToPostLine, msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
@@ -716,7 +717,7 @@ function AccountChip({
   onChoose,
 }: {
   network: Post['network'];
-  account: Pick<SocialAccount, 'id' | 'handle'> | null;
+  account: Pick<SocialAccount, 'id' | 'handle' | 'name'> | null;
   /** The address of the account's picture, when the list in memory has a usable one (lib/account-picture.ts). */
   picture: string | null;
   choices: SocialAccount[];
@@ -783,6 +784,13 @@ function AccountChip({
 function PostLine({ post, zone }: { post: Post; zone: string }) {
   const now = Date.now();
   const line = postLine(post);
+  const [owner] = useState(() => theSession().account());
+  const [settling, setSettling] = useState(false);
+  const settle = (posted: boolean) => {
+    if (settling) return;
+    setSettling(true);
+    void settleShown(post, posted, RULES[post.network].name, owner).finally(() => setSettling(false));
+  };
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
       {/* The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9). */}
@@ -801,6 +809,16 @@ function PostLine({ post, zone }: { post: Post; zone: string }) {
         <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={() => openConnectForm(line.action ? line.action.accountId : null)}>
           {line.action.label}
         </Button>
+      ) : null}
+      {line.settle ? (
+        <span className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={settling || undefined} onClick={() => settle(true)}>
+            {line.settle.yes}
+          </Button>
+          <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={settling || undefined} onClick={() => settle(false)}>
+            {line.settle.no}
+          </Button>
+        </span>
       ) : null}
     </div>
   );

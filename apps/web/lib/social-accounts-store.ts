@@ -1,6 +1,6 @@
 'use client';
 
-import type { PostSummary, SocialAccount } from '@builtiz/contracts';
+import type { PostSummary, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { useSyncExternalStore } from 'react';
 import { currentAccount } from './current-account';
 import { whenPostsSeen } from './posts-seen';
@@ -20,11 +20,13 @@ export interface SocialAccountsState {
   accounts: SocialAccount[];
   /** False on a copy of Builtiz that cannot keep sign-ins: nothing can be connected there. */
   turnedOn: boolean;
+  /** The networks this copy of Builtiz can connect. */
+  offered: SocialNetwork[];
   /** How many scheduled posts go to the test network. */
   onTestNetwork: number;
 }
 
-const start = (): SocialAccountsState => ({ owner: null, status: 'idle', accounts: [], turnedOn: true, onTestNetwork: 0 });
+const start = (): SocialAccountsState => ({ owner: null, status: 'idle', accounts: [], turnedOn: true, offered: ['bluesky'], onTestNetwork: 0 });
 let state: SocialAccountsState = start();
 const SERVER_STATE = state;
 const listeners = new Set<() => void>();
@@ -77,7 +79,7 @@ export function loadSocialAccounts(quiet = false): void {
     (answer) => {
       // An answer for an account that is no longer the one signed in here is not theirs to see.
       if (mine !== asked || currentAccount() !== owner) return;
-      set({ owner, status: 'ready', accounts: answer.accounts, turnedOn: answer.turnedOn, onTestNetwork: answer.onTestNetwork });
+      set({ owner, status: 'ready', accounts: answer.accounts, turnedOn: answer.turnedOn, offered: answer.offered, onTestNetwork: answer.onTestNetwork });
     },
     () => {
       if (mine !== asked || currentAccount() !== owner) return;
@@ -154,6 +156,8 @@ function subscribe(listener: () => void): () => void {
 
 export const subscribeForTest = subscribe;
 export const readForTest = (): SocialAccountsState => state;
+/** The list as it is now, outside a screen (a press that must know an account's network). */
+export const socialAccountsNow = (): SocialAccountsState => state;
 
 export function useSocialAccounts(): SocialAccountsState {
   return useSyncExternalStore(subscribe, () => state, () => SERVER_STATE);
