@@ -761,6 +761,25 @@ describe("a network's own words (a version) are the person's words", () => {
     expect(server.drafts.get('a')?.versions).toEqual({ bluesky: 'b' });
   });
 
+  it('Undo of "Use the shared words again" sends the version back, after the removal was saved or before', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', versions: { bluesky: 'mine' } });
+    await saver.open('a');
+    saver.change({ versions: {} });
+    await settle(800);
+    expect(server.drafts.get('a')?.versions).toEqual({});
+    saver.change({ versions: { bluesky: 'mine' } });
+    await settle(800);
+    expect(server.drafts.get('a')?.versions).toEqual({ bluesky: 'mine' });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', versions: { bluesky: 'mine' } });
+
+    // Undo before the removal's save went out: nothing to send, the version was never taken away at the API.
+    saver.change({ versions: {} });
+    saver.change({ versions: { bluesky: 'mine' } });
+    await settle(800);
+    expect(server.drafts.get('a')?.versions).toEqual({ bluesky: 'mine' });
+  });
+
   it('a version taken away is sent once as null, so the network posts the shared words again', async () => {
     const { saver, server } = setup();
     server.put({ id: 'a', text: 'shared', versions: { bluesky: 'b', linkedin: 'l' } });

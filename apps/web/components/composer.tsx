@@ -5,7 +5,7 @@ import { ArrowLeft, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-import type { Post, SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import { UNDO_SECONDS, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
@@ -375,7 +375,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (removed === null) return;
       saver.change({ versions: rest });
       setTab('shared');
+      // As long as every other Undo: the short default went before a person could reach the button (24 Nov).
       say(sharedAgainWords(network), {
+        duration: UNDO_SECONDS * 1000,
         action: {
           label: 'Undo',
           onClick: () => {
