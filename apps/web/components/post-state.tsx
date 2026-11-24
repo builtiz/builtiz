@@ -44,10 +44,10 @@ export const STATE_DOT: Record<PostState, string> = {
   on_hold: 'bg-needs-you-foreground',
 };
 
-/** The glossary's word for a post only the person can settle: one on hold whose time passed (lib/social-accounts.ts `needsYou`). */
+/** The glossary's word for a post only the person can settle: one on hold whose time passed, or one LinkedIn could not be asked about (lib/social-accounts.ts `needsYou`). */
 export const NEEDS_YOU = 'Needs you';
 
 /** A post's state in words, as a badge. `needsYou`: a post on hold past its time says "Needs you", so two kinds of waiting never look the same. */
 export function StateBadge({ state, needsYou = false }: { state: PostState; needsYou?: boolean }) {
-  return <Badge variant={STATE_TONE[state]}>{needsYou ? NEEDS_YOU : STATE_WORDS[state]}</Badge>;
+  return <Badge variant={needsYou ? 'needs-you' : STATE_TONE[state]}>{needsYou ? NEEDS_YOU : STATE_WORDS[state]}</Badge>;
 }

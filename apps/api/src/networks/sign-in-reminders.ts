@@ -86,34 +86,35 @@ export async function remindSignInsEnding(db: Database, mailer: Mailer, appUrl: 
         .from(memberships)
         .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
         .where(and(eq(memberships.accountId, row.accountId), inArray(memberships.role, ['owner'])));
+      // Each owner on their own: one address that fails never stops the others. Sent to nobody: the reminder is
+      // given back, so the next sweep tries again. Sent to someone: it stays claimed, so no one gets it twice.
       let sentHere = 0;
-      try {
-        for (const owner of owners) {
+      for (const owner of owners) {
+        try {
           await mailer.send(
             signInEndsEmail({
-            to: owner.email,
-            network: row.network,
-            handle: row.handle,
-            name: row.name,
-            endsAt,
-            timeZone,
-            after: after?.total ?? 0,
-            link: `${appUrl}/social-accounts?reconnect=${row.id}`,
-          }),
+              to: owner.email,
+              network: row.network,
+              handle: row.handle,
+              name: row.name,
+              endsAt,
+              timeZone,
+              after: after?.total ?? 0,
+              link: `${appUrl}/social-accounts?reconnect=${row.id}`,
+            }),
           );
           sent += 1;
           sentHere += 1;
+        } catch (error) {
+          console.error(`[social-accounts] a reminder before a sign-in ends was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
         }
-      } catch (error) {
-        // Sent to nobody: the reminder is given back, so the next sweep tries again. Sent to someone already: it
-        // stays claimed, so no one gets it twice. Other accounts go on either way.
-        if (sentHere === 0)
-          await db
+      }
+      if (sentHere === 0 && owners.length > 0) {
+        await db
           .update(socialAccounts)
           .set({ signInReminder: row.signInReminder })
           .where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.signInReminder, due)))
           .catch(() => undefined);
-        console.error(`[social-accounts] a reminder before a sign-in ends was not sent, and will be tried again: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
       }
     }
   } catch (error) {

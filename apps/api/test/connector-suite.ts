@@ -174,6 +174,8 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const id = await newPost(account);
       harness.next('lost_reply');
       expect(await publishPost(deps, id)).toBe('unconfirmed');
+      // Where the network cannot be asked, the person is asked at once; elsewhere the check settles it.
+      expect((await row(id)).problem).toBe(exact() ? null : 'unclear');
       expect(await publishPost(deps, id)).toBe('skipped');
       const checked = await checkPost(deps, id);
       const post = await row(id);

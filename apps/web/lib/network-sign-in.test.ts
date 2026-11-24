@@ -43,10 +43,10 @@ describe('connecting on the network\'s own page', () => {
 
   it('reads what the address says happened', () => {
     expect(readReturn(`?connected=${ID}&again=2&held=1`)).toEqual({ kind: 'connected', accountId: ID, scheduledAgain: 2, stillOnHold: 1 });
-    expect(readReturn('?connect=linkedin&problem=canceled')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'canceled' });
-    expect(readReturn('?connect=linkedin&problem=made_up')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'other' });
+    expect(readReturn('?network=linkedin&problem=canceled')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'canceled' });
+    expect(readReturn('?network=linkedin&problem=made_up')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'other' });
     expect(readReturn('?connected=not-an-id')).toBeNull();
-    expect(readReturn('?connect=test&problem=canceled')).toBeNull();
+    expect(readReturn('?network=test&problem=canceled')).toBeNull();
     expect(readReturn('?post=1')).toBeNull();
     expect(readReturn(`?connected=${ID}&again=-4&held=x`)).toMatchObject({ scheduledAgain: 0, stillOnHold: 0 });
   });
@@ -84,5 +84,13 @@ describe('the end of a sign-in', () => {
     expect(endsSoonBanner([linkedin()], ZONE, NOW)).toBeNull();
     const banner = endsSoonBanner([linkedin({ id: 'a', signInEndsAt: days(6) }), linkedin({ id: 'b', name: 'Sam', signInEndsAt: days(2) })], ZONE, NOW);
     expect(banner).toEqual({ words: 'LinkedIn asks you to sign in again by Wed, Nov 25, 10:00 AM, so Builtiz can keep posting as Sam.', accountId: 'b' });
+  });
+});
+
+describe('the return never opens another form', () => {
+  it('uses no part of the address that Social accounts reads to open the Bluesky form', async () => {
+    const { RETURN_NAMES } = await import('./network-sign-in');
+    expect(RETURN_NAMES).not.toContain('connect');
+    expect(RETURN_NAMES).not.toContain('reconnect');
   });
 });

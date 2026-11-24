@@ -131,6 +131,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         const marked = networks.keys ? await markNeedsReconnecting(db, ready.account.id, outcome.problem, { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting) : true;
         if (!marked) throw new SendError('not_sent', 'the sign-in was replaced while this post was being sent');
       }
+      // A network that cannot be asked (LinkedIn): only the person can say whether it posted, so they are asked now.
+      if (outcome.kind === 'unknown' && ready.connector.rules.check === 'none') throw new SendError('unknown', outcome.detail, undefined, { problem: 'unclear' });
       throw fail(outcome);
     },
 

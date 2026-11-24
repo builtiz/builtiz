@@ -132,6 +132,18 @@ export async function startLinkedInStandIn(options: { port?: number; clientId?: 
       }
       if (url.pathname === '/image.png') return send(res, 200, PNG, { 'content-type': 'image/png' });
       if (url.pathname === '/ledger') return send(res, 200, { posts: stand.posts, creates: stand.creates });
+      // Controls, for a test or a person trying the demo from another process: what the next create does, or
+      // that every sign-in stops working.
+      if (url.pathname === '/control/next' && req.method === 'POST') {
+        const step = url.searchParams.get('step') as LinkedInCreateStep | null;
+        if (!step || !['ok', 'lost_reply', 'error_unsent', 'revoked', 'limited', 'refused', 'forbidden'].includes(step)) return send(res, 400, { message: 'unknown step' });
+        stand.next(step);
+        return send(res, 200, { next: step });
+      }
+      if (url.pathname === '/control/revoke' && req.method === 'POST') {
+        stand.revokeAll();
+        return send(res, 200, { revoked: true });
+      }
 
       if (url.pathname === '/oauth/v2/authorization' && req.method === 'GET') {
         const redirectUri = url.searchParams.get('redirect_uri') ?? '';

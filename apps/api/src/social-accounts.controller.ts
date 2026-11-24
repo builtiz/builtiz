@@ -166,7 +166,7 @@ export class SocialAccountsController {
     if (result.kind === 'connected') {
       return back(returnPath, { connected: result.row.id, again: String(result.scheduledAgain), held: String(result.stillOnHold) });
     }
-    return back(returnPath, { connect: network, problem: result.kind === 'refused' ? result.problem : 'network_unreachable' });
+    return back(returnPath, { network, problem: result.kind === 'refused' ? result.problem : 'network_unreachable' });
   }
 
   /** Disconnect. Its scheduled posts go on hold and are kept; connecting the same account again schedules them. */

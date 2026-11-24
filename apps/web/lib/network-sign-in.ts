@@ -37,7 +37,7 @@ export function returnPathOf(location: { pathname: string; search: string }): st
 }
 
 /** The parts of the address the API adds when it sends the person back. */
-export const RETURN_NAMES = ['connected', 'again', 'held', 'connect', 'problem'] as const;
+export const RETURN_NAMES = ['connected', 'again', 'held', 'network', 'problem'] as const;
 
 export type Returned =
   | { kind: 'connected'; accountId: string; scheduledAgain: number; stillOnHold: number }
@@ -52,7 +52,7 @@ export function readReturn(search: string): Returned | null {
   };
   const connected = params.get('connected');
   if (connected && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
-  const network = params.get('connect');
+  const network = params.get('network');
   const problem = params.get('problem');
   if (network && network in RULES && network !== 'test' && problem) {
     const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'network_unreachable'];
