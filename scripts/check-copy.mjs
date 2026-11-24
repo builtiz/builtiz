@@ -14,6 +14,13 @@ const root = process.cwd();
 const CATALOGUE = 'packages/messages/locales/en'; // the localization design sets this
 const JSX_DIRS = ['apps/web/app', 'apps/web/components'];
 const API_DIRS = ['apps/api/src'];
+// Sentences people see that live in plain code: the web app's rules and words (lib/), and the API's emails and
+// refusals. A string counts as a sentence when it has 3 words or more, starts with a capital letter or a
+// placeholder, and ends with ".", "?" or "…". Files whose name holds "email" or "reminder" are emails. In the API
+// only emails and controllers hold words people see; the rest speak to whoever runs the copy (logs, scripts).
+// Text given to an Error, `super(…)` or the console is for developers and is not read.
+const SENTENCE_DIRS = ['apps/web/lib', 'apps/api/src'];
+const PEOPLE_FILES = /(^|[\\/])apps[\\/]web[\\/]lib[\\/]|(email|reminder|controller)[^\\/]*\.ts$/;
 const PROPER_NOUNS = new Set(['Builtiz', 'X', 'LinkedIn', 'Bluesky', 'GitHub']);
 
 const errors = [];
@@ -224,6 +231,23 @@ if (ts) {
           else checkText(where, 'api.errors', text);
         }
       }
+      ts.forEachChild(n, visit);
+    };
+    visit(src);
+  }
+
+  // 5. Sentences in plain code (see SENTENCE_DIRS). Comments are not read; strings in tests are not either.
+  const isSentence = (t) => /^(\{value\}|[A-Z0-9"“])/.test(t) && /[.?…]["”]?$/.test(t) && words(t).length >= 3 && !/^[A-Z_]+$/.test(t);
+  for (const file of SENTENCE_DIRS.flatMap((d) => walk(join(root, d), '.ts'))) {
+    if (/\.(test|spec)\.ts$/.test(file) || file.endsWith('.d.ts') || !PEOPLE_FILES.test(relative(root, file))) continue;
+    const src = parse(file, ts.ScriptKind.TS);
+    const key = /email|reminder/i.test(file) ? 'email.text' : 'web';
+    const visit = (n) => {
+      // An exception's text is checked by step 4 already; an Error's, super's and the console's are for developers.
+      if (ts.isNewExpression(n) && /(Exception|Error|Failure|Problem|Refused|Ended)$/.test(n.expression.getText())) return;
+      if (ts.isCallExpression(n) && /^(super|console\.\w+)$/.test(n.expression.getText())) return;
+      const text = literalText(n);
+      if (text !== null && isSentence(text.trim())) checkText(`${relative(root, file)}:${lineOf(src, n)}`, key, text.trim());
       ts.forEachChild(n, visit);
     };
     visit(src);
