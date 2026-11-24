@@ -14,6 +14,15 @@ const tell = () => {
 };
 
 export const isLeaving = (): boolean => leaving;
+
+// Back from the network's page, a browser may show this page from its memory, as it was: the press is over.
+if (typeof window !== 'undefined') {
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted || !leaving) return;
+    leaving = false;
+    tell();
+  });
+}
 export function onLeavingChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -30,7 +39,8 @@ export async function goToNetworkSignIn(network: SocialNetwork, accountId: strin
   try {
     const { address } = await startNetworkSignIn(network, accountId, returnPathOf(window.location));
     window.location.assign(address);
-    // The page is leaving: the button keeps saying so. If the person comes back with Back, the page is new.
+    // The page is leaving: the button keeps saying so. Back from the network, the page is new, or shown from the
+    // browser's memory (`pageshow` above puts the button back).
     setTimeout(() => {
       leaving = false;
       tell();

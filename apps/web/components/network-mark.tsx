@@ -64,7 +64,7 @@ export function PostNetwork({ post, compact }: { post: Place; compact?: boolean 
     <span className="inline-flex min-w-0 items-center gap-1 text-xs text-ink-secondary">
       <NetworkIcon network={post.network} />
       {post.socialAccount ? <span className="sr-only">{`${RULES[post.network].name}, `}</span> : null}
-      <span className="truncate">{post.socialAccount ? `${shownName(post.socialAccount)}` : RULES[post.network].name}</span>
+      <span className="truncate">{post.socialAccount ? shownName(post.socialAccount) : RULES[post.network].name}</span>
     </span>
   );
 }

@@ -30,7 +30,9 @@ export function ReconnectBanner() {
   const accountId = banner ? banner.accountId : soon!.accountId;
   return (
     <Notice
-      role="status"
+      // Days before anything stops, a quiet note that is not read out on every screen; once posts wait, a status.
+      role={banner ? 'status' : undefined}
+      tone={banner ? 'needs-you' : 'note'}
       actions={
         banner?.href ? (
           <Button variant="outline" size="sm" asChild className="pointer-coarse:h-11">

@@ -23,10 +23,11 @@ const REFUSALS: Record<ConnectProblem, string> = {
   limited: `Bluesky asked us to wait. ${NOTHING} Try again in 5 minutes.`,
   network_unreachable: `Builtiz could not reach Bluesky. ${NOTHING} Try again in 1 minute.`,
   too_many_tries: `That was too many tries. ${NOTHING} Try again in 5 minutes.`,
-  canceled: `You cancelled on the network's page. ${NOTHING}`,
-  took_too_long: `That sign-in stopped after 10 minutes, or was already used. ${NOTHING} Start again.`,
-  posting_not_allowed: `The network didn't allow Builtiz to post. ${NOTHING} Start again and allow posting.`,
-  other_account: `You signed in as someone else, not the account you asked to reconnect. ${NOTHING} Sign out of the network, then start again.`,
+  // These four come back only from a network's own sign-in page (LinkedIn); the web app says them by the network's name.
+  canceled: `You canceled on the network's sign-in page. ${NOTHING}`,
+  took_too_long: `That sign-in stopped after 10 minutes, or was already used. ${NOTHING} Try again.`,
+  posting_not_allowed: `The network didn't allow Builtiz to post. ${NOTHING} Try again and allow posting.`,
+  other_account: `You signed in as someone else, not the account you asked to reconnect. ${NOTHING} Sign out of the network, then try again.`,
 };
 
 function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {

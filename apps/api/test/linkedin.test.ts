@@ -317,7 +317,7 @@ describe('before a LinkedIn sign-in ends', () => {
     expect(week.to).toBe(person.email);
     const ends = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' }).format(at(6 * 24));
     expect(week.subject).toBe(`Reconnect LinkedIn by ${ends}`);
-    expect(week.text).toContain(`Builtiz can post to Maya Chen until ${ends}, 10:00 AM (Los Angeles time).`);
+    expect(week.text).toContain(`Builtiz can post as Maya Chen until ${ends}, 10:00 AM (Los Angeles time).`);
     expect(week.text).toContain(`https://app.builtiz.test/social-accounts?reconnect=${id}`);
     expect(week.text).not.toMatch(/token|OAuth|expire/i);
 

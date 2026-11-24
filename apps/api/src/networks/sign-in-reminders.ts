@@ -37,7 +37,7 @@ export function signInEndsEmail(input: {
     to: input.to,
     subject: `Reconnect ${network} by ${day}`,
     text:
-      `${network} asks you to sign in again every 60 days. Builtiz can post to ${who} until ${day}, ${time} (${city}).\n\n` +
+      `${network} asks you to sign in again every 60 days. Builtiz can post as ${who} until ${day}, ${time} (${city}).\n\n` +
       waiting +
       `Reconnect now and the 60 days start again. It takes about 1 minute:\n\n${input.link}`,
   };

@@ -444,6 +444,18 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.creates()).toBe(0);
     });
 
+    it('a sweep that read a lapsed sign-in leaves alone a reconnect that came first', async () => {
+      if (renewsQuietly()) return;
+      const account = await start();
+      const later = await newPost(account, new Date(Date.now() + 3_600_000));
+      // The sweep read the account as lapsed; then the person reconnected, with a new end date; then the sweep acts.
+      await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() - 1_000) }).where(eq(socialAccounts.id, account.id));
+      await reconnect(account.accountId);
+      await markNeedsReconnecting(handle.db, account.id, 'needs_reconnecting', undefined, undefined, true);
+      expect(await social(account.id)).toMatchObject({ status: 'connected' });
+      expect(await row(later)).toMatchObject({ status: 'scheduled' });
+    });
+
     it('keeps one key for a post across tries', async () => {
       const account = await start();
       const id = await newPost(account);

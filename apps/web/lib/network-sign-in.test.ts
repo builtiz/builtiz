@@ -33,7 +33,7 @@ describe('connecting on the network\'s own page', () => {
   it('is how LinkedIn connects, and Bluesky is not', () => {
     expect(signsInOnItsPage('linkedin')).toBe(true);
     expect(signsInOnItsPage('bluesky')).toBe(false);
-    expect(beforeLeaving('linkedin')).toBe('Builtiz will post for you and read your name and picture. Nothing else. LinkedIn asks you to sign in again every 60 days.');
+    expect(beforeLeaving('linkedin')).toBe('Builtiz posts only what you schedule, and reads your name and picture. LinkedIn asks you to sign in again every 60 days.');
   });
 
   it('comes back to the page the person left, without the parts the trip adds', () => {
@@ -52,15 +52,16 @@ describe('connecting on the network\'s own page', () => {
   });
 
   it('says who was connected and until when, and what happened to posts on hold', () => {
-    expect(connectedBackWords(linkedin(), { scheduledAgain: 0, stillOnHold: 0 }, ZONE, NOW).words).toBe('LinkedIn connected as Maya Chen until Thu, Jan 21, 2027, 10:00 AM.');
+    expect(connectedBackWords(linkedin(), { scheduledAgain: 0, stillOnHold: 0 }, ZONE, NOW).words).toBe('LinkedIn connected as Maya Chen until Thu, Jan 21, 2027.');
     const back = connectedBackWords(linkedin(), { scheduledAgain: 3, stillOnHold: 1 }, ZONE, NOW);
-    expect(back).toEqual({ words: 'LinkedIn connected as Maya Chen until Thu, Jan 21, 2027, 10:00 AM. 3 posts are scheduled again. 1 post needs a new time.', newTimes: true });
+    expect(back).toEqual({ words: 'LinkedIn connected as Maya Chen until Thu, Jan 21, 2027. 3 posts are scheduled again. 1 post needs a new time.', newTimes: true });
   });
 
   it('says why nothing was connected, in plain words, and when trying again helps', () => {
-    expect(refusedBackWords('linkedin', 'canceled')).toEqual({ words: 'You cancelled on LinkedIn. Nothing changed.', tryAgain: false });
+    expect(refusedBackWords('linkedin', 'canceled')).toEqual({ words: "You canceled on LinkedIn's page. Nothing was connected.", tryAgain: false });
     expect(refusedBackWords('linkedin', 'took_too_long').tryAgain).toBe(true);
     expect(refusedBackWords('linkedin', 'posting_not_allowed').words).toBe("LinkedIn didn't allow Builtiz to post, so nothing was connected. Try again and allow posting.");
+    expect(refusedBackWords('linkedin', 'other_account')).toMatchObject({ tryAgain: true });
     expect(refusedBackWords('linkedin', 'other_account').words).toContain('Sign out of LinkedIn');
     expect(refusedBackWords('linkedin', 'other').words).toBe("Builtiz couldn't reach LinkedIn. Nothing was connected. Try again in 1 minute.");
     for (const problem of ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'other'] as const) {
@@ -71,10 +72,10 @@ describe('connecting on the network\'s own page', () => {
 
 describe('the end of a sign-in', () => {
   it('is said on the row, and from 7 days before asks for a reconnect', () => {
-    expect(untilWords(linkedin(), ZONE, NOW)).toBe('Signed in until Thu, Jan 21, 2027, 10:00 AM');
+    expect(untilWords(linkedin(), ZONE, NOW)).toBe('Signed in until Thu, Jan 21, 2027');
     expect(endsSoon(linkedin({ signInEndsAt: days(8) }), NOW)).toBe(false);
     expect(endsSoon(linkedin({ signInEndsAt: days(7) }), NOW)).toBe(true);
-    expect(untilWords(linkedin({ signInEndsAt: days(3) }), ZONE, NOW)).toBe('LinkedIn asks you to sign in again by Thu, Nov 26, 10:00 AM. Reconnect to keep posting.');
+    expect(untilWords(linkedin({ signInEndsAt: days(3) }), ZONE, NOW)).toBe('LinkedIn asks you to sign in again by Thu, Nov 26.');
     // Bluesky's has no end, and an account that is not connected says nothing of it.
     expect(untilWords(linkedin({ network: 'bluesky', signInEndsAt: null }), ZONE, NOW)).toBeNull();
     expect(untilWords(linkedin({ state: 'needs_reconnecting' }), ZONE, NOW)).toBeNull();
@@ -83,7 +84,7 @@ describe('the end of a sign-in', () => {
   it('puts the soonest one in the banner', () => {
     expect(endsSoonBanner([linkedin()], ZONE, NOW)).toBeNull();
     const banner = endsSoonBanner([linkedin({ id: 'a', signInEndsAt: days(6) }), linkedin({ id: 'b', name: 'Sam', signInEndsAt: days(2) })], ZONE, NOW);
-    expect(banner).toEqual({ words: 'LinkedIn asks you to sign in again by Wed, Nov 25, 10:00 AM, so Builtiz can keep posting as Sam.', accountId: 'b' });
+    expect(banner).toEqual({ words: 'LinkedIn asks you to sign in again by Wed, Nov 25, so Builtiz can keep posting as Sam.', accountId: 'b' });
   });
 });
 

@@ -99,7 +99,7 @@ export async function finishConnect(
   const back = start.returnPath;
   if (!start.fresh) return refused('took_too_long', back);
   if (query.error) {
-    console.log(`[social-accounts] ${network} sign-in not finished: ${query.error.slice(0, 60)}`);
+    console.log(`[social-accounts] ${network} sign-in not finished: ${query.error.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60)}`);
     return refused(CANCELED.has(query.error) ? 'canceled' : 'posting_not_allowed', back);
   }
   if (typeof query.code !== 'string' || query.code === '' || query.code.length > 2000) return refused('took_too_long', back);

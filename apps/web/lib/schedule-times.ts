@@ -198,6 +198,12 @@ export function whenWords(instant: number, zone: string, now: number): string {
   return plain(wordFormat(zone, sameYear ? 'when' : 'when-year').format(instant));
 }
 
+/** "Fri, Jan 22" in the zone; with the year ("Fri, Jan 22, 2027") only when it is not this year there. A day with no time needs no city. */
+export function dayWords(instant: number, zone: string, now: number): string {
+  const sameYear = partsIn(instant, zone).year === partsIn(now, zone).year;
+  return plain(new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) }).format(instant));
+}
+
 /** A row's time, said first: "Today, 4:05 PM", "Tomorrow, 9:00 AM", "Yesterday, 8:00 PM", or "Tue, Nov 24, 9:00 AM". */
 export function rowWords(instant: number, zone: string, now: number): string {
   const days = daysBetween(toLocal(now, zone).date, toLocal(instant, zone).date);

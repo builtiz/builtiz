@@ -285,7 +285,7 @@ export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'name
           : scheduled === 1
             ? 'Its 1 scheduled post will be on hold, not deleted. Connect it again to schedule it.'
             : `Its ${scheduled} scheduled posts will be on hold, not deleted. Connect it again to schedule them.`;
-  return { title: `Disconnect ${shownName(account)} on ${name}?`, body, tip: RULES[account.network].signIn === 'network-page' ? `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then Data privacy, then Permitted services.` : 'If you only need a new app password, use Reconnect.', confirm: 'Disconnect', keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected' };
+  return { title: `Disconnect ${shownName(account)} on ${name}?`, body, tip: RULES[account.network].signIn === 'network-page' ? `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".` : 'If you only need a new app password, use Reconnect.', confirm: 'Disconnect', keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected' };
 }
 
 /** The message after a disconnect. `handle`: the account as it is shown (`shownName`). */
@@ -624,7 +624,7 @@ export function postLine(post: LinePost): PostLineWords {
     return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Builtiz will post this as soon as ${name} allows.` } : none;
   }
   if (unclear(post)) {
-    return { ...none, words: `Builtiz couldn't tell if this reached ${name}. Check your profile there.`, settle: { yes: `It's on ${name}`, no: "It's not there" } };
+    return { ...none, words: `We don't know if this was posted on ${name}. Check your profile there.`, settle: { yes: `It's on ${name}`, no: "It's not there" } };
   }
   if (post.state === 'checking') {
     return { ...none, words: post.network === 'test' ? "We don't know yet. We are checking with the test network." : `We don't know yet. We are checking with ${name}.` };

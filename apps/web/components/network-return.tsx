@@ -49,7 +49,8 @@ export function NetworkReturn() {
     refreshCalendar();
     void socialAccountsRead().then((state) => {
       const account = state?.accounts.find((row) => row.id === returned.accountId);
-      if (!account) return;
+      // Connected, but the list could not be read just now: say so plainly, without who and until when.
+      if (!account) return say('LinkedIn connected.');
       const words = connectedBackWords(account, returned, zone, Date.now());
       say(
         words.words,

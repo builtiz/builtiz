@@ -197,6 +197,8 @@ export async function markNeedsReconnecting(
   refused?: { secrets: Secrets; keys: TokenKeys },
   /** Told after the change is saved, only when the account went from connected to needing a reconnect. */
   onMarked?: (socialAccountId: string) => void,
+  /** Only while the sign-in's end date has passed: a reconnect that set a new one meanwhile is left alone. */
+  onlyIfLapsed = false,
 ): Promise<boolean> {
   const result = await inTransaction(db, async ({ db: tx }) => {
     // The social account's row first, then its sign-in: the same order as connect and disconnect, so the
@@ -209,7 +211,7 @@ export async function markNeedsReconnecting(
     const [row] = await tx
       .update(socialAccounts)
       .set({ status: 'needs_reconnecting', problem })
-      .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.status, 'connected')))
+      .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.status, 'connected'), onlyIfLapsed ? lte(socialAccounts.signInEndsAt, sql`now()`) : undefined))
       .returning({ id: socialAccounts.id });
     if (!row) return 'already' as const;
     await holdScheduled(tx, socialAccountId, problem);
@@ -283,7 +285,7 @@ export async function endLapsedSignIns(db: Database, networks: Networks, limit =
     .from(socialAccounts)
     .where(and(eq(socialAccounts.status, 'connected'), lte(socialAccounts.signInEndsAt, sql`now()`)))
     .limit(limit);
-  for (const { id } of lapsed) await markNeedsReconnecting(db, id, 'needs_reconnecting', undefined, networks.onNeedsReconnecting);
+  for (const { id } of lapsed) await markNeedsReconnecting(db, id, 'needs_reconnecting', undefined, networks.onNeedsReconnecting, true);
   return lapsed.length;
 }
 

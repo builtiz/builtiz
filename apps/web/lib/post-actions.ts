@@ -321,9 +321,9 @@ export async function settleShown(post: Post, posted: boolean, network: string, 
   const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { settle: (id: string, answer: boolean) => settlePost(id, answer, owner) });
   try {
     changed(await api.settle(post.id, posted), owner);
-    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Pick a time and schedule it again.');
+    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Nothing was posted.');
   } catch (problem) {
-    failureToast(sentenceOf(problem, 'Builtiz could not save your answer. Nothing was changed. Try again in 1 minute.'));
+    failureToast(sentenceOf(problem, "Builtiz couldn't save your answer. Nothing was changed. Try again in 1 minute."));
   }
 }
 

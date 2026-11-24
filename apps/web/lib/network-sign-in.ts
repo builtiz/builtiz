@@ -6,7 +6,7 @@
 
 import type { ConnectProblem, SocialAccount } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
-import { whenWords } from './schedule-times';
+import { dayWords } from './schedule-times';
 import { shownName } from './shown-name';
 
 /** How long before a sign-in ends that Builtiz says so: on the row, in the banner and by email (decided 23 Nov). */
@@ -20,7 +20,12 @@ export function signsInOnItsPage(network: PostNetwork): boolean {
 
 /** One line beside Connect, before the person leaves Builtiz: what Builtiz may do, and the 60 days. */
 export function beforeLeaving(network: PostNetwork): string {
-  return `Builtiz will post for you and read your name and picture. Nothing else. ${RULES[network].name} asks you to sign in again every 60 days.`;
+  return `Builtiz posts only what you schedule, and reads your name and picture. ${RULES[network].name} asks you to sign in again every 60 days.`;
+}
+
+/** The line beside Connect for a network with a form here (Bluesky). */
+export function connectLine(network: PostNetwork): string {
+  return signsInOnItsPage(network) ? beforeLeaving(network) : `You make an app password in ${RULES[network].name}. It is free and takes about 1 minute.`;
 }
 
 /** What the button says while the browser is on its way to the network. */
@@ -66,7 +71,7 @@ export function connectedBackWords(account: Pick<SocialAccount, 'network' | 'han
   const network = RULES[account.network].name;
   const sentences = [
     account.signInEndsAt
-      ? `${network} connected as ${shownName(account)} until ${whenWords(Date.parse(account.signInEndsAt), zone, now)}.`
+      ? `${network} connected as ${shownName(account)} until ${dayWords(Date.parse(account.signInEndsAt), zone, now)}.`
       : `${network} connected as ${shownName(account)}.`,
   ];
   if (returned.scheduledAgain === 1) sentences.push('1 post is scheduled again.');
@@ -81,13 +86,13 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
   const name = RULES[network].name;
   switch (problem) {
     case 'canceled':
-      return { words: `You cancelled on ${name}. Nothing changed.`, tryAgain: false };
+      return { words: `You canceled on ${name}'s page. Nothing was connected.`, tryAgain: false };
     case 'took_too_long':
-      return { words: `That sign-in stopped after 10 minutes. Nothing changed. Try again.`, tryAgain: true };
+      return { words: `That sign-in stopped after 10 minutes. Nothing was connected. Try again.`, tryAgain: true };
     case 'posting_not_allowed':
       return { words: `${name} didn't allow Builtiz to post, so nothing was connected. Try again and allow posting.`, tryAgain: true };
     case 'other_account':
-      return { words: `You signed in to ${name} as someone else, not the account you asked to reconnect. Nothing changed. Sign out of ${name}, then try again.`, tryAgain: false };
+      return { words: `You signed in to ${name} as someone else, not the account you asked to reconnect. Nothing was connected. Sign out of ${name}, then try again.`, tryAgain: true };
     default:
       return { words: `Builtiz couldn't reach ${name}. Nothing was connected. Try again in 1 minute.`, tryAgain: true };
   }
@@ -102,8 +107,8 @@ export function endsSoon(account: Pick<SocialAccount, 'state' | 'signInEndsAt'>,
 /** The line under a connected account whose sign-in has an end: until when, and from 7 days before, what to do. */
 export function untilWords(account: Pick<SocialAccount, 'state' | 'network' | 'signInEndsAt'>, zone: string, now: number): string | null {
   if (account.state !== 'connected' || !account.signInEndsAt) return null;
-  const when = whenWords(Date.parse(account.signInEndsAt), zone, now);
-  if (endsSoon(account, now)) return `${RULES[account.network].name} asks you to sign in again by ${when}. Reconnect to keep posting.`;
+  const when = dayWords(Date.parse(account.signInEndsAt), zone, now);
+  if (endsSoon(account, now)) return `${RULES[account.network].name} asks you to sign in again by ${when}.`;
   return `Signed in until ${when}`;
 }
 
@@ -113,7 +118,7 @@ export function endsSoonBanner(accounts: readonly SocialAccount[], zone: string,
   if (!soonest) return null;
   const name = RULES[soonest.network].name;
   return {
-    words: `${name} asks you to sign in again by ${whenWords(Date.parse(soonest.signInEndsAt!), zone, now)}, so Builtiz can keep posting as ${shownName(soonest)}.`,
+    words: `${name} asks you to sign in again by ${dayWords(Date.parse(soonest.signInEndsAt!), zone, now)}, so Builtiz can keep posting as ${shownName(soonest)}.`,
     accountId: soonest.id,
   };
 }

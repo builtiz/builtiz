@@ -76,7 +76,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // A sign-in the network stops accepting on a known date (LinkedIn's) is not sent into a refusal: past that
       // date the account needs reconnecting now, and its posts go on hold, before anything leaves this machine.
       if (account.signInEndsAt && account.signInEndsAt.getTime() <= networks.base.now().getTime()) {
-        await markNeedsReconnecting(db, account.id, 'needs_reconnecting', undefined, networks.onNeedsReconnecting);
+        await markNeedsReconnecting(db, account.id, 'needs_reconnecting', undefined, networks.onNeedsReconnecting, true);
         throw new SendError('auth', 'the sign-in reached its end date', undefined, { problem: 'needs_reconnecting' });
       }
       const secrets = await signIn(account);

@@ -26,7 +26,7 @@ import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
-import { beforeLeaving, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
+import { connectLine, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
 import { isLeaving, onLeavingChange } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
@@ -139,7 +139,7 @@ export function SocialAccountsScreen() {
 
   /** One row per network this copy can connect: its mark, what connecting means, and its button. */
   const networks = (
-    <ul aria-label="Connect a social account" className="flex flex-col gap-3">
+    <ul className="flex flex-col gap-3">
       {offered.map((network: SocialNetwork) => (
         <li key={network} className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent">
@@ -147,7 +147,7 @@ export function SocialAccountsScreen() {
           </span>
           <span className="flex min-w-0 flex-1 basis-48 flex-col">
             <span className="font-semibold">{RULES[network].name}</span>
-            <span className="text-xs text-ink-secondary">{signsInOnItsPage(network) ? beforeLeaving(network) : 'You make an app password in Bluesky. It is free and takes about 1 minute.'}</span>
+            <span className="text-xs text-ink-secondary">{connectLine(network)}</span>
           </span>
           <Button
             variant="secondary"
@@ -165,7 +165,7 @@ export function SocialAccountsScreen() {
 
   return (
     <>
-      {/* One blue button on the screen: here, or in the middle of the screen while there is no social account yet. */}
+      {/* No blue button here: each network's own Connect is in the list below, and none is the one main action. */}
       <TopBar title="Social accounts" />
       <div className="mx-auto flex w-full max-w-column flex-col gap-3">
         {status === 'ready' && !turnedOn ? (
@@ -241,9 +241,9 @@ export function SocialAccountsScreen() {
           ) : null}
         </Section>
         {status === 'ready' && turnedOn ? (
-          <Section aria-label="Connect a social account">
+          <Section aria-labelledby="connect-networks">
             <div className="flex flex-col gap-3 px-4 py-4 sm:px-[22px]">
-              <h2 className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
+              <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
               {networks}
             </div>
           </Section>
@@ -305,7 +305,7 @@ function AccountRow({ account, canConnect, busy, zone, onReconnect, onDisconnect
     <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-b py-3 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-ring">
       <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="row" />
       <span className="flex min-w-0 flex-1 basis-40 flex-col">
-        <span className="truncate font-semibold">{`${shownName(account)}`}</span>
+        <span className="truncate font-semibold">{shownName(account)}</span>
         <span className="truncate text-xs text-muted-foreground">{kind}</span>
         {line ? <span className="mt-0.5 text-xs text-ink-secondary">{line}</span> : null}
       </span>

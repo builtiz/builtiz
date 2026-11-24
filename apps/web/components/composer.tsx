@@ -562,11 +562,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             // The saver sends what was typed as this pane is left, so no words are lost on the way.
             // Social accounts lists every network this copy can connect, each with its own button.
             <Link
-              href={social.offered.length > 1 ? SOCIAL_ACCOUNTS : connectAddress()}
+              href={social.offered.length === 1 && social.offered[0] === 'bluesky' ? connectAddress() : SOCIAL_ACCOUNTS}
               data-slot="quiet-link"
               className="rounded-sm text-xs text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
             >
-              {social.offered.length > 1 ? 'Connect a social account' : 'Connect Bluesky'}
+              {social.offered.length === 1 && social.offered[0] === 'bluesky' ? 'Connect Bluesky' : 'Connect a social account'}
             </Link>
           ) : null}
         </div>

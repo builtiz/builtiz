@@ -167,7 +167,7 @@ export function ConnectDialog({ asked }: { asked: OpenForm }) {
             // Text, not a field: this form reconnects the account it names, and no other.
             <dl className="flex flex-col gap-1.5">
               <dt className="text-body font-semibold">Handle</dt>
-              <dd className="[overflow-wrap:anywhere]">{`${shownName(account)}`}</dd>
+              <dd className="[overflow-wrap:anywhere]">{shownName(account)}</dd>
             </dl>
           ) : (
             <Field label="Handle">

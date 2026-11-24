@@ -113,7 +113,10 @@ function set(next: OpenForm | null): void {
 export function openConnectForm(accountId: string | null, network: SocialNetwork = 'bluesky'): void {
   const target = (accountId ? socialAccountsNow().accounts.find((account) => account.id === accountId)?.network : undefined) ?? network;
   if (RULES[target].signIn === 'network-page') {
-    void import('./network-sign-in-go').then((module) => module.goToNetworkSignIn(target, accountId));
+    void import('./network-sign-in-go').then(
+      (module) => module.goToNetworkSignIn(target, accountId),
+      () => void import('./toasts').then((toasts) => toasts.failureToast(`Builtiz couldn't open ${RULES[target].name}. Nothing changed. Try again in 1 minute.`)),
+    );
     return;
   }
   if (open) return;
