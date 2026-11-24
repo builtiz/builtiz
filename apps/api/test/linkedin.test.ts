@@ -291,3 +291,51 @@ describe('posting to LinkedIn', () => {
     expect(stand.posts).toHaveLength(0);
   });
 });
+
+describe('before a LinkedIn sign-in ends', () => {
+  it('reminds once 7 days before, and once 1 day before only when posts are due after the end, never at night', async () => {
+    const { memoryMailer } = await import('../src/sign-in/mailer.js');
+    const { remindSignInsEnding } = await import('../src/networks/sign-in-reminders.js');
+    const mailer = memoryMailer();
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    await person.agent.patch('/api/account').send({ timeZone: 'America/Los_Angeles' });
+    // 18:00 UTC is 10:00 in Los Angeles.
+    const today = new Date();
+    const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 30, 18));
+    const at = (hours: number) => new Date(day.getTime() + hours * 3_600_000);
+    await handle.db.update(socialAccounts).set({ signInEndsAt: at(6 * 24) }).where(eq(socialAccounts.id, id));
+
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(-12 * 24))).toBe(0);
+    // 03:00 in Los Angeles: not now.
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(-7))).toBe(0);
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', day)).toBe(1);
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(1))).toBe(0);
+    const week = mailer.sent.at(-1)!;
+    expect(week.to).toBe(person.email);
+    const ends = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' }).format(at(6 * 24));
+    expect(week.subject).toBe(`Reconnect LinkedIn by ${ends}`);
+    expect(week.text).toContain(`Builtiz can post to Maya Chen until ${ends}, 10:00 AM (Los Angeles time).`);
+    expect(week.text).toContain(`https://app.builtiz.test/social-accounts?reconnect=${id}`);
+    expect(week.text).not.toMatch(/token|OAuth|expire/i);
+
+    // The last day, with nothing due after the end: no second email.
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(5 * 24 + 2))).toBe(0);
+    // A post due after the end: the second email, once.
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text: 'after the end' })).body;
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at(7 * 24).toISOString(), socialAccountId: id }), 201);
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(5 * 24 + 3))).toBe(1);
+    expect(mailer.sent.at(-1)!.text).toContain('1 scheduled post is due after that.');
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(5 * 24 + 4))).toBe(0);
+  });
+
+  it('the email after it ended says how to reconnect LinkedIn, with no app password', async () => {
+    const { needsReconnectingEmail } = await import('../src/networks/reconnect-email.js');
+    const mail = needsReconnectingEmail({ to: 'a@b.test', network: 'linkedin', handle: '', name: 'Maya Chen', cannotPost: false, onHold: 2, at: new Date('2027-01-21T18:00:00Z'), timeZone: 'America/Los_Angeles', link: 'https://app.builtiz.test/x' });
+    expect(mail.subject).toBe('LinkedIn needs reconnecting');
+    expect(mail.text).toContain("LinkedIn no longer accepts Builtiz's sign-in for Maya Chen");
+    expect(mail.text).toContain('You sign in on LinkedIn again');
+    expect(mail.text).not.toContain('app password');
+    expect(mail.text).not.toContain('@');
+  });
+});

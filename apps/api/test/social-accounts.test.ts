@@ -88,7 +88,9 @@ describe('connecting a Bluesky account', () => {
       nextAt: null,
       stillOnHold: 0,
     });
-    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'onHold', 'problem', 'state']);
+    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'onHold', 'problem', 'signInEndsAt', 'state']);
+    // Bluesky's sign-in is renewed by Builtiz: it has no end date.
+    expect(answer.body.account.signInEndsAt).toBeNull();
     const listed = await person.agent.get('/api/social-accounts').expect(200);
     expect(listed.body.accounts).toHaveLength(1);
     expect(JSON.stringify([answer.body, listed.body])).not.toMatch(/stand\.|Jwt|password/i);
