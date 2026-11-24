@@ -16,6 +16,14 @@ Slice 1 took about ten rounds with Chintan. Almost every round was a step below 
 10. **Leave the records current before the merge, not after.** In the same pull request: `docs/PROGRESS.md` (the row and the "Next" list), `docs/architecture.md`, the Task Board card, and the Decision Register rows. A merge that leaves any of them saying "open" or "in progress" is not finished. (Schedule and approve merged with PROGRESS and the card still stale.)
 11. **Hand over running.** A demo database of its own with realistic data and at least 100 rows; the web app, the API and the table viewer up; the links; five things to try; and the three lists (proven by a test, checked by hand, not checked).
 
+## One session per phase
+
+A slice runs as four sessions, not one: **research and brief** (steps 1 to 4, up to Chintan's answers), **build** (steps 5 to 7), **reviews** (step 8, with the fixes), and **wrap-up** (steps 9 to 11). Every step of a session re-reads all of it, so one long session costs more with each step: on Connect LinkedIn a single session re-read about 400 million tokens over 772 steps, from a context that grew to over 800,000 tokens.
+
+- **At the end of each phase, write a hand-over note** in the session's notes folder: what is done and proven, the decisions, the branch and pull request, what is left, and the files that matter. Write it so a new session needs nothing else.
+- **Then start the next phase as a new session** with a fresh context and a brief that points at the note. When Chintan has said "each phase in its own session" for the slice, start it; otherwise propose it.
+- **Inside a session:** batch commands into one call; print only failures and counts from tests and builds (`| tail`); read a long file by its parts; give a noisy read (a whole diff, many files) to a subagent and keep its conclusion; a later review round reads only the fix, not the whole pull request again.
+
 Keep a slice thin, but whole. Thin means one job for a person, with nothing unrelated carried along; it never means the smallest version of that job. If it needs a new base that other slices will share (a shared component, a change to how the API reads requests), that is a pull request of its own, first. Slice 1 carried the whole web base and grew to about 10,000 lines. A library that only this feature uses (a calendar for the calendar) comes with the feature.
 
 
