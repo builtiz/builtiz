@@ -42,7 +42,7 @@ describe('connecting on the network\'s own page', () => {
   });
 
   it('reads what the address says happened', () => {
-    expect(readReturn(`?connected=${ID}&again=2&held=1`)).toEqual({ kind: 'connected', accountId: ID, scheduledAgain: 2, stillOnHold: 1 });
+    expect(readReturn(`?connected=${ID}&again=2&held=1`)).toEqual({ kind: 'connected', network: 'linkedin', accountId: ID, scheduledAgain: 2, stillOnHold: 1 });
     expect(readReturn('?network=linkedin&problem=canceled')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'canceled' });
     expect(readReturn('?network=linkedin&problem=made_up')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'other' });
     expect(readReturn('?connected=not-an-id')).toBeNull();
@@ -60,8 +60,9 @@ describe('connecting on the network\'s own page', () => {
   it('says why nothing was connected, in plain words, and when trying again helps', () => {
     expect(refusedBackWords('linkedin', 'canceled')).toEqual({ words: "You canceled on LinkedIn's page. Nothing was connected.", tryAgain: false });
     expect(refusedBackWords('linkedin', 'took_too_long').tryAgain).toBe(true);
-    expect(refusedBackWords('linkedin', 'posting_not_allowed').words).toBe("LinkedIn didn't allow Builtiz to post, so nothing was connected. Try again and allow posting.");
-    expect(refusedBackWords('linkedin', 'other_account')).toMatchObject({ tryAgain: true });
+    expect(refusedBackWords('linkedin', 'posting_not_allowed').words).toBe("LinkedIn didn't allow Builtiz to post, so nothing was connected. Allow posting when you try again.");
+    // A plain Try again would connect the other person as a new account: the row's Reconnect is the way.
+    expect(refusedBackWords('linkedin', 'other_account')).toMatchObject({ tryAgain: false });
     expect(refusedBackWords('linkedin', 'other_account').words).toContain('Sign out of LinkedIn');
     expect(refusedBackWords('linkedin', 'other').words).toBe("Builtiz couldn't reach LinkedIn. Nothing was connected. Try again in 1 minute.");
     for (const problem of ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'other'] as const) {
@@ -72,7 +73,7 @@ describe('connecting on the network\'s own page', () => {
 
 describe('the end of a sign-in', () => {
   it('is said on the row, and from 7 days before asks for a reconnect', () => {
-    expect(untilWords(linkedin(), ZONE, NOW)).toBe('Signed in until Thu, Jan 21, 2027');
+    expect(untilWords(linkedin(), ZONE, NOW)).toBe('Signed in until Thu, Jan 21, 2027.');
     expect(endsSoon(linkedin({ signInEndsAt: days(8) }), NOW)).toBe(false);
     expect(endsSoon(linkedin({ signInEndsAt: days(7) }), NOW)).toBe(true);
     expect(untilWords(linkedin({ signInEndsAt: days(3) }), ZONE, NOW)).toBe('LinkedIn asks you to sign in again by Thu, Nov 26.');

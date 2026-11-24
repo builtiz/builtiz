@@ -28,6 +28,8 @@ export const PROBLEMS = [
    * the person can tell, by looking at their profile; Builtiz never sends it again on its own.
    */
   'unclear',
+  /** The person looked and said a post with an unclear answer is not on the network. */
+  'not_on_network',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 

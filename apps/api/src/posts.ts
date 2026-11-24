@@ -190,7 +190,7 @@ export async function schedule(
       const setAside = await tx
         .update(posts)
         .set({ status: 'canceled', canceledAt: sql`now()` })
-        .where(and(ownPost(accountId, existing.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost))
+        .where(and(ownPost(accountId, existing.id), inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPostOrPersonSaid))
         .returning({ id: posts.id });
       if (setAside.length === 0) return { kind: 'not_yet' };
     }
@@ -288,11 +288,17 @@ const nothingCanStillPost = sql`not exists (
     and coalesce(a.armed_at, a.claimed_at) > now() - make_interval(mins => ${LATE_SUCCESS_MINUTES})
 )`;
 
+/**
+ * The same, or the person said the post is not on the network: a post whose answer was lost on a network that
+ * cannot be asked has no outcome still to come (its try is over), so the person's own answer ends the wait.
+ */
+const nothingCanStillPostOrPersonSaid = sql`(${nothingCanStillPost} or ${posts.problem} = 'not_on_network')`;
+
 export async function cancel(db: Database, accountId: string, id: string): Promise<CancelResult> {
   const [row] = await db
     .update(posts)
     .set({ status: 'canceled', canceledAt: sql`now()` })
-    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost))))
+    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPostOrPersonSaid))))
     .returning({ draftId: posts.draftId });
   if (row) return { kind: 'done', draftId: row.draftId };
   const post = await readPost(db, accountId, id);
@@ -314,7 +320,7 @@ export async function settle(db: Database, accountId: string, id: string, posted
     .set(
       posted
         ? { status: 'posted', postedAt: sql`now()`, problem: null, lastError: null }
-        : { status: 'failed', problem: 'not_found_after_check', lastError: 'The person found no such post on the network.' },
+        : { status: 'failed', problem: 'not_on_network', lastError: 'The person found no such post on the network.' },
     )
     .where(and(ownPost(accountId, id), eq(posts.status, 'unconfirmed'), eq(posts.problem, 'unclear')))
     .returning({ id: posts.id });

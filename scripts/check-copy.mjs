@@ -224,7 +224,12 @@ if (ts) {
     const src = parse(file, ts.ScriptKind.TS);
     const visit = (n) => {
       if (ts.isNewExpression(n) && /Exception$/.test(n.expression.getText()) && n.arguments?.length) {
-        const text = literalText(n.arguments[0]);
+        // The sentence is the first argument, or its `message` when the answer is an object ({ message, problem }).
+        const first = n.arguments[0];
+        const message = ts.isObjectLiteralExpression(first)
+          ? first.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === 'message')
+          : undefined;
+        const text = message && ts.isPropertyAssignment(message) ? literalText(message.initializer) : literalText(first);
         if (text !== null) {
           const where = `${relative(root, file)}:${lineOf(src, n)}`;
           if (hasCatalogue) fail(where, 'error text written in code; look it up by its error code in the catalogue');
@@ -248,6 +253,11 @@ if (ts) {
       if (ts.isCallExpression(n) && /^(super|console\.\w+)$/.test(n.expression.getText())) return;
       const text = literalText(n);
       if (text !== null && isSentence(text.trim())) checkText(`${relative(root, file)}:${lineOf(src, n)}`, key, text.trim());
+      // An email's subject is read too, whatever its shape: it is the first thing a person sees.
+      if (key === 'email.text' && ts.isPropertyAssignment(n) && n.name.getText() === 'subject') {
+        const subject = literalText(n.initializer);
+        if (subject !== null) checkText(`${relative(root, file)}:${lineOf(src, n)}`, 'email.subject', subject);
+      }
       ts.forEachChild(n, visit);
     };
     visit(src);

@@ -2,6 +2,7 @@ import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database, type SignInReminder } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { Email, Mailer } from '../sign-in/mailer.js';
+import { sameYear } from './email-name.js';
 import { nameForEmail } from './email-name.js';
 
 /**
@@ -25,7 +26,7 @@ export function signInEndsEmail(input: {
 }): Email {
   const network = RULES[input.network].name;
   const zone = input.timeZone ?? 'UTC';
-  const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: zone }).format(input.endsAt);
+  const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.endsAt, zone) ? {} : { year: 'numeric' }), timeZone: zone }).format(input.endsAt);
   const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.endsAt);
   const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
   const who = input.handle ? `@${input.handle}` : (nameForEmail(input.name) ?? `your ${network} account`);

@@ -617,6 +617,7 @@ export function postLine(post: LinePost): PostLineWords {
   if (post.state === 'failed') {
     if (post.problem === 'refused') return { ...none, words: `${name} refused this post. Nothing was posted. Edit it, then schedule it again.` };
     if (post.problem === 'too_long') return { ...none, words: `This post is too long for ${name}. Nothing was posted. Cut it, then schedule it again.` };
+    if (post.problem === 'not_on_network') return { ...none, words: `You said this post isn't on ${name}. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }

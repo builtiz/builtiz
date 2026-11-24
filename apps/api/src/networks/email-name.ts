@@ -9,3 +9,9 @@ export function nameForEmail(name: string | undefined): string | undefined {
   if (plain === '' || !/^[\p{L}\p{M}' -]+$/u.test(plain)) return undefined;
   return Array.from(plain).slice(0, 60).join('');
 }
+
+/** True when the time falls in this year, in the zone: an email names the year only for another one (docs/ui-copy.md rule 9). */
+export function sameYear(at: Date, zone: string, now = new Date()): boolean {
+  const year = (d: Date) => new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: zone }).format(d);
+  return year(at) === year(now);
+}

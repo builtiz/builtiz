@@ -3,6 +3,7 @@ import { createDb, socialAccounts } from '@builtiz/db';
 import { and, eq } from 'drizzle-orm';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { guardedHttp, resolveTxt } from './networks/guarded-http.js';
+import { onThisMachine } from './networks/networks.js';
 import { readTokenKeys } from './networks/secrets.js';
 import { asNetworkAccount, freshSecrets, type Networks } from './networks/social-accounts.js';
 
@@ -26,6 +27,11 @@ const keepSeconds = keepAt >= 0 ? Math.min(Math.max(Number(args[keepAt + 1]) || 
 const { DATABASE_URL: databaseUrl, TOKEN_KEYS: tokenKeys, LINKEDIN_DEV_URL: devUrl, SOCIAL_ACCOUNT_ID: chosen } = process.env;
 if (!databaseUrl || !tokenKeys) {
   console.log('Set DATABASE_URL and TOKEN_KEYS: the same values as the API. Nothing was posted.');
+  process.exit(2);
+}
+// A stand-in address only on this machine, and never where real sign-ins are kept: a real token goes only to LinkedIn.
+if (devUrl && (process.env.NODE_ENV === 'production' || !onThisMachine(devUrl))) {
+  console.log('LINKEDIN_DEV_URL is for the local stand-in only, an address on this machine. Remove it here. Nothing was posted.');
   process.exit(2);
 }
 const keys = readTokenKeys(tokenKeys);
@@ -80,7 +86,14 @@ try {
   (prepared.prepared.post as Record<string, unknown>).visibility = 'CONNECTIONS';
   step('prepare the post (escaping, hashtag)', true);
 
+  // Stopped while the post is on its way: it may or may not be on LinkedIn, and it is never sent again.
+  const whileSending = () => {
+    console.log('\nStopped while posting. Look at your LinkedIn activity and delete the post starting "Builtiz live check" if it is there.');
+    process.exit(130);
+  };
+  process.once('SIGINT', whileSending);
   const outcome = await connector.publish(ctx, prepared.prepared, connector.newPostKey());
+  process.off('SIGINT', whileSending);
   step('post once, seen by connections only', outcome.kind === 'posted', said(outcome));
   if (outcome.kind !== 'posted') {
     console.log(

@@ -272,7 +272,13 @@ describe('posting to LinkedIn', () => {
     expect(await publishPost(deps, second)).toBe('unconfirmed');
     await checkPost(deps, second);
     const failed = expectStatus(await person.agent.post(`/api/posts/${second}/settle`).send({ posted: false }), 200).body;
-    expect(failed).toMatchObject({ state: 'failed', problem: 'not_found_after_check' });
+    expect(failed).toMatchObject({ state: 'failed', problem: 'not_on_network' });
+    // The person's answer ends the wait: scheduling it again works at once, with no 15 minutes to wait.
+    const again = expectStatus(
+      await person.agent.post(`/api/drafts/${failed.draftId}/schedule`).send({ revision: (await person.agent.get(`/api/drafts/${failed.draftId}`)).body.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id }),
+      201,
+    ).body;
+    expect(again.state).toBe('scheduled');
     expect(stand.creates).toBe(2);
     expect(stand.posts).toHaveLength(1);
 
@@ -315,7 +321,8 @@ describe('before a LinkedIn sign-in ends', () => {
     expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(1))).toBe(0);
     const week = mailer.sent.at(-1)!;
     expect(week.to).toBe(person.email);
-    const ends = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' }).format(at(6 * 24));
+    const { sameYear } = await import('../src/networks/email-name.js');
+    const ends = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(at(6 * 24), 'America/Los_Angeles') ? {} : { year: 'numeric' }), timeZone: 'America/Los_Angeles' }).format(at(6 * 24));
     expect(week.subject).toBe(`Reconnect LinkedIn by ${ends}`);
     expect(week.text).toContain(`Builtiz can post as Maya Chen until ${ends}, 10:00 AM (Los Angeles time).`);
     expect(week.text).toContain(`https://app.builtiz.test/social-accounts?reconnect=${id}`);
@@ -371,5 +378,41 @@ describe('a name in an email', () => {
     expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!.signInReminder).toBeNull();
     const { memoryMailer } = await import('../src/sign-in/mailer.js');
     expect(await remindSignInsEnding(handle.db, memoryMailer(), 'https://app.builtiz.test', noon)).toBe(1);
+  });
+});
+
+describe('the stand-in address', () => {
+  it('is taken only on this machine, so a real sign-in never goes elsewhere', async () => {
+    const { onThisMachine } = await import('../src/networks/networks.js');
+    expect(onThisMachine('http://127.0.0.1:4011')).toBe(true);
+    expect(onThisMachine('http://localhost:4011')).toBe(true);
+    expect(onThisMachine('https://evil.test')).toBe(false);
+    expect(onThisMachine('http://127.0.0.1.evil.test')).toBe(false);
+    expect(onThisMachine('not a url')).toBe(false);
+    expect(() => createNetworks({ LINKEDIN_DEV_URL: 'https://evil.test' })).toThrow('on this machine');
+    expect(() => createNetworks({ LINKEDIN_DEV_URL: 'http://127.0.0.1:4011', NODE_ENV: 'production' })).toThrow();
+  });
+});
+
+describe('a return that fails in an unexpected way', () => {
+  it('still comes back to Builtiz with a plain problem, never an error page', async () => {
+    const broken: Networks = {
+      ...networks,
+      connectors: {
+        ...networks.connectors,
+        linkedin: { ...networks.connectors.linkedin, finishConnect: async () => Promise.reject(new Error('the answer could not be read')) },
+      },
+    };
+    const other = await testApp(handle, queue, { networks: broken });
+    try {
+      const person = await other.person();
+      const { back } = await startAndAllow(person);
+      const answer = expectStatus(await person.agent.get(back), 303);
+      const landed = new URL(answer.headers.location!);
+      expect(landed.pathname).toBe('/social-accounts');
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'linkedin', problem: 'network_unreachable' });
+    } finally {
+      await other.close();
+    }
   });
 });

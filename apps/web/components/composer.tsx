@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from 'react';
 import { RULES } from '@builtiz/connectors/rules';
+import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
+import { useLeaving } from '../lib/network-sign-in-go';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -787,13 +789,19 @@ function PostLine({ post, zone }: { post: Post; zone: string }) {
   const line = postLine(post);
   const [owner] = useState(() => theSession().account());
   const [settling, setSettling] = useState(false);
+  const going = useLeaving() && signsInOnItsPage(post.network);
+  const lineRef = useRef<HTMLDivElement>(null);
   const settle = (posted: boolean) => {
     if (settling) return;
     setSettling(true);
-    void settleShown(post, posted, RULES[post.network].name, owner).finally(() => setSettling(false));
+    // The two buttons go once answered: the keyboard stays on this line, which then says what is true.
+    void settleShown(post, posted, RULES[post.network].name, owner).finally(() => {
+      setSettling(false);
+      requestAnimationFrame(() => lineRef.current?.focus());
+    });
   };
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
+    <div ref={lineRef} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {/* The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9). */}
       {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}`}</Badge> : <StateBadge state={post.state} needsYou={needsYou(post)} />}
       {post.state === 'posted' ? <span>{whenWithCity(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span> : null}
@@ -807,8 +815,8 @@ function PostLine({ post, zone }: { post: Post; zone: string }) {
         </a>
       ) : null}
       {line.action ? (
-        <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={() => openConnectForm(line.action ? line.action.accountId : null)}>
-          {line.action.label}
+        <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={going || undefined} onClick={() => openConnectForm(line.action ? line.action.accountId : null)}>
+          {going ? leavingWords(post.network) : line.action.label}
         </Button>
       ) : null}
       {line.settle ? (

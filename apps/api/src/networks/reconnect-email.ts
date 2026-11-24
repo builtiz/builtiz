@@ -2,6 +2,7 @@ import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database } from '@builtiz/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Email, Mailer } from '../sign-in/mailer.js';
+import { sameYear } from './email-name.js';
 import { nameForEmail } from './email-name.js';
 
 /**
@@ -25,7 +26,7 @@ export function needsReconnectingEmail(input: {
   // A network with no @name (LinkedIn) is named by the person's name there.
   const who = input.handle ? `@${input.handle}` : (nameForEmail(input.name) ?? `your ${name} account`);
   const zone = input.timeZone ?? 'UTC';
-  const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
+  const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.at, zone) ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
   const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
   // The first sentence: the fact, that nothing was posted since, and the time with its city.
   const fact = input.cannotPost

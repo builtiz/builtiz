@@ -45,7 +45,7 @@ export function returnPathOf(location: { pathname: string; search: string }): st
 export const RETURN_NAMES = ['connected', 'again', 'held', 'network', 'problem'] as const;
 
 export type Returned =
-  | { kind: 'connected'; accountId: string; scheduledAgain: number; stillOnHold: number }
+  | { kind: 'connected'; network: PostNetwork; accountId: string; scheduledAgain: number; stillOnHold: number }
   | { kind: 'refused'; network: PostNetwork; problem: ConnectProblem | 'other' };
 
 /** What the address says happened, when the person just came back from a network's sign-in page. */
@@ -55,9 +55,10 @@ export function readReturn(search: string): Returned | null {
     const value = Number(params.get(name) ?? 0);
     return Number.isInteger(value) && value >= 0 ? value : 0;
   };
-  const connected = params.get('connected');
-  if (connected && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
   const network = params.get('network');
+  const connected = params.get('connected');
+  const known = network && network in RULES && network !== 'test' ? (network as PostNetwork) : 'linkedin';
+  if (connected && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
   const problem = params.get('problem');
   if (network && network in RULES && network !== 'test' && problem) {
     const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'network_unreachable'];
@@ -81,18 +82,21 @@ export function connectedBackWords(account: Pick<SocialAccount, 'network' | 'han
   return { words: sentences.join(' '), newTimes: returned.stillOnHold > 0 };
 }
 
-/** The message after coming back without a connection, and whether "Try again" is worth offering. */
+/**
+ * The message after coming back without a connection, and whether "Try again" is worth offering. Not after a
+ * reconnect as someone else: a plain Try again would connect that other person as a new account.
+ */
 export function refusedBackWords(network: PostNetwork, problem: ConnectProblem | 'other'): { words: string; tryAgain: boolean } {
   const name = RULES[network].name;
   switch (problem) {
     case 'canceled':
       return { words: `You canceled on ${name}'s page. Nothing was connected.`, tryAgain: false };
     case 'took_too_long':
-      return { words: `That sign-in stopped after 10 minutes. Nothing was connected. Try again.`, tryAgain: true };
+      return { words: `That sign-in stopped after 10 minutes. Nothing was connected.`, tryAgain: true };
     case 'posting_not_allowed':
-      return { words: `${name} didn't allow Builtiz to post, so nothing was connected. Try again and allow posting.`, tryAgain: true };
+      return { words: `${name} didn't allow Builtiz to post, so nothing was connected. Allow posting when you try again.`, tryAgain: true };
     case 'other_account':
-      return { words: `You signed in to ${name} as someone else, not the account you asked to reconnect. Nothing was connected. Sign out of ${name}, then try again.`, tryAgain: true };
+      return { words: `You signed in to ${name} as someone else, not the account you asked to reconnect. Nothing was connected. Sign out of ${name}, then press Reconnect again.`, tryAgain: false };
     default:
       return { words: `Builtiz couldn't reach ${name}. Nothing was connected. Try again in 1 minute.`, tryAgain: true };
   }
@@ -109,7 +113,7 @@ export function untilWords(account: Pick<SocialAccount, 'state' | 'network' | 's
   if (account.state !== 'connected' || !account.signInEndsAt) return null;
   const when = dayWords(Date.parse(account.signInEndsAt), zone, now);
   if (endsSoon(account, now)) return `${RULES[account.network].name} asks you to sign in again by ${when}.`;
-  return `Signed in until ${when}`;
+  return `Signed in until ${when}.`;
 }
 
 /** The banner's words for the account whose sign-in ends soonest, when no account needs reconnecting. */

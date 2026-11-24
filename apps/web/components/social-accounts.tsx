@@ -4,7 +4,7 @@ import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { Ellipsis } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,7 +27,7 @@ import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
 import { connectLine, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
-import { isLeaving, onLeavingChange } from '../lib/network-sign-in-go';
+import { useLeaving } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
 import { loadSocialAccounts, socialAccountDisconnected, testNetworkPostsMoved, useSocialAccounts } from '../lib/social-accounts-store';
@@ -61,7 +61,7 @@ export function SocialAccountsScreen() {
   const list = useRef<HTMLUListElement>(null);
   const { status, accounts, turnedOn, offered, onTestNetwork } = social;
   const zone = useTimeZone().shown;
-  const leaving = useSyncExternalStore(onLeavingChange, isLeaving, () => false);
+  const leaving = useLeaving();
 
   // The count of posts on the test network changes elsewhere (a post is scheduled or posted): this screen reads
   // the list once more, behind what it shows, each time it is opened.
@@ -185,7 +185,7 @@ export function SocialAccountsScreen() {
             {notice.words}
           </Notice>
         ) : null}
-        <Section aria-label="Your social accounts" aria-busy={status === 'idle' || status === 'loading' || undefined}>
+        <Section aria-busy={status === 'idle' || status === 'loading' || undefined}>
           {status === 'idle' || status === 'loading' ? (
             <div className="flex flex-col gap-4 px-4 py-4 sm:px-[22px]">
               <span role="status" className="sr-only">
@@ -229,6 +229,7 @@ export function SocialAccountsScreen() {
                   canConnect={turnedOn}
                   busy={busy}
                   zone={zone}
+                  leaving={leaving}
                   onReconnect={() => openConnectForm(account.id)}
                   onDisconnect={() => {
                     confirmed.current = false;
@@ -291,7 +292,8 @@ function DisconnectQuestion({ account, scheduled, onConfirm }: { account: Social
 }
 
 /** One social account: its network's mark, its @name and name, its state, and the buttons that act on it. */
-function AccountRow({ account, canConnect, busy, zone, onReconnect, onDisconnect }: { account: SocialAccount; canConnect: boolean; busy: boolean; zone: string; onReconnect: () => void; onDisconnect: () => void }) {
+function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onDisconnect }: { account: SocialAccount; canConnect: boolean; busy: boolean; zone: string; leaving: boolean; onReconnect: () => void; onDisconnect: () => void }) {
+  const going = leaving && signsInOnItsPage(account.network);
   const now = Date.now();
   const soon = endsSoon(account, now);
   // A sign-in that ends on a date (LinkedIn's) says until when, and from 7 days before asks for a reconnect.
@@ -312,8 +314,8 @@ function AccountRow({ account, canConnect, busy, zone, onReconnect, onDisconnect
       <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
         {words.needsYou ? <Badge variant="needs-you">{words.state}</Badge> : <span className="text-xs text-muted-foreground">{words.state}</span>}
         {words.button && canConnect ? (
-          <Button variant="secondary" size="sm" data-reconnect className="pointer-coarse:h-11" aria-label={`${words.button} ${shownName(account)}`} onClick={onReconnect}>
-            {words.button}
+          <Button variant="secondary" size="sm" data-reconnect className="pointer-coarse:h-11" aria-disabled={going || undefined} aria-label={going ? leavingWords(account.network) : `${words.button} ${shownName(account)}`} onClick={onReconnect}>
+            {going ? leavingWords(account.network) : words.button}
           </Button>
         ) : null}
         {words.canDisconnect ? (

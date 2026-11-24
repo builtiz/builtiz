@@ -1,6 +1,7 @@
 'use client';
 
 import type { SocialNetwork } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import { refreshCalendar } from '../lib/calendar-store';
@@ -50,7 +51,7 @@ export function NetworkReturn() {
     void socialAccountsRead().then((state) => {
       const account = state?.accounts.find((row) => row.id === returned.accountId);
       // Connected, but the list could not be read just now: say so plainly, without who and until when.
-      if (!account) return say('LinkedIn connected.');
+      if (!account) return say(`${RULES[returned.network].name} connected.`);
       const words = connectedBackWords(account, returned, zone, Date.now());
       say(
         words.words,

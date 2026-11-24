@@ -44,6 +44,11 @@ export const STATE_DOT: Record<PostState, string> = {
   on_hold: 'bg-needs-you-foreground',
 };
 
+/** The state whose colour a post wears: one LinkedIn could not be asked about wears "Needs you", not Checking's grey. */
+export function toneOf(post: { state: PostState; problem?: string | null }): PostState {
+  return post.state === 'checking' && post.problem === 'unclear' ? 'on_hold' : post.state;
+}
+
 /** The glossary's word for a post only the person can settle: one on hold whose time passed, or one LinkedIn could not be asked about (lib/social-accounts.ts `needsYou`). */
 export const NEEDS_YOU = 'Needs you';
 

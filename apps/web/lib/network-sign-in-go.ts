@@ -5,6 +5,7 @@ import { RULES } from '@builtiz/connectors/rules';
 import { returnPathOf } from './network-sign-in';
 import { startNetworkSignIn, SocialAccountsProblem } from './social-accounts-api';
 import { failureToast } from './toasts';
+import { useSyncExternalStore } from 'react';
 
 /** True while the browser is on its way to a network's page: a second press does nothing. */
 let leaving = false;
@@ -14,6 +15,11 @@ const tell = () => {
 };
 
 export const isLeaving = (): boolean => leaving;
+
+/** True while the browser is on its way to a network's sign-in page: every button that started it says so. */
+export function useLeaving(): boolean {
+  return useSyncExternalStore(onLeavingChange, isLeaving, () => false);
+}
 
 // Back from the network's page, a browser may show this page from its memory, as it was: the press is over.
 if (typeof window !== 'undefined') {

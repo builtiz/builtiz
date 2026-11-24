@@ -155,17 +155,26 @@ export class SocialAccountsController {
     };
     if (!(SOCIAL_NETWORKS as readonly string[]).includes(network) || RULES[network as SocialNetwork].signIn !== 'network-page') return back('/social-accounts', {});
     const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
-    const { result, returnPath } = await finishConnect(
+    let finished: Awaited<ReturnType<typeof finishConnect>>;
+    try {
+      finished = await finishConnect(
       this.db,
       this.queue,
       this.networks,
       currentAccount(request),
       network as SocialNetwork,
-      { state: text(state), code: text(code), error: text(error) },
-      this.returnTo(network as SocialNetwork),
-    );
+        { state: text(state), code: text(code), error: text(error) },
+        this.returnTo(network as SocialNetwork),
+      );
+    } catch (failure) {
+      // Anything unexpected (the database, an answer LinkedIn sent that could not be read): the person still comes
+      // back to Builtiz, told plainly that nothing was connected, never to an error page.
+      console.error(`[social-accounts] a ${network} return could not be finished: ${failure instanceof Error ? failure.message.slice(0, 200) : 'unknown'}`);
+      return back('/social-accounts', { network, problem: 'network_unreachable' });
+    }
+    const { result, returnPath } = finished;
     if (result.kind === 'connected') {
-      return back(returnPath, { connected: result.row.id, again: String(result.scheduledAgain), held: String(result.stillOnHold) });
+      return back(returnPath, { network, connected: result.row.id, again: String(result.scheduledAgain), held: String(result.stillOnHold) });
     }
     return back(returnPath, { network, problem: result.kind === 'refused' ? result.problem : 'network_unreachable' });
   }
