@@ -85,7 +85,7 @@ export interface Post {
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
-export const SOCIAL_NETWORKS = ['bluesky'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export type PostNetwork = SocialNetwork | 'test';
 
@@ -93,13 +93,15 @@ export type PostNetwork = SocialNetwork | 'test';
 export interface PostSocialAccount {
   id: string;
   network: SocialNetwork;
-  /** The @name, without the @. */
+  /** The @name, without the @. Empty on a network that gives none (LinkedIn): the name stands for the account there. */
   handle: string;
+  /** The name the person shows on the network. May be empty. */
+  name: string;
   state: SocialAccountState;
 }
 
 /** Why a post failed, is on hold, or waits. Never a network's own text. */
-export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check'] as const;
+export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear'] as const;
 export type PostProblem = (typeof POST_PROBLEMS)[number];
 
 /** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */
@@ -119,6 +121,8 @@ export interface SocialAccount {
   /** Why it needs reconnecting. Null while connected. */
   problem: 'needs_reconnecting' | 'account_cannot_post' | null;
   connectedAt: string;
+  /** When the network stops accepting the sign-in unless the person signs in again. Null where Builtiz renews it. */
+  signInEndsAt: string | null;
   /** How many of its posts are on hold. */
   onHold: number;
 }
@@ -127,6 +131,8 @@ export interface SocialAccounts {
   accounts: SocialAccount[];
   /** False on a copy of Builtiz that is not set up to keep sign-ins: nothing can be connected there. */
   turnedOn: boolean;
+  /** The networks this copy of Builtiz can connect. A network that signs people in on its own page needs its app's keys. */
+  offered: SocialNetwork[];
   /** How many scheduled posts go to the test network, and so will appear nowhere. */
   onTestNetwork: number;
 }
@@ -143,8 +149,30 @@ export interface Connected {
 }
 
 /** Why a connect did not work. The web app shows its own sentence for each, beside the field it is about. */
-export const CONNECT_PROBLEMS = ['handle_not_found', 'handle_shape', 'main_password', 'app_password_refused', 'account_cannot_post', 'limited', 'network_unreachable', 'too_many_tries'] as const;
+export const CONNECT_PROBLEMS = [
+  'handle_not_found',
+  'handle_shape',
+  'main_password',
+  'app_password_refused',
+  'account_cannot_post',
+  'limited',
+  'network_unreachable',
+  'too_many_tries',
+  'canceled',
+  'took_too_long',
+  'posting_not_allowed',
+  'other_account',
+] as const;
 export type ConnectProblem = (typeof CONNECT_PROBLEMS)[number];
+
+/** The answer to starting a connect on a network's own sign-in page: where to send the person. */
+export interface ConnectStart {
+  address: string;
+}
+
+export function isConnectStart(value: unknown): value is ConnectStart {
+  return isRecord(value) && isText(value.address) && /^https?:\/\//.test(value.address);
+}
 
 /** A post as a row in a list. */
 export interface PostSummary {
@@ -194,7 +222,7 @@ export function isDraft(value: unknown): value is Draft {
 const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === 'string' && (list as readonly string[]).includes(value);
 
 function isPostSocialAccount(value: unknown): value is PostSocialAccount {
-  return isRecord(value) && isText(value.id) && isOneOf(SOCIAL_NETWORKS, value.network) && isText(value.handle) && isOneOf(SOCIAL_ACCOUNT_STATES, value.state);
+  return isRecord(value) && isText(value.id) && isOneOf(SOCIAL_NETWORKS, value.network) && isText(value.handle) && isText(value.name) && isOneOf(SOCIAL_ACCOUNT_STATES, value.state);
 }
 
 /** The parts every post answer carries about where it goes. */
@@ -218,12 +246,13 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
     isOneOf(SOCIAL_ACCOUNT_STATES, value.state) &&
     (value.problem === null || value.problem === 'needs_reconnecting' || value.problem === 'account_cannot_post') &&
     isText(value.connectedAt) &&
+    (value.signInEndsAt === null || isText(value.signInEndsAt)) &&
     typeof value.onHold === 'number'
   );
 }
 
 export function isSocialAccounts(value: unknown): value is SocialAccounts {
-  return isRecord(value) && Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && typeof value.onTestNetwork === 'number';
+  return isRecord(value) && Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number';
 }
 
 export function isConnected(value: unknown): value is Connected {

@@ -50,6 +50,13 @@
       "when": 1795381924541,
       "tag": "0006_social_account_picture",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795500147335,
+      "tag": "0007_connect_linkedin",
+      "breakpoints": true
     }
   ]
 }

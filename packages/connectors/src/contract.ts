@@ -23,6 +23,11 @@ export const PROBLEMS = [
   'limited',
   /** A check found that the network does not have the post. */
   'not_found_after_check',
+  /**
+   * The answer was lost after the post was sent, and the network gives no way to ask whether it posted. Only
+   * the person can tell, by looking at their profile; Builtiz never sends it again on its own.
+   */
+  'unclear',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -35,6 +40,14 @@ export const CONNECT_PROBLEMS = [
   'account_cannot_post',
   'limited',
   'network_unreachable',
+  /** The person pressed Cancel on the network's sign-in page. */
+  'canceled',
+  /** The person did not finish on the network's sign-in page within 10 minutes, or the return was already used. */
+  'took_too_long',
+  /** The person signed in but did not allow Builtiz to post. */
+  'posting_not_allowed',
+  /** A reconnect where the person signed in to the network as someone else. */
+  'other_account',
 ] as const;
 export type ConnectProblem = (typeof CONNECT_PROBLEMS)[number];
 
@@ -96,7 +109,7 @@ export class HttpFailure extends Error {
 }
 
 export interface HttpRequest {
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   url: string;
   headers?: Record<string, string>;
   /** A JSON value, or raw bytes with their own content type in `headers`. */
@@ -150,6 +163,14 @@ export interface Content {
   text: string;
 }
 
+/** What a connect answers: the account, the sign-in to store, and when the network will stop accepting it. */
+export interface Connection {
+  account: NetworkAccount;
+  secrets: Secrets;
+  /** When the sign-in ends unless the person signs in again. Null when Builtiz renews it (`renewal: 'builtiz'`). */
+  signInEndsAt: Date | null;
+}
+
 /** What `prepare` built: everything `publish` needs, so the create is one call. */
 export type Prepared = Record<string, unknown>;
 
@@ -158,8 +179,21 @@ export type Found = { externalId: string; url: string };
 export interface Connector {
   readonly network: Network;
   readonly rules: NetworkRules;
-  /** Connect: checks what the person typed and signs in. Throws `ConnectRefused`. Never keeps the password. */
-  connect(input: { handle: string; password: string }, ctx: BaseContext): Promise<{ account: NetworkAccount; secrets: Secrets }>;
+  /**
+   * Connect with what the person typed (`signIn: 'app-password'`): checks it and signs in. Throws
+   * `ConnectRefused`. Never keeps the password.
+   */
+  connect?(input: { handle: string; password: string }, ctx: BaseContext): Promise<Connection>;
+  /**
+   * The address of the network's own sign-in page (`signIn: 'network-page'`). `state` comes back unchanged with
+   * the person; `returnTo` is where the network sends them, and must be one the network has on its list.
+   */
+  signInAddress?(input: { state: string; returnTo: string }): string;
+  /**
+   * Finishes a connect when the network sent the person back with a code. Throws `ConnectRefused`. The code is
+   * used once and never kept.
+   */
+  finishConnect?(input: { code: string; returnTo: string }, ctx: BaseContext): Promise<Connection>;
   /** True when the sign-in should be renewed before it is used at `now`. */
   needsRefresh(secrets: Secrets, now: Date): boolean;
   /** Renews the sign-in. Throws `SignInEnded` when the network refuses it for good; any other error may be tried again. */
@@ -175,8 +209,11 @@ export interface Connector {
   prepare(ctx: CallContext, content: Content, signal?: AbortSignal): Promise<{ prepared: Prepared } | Exclude<Outcome, { kind: 'posted' }>>;
   /** One create call. Never retries. */
   publish(ctx: CallContext, prepared: Prepared, postKey: string, signal?: AbortSignal): Promise<Outcome>;
-  /** Removes a post from the network by its key. Used by the live check only: Builtiz does not delete a person's posts. */
-  deletePost?(ctx: CallContext, postKey: string): Promise<void>;
+  /**
+   * Removes a post from the network: by its key where the network takes our key (Bluesky), else by the id the
+   * network answered (LinkedIn). Used by the live check only: Builtiz does not delete a person's posts.
+   */
+  deletePost?(ctx: CallContext, keyOrId: string): Promise<void>;
   /** Reads the post back by its key. Throws on a read that failed, so the check is tried again. */
   findPost(ctx: BaseContext & { account: NetworkAccount }, postKey: string): Promise<Found | 'absent' | 'cannot_check'>;
 }

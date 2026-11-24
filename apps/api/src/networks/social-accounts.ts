@@ -1,7 +1,9 @@
 import {
   ConnectRefused,
+  RULES,
   SignInEnded,
   type BaseContext,
+  type Connection,
   type Connector,
   type Network,
   type NetworkAccount,
@@ -10,7 +12,7 @@ import {
 } from '@builtiz/connectors';
 import { inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
 
 /**
@@ -20,6 +22,8 @@ import type { TokenKeys } from './secrets.js';
  */
 export interface Networks {
   connectors: Record<Network, Connector>;
+  /** The networks this copy can connect: one that signs people in on its own page needs its app's keys. */
+  offered: Network[];
   /** Undefined when `TOKEN_KEYS` is not set: nothing can be connected. */
   keys: TokenKeys | undefined;
   base: BaseContext;
@@ -51,11 +55,9 @@ export type ConnectResult =
   | { kind: 'turned_off' };
 
 /**
- * Connect, and Reconnect: the same call. The network checks the handle and the
- * app password; then, in one transaction, the account's row is written (the
- * same row when this network account was connected before), its sign-in is
- * stored encrypted, and its posts on hold whose time is still ahead are
- * scheduled again, each with its job. The app password itself is never stored.
+ * Connect, and Reconnect, with what the person typed (a network with `signIn: 'app-password'`). The network
+ * checks the handle and the app password; then the connection is saved (`saveConnection`). The app password
+ * itself is never stored.
  */
 export async function connect(
   db: Database,
@@ -65,11 +67,12 @@ export async function connect(
   network: Network,
   input: { handle: string; password: string },
 ): Promise<ConnectResult> {
-  const { keys } = networks;
-  if (!keys) return { kind: 'turned_off' };
-  let connected: { account: NetworkAccount; secrets: Secrets };
+  if (!networks.keys) return { kind: 'turned_off' };
+  const connector = networks.connectors[network];
+  if (!connector.connect) throw new Error(`${network} signs people in on its own page`);
+  let connection: Connection;
   try {
-    connected = await networks.connectors[network].connect(input, networks.base);
+    connection = await connector.connect(input, networks.base);
   } catch (error) {
     if (error instanceof ConnectRefused) {
       console.log(`[social-accounts] connect refused: ${error.problem} (${error.message})`);
@@ -77,9 +80,40 @@ export async function connect(
     }
     throw error;
   }
-  const { account, secrets } = connected;
+  return saveConnection(db, queue, networks, accountId, network, connection);
+}
+
+/**
+ * Saves a connection the network accepted, for every way of connecting. In one transaction: the account's row
+ * is written (the same row when this network account was connected before), its sign-in is stored encrypted
+ * with the date it ends, and its posts on hold whose time is still ahead are scheduled again, each with its job.
+ * `reconnecting`: the social account the person asked to reconnect; a different network account is refused.
+ */
+export async function saveConnection(
+  db: Database,
+  queue: Pick<Queue, 'schedulePublish'>,
+  networks: Networks,
+  accountId: string,
+  network: Network,
+  connection: Connection,
+  reconnecting?: SocialAccountRow,
+): Promise<ConnectResult> {
+  const { keys } = networks;
+  if (!keys) return { kind: 'turned_off' };
+  const { account, secrets, signInEndsAt } = connection;
+  if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId) return { kind: 'refused', problem: 'other_account' };
   return inTransaction(db, async ({ db: tx, executor }) => {
-    const values = { handle: account.handle, name: account.name, avatarUrl: account.avatarUrl ?? null, serverUrl: account.serverUrl, status: 'connected' as const, problem: null, disconnectedAt: null };
+    const values = {
+      handle: account.handle,
+      name: account.name,
+      avatarUrl: account.avatarUrl ?? null,
+      serverUrl: account.serverUrl,
+      status: 'connected' as const,
+      problem: null,
+      disconnectedAt: null,
+      signInEndsAt,
+      signInReminder: null,
+    };
     const [row] = await tx
       .insert(socialAccounts)
       .values({ accountId, network, networkAccountId: account.networkAccountId, ...values })
@@ -235,6 +269,24 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
   });
 }
 
+/** The networks whose sign-in Builtiz renews itself. */
+const QUIET_NETWORKS = (Object.keys(RULES) as Array<keyof typeof RULES>).filter((name): name is Network => name !== 'test' && RULES[name].renewal === 'builtiz');
+
+/**
+ * Sign-ins whose end date has passed (LinkedIn's, 60 days after the person signed in): the account needs
+ * reconnecting and its scheduled posts go on hold now, before any of them is sent into a refusal. The owner is
+ * told once, as for any sign-in the network refuses.
+ */
+export async function endLapsedSignIns(db: Database, networks: Networks, limit = 50): Promise<number> {
+  const lapsed = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.status, 'connected'), lte(socialAccounts.signInEndsAt, sql`now()`)))
+    .limit(limit);
+  for (const { id } of lapsed) await markNeedsReconnecting(db, id, 'needs_reconnecting', undefined, networks.onNeedsReconnecting);
+  return lapsed.length;
+}
+
 /** How long a sign-in may go without being renewed before Builtiz renews it quietly. Bluesky's lasts 90 days. */
 const RENEW_AFTER_DAYS = 30;
 
@@ -248,7 +300,14 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
     .select({ account: socialAccounts })
     .from(socialAccountSecrets)
     .innerJoin(socialAccounts, eq(socialAccounts.id, socialAccountSecrets.socialAccountId))
-    .where(and(eq(socialAccounts.status, 'connected'), sql`${socialAccountSecrets.renewedAt} < now() - make_interval(days => ${RENEW_AFTER_DAYS})`))
+    .where(
+      and(
+        eq(socialAccounts.status, 'connected'),
+        // A network whose sign-in only the person can renew (LinkedIn) is never renewed here: it ends on its date.
+        inArray(socialAccounts.network, QUIET_NETWORKS),
+        sql`${socialAccountSecrets.renewedAt} < now() - make_interval(days => ${RENEW_AFTER_DAYS})`,
+      ),
+    )
     .orderBy(asc(socialAccountSecrets.renewedAt))
     .limit(limit);
   let renewed = 0;

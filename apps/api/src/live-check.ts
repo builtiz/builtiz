@@ -32,7 +32,7 @@ const why = (error: unknown) => (error instanceof ConnectRefused ? `${error.prob
 
 let connected;
 try {
-  connected = await connector.connect({ handle, password }, base);
+  connected = await connector.connect!({ handle, password }, base);
 } catch (error) {
   step('connect with the handle and the app password', false, why(error));
   console.log('\nNothing was posted.');

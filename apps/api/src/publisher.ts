@@ -224,8 +224,12 @@ export async function checkPost(
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
   const found = await deps.network.findPost(post);
-  // A network that cannot say leaves the post Checking: only an exact answer may settle it.
-  if (found === 'cannot_check') return 'skipped';
+  // A network that cannot say (LinkedIn) leaves the post Checking: only an exact answer, or the person, may settle
+  // it. It is marked `unclear` at once, since waiting would learn nothing, so the person is asked to look.
+  if (found === 'cannot_check') {
+    await deps.db.update(posts).set({ problem: 'unclear' }).where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed')));
+    return 'skipped';
+  }
   if (found !== 'absent') {
     const where = found === 'found' ? {} : { externalId: found.externalId, url: found.url };
     await deps.db

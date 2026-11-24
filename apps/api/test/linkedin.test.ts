@@ -1,0 +1,293 @@
+import { startLinkedInStandIn, type LinkedInStandIn } from '@builtiz/connectors/testing';
+import { connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { safeReturnPath } from '../src/networks/connect-starts.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { createNetworks } from '../src/networks/networks.js';
+import type { Networks } from '../src/networks/social-accounts.js';
+import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let stand: LinkedInStandIn;
+let networks: Networks;
+let deps: PublisherDeps;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  await forgetEveryone(handle);
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  stand = await startLinkedInStandIn();
+  stand.addPerson('maya01', 'Maya Chen');
+  stand.addPerson('sam02', 'Sam Lee');
+  networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_DEV_URL: stand.url, LINKEDIN_POSTING_CLIENT_ID: stand.clientId, LINKEDIN_POSTING_CLIENT_SECRET: stand.clientSecret });
+  deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
+  api = await testApp(handle, queue, { networks });
+});
+beforeEach(async () => {
+  stand.posts.length = 0;
+  stand.creates = 0;
+  stand.signInAs('maya01');
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts} cascade`);
+});
+afterAll(async () => {
+  await api.close();
+  await stand.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+function expectStatus<T extends { status: number; body: any }>(answer: T, status: number): T {
+  expect(answer.status, JSON.stringify(answer.body)).toBe(status);
+  return answer;
+}
+
+/** Presses Connect LinkedIn, and answers where LinkedIn sends the browser back (the path and query on Builtiz). */
+async function startAndAllow(person: TestPerson, body: Record<string, unknown> = {}) {
+  const started = expectStatus(await person.agent.post('/api/social-accounts/linkedin/start').send(body), 200);
+  const page = await fetch(started.body.address, { redirect: 'manual' });
+  const back = new URL(page.headers.get('location')!);
+  return { address: new URL(started.body.address), back: `${back.pathname}${back.search}`, state: back.searchParams.get('state')! };
+}
+/** Comes back to Builtiz, and answers where Builtiz then sends the browser. */
+async function comeBack(person: TestPerson, path: string) {
+  const answer = expectStatus(await person.agent.get(path), 303);
+  return new URL(answer.headers.location!);
+}
+async function connectLinkedIn(person: TestPerson) {
+  const { back } = await startAndAllow(person);
+  const landed = await comeBack(person, back);
+  expect(landed.searchParams.get('connected')).toBeTruthy();
+  return landed.searchParams.get('connected')!;
+}
+
+describe('connecting LinkedIn', () => {
+  it('is offered only when its app keys are set', async () => {
+    const person = await api.person();
+    const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200);
+    expect(listed.body.offered).toEqual(['bluesky', 'linkedin']);
+    const without = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }) });
+    try {
+      const other = await without.person();
+      expect((await other.agent.get('/api/social-accounts')).body.offered).toEqual(['bluesky']);
+      expect(expectStatus(await other.agent.post('/api/social-accounts/linkedin/start').send({}), 503).body.message).toContain('not set up');
+    } finally {
+      await without.close();
+    }
+  });
+
+  it('sends the person to LinkedIn, and connects them when LinkedIn sends them back, with the date it ends', async () => {
+    const logs = vi.spyOn(console, 'log');
+    const errors = vi.spyOn(console, 'error');
+    const person = await api.person();
+    const { address, back } = await startAndAllow(person);
+    expect(address.searchParams.get('redirect_uri')).toBe(`${api.config.appUrl}/api/social-accounts/linkedin/return`);
+    expect(address.searchParams.get('scope')).toBe('openid profile w_member_social');
+    const landed = await comeBack(person, back);
+    expect(landed.origin).toBe(api.config.appUrl);
+    expect(landed.pathname).toBe('/social-accounts');
+    expect(Object.fromEntries(landed.searchParams)).toMatchObject({ again: '0', held: '0' });
+
+    const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200).body;
+    expect(listed.accounts).toHaveLength(1);
+    const account = listed.accounts[0];
+    expect(account).toMatchObject({ id: landed.searchParams.get('connected'), network: 'linkedin', handle: '', name: 'Maya Chen', state: 'connected' });
+    expect(account.avatarUrl).toMatch(/^https:\/\//);
+    const days = (new Date(account.signInEndsAt).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(59.9);
+    expect(days).toBeLessThan(60.1);
+
+    // The sign-in is stored encrypted, and is in no answer and no log line.
+    const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
+    expect(stored!.secrets).not.toMatch(/AQ[A-Za-z0-9_-]{20,}/);
+    expect(JSON.stringify(listed)).not.toMatch(/AQ[A-Za-z0-9_-]{20,}/);
+    const written = [...logs.mock.calls, ...errors.mock.calls].flat().map(String).join('\n');
+    expect(written).not.toMatch(/AQ[A-Za-z0-9_-]{20,}/);
+    expect(written).not.toContain(stand.clientSecret);
+    // The state is kept only as a hash, and the start is gone once used.
+    expect(await handle.db.select().from(connectStarts)).toHaveLength(0);
+    logs.mockRestore();
+    errors.mockRestore();
+  });
+
+  it('uses a return once: the same address a second time changes nothing', async () => {
+    const person = await api.person();
+    const { back } = await startAndAllow(person);
+    await comeBack(person, back);
+    const again = await comeBack(person, back);
+    expect(again.searchParams.get('problem')).toBe('took_too_long');
+  });
+
+  it("refuses a return to anyone but the person who started it, and never says whose it was", async () => {
+    const maya = await api.person();
+    const other = await api.person();
+    const { back } = await startAndAllow(maya);
+    const landed = await comeBack(other, back);
+    expect(landed.searchParams.get('problem')).toBe('took_too_long');
+    expect((await other.agent.get('/api/social-accounts')).body.accounts).toHaveLength(0);
+    // The start is still there for its own person.
+    expect((await comeBack(maya, back)).searchParams.get('connected')).toBeTruthy();
+  });
+
+  it('refuses a return after 10 minutes', async () => {
+    const person = await api.person();
+    const { back } = await startAndAllow(person);
+    await handle.db.update(connectStarts).set({ createdAt: sql`now() - interval '11 minutes'` });
+    expect((await comeBack(person, back)).searchParams.get('problem')).toBe('took_too_long');
+  });
+
+  it('says so when the person pressed Cancel on LinkedIn, or left posting unticked', async () => {
+    const person = await api.person();
+    const { state } = await startAndAllow(person);
+    // A Cancel comes back with an error and the same state.
+    await handle.db.delete(connectStarts);
+    const started = (await person.agent.post('/api/social-accounts/linkedin/start').send({})).body.address as string;
+    const fresh = new URL(started).searchParams.get('state')!;
+    const canceled = await comeBack(person, `/api/social-accounts/linkedin/return?error=user_cancelled_authorize&state=${encodeURIComponent(fresh)}`);
+    expect(canceled.searchParams.get('problem')).toBe('canceled');
+    expect(state).toBeTruthy();
+
+    stand.denyPostingOnce();
+    const { back } = await startAndAllow(person);
+    expect((await comeBack(person, back)).searchParams.get('problem')).toBe('posting_not_allowed');
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(0);
+  });
+
+  it('a reconnect signed in as someone else changes nothing', async () => {
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    stand.signInAs('sam02');
+    const { back } = await startAndAllow(person, { socialAccountId: id });
+    expect((await comeBack(person, back)).searchParams.get('problem')).toBe('other_account');
+    const accounts = (await person.agent.get('/api/social-accounts')).body.accounts;
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({ id, name: 'Maya Chen' });
+  });
+
+  it('a reconnect starts the 60 days again, clears the reminder, and schedules the posts still ahead', async () => {
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text: 'Shipping day' })).body;
+    const scheduled = expectStatus(
+      await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id }),
+      201,
+    ).body;
+    await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() - 1000), signInReminder: 'day' });
+    expect(await publishPost(deps, scheduled.post?.id ?? scheduled.id)).toBe('skipped');
+    // The worker ends it; the post waits.
+    const { endLapsedSignIns } = await import('../src/networks/social-accounts.js');
+    expect(await endLapsedSignIns(handle.db, networks)).toBe(1);
+    expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).toMatchObject({ state: 'needs_reconnecting', onHold: 1 });
+    const { back } = await startAndAllow(person, { socialAccountId: id, returnPath: '/calendar' });
+    const landed = await comeBack(person, back);
+    expect(landed.pathname).toBe('/calendar');
+    expect(Object.fromEntries(landed.searchParams)).toMatchObject({ connected: id, again: '1', held: '0' });
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(row).toMatchObject({ status: 'connected', signInReminder: null });
+    expect(row!.signInEndsAt!.getTime()).toBeGreaterThan(Date.now() + 59 * 86_400_000);
+  });
+
+  it('a reconnect of another person\'s social account is not found', async () => {
+    const maya = await api.person();
+    const id = await connectLinkedIn(maya);
+    const other = await api.person();
+    expectStatus(await other.agent.post('/api/social-accounts/linkedin/start').send({ socialAccountId: id }), 404);
+  });
+
+  it('only ever goes back to a page of Builtiz', () => {
+    expect(safeReturnPath('/calendar')).toBe('/calendar');
+    expect(safeReturnPath('/calendar?post=4f9c&view=week')).toBe('/calendar?post=4f9c&view=week');
+    for (const bad of ['//evil.test', 'https://evil.test', '/\\evil.test', 'javascript:alert(1)', '/a b', '', 7, null, '/'.padEnd(400, 'a')]) {
+      expect(safeReturnPath(bad)).toBe('/social-accounts');
+    }
+  });
+
+  it('Bluesky has no sign-in page to start', async () => {
+    const person = await api.person();
+    expectStatus(await person.agent.post('/api/social-accounts/bluesky/start').send({}), 404);
+  });
+});
+
+describe('posting to LinkedIn', () => {
+  async function scheduledPost(person: TestPerson, socialAccountId: string, text: string) {
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text })).body;
+    const answer = expectStatus(
+      await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId }),
+      201,
+    ).body;
+    const id = (answer.post?.id ?? answer.id) as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
+    return id;
+  }
+
+  it('takes 3,000 characters and refuses more, in plain words', async () => {
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text: 'a'.repeat(3001) })).body;
+    const refused = expectStatus(
+      await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id }),
+      400,
+    );
+    expect(refused.body.message).toContain('LinkedIn');
+    const fits = (await person.agent.post('/api/drafts').send({ title: '', text: 'a'.repeat(3000) })).body;
+    expectStatus(await person.agent.post(`/api/drafts/${fits.id}/schedule`).send({ revision: fits.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id }), 201);
+  });
+
+  it('posts once, with hashtags as LinkedIn hashtags and a link card Builtiz built', async () => {
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    const postId = await scheduledPost(person, id, `Day 3 #buildinpublic, notes (draft): ${stand.pageUrl}`);
+    expect(await publishPost(deps, postId)).toBe('posted');
+    expect(stand.posts).toHaveLength(1);
+    expect(stand.posts[0]!.commentary).toBe(`Day 3 {hashtag|\\#|buildinpublic}, notes \\(draft\\): ${stand.pageUrl.replace(/_/g, '\\_')}`);
+    expect(stand.posts[0]!.article).toMatchObject({ source: stand.pageUrl, title: 'A page about Builtiz', description: 'What the page says.', thumbnail: 'urn:li:image:D4E1' });
+    const read = expectStatus(await person.agent.get(`/api/posts/${postId}`), 200).body;
+    expect(read).toMatchObject({ state: 'posted', network: 'linkedin', socialAccount: { id, name: 'Maya Chen', handle: '' } });
+    expect(read.url).toMatch(/^https:\/\/www\.linkedin\.com\/feed\/update\/urn:li:share:\d+\/$/);
+  });
+
+  it('a lost reply asks the person, and their answer settles it either way, never by sending again', async () => {
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    const first = await scheduledPost(person, id, 'first');
+    stand.next('lost_reply');
+    expect(await publishPost(deps, first)).toBe('unconfirmed');
+    await checkPost(deps, first);
+    expect(expectStatus(await person.agent.get(`/api/posts/${first}`), 200).body).toMatchObject({ state: 'checking', problem: 'unclear' });
+    const posted = expectStatus(await person.agent.post(`/api/posts/${first}/settle`).send({ posted: true }), 200).body;
+    expect(posted).toMatchObject({ state: 'posted', problem: null, url: null });
+    // Pressed twice: the same answer, nothing more.
+    expectStatus(await person.agent.post(`/api/posts/${first}/settle`).send({ posted: true }), 200);
+    expectStatus(await person.agent.post(`/api/posts/${first}/settle`).send({ posted: false }), 409);
+
+    const second = await scheduledPost(person, id, 'second');
+    stand.next('error_unsent');
+    expect(await publishPost(deps, second)).toBe('unconfirmed');
+    await checkPost(deps, second);
+    const failed = expectStatus(await person.agent.post(`/api/posts/${second}/settle`).send({ posted: false }), 200).body;
+    expect(failed).toMatchObject({ state: 'failed', problem: 'not_found_after_check' });
+    expect(stand.creates).toBe(2);
+    expect(stand.posts).toHaveLength(1);
+
+    // Another person's post, a post that needs no answer, and a body without the answer.
+    const other = await api.person();
+    expectStatus(await other.agent.post(`/api/posts/${first}/settle`).send({ posted: true }), 404);
+    expectStatus(await person.agent.post(`/api/posts/${first}/settle`).send({}), 400);
+  });
+
+  it('a sign-in LinkedIn refuses puts the post on hold, and the account says Reconnect', async () => {
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    const postId = await scheduledPost(person, id, 'refused sign-in');
+    stand.revokeAll();
+    expect(await publishPost(deps, postId)).toBe('on_hold');
+    expect(expectStatus(await person.agent.get(`/api/posts/${postId}`), 200).body).toMatchObject({ state: 'on_hold', problem: 'needs_reconnecting' });
+    expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).toMatchObject({ state: 'needs_reconnecting', problem: 'needs_reconnecting', onHold: 1 });
+    expect(stand.posts).toHaveLength(0);
+  });
+});

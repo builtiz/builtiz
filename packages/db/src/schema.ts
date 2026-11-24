@@ -265,8 +265,11 @@ export const memberships = pgTable(
  * People see these as "Social accounts". The sign-in Builtiz holds for one is
  * never on this row: it is in `social_account_secrets`, encrypted.
  */
-export const SOCIAL_NETWORKS = ['bluesky'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
+/** Which reminder email was sent before a sign-in ends: a week before, then a day before. */
+export const SIGN_IN_REMINDERS = ['week', 'day'] as const;
+export type SignInReminder = (typeof SIGN_IN_REMINDERS)[number];
 /** connected: Builtiz can post. needs_reconnecting: the network refused our sign-in. disconnected: the person disconnected it. */
 export const SOCIAL_ACCOUNT_STATUSES = ['connected', 'needs_reconnecting', 'disconnected'] as const;
 export type SocialAccountStatus = (typeof SOCIAL_ACCOUNT_STATUSES)[number];
@@ -294,12 +297,22 @@ export const socialAccounts = pgTable(
     /** Why it needs reconnecting, as one of our own codes. Empty while connected. */
     problem: text('problem'),
     connectedAt: timestamp('connected_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    /**
+     * When the network stops accepting Builtiz's sign-in unless the person signs in again (LinkedIn: 60 days after
+     * they last signed in). Empty for a network whose sign-in Builtiz renews itself (Bluesky).
+     */
+    signInEndsAt: timestamp('sign_in_ends_at', { withTimezone: true, precision: 3 }),
+    /** The last reminder email sent about that end: `week` or `day`. Cleared when the person signs in again. */
+    signInReminder: text('sign_in_reminder').$type<SignInReminder>(),
     disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (t) => [
     check('social_accounts_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
     check('social_accounts_status_check', sql`${t.status} in (${oneOf(SOCIAL_ACCOUNT_STATUSES)})`),
+    check('social_accounts_sign_in_reminder_check', sql`${t.signInReminder} is null or ${t.signInReminder} in (${oneOf(SIGN_IN_REMINDERS)})`),
+    // The worker's look for sign-ins that end soon or ended: only connected accounts with an end date.
+    index('social_accounts_sign_in_ends_at_idx').on(t.signInEndsAt).where(sql`${t.status} = 'connected' and ${t.signInEndsAt} is not null`),
     // Connecting the same account again is a reconnect of this row, never a second row.
     uniqueIndex('social_accounts_account_network_idx').on(t.accountId, t.network, t.networkAccountId),
   ],
@@ -319,6 +332,35 @@ export const socialAccountSecrets = pgTable('social_account_secrets', {
   /** When the sign-in was last renewed. A sign-in not renewed for 30 days is renewed quietly, so it never runs out. */
   renewedAt: timestamp('renewed_at', { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
+
+/**
+ * A connect the person started on the network's own sign-in page and has not come back from yet. It ties the
+ * return to the person who pressed Connect: the network sends back a `state`, and only a row made by this
+ * account with that state (kept as a hash) finishes the connect. Used once, and good for 10 minutes.
+ */
+export const connectStarts = pgTable(
+  'connect_starts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Whose connect it is. */
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    /** The SHA-256 of the `state` sent to the network. The state itself is never stored. */
+    stateHash: text('state_hash').notNull(),
+    /** The social account being reconnected. Empty for a new one. */
+    socialAccountId: uuid('social_account_id').references(() => socialAccounts.id, { onDelete: 'cascade' }),
+    /** The page of Builtiz to go back to afterwards, a path such as `/calendar`. */
+    returnPath: text('return_path').notNull().default('/social-accounts'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('connect_starts_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
+    uniqueIndex('connect_starts_state_hash_idx').on(t.stateHash),
+    index('connect_starts_created_at_idx').on(t.createdAt),
+  ],
+).enableRLS();
 
 /** The longest title and text a draft can hold. The API refuses longer ones in plain words; these are the backstop. */
 export const DRAFT_TITLE_MAX = 120;
@@ -396,3 +438,4 @@ export type DraftTextRow = typeof draftTexts.$inferSelect;
 export type AuthUser = typeof authUsers.$inferSelect;
 export type Account = typeof accounts.$inferSelect;
 export type SocialAccountRow = typeof socialAccounts.$inferSelect;
+export type ConnectStartRow = typeof connectStarts.$inferSelect;

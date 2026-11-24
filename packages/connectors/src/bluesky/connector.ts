@@ -153,7 +153,7 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
       } catch {
         // No name.
       }
-      return { account, secrets: { accessJwt: session.accessJwt, refreshJwt: session.refreshJwt } };
+      return { account, secrets: { accessJwt: session.accessJwt, refreshJwt: session.refreshJwt }, signInEndsAt: null };
     },
 
     needsRefresh(secrets, now) {
