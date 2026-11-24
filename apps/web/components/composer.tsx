@@ -21,7 +21,7 @@ import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
 import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving, settleShown } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
-import { connectAddress, openConnectForm } from '../lib/connect-form';
+import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
 import { aboutToPostLine, msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
 import {
   ACCOUNTS_NOT_READ,
@@ -560,12 +560,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {/* With no social account at all. */}
           {ready && social.turnedOn && social.accounts.length === 0 && (!post || post.state === 'scheduled') ? (
             // The saver sends what was typed as this pane is left, so no words are lost on the way.
+            // Social accounts lists every network this copy can connect, each with its own button.
             <Link
-              href={connectAddress()}
+              href={social.offered.length > 1 ? SOCIAL_ACCOUNTS : connectAddress()}
               data-slot="quiet-link"
               className="rounded-sm text-xs text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
             >
-              Connect Bluesky
+              {social.offered.length > 1 ? 'Connect a social account' : 'Connect Bluesky'}
             </Link>
           ) : null}
         </div>

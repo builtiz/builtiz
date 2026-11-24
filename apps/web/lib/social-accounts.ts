@@ -412,8 +412,9 @@ export function textCount(network: PostNetwork, text: string): TextCount {
 
 /** The count in words: "12 of 300 characters", and how many too many once it is past the limit. */
 export function countWords(count: TextCount): string {
-  if (count.over <= 0) return `${count.used} of ${count.max} characters`;
-  return `${count.used} of ${count.max} characters, ${count.over} too many`;
+  const n = (value: number) => value.toLocaleString('en-US');
+  if (count.over <= 0) return `${n(count.used)} of ${n(count.max)} characters`;
+  return `${n(count.used)} of ${n(count.max)} characters, ${n(count.over)} too many`;
 }
 
 /** Whose limit the count is, said beside it. */
