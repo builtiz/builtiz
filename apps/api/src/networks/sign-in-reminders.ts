@@ -86,6 +86,7 @@ export async function remindSignInsEnding(db: Database, mailer: Mailer, appUrl: 
         .from(memberships)
         .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
         .where(and(eq(memberships.accountId, row.accountId), inArray(memberships.role, ['owner'])));
+      let sentHere = 0;
       try {
         for (const owner of owners) {
           await mailer.send(
@@ -101,10 +102,13 @@ export async function remindSignInsEnding(db: Database, mailer: Mailer, appUrl: 
           }),
           );
           sent += 1;
+          sentHere += 1;
         }
       } catch (error) {
-        // Not sent: the reminder is given back, so the next sweep tries again. Other accounts go on.
-        await db
+        // Sent to nobody: the reminder is given back, so the next sweep tries again. Sent to someone already: it
+        // stays claimed, so no one gets it twice. Other accounts go on either way.
+        if (sentHere === 0)
+          await db
           .update(socialAccounts)
           .set({ signInReminder: row.signInReminder })
           .where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.signInReminder, due)))

@@ -104,10 +104,12 @@ describe('connecting LinkedIn', () => {
 
     // The sign-in is stored encrypted, and is in no answer and no log line.
     const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
-    expect(stored!.secrets).not.toMatch(/AQ[A-Za-z0-9_-]{20,}/);
-    expect(JSON.stringify(listed)).not.toMatch(/AQ[A-Za-z0-9_-]{20,}/);
+    const { accessToken } = JSON.parse(networks.keys!.decrypt(stored!.secrets, `social_account_secrets:${account.id}:secrets`)) as { accessToken: string };
+    expect(accessToken).toMatch(/^AQ/);
+    expect(stored!.secrets).not.toContain(accessToken);
+    expect(JSON.stringify(listed)).not.toContain(accessToken);
     const written = [...logs.mock.calls, ...errors.mock.calls].flat().map(String).join('\n');
-    expect(written).not.toMatch(/AQ[A-Za-z0-9_-]{20,}/);
+    expect(written).not.toContain(accessToken);
     expect(written).not.toContain(stand.clientSecret);
     // The state is kept only as a hash, and the start is gone once used.
     expect(await handle.db.select().from(connectStarts)).toHaveLength(0);
@@ -344,7 +346,11 @@ describe('a name in an email', () => {
   it('is one plain line, never an address, and short', async () => {
     const { nameForEmail } = await import('../src/networks/email-name.js');
     expect(nameForEmail('Maya Chen')).toBe('Maya Chen');
+    expect(nameForEmail("Siobhán O'Neill-Ruiz")).toBe("Siobhán O'Neill-Ruiz");
+    expect(nameForEmail('चिंतन ठक्कर')).toBe('चिंतन ठक्कर');
     expect(nameForEmail('Maya\r\nClick here\tnow')).toBe('Maya Click here now');
+    expect(nameForEmail('evil．com')).toBeUndefined();
+    expect(nameForEmail('Call 555')).toBeUndefined();
     expect(nameForEmail('Reconnect at https://evil.test')).toBeUndefined();
     expect(nameForEmail('evil.com support')).toBeUndefined();
     expect(nameForEmail('a@b')).toBeUndefined();
