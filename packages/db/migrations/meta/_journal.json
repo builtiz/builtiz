@@ -57,6 +57,13 @@
       "when": 1795500147335,
       "tag": "0007_connect_linkedin",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795558883439,
+      "tag": "0008_one_post_several_accounts",
+      "breakpoints": true
     }
   ]
 }

@@ -17,7 +17,7 @@ As of 22 Nov 2026. The decision and costs are in the Decision Register and Bluep
 
 ## How a post goes out
 
-The queue part of the v1 publishing pipeline, on the `posts` table (one network per post). States, outcomes, settings and the reasons: `docs/publishing-core.md`.
+The queue part of the v1 publishing pipeline, on the `posts` table (one row per post on one social account; since 24 Nov a draft can have one such post per social account). States, outcomes, settings and the reasons: `docs/publishing-core.md`.
 
 1. `POST /api/drafts/:id/schedule {revision, publishAt}` (Schedule, below) copies the draft's words into a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job. Jobs carry only the post ID and are keyed by account, so one account has one post going at a time.
 2. The worker (`worker.ts`) runs up to `PUBLISH_CONCURRENCY` posts at once (default 10), polling every second.
@@ -57,12 +57,12 @@ The saving rules are plain code in `apps/web/lib/draft-saver.ts`, with their own
 
 ## Schedule and approve
 
-Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov: a post the person writes is scheduled when they press Schedule). One network per post: the split into a post and one row per social account waits for the "More accounts" slice (decided 21 Nov).
+Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov: a post the person writes is scheduled when they press Schedule). A `posts` row is one post on one social account. Since "One post to several accounts" (24 Nov) a draft can have one live post per social account; see that section.
 
 | Column | Holds |
 |---|---|
 | `posts.account_id` | Whose post it is: a link to `accounts` (text until migration 0004) |
-| `posts.draft_id` | The draft it was approved from. A draft has at most one post that is not `canceled` (`posts_draft_live_idx`, a partial unique index), so Schedule pressed twice, or in two tabs, makes one post |
+| `posts.draft_id` | The draft it was approved from. A draft has at most one post that is not `canceled` per social account, and one on the test network (`posts_draft_live_idx`, a partial unique index on the draft and the social account, the test network read as the zero id), so Schedule pressed twice, or in two tabs, makes one post per account |
 | `posts.text` | The words as approved, copied from the draft. Later saves of the draft change the post only through Update post |
 | `posts.approved_at`, `posts.canceled_at` | When Schedule (or Update post) was pressed; when it was moved to drafts |
 | `posts.status` | Adds `canceled`: moved to drafts or undone, will never post |
@@ -95,6 +95,30 @@ Rules, each with a test (`apps/api/test/posts.test.ts`, `migration-0004.test.ts`
 The publishing engine changed in three places only: the `account_id` type, the `canceled` status (which only these routes write and nothing in the engine reads), and `publish_at` to the millisecond. `publisher.ts`, `sweeper.ts`, `worker.ts` and `packages/queue` are unchanged. The load test makes real accounts and drafts for its posts.
 
 Speed, measured 21 Nov 2026 against 100,000 posts with 10,000 in one account (the middle of 5 runs): a page of the Scheduled list 1.3 ms (walks `posts_account_publish_at_idx`, reads 51 rows plus the ones of other states it passes), the Posted list 0.2 ms (the same index backwards), each list's count under 1 ms (`posts_account_status_idx`, index only), the Drafts list 2.4 ms and its count 12 ms (the account's drafts less its live posts; checking each draft against the posts took 53 ms). The Calendar's range read (`from`/`to`, 42 days), against 50,000 posts in 50 accounts: 0.6 to 1.4 ms, a bitmap scan of `posts_account_publish_at_idx` reading only that account's rows in the range.
+
+## One post to several accounts
+
+Built 24 Nov 2026 (decided the same day: one shared text plus an optional version per network; Schedule schedules what fits and says what it left out). A `posts` row stays one post on one social account, so the claim, attempts, sweeper and checks are unchanged: what a person calls "a post" is the draft's live posts, one per social account.
+
+| Table | Holds |
+|---|---|
+| `draft_versions` | A draft's words for one network when they differ from its shared words (`draft_texts`): `draft_id`, `network` (`bluesky`, `linkedin`), `text` (at most 10,000 characters). One row per draft and network. No row: the network posts the shared words. Editing the shared words never changes a version. Reached only through its draft |
+| `draft_social_accounts` | The social accounts a draft is set to post to (the chips ticked): `draft_id`, `social_account_id`, `created_at`. One row per draft and social account; deleted with either. Not words, so not part of the revision. Reached only through its draft |
+
+| Route | Does |
+|---|---|
+| `GET /api/drafts/:id` | Also answers `posts` (every live post, oldest first; replaces `post`), `versions` (`{ bluesky: "…" }`, only networks with their own words) and `socialAccountIds` (disconnected ones left out) |
+| `PATCH /api/drafts/:id {versions?}` | A version is the person's words: it rides the same revision as the text. A text sets it, `null` clears it |
+| `PUT /api/drafts/:id/social-accounts {socialAccountIds}` | Replaces the set; no revision; safe twice. Refuses an id that is not the account's or is disconnected |
+| `POST /api/drafts/:id/schedule {socialAccountIds}` | Under the draft's lock, for each chosen account with no live post (or a failed or on-hold one, set aside first): a post with that network's words (version, else shared) and its job. An account that has a live post keeps it, so pressing twice, two tabs, "Add to this post" and "Try again on LinkedIn" are the same call. All or nothing over what is sent: words over a network's limit name it and nothing is written; the web sends only what fits. Answers `{ posts }`. The older single `socialAccountId` still works |
+| `POST /api/drafts/:id/cancel` | Move to drafts for the whole post: every post that can still stop, in one conditional UPDATE; posting, checking and posted ones stay and are answered in `kept`. Undo is per post (`restore`), refused only when the draft has a live post on the same account again |
+| `POST /api/drafts/:id/update {revision}` | Update post for the whole post: every post still scheduled takes its network's words; all or nothing |
+
+`changed` on a post now compares its words with its own network's newest words. Write's counts (`/api/posts/counts`, a list's `total`) count drafts, as people see posts: a partly posted post is once in Posted and once in Failed. `posts_account_status_idx` gained `draft_id`, so these counts read the index alone.
+
+The publishing engine changed in one place: the queue's one-at-a-time key (`schedulePublish`'s `lane`) is the post's social account, not the account, so a hung LinkedIn send does not delay a Bluesky post due at the same minute (`apps/api/test/queue.test.ts`). Rules, each with a test (`apps/api/test/several-accounts.test.ts`): one post per draft and social account under two tabs with different account sets; ten deliveries of each post's job send once per network; a refusal, a lapsed sign-in or a lost reply on LinkedIn leaves the Bluesky post alone; Schedule again replaces only the failed account's post; another person's draft, versions, choice and social accounts answer "not found" or "not connected".
+
+Speed, measured 24 Nov 2026 on 30,000 drafts and 29,972 posts (one account: 600 drafts, 597 live posts): the counts 0.25 ms (index only, no heap fetches), a list page 0.3 ms, a draft's posts, versions and chosen accounts under 0.1 ms each.
 
 ### The Calendar in the browser
 
@@ -180,7 +204,7 @@ For a local demo with no real account, `pnpm --filter @builtiz/api run bluesky-s
 
 | Queue | Settings |
 |---|---|
-| `publish-post` | `singleton` per account; a run that throws or is lost runs again up to 3 times, 5, 10 and 20 s later (the claim makes a repeat harmless); 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
+| `publish-post` | `singleton` per lane: the post's social account, or the account for the test network (24 Nov; was the account, so a slow LinkedIn send held back Bluesky); a run that throws or is lost runs again up to 3 times, 5, 10 and 20 s later (the claim makes a repeat harmless); 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
 | `check-post` | Retries with growing waits up to an hour apart, about 6 hours in all |
 | `sweep` | Every 5 minutes, one at a time |
 
@@ -326,7 +350,7 @@ The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), s
 - If a delete follows a save that did not land, the unsaved text stays in the browser for up to 30 days so Undo can bring it back.
 - Both draft tables have row-level security on with no policy, set by their migration. With no policy, only the role that owns the tables (the one that ran the migration) and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner today; no test covers another role yet. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
 - The web app's tests cover its plain code: the saving rules, the shared list, the list's age groups and arrow-key moves, what the proxy passes on, and the rules of signing in and out. The screens themselves, and the proxy's route file, were checked by hand in a browser and with `curl`.
-- The claim lives on `posts`, one network per post; it moves to one row per social account in the "More accounts" slice. The first migration was regenerated on 19 Nov, which is fine only because no database was deployed yet.
+- The first migration was regenerated on 19 Nov, which is fine only because no database was deployed yet.
 - Nothing here has been run against Bluesky's real servers yet: the connector is proven against a stand-in built from Bluesky's documentation and published server code. `pnpm --filter @builtiz/api run bluesky-live-check` (with `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`) runs the connector against a real account: it posts once with a chosen key, reads it back, sends the same key again, renews the sign-in and deletes the post, and prints pass or fail for each step. No automatic second send is switched on.
 - A post goes to one social account. Several accounts for one post, and a version per network, are the "More accounts" slice.
 - Images, Bluesky's own sign-in page, and results are not built. A post whose link preview image is over 1,000,000 bytes posts with a preview that has no image.
@@ -337,7 +361,7 @@ The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), s
 - The Drafts list checks each draft for a live post as it walks; with thousands of posted drafts and few drafts left, a page reads many rows (2.4 ms with 1,456 read for 51 shown). A flag on the draft would fix that if it grows.
 - A post is put on hold only for its social account (needs reconnecting, disconnected). Other held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
 - A network that cannot check exactly (LinkedIn, and X when built) leaves a post `unconfirmed` with the problem `unclear` until the person answers "It's on LinkedIn" or "It's not there". A post the person never answers stays so; nothing reminds them yet beyond its "Needs you" badge.
-- If the connection freezes while a post is being scheduled, the API cannot know whether it was saved, and answers with an error. Sending Schedule again is safe: a draft has one live post, and the second answer is the first post.
+- If the connection freezes while a post is being scheduled, the API cannot know whether it was saved, and answers with an error. Sending Schedule again is safe: a draft has one live post per social account, and the second answer is the same posts.
 - Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
 - The API's pg-boss client connects through the dedicated pooler in transaction mode and only sends jobs. Confirm on first deploy that sending works there.
 

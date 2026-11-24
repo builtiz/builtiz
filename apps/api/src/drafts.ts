@@ -1,7 +1,8 @@
-import type { DraftPage, DraftSummary, Draft } from '@builtiz/contracts';
-import { draftTexts, drafts, inTransaction, LIVE_POST_STATUSES, posts, type Database, type TxDatabase } from '@builtiz/db';
-import { readPostOfDraft } from './posts.js';
-import { and, count, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import type { DraftPage, DraftSummary, Draft, DraftVersions, SocialNetwork } from '@builtiz/contracts';
+import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
+import { readForNewPost } from './networks/social-accounts.js';
+import { readPostsOfDraft } from './posts.js';
+import { and, asc, count, countDistinct, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 
 export type { DraftPage, DraftSummary, Draft } from '@builtiz/contracts';
 
@@ -32,14 +33,24 @@ export async function readDraft(db: Reader, accountId: string, id: string): Prom
     .leftJoin(draftTexts, and(eq(draftTexts.draftId, drafts.id), eq(draftTexts.networkFamily, 'short')))
     .where(ownDraft(accountId, id));
   if (!row) return undefined;
+  const versions = await db.select({ network: draftVersions.network, text: draftVersions.text }).from(draftVersions).where(eq(draftVersions.draftId, id));
+  // A disconnected social account is not offered: its chip is gone. Connecting it again brings the choice back.
+  const chosen = await db
+    .select({ id: draftSocialAccounts.socialAccountId })
+    .from(draftSocialAccounts)
+    .innerJoin(socialAccounts, eq(socialAccounts.id, draftSocialAccounts.socialAccountId))
+    .where(and(eq(draftSocialAccounts.draftId, id), ne(socialAccounts.status, 'disconnected')))
+    .orderBy(asc(draftSocialAccounts.createdAt), asc(draftSocialAccounts.socialAccountId));
   return {
     id: row.id,
     title: row.title,
     text: row.text ?? '',
+    versions: Object.fromEntries(versions.map((version) => [version.network, version.text])) as DraftVersions,
+    socialAccountIds: chosen.map((choice) => choice.id),
     revision: row.revision,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-    post: await readPostOfDraft(db, accountId, id),
+    posts: await readPostsOfDraft(db, accountId, id),
   };
 }
 
@@ -168,7 +179,8 @@ export async function saveDraft(
   db: Database,
   accountId: string,
   id: string,
-  change: { title?: string; text?: string; revision: number },
+  /** `versions`: a network's own words; `null` removes them, so the network posts the shared words again. */
+  change: { title?: string; text?: string; versions?: Partial<Record<SocialNetwork, string | null>>; revision: number },
 ): Promise<SaveResult> {
   return inTransaction(db, async ({ db: tx }) => {
     const [row] = await tx
@@ -192,6 +204,16 @@ export async function saveDraft(
           set: { text: change.text },
         });
     }
+    for (const [network, text] of Object.entries(change.versions ?? {}) as Array<[SocialNetwork, string | null]>) {
+      if (text === null) {
+        await tx.delete(draftVersions).where(and(eq(draftVersions.draftId, id), eq(draftVersions.network, network)));
+      } else {
+        await tx
+          .insert(draftVersions)
+          .values({ draftId: id, network, text })
+          .onConflictDoUpdate({ target: [draftVersions.draftId, draftVersions.network], set: { text } });
+      }
+    }
     const draft = await readDraft(tx, accountId, id);
     if (!draft) throw new Error('The saved draft could not be read back.');
     return { kind: 'saved', draft };
@@ -200,7 +222,7 @@ export async function saveDraft(
 
 /**
  * How many drafts the account has, whatever a search shows: its drafts that are not deleted, less those
- * with a live post. A draft with a live post is never deleted (`deleteDraft` refuses it) and belongs to
+ * with a live post (each counted once, however many accounts it posts to). A draft with a live post is never deleted (`deleteDraft` refuses it) and belongs to
  * the post's account, so the difference is exact. Two counts that each read one index, instead of a check
  * of every draft against the posts: 12 ms rather than 53 ms for 10,000 drafts (measured 21 Nov).
  */
@@ -209,8 +231,9 @@ export async function countDrafts(db: Reader, accountId: string): Promise<number
     .select({ total: count() })
     .from(drafts)
     .where(and(eq(drafts.accountId, accountId), isNull(drafts.deletedAt)));
+  // A draft with live posts on several accounts is one draft fewer, not several.
   const [live] = await db
-    .select({ total: count() })
+    .select({ total: countDistinct(posts.draftId) })
     .from(posts)
     .where(and(eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])));
   return Math.max(0, (row?.total ?? 0) - (live?.total ?? 0));
@@ -248,4 +271,32 @@ export async function restoreDraft(db: Database, accountId: string, id: string):
     .where(and(eq(drafts.id, id), eq(drafts.accountId, accountId), isNotNull(drafts.deletedAt)))
     .returning({ id: drafts.id });
   return rows.length > 0 ? readDraft(db, accountId, id) : undefined;
+}
+
+export type ChooseResult = { kind: 'done'; draft: Draft } | { kind: 'not_found' } | { kind: 'refused'; reason: string };
+
+/**
+ * Sets the social accounts a draft goes to: the chips ticked in the composer. The list replaces the one before,
+ * so sending it twice changes nothing more. Not words: the revision does not move. Each id must be one of the
+ * account's social accounts that is not disconnected; otherwise nothing changes.
+ */
+export async function chooseSocialAccounts(db: Database, accountId: string, id: string, socialAccountIds: string[]): Promise<ChooseResult> {
+  return inTransaction(db, async ({ db: tx }) => {
+    const [own] = await tx.select({ id: drafts.id }).from(drafts).where(ownDraft(accountId, id)).for('update');
+    if (!own) return { kind: 'not_found' };
+    const ids = [...new Set(socialAccountIds)];
+    for (const socialAccountId of ids) {
+      if (!(await readForNewPost(tx, accountId, socialAccountId))) return { kind: 'refused', reason: 'That social account is not connected.' };
+    }
+    await tx.delete(draftSocialAccounts).where(and(eq(draftSocialAccounts.draftId, id), ids.length > 0 ? notInArray(draftSocialAccounts.socialAccountId, ids) : undefined));
+    if (ids.length > 0) {
+      // In the order chosen, a millisecond apart, so the draft answers them in that order.
+      await tx
+        .insert(draftSocialAccounts)
+        .values(ids.map((socialAccountId, index) => ({ draftId: id, socialAccountId, createdAt: sql`now() + make_interval(secs => ${index / 1000})` })))
+        .onConflictDoNothing();
+    }
+    const draft = await readDraft(tx, accountId, id);
+    return draft ? { kind: 'done', draft } : { kind: 'not_found' };
+  });
 }

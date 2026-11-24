@@ -11,14 +11,15 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
 } from '@nestjs/common';
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
-import type { DraftPage, Draft } from '@builtiz/contracts';
-import { countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
+import { SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
+import { chooseSocialAccounts, countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
 import { DB } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,6 +38,23 @@ const characters = (value: string) => Array.from(value).length;
 
 function notFound(): NotFoundException {
   return new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
+}
+
+type VersionChange = Partial<Record<SocialNetwork, string | null>>;
+
+/** Reads `versions`: a network's own words, or `null` to post the shared words there again. */
+function parseVersions(value: unknown): VersionChange | undefined {
+  if (value === undefined) return undefined;
+  const send = 'Send `versions` as an object with a network’s words, like `{ "bluesky": "…" }`, or `null` to use the shared words.';
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new BadRequestException(`Builtiz couldn't read the versions. ${send} Nothing was saved.`);
+  const versions: VersionChange = {};
+  for (const [network, text] of Object.entries(value)) {
+    if (!(SOCIAL_NETWORKS as readonly string[]).includes(network)) throw new BadRequestException(`Builtiz has no network called ${JSON.stringify(network.slice(0, 40))}. ${send} Nothing was saved.`);
+    if (text !== null && !isStorableText(text)) throw new BadRequestException(`Builtiz couldn't read the versions. ${send} Nothing was saved.`);
+    if (text !== null && characters(text) > DRAFT_TEXT_MAX) throw new BadRequestException(`A version can have at most ${TEXT_MAX_WORDS} characters. Nothing was saved.`);
+    versions[network as SocialNetwork] = text;
+  }
+  return versions;
 }
 
 /** Reads `title` and `text` from a request. Both are optional; a wrong type or an over-long value is refused. */
@@ -118,6 +136,7 @@ export class DraftsController {
   @Patch(':id')
   async update(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<Draft> {
     const { fields, title, text } = parseContent(body);
+    const versions = parseVersions(fields.versions);
     const { revision } = fields;
     if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1 || revision > REVISION_MAX) {
       throw new BadRequestException(
@@ -129,6 +148,7 @@ export class DraftsController {
       revision,
       ...(title !== undefined ? { title } : {}),
       ...(text !== undefined ? { text } : {}),
+      ...(versions !== undefined ? { versions } : {}),
     });
     if (result.kind === 'not_found') throw notFound();
     if (result.kind === 'changed_elsewhere') {
@@ -136,6 +156,23 @@ export class DraftsController {
         'This draft was changed somewhere else after you opened it. Your changes were not saved. Read the draft again, then save.',
       );
     }
+    return result.draft;
+  }
+
+  /**
+   * Sets where the draft goes: `socialAccountIds`, the social accounts ticked in the composer. Replaces the list
+   * before it, so it is safe to send twice. Not words, so it names no revision.
+   */
+  @Put(':id/social-accounts')
+  async choose(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<Draft> {
+    const ids = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).socialAccountIds : undefined;
+    if (!Array.isArray(ids) || ids.length > 50 || !ids.every((value) => typeof value === 'string' && UUID.test(value))) {
+      throw new BadRequestException("Builtiz couldn't read which social accounts you chose, so nothing was saved. Send `socialAccountIds` as a list of your social accounts' ids.");
+    }
+    if (!UUID.test(id)) throw notFound();
+    const result = await chooseSocialAccounts(this.db, currentAccount(request), id, (ids as string[]).map((value) => value.toLowerCase()));
+    if (result.kind === 'not_found') throw notFound();
+    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} Nothing was saved.`);
     return result.draft;
   }
 

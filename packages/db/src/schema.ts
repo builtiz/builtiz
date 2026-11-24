@@ -17,7 +17,7 @@ const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`)
  * while it waits. Reconnecting schedules it again if its time is still ahead.
  */
 export const POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed', 'canceled', 'on_hold'] as const;
-/** The states in which a post still belongs to its draft: everything but `canceled`. A draft has at most one such post. */
+/** The states in which a post still belongs to its draft: everything but `canceled`. A draft has at most one such post per social account (and one on the test network). */
 export const LIVE_POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed', 'on_hold'] as const;
 export type PostStatus = (typeof POST_STATUSES)[number];
 
@@ -67,12 +67,16 @@ export const posts = pgTable(
   (t) => [
     check('posts_status_check', sql`${t.status} in (${oneOf(POST_STATUSES)})`),
     index('posts_status_publish_at_idx').on(t.status, t.publishAt),
-    // Pressing Schedule twice, or in two tabs, makes one post: a draft has at most one post that is not canceled.
-    uniqueIndex('posts_draft_live_idx').on(t.draftId).where(sql`${t.status} <> 'canceled'`),
+    // Pressing Schedule twice, or in two tabs, makes one post per place: a draft has at most one post that is not
+    // canceled per social account, and one on the test network (no social account, read as the zero id here).
+    uniqueIndex('posts_draft_live_idx')
+      .on(t.draftId, sql`coalesce(${t.socialAccountId}, '00000000-0000-0000-0000-000000000000'::uuid)`)
+      .where(sql`${t.status} <> 'canceled'`),
     // The Scheduled and Posted lists: one account's posts by time, then by id so no two tie.
     index('posts_account_publish_at_idx').on(t.accountId, t.publishAt, t.id),
-    // The lists' counts, and the Drafts count, read this index alone (measured: under 1 ms for 10,000 posts).
-    index('posts_account_status_idx').on(t.accountId, t.status),
+    // The lists' counts, and the Drafts count, read this index alone. It carries the draft, so a draft posting to
+    // several accounts is counted once without reading the rows.
+    index('posts_account_status_idx').on(t.accountId, t.status, t.draftId),
     // A social account's waiting posts: put on hold at a disconnect, scheduled again at a reconnect.
     index('posts_social_account_status_idx').on(t.socialAccountId, t.status).where(sql`${t.socialAccountId} is not null`),
   ],
@@ -427,6 +431,50 @@ export const draftTexts = pgTable(
     check('draft_texts_network_family_check', sql`${t.networkFamily} in (${oneOf(NETWORK_FAMILIES)})`),
     check('draft_texts_text_length_check', sql`char_length(${t.text}) <= ${sql.raw(String(DRAFT_TEXT_MAX))}`),
     uniqueIndex('draft_texts_draft_network_family_idx').on(t.draftId, t.networkFamily),
+  ],
+).enableRLS();
+
+/**
+ * A draft's words for one network when they differ from its shared words (`draft_texts`): a version, in the
+ * glossary's sense, a network's wording as people see it. No row: the network posts the shared words. Editing
+ * the shared words never changes a version. Reached only through its draft, which carries the account.
+ */
+export const draftVersions = pgTable(
+  'draft_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    text: text('text').notNull(),
+  },
+  (t) => [
+    check('draft_versions_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
+    check('draft_versions_text_length_check', sql`char_length(${t.text}) <= ${sql.raw(String(DRAFT_TEXT_MAX))}`),
+    uniqueIndex('draft_versions_draft_network_idx').on(t.draftId, t.network),
+  ],
+).enableRLS();
+
+/**
+ * The social accounts a draft is set to post to: the chips ticked in the composer. Not words, so not part of
+ * the draft's revision. Reached only through its draft, which carries the account; deleted with either side.
+ */
+export const draftSocialAccounts = pgTable(
+  'draft_social_accounts',
+  {
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    socialAccountId: uuid('social_account_id')
+      .notNull()
+      .references(() => socialAccounts.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.draftId, t.socialAccountId] }),
+    // Deleting a social account removes its rows here without reading the whole table.
+    index('draft_social_accounts_social_account_idx').on(t.socialAccountId),
   ],
 ).enableRLS();
 

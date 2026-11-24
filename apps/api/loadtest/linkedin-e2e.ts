@@ -100,7 +100,7 @@ async function schedule(text: string, socialAccountId: string, inSeconds: number
   const when = inSeconds < 60 ? { now: true } : { publishAt: new Date(Date.now() + inSeconds * 1000).toISOString() };
   const scheduled = await call('POST', `/api/drafts/${draft.json.id}/schedule`, { revision: draft.json.revision, ...when, socialAccountId });
   if (scheduled.status !== 201) throw new Error(`schedule answered ${scheduled.status} ${JSON.stringify(scheduled.json)}`);
-  return scheduled.json.id as string;
+  return scheduled.json.posts[0].id as string;
 }
 async function waitFor(postId: string, done: (post: any) => boolean, seconds = 120) {
   for (let i = 0; i < seconds; i += 1) {

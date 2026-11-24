@@ -62,7 +62,8 @@ describe('pressing Schedule', () => {
       .post(`/api/drafts/${draft.id}/schedule`)
       .send({ revision: draft.revision, publishAt: publishAt.toISOString() })
       .expect(201);
-    expect(response.body).toMatchObject({
+    expect(response.body.posts).toHaveLength(1);
+    expect(response.body.posts[0]).toMatchObject({
       draftId: draft.id,
       title: 'Export',
       text: 'Shipped the export button today.',
@@ -72,7 +73,7 @@ describe('pressing Schedule', () => {
       network: 'test',
       changed: false,
     });
-    const row = await postRow(response.body.id);
+    const row = await postRow(response.body.posts[0].id);
     expect(row.accountId).toBe(me.accountId);
     expect(row.status).toBe('scheduled');
     const jobs = await queuedJobs(handle, 'publish-post', row.id);
@@ -85,7 +86,7 @@ describe('pressing Schedule', () => {
     const body = { revision: draft.revision, publishAt: inMinutes(30).toISOString() };
     const first = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send(body).expect(201);
     const second = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send(body).expect(200);
-    expect(second.body.id).toBe(first.body.id);
+    expect(second.body.posts[0].id).toBe(first.body.posts[0].id);
     const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
     expect(rows).toHaveLength(1);
   });
@@ -95,7 +96,7 @@ describe('pressing Schedule', () => {
     const body = { revision: draft.revision, publishAt: inMinutes(30).toISOString() };
     const answers = await Promise.all(Array.from({ length: 5 }, () => me.agent.post(`/api/drafts/${draft.id}/schedule`).send(body)));
     expect(answers.every((a) => a.status === 201 || a.status === 200)).toBe(true);
-    expect(new Set(answers.map((a) => a.body.id)).size).toBe(1);
+    expect(new Set(answers.map((a) => a.body.posts[0].id)).size).toBe(1);
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(1);
   });
 
@@ -185,7 +186,7 @@ describe('pressing Schedule', () => {
     expect(after.body.total).toBe(before.body.total - 1);
     expect(after.body.drafts.map((d: { id: string }) => d.id)).not.toContain(draft.id);
     const read = await me.agent.get(`/api/drafts/${draft.id}`).expect(200);
-    expect(read.body.post).toMatchObject({ state: 'scheduled', draftId: draft.id });
+    expect(read.body.posts[0]).toMatchObject({ state: 'scheduled', draftId: draft.id });
   });
 
   it('refuses to delete a scheduled draft until it is moved to drafts', async () => {
@@ -220,7 +221,7 @@ describe('Post now', () => {
   it('schedules the post 15 seconds ahead with its job, and Undo within that time stops it', async () => {
     const draft = await newDraft(me);
     const before = Date.now();
-    const post = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true }).expect(201);
+    const post = { body: (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true }).expect(201)).body.posts[0] };
     const at = Date.parse(post.body.publishAt);
     expect(at).toBeGreaterThanOrEqual(before + 14_000);
     expect(at).toBeLessThanOrEqual(Date.now() + 16_000);
@@ -237,7 +238,7 @@ describe('Post now', () => {
 
   it('posts once when nobody undoes it, and Undo after that is refused in plain words', async () => {
     const draft = await newDraft(me, 'Out now');
-    const post = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true }).expect(201)).body as { id: string };
+    const post = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true }).expect(201)).body.posts[0] as { id: string };
     // Before its 15 seconds are over, the claim leaves it alone.
     expect(await claimPost({ db: handle.db, network, queue }, post.id)).toBe('skipped');
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
@@ -259,9 +260,11 @@ describe('Post now', () => {
 describe('Schedule again, after a post failed', () => {
   it('schedules the draft again in one press: the failed post is set aside and a new one waits for its time', async () => {
     const draft = await newDraft(me);
-    const first = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() }).expect(201);
+    const first = { body: (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() }).expect(201)).body.posts[0] };
     await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, first.body.id));
-    const again = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(90).toISOString() }).expect(201);
+    const againAnswer = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(90).toISOString() }).expect(201);
+    expect(againAnswer.body.posts).toHaveLength(1);
+    const again = { body: againAnswer.body.posts[0] };
     expect(again.body.id).not.toBe(first.body.id);
     expect(again.body.state).toBe('scheduled');
     expect((await postRow(first.body.id)).status).toBe('canceled');
@@ -374,7 +377,7 @@ describe('Move to drafts, and Undo', () => {
     expect(row.canceledAt).not.toBeNull();
     const list = await me.agent.get('/api/drafts').expect(200);
     expect(list.body.drafts.map((d: { id: string }) => d.id)).toContain(post.draftId);
-    expect((await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body.post).toBeNull();
+    expect((await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body.posts).toEqual([]);
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
     expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('skipped');
     expect(network.records(post.id)).toBe(0);
@@ -467,7 +470,7 @@ describe('Update post (editing a scheduled post in place)', () => {
     const post = await schedulePost(me, { text: 'First words', publishAt: inMinutes(30) });
     const draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
     const saved = await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'Better words' }).expect(200);
-    expect(saved.body.post).toMatchObject({ text: 'First words', changed: true });
+    expect(saved.body.posts[0]).toMatchObject({ text: 'First words', changed: true });
     expect((await postRow(post.id)).text).toBe('First words');
 
     const updated = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: saved.body.revision }).expect(200);

@@ -180,7 +180,8 @@ describe('connecting LinkedIn', () => {
       201,
     ).body;
     await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() - 1000), signInReminder: 'day' });
-    expect(await publishPost(deps, scheduled.post?.id ?? scheduled.id)).toBe('skipped');
+    expect(scheduled.posts).toHaveLength(1);
+    expect(await publishPost(deps, scheduled.posts[0].id)).toBe('skipped');
     // The worker ends it; the post waits.
     const { endLapsedSignIns } = await import('../src/networks/social-accounts.js');
     expect(await endLapsedSignIns(handle.db, networks)).toBe(1);
@@ -222,7 +223,8 @@ describe('posting to LinkedIn', () => {
       await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId }),
       201,
     ).body;
-    const id = (answer.post?.id ?? answer.id) as string;
+    expect(answer.posts).toHaveLength(1);
+    const id = answer.posts[0].id as string;
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
     return id;
   }

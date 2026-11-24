@@ -56,7 +56,7 @@ export async function schedulePost(
     .post(`/api/drafts/${draft.body.id}/schedule`)
     .send({ revision: draft.body.revision, publishAt: input.publishAt.toISOString() })
     .expect(201);
-  return post.body;
+  return post.body.posts[0];
 }
 
 export async function waitFor<T>(check: () => Promise<T | undefined>, timeoutMs: number, stepMs = 100): Promise<T> {

@@ -136,7 +136,7 @@ export async function saveConnection(
       .set({ status: 'scheduled', problem: null, notBefore: null })
       .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), sql`${posts.publishAt} > now()`))
       .returning({ id: posts.id, publishAt: posts.publishAt });
-    for (const post of again) await queue.schedulePublish(post.id, accountId, post.publishAt, executor);
+    for (const post of again) await queue.schedulePublish(post.id, row.id, post.publishAt, executor);
     const [held] = await tx
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
@@ -419,7 +419,15 @@ export async function adoptTestPosts(db: Database, accountId: string, id: string
   const moved = await db
     .update(posts)
     .set({ socialAccountId: account.id, network: account.network })
-    .where(and(eq(posts.accountId, accountId), eq(posts.status, 'scheduled'), isNull(posts.socialAccountId)))
+    .where(
+      and(
+        eq(posts.accountId, accountId),
+        eq(posts.status, 'scheduled'),
+        isNull(posts.socialAccountId),
+        // A draft already posting to this social account keeps its test post where it is: one live post per account.
+        sql`not exists (select 1 from posts other where other.draft_id = posts.draft_id and other.social_account_id = ${account.id} and other.status <> 'canceled')`,
+      ),
+    )
     .returning({ id: posts.id });
   return { kind: 'done', moved: moved.length, postIds: moved.map((post) => post.id) };
 }
