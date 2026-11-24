@@ -60,6 +60,19 @@ export class SocialAccountsController {
     @Inject(SIGN_IN_CONFIG) private readonly signInConfig: SignInConfig,
   ) {}
 
+  /**
+   * One more connect try for the account: Bluesky's form, or a start on a network's own sign-in page. More than
+   * 10 in 5 minutes are refused, so Builtiz cannot be used to guess a password, or to fill its table of starts.
+   */
+  private countTry(accountId: string): void {
+    const now = Date.now();
+    const recent = (this.tries.get(accountId) ?? []).filter((at) => at > now - WINDOW_MS);
+    if (recent.length >= TRIES) throw new HttpException({ message: REFUSALS.too_many_tries, problem: 'too_many_tries' }, 429);
+    this.tries.set(accountId, [...recent, now]);
+    // Accounts whose tries are all older than the window are forgotten, so the list never grows without end.
+    if (this.tries.size > 1000) for (const [key, times] of this.tries) if (times.every((at) => at <= now - WINDOW_MS)) this.tries.delete(key);
+  }
+
   /** Where a network sends the person back after its own sign-in page. It must be on the network app's list. */
   private returnTo(network: SocialNetwork): string {
     return `${this.signInConfig.appUrl}/api/social-accounts/${network}/return`;
@@ -92,12 +105,7 @@ export class SocialAccountsController {
       throw new BadRequestException({ message: REFUSALS.main_password, problem: 'main_password' });
     }
     const accountId = currentAccount(request);
-    const now = Date.now();
-    const recent = (this.tries.get(accountId) ?? []).filter((at) => at > now - WINDOW_MS);
-    if (recent.length >= TRIES) throw new HttpException({ message: REFUSALS.too_many_tries, problem: 'too_many_tries' }, 429);
-    this.tries.set(accountId, [...recent, now]);
-    // Accounts whose tries are all older than the window are forgotten, so the list never grows without end.
-    if (this.tries.size > 1000) for (const [key, times] of this.tries) if (times.every((at) => at <= now - WINDOW_MS)) this.tries.delete(key);
+    this.countTry(accountId);
 
     const result = await connect(this.db, this.queue, this.networks, accountId, network as SocialNetwork, { handle, password: appPassword });
     if (result.kind === 'turned_off') {
@@ -128,7 +136,9 @@ export class SocialAccountsController {
       throw new NotFoundException(`Builtiz couldn't find this social account. ${NOTHING}`);
     }
     const name = RULES[network as SocialNetwork].name;
-    const result = await startConnect(this.db, this.networks, currentAccount(request), network as SocialNetwork, { socialAccountId: socialAccountId?.toLowerCase() ?? null, returnPath: input.returnPath }, this.returnTo(network as SocialNetwork));
+    const accountId = currentAccount(request);
+    this.countTry(accountId);
+    const result = await startConnect(this.db, this.networks, accountId, network as SocialNetwork, { socialAccountId: socialAccountId?.toLowerCase() ?? null, returnPath: input.returnPath }, this.returnTo(network as SocialNetwork));
     if (result.kind === 'started') return { address: result.address };
     if (result.kind === 'turned_off') throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     if (result.kind === 'not_offered') throw new HttpException({ message: `${name} is not set up on this copy of Builtiz. ${NOTHING}` }, 503);

@@ -417,3 +417,29 @@ describe('a return that fails in an unexpected way', () => {
     }
   });
 });
+
+describe('limits and clocks', () => {
+  it('refuses an 11th start within 5 minutes, so the table of starts cannot be filled', async () => {
+    const person = await api.person();
+    for (let i = 0; i < 10; i += 1) expectStatus(await person.agent.post('/api/social-accounts/linkedin/start').send({}), 200);
+    const refused = expectStatus(await person.agent.post('/api/social-accounts/linkedin/start').send({}), 429);
+    expect(refused.body).toMatchObject({ problem: 'too_many_tries' });
+    expect(await handle.db.select().from(connectStarts)).toHaveLength(10);
+  });
+
+  it("times a reminder by the database's clock when no time is named", async () => {
+    const { memoryMailer } = await import('../src/sign-in/mailer.js');
+    const { remindSignInsEnding } = await import('../src/networks/sign-in-reminders.js');
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    // A zone where it is always daytime for the check: the hour there is the database's hour plus an offset that lands at noon.
+    const hour = ((await handle.db.execute<{ hour: number }>(sql`select extract(hour from now() at time zone 'UTC')::int as hour`)).rows[0] as { hour: number }).hour;
+    const offset = ((12 - hour + 36) % 24) - 12;
+    const zone = offset === 0 ? 'UTC' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
+    await person.agent.patch('/api/account').send({ timeZone: zone });
+    await handle.db.update(socialAccounts).set({ signInEndsAt: sql`now() + interval '5 days'` }).where(eq(socialAccounts.id, id));
+    const mailer = memoryMailer();
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test')).toBe(1);
+    expect(mailer.sent).toHaveLength(1);
+  });
+});

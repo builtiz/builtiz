@@ -44,82 +44,96 @@ export function signInEndsEmail(input: {
   };
 }
 
-/** Sends the reminders that are due. Answers how many emails went out. A failure is logged and never thrown. */
-export async function remindSignInsEnding(db: Database, mailer: Mailer, appUrl: string, now = new Date()): Promise<number> {
+/**
+ * Sends the reminders that are due. Answers how many emails went out. A failure is logged and never thrown. The
+ * time is the database's clock (apps/api/CLAUDE.md: a time a person is promised never comes from a server's own
+ * clock, which can drift); a test may name it.
+ */
+export async function remindSignInsEnding(db: Database, mailer: Mailer, appUrl: string, at?: Date): Promise<number> {
   let sent = 0;
   try {
-    const soon = await db
-      .select({ row: socialAccounts, timeZone: accounts.timeZone })
-      .from(socialAccounts)
-      .innerJoin(accounts, eq(accounts.id, socialAccounts.accountId))
-      .where(
-        and(
-          eq(socialAccounts.status, 'connected'),
-          isNotNull(socialAccounts.signInEndsAt),
-          sql`${socialAccounts.signInEndsAt} > ${now.toISOString()}::timestamptz`,
-          sql`${socialAccounts.signInEndsAt} <= ${new Date(now.getTime() + 7 * DAY_MS).toISOString()}::timestamptz`,
-          sql`${socialAccounts.signInReminder} is distinct from 'day'`,
-        ),
-      )
-      .limit(200);
-    for (const { row, timeZone } of soon) {
-      const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: timeZone ?? 'UTC' }).format(now));
-      if (hour < 9 || hour >= 21) continue;
-      const endsAt = row.signInEndsAt!;
-      const [after] = await db
-        .select({ total: sql<number>`count(*)::int` })
-        .from(posts)
-        .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'scheduled'), gte(posts.publishAt, endsAt)));
-      const lastDay = endsAt.getTime() - now.getTime() <= DAY_MS;
-      let due: SignInReminder | undefined;
-      if (lastDay && (after?.total ?? 0) > 0) due = 'day';
-      else if (!lastDay && row.signInReminder === null) due = 'week';
-      if (!due) continue;
-      // Claimed before it is sent, by a conditional update: two sweeps can never both send it.
-      const [claimed] = await db
-        .update(socialAccounts)
-        .set({ signInReminder: due })
-        .where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.status, 'connected'), eq(socialAccounts.signInEndsAt, endsAt), sql`${socialAccounts.signInReminder} is distinct from ${due}`))
-        .returning({ id: socialAccounts.id });
-      if (!claimed) continue;
-      const owners = await db
-        .select({ email: authUsers.email })
-        .from(memberships)
-        .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
-        .where(and(eq(memberships.accountId, row.accountId), inArray(memberships.role, ['owner'])));
-      // Each owner on their own: one address that fails never stops the others. Sent to nobody: the reminder is
-      // given back, so the next sweep tries again. Sent to someone: it stays claimed, so no one gets it twice.
-      let sentHere = 0;
-      for (const owner of owners) {
-        try {
-          await mailer.send(
-            signInEndsEmail({
-              to: owner.email,
-              network: row.network,
-              handle: row.handle,
-              name: row.name,
-              endsAt,
-              timeZone,
-              after: after?.total ?? 0,
-              link: `${appUrl}/social-accounts?reconnect=${row.id}`,
-            }),
-          );
-          sent += 1;
-          sentHere += 1;
-        } catch (error) {
-          console.error(`[social-accounts] a reminder before a sign-in ends was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
-        }
-      }
-      if (sentHere === 0 && owners.length > 0) {
-        await db
-          .update(socialAccounts)
-          .set({ signInReminder: row.signInReminder })
-          .where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.signInReminder, due)))
-          .catch(() => undefined);
-      }
-    }
+    const now = at ?? (await db.execute<{ now: string }>(sql`select now() as now`)).rows[0]?.now;
+    if (!now) return 0;
+    await remind(db, mailer, appUrl, new Date(now), (n) => (sent += n));
   } catch (error) {
     console.error(`[social-accounts] a reminder before a sign-in ends was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+  }
+  return sent;
+}
+
+/** The work of one sweep at `now`. `counted` hears each email sent, so a failure part way keeps the count. */
+async function remind(db: Database, mailer: Mailer, appUrl: string, now: Date, counted: (n: number) => void): Promise<number> {
+  let sent = 0;
+  const soon = await db
+    .select({ row: socialAccounts, timeZone: accounts.timeZone })
+    .from(socialAccounts)
+    .innerJoin(accounts, eq(accounts.id, socialAccounts.accountId))
+    .where(
+      and(
+        eq(socialAccounts.status, 'connected'),
+        isNotNull(socialAccounts.signInEndsAt),
+        sql`${socialAccounts.signInEndsAt} > ${now.toISOString()}::timestamptz`,
+        sql`${socialAccounts.signInEndsAt} <= ${new Date(now.getTime() + 7 * DAY_MS).toISOString()}::timestamptz`,
+        sql`${socialAccounts.signInReminder} is distinct from 'day'`,
+      ),
+    )
+    .limit(200);
+  for (const { row, timeZone } of soon) {
+    const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: timeZone ?? 'UTC' }).format(now));
+    if (hour < 9 || hour >= 21) continue;
+    const endsAt = row.signInEndsAt!;
+    const [after] = await db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(posts)
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'scheduled'), gte(posts.publishAt, endsAt)));
+    const lastDay = endsAt.getTime() - now.getTime() <= DAY_MS;
+    let due: SignInReminder | undefined;
+    if (lastDay && (after?.total ?? 0) > 0) due = 'day';
+    else if (!lastDay && row.signInReminder === null) due = 'week';
+    if (!due) continue;
+    // Claimed before it is sent, by a conditional update: two sweeps can never both send it.
+    const [claimed] = await db
+      .update(socialAccounts)
+      .set({ signInReminder: due })
+      .where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.status, 'connected'), eq(socialAccounts.signInEndsAt, endsAt), sql`${socialAccounts.signInReminder} is distinct from ${due}`))
+      .returning({ id: socialAccounts.id });
+    if (!claimed) continue;
+    const owners = await db
+      .select({ email: authUsers.email })
+      .from(memberships)
+      .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
+      .where(and(eq(memberships.accountId, row.accountId), inArray(memberships.role, ['owner'])));
+    // Each owner on their own: one address that fails never stops the others. Sent to nobody: the reminder is
+    // given back, so the next sweep tries again. Sent to someone: it stays claimed, so no one gets it twice.
+    let sentHere = 0;
+    for (const owner of owners) {
+      try {
+        await mailer.send(
+          signInEndsEmail({
+            to: owner.email,
+            network: row.network,
+            handle: row.handle,
+            name: row.name,
+            endsAt,
+            timeZone,
+            after: after?.total ?? 0,
+            link: `${appUrl}/social-accounts?reconnect=${row.id}`,
+          }),
+        );
+        sent += 1;
+        sentHere += 1;
+        counted(1);
+      } catch (error) {
+        console.error(`[social-accounts] a reminder before a sign-in ends was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+      }
+    }
+    if (sentHere === 0 && owners.length > 0) {
+      await db
+        .update(socialAccounts)
+        .set({ signInReminder: row.signInReminder })
+        .where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.signInReminder, due)))
+        .catch(() => undefined);
+    }
   }
   return sent;
 }
