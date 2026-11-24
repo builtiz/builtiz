@@ -37,6 +37,8 @@ export interface NetworkRules {
    * `person`: the network gives no way to renew it, so it ends on a known date and the person signs in again.
    */
   renewal: 'builtiz' | 'person';
+  /** Where the signed-in person sees their own recent posts, for a network Builtiz cannot ask (`check: 'none'`). */
+  ownPosts?: string;
   /** When the rules were read from the network's own documentation. */
   readOn: string;
 }
@@ -65,6 +67,8 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
     check: 'none',
     signIn: 'network-page',
     renewal: 'person',
+    // "in/me" opens the profile of whoever is signed in to LinkedIn, so Builtiz needs no profile address.
+    ownPosts: 'https://www.linkedin.com/in/me/recent-activity/all/',
     readOn: '2026-11-23',
   },
   // The test network keeps the limit every post had before a social account could be connected.

@@ -651,7 +651,11 @@ describe('a post LinkedIn cannot be asked about', () => {
   it('asks the person, with the two answers, and says "Needs you"', async () => {
     const { postLine, needsYou, rowNote } = await import('./social-accounts');
     const post = { state: 'checking' as const, network: 'linkedin' as const, socialAccount: { id: 'x', network: 'linkedin' as const, handle: '', name: 'Maya Chen', state: 'connected' as const }, problem: 'unclear' as const, url: null };
-    expect(postLine(post)).toMatchObject({ words: "We don't know if this was posted on LinkedIn. Check your profile there.", settle: { yes: "It's on LinkedIn", no: "It's not there" } });
+    expect(postLine(post)).toMatchObject({
+      words: "We don't know if this was posted on LinkedIn. Look at your recent posts there, then say which.",
+      link: { label: 'Your posts on LinkedIn', href: 'https://www.linkedin.com/in/me/recent-activity/all/' },
+      settle: { yes: "It's on LinkedIn", no: "It's not there" },
+    });
     expect(needsYou(post)).toBe(true);
     expect(rowNote(post)).toBe('Check LinkedIn');
     expect(needsYou({ ...post, problem: null })).toBe(false);

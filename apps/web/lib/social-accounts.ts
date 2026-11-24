@@ -566,7 +566,7 @@ export interface PostLineWords {
   words: string | null;
   /** A button that opens the connect form for the post's social account, over the post. */
   action: { label: 'Reconnect' | 'Connect again'; accountId: string } | null;
-  /** A link to the post on its network, opened in a new tab. */
+  /** A link opened in a new tab: the post on its network, or the person's own posts there when Builtiz cannot tell. */
   link: { label: string; href: string } | null;
   /** The two answers to "did it reach the network?", when only the person can tell (LinkedIn cannot be asked). */
   settle?: { yes: string; no: string } | null;
@@ -634,7 +634,13 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Builtiz will post this as soon as ${name} allows.` } : none;
   }
   if (unclear(post)) {
-    return { ...none, words: `We don't know if this was posted on ${name}. Check your profile there.`, settle: { yes: `It's on ${name}`, no: "It's not there" } };
+    const ownPosts = RULES[post.network].ownPosts;
+    return {
+      ...none,
+      words: ownPosts ? `We don't know if this was posted on ${name}. Look at your recent posts there, then say which.` : `We don't know if this was posted on ${name}. Check your profile there.`,
+      link: ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null,
+      settle: { yes: `It's on ${name}`, no: "It's not there" },
+    };
   }
   if (post.state === 'checking') {
     return { ...none, words: post.network === 'test' ? "We don't know yet. We are checking with the test network." : `We don't know yet. We are checking with ${name}.` };
