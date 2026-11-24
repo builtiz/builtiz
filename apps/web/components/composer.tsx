@@ -21,6 +21,7 @@ import { addressOf, backAddress, writeListAddress } from '../lib/calendar-addres
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
+import { markedParts } from '../lib/posted-text';
 import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving, settleShown, watchPost } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
@@ -654,7 +655,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             maxLength={TITLE_MAX}
             aria-label="Title"
             aria-describedby={titleId}
-            placeholder="Untitled draft"
+            placeholder={pane.editable ? 'Untitled draft' : 'Untitled post'}
             autoComplete="off"
             className="w-full bg-transparent text-2xl font-bold tracking-[-0.01em] outline-none placeholder:text-muted-foreground"
             onChange={(event) => saver.change({ title: event.target.value })}
@@ -670,7 +671,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {!pane.editable ? (
             // The post's own words: what went, or was meant to go. They cannot be changed here any more.
             <p className="min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {pane.text}
+              {markedParts(pane.text).map((part, index) =>
+                part.mark ? (
+                  <span key={index} className={part.mark === 'link' ? 'text-primary underline underline-offset-2' : 'text-primary'}>
+                    {part.text}
+                  </span>
+                ) : (
+                  part.text
+                ),
+              )}
             </p>
           ) : inBrowser ? (
             <Suspense fallback={earlyEditor}>

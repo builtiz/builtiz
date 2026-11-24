@@ -33,7 +33,7 @@ describe('connecting on the network\'s own page', () => {
   it('is how LinkedIn connects, and Bluesky is not', () => {
     expect(signsInOnItsPage('linkedin')).toBe(true);
     expect(signsInOnItsPage('bluesky')).toBe(false);
-    expect(beforeLeaving('linkedin')).toBe('Builtiz posts only what you schedule, and reads your name and picture. LinkedIn asks you to sign in again every 60 days.');
+    expect(beforeLeaving('linkedin')).toBe("LinkedIn's page lists creating, changing and deleting posts, which is how LinkedIn words this permission for every app. Builtiz posts only what you schedule, and reads your name and picture. LinkedIn asks you to sign in again every 60 days.");
   });
 
   it('comes back to the page the person left, without the parts the trip adds', () => {

@@ -9,6 +9,9 @@ vi.mock('./use-draft-saver', () => ({ setOpenDraftPost: (...args: unknown[]) => 
 vi.mock('./session-store', () => ({ theSession: () => ({ stillSignedInAs: () => true }) }));
 vi.mock('./posts-store', async (importOriginal) => ({ ...(await importOriginal<object>()), postChanged: (...args: unknown[]) => changed(...args) }));
 
+const dismissed = vi.fn();
+vi.mock('sonner', () => ({ toast: { dismiss: (...args: unknown[]) => dismissed(...args) } }));
+
 const NOW = Date.parse('2026-11-24T19:27:00Z');
 const scheduled = {
   id: 'p1',
@@ -32,6 +35,7 @@ describe('watchPost: a pane open when its post comes due learns the outcome by i
     read.mockReset();
     setOpen.mockReset();
     changed.mockReset();
+    dismissed.mockReset();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -45,6 +49,9 @@ describe('watchPost: a pane open when its post comes due learns the outcome by i
     await vi.advanceTimersByTimeAsync(32_000);
     expect(read).toHaveBeenCalledTimes(1);
     expect(setOpen).toHaveBeenCalledWith('d1', expect.objectContaining({ state: 'posted', url: 'https://www.linkedin.com/feed/update/urn:li:share:1' }));
+    // The messages that still offered Undo go away with the outcome.
+    expect(dismissed).toHaveBeenCalledWith('scheduled-p1');
+    expect(dismissed).toHaveBeenCalledWith('post-now-p1');
     // Settled: it is not read again.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(read).toHaveBeenCalledTimes(1);

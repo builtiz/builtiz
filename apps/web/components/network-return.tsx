@@ -55,7 +55,8 @@ export function NetworkReturn() {
       const words = connectedBackWords(account, returned, zone, Date.now());
       say(
         words.words,
-        words.newTimes ? { duration: NEW_TIMES_MS, action: { label: newTimesButton(returned.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone, { accountId: account.id }) } } : {},
+        // The only confirmation of the connection, and the address is cleaned at once: it stays long enough to read.
+        words.newTimes ? { duration: NEW_TIMES_MS, action: { label: newTimesButton(returned.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone, { accountId: account.id }) } } : { duration: 10_000 },
       );
     });
     // Only when the address changes.

@@ -111,6 +111,7 @@ export function scheduled(post: Post, zone: string, owner: string | null, after:
   // A post that went straight on hold changes what the banner and the Social accounts screen count.
   if (post.state === 'on_hold') loadSocialAccounts(true);
   say(scheduledSentence(post, zone, Date.now()), {
+    id: scheduledToast(post.id),
     duration: UNDO_MS,
     action: { label: 'Undo', onClick: () => undoToDrafts(post, owner) },
     ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
@@ -176,6 +177,11 @@ export function watchPost(post: Post, owner: string | null): void {
         // Also while it is still scheduled, when its network asked Builtiz to wait: the pane says so at once.
         if (row && (row.state !== 'scheduled' || row.problem !== known?.problem || row.publishAt !== known?.publishAt)) {
           postChanged(row, false, owner);
+          // The post is on its way or out: a message that still offers Undo would mislead.
+          if (row.state !== 'scheduled') {
+            toast.dismiss(scheduledToast(post.id));
+            toast.dismiss(postNowToast(post.id));
+          }
           // Everything the outcome brings: the post's address once it is posted, or why it failed or waits.
           setOpenDraftPost(post.draftId, { ...post, state: row.state, publishAt: row.publishAt, postedAt: row.postedAt, network: row.network, socialAccount: row.socialAccount, url: row.url, problem: row.problem });
         }
@@ -187,6 +193,7 @@ export function watchPost(post: Post, owner: string | null): void {
 }
 
 const postNowToast = (postId: string) => `post-now-${postId}`;
+const scheduledToast = (postId: string) => `scheduled-${postId}`;
 
 /** Posts whose Post now message still offers Undo. While it does, the post's own pane offers no second button. */
 const undoInMessage = new Set<string>();

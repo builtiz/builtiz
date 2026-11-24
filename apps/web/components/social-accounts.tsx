@@ -142,7 +142,7 @@ export function SocialAccountsScreen() {
     <ul className="flex flex-col gap-3">
       {offered.map((network: SocialNetwork) => (
         <li key={network} className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-ink-secondary">
             <NetworkIcon network={network} className="size-4" />
           </span>
           <span className="flex min-w-0 flex-1 basis-48 flex-col">
@@ -156,7 +156,7 @@ export function SocialAccountsScreen() {
             aria-disabled={(signsInOnItsPage(network) && leaving) || undefined}
             onClick={() => openConnectForm(null, network)}
           >
-            {signsInOnItsPage(network) && leaving ? leavingWords(network) : `Connect ${RULES[network].name}`}
+            {signsInOnItsPage(network) && leaving ? leavingWords(network) : accounts.some((account) => account.network === network) ? `Add another ${RULES[network].name} account` : `Connect ${RULES[network].name}`}
           </Button>
         </li>
       ))}
@@ -221,7 +221,7 @@ export function SocialAccountsScreen() {
             </EmptyState>
           ) : null}
           {status === 'ready' && accounts.length > 0 ? (
-            <ul ref={list} tabIndex={-1} data-accounts-list className="rounded-2xl px-4 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-[22px]">
+            <ul ref={list} tabIndex={-1} data-accounts-list aria-label="Your social accounts" className="rounded-2xl px-4 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-[22px]">
               {accounts.map((account) => (
                 <AccountRow
                   key={account.id}
