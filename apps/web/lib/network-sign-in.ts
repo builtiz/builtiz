@@ -57,8 +57,8 @@ export function readReturn(search: string): Returned | null {
   };
   const network = params.get('network');
   const connected = params.get('connected');
-  const known = network && network in RULES && network !== 'test' ? (network as PostNetwork) : 'linkedin';
-  if (connected && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
+  const known = network && network in RULES && network !== 'test' ? (network as PostNetwork) : null;
+  if (connected && known && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
   const problem = params.get('problem');
   if (network && network in RULES && network !== 'test' && problem) {
     const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'network_unreachable'];

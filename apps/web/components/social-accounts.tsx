@@ -185,7 +185,7 @@ export function SocialAccountsScreen() {
             {notice.words}
           </Notice>
         ) : null}
-        <Section aria-busy={status === 'idle' || status === 'loading' || undefined}>
+        <Section aria-label="Your social accounts" aria-busy={status === 'idle' || status === 'loading' || undefined}>
           {status === 'idle' || status === 'loading' ? (
             <div className="flex flex-col gap-4 px-4 py-4 sm:px-[22px]">
               <span role="status" className="sr-only">
@@ -221,7 +221,7 @@ export function SocialAccountsScreen() {
             </EmptyState>
           ) : null}
           {status === 'ready' && accounts.length > 0 ? (
-            <ul ref={list} tabIndex={-1} data-accounts-list aria-label="Your social accounts" className="rounded-2xl px-4 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-[22px]">
+            <ul ref={list} tabIndex={-1} data-accounts-list className="rounded-2xl px-4 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-[22px]">
               {accounts.map((account) => (
                 <AccountRow
                   key={account.id}

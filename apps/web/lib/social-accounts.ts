@@ -10,6 +10,7 @@ import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connecto
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import type { Choices } from './social-account-choice';
 import { shownName } from './shown-name';
+import { timeWords } from './schedule-times';
 
 // The banner's words and the addresses of the connect form live in a small module of their own, which the frame
 // of every screen loads (lib/connect-form.ts).
@@ -571,7 +572,10 @@ export interface PostLineWords {
   settle?: { yes: string; no: string } | null;
 }
 
-type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'>;
+type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt'>>;
+
+/** How long after a send its result may still arrive at the network (the API's own wait, `LATE_SUCCESS_MINUTES`). */
+const LATE_MS = 15 * 60_000;
 
 /** True for a post on hold whose social account is connected again: its time passed while it waited, and it is scheduled again like a failed one. */
 export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount'>): boolean {
@@ -600,7 +604,7 @@ export function waitsForNetwork(post: Pick<Post, 'state' | 'problem'> | null): b
  * The sentence, button and link a post's own pane shows for its state. The state's badge sits beside it, so the
  * sentence does not repeat "On hold".
  */
-export function postLine(post: LinePost): PostLineWords {
+export function postLine(post: LinePost, when?: { zone: string; now: number }): PostLineWords {
   const name = RULES[post.network].name;
   const account = post.socialAccount;
   const none: PostLineWords = { words: null, action: null, link: null };
@@ -617,7 +621,12 @@ export function postLine(post: LinePost): PostLineWords {
   if (post.state === 'failed') {
     if (post.problem === 'refused') return { ...none, words: `${name} refused this post. Nothing was posted. Edit it, then schedule it again.` };
     if (post.problem === 'too_long') return { ...none, words: `This post is too long for ${name}. Nothing was posted. Cut it, then schedule it again.` };
-    if (post.problem === 'not_on_network') return { ...none, words: `You said this post isn't on ${name}. Nothing was posted. Pick a time and schedule it again.` };
+    if (post.problem === 'not_on_network') {
+      // LinkedIn may still show a post late, so it can be posted again only 15 minutes after it was sent.
+      const from = post.publishAt ? Date.parse(post.publishAt) + LATE_MS : 0;
+      const wait = when && when.now < from ? ` You can schedule it again from ${timeWords(from, when.zone)}.` : ' Pick a time and schedule it again.';
+      return { ...none, words: `You said this post isn't on ${name}. Nothing was posted.${wait}` };
+    }
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }

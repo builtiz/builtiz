@@ -786,7 +786,7 @@ function AccountChip({
  */
 function PostLine({ post, zone }: { post: Post; zone: string }) {
   const now = Date.now();
-  const line = postLine(post);
+  const line = postLine(post, { zone, now });
   const [owner] = useState(() => theSession().account());
   const [settling, setSettling] = useState(false);
   const going = useLeaving() && signsInOnItsPage(post.network);

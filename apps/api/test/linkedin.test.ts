@@ -273,12 +273,13 @@ describe('posting to LinkedIn', () => {
     await checkPost(deps, second);
     const failed = expectStatus(await person.agent.post(`/api/posts/${second}/settle`).send({ posted: false }), 200).body;
     expect(failed).toMatchObject({ state: 'failed', problem: 'not_on_network' });
-    // The person's answer ends the wait: scheduling it again works at once, with no 15 minutes to wait.
-    const again = expectStatus(
-      await person.agent.post(`/api/drafts/${failed.draftId}/schedule`).send({ revision: (await person.agent.get(`/api/drafts/${failed.draftId}`)).body.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id }),
-      201,
-    ).body;
-    expect(again.state).toBe('scheduled');
+    // LinkedIn may still show it late: the person's answer does not end the 15-minute wait, so the same words
+    // can never go out twice. Scheduling it again is refused until then, in plain words.
+    const draft = (await person.agent.get(`/api/drafts/${failed.draftId}`)).body;
+    const tooSoon = await person.agent.post(`/api/drafts/${failed.draftId}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id });
+    expect(tooSoon.status).toBe(409);
+    expect(tooSoon.body.message).toContain('15 minutes');
+    expect(stand.creates).toBe(2);
     expect(stand.creates).toBe(2);
     expect(stand.posts).toHaveLength(1);
 

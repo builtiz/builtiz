@@ -42,13 +42,14 @@ describe('connecting on the network\'s own page', () => {
   });
 
   it('reads what the address says happened', () => {
-    expect(readReturn(`?connected=${ID}&again=2&held=1`)).toEqual({ kind: 'connected', network: 'linkedin', accountId: ID, scheduledAgain: 2, stillOnHold: 1 });
+    expect(readReturn(`?network=linkedin&connected=${ID}&again=2&held=1`)).toEqual({ kind: 'connected', network: 'linkedin', accountId: ID, scheduledAgain: 2, stillOnHold: 1 });
     expect(readReturn('?network=linkedin&problem=canceled')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'canceled' });
     expect(readReturn('?network=linkedin&problem=made_up')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'other' });
     expect(readReturn('?connected=not-an-id')).toBeNull();
     expect(readReturn('?network=test&problem=canceled')).toBeNull();
     expect(readReturn('?post=1')).toBeNull();
-    expect(readReturn(`?connected=${ID}&again=-4&held=x`)).toMatchObject({ scheduledAgain: 0, stillOnHold: 0 });
+    expect(readReturn(`?connected=${ID}`)).toBeNull();
+    expect(readReturn(`?network=linkedin&connected=${ID}&again=-4&held=x`)).toMatchObject({ scheduledAgain: 0, stillOnHold: 0 });
   });
 
   it('says who was connected and until when, and what happened to posts on hold', () => {

@@ -658,3 +658,13 @@ describe('a post LinkedIn cannot be asked about', () => {
     expect(postLine({ ...post, problem: null }).settle).toBeUndefined();
   });
 });
+
+describe('after the person said a post is not on LinkedIn', () => {
+  it('says when it can be scheduled again, since LinkedIn may still show it late', async () => {
+    const { postLine } = await import('./social-accounts');
+    const sent = Date.parse('2026-11-24T06:00:00Z');
+    const post = { state: 'failed' as const, network: 'linkedin' as const, socialAccount: null, problem: 'not_on_network' as const, url: null, publishAt: new Date(sent).toISOString() };
+    expect(postLine(post, { zone: 'America/Los_Angeles', now: sent + 60_000 }).words).toBe("You said this post isn't on LinkedIn. Nothing was posted. You can schedule it again from 10:15 PM.");
+    expect(postLine(post, { zone: 'America/Los_Angeles', now: sent + 16 * 60_000 }).words).toBe("You said this post isn't on LinkedIn. Nothing was posted. Pick a time and schedule it again.");
+  });
+});
