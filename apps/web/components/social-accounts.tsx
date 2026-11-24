@@ -297,7 +297,7 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
   const now = Date.now();
   const soon = endsSoon(account, now);
   // A sign-in that ends on a date (LinkedIn's) says until when, and from 7 days before asks for a reconnect.
-  const words = soon ? { ...rowWords(account), state: 'Reconnect soon', needsYou: true, button: 'Reconnect' as const } : rowWords(account);
+  const words = soon ? { ...rowWords(account), state: 'Reconnect soon', needsYou: false, button: 'Reconnect' as const } : rowWords(account);
   const until = untilWords(account, zone, now);
   const line = words.line ?? until;
   const network = RULES[account.network].name;
@@ -307,8 +307,8 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
     <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-b py-3 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-ring">
       <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="row" />
       <span className="flex min-w-0 flex-1 basis-40 flex-col">
-        <span className="truncate font-semibold">{shownName(account)}</span>
-        <span className="truncate text-xs text-muted-foreground">{kind}</span>
+        <span className="truncate font-semibold" title={shownName(account)}>{shownName(account)}</span>
+        <span className="truncate text-xs text-muted-foreground" title={kind}>{kind}</span>
         {line ? <span className="mt-0.5 text-xs text-ink-secondary">{line}</span> : null}
       </span>
       <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
