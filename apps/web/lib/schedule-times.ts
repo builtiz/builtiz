@@ -23,6 +23,8 @@ const MORNING_HOUR = 9;
 const AFTERNOON_HOUR = 13;
 
 export const TIME_PASSED = 'That time has passed. Choose a later time.';
+/** A time still ahead, but nearer than Builtiz can post it on time: the person is told the rule, not that it "passed". */
+export const TIME_TOO_SOON = 'Choose a time at least 2 minutes from now.';
 export const TOO_FAR = 'Choose a time within a year from now.';
 
 /** A date and a clock time on the account's calendar: `2026-11-22` and `09:00`, as the browser's date and time fields hold them. */
@@ -134,7 +136,8 @@ export function latestTime(now: number): number {
 
 /** Why a time cannot be used, as a sentence, or null when it can. Asked as the time changes and again at the press. */
 export function refuseTime(instant: number, now: number): string | null {
-  if (instant < now + EARLIEST_AHEAD_MS) return TIME_PASSED;
+  if (instant <= now) return TIME_PASSED;
+  if (instant < now + EARLIEST_AHEAD_MS) return TIME_TOO_SOON;
   if (instant > latestTime(now)) return TOO_FAR;
   return null;
 }

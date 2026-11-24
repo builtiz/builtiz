@@ -15,6 +15,7 @@ import {
   rowWords,
   startingTime,
   TIME_PASSED,
+  TIME_TOO_SOON,
   TOO_FAR,
   toLocal,
   upToStep,
@@ -94,9 +95,9 @@ describe('the earliest time and the 5-minute marks', () => {
 });
 
 describe('a time that cannot be used', () => {
-  it('has passed, or is under 2 minutes away', () => {
+  it('has passed, or is still ahead but under 2 minutes away (its own sentence)', () => {
     expect(refuseTime(NOW - 1, NOW)).toBe(TIME_PASSED);
-    expect(refuseTime(NOW + 119_000, NOW)).toBe(TIME_PASSED);
+    expect(refuseTime(NOW + 119_000, NOW)).toBe(TIME_TOO_SOON);
     expect(refuseTime(NOW + 120_000, NOW)).toBeNull();
   });
 
