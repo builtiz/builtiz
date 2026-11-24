@@ -692,7 +692,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               {countWords(count)}
             </Badge>
           ) : (
-            <span id={countId} className="tabular-nums">
+            // No fixed-width figures: the font widens the comma in "3,000" with them.
+            <span id={countId}>
               {countWords(count)}
             </span>
           )}
