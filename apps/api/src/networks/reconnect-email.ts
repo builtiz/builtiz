@@ -2,6 +2,7 @@ import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database } from '@builtiz/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Email, Mailer } from '../sign-in/mailer.js';
+import { nameForEmail } from './email-name.js';
 
 /**
  * The email an account's owner gets, once, when a social account stops accepting Builtiz's sign-in. The app
@@ -22,7 +23,7 @@ export function needsReconnectingEmail(input: {
 }): Email {
   const name = RULES[input.network].name;
   // A network with no @name (LinkedIn) is named by the person's name there.
-  const who = input.handle ? `@${input.handle}` : input.name || `your ${name} account`;
+  const who = input.handle ? `@${input.handle}` : (nameForEmail(input.name) ?? `your ${name} account`);
   const zone = input.timeZone ?? 'UTC';
   const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
   const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';

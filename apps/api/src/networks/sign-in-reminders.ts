@@ -2,6 +2,7 @@ import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database, type SignInReminder } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { Email, Mailer } from '../sign-in/mailer.js';
+import { nameForEmail } from './email-name.js';
 
 /**
  * Reminders before a sign-in ends, for a network that gives no way to renew one (LinkedIn: every 60 days).
@@ -27,7 +28,7 @@ export function signInEndsEmail(input: {
   const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: zone }).format(input.endsAt);
   const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.endsAt);
   const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
-  const who = input.handle ? `@${input.handle}` : input.name || `your ${network} account`;
+  const who = input.handle ? `@${input.handle}` : (nameForEmail(input.name) ?? `your ${network} account`);
   const waiting =
     input.after === 0
       ? ''
@@ -85,9 +86,10 @@ export async function remindSignInsEnding(db: Database, mailer: Mailer, appUrl: 
         .from(memberships)
         .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
         .where(and(eq(memberships.accountId, row.accountId), inArray(memberships.role, ['owner'])));
-      for (const owner of owners) {
-        await mailer.send(
-          signInEndsEmail({
+      try {
+        for (const owner of owners) {
+          await mailer.send(
+            signInEndsEmail({
             to: owner.email,
             network: row.network,
             handle: row.handle,
@@ -97,8 +99,17 @@ export async function remindSignInsEnding(db: Database, mailer: Mailer, appUrl: 
             after: after?.total ?? 0,
             link: `${appUrl}/social-accounts?reconnect=${row.id}`,
           }),
-        );
-        sent += 1;
+          );
+          sent += 1;
+        }
+      } catch (error) {
+        // Not sent: the reminder is given back, so the next sweep tries again. Other accounts go on.
+        await db
+          .update(socialAccounts)
+          .set({ signInReminder: row.signInReminder })
+          .where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.signInReminder, due)))
+          .catch(() => undefined);
+        console.error(`[social-accounts] a reminder before a sign-in ends was not sent, and will be tried again: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
       }
     }
   } catch (error) {

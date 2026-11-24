@@ -339,3 +339,31 @@ describe('before a LinkedIn sign-in ends', () => {
     expect(mail.text).not.toContain('@');
   });
 });
+
+describe('a name in an email', () => {
+  it('is one plain line, never an address, and short', async () => {
+    const { nameForEmail } = await import('../src/networks/email-name.js');
+    expect(nameForEmail('Maya Chen')).toBe('Maya Chen');
+    expect(nameForEmail('Maya\r\nClick here\tnow')).toBe('Maya Click here now');
+    expect(nameForEmail('Reconnect at https://evil.test')).toBeUndefined();
+    expect(nameForEmail('evil.com support')).toBeUndefined();
+    expect(nameForEmail('a@b')).toBeUndefined();
+    expect(nameForEmail('\u0000​')).toBeUndefined();
+    expect(Array.from(nameForEmail('x'.repeat(200))!)).toHaveLength(60);
+  });
+
+  it('a reminder that could not be sent is tried again by the next sweep', async () => {
+    const { remindSignInsEnding } = await import('../src/networks/sign-in-reminders.js');
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    await person.agent.patch('/api/account').send({ timeZone: 'UTC' });
+    const noon = new Date();
+    noon.setUTCHours(12, 0, 0, 0);
+    await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(noon.getTime() + 5 * 86_400_000) }).where(eq(socialAccounts.id, id));
+    const failing = { sent: [] as unknown[], send: async () => Promise.reject(new Error('smtp down')) };
+    expect(await remindSignInsEnding(handle.db, failing as never, 'https://app.builtiz.test', noon)).toBe(0);
+    expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!.signInReminder).toBeNull();
+    const { memoryMailer } = await import('../src/sign-in/mailer.js');
+    expect(await remindSignInsEnding(handle.db, memoryMailer(), 'https://app.builtiz.test', noon)).toBe(1);
+  });
+});
