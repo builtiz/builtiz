@@ -141,8 +141,7 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Counter, one per chosen network | Bluesky 12 over · LinkedIn 2,788 left |
 | Counter line of a network that is over and has no words of its own | Write a Bluesky version |
 | Mark on a network with its own words | Bluesky has its own words |
-| Before "Use the shared words again" | Use the shared words on Bluesky? The words you wrote for Bluesky will be lost. [Use the shared words] [Keep Bluesky's words] |
-| After it, with Undo | Bluesky posts the shared words again. |
+| "Use the shared words again" (at once, no question: Undo puts the exact words back) | Bluesky uses the shared words again. [Undo] |
 | Main button | Schedule on Bluesky and LinkedIn · Post now on LinkedIn · Bluesky (@name) when two accounts share a network |
 | Main button, no account chosen | Choose where to post |
 | A chosen account left out | Not scheduled: 12 characters over on Bluesky · Not scheduled: write something first |

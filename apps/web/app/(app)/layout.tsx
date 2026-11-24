@@ -1,5 +1,6 @@
 import { Suspense, type ReactNode } from 'react';
 import { ConnectDialogHost } from '@/components/connect-dialog-host';
+import { LeavingAnnouncer } from '@/components/leaving-announcer';
 import { NetworkReturn } from '@/components/network-return';
 import { ReconnectBanner } from '@/components/reconnect-banner';
 import { SessionGate } from '@/components/session-gate';
@@ -25,6 +26,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         </Suspense>
         {/* The one connect form: it opens over the place the person is in, and loads its code only then. */}
         <ConnectDialogHost />
+        <LeavingAnnouncer />
       </div>
     </SessionGate>
   );

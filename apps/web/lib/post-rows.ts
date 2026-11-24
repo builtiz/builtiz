@@ -4,12 +4,13 @@
  * Update post, Change time), each naming any account that had already started and so stayed as it was.
  */
 
-import type { MovedToDrafts, Post, UpdatedPosts } from '@builtiz/contracts';
+import type { DraftVersions, MovedToDrafts, Post, UpdatedPosts } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver } from './draft-saver';
 import { tryAgainLabel, type ActionApi, type ActionDeps, type Result } from './schedule-actions';
 import { refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
+import { wordsFor } from './network-words';
 import { heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
 
 /** The next step a row offers, beside the state words and any Reconnect or link of its line. */
@@ -158,4 +159,100 @@ export async function undoWholeTime(deps: WholePostDeps, moved: readonly MovedPo
   const answers = await Promise.allSettled(moved.map(({ post, from }) => deps.api.changeTime(post.id, from, post.publishAt)));
   const back = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
   return { back, problem: back.length === moved.length ? null : "Builtiz couldn't move every network back. Check the post's time." };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The open draft's pane, for every account at once
+// ---------------------------------------------------------------------------------------------------------
+
+/** The open draft's words and posts, as the pane reads them. */
+export interface PaneDraft {
+  text: string;
+  versions: DraftVersions;
+  posts: readonly Post[];
+}
+
+export interface WholePane {
+  /**
+   * `schedule`: nothing waits or went out (no post, or only failed ones and ones on hold): the main button schedules
+   * what fits. `update`: a post still waits for its time: the time fields show it, and Update post puts in what changed.
+   * `none`: every post went out or is going: nothing to press for the whole post.
+   */
+  mode: 'schedule' | 'update' | 'none';
+  /** Whether the words can be typed in: while a post waits, or can be scheduled again. */
+  editable: boolean;
+  /** The words shown when they cannot be typed in: the first post's own. */
+  text: string;
+  /** One line when the draft holds words a post that went out does not have. */
+  unposted: string | null;
+  copy: boolean;
+  /** The posts still waiting for their time, oldest first. */
+  waiting: Post[];
+  /** True when a waiting post lacks its network's newest words, compared with the words on screen as they are typed. */
+  changed: boolean;
+  /** The time the fields show for the whole post: the first waiting post's. */
+  publishAt: string | null;
+}
+
+const canAgain = (post: Pick<Post, 'state' | 'socialAccount'>) => post.state === 'failed' || heldPastItsTime(post);
+
+/**
+ * The pane for the whole post. While a post waits, or one can be scheduled again, the draft is edited and the words go
+ * where Update post or Schedule sends them. Once every post has gone out (or waits on hold for a reconnect), the
+ * words that went are shown, and newer words are named as not posted, never shown under "Posted" as if they were.
+ */
+export function wholePane(draft: PaneDraft): WholePane {
+  const { posts } = draft;
+  const waiting = posts.filter((post) => post.state === 'scheduled');
+  const changed = waiting.some((post) => post.text !== wordsFor(post.network, draft));
+  const publishAt = waiting[0]?.publishAt ?? null;
+  const live = posts.some((post) => post.state !== 'failed' && post.state !== 'on_hold');
+  const mode = waiting.length > 0 ? 'update' : live ? 'none' : 'schedule';
+  const editable = posts.length === 0 || waiting.length > 0 || posts.some(canAgain);
+  if (editable) return { mode, editable, text: draft.text, unposted: null, copy: false, waiting, changed, publishAt };
+  const first = posts[0]!;
+  const differs = posts.some((post) => post.text !== wordsFor(post.network, draft));
+  const unposted = !differs
+    ? null
+    : posts.some((post) => post.state === 'on_hold')
+      ? 'This post is on hold with its earlier text. Your changes are not in it.'
+      : posts.some((post) => post.state === 'posted')
+        ? 'The earlier version was posted. Your changes were not.'
+        : 'Builtiz is posting the earlier version. Your changes were not added.';
+  return { mode: live ? 'none' : 'schedule', editable, text: first.text, unposted, copy: differs, waiting, changed, publishAt };
+}
+
+/**
+ * Leaving a post whose waiting posts lack the newest words, or with a time chosen in the fields but not applied:
+ * what "Update post" in the message that follows sends, or null when nothing waits. Words are offered only once
+ * saved, by their revision; a time only while it can still be used, and only from the time each post had.
+ */
+export interface WholeLeavingOffer {
+  draftId: string;
+  revision: number | null;
+  time: { at: number; posts: { id: string; from: string }[] } | null;
+}
+
+export function wholeLeavingOffer(
+  draft: PaneDraft & { id: string | null; revision: number | null; saveState: string },
+  chosenAt: number | null,
+  now: number,
+): WholeLeavingOffer | null {
+  const pane = wholePane(draft);
+  if (!draft.id || pane.waiting.length === 0) return null;
+  const revision = pane.changed && draft.saveState === 'saved' && draft.revision !== null ? draft.revision : null;
+  const moving = chosenAt === null || refuseTime(chosenAt, now) !== null ? [] : pane.waiting.filter((post) => Date.parse(post.publishAt) !== chosenAt);
+  const time = moving.length > 0 && chosenAt !== null ? { at: chosenAt, posts: moving.map((post) => ({ id: post.id, from: post.publishAt })) } : null;
+  return revision === null && time === null ? null : { draftId: draft.id, revision, time };
+}
+
+/** The accounts named in a list of posts' networks: "Bluesky", "Bluesky and LinkedIn". */
+export function postNames(posts: readonly Pick<Post, 'network'>[]): string {
+  return networkNames(posts);
+}
+
+/** The line over posts about to be posted (their time is here, or Post now was pressed): on which networks, and whether the line offers "Don't post". */
+export function aboutToPostAll(posts: readonly Pick<Post, 'network'>[], messageShown: boolean): { words: string; stop: boolean } {
+  const social = posts.filter((post) => post.network !== 'test');
+  return { words: social.length === 0 ? 'This will be posted in a few seconds.' : `Posting on ${networkNames(social)} in a few seconds.`, stop: !messageShown };
 }

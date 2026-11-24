@@ -3,7 +3,8 @@ import type { MouseEvent, PointerEvent } from 'react';
 import { dropKey, pastKey, placeTakes, type Drop } from '../../lib/calendar-dates';
 
 /** What is being dragged on the Calendar: a scheduled post, or a draft from the tray. */
-export type Dragged = { kind: 'post'; post: PostSummary } | { kind: 'draft'; id: string; words: string };
+/** A post's block may hold several accounts (`group`, its rows): a drag moves every account still waiting in it. */
+export type Dragged = { kind: 'post'; post: PostSummary; group?: PostSummary[] } | { kind: 'draft'; id: string; words: string };
 
 /**
  * The Calendar's drag, handed to each view (use-drag.tsx; the rules are in lib/pointer-drag.ts). `enabled` is false

@@ -6,11 +6,12 @@
  * - One counter per chosen network, even with two accounts on it, counted that network's own way
  *   (`@builtiz/connectors/rules`), so the count a person sees is the count that is enforced.
  * - A version starts as a copy of the shared words and is the person's own from then on.
- * - Taking a version away asks first, and Undo puts back the exact words.
+ * - Taking a version away happens at once (it can be undone), and Undo puts back the exact words.
  */
 
 import type { DraftVersions, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { textCount } from './social-accounts';
 
 type Words = { text: string; versions: DraftVersions };
 
@@ -78,12 +79,6 @@ export function writeVersion(network: SocialNetwork, draft: Words): DraftVersion
   return { ...draft.versions, [network]: draft.text };
 }
 
-/** The question before "Use the shared words again": the network's own words cannot come back once others are typed over them. */
-export function useSharedQuestion(network: SocialNetwork): { title: string; body: string; confirm: string; keep: string } {
-  const name = RULES[network].name;
-  return { title: `Use the shared words on ${name}?`, body: `The words you wrote for ${name} will be lost.`, confirm: 'Use the shared words', keep: `Keep ${name}'s words` };
-}
-
 /** The versions without that network's words, and the exact words taken away (for Undo), or null when it had none. */
 export function withoutVersion(network: SocialNetwork, versions: DraftVersions): { versions: DraftVersions; removed: string | null } {
   const removed = versions[network];
@@ -98,7 +93,75 @@ export function withVersion(network: SocialNetwork, versions: DraftVersions, wor
   return { ...versions, [network]: words };
 }
 
-/** The message after "Use the shared words", with Undo. */
+/** The message after "Use the shared words again", with Undo: nothing is asked first, since Undo puts the exact words back. */
 export function sharedAgainWords(network: SocialNetwork): string {
-  return `${RULES[network].name} posts the shared words again.`;
+  return `${RULES[network].name} uses the shared words again.`;
+}
+
+/** Where LinkedIn folds a long post behind "…see more" in the feed: about 210 characters (it may fold sooner, at 3 lines). */
+export const LINKEDIN_FOLD = 210;
+
+/** The characters of a text, counted the network's way: graphemes where it counts what people see, else code points. */
+function charactersOf(network: PostNetwork, text: string): string[] {
+  if (RULES[network].text.count === 'code-points') return Array.from(text);
+  return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
+}
+
+export interface Preview {
+  /** The words the network shows at first. */
+  shown: string;
+  /** True when the network folds the rest behind "…see more" (LinkedIn). */
+  folded: boolean;
+  /** Words past the network's limit, which it never shows; null when everything fits. */
+  cut: string | null;
+}
+
+/**
+ * A network's words as it shows them in a feed, for the preview beside the words: Bluesky shows at most 300 of what
+ * people see as characters, LinkedIn folds after about 210 behind "…see more" (at a space, when one is near) and
+ * takes at most 3,000.
+ */
+export function previewOf(network: PostNetwork, words: string): Preview {
+  const characters = charactersOf(network, words);
+  const max = RULES[network].text.max;
+  const kept = characters.slice(0, max);
+  const cut = characters.length > max ? characters.slice(max).join('') : null;
+  if (network !== 'linkedin' || kept.length <= LINKEDIN_FOLD) return { shown: kept.join(''), folded: false, cut };
+  let at = LINKEDIN_FOLD;
+  // Fold at the last space before the mark, when one is close, so no word is split.
+  for (let back = LINKEDIN_FOLD; back > LINKEDIN_FOLD - 30; back -= 1) {
+    if (/\s/.test(kept[back] ?? '')) {
+      at = back;
+      break;
+    }
+  }
+  return { shown: kept.slice(0, at).join('').trimEnd(), folded: true, cut };
+}
+
+/** Which words the editor shows: the shared words, or one network's own. */
+export type WordsTab = 'shared' | SocialNetwork;
+
+/**
+ * Where the editor starts marking text past a limit, in the editor's own units: on a network's tab, that network's
+ * limit; on the shared words, the smallest limit of the networks that post them (the test network when none is
+ * chosen). Words no chosen network posts are not marked.
+ */
+export function markFrom(tab: WordsTab, networks: readonly PostNetwork[], draft: Words): number {
+  if (tab !== 'shared') return textCount(tab, wordsFor(tab, draft)).markFrom;
+  const sharing = networks.length === 0 ? (['test'] as PostNetwork[]) : networks.filter((network) => !isSocial(network) || typeof draft.versions[network] !== 'string');
+  if (sharing.length === 0) return Number.MAX_SAFE_INTEGER;
+  return Math.min(...sharing.map((network) => textCount(network, draft.text).markFrom));
+}
+
+/** The tabs over the words: "Shared words", then each chosen network that has words of its own. */
+export function wordsTabs(networks: readonly PostNetwork[], draft: Words): WordsTab[] {
+  return ['shared', ...networks.filter((network): network is SocialNetwork => isSocial(network) && typeof draft.versions[network] === 'string')];
+}
+
+/** Said to screen readers once, when the words pass a chosen network's limit; null while every network fits. */
+export function overNotice(list: readonly Counter[]): string | null {
+  const over = list.filter((counter) => counter.over > 0).map((counter) => RULES[counter.network].name);
+  if (over.length === 0) return null;
+  const names = over.length === 1 ? over[0] : `${over.slice(0, -1).join(', ')} and ${over.at(-1)}`;
+  return `The words are over the limit of ${names}.`;
 }

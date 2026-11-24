@@ -4,8 +4,8 @@ import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { DroppedDraft } from '../../lib/calendar-moves';
-import type { SocialAccount } from '@builtiz/contracts';
+import { droppedPlan, type DroppedDraft } from '../../lib/calendar-moves';
+import { targetsLine } from '../../lib/schedule-actions';
 import { whenWords, zoneSentence } from '../../lib/schedule-times';
 import { placeLine } from '../../lib/social-accounts';
 
@@ -17,7 +17,6 @@ export function DropDialog({
   draft,
   problem,
   at,
-  account,
   known,
   zone,
   now,
@@ -27,8 +26,6 @@ export function DropDialog({
 }: {
   /** How many social accounts the person has, connected or not: the line says "right now" when none of them is connected. */
   known: number;
-  /** The social account the post will go to; null is the test network. Known once the draft is read. */
-  account: SocialAccount | null;
   /** Null while the draft is read. */
   draft: DroppedDraft | null;
   problem: string | null;
@@ -43,6 +40,8 @@ export function DropDialog({
   const [waiting, setWaiting] = useState(false);
   const busy = useRef(false);
   const when = whenWords(at, zone, now);
+  // Where it goes, worked out with the draft: the accounts whose words fit, and those left out with why.
+  const plan = draft ? droppedPlan(draft) : null;
   const confirm = async () => {
     if (busy.current || !draft) return;
     busy.current = true;
@@ -62,8 +61,13 @@ export function DropDialog({
           <div className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2.5">
             {draft.title ? <span className="font-semibold">{draft.title}</span> : null}
             <p className="line-clamp-6 whitespace-pre-wrap text-ink-secondary [overflow-wrap:anywhere]">{draft.text}</p>
-            {/* Where it will appear, before the press that approves it. */}
-            <p className="mt-1 text-xs text-ink-secondary">{placeLine(account, known)}</p>
+            {/* Where it will appear, before the press that approves it, and what is left out. */}
+            <p className="mt-1 text-xs text-ink-secondary">{plan && plan.targets.length > 0 ? targetsLine(plan.targets) : placeLine(null, known)}</p>
+            {plan?.left.map((left) => (
+              <p key={left.account.id} className="text-xs text-not-posted-foreground">
+                {left.reason}
+              </p>
+            ))}
           </div>
         ) : problem ? null : (
           <div className="flex flex-col gap-2">

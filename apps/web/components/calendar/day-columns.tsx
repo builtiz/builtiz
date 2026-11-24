@@ -10,6 +10,7 @@ import { timeWords, whenWords } from '../../lib/schedule-times';
 import { useCalendarActions } from './calendar-actions';
 import { dropPlace, type DragControl } from './drag';
 import { PostCard, type Roving } from './post-card';
+import { groupRows } from '../../lib/post-groups';
 
 
 interface Common {
@@ -45,15 +46,16 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
   const { newHref } = useCalendarActions();
   const past = isPastDay(date, today);
   const isToday = date === today;
-  const posts = postsOf(date);
-  const slots = past || !showsSuggestions(wide ? 'day' : 'week', posts.length) ? [] : suggestedTimes(date, zone, now, taken);
+  // One card per post as people see it, with a mark per account; it splits when times or states differ (lib/post-groups.ts).
+  const groups = groupRows(postsOf(date));
+  const slots = past || !showsSuggestions(wide ? 'day' : 'week', groups.length) ? [] : suggestedTimes(date, zone, now, taken);
   // Posts and suggested times, in time order; the Now line goes between them on today.
-  const items = [...posts.map((post) => ({ at: Date.parse(post.publishAt), post })), ...slots.map((at) => ({ at, post: null }))].sort((a, b) => a.at - b.at);
+  const items = [...groups.map((group) => ({ at: group.minute, post: group })), ...slots.map((at) => ({ at, post: null }))].sort((a, b) => a.at - b.at);
   const nowAt = isToday ? nowLineAt(items.map((item) => ({ publishAt: new Date(item.at).toISOString() })), now) : -1;
   const target = dropPlace(drag, { kind: 'day', date }, !past);
-  const count = posts.length === 1 ? '1 post' : `${posts.length} posts`;
+  const count = groups.length === 1 ? '1 post' : `${groups.length} posts`;
 
-  const keyOf = (item: (typeof items)[number]) => (item.post ? item.post.id : `slot-${item.at}`);
+  const keyOf = (item: (typeof items)[number]) => (item.post ? item.post.key : `slot-${item.at}`);
   const keys = [...(wide || !onOpenDay ? [] : [HEAD]), ...items.map(keyOf), ...(past ? [] : [ADD])];
   const current = active && keys.includes(active) ? active : (items[0] ? keyOf(items[0]) : keys[0]);
   const roving = (key: string): Roving => ({ itemKey: key, tabIndex: key === current ? 0 : -1, onFocus: () => setActive(key) });
@@ -79,7 +81,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
         <div key={keyOf(item)} className="contents">
           {index === nowAt ? <NowLine /> : null}
           {item.post ? (
-            <PostCard post={item.post} zone={zone} long={wide} isToday={isToday} drag={drag} roving={roving(keyOf(item))} />
+            <PostCard group={item.post} zone={zone} long={wide} isToday={isToday} drag={drag} roving={roving(keyOf(item))} />
           ) : (
             <SuggestedTime at={item.at} zone={zone} now={now} drag={drag} roving={roving(keyOf(item))} />
           )}
@@ -99,7 +101,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
           <Plus aria-hidden="true" className="size-3.5" />
           Add post
         </Link>
-      ) : posts.length === 0 ? (
+      ) : groups.length === 0 ? (
         <span className="px-1.5 py-1 text-xs text-muted-foreground">No posts</span>
       ) : null}
     </li>

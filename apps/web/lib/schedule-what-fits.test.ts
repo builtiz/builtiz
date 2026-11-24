@@ -1,7 +1,7 @@
 import type { Post, PostSocialAccount } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
-import { addToPostOffer, addToPostTime, mainButton, scheduleWhatFits, targetNames, tryAgainLabel, whatFits, type ActionApi, type ActionDeps, type TargetAccount } from './schedule-actions';
+import { addToPostOffer, addToPostTime, addToPostWhen, mainButton, targetsLine, postingSoonAllWords, postsMade, scheduledAllSentence, scheduleWhatFits, targetNames, tryAgainLabel, whatFits, type ActionApi, type ActionDeps, type TargetAccount } from './schedule-actions';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
 const LATER = Date.parse('2026-11-22T17:00:00Z');
@@ -189,5 +189,46 @@ describe('"Add to this post" and "Try again"', () => {
 
   it('names the network to try again on', () => {
     expect(tryAgainLabel('linkedin')).toBe('Try again on LinkedIn');
+  });
+});
+
+describe('the message after a press on several accounts', () => {
+  const ZONE = 'America/Los_Angeles';
+  const NOW = Date.parse('2026-11-21T20:00:00Z');
+  const AT = new Date(Date.parse('2026-11-22T17:00:00Z')).toISOString();
+  it('names every network once, with one time', () => {
+    expect(scheduledAllSentence([{ publishAt: AT, network: 'bluesky' }, { publishAt: AT, network: 'linkedin' }], ZONE, NOW)).toBe('Scheduled for Sun, Nov 22, 9:00 AM (Los Angeles time) on Bluesky and LinkedIn.');
+  });
+  it('says a post that went on hold apart', () => {
+    expect(scheduledAllSentence([{ publishAt: AT, network: 'bluesky', state: 'scheduled' }, { publishAt: AT, network: 'linkedin', state: 'on_hold', problem: 'needs_reconnecting' }], ZONE, NOW)).toMatch(
+      /^Scheduled for .* on Bluesky\. On hold until you reconnect LinkedIn\./,
+    );
+  });
+  it('counts down Post now for every network at once', () => {
+    expect(postingSoonAllWords([{ network: 'bluesky' }, { network: 'linkedin' }])).toBe('Posting on Bluesky and LinkedIn in 15 seconds.');
+    expect(postingSoonAllWords([{ network: 'bluesky' }, { network: 'linkedin', state: 'on_hold' }])).toBe('Posting on Bluesky in 15 seconds. On hold until you reconnect LinkedIn.');
+    expect(postingSoonAllWords([{ network: 'bluesky' }])).toBe('Posting on Bluesky in 15 seconds.');
+  });
+  it('knows which posts the press made', () => {
+    const posts = [{ id: 'a', socialAccount: { id: 's1' } }, { id: 'b', socialAccount: { id: 's2' } }];
+    expect(postsMade(posts, [{ id: 's2' }]).map((post) => post.id)).toEqual(['b']);
+  });
+});
+
+describe('when "Add to this post" schedules', () => {
+  const NOW = Date.parse('2026-11-21T20:00:00Z');
+  it('at the post’s own time while it still waits, else now', () => {
+    const at = new Date(NOW + 3_600_000).toISOString();
+    expect(addToPostWhen([{ state: 'posted', publishAt: new Date(NOW - 60_000).toISOString() }, { state: 'scheduled', publishAt: at }], NOW)).toBe(Date.parse(at));
+    expect(addToPostWhen([{ state: 'posted', publishAt: new Date(NOW - 60_000).toISOString() }], NOW)).toBe('now');
+  });
+});
+
+describe('the line before the drop dialog’s press', () => {
+  const sky = { id: 's', network: 'bluesky' as const, handle: 'me.bsky.social', name: '', state: 'connected' as const };
+  const linked = { id: 'l', network: 'linkedin' as const, handle: '', name: 'Sam', state: 'needs_reconnecting' as const };
+  it('names where it posts, and what waits for a reconnect', () => {
+    expect(targetsLine([sky])).toBe('This will post on Bluesky.');
+    expect(targetsLine([sky, linked])).toBe('This will post on Bluesky and LinkedIn. LinkedIn waits on hold until you reconnect.');
   });
 });

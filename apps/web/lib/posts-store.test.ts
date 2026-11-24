@@ -263,6 +263,19 @@ describe('the counts beside the lists', () => {
     stop();
   });
 
+  it('are read once more when the change is to one account of a post on several accounts', async () => {
+    const stop = store.subscribeCountsForTest(() => undefined);
+    countCalls[0]!({ scheduled: 1, posted: 0, failed: 0 });
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60, { draftId: 'd1' })], total: 1, next: null });
+    await flush();
+    // The same post on a second account: still one post as people see it.
+    store.postChanged(row('b', 60, { draftId: 'd1' }), true);
+    expect(countCalls).toHaveLength(2);
+    s.unsubscribe();
+    stop();
+  });
+
   it('are read once more when a change is to a post no list here holds', async () => {
     const stop = store.subscribeCountsForTest(() => undefined);
     countCalls[0]!({ scheduled: 60, posted: 0, failed: 0 });

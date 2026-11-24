@@ -153,6 +153,8 @@ export interface Snapshot {
   revision: number | null;
   /** The posts approved from this draft that are not canceled, one per social account, oldest first. */
   posts: Post[];
+  /** The social accounts the API holds for this draft (`Draft.socialAccountIds`); null until the API has the draft. */
+  socialAccountIds: string[] | null;
 }
 
 export interface DraftSaver {
@@ -237,6 +239,8 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
    */
   let resumedFirstSave = false;
   let posts: Post[] = [];
+  /** The draft's chosen social accounts as the API last answered them; null for a draft the API does not have yet. */
+  let accountIds: string[] | null = null;
 
   let shown: Snapshot = {
     phase: 'ready',
@@ -252,6 +256,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     textReplacements: 0,
     revision: null,
     posts: [],
+    socialAccountIds: null,
   };
   const listeners = new Set<() => void>();
   if (startWith !== null) {
@@ -259,12 +264,12 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     const hasKept = deps.kept.read(startWith) !== null || deps.kept.read(null)?.id === startWith;
     shown =
       cached && !hasKept
-        ? { ...shown, id: startWith, exists: true, title: cached.title, text: cached.text, versions: cached.versions, saveState: 'saved', revision: cached.revision, posts: seen(cached.posts) }
+        ? { ...shown, id: startWith, exists: true, title: cached.title, text: cached.text, versions: cached.versions, saveState: 'saved', revision: cached.revision, posts: seen(cached.posts), socialAccountIds: [...cached.socialAccountIds] }
         : { ...shown, id: startWith, exists: true, phase: 'loading' };
   }
 
   function show(change: Partial<Snapshot> = {}): void {
-    shown = { ...shown, id, title, text, versions, exists: created, revision, posts, ...change };
+    shown = { ...shown, id, title, text, versions, exists: created, revision, posts, socialAccountIds: accountIds, ...change };
     for (const listener of listeners) listener();
   }
 
@@ -275,6 +280,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
   function adopt(draft: Draft): void {
     revision = draft.revision;
     posts = seen(draft.posts);
+    accountIds = [...draft.socialAccountIds];
     saved = { title: draft.title, text: draft.text, versions: draft.versions };
     remember(draft);
   }
@@ -365,6 +371,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         revision = answer.revision;
       }
       posts = seen(answer.posts);
+      accountIds = [...answer.socialAccountIds];
       // Compared with what was typed, not with the API's answer, so a repaired character never starts a second save.
       // A first save makes the draft with its shared words only: its versions follow in the next save.
       saved = { title: typed.title, text: typed.text, versions: sameVersions(answer.versions, sentVersions) ? typed.versions : answer.versions };
@@ -393,6 +400,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
           // just left, or a save whose answer was lost). Nothing differs, so there is nothing to ask.
           revision = newest.revision;
           posts = seen(newest.posts);
+          accountIds = [...newest.socialAccountIds];
           saved = typed;
           edits += 1;
           remember({ ...newest, title: typed.title, text: typed.text, versions: typed.versions });

@@ -333,14 +333,6 @@ export async function changeAccountOnScreen(deps: ActionDeps, screen: AccountScr
 /** The open draft's words and one of its posts (null: not scheduled), as the per-post rules below read them. */
 export type OnePost = Pick<Snapshot, 'text'> & { post: Post | null };
 
-/**
- * A snapshot read as one post, its first: how the composer read a draft before a post could go to several
- * accounts. A bridge for the screens until they show one row per account; nothing new should use it.
- */
-export function withFirstPost<T extends Pick<Snapshot, 'posts'>>(snapshot: T): T & { post: Post | null } {
-  return { ...snapshot, post: snapshot.posts[0] ?? null };
-}
-
 export type MainAction = 'schedule' | 'schedule_again' | 'update' | 'change_time' | null;
 export type MenuAction = 'schedule_again' | 'change_time' | 'move_to_drafts';
 
@@ -651,4 +643,66 @@ export function addToPostTime(posts: readonly Pick<Post, 'state' | 'publishAt'>[
 /** The button on a failed post's row (and one on hold once its account is connected again): Schedule with that one account. */
 export function tryAgainLabel(network: PostNetwork): string {
   return `Try again on ${RULES[network].name}`;
+}
+
+/** The networks of some posts, once each, in words: "Bluesky", "Bluesky and LinkedIn". */
+function networksOf(posts: readonly Pick<Post, 'network'>[]): string {
+  return listWords([...new Set(posts.map((post) => RULES[post.network].name))]);
+}
+
+type SaidPost = Pick<Post, 'publishAt' | 'network'> & Partial<Pick<Post, 'state' | 'problem'>>;
+
+/**
+ * The message after one press of Schedule that made posts on several accounts: one sentence for those that wait for
+ * their time, and the sentence of each post that went straight on hold. One post: as before (`scheduledSentence`).
+ */
+export function scheduledAllSentence(posts: readonly SaidPost[], zone: string, now: number): string {
+  if (posts.length === 1) return scheduledSentence(posts[0]!, zone, now);
+  const held = posts.filter((post) => post.state === 'on_hold');
+  const waiting = posts.filter((post) => post.state !== 'on_hold');
+  const parts: string[] = [];
+  if (waiting.length > 0) {
+    const first = waiting[0]!;
+    const social = waiting.filter((post) => post.network !== 'test');
+    parts.push(social.length > 0 ? `Scheduled for ${whenWithCity(Date.parse(first.publishAt), zone, now)} on ${networksOf(social)}.` : scheduledSentence(first, zone, now));
+  }
+  for (const post of held) parts.push(scheduledSentence(post, zone, now));
+  return parts.join(' ');
+}
+
+/** The message after one press of Post now on several accounts, for as long as Undo works. One post: as before. */
+export function postingSoonAllWords(posts: readonly (Pick<Post, 'network'> & Partial<Pick<Post, 'state' | 'problem'>>)[]): string {
+  if (posts.length === 1) {
+    const post = posts[0]!;
+    return post.state === 'on_hold' ? heldInsteadOfPosting(post) : postingSoonWords(post);
+  }
+  const held = posts.filter((post) => post.state === 'on_hold');
+  const going = posts.filter((post) => post.state !== 'on_hold' && post.network !== 'test');
+  const parts: string[] = [];
+  if (going.length > 0) parts.push(`Posting on ${networksOf(going)} in ${POST_NOW_SECONDS} seconds.`);
+  else if (posts.some((post) => post.state !== 'on_hold')) parts.push(POSTING_SOON);
+  if (held.length > 0) parts.push(`On hold until you reconnect ${networksOf(held)}.`);
+  return parts.join(' ');
+}
+
+/** The posts a press made: of every live post the API answered, those on the accounts it sent. */
+export function postsMade<T extends { socialAccount: { id: string } | null }>(posts: readonly T[], targets: readonly Pick<TargetAccount, 'id'>[]): T[] {
+  if (targets.length === 0) return posts.filter((post) => post.socialAccount === null);
+  return posts.filter((post) => targets.some((target) => target.id === post.socialAccount?.id));
+}
+
+/**
+ * When "Add to this post" schedules the added account: at the post's own time while one of its posts still waits for
+ * it and it can still be used, so it stays one post in the lists and the Calendar; else now ("now by default").
+ */
+export function addToPostWhen(posts: readonly Pick<Post, 'state' | 'publishAt'>[], now: number): number | 'now' {
+  const waiting = posts.find((post) => post.state === 'scheduled' && refuseTime(Date.parse(post.publishAt), now) === null);
+  return waiting ? Date.parse(waiting.publishAt) : 'now';
+}
+
+/** Before a press that is the approval (the Calendar's drop dialog): where the post will appear. */
+export function targetsLine(targets: readonly TargetAccount[]): string {
+  const waits = targets.filter((account) => account.state === 'needs_reconnecting');
+  const line = `This will post on ${targetNames(targets)}.`;
+  return waits.length === 0 ? line : `${line} ${listWords([...new Set(waits.map((account) => RULES[account.network].name))])} waits on hold until you reconnect.`;
 }

@@ -970,3 +970,22 @@ describe("a draft's posts, kept by id", () => {
     expect(saver.snapshot().posts.map((post) => post.id)).toEqual(['p1']);
   });
 });
+
+describe("a draft's chosen social accounts", () => {
+  it('are null for a new draft, then what the API holds once it has it', async () => {
+    const { saver, server } = setup();
+    await saver.open(null);
+    expect(saver.snapshot().socialAccountIds).toBeNull();
+    server.put({ id: 'd2', text: 'Hi', socialAccountIds: ['a', 'b'] });
+    await saver.open('d2');
+    expect(saver.snapshot().socialAccountIds).toEqual(['a', 'b']);
+  });
+
+  it('come with the first save of a new draft', async () => {
+    const { saver } = setup();
+    await saver.open(null);
+    saver.change({ text: 'Hello' });
+    await settle(800);
+    expect(saver.snapshot().socialAccountIds).toEqual([]);
+  });
+});

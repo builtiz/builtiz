@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chosenNetworks, counterLine, counters, counterWords, ownWordsMark, sharedAgainWords, useSharedQuestion, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
+import { chosenNetworks, counterLine, LINKEDIN_FOLD, markFrom, overNotice, previewOf, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
 
 const words = (text: string, versions = {}) => ({ text, versions });
 
@@ -69,24 +69,59 @@ describe('a version of its own', () => {
 });
 
 describe('"Use the shared words again"', () => {
-  it('asks first, naming the network and what is lost', () => {
-    expect(useSharedQuestion('bluesky')).toEqual({
-      title: 'Use the shared words on Bluesky?',
-      body: 'The words you wrote for Bluesky will be lost.',
-      confirm: 'Use the shared words',
-      keep: "Keep Bluesky's words",
-    });
-  });
-
   it('takes the version away, and Undo puts back the exact words', () => {
     const { versions, removed } = withoutVersion('bluesky', { bluesky: '  exact words\n', linkedin: 'l' });
     expect(versions).toEqual({ linkedin: 'l' });
     expect(removed).toBe('  exact words\n');
     expect(withVersion('bluesky', versions, removed!)).toEqual({ linkedin: 'l', bluesky: '  exact words\n' });
-    expect(sharedAgainWords('bluesky')).toBe('Bluesky posts the shared words again.');
+    expect(sharedAgainWords('bluesky')).toBe('Bluesky uses the shared words again.');
   });
 
   it('with no version there is nothing to take away', () => {
     expect(withoutVersion('bluesky', { linkedin: 'l' })).toEqual({ versions: { linkedin: 'l' }, removed: null });
+  });
+});
+
+describe('the preview, as each network shows the words', () => {
+  it('shows short words whole', () => {
+    expect(previewOf('bluesky', 'Hello')).toEqual({ shown: 'Hello', folded: false, cut: null });
+    expect(previewOf('linkedin', 'Hello')).toEqual({ shown: 'Hello', folded: false, cut: null });
+  });
+  it('cuts Bluesky at 300 characters as people see them', () => {
+    const words = `${'a'.repeat(298)}👍🏽👍🏽xyz`;
+    const preview = previewOf('bluesky', words);
+    expect(preview.shown).toBe(`${'a'.repeat(298)}👍🏽👍🏽`);
+    expect(preview.cut).toBe('xyz');
+  });
+  it('folds LinkedIn after about 210 characters, at a space', () => {
+    const words = `${'word '.repeat(60)}end`;
+    const preview = previewOf('linkedin', words);
+    expect(preview.folded).toBe(true);
+    expect(preview.shown.length).toBeLessThanOrEqual(LINKEDIN_FOLD);
+    expect(preview.shown.endsWith('word')).toBe(true);
+    expect(preview.cut).toBeNull();
+  });
+  it('keeps LinkedIn words past 3,000 as cut', () => {
+    expect(previewOf('linkedin', 'x'.repeat(3005)).cut).toBe('xxxxx');
+  });
+});
+
+describe('the tabs over the words, and where the editor marks', () => {
+  it('shows a tab for each chosen network with its own words', () => {
+    expect(wordsTabs(['bluesky', 'linkedin'], words('Hi', { bluesky: 'Yo' }))).toEqual(['shared', 'bluesky']);
+    expect(wordsTabs(['linkedin'], words('Hi', { bluesky: 'Yo' }))).toEqual(['shared']);
+  });
+  it('marks the shared words from the smallest limit of the networks that post them', () => {
+    expect(markFrom('shared', ['bluesky', 'linkedin'], words('Hi'))).toBe(300);
+    expect(markFrom('shared', ['bluesky', 'linkedin'], words('Hi', { bluesky: 'Yo' }))).toBe(3000);
+    expect(markFrom('shared', [], words('Hi'))).toBe(280);
+    expect(markFrom('bluesky', ['bluesky'], words('Hi', { bluesky: 'Yo' }))).toBe(300);
+  });
+});
+
+describe('what screen readers are told at the limit', () => {
+  it('names the networks the words are over, once', () => {
+    expect(overNotice(counters(['bluesky', 'linkedin'], words('x'.repeat(301))))).toBe('The words are over the limit of Bluesky.');
+    expect(overNotice(counters(['bluesky'], words('hi')))).toBeNull();
   });
 });

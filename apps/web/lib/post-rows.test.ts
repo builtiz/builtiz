@@ -1,6 +1,6 @@
 import type { Post, PostSocialAccount } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { changeWholeTime, keptWords, movedWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
+import { aboutToPostAll, changeWholeTime, keptWords, wholeLeavingOffer, wholePane, movedWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
 const LATER = Date.parse('2026-11-22T17:00:00Z');
@@ -160,5 +160,51 @@ describe('Change time, for the whole post', () => {
     const back = await undoWholeTime(api, moved);
     expect(api.api.changeTime).toHaveBeenCalledWith('p-sky', new Date(LATER).toISOString(), new Date(OTHER).toISOString());
     expect(back).toEqual({ back: [post(SKY, { publishAt: new Date(LATER).toISOString() })], problem: null });
+  });
+});
+
+describe('the pane of the whole post', () => {
+  const draft = (posts: Post[], text = 'Hello', versions = {}) => ({ text, versions, posts });
+  it('schedules what fits when nothing waits or went out', () => {
+    expect(wholePane(draft([]))).toMatchObject({ mode: 'schedule', editable: true });
+    expect(wholePane(draft([post(SKY, { state: 'failed' })]))).toMatchObject({ mode: 'schedule', editable: true });
+  });
+  it('updates while a post waits, and sees a change per network as it is typed', () => {
+    const pane = wholePane(draft([post(SKY), post(LINKED)], 'Hello', { bluesky: 'Hi' }));
+    expect(pane).toMatchObject({ mode: 'update', editable: true, changed: true, publishAt: new Date(LATER).toISOString() });
+    expect(pane.waiting.map((one) => one.id)).toEqual(['p-sky', 'p-linked']);
+    expect(wholePane(draft([post(SKY), post(LINKED)])).changed).toBe(false);
+  });
+  it('keeps the words editable when one posted and one failed: the failed one is tried again with them', () => {
+    expect(wholePane(draft([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed' })], 'New'))).toMatchObject({ mode: 'none', editable: true });
+  });
+  it('shows the words that went once every post went out, and names newer words as not posted', () => {
+    expect(wholePane(draft([post(SKY, { state: 'posted' })], 'New words'))).toMatchObject({ mode: 'none', editable: false, text: 'Hello', unposted: 'The earlier version was posted. Your changes were not.', copy: true });
+    expect(wholePane(draft([post(SKY, { state: 'posted' })]))).toMatchObject({ editable: false, unposted: null, copy: false });
+  });
+});
+
+describe('leaving the pane with something the post lacks', () => {
+  const base = { id: 'd1', revision: 4, saveState: 'saved', versions: {} };
+  it('offers the saved words for every waiting post', () => {
+    expect(wholeLeavingOffer({ ...base, text: 'New', posts: [post(SKY), post(LINKED)] }, null, NOW)).toEqual({ draftId: 'd1', revision: 4, time: null });
+  });
+  it('offers a chosen time for each waiting post, from the time it had', () => {
+    expect(wholeLeavingOffer({ ...base, text: 'Hello', posts: [post(SKY), post(LINKED, { state: 'posted' })] }, OTHER, NOW)).toEqual({
+      draftId: 'd1',
+      revision: null,
+      time: { at: OTHER, posts: [{ id: 'p-sky', from: new Date(LATER).toISOString() }] },
+    });
+  });
+  it('offers nothing when nothing waits, or nothing differs', () => {
+    expect(wholeLeavingOffer({ ...base, text: 'New', posts: [post(SKY, { state: 'posted' })] }, null, NOW)).toBeNull();
+    expect(wholeLeavingOffer({ ...base, text: 'Hello', posts: [post(SKY)] }, LATER, NOW)).toBeNull();
+  });
+});
+
+describe('the line over posts about to be posted', () => {
+  it('names every network, and offers its own stop only while no message does', () => {
+    expect(aboutToPostAll([post(SKY), post(LINKED)], false)).toEqual({ words: 'Posting on Bluesky and LinkedIn in a few seconds.', stop: true });
+    expect(aboutToPostAll([{ network: 'test' }], true)).toEqual({ words: 'This will be posted in a few seconds.', stop: false });
   });
 });

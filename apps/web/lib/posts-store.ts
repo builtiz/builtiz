@@ -164,9 +164,29 @@ function knownState(id: string): PostState | undefined {
   return undefined;
 }
 
-/** Keeps the counts right after a change made here, with no request when the lists know where the post was. */
-function count(id: string, after: PostState | null, isNew: boolean): void {
+/** The draft of a post a list here holds, or undefined. */
+function draftOfKnown(id: string): string | undefined {
+  for (const view of VIEWS) {
+    const row = state[view].posts.find((post) => post.id === id);
+    if (row) return row.draftId;
+  }
+  return undefined;
+}
+
+/** True when a list here holds another post of the same draft: a post on several accounts. */
+function hasSibling(id: string, draftId: string | undefined): boolean {
+  if (!draftId) return false;
+  return VIEWS.some((view) => state[view].posts.some((post) => post.draftId === draftId && post.id !== id));
+}
+
+/**
+ * Keeps the counts right after a change made here, with no request when the lists know where the post was. The
+ * counts count posts as people see them (a draft), so a change to one account of a post on several accounts is
+ * not counted here: the counts are read once more, in one light request.
+ */
+function count(id: string, after: PostState | null, isNew: boolean, draftId?: string): void {
   if (!state.counts || countsHeld) return;
+  if (hasSibling(id, draftId ?? draftOfKnown(id))) return loadCounts();
   const before = isNew ? null : knownState(id);
   // Not in any list read so far (a post beyond the first page, or changed from the Calendar): the counts are read once more.
   if (before === undefined) return loadCounts();
@@ -262,7 +282,7 @@ export function postChanged(post: Post | PostSummary, isNew = false, forAccount?
   postsSeen([rowOf(post)]);
   // The Calendar holds the same post: its row changes there too, with no request.
   calendarPostChanged(rowOf(post));
-  count(post.id, post.state, isNew);
+  count(post.id, post.state, isNew, post.draftId);
   const row = rowOf(post);
   const searching = state.search.trim() !== '';
   const wasInSome = VIEWS.some((view) => state[view].posts.some((existing) => existing.id === post.id));

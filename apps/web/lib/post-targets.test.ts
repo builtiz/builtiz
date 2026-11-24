@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SocialAccount } from '@builtiz/contracts';
-import { createAccountChoice, startingChoice, toggled, type ChoiceDeps } from './post-targets';
+import { chipStates, createAccountChoice, dropChoice, startingChoice, toggled, type ChoiceDeps } from './post-targets';
 
 const account = (id: string, more: Partial<SocialAccount> = {}): Pick<SocialAccount, 'id' | 'state'> => ({ id, state: 'connected', ...more });
 const SKY = account('sky');
@@ -179,5 +179,40 @@ describe('choosing accounts for a new draft', () => {
     choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY] });
     choice.toggle('sky');
     expect(heard).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the chips above the words', () => {
+  const accounts = [
+    { id: 'a', state: 'connected' as const },
+    { id: 'b', state: 'needs_reconnecting' as const },
+    { id: 'c', state: 'disconnected' as const },
+  ];
+  it('show every account that can be chosen, pressed when chosen', () => {
+    expect(chipStates(accounts, ['b']).map((chip) => [chip.account.id, chip.pressed, chip.locked])).toEqual([
+      ['a', false, false],
+      ['b', true, false],
+    ]);
+  });
+  it('keep an account with a waiting or posted post pressed and locked, but not one whose post failed', () => {
+    const posts = [
+      { state: 'scheduled', socialAccount: { id: 'a' } },
+      { state: 'failed', socialAccount: { id: 'b' } },
+    ];
+    expect(chipStates(accounts, [], posts).map((chip) => [chip.account.id, chip.pressed, chip.locked])).toEqual([
+      ['a', true, true],
+      ['b', false, false],
+    ]);
+  });
+  it('show a disconnected account only while it holds a live post', () => {
+    expect(chipStates(accounts, [], [{ state: 'posted', socialAccount: { id: 'c' } }]).map((chip) => chip.account.id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('where a dropped draft goes', () => {
+  const accounts = [account('a'), account('b'), account('c', { state: 'disconnected' })];
+  it('its own set, else the set chosen last', () => {
+    expect(dropChoice(['b'], ['a'], accounts).map((one) => one.id)).toEqual(['b']);
+    expect(dropChoice([], ['a', 'c'], accounts).map((one) => one.id)).toEqual(['a']);
   });
 });

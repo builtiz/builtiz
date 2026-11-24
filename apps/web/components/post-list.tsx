@@ -3,13 +3,14 @@
 import type { PostSummary, PostView } from '@builtiz/contracts';
 import { Ellipsis } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { rowAfterKey } from '../lib/draft-list';
-import { actionsFor, moveToDraftsWithUndo, changeTimeWithUndo } from '../lib/post-actions';
+import { changeTimeWithUndo, changeWholeTimeWithUndo, moveWholeToDraftsWithUndo } from '../lib/post-actions';
+import { groupRows } from '../lib/post-groups';
 import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts } from '../lib/posts-store';
 import { missedNotice, SCHEDULING } from '../lib/missed-posts';
 import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
@@ -41,16 +42,18 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
   const missed = view === 'scheduled' && status === 'ready' ? missedNotice(posts, searching) : null;
   const ref = useRef<HTMLUListElement>(null);
   const [keyRow, setKeyRow] = useState<string | null>(null);
-  const [moving, setMoving] = useState<PostSummary | null>(null);
+  const [moving, setMoving] = useState<PostSummary[] | null>(null);
   /** The row whose "…" opened Change time: the keyboard goes back to that button when the sheet closes. */
   const movedFrom = useRef<string | null>(null);
-  const tabRow = posts.some((post) => post.id === keyRow) ? keyRow : (posts.find((post) => post.draftId === openDraftId)?.id ?? posts[0]?.id);
+  // One row per post as people see it, with a mark per account; it splits when times or states differ (lib/post-groups.ts).
+  const groups = useMemo(() => groupRows(posts), [posts]);
+  const tabRow = groups.some((group) => group.key === keyRow) ? keyRow : (groups.find((group) => group.draftId === openDraftId)?.key ?? groups[0]?.key);
 
   const moveInList = useCallback(
     (event: KeyboardEvent<HTMLUListElement>) => {
       if (!(event.target as HTMLElement).matches('[data-row]')) return;
       const to = rowAfterKey(
-        posts.map((post) => post.id),
+        groups.map((group) => group.key),
         tabRow ?? undefined,
         event.key,
       );
@@ -59,22 +62,22 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
       setKeyRow(to);
       ref.current?.querySelector<HTMLElement>(`[data-row="${to}"]`)?.focus();
     },
-    [posts, tabRow],
+    [groups, tabRow],
   );
 
   const confirmMove = useCallback(
     async (at: number): Promise<string | null> => {
-      if (!moving) return null;
-      const problem = await changeTimeWithUndo(moving, at, zone.shown, zone.account);
-      if (problem) return problem;
-      return null;
+      if (!moving?.[0]) return null;
+      // A post on several accounts moves every account still waiting, with one Undo.
+      return moving.length === 1 ? changeTimeWithUndo(moving[0], at, zone.shown, zone.account) : changeWholeTimeWithUndo(moving, at, zone.shown, zone.account);
     },
     [moving, zone.account, zone.shown],
   );
 
   const moveToDrafts = useCallback(
     (post: PostSummary) => {
-      void moveToDraftsWithUndo(post.id, zone.account).then((moved) => {
+      // The whole post: every account still waiting goes back to drafts, with Undo.
+      void moveWholeToDraftsWithUndo(post.draftId, zone.account).then((moved) => {
         // The keyboard stays in the list, on the row that took this one's place.
         if (moved) requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>('[data-row][tabindex="0"]')?.focus());
       });
@@ -173,19 +176,22 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
             {stale ? " Builtiz couldn't check these just now. They may be out of date." : null}
           </p>
           <ul ref={ref} data-keep-scroll={view} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
-            {posts.map((post, index) => {
+            {groups.map((item, index) => {
+              const post = item.rows[0]!;
+              const rows = item.rows;
               const at = Date.parse(view === 'posted' ? (post.postedAt ?? post.publishAt) : post.publishAt);
               const groupOf = (row: PostSummary) => {
                 const time = Date.parse(view === 'posted' ? (row.postedAt ?? row.publishAt) : row.publishAt);
                 return view === 'scheduled' ? aheadGroup(time, zone.shown, now) : pastGroup(time, zone.shown, now);
               };
               const group = groupOf(post);
-              const before = posts[index - 1];
+              const before = groups[index - 1]?.rows[0];
               const startsGroup = !before || groupOf(before) !== group;
               const open = post.draftId === openDraftId;
-              const inTabOrder = post.id === tabRow ? 0 : -1;
+              const inTabOrder = item.key === tabRow ? 0 : -1;
               const actions = rowActions(post.state);
-              const note = rowNote(post);
+              const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
+              const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
               return [
                 startsGroup ? (
                   <li key={`group-${group}`} role="presentation" className="px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
@@ -193,16 +199,17 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                   </li>
                 ) : null,
                 <li
-                  key={post.id}
+                  key={item.key}
                   className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
                 >
                   <Link
                     href={`/drafts/${post.draftId}?view=${view}`}
-                    data-row={post.id}
+                    data-row={item.key}
                     data-post-id={post.id}
+                    data-post-ids={rows.map((row) => row.id).join(' ')}
                     tabIndex={inTabOrder}
                     aria-current={open ? 'page' : undefined}
-                    onFocus={() => setKeyRow(post.id)}
+                    onFocus={() => setKeyRow(item.key)}
                     className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
                   >
                     {/* When first: it is what the person scans this list for. */}
@@ -212,10 +219,17 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     {post.title ? <span className="truncate text-ink-secondary">{post.excerpt}</span> : null}
                     <span className="mt-1 flex flex-wrap items-center gap-1.5">
                       <StateBadge state={post.state} needsYou={needsYou(post)} />
-                      {post.changed && post.state === 'scheduled' ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
-                      <PostNetwork post={post} />
+                      {changedHere ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
+                      {/* One mark and name per account: the post goes to each. */}
+                      {rows.map((row) => (
+                        <PostNetwork key={row.id} post={row} />
+                      ))}
                     </span>
-                    {note ? <span className="text-xs text-ink-secondary">{note}</span> : null}
+                    {notes.map((note) => (
+                      <span key={note} className="text-xs text-ink-secondary">
+                        {note}
+                      </span>
+                    ))}
                   </Link>
                   {actions.length > 0 ? (
                     <DropdownMenu>
@@ -224,7 +238,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                           variant="ghost"
                           size="icon"
                           tabIndex={inTabOrder}
-                          data-row-menu={post.id}
+                          data-row-menu={item.key}
                           aria-label={`More for ${post.title || post.excerpt || 'Untitled post'}`}
                           className="mt-1.5 self-start pointer-coarse:size-11"
                         >
@@ -240,8 +254,8 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                         ) : null}
                         {actions.includes('change_time') ? <DropdownMenuItem
                             onSelect={() => {
-                              movedFrom.current = post.id;
-                              setMoving(post);
+                              movedFrom.current = item.key;
+                              setMoving(rows);
                             }}
                           >
                             Change time
@@ -269,8 +283,8 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           onOpenChange={(open) => (open ? undefined : setMoving(null))}
           mode="change_time"
           zone={zone.shown}
-          note={testNetworkNote(moving.network, connectedCount, social.accounts.length)}
-          current={Date.parse(moving.publishAt)}
+          note={moving[0] ? testNetworkNote(moving[0].network, connectedCount, social.accounts.length) : null}
+          current={Date.parse(moving[0]?.publishAt ?? new Date().toISOString())}
           onConfirm={confirmMove}
           onCloseAutoFocus={(event) => {
             // After a change the row may have moved: the keyboard follows it. Else back to its menu button.

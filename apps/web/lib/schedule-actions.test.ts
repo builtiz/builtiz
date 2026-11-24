@@ -39,6 +39,7 @@ const snapshot = (more: Partial<Snapshot> & { post?: Post | null } = {}): Snapsh
   revision: 3,
   versions: {},
   posts: [],
+  socialAccountIds: null,
   post: null,
   ...more,
 });

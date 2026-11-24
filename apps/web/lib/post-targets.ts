@@ -168,3 +168,40 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
     flush: () => send(),
   };
 }
+
+/** A chip above the words: one per social account that can be chosen, or that already has a post of this draft. */
+export interface ChipState<T> {
+  account: T;
+  /** Shown pressed: chosen, or it already has a post. */
+  pressed: boolean;
+  /** It has a post that is waiting or went out: its chip cannot be taken off (Move to drafts takes the post off). */
+  locked: boolean;
+}
+
+type ChipAccount = Pick<SocialAccount, 'id' | 'state'>;
+type ChipPost = { state: string; socialAccount: { id: string } | null };
+
+/** A post that waits for its time or went out; a failed one or one on hold is scheduled again by the next press. */
+const livePost = (post: ChipPost) => post.state !== 'failed' && post.state !== 'on_hold';
+
+/**
+ * The chips, in the list's order: every account that can be chosen (connected, or needing reconnecting), and an
+ * account that is disconnected only while this draft has a live post on it, so a chip never hides a post.
+ */
+export function chipStates<T extends ChipAccount>(accounts: readonly T[], chosen: readonly string[], posts: readonly ChipPost[] = []): ChipState<T>[] {
+  return accounts
+    .map((account) => {
+      const locked = posts.some((post) => post.socialAccount?.id === account.id && livePost(post));
+      return { account, pressed: locked || chosen.includes(account.id), locked };
+    })
+    .filter(({ account, locked }) => locked || account.state !== 'disconnected');
+}
+
+/**
+ * Where a draft dropped on the Calendar goes: its own set, or, when it has none (a draft written before posts could
+ * go to several accounts, or never given one), the set chosen last. The dialog names it before the press.
+ */
+export function dropChoice<T extends Choosable>(saved: readonly string[], last: readonly string[], accounts: readonly T[]): T[] {
+  const ids = startingChoice({ saved: saved.length > 0 ? saved : null, last, accounts });
+  return ids.flatMap((id) => accounts.filter((account) => account.id === id));
+}

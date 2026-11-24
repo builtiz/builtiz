@@ -60,6 +60,6 @@ export function groupRows<T extends Row>(rows: readonly T[]): PostGroup<T>[] {
 }
 
 /** What dragging a block moves: every account still waiting in it; the rest stay, and are named after the move. */
-export function groupMove<T extends Row>(group: PostGroup<T>): { move: T[]; stay: T[] } {
+export function groupMove<T extends Row>(group: Pick<PostGroup<T>, 'rows'>): { move: T[]; stay: T[] } {
   return { move: group.rows.filter((row) => row.state === 'scheduled'), stay: group.rows.filter((row) => row.state !== 'scheduled') };
 }

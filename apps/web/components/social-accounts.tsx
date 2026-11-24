@@ -280,6 +280,13 @@ function DisconnectQuestion({ account, scheduled, onConfirm }: { account: Social
         <AlertDialogDescription>{words.body}</AlertDialogDescription>
         {/* Reconnect is the lighter way when only the app password changed. */}
         {account.state !== 'disconnected' ? <p className="text-body text-ink-secondary">{words.tip}</p> : null}
+        {/* LinkedIn's own page, where Builtiz can be removed on LinkedIn too. */}
+        {words.link ? (
+          <a href={words.link.href} target="_blank" rel="noopener noreferrer" data-slot="quiet-link" className="self-start rounded-sm text-body text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
+            {words.link.label}
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        ) : null}
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel className="pointer-coarse:h-11">{words.keep}</AlertDialogCancel>

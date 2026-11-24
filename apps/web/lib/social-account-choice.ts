@@ -16,8 +16,8 @@ export interface Choices {
   drafts: Record<string, string>;
 }
 
-/** How many drafts keep a choice of their own. */
-export const KEPT_DRAFTS = 200;
+/** How many drafts keep a choice of their own (kept by the single chip before; read, never written now). */
+const KEPT_DRAFTS = 200;
 
 const ID = /^[0-9a-f-]{36}$/i;
 const keyOf = (account: string) => `${SOCIAL_ACCOUNT_PREFIX}${account}`;
@@ -50,41 +50,6 @@ export function readChoices(storage: Store | null, account: string | null): Choi
     }
   }
   return choices;
-}
-
-/**
- * The choices after one more: it is the last one, and the draft's own when the draft has an id (a new draft gets
- * its entry once it is saved). The draft moves to the end, and the oldest entries beyond 200 are dropped.
- */
-export function withChoice(choices: Choices, socialAccountId: string, draftId: string | null): Choices {
-  if (!ID.test(socialAccountId)) return choices;
-  const drafts = { ...choices.drafts };
-  if (draftId && ID.test(draftId)) {
-    delete drafts[draftId];
-    drafts[draftId] = socialAccountId;
-  }
-  const kept = Object.entries(drafts).slice(-KEPT_DRAFTS);
-  return { last: socialAccountId, drafts: Object.fromEntries(kept) };
-}
-
-/**
- * Remembers a choice. What the browser holds is read first, so a choice made in another tab is kept. Answers
- * the choices as they are now, also when the browser could not keep them (they then last for this screen only).
- */
-export function rememberChoice(storage: Store | null, account: string | null, socialAccountId: string, draftId: string | null, known: Choices = none()): Choices {
-  const before = storage && account ? readChoices(storage, account) : known;
-  // A blocked store answers nothing: what this screen knows is kept instead.
-  const base = before.last === null && Object.keys(before.drafts).length === 0 ? known : before;
-  const next = withChoice(base, socialAccountId, draftId);
-  if (!storage || !account || next === base) return next;
-  try {
-    // The set chosen last (`chosen`) is kept as it is.
-    const chosen = storedSet(storage, account);
-    storage.setItem(keyOf(account), JSON.stringify(chosen === null ? next : { ...next, chosen }));
-  } catch {
-    // A full or blocked store: the choice lasts for this screen only.
-  }
-  return next;
 }
 
 /** The set kept for an account, or null when none was kept as a set (the older single choice may be). */
