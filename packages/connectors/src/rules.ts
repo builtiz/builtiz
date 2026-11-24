@@ -8,7 +8,7 @@
  */
 
 /** The networks a social account can be on. `test` is Builtiz's own test network, used while no social account is connected. */
-export const NETWORKS = ['bluesky'] as const;
+export const NETWORKS = ['bluesky', 'linkedin'] as const;
 export type Network = (typeof NETWORKS)[number];
 export type PostNetwork = Network | 'test';
 
@@ -27,8 +27,18 @@ export interface NetworkRules {
   linkPreview: 'network' | 'builtiz' | 'none';
   /** Whether a lost reply can be settled: `exact` reads the post back by a key Builtiz chose; `none` cannot check. */
   check: 'exact' | 'none';
-  /** How the person signs in to connect. */
-  signIn: 'app-password' | 'none';
+  /**
+   * How the person signs in to connect. `app-password`: they type a handle and an app password into Builtiz.
+   * `network-page`: Builtiz sends them to the network's own sign-in page, and the network sends them back.
+   */
+  signIn: 'app-password' | 'network-page' | 'none';
+  /**
+   * Who keeps the sign-in alive. `builtiz`: Builtiz renews it quietly, so it never ends only because time passed.
+   * `person`: the network gives no way to renew it, so it ends on a known date and the person signs in again.
+   */
+  renewal: 'builtiz' | 'person';
+  /** Where the signed-in person sees their own recent posts, for a network Builtiz cannot ask (`check: 'none'`). */
+  ownPosts?: string;
   /** When the rules were read from the network's own documentation. */
   readOn: string;
 }
@@ -41,7 +51,25 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
     linkPreview: 'builtiz',
     check: 'exact',
     signIn: 'app-password',
+    renewal: 'builtiz',
     readOn: '2026-11-22',
+  },
+  // Read 23 Nov 2026 from LinkedIn's Posts API, its authorization and token pages and its API terms. LinkedIn
+  // documents no length for a post's text; 3,000 is the limit people meet in LinkedIn's own composer. Counted
+  // by code points, which is never fewer than what a person sees, so a post the composer accepts is not refused
+  // for its length. LinkedIn builds no preview for a link sent through its API, so Builtiz builds it. A
+  // self-serve app cannot read a person's posts, so a lost reply cannot be checked, and it gets no way to renew
+  // a sign-in: the person signs in again every 60 days.
+  linkedin: {
+    name: 'LinkedIn',
+    text: { max: 3000, count: 'code-points' },
+    linkPreview: 'builtiz',
+    check: 'none',
+    signIn: 'network-page',
+    renewal: 'person',
+    // "in/me" opens the profile of whoever is signed in to LinkedIn, so Builtiz needs no profile address.
+    ownPosts: 'https://www.linkedin.com/in/me/recent-activity/all/',
+    readOn: '2026-11-23',
   },
   // The test network keeps the limit every post had before a social account could be connected.
   test: {
@@ -50,6 +78,7 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
     linkPreview: 'none',
     check: 'exact',
     signIn: 'none',
+    renewal: 'builtiz',
     readOn: '2026-11-22',
   },
 };

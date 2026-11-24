@@ -25,7 +25,7 @@ import { nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
 import { NotThisAccount } from './owned-work';
 import type { ScheduleInput } from './schedule-actions';
 import { EARLIEST_AHEAD_MS, whenWithCity } from './schedule-times';
-import { needsYou } from './social-accounts';
+import { heldPastItsTime } from './social-accounts';
 
 /** The most rows the press after a reconnect reads. */
 export const MISSED_MAX = 200;
@@ -35,7 +35,7 @@ type Row = Pick<PostSummary, 'id' | 'draftId' | 'state' | 'publishAt' | 'socialA
 /** The posts that missed their time, in the order of their original times (the id breaks a tie, as the list's order does). */
 export function missedPosts<T extends Row>(posts: readonly T[]): T[] {
   return posts
-    .filter((post) => needsYou(post))
+    .filter((post) => heldPastItsTime(post))
     .sort((a, b) => Date.parse(a.publishAt) - Date.parse(b.publishAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 

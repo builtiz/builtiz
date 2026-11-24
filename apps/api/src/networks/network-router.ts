@@ -73,6 +73,12 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         throw new SendError('auth', `the social account is ${account?.status ?? 'gone'}`, undefined, { problem });
       }
       const connector = networks.connectors[account.network];
+      // A sign-in the network stops accepting on a known date (LinkedIn's) is not sent into a refusal: past that
+      // date the account needs reconnecting now, and its posts go on hold, before anything leaves this machine.
+      if (account.signInEndsAt && account.signInEndsAt.getTime() <= networks.base.now().getTime()) {
+        await markNeedsReconnecting(db, account.id, 'needs_reconnecting', undefined, networks.onNeedsReconnecting, true);
+        throw new SendError('auth', 'the sign-in reached its end date', undefined, { problem: 'needs_reconnecting' });
+      }
       const secrets = await signIn(account);
       // The key is chosen once and saved before anything is sent. Every later try uses the same key.
       const [keyed] = await db
@@ -125,6 +131,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         const marked = networks.keys ? await markNeedsReconnecting(db, ready.account.id, outcome.problem, { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting) : true;
         if (!marked) throw new SendError('not_sent', 'the sign-in was replaced while this post was being sent');
       }
+      // A network that cannot be asked (LinkedIn): only the person can say whether it posted, so they are asked now.
+      if (outcome.kind === 'unknown' && ready.connector.rules.check === 'none') throw new SendError('unknown', outcome.detail, undefined, { problem: 'unclear' });
       throw fail(outcome);
     },
 

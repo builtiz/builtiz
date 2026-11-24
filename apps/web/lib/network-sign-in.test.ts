@@ -1,0 +1,99 @@
+import type { SocialAccount } from '@builtiz/contracts';
+import { describe, expect, it } from 'vitest';
+import { beforeLeaving, connectedBackWords, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
+import { shownName } from './shown-name';
+
+const NOW = Date.parse('2026-11-23T18:00:00Z');
+const ZONE = 'America/Los_Angeles';
+const ID = '11111111-2222-4333-8444-555555555555';
+const days = (n: number) => new Date(NOW + n * 86_400_000).toISOString();
+const linkedin = (more: Partial<SocialAccount> = {}): SocialAccount => ({
+  id: ID,
+  network: 'linkedin',
+  handle: '',
+  name: 'Maya Chen',
+  avatarUrl: null,
+  state: 'connected',
+  problem: null,
+  connectedAt: days(-1),
+  signInEndsAt: days(59),
+  onHold: 0,
+  ...more,
+});
+
+describe('naming an account', () => {
+  it('by its @name where there is one, else by the name the person shows', () => {
+    expect(shownName({ handle: 'demo.bsky.social', name: 'Demo' })).toBe('@demo.bsky.social');
+    expect(shownName({ handle: '', name: 'Maya Chen' })).toBe('Maya Chen');
+    expect(shownName({ handle: '', name: '  ' })).toBe('your account');
+  });
+});
+
+describe('connecting on the network\'s own page', () => {
+  it('is how LinkedIn connects, and Bluesky is not', () => {
+    expect(signsInOnItsPage('linkedin')).toBe(true);
+    expect(signsInOnItsPage('bluesky')).toBe(false);
+    expect(beforeLeaving('linkedin')).toBe("LinkedIn's page lists creating, changing and deleting posts, which is how LinkedIn words this permission for every app. Builtiz posts only what you schedule, and reads your name and picture. LinkedIn asks you to sign in again every 60 days.");
+  });
+
+  it('comes back to the page the person left, without the parts the trip adds', () => {
+    expect(returnPathOf({ pathname: '/calendar', search: '?post=abc&connected=x&again=1' })).toBe('/calendar?post=abc');
+    expect(returnPathOf({ pathname: '/social-accounts', search: '' })).toBe('/social-accounts');
+  });
+
+  it('reads what the address says happened', () => {
+    expect(readReturn(`?network=linkedin&connected=${ID}&again=2&held=1`)).toEqual({ kind: 'connected', network: 'linkedin', accountId: ID, scheduledAgain: 2, stillOnHold: 1 });
+    expect(readReturn('?network=linkedin&problem=canceled')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'canceled' });
+    expect(readReturn('?network=linkedin&problem=made_up')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'other' });
+    expect(readReturn('?connected=not-an-id')).toBeNull();
+    expect(readReturn('?network=test&problem=canceled')).toBeNull();
+    expect(readReturn('?post=1')).toBeNull();
+    expect(readReturn(`?connected=${ID}`)).toBeNull();
+    expect(readReturn(`?network=linkedin&connected=${ID}&again=-4&held=x`)).toMatchObject({ scheduledAgain: 0, stillOnHold: 0 });
+  });
+
+  it('says who was connected and until when, and what happened to posts on hold', () => {
+    expect(connectedBackWords(linkedin(), { scheduledAgain: 0, stillOnHold: 0 }, ZONE, NOW).words).toBe('LinkedIn connected as Maya Chen until Thu, Jan 21, 2027.');
+    const back = connectedBackWords(linkedin(), { scheduledAgain: 3, stillOnHold: 1 }, ZONE, NOW);
+    expect(back).toEqual({ words: 'LinkedIn connected as Maya Chen until Thu, Jan 21, 2027. 3 posts are scheduled again. 1 post needs a new time.', newTimes: true });
+  });
+
+  it('says why nothing was connected, in plain words, and when trying again helps', () => {
+    expect(refusedBackWords('linkedin', 'canceled')).toEqual({ words: "You canceled on LinkedIn's page. Nothing was connected.", tryAgain: false });
+    expect(refusedBackWords('linkedin', 'took_too_long').tryAgain).toBe(true);
+    expect(refusedBackWords('linkedin', 'posting_not_allowed').words).toBe("LinkedIn didn't allow Builtiz to post, so nothing was connected. Allow posting when you try again.");
+    // A plain Try again would connect the other person as a new account: the row's Reconnect is the way.
+    expect(refusedBackWords('linkedin', 'other_account')).toMatchObject({ tryAgain: false });
+    expect(refusedBackWords('linkedin', 'other_account').words).toContain('Sign out of LinkedIn');
+    expect(refusedBackWords('linkedin', 'other').words).toBe("Builtiz couldn't reach LinkedIn. Nothing was connected. Try again in 1 minute.");
+    for (const problem of ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'other'] as const) {
+      expect(refusedBackWords('linkedin', problem).words).not.toMatch(/token|OAuth|error|invalid/i);
+    }
+  });
+});
+
+describe('the end of a sign-in', () => {
+  it('is said on the row, and from 7 days before asks for a reconnect', () => {
+    expect(untilWords(linkedin(), ZONE, NOW)).toBe('Signed in until Thu, Jan 21, 2027.');
+    expect(endsSoon(linkedin({ signInEndsAt: days(8) }), NOW)).toBe(false);
+    expect(endsSoon(linkedin({ signInEndsAt: days(7) }), NOW)).toBe(true);
+    expect(untilWords(linkedin({ signInEndsAt: days(3) }), ZONE, NOW)).toBe('LinkedIn asks you to sign in again by Thu, Nov 26.');
+    // Bluesky's has no end, and an account that is not connected says nothing of it.
+    expect(untilWords(linkedin({ network: 'bluesky', signInEndsAt: null }), ZONE, NOW)).toBeNull();
+    expect(untilWords(linkedin({ state: 'needs_reconnecting' }), ZONE, NOW)).toBeNull();
+  });
+
+  it('puts the soonest one in the banner', () => {
+    expect(endsSoonBanner([linkedin()], ZONE, NOW)).toBeNull();
+    const banner = endsSoonBanner([linkedin({ id: 'a', signInEndsAt: days(6) }), linkedin({ id: 'b', name: 'Sam', signInEndsAt: days(2) })], ZONE, NOW);
+    expect(banner).toEqual({ words: 'LinkedIn asks you to sign in again by Wed, Nov 25, so Builtiz can keep posting as Sam.', accountId: 'b' });
+  });
+});
+
+describe('the return never opens another form', () => {
+  it('uses no part of the address that Social accounts reads to open the Bluesky form', async () => {
+    const { RETURN_NAMES } = await import('./network-sign-in');
+    expect(RETURN_NAMES).not.toContain('connect');
+    expect(RETURN_NAMES).not.toContain('reconnect');
+  });
+});

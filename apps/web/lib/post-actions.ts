@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { createDraft, newId, readDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
-import { cancelPost, changePostSocialAccount, changePostTime, readPost, restorePost, schedulePost, sentenceOf, updatePost } from './posts-api';
+import { cancelPost, changePostSocialAccount, changePostTime, readPost, restorePost, schedulePost, sentenceOf, settlePost, updatePost } from './posts-api';
 import { createMoveGuard, guardedMove, undoMove, type MoveScreen } from './calendar-moves';
 import { offerUndo } from './undo-offers';
 import { isNotFound } from './drafts-api';
@@ -111,6 +111,7 @@ export function scheduled(post: Post, zone: string, owner: string | null, after:
   // A post that went straight on hold changes what the banner and the Social accounts screen count.
   if (post.state === 'on_hold') loadSocialAccounts(true);
   say(scheduledSentence(post, zone, Date.now()), {
+    id: scheduledToast(post.id),
     duration: UNDO_MS,
     action: { label: 'Undo', onClick: () => undoToDrafts(post, owner) },
     ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
@@ -142,19 +143,45 @@ export function postingSoon(post: Post, owner: string | null, after: AfterSchedu
     action: { label: 'Undo', onClick: () => undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS) },
     ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
+  watchPost(post, owner);
+}
+
+/** Posts being read again right now, so the pane, a Post now and the clock never run two loops for one post. */
+const watched = new Set<string>();
+
+/**
+ * Reads one post again, just after its time and then every few seconds, until it is posted, failed or on hold
+ * (lib/post-watch.ts), and shows the outcome in the pane, the lists and the Calendar. Used after Post now, and by
+ * a pane whose scheduled post's time has come while it was open: the lists read themselves slower, and the pane
+ * must not keep saying "Posting in a few seconds" with a button that no longer does anything.
+ */
+export function watchPost(post: Post, owner: string | null): void {
+  if (watched.has(post.id)) return;
+  watched.add(post.id);
   const screen = screenFor(owner);
   let tries = 0;
   const check = (known: Pick<Post, 'state' | 'publishAt' | 'problem'> | null) => {
     const wait = nextSettleCheck(known, Date.now(), tries);
-    if (wait === null) return;
+    if (wait === null) {
+      watched.delete(post.id);
+      return;
+    }
     window.setTimeout(() => {
       tries += 1;
       void screen.reread(post.id).then((row) => {
         // Null: moved to drafts by Undo. Undefined: no answer this time; asked again.
-        if (row === null || !stillTheirs(owner)) return;
+        if (row === null || !stillTheirs(owner)) {
+          watched.delete(post.id);
+          return;
+        }
         // Also while it is still scheduled, when its network asked Builtiz to wait: the pane says so at once.
         if (row && (row.state !== 'scheduled' || row.problem !== known?.problem || row.publishAt !== known?.publishAt)) {
           postChanged(row, false, owner);
+          // The post is on its way or out: a message that still offers Undo would mislead.
+          if (row.state !== 'scheduled') {
+            toast.dismiss(scheduledToast(post.id));
+            toast.dismiss(postNowToast(post.id));
+          }
           // Everything the outcome brings: the post's address once it is posted, or why it failed or waits.
           setOpenDraftPost(post.draftId, { ...post, state: row.state, publishAt: row.publishAt, postedAt: row.postedAt, network: row.network, socialAccount: row.socialAccount, url: row.url, problem: row.problem });
         }
@@ -166,6 +193,7 @@ export function postingSoon(post: Post, owner: string | null, after: AfterSchedu
 }
 
 const postNowToast = (postId: string) => `post-now-${postId}`;
+const scheduledToast = (postId: string) => `scheduled-${postId}`;
 
 /** Posts whose Post now message still offers Undo. While it does, the post's own pane offers no second button. */
 const undoInMessage = new Set<string>();
@@ -293,7 +321,7 @@ export async function moveOnCalendar(post: PostSummary, at: number, zone: string
  * The rule is plain code (lib/schedule-actions.ts `changeAccountOnScreen`): an answer that arrives after
  * another account signed in here touches no list.
  */
-export function changeAccountShown(post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'state'>, owner: string | null): Promise<string | null> {
+export function changeAccountShown(post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>, owner: string | null): Promise<string | null> {
   return changeAccountOnScreen(actionsFor(owner), { show: (shown) => changed(shown, owner), stillTheirs: () => stillTheirs(owner) }, post, account);
 }
 
@@ -309,6 +337,21 @@ export async function rereadOpenPost(socialAccountId: string, owner: string | nu
     changed(await api.read(open.id), owner);
   } catch {
     // Not read: the lists read themselves again, and the pane shows the post the next time it is opened.
+  }
+}
+
+/**
+ * The person's answer when Builtiz could not tell whether a post reached its network (LinkedIn cannot be asked):
+ * "It's on LinkedIn" marks it posted, "It's not there" marks it failed, so it can be scheduled again. The pane
+ * and the lists show the answer at once. For the account the press was made for only.
+ */
+export async function settleShown(post: Post, posted: boolean, network: string, owner: string | null): Promise<void> {
+  const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { settle: (id: string, answer: boolean) => settlePost(id, answer, owner) });
+  try {
+    changed(await api.settle(post.id, posted), owner);
+    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Nothing was posted.');
+  } catch (problem) {
+    failureToast(sentenceOf(problem, "Builtiz couldn't save your answer. Nothing was changed. Try again in 1 minute."));
   }
 }
 

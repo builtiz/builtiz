@@ -52,6 +52,10 @@ services:
         sync: false
       - key: TOKEN_KEYS # Encrypts the sign-ins of connected social accounts. The same value on the API and the worker. Without it, social accounts are turned off
         sync: false
+      - key: LINKEDIN_POSTING_CLIENT_ID # Builtiz's LinkedIn app for posting, apart from the sign-in one. With both, LinkedIn can be connected
+        sync: false
+      - key: LINKEDIN_POSTING_CLIENT_SECRET
+        sync: false
       - key: PORT
         value: "3000"
 
@@ -71,7 +75,11 @@ services:
         value: /app/certs/supabase-ca.crt
       - key: TOKEN_KEYS # The same value as on the API: the worker reads the stored sign-ins to post
         sync: false
-      # With these three, the worker emails the owner once when a social account needs reconnecting.
+      - key: LINKEDIN_POSTING_CLIENT_ID # The same values as on the API
+        sync: false
+      - key: LINKEDIN_POSTING_CLIENT_SECRET
+        sync: false
+      # With these three, the worker emails the owner once when a social account needs reconnecting, and before a LinkedIn sign-in ends.
       - key: APP_URL # The same value as on the API
         sync: false
       - key: SMTP_URL

@@ -47,6 +47,7 @@ const columns = {
   socialAccountId: posts.socialAccountId,
   socialNetwork: socialAccounts.network,
   socialHandle: socialAccounts.handle,
+  socialName: socialAccounts.name,
   socialStatus: socialAccounts.status,
   // The person's newest words differ from the approved ones: they have changes not in the post yet.
   changed: sql<boolean>`coalesce(${draftTexts.text}, '') <> ${posts.text}`,
@@ -65,6 +66,7 @@ type Row = {
   socialAccountId: string | null;
   socialNetwork: SocialNetwork | null;
   socialHandle: string | null;
+  socialName: string | null;
   socialStatus: SocialAccountStatus | null;
   changed: boolean;
 };
@@ -81,7 +83,7 @@ function toPost(row: Row): Post {
     network: row.socialNetwork ?? 'test',
     socialAccount:
       row.socialAccountId && row.socialNetwork && row.socialStatus
-        ? { id: row.socialAccountId, network: row.socialNetwork, handle: row.socialHandle ?? '', state: row.socialStatus }
+        ? { id: row.socialAccountId, network: row.socialNetwork, handle: row.socialHandle ?? '', name: row.socialName ?? '', state: row.socialStatus }
         : null,
     url: row.url,
     // Only our own codes are answered. A waiting note that no longer applies (a limit that has passed) is not one.
@@ -296,6 +298,30 @@ export async function cancel(db: Database, accountId: string, id: string): Promi
   const post = await readPost(db, accountId, id);
   if (!post) return { kind: 'not_found' };
   return post.state === 'failed' || post.state === 'on_hold' ? { kind: 'not_yet' } : { kind: 'too_late', post };
+}
+
+export type SettleResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'not_unclear'; post: Post };
+
+/**
+ * The person's answer for a post whose reply was lost on a network that cannot be asked (LinkedIn): "It's on
+ * LinkedIn" marks it posted, with no address (Builtiz never learned it); "It's not there" marks it failed, so
+ * the person can post it again themselves. Builtiz never sends it again on its own. Only a post still waiting
+ * for this answer changes; pressing twice changes nothing more.
+ */
+export async function settle(db: Database, accountId: string, id: string, posted: boolean): Promise<SettleResult> {
+  const [row] = await db
+    .update(posts)
+    .set(
+      posted
+        ? { status: 'posted', postedAt: sql`now()`, problem: null, lastError: null }
+        : { status: 'failed', problem: 'not_on_network', lastError: 'The person found no such post on the network.' },
+    )
+    .where(and(ownPost(accountId, id), eq(posts.status, 'unconfirmed'), eq(posts.problem, 'unclear')))
+    .returning({ id: posts.id });
+  const post = await readPost(db, accountId, id);
+  if (!post) return { kind: 'not_found' };
+  if (row || post.state === (posted ? 'posted' : 'failed')) return { kind: 'done', post };
+  return { kind: 'not_unclear', post };
 }
 
 export type RestoreResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late' } | { kind: 'refused'; reason: string };

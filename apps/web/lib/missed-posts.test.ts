@@ -9,7 +9,7 @@ const ZONE = 'America/Los_Angeles';
 // Sat, Nov 21, 3:02 PM in Los Angeles.
 const NOW = Date.parse('2026-11-21T23:02:00Z');
 const MINUTE = 60_000;
-const account = { id: 'sa-1', network: 'bluesky' as const, handle: 'demo.bsky.social', state: 'connected' as const };
+const account = { id: 'sa-1', network: 'bluesky' as const, handle: 'demo.bsky.social', name: '', state: 'connected' as const };
 
 const row = (id: string, minutesAgo: number, more: Partial<PostSummary> = {}): PostSummary => ({
   id,

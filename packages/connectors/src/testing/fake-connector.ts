@@ -22,7 +22,7 @@ export class FakeConnector implements Connector {
   private keys = 0;
 
   constructor(check: 'exact' | 'none' = 'exact') {
-    this.rules = { name: 'Fake', text: { max: 280, count: 'seen' }, linkPreview: 'none', check, signIn: 'app-password', readOn: '2026-11-22' };
+    this.rules = { name: 'Fake', text: { max: 280, count: 'seen' }, linkPreview: 'none', check, signIn: 'app-password', renewal: 'builtiz', readOn: '2026-11-22' };
   }
 
   next(...steps: FakeCreate[]): this {
@@ -36,7 +36,7 @@ export class FakeConnector implements Connector {
   }
 
   async connect(input: { handle: string }) {
-    return { account: { networkAccountId: `fake:${input.handle}`, handle: input.handle, name: '', serverUrl: '' }, secrets: { pass: `fake-pass-connect-${(this.connects += 1)}` } };
+    return { account: { networkAccountId: `fake:${input.handle}`, handle: input.handle, name: '', serverUrl: '' }, secrets: { pass: `fake-pass-connect-${(this.connects += 1)}` }, signInEndsAt: null };
   }
 
   needsRefresh(secrets: Record<string, string>): boolean {

@@ -1,5 +1,5 @@
-import { connectors as realConnectors, type Connector } from '@builtiz/connectors';
-import { FakeConnector, startBlueskyStandIn } from '@builtiz/connectors/testing';
+import { connectors as realConnectors, type Connection, type Connector, type Network } from '@builtiz/connectors';
+import { FakeConnector, startBlueskyStandIn, startLinkedInStandIn } from '@builtiz/connectors/testing';
 import { accounts, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle, type SocialAccountRow } from '@builtiz/db';
 import { createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
@@ -8,7 +8,7 @@ import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
-import { connect, disconnect, markNeedsReconnecting, type Networks } from '../src/networks/social-accounts.js';
+import { disconnect, endLapsedSignIns, markNeedsReconnecting, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { freshDb, queuedJobs, seedPost, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
 
@@ -20,9 +20,10 @@ export type Step = 'lost_reply' | 'unknown_unsent' | 'limited' | 'refused' | 'ta
  * and a ledger of what the network itself stored, so every case ends by counting the network's own records.
  */
 export interface Harness {
+  network: Network;
   connector: Connector;
-  /** What a person types to connect. */
-  login: { handle: string; password: string };
+  /** Signs in at the network the way a person would (typing an app password, or allowing on the network's page). */
+  signIn(): Promise<Connection>;
   next(...steps: Step[]): void;
   /** The pass ends early; a renewal still works. */
   expirePass(): void;
@@ -30,23 +31,53 @@ export interface Harness {
   endSignIn(): void;
   creates(): number;
   refreshes(): number;
-  /** How many records the network holds for this post's key. */
-  records(postKey: string | null): number;
+  /** How many records the network holds for this post: by its key where the network takes one, else by its words. */
+  records(post: { postKey: string | null; text: string }): number;
   close(): Promise<void>;
 }
 
 export async function blueskyHarness(): Promise<Harness> {
   const stand = await startBlueskyStandIn();
   const account = stand.addAccount('builder.test', 'abcd-efgh-ijkl-mnop', 'A builder');
+  const connector = realConnectors({ bluesky: { handleLookupUrl: stand.url, plcUrl: `${stand.url}/plc` } }).bluesky;
+  const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() };
   return {
-    connector: realConnectors({ bluesky: { handleLookupUrl: stand.url, plcUrl: `${stand.url}/plc` } }).bluesky,
-    login: { handle: account.handle, password: account.appPassword },
+    network: 'bluesky',
+    connector,
+    signIn: () => connector.connect!({ handle: account.handle, password: account.appPassword }, base),
     next: (...steps) => stand.next(...steps.map((step) => (step === 'unknown_unsent' ? 'error_unsent' : step))),
     expirePass: () => stand.expirePasses(),
     endSignIn: () => stand.endSignIns(),
     creates: () => stand.creates,
     refreshes: () => stand.refreshes,
-    records: (postKey) => (postKey ? stand.recordsOf(account.did, postKey) : 0),
+    records: ({ postKey }) => (postKey ? stand.recordsOf(account.did, postKey) : 0),
+    close: () => stand.close(),
+  };
+}
+
+/** LinkedIn, against a stand-in LinkedIn: the person allows Builtiz on its sign-in page, and it cannot check. */
+export async function linkedinHarness(): Promise<Harness> {
+  const stand = await startLinkedInStandIn();
+  stand.addPerson('aBc123', 'A builder');
+  const connector = realConnectors({ linkedin: { clientId: stand.clientId, clientSecret: stand.clientSecret, authUrl: stand.url, apiUrl: stand.url } }).linkedin;
+  const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() };
+  const returnTo = 'https://app.builtiz.test/api/social-accounts/linkedin/return';
+  return {
+    network: 'linkedin',
+    connector,
+    async signIn() {
+      // The sign-in page answers at once with a code, as when the person presses Allow.
+      const page = await fetch(connector.signInAddress!({ state: 'suite-state-0123456789', returnTo }), { redirect: 'manual' });
+      const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+      return connector.finishConnect!({ code, returnTo }, base);
+    },
+    next: (...steps) => stand.next(...steps.map((step) => (step === 'unknown_unsent' ? 'error_unsent' : step === 'takedown' ? 'forbidden' : step))),
+    // LinkedIn has no pass that ends early and can be renewed: its sign-in lasts until its date.
+    expirePass: () => undefined,
+    endSignIn: () => stand.revokeAll(),
+    creates: () => stand.creates,
+    refreshes: () => 0,
+    records: ({ text }) => stand.postsOf('urn:li:person:aBc123', text),
     close: () => stand.close(),
   };
 }
@@ -54,8 +85,9 @@ export async function blueskyHarness(): Promise<Harness> {
 export async function fakeHarness(check: 'exact' | 'none'): Promise<Harness> {
   const fake = new FakeConnector(check);
   return {
+    network: 'bluesky',
     connector: fake,
-    login: { handle: 'fake.test', password: 'unused' },
+    signIn: () => fake.connect({ handle: 'fake.test' }),
     next: (...steps) => void fake.next(...steps),
     expirePass: () => void fake.next('expired'),
     endSignIn: () => {
@@ -64,7 +96,7 @@ export async function fakeHarness(check: 'exact' | 'none'): Promise<Harness> {
     },
     creates: () => fake.creates,
     refreshes: () => fake.refreshes,
-    records: (postKey) => fake.stored.filter((key) => key === postKey).length,
+    records: ({ postKey }) => fake.stored.filter((key) => key === postKey).length,
     close: async () => undefined,
   };
 }
@@ -95,25 +127,31 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
     async function start(): Promise<SocialAccountRow> {
       await harness?.close();
       harness = await makeHarness();
+      const real = realConnectors();
       networks = {
         keys: readTokenKeys(TEST_TOKEN_KEYS),
-        connectors: { bluesky: harness.connector },
+        offered: [harness.network],
+        connectors: { ...real, [harness.network]: harness.connector },
         base: { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() },
       };
       fallback = new FakeNetwork();
       deps = { db: handle.db, network: networkRouter(handle.db, networks, fallback), queue };
       const [account] = await handle.db.insert(accounts).values({}).returning();
-      const result = await connect(handle.db, queue, networks, account!.id, 'bluesky', harness.login);
+      const result = await reconnect(account!.id);
       if (result.kind !== 'connected') throw new Error(`connect answered ${result.kind}`);
       return result.row;
     }
+    /** The person connects (again): a new sign-in from the network, saved. */
+    const reconnect = async (accountId: string) => saveConnection(handle.db, queue, networks, accountId, harness.network, await harness.signIn());
+    let texts = 0;
     afterAll(async () => harness?.close());
 
     const newPost = async (social: SocialAccountRow, publishAt = new Date(Date.now() - 1_000)) =>
-      (await seedPost(handle, { text: 'hello from the suite', publishAt, accountId: social.accountId, socialAccountId: social.id, network: social.network })).id;
+      (await seedPost(handle, { text: `hello from the suite ${(texts += 1)}`, publishAt, accountId: social.accountId, socialAccountId: social.id, network: social.network })).id;
     const row = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
     const social = async (id: string) => (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!;
     const exact = () => harness.connector.rules.check === 'exact';
+    const renewsQuietly = () => harness.connector.rules.renewal === 'builtiz';
 
     it('lets one of ten racing deliveries post, once', async () => {
       const account = await start();
@@ -126,7 +164,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(post).toMatchObject({ status: 'posted', problem: null });
       expect(post.url).toMatch(/^https:\/\//);
       expect(post.externalId).toBeTruthy();
-      expect(harness.records(post.postKey)).toBe(1);
+      expect(harness.records(post)).toBe(1);
       // Nothing went to the test network.
       expect(fallback.calls).toBe(0);
     });
@@ -136,6 +174,8 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const id = await newPost(account);
       harness.next('lost_reply');
       expect(await publishPost(deps, id)).toBe('unconfirmed');
+      // Where the network cannot be asked, the person is asked at once; elsewhere the check settles it.
+      expect((await row(id)).problem).toBe(exact() ? null : 'unclear');
       expect(await publishPost(deps, id)).toBe('skipped');
       const checked = await checkPost(deps, id);
       const post = await row(id);
@@ -144,12 +184,13 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         expect(post.status).toBe('posted');
         expect(post.url).toMatch(/^https:\/\//);
       } else {
-        // A network that cannot check leaves the post Checking; it is never called failed or sent again.
+        // A network that cannot check leaves the post Checking; it is never called failed or sent again. The
+        // person is asked at once whether it is there.
         expect(checked).toBe('skipped');
-        expect(post.status).toBe('unconfirmed');
+        expect(post).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
       }
       expect(harness.creates()).toBe(1);
-      expect(harness.records(post.postKey)).toBe(1);
+      expect(harness.records(post)).toBe(1);
     });
 
     it('fails a post whose send was unclear and that the network does not have', async () => {
@@ -166,10 +207,11 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         expect(post.status).toBe('unconfirmed');
       }
       expect(harness.creates()).toBe(1);
-      expect(harness.records(post.postKey)).toBe(0);
+      expect(harness.records(post)).toBe(0);
     });
 
     it('renews a pass that ended and posts once, saving the new pass before it is used', async () => {
+      if (!renewsQuietly()) return;
       const account = await start();
       const [before] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
       const id = await newPost(account);
@@ -177,7 +219,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(await publishPost(deps, id)).toBe('posted');
       expect(harness.refreshes()).toBe(1);
       const post = await row(id);
-      expect(harness.records(post.postKey)).toBe(1);
+      expect(harness.records(post)).toBe(1);
       const [after] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
       expect(after!.secrets).not.toBe(before!.secrets);
       // The next post uses the saved pass and needs no renewal.
@@ -187,6 +229,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
     });
 
     it('renews once when several posts find the pass ended at the same moment', async () => {
+      if (!renewsQuietly()) return;
       const account = await start();
       // Posts of one account are sent one at a time by the queue; this takes that guard away on purpose.
       const ids = await Promise.all(Array.from({ length: 5 }, () => newPost(account)));
@@ -195,7 +238,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(results).toEqual(Array(5).fill('posted'));
       // One renewal, taken in turn under the row lock: a second one would use a pass the network already replaced.
       expect(harness.refreshes()).toBe(1);
-      for (const id of ids) expect(harness.records((await row(id)).postKey)).toBe(1);
+      for (const id of ids) expect(harness.records(await row(id))).toBe(1);
     });
 
     it('a refusal that arrives after the person reconnected marks nothing and holds nothing', async () => {
@@ -204,7 +247,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const [before] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
       const old = JSON.parse(networks.keys!.decrypt(before!.secrets, `social_account_secrets:${account.id}:secrets`)) as Record<string, string>;
       // The person connects again: a new sign-in is stored.
-      await connect(handle.db, queue, networks, account.accountId, 'bluesky', harness.login);
+      await reconnect(account.accountId);
       const [after] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
       const fresh = JSON.parse(networks.keys!.decrypt(after!.secrets, `social_account_secrets:${account.id}:secrets`)) as Record<string, string>;
       // A send that was refused with the old sign-in reports it now.
@@ -226,7 +269,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       harness.connector.publish = async (...args) => {
         if (!first) return send(...args);
         first = false;
-        await connect(handle.db, queue, networks, account.accountId, 'bluesky', harness.login);
+        await reconnect(account.accountId);
         return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: 'refused with the old sign-in' };
       };
       expect(await publishPost(deps, id)).toBe('not_sent');
@@ -236,7 +279,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       // It waits its usual minute, then posts with the new sign-in.
       await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
       expect(await publishPost(deps, id)).toBe('posted');
-      expect(harness.records((await row(id)).postKey)).toBe(1);
+      expect(harness.records(await row(id))).toBe(1);
     });
 
     it('a stored sign-in that can no longer be read puts the post on hold, where the person sees it', async () => {
@@ -260,7 +303,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(await row(id)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
       expect(await row(later)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
       expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting', problem: 'needs_reconnecting' });
-      expect(harness.records((await row(id)).postKey)).toBe(0);
+      expect(harness.records(await row(id))).toBe(0);
       const tries = await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, id));
       expect(tries).toHaveLength(1);
       expect(tries[0]).toMatchObject({ phase: 'done', outcome: 'auth' });
@@ -282,7 +325,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       // The claim refuses it until then: no second create.
       expect(await publishPost(deps, id)).toBe('skipped');
       expect(harness.creates()).toBe(1);
-      expect(harness.records(post.postKey)).toBe(0);
+      expect(harness.records(post)).toBe(0);
       const jobs = await queuedJobs(handle, PUBLISH_QUEUE, id);
       expect(jobs.at(-1)!.startAfter.getTime()).toBeGreaterThan(Date.now() + 5 * 60_000);
     });
@@ -296,7 +339,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(post).toMatchObject({ status: 'failed', problem: 'refused' });
       expect(await publishPost(deps, id)).toBe('skipped');
       expect(harness.creates()).toBe(1);
-      expect(harness.records(post.postKey)).toBe(0);
+      expect(harness.records(post)).toBe(0);
     });
 
     it('puts the post on hold when the network says the account cannot post', async () => {
@@ -304,8 +347,10 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const id = await newPost(account);
       harness.next('takedown');
       expect(await publishPost(deps, id)).toBe('on_hold');
-      expect(await row(id)).toMatchObject({ status: 'on_hold', problem: 'account_cannot_post' });
-      expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting', problem: 'account_cannot_post' });
+      // LinkedIn answers one refusal for both (403): signing in again is the way out either way.
+      const problem = harness.network === 'linkedin' ? 'needs_reconnecting' : 'account_cannot_post';
+      expect(await row(id)).toMatchObject({ status: 'on_hold', problem });
+      expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting', problem });
     });
 
     it('sends nothing for a disconnected account: its posts are on hold, and reconnecting schedules the ones still ahead', async () => {
@@ -318,7 +363,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       // A job that was already on its way finds nothing to claim.
       expect(await publishPost(deps, ahead)).toBe('skipped');
       await new Promise((resolve) => setTimeout(resolve, 1_600));
-      const again = await connect(handle.db, queue, networks, account.accountId, 'bluesky', harness.login);
+      const again = await reconnect(account.accountId);
       expect(again).toMatchObject({ kind: 'connected', scheduledAgain: 1, stillOnHold: 1 });
       if (again.kind !== 'connected') return;
       // The same row, not a second one.
@@ -339,7 +384,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         const post = await row(id);
         expect(['posted', 'on_hold']).toContain(post.status);
         expect(result === 'posted' ? post.status : 'on_hold').toBe(post.status);
-        expect(harness.records(post.postKey)).toBe(post.status === 'posted' ? 1 : 0);
+        expect(harness.records(post)).toBe(post.status === 'posted' ? 1 : 0);
       }
     });
 
@@ -355,12 +400,60 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       if (exact()) {
         expect(result).toBe('posted');
         expect(harness.creates()).toBe(1);
-        expect(harness.records(post.postKey)).toBe(1);
+        expect(harness.records(post)).toBe(1);
       }
       // A network that cannot check has no way to know: such a post is never put back to scheduled by Builtiz
       // itself (it stays Checking for the person), so this made-up case proves nothing for it.
       // Every try used one key.
       expect(post.postKey).toBeTruthy();
+    });
+
+    it('a sign-in past its end date sends nothing: the account needs reconnecting and its posts wait', async () => {
+      if (renewsQuietly()) return;
+      const account = await start();
+      expect(account.signInEndsAt!.getTime()).toBeGreaterThan(Date.now() + 59 * 86_400_000);
+      const later = await newPost(account, new Date(Date.now() + 3_600_000));
+      const id = await newPost(account);
+      await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() - 1_000) }).where(eq(socialAccounts.id, account.id));
+      expect(await publishPost(deps, id)).toBe('on_hold');
+      expect(await row(id)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
+      expect(await row(later)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
+      expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting' });
+      expect(harness.creates()).toBe(0);
+      // Signing in again sets a new end date, and the post still ahead is scheduled.
+      const again = await reconnect(account.accountId);
+      expect(again).toMatchObject({ kind: 'connected', scheduledAgain: 1 });
+      expect((await social(account.id)).signInEndsAt!.getTime()).toBeGreaterThan(Date.now() + 59 * 86_400_000);
+      expect(await row(later)).toMatchObject({ status: 'scheduled' });
+    });
+
+    it('the worker ends a lapsed sign-in before its posts come due, and never tries to renew it', async () => {
+      if (renewsQuietly()) return;
+      const account = await start();
+      const later = await newPost(account, new Date(Date.now() + 3_600_000));
+      // Not renewed for 40 days: a network Builtiz renews would be renewed now. This one is left alone.
+      await handle.db.update(socialAccountSecrets).set({ renewedAt: new Date(Date.now() - 40 * 86_400_000) }).where(eq(socialAccountSecrets.socialAccountId, account.id));
+      expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 0 });
+      expect(await social(account.id)).toMatchObject({ status: 'connected' });
+      expect(await endLapsedSignIns(handle.db, networks)).toBe(0);
+      await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() - 1_000) }).where(eq(socialAccounts.id, account.id));
+      expect(await endLapsedSignIns(handle.db, networks)).toBe(1);
+      expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting', problem: 'needs_reconnecting' });
+      expect(await row(later)).toMatchObject({ status: 'on_hold' });
+      expect(await endLapsedSignIns(handle.db, networks)).toBe(0);
+      expect(harness.creates()).toBe(0);
+    });
+
+    it('a sweep that read a lapsed sign-in leaves alone a reconnect that came first', async () => {
+      if (renewsQuietly()) return;
+      const account = await start();
+      const later = await newPost(account, new Date(Date.now() + 3_600_000));
+      // The sweep read the account as lapsed; then the person reconnected, with a new end date; then the sweep acts.
+      await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() - 1_000) }).where(eq(socialAccounts.id, account.id));
+      await reconnect(account.accountId);
+      await markNeedsReconnecting(handle.db, account.id, 'needs_reconnecting', undefined, undefined, true);
+      expect(await social(account.id)).toMatchObject({ status: 'connected' });
+      expect(await row(later)).toMatchObject({ status: 'scheduled' });
     });
 
     it('keeps one key for a post across tries', async () => {
@@ -372,7 +465,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
       expect(await publishPost(deps, id)).toBe('posted');
       expect((await row(id)).postKey).toBe(first);
-      expect(harness.records(first)).toBe(1);
+      expect(harness.records(await row(id))).toBe(1);
     });
   });
 }

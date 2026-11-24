@@ -19,7 +19,7 @@ import { accounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
-import { cancel, changeSocialAccount, changeTime, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, updateText } from './posts.js';
+import { cancel, changeSocialAccount, changeTime, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, settle, updateText } from './posts.js';
 import { DB, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -231,6 +231,22 @@ export class PostsController {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
     }
     throw tooLate(result.post);
+  }
+
+  /**
+   * The person's answer when Builtiz could not tell whether a post reached its network: `{ posted: true }` when
+   * they see it there, `{ posted: false }` when they do not.
+   */
+  @Post('posts/:id/settle')
+  @HttpCode(200)
+  async settle(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
+    if (!UUID.test(id)) throw postNotFound();
+    const posted = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).posted : undefined;
+    if (typeof posted !== 'boolean') throw new BadRequestException('Builtiz needs to know whether the post is there. Nothing was changed. Send `posted` as true or false.');
+    const result = await settle(this.db, currentAccount(request), id, posted);
+    if (result.kind === 'done') return result.post;
+    if (result.kind === 'not_found') throw postNotFound();
+    throw new ConflictException('This post no longer needs your answer. Nothing was changed.');
   }
 
   /** Undo of Move to drafts, shortly after it. */

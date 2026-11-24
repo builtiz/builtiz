@@ -1,11 +1,14 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Req } from '@nestjs/common';
-import { SOCIAL_NETWORKS, type ConnectProblem, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Query, Redirect, Req } from '@nestjs/common';
+import { SOCIAL_NETWORKS, type ConnectProblem, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors';
 import type { Database, SocialAccountRow } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
+import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { adoptTestPosts, connect, disconnect, list, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
+import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
-import { DB, NETWORKS, QUEUE } from './tokens.js';
+import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOTHING = 'Nothing was connected.';
@@ -20,6 +23,11 @@ const REFUSALS: Record<ConnectProblem, string> = {
   limited: `Bluesky asked us to wait. ${NOTHING} Try again in 5 minutes.`,
   network_unreachable: `Builtiz could not reach Bluesky. ${NOTHING} Try again in 1 minute.`,
   too_many_tries: `That was too many tries. ${NOTHING} Try again in 5 minutes.`,
+  // These four come back only from a network's own sign-in page (LinkedIn); the web app says them by the network's name.
+  canceled: `You canceled on the network's sign-in page. ${NOTHING}`,
+  took_too_long: `That sign-in stopped after 10 minutes, or was already used. ${NOTHING} Try again.`,
+  posting_not_allowed: `The network didn't allow Builtiz to post. ${NOTHING} Try again and allow posting.`,
+  other_account: `You signed in as someone else, not the account you asked to reconnect. ${NOTHING} Sign out of the network, then try again.`,
 };
 
 function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
@@ -32,6 +40,7 @@ function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
     state: row.status,
     problem: row.status === 'needs_reconnecting' ? (row.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting') : null,
     connectedAt: row.connectedAt.toISOString(),
+    signInEndsAt: row.signInEndsAt?.toISOString() ?? null,
     onHold,
   };
 }
@@ -48,13 +57,37 @@ export class SocialAccountsController {
     @Inject(DB) private readonly db: Database,
     @Inject(QUEUE) private readonly queue: Queue,
     @Inject(NETWORKS) private readonly networks: Networks,
+    @Inject(SIGN_IN_CONFIG) private readonly signInConfig: SignInConfig,
   ) {}
+
+  /**
+   * One more connect try for the account: Bluesky's form, or a start on a network's own sign-in page. More than
+   * 10 in 5 minutes are refused, so Builtiz cannot be used to guess a password, or to fill its table of starts.
+   */
+  private countTry(accountId: string): void {
+    const now = Date.now();
+    const recent = (this.tries.get(accountId) ?? []).filter((at) => at > now - WINDOW_MS);
+    if (recent.length >= TRIES) throw new HttpException({ message: REFUSALS.too_many_tries, problem: 'too_many_tries' }, 429);
+    this.tries.set(accountId, [...recent, now]);
+    // Accounts whose tries are all older than the window are forgotten, so the list never grows without end.
+    if (this.tries.size > 1000) for (const [key, times] of this.tries) if (times.every((at) => at <= now - WINDOW_MS)) this.tries.delete(key);
+  }
+
+  /** Where a network sends the person back after its own sign-in page. It must be on the network app's list. */
+  private returnTo(network: SocialNetwork): string {
+    return `${this.signInConfig.appUrl}/api/social-accounts/${network}/return`;
+  }
 
   /** The account's social accounts, oldest first. Never what Builtiz holds to post as the person. */
   @Get()
   async list(@Req() request: object): Promise<SocialAccounts> {
     const { accounts, onTestNetwork } = await list(this.db, currentAccount(request));
-    return { accounts: accounts.map(({ row, onHold }) => toSocialAccount(row, onHold)), turnedOn: this.networks.keys !== undefined, onTestNetwork };
+    return {
+      accounts: accounts.map(({ row, onHold }) => toSocialAccount(row, onHold)),
+      turnedOn: this.networks.keys !== undefined,
+      offered: this.networks.offered,
+      onTestNetwork,
+    };
   }
 
   /**
@@ -72,12 +105,7 @@ export class SocialAccountsController {
       throw new BadRequestException({ message: REFUSALS.main_password, problem: 'main_password' });
     }
     const accountId = currentAccount(request);
-    const now = Date.now();
-    const recent = (this.tries.get(accountId) ?? []).filter((at) => at > now - WINDOW_MS);
-    if (recent.length >= TRIES) throw new HttpException({ message: REFUSALS.too_many_tries, problem: 'too_many_tries' }, 429);
-    this.tries.set(accountId, [...recent, now]);
-    // Accounts whose tries are all older than the window are forgotten, so the list never grows without end.
-    if (this.tries.size > 1000) for (const [key, times] of this.tries) if (times.every((at) => at <= now - WINDOW_MS)) this.tries.delete(key);
+    this.countTry(accountId);
 
     const result = await connect(this.db, this.queue, this.networks, accountId, network as SocialNetwork, { handle, password: appPassword });
     if (result.kind === 'turned_off') {
@@ -90,6 +118,75 @@ export class SocialAccountsController {
       nextAt: result.nextAt?.toISOString() ?? null,
       stillOnHold: result.stillOnHold,
     };
+  }
+
+  /**
+   * Starts a connect, or a reconnect (`socialAccountId`), on a network that signs people in on its own page
+   * (LinkedIn). Answers the address to send the person to. `returnPath` is the page of Builtiz to come back to.
+   */
+  @Post(':network/start')
+  @HttpCode(200)
+  async start(@Req() request: object, @Param('network') network: string, @Body() body: unknown): Promise<ConnectStart> {
+    if (!(SOCIAL_NETWORKS as readonly string[]).includes(network) || RULES[network as SocialNetwork].signIn !== 'network-page') {
+      throw new NotFoundException(`Builtiz can't connect that network this way. ${NOTHING}`);
+    }
+    const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const socialAccountId = input.socialAccountId;
+    if (socialAccountId !== undefined && socialAccountId !== null && (typeof socialAccountId !== 'string' || !UUID.test(socialAccountId))) {
+      throw new NotFoundException(`Builtiz couldn't find this social account. ${NOTHING}`);
+    }
+    const name = RULES[network as SocialNetwork].name;
+    const accountId = currentAccount(request);
+    this.countTry(accountId);
+    const result = await startConnect(this.db, this.networks, accountId, network as SocialNetwork, { socialAccountId: socialAccountId?.toLowerCase() ?? null, returnPath: input.returnPath }, this.returnTo(network as SocialNetwork));
+    if (result.kind === 'started') return { address: result.address };
+    if (result.kind === 'turned_off') throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
+    if (result.kind === 'not_offered') throw new HttpException({ message: `${name} is not set up on this copy of Builtiz. ${NOTHING}` }, 503);
+    throw new NotFoundException(`Builtiz couldn't find this social account. ${NOTHING}`);
+  }
+
+  /**
+   * Where the network sends the person back, with a code, or with why they did not finish. The connect is
+   * finished here, and the browser goes back to the page it started from, which says what happened.
+   */
+  @Get(':network/return')
+  @Redirect()
+  async return(
+    @Req() request: object,
+    @Param('network') network: string,
+    @Query('state') state: unknown,
+    @Query('code') code: unknown,
+    @Query('error') error: unknown,
+  ): Promise<{ url: string; statusCode: number }> {
+    const back = (path: string, params: Record<string, string>) => {
+      const url = new URL(path, this.signInConfig.appUrl);
+      for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+      return { url: url.toString(), statusCode: 303 };
+    };
+    if (!(SOCIAL_NETWORKS as readonly string[]).includes(network) || RULES[network as SocialNetwork].signIn !== 'network-page') return back('/social-accounts', {});
+    const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+    let finished: Awaited<ReturnType<typeof finishConnect>>;
+    try {
+      finished = await finishConnect(
+      this.db,
+      this.queue,
+      this.networks,
+      currentAccount(request),
+      network as SocialNetwork,
+        { state: text(state), code: text(code), error: text(error) },
+        this.returnTo(network as SocialNetwork),
+      );
+    } catch (failure) {
+      // Anything unexpected (the database, an answer LinkedIn sent that could not be read): the person still comes
+      // back to Builtiz, told plainly that nothing was connected, never to an error page.
+      console.error(`[social-accounts] a ${network} return could not be finished: ${failure instanceof Error ? failure.message.slice(0, 200) : 'unknown'}`);
+      return back('/social-accounts', { network, problem: 'network_unreachable' });
+    }
+    const { result, returnPath } = finished;
+    if (result.kind === 'connected') {
+      return back(returnPath, { network, connected: result.row.id, again: String(result.scheduledAgain), held: String(result.stillOnHold) });
+    }
+    return back(returnPath, { network, problem: result.kind === 'refused' ? result.problem : 'network_unreachable' });
   }
 
   /** Disconnect. Its scheduled posts go on hold and are kept; connecting the same account again schedules them. */

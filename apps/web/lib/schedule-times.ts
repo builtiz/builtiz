@@ -23,6 +23,8 @@ const MORNING_HOUR = 9;
 const AFTERNOON_HOUR = 13;
 
 export const TIME_PASSED = 'That time has passed. Choose a later time.';
+/** A time still ahead, but nearer than Builtiz can post it on time: the person is told the rule, not that it "passed". */
+export const TIME_TOO_SOON = 'Choose a time at least 2 minutes from now.';
 export const TOO_FAR = 'Choose a time within a year from now.';
 
 /** A date and a clock time on the account's calendar: `2026-11-22` and `09:00`, as the browser's date and time fields hold them. */
@@ -134,7 +136,8 @@ export function latestTime(now: number): number {
 
 /** Why a time cannot be used, as a sentence, or null when it can. Asked as the time changes and again at the press. */
 export function refuseTime(instant: number, now: number): string | null {
-  if (instant < now + EARLIEST_AHEAD_MS) return TIME_PASSED;
+  if (instant <= now) return TIME_PASSED;
+  if (instant < now + EARLIEST_AHEAD_MS) return TIME_TOO_SOON;
   if (instant > latestTime(now)) return TOO_FAR;
   return null;
 }
@@ -196,6 +199,12 @@ export function timeWords(instant: number, zone: string): string {
 export function whenWords(instant: number, zone: string, now: number): string {
   const sameYear = partsIn(instant, zone).year === partsIn(now, zone).year;
   return plain(wordFormat(zone, sameYear ? 'when' : 'when-year').format(instant));
+}
+
+/** "Fri, Jan 22" in the zone; with the year ("Fri, Jan 22, 2027") only when it is not this year there. A day with no time needs no city. */
+export function dayWords(instant: number, zone: string, now: number): string {
+  const sameYear = partsIn(instant, zone).year === partsIn(now, zone).year;
+  return plain(new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) }).format(instant));
 }
 
 /** A row's time, said first: "Today, 4:05 PM", "Tomorrow, 9:00 AM", "Yesterday, 8:00 PM", or "Tue, Nov 24, 9:00 AM". */

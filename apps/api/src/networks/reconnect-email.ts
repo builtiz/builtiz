@@ -2,6 +2,8 @@ import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database } from '@builtiz/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Email, Mailer } from '../sign-in/mailer.js';
+import { sameYear } from './email-name.js';
+import { nameForEmail } from './email-name.js';
 
 /**
  * The email an account's owner gets, once, when a social account stops accepting Builtiz's sign-in. The app
@@ -12,6 +14,8 @@ export function needsReconnectingEmail(input: {
   to: string;
   network: keyof typeof RULES;
   handle: string;
+  /** The name the person shows on the network: it stands for the account where there is no @name (LinkedIn). */
+  name?: string;
   cannotPost: boolean;
   onHold: number;
   at: Date;
@@ -19,20 +23,24 @@ export function needsReconnectingEmail(input: {
   link: string;
 }): Email {
   const name = RULES[input.network].name;
+  // A network with no @name (LinkedIn) is named by the person's name there.
+  const who = input.handle ? `@${input.handle}` : (nameForEmail(input.name) ?? `your ${name} account`);
   const zone = input.timeZone ?? 'UTC';
-  const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
+  const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.at, zone) ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
   const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
   // The first sentence: the fact, that nothing was posted since, and the time with its city.
   const fact = input.cannotPost
-    ? `${name} says @${input.handle} can't post right now, so nothing was posted there after ${when} (${city}).`
-    : `${name} no longer accepts Builtiz's sign-in for @${input.handle}, so nothing was posted there after ${when} (${city}).`;
+    ? `${name} says ${who} can't post right now, so nothing was posted there after ${when} (${city}).`
+    : `${name} no longer accepts Builtiz's sign-in for ${who}, so nothing was posted there after ${when} (${city}).`;
   const held =
     input.onHold === 0
       ? 'No post is waiting.'
       : `${input.onHold === 1 ? '1 post is on hold.' : `${input.onHold} posts are on hold.`} Each posts at its time once you reconnect. A post whose time passes first waits for you.`;
   const next = input.cannotPost
     ? `Check your account on ${name}, then reconnect it in Builtiz:`
-    : `Reconnect it in Builtiz. You need a new app password from ${name}, under "App passwords" in its settings:`;
+    : RULES[input.network].signIn === 'network-page'
+      ? `Reconnect it in Builtiz. You sign in on ${name} again, and it takes about 1 minute:`
+      : `Reconnect it in Builtiz. You need a new app password from ${name}, under "App passwords" in its settings:`;
   return {
     to: input.to,
     subject: `${name} needs reconnecting`,
@@ -65,6 +73,7 @@ export async function emailNeedsReconnecting(db: Database, mailer: Mailer, appUr
           to: owner.email,
           network: account.row.network,
           handle: account.row.handle,
+          name: account.row.name,
           cannotPost: account.row.problem === 'account_cannot_post',
           onHold: held?.total ?? 0,
           at: now,

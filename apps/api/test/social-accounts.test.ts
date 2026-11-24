@@ -79,7 +79,7 @@ describe('connecting a Bluesky account', () => {
   it('connects with a handle and an app password, and answers the account without anything secret', async () => {
     const person = await api.person();
     const empty = await person.agent.get('/api/social-accounts').expect(200);
-    expect(empty.body).toEqual({ accounts: [], turnedOn: true, onTestNetwork: 0 });
+    expect(empty.body).toEqual({ accounts: [], turnedOn: true, offered: ['bluesky'], onTestNetwork: 0 });
 
     const answer = await connect(person, '@Builder.test').expect(200);
     expect(answer.body).toMatchObject({
@@ -88,7 +88,9 @@ describe('connecting a Bluesky account', () => {
       nextAt: null,
       stillOnHold: 0,
     });
-    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'onHold', 'problem', 'state']);
+    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'onHold', 'problem', 'signInEndsAt', 'state']);
+    // Bluesky's sign-in is renewed by Builtiz: it has no end date.
+    expect(answer.body.account.signInEndsAt).toBeNull();
     const listed = await person.agent.get('/api/social-accounts').expect(200);
     expect(listed.body.accounts).toHaveLength(1);
     expect(JSON.stringify([answer.body, listed.body])).not.toMatch(/stand\.|Jwt|password/i);
@@ -225,7 +227,7 @@ describe('posting to Bluesky', () => {
     const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, body.account.id));
     const connector = networks.connectors.bluesky;
     // A second sign-in at the stand-in, to call the connector directly.
-    const { secrets } = await connector.connect({ handle: 'builder.test', password: APP_PASSWORD }, networks.base);
+    const { secrets } = await connector.connect!({ handle: 'builder.test', password: APP_PASSWORD }, networks.base);
     const ctx = { ...networks.base, account: { networkAccountId: row!.networkAccountId, handle: row!.handle, name: '', serverUrl: row!.serverUrl }, secrets };
     const key = connector.newPostKey();
     expect((await connector.publish(ctx, { record: { $type: 'app.bsky.feed.post', text: 'once' } }, key)).kind).toBe('posted');
@@ -620,6 +622,6 @@ describe('a sign-in nobody used for 30 days', () => {
 describe('a real address is never reached through a handle', () => {
   it('the guarded client used in production refuses the stand-in on this machine', async () => {
     const real = connectors({ bluesky: { handleLookupUrl: stand.url, plcUrl: `${stand.url}/plc` } }).bluesky;
-    await expect(real.connect({ handle: 'builder.test', password: APP_PASSWORD }, { http: guardedHttp(), resolveTxt: async () => [], now: () => new Date() })).rejects.toMatchObject({ problem: 'network_unreachable' });
+    await expect(real.connect!({ handle: 'builder.test', password: APP_PASSWORD }, { http: guardedHttp(), resolveTxt: async () => [], now: () => new Date() })).rejects.toMatchObject({ problem: 'network_unreachable' });
   });
 });

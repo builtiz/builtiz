@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { clockTimeExists, timeFields, unappliedWords, type TimeFieldsInput } from './composer-time';
-import { fromLocal, TIME_PASSED } from './schedule-times';
+import { fromLocal, refuseTime, TIME_PASSED, TIME_TOO_SOON } from './schedule-times';
 
 const LA = 'America/Los_Angeles';
 const at = (date: string, time: string) => fromLocal({ date, time }, LA)!;
@@ -57,5 +57,16 @@ describe('what is not in the post yet', () => {
     expect(unappliedWords({ words: false, time: true })).toBe('The time is not changed yet. Press Update post to use the new time.');
     expect(unappliedWords({ words: true, time: true })).toBe('This post still has its old text and time. Press Update post to use your changes.');
     expect(unappliedWords({ words: false, time: false })).toBeNull();
+  });
+});
+
+describe('a time that is still ahead but too near says the rule, not that it passed', () => {
+  it('says "passed" only for a time that has passed', () => {
+    const now = Date.parse('2026-11-24T21:01:30Z');
+    expect(refuseTime(now - 1, now)).toBe(TIME_PASSED);
+    expect(refuseTime(now + 30_000, now)).toBe(TIME_TOO_SOON);
+    expect(refuseTime(now + 90_000, now)).toBe(TIME_TOO_SOON);
+    expect(refuseTime(now + 120_000, now)).toBeNull();
+    expect(TIME_TOO_SOON).toBe('Choose a time at least 2 minutes from now.');
   });
 });

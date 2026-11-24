@@ -1,8 +1,10 @@
 'use client';
 
-import type { SocialAccount } from '@builtiz/contracts';
+import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { useSyncExternalStore } from 'react';
+import { shownName } from './shown-name';
+import { socialAccountsNow } from './social-accounts-store';
 
 /**
  * What the frame of every screen needs of social accounts, kept small so no screen loads the rest for it: the
@@ -39,10 +41,10 @@ export function bannerFor(accounts: readonly SocialAccount[]): BannerWords | nul
     const name = RULES[first.network].name;
     const words =
       held === 0
-        ? `${name} (@${first.handle}) needs reconnecting.`
+        ? `${name} (${shownName(first)}) needs reconnecting.`
         : held === 1
-          ? `${name} (@${first.handle}) needs reconnecting. 1 post is on hold.`
-          : `${name} (@${first.handle}) needs reconnecting. ${held} posts are on hold.`;
+          ? `${name} (${shownName(first)}) needs reconnecting. 1 post is on hold.`
+          : `${name} (${shownName(first)}) needs reconnecting. ${held} posts are on hold.`;
     return { words, button: 'Reconnect', accountId: first.id, href: null };
   }
   const words =
@@ -102,8 +104,21 @@ function set(next: OpenForm | null): void {
   for (const listener of listeners) listener();
 }
 
-/** Opens the connect form over the place the person is in. One form at a time: a second ask while one is open does nothing. */
-export function openConnectForm(accountId: string | null): void {
+/**
+ * Opens the connect form over the place the person is in. One form at a time: a second ask while one is open
+ * does nothing. A network that signs people in on its own page (LinkedIn) has no form here: the press goes
+ * straight to that page, and comes back to the place the person is in (lib/network-sign-in-go.ts).
+ * `network`: for a new account; a reconnect takes the account's own.
+ */
+export function openConnectForm(accountId: string | null, network: SocialNetwork = 'bluesky'): void {
+  const target = (accountId ? socialAccountsNow().accounts.find((account) => account.id === accountId)?.network : undefined) ?? network;
+  if (RULES[target].signIn === 'network-page') {
+    void import('./network-sign-in-go').then(
+      (module) => module.goToNetworkSignIn(target, accountId),
+      () => void import('./toasts').then((toasts) => toasts.failureToast(`Builtiz couldn't open ${RULES[target].name}. Nothing changed. Try again in 1 minute.`)),
+    );
+    return;
+  }
   if (open) return;
   const active = typeof document === 'undefined' ? null : document.activeElement;
   turns += 1;

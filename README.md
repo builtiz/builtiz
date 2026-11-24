@@ -35,6 +35,10 @@ A new copy lets one person create an account, and then closes sign-ups by itself
 
 Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. Email (`SMTP_URL`, `MAIL_FROM`) and each sign-in network are optional and are set the same way.
 
+### Social accounts
+
+Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.
+
 ## Layout
 
 - `apps/web`: web app (Next.js)

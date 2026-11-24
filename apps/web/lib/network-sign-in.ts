@@ -1,0 +1,131 @@
+/**
+ * Connecting a network that signs people in on its own page (LinkedIn): the words before leaving, the trip to
+ * the network and back, and what the screen says when the person comes back. Plain code with tests
+ * (network-sign-in.test.ts); the screens only show what it answers. Every sentence is whole (docs/ui-copy.md).
+ */
+
+import type { ConnectProblem, SocialAccount } from '@builtiz/contracts';
+import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { dayWords } from './schedule-times';
+import { shownName } from './shown-name';
+
+/** How long before a sign-in ends that Builtiz says so: on the row, in the banner and by email (decided 23 Nov). */
+export const ENDS_SOON_DAYS = 7;
+const DAY_MS = 86_400_000;
+
+/** True for a network whose Connect sends the person to its own sign-in page. */
+export function signsInOnItsPage(network: PostNetwork): boolean {
+  return RULES[network].signIn === 'network-page';
+}
+
+/** One line beside Connect, before the person leaves Builtiz: what Builtiz may do, and the 60 days. */
+export function beforeLeaving(network: PostNetwork): string {
+  const name = RULES[network].name;
+  // LinkedIn words its one posting permission broadly for every app: say so before the person sees that page.
+  const broad = network === 'linkedin' ? `${name}'s page lists creating, changing and deleting posts, which is how ${name} words this permission for every app. ` : '';
+  return `${broad}Builtiz posts only what you schedule, and reads your name and picture. ${name} asks you to sign in again every 60 days.`;
+}
+
+/** The line beside Connect for a network with a form here (Bluesky). */
+export function connectLine(network: PostNetwork): string {
+  return signsInOnItsPage(network) ? beforeLeaving(network) : `You make an app password in ${RULES[network].name}. It is free and takes about 1 minute.`;
+}
+
+/** What the button says while the browser is on its way to the network. */
+export function leavingWords(network: PostNetwork): string {
+  return `Opening ${RULES[network].name}…`;
+}
+
+/** The page to come back to: where the person is now, without the parts this trip itself adds. */
+export function returnPathOf(location: { pathname: string; search: string }): string {
+  const params = new URLSearchParams(location.search);
+  for (const name of RETURN_NAMES) params.delete(name);
+  const search = params.toString();
+  return `${location.pathname}${search ? `?${search}` : ''}`;
+}
+
+/** The parts of the address the API adds when it sends the person back. */
+export const RETURN_NAMES = ['connected', 'again', 'held', 'network', 'problem'] as const;
+
+export type Returned =
+  | { kind: 'connected'; network: PostNetwork; accountId: string; scheduledAgain: number; stillOnHold: number }
+  | { kind: 'refused'; network: PostNetwork; problem: ConnectProblem | 'other' };
+
+/** What the address says happened, when the person just came back from a network's sign-in page. */
+export function readReturn(search: string): Returned | null {
+  const params = new URLSearchParams(search);
+  const count = (name: string) => {
+    const value = Number(params.get(name) ?? 0);
+    return Number.isInteger(value) && value >= 0 ? value : 0;
+  };
+  const network = params.get('network');
+  const connected = params.get('connected');
+  const known = network && network in RULES && network !== 'test' ? (network as PostNetwork) : null;
+  if (connected && known && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
+  const problem = params.get('problem');
+  if (network && network in RULES && network !== 'test' && problem) {
+    const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'network_unreachable'];
+    return { kind: 'refused', network: network as PostNetwork, problem: (known as string[]).includes(problem) ? (problem as ConnectProblem) : 'other' };
+  }
+  return null;
+}
+
+/** The message after coming back connected: who, until when, and what happened to posts on hold. */
+export function connectedBackWords(account: Pick<SocialAccount, 'network' | 'handle' | 'name' | 'signInEndsAt'>, returned: { scheduledAgain: number; stillOnHold: number }, zone: string, now: number): { words: string; newTimes: boolean } {
+  const network = RULES[account.network].name;
+  const sentences = [
+    account.signInEndsAt
+      ? `${network} connected as ${shownName(account)} until ${dayWords(Date.parse(account.signInEndsAt), zone, now)}.`
+      : `${network} connected as ${shownName(account)}.`,
+  ];
+  if (returned.scheduledAgain === 1) sentences.push('1 post is scheduled again.');
+  else if (returned.scheduledAgain > 1) sentences.push(`${returned.scheduledAgain} posts are scheduled again.`);
+  if (returned.stillOnHold === 1) sentences.push('1 post needs a new time.');
+  else if (returned.stillOnHold > 1) sentences.push(`${returned.stillOnHold} posts need a new time.`);
+  return { words: sentences.join(' '), newTimes: returned.stillOnHold > 0 };
+}
+
+/**
+ * The message after coming back without a connection, and whether "Try again" is worth offering. Not after a
+ * reconnect as someone else: a plain Try again would connect that other person as a new account.
+ */
+export function refusedBackWords(network: PostNetwork, problem: ConnectProblem | 'other'): { words: string; tryAgain: boolean } {
+  const name = RULES[network].name;
+  switch (problem) {
+    case 'canceled':
+      return { words: `You canceled on ${name}'s page. Nothing was connected.`, tryAgain: false };
+    case 'took_too_long':
+      return { words: `That sign-in stopped after 10 minutes. Nothing was connected.`, tryAgain: true };
+    case 'posting_not_allowed':
+      return { words: `${name} didn't allow Builtiz to post, so nothing was connected. Allow posting when you try again.`, tryAgain: true };
+    case 'other_account':
+      return { words: `You signed in to ${name} as someone else, not the account you asked to reconnect. Nothing was connected. Sign out of ${name}, then press Reconnect again.`, tryAgain: false };
+    default:
+      return { words: `Builtiz couldn't reach ${name}. Nothing was connected. Try again in 1 minute.`, tryAgain: true };
+  }
+}
+
+/** True from 7 days before a connected account's sign-in ends. */
+export function endsSoon(account: Pick<SocialAccount, 'state' | 'signInEndsAt'>, now: number): boolean {
+  if (account.state !== 'connected' || !account.signInEndsAt) return false;
+  return Date.parse(account.signInEndsAt) - now <= ENDS_SOON_DAYS * DAY_MS;
+}
+
+/** The line under a connected account whose sign-in has an end: until when, and from 7 days before, what to do. */
+export function untilWords(account: Pick<SocialAccount, 'state' | 'network' | 'signInEndsAt'>, zone: string, now: number): string | null {
+  if (account.state !== 'connected' || !account.signInEndsAt) return null;
+  const when = dayWords(Date.parse(account.signInEndsAt), zone, now);
+  if (endsSoon(account, now)) return `${RULES[account.network].name} asks you to sign in again by ${when}.`;
+  return `Signed in until ${when}.`;
+}
+
+/** The banner's words for the account whose sign-in ends soonest, when no account needs reconnecting. */
+export function endsSoonBanner(accounts: readonly SocialAccount[], zone: string, now: number): { words: string; accountId: string } | null {
+  const soonest = accounts.filter((account) => endsSoon(account, now)).sort((a, b) => Date.parse(a.signInEndsAt!) - Date.parse(b.signInEndsAt!))[0];
+  if (!soonest) return null;
+  const name = RULES[soonest.network].name;
+  return {
+    words: `${name} asks you to sign in again by ${dayWords(Date.parse(soonest.signInEndsAt!), zone, now)}, so Builtiz can keep posting as ${shownName(soonest)}.`,
+    accountId: soonest.id,
+  };
+}

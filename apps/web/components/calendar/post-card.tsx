@@ -12,7 +12,7 @@ import { timeWords } from '../../lib/schedule-times';
 import { needsYou, rowNote } from '../../lib/social-accounts';
 import { useUndoFor } from '../../lib/undo-offers';
 import { PostNetwork } from '../network-mark';
-import { NEEDS_YOU, StateBadge, STATE_DOT, STATE_FILL, STATE_WORDS } from '../post-state';
+import { NEEDS_YOU, StateBadge, STATE_DOT, STATE_FILL, STATE_WORDS, toneOf } from '../post-state';
 import { useCalendarActions } from './calendar-actions';
 import { firstShown } from '../../lib/focus';
 import { dragSource, type DragControl } from './drag';
@@ -97,7 +97,7 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
             instead, so it never hangs over the card's edge.
         */}
         <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap tabular-nums text-foreground @min-[10rem]/card:pr-6 pointer-coarse:pr-10">
-          <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[post.state]}`} />
+          <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[toneOf(post)]}`} />
           {timeWords(at, zone)}
           <span className="ml-auto flex items-center text-ink-secondary @max-[7rem]/card:hidden @max-[10rem]/card:group-focus-within/card:hidden @max-[10rem]/card:group-hover/card:hidden">
             <PostNetwork post={post} compact />
@@ -160,7 +160,7 @@ export const PostChip = memo(
         data-draft-id={post.draftId}
         data-dragging={drag.dragged?.kind === 'post' && drag.dragged.post.id === post.id ? '' : undefined}
         {...dragSource(drag, { kind: 'post', post }, movable)}
-        className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-[filter,opacity] duration-150 select-none hover:brightness-95 data-dragging:opacity-50 pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''} ${STATE_FILL[post.state]}`}
+        className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-[filter,opacity] duration-150 select-none hover:brightness-95 data-dragging:opacity-50 pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''} ${STATE_FILL[toneOf(post)]}`}
       >
         <span className="shrink-0 font-semibold tabular-nums">{timeWords(Date.parse(post.publishAt), zone)}</span>
         <PostNetwork post={post} compact />

@@ -30,7 +30,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - `pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`).
 - `pnpm test` also runs the web app's tests, which need no database.
 - **Tests empty the tables they use.** Never run them on a database someone is trying the app on: give tests their own database, and the running app another.
-- `pnpm check:copy` checks the words people see against `docs/ui-copy.md`.
+- `pnpm check:copy` checks the words people see against `docs/ui-copy.md`: text in screens, API refusals, and sentences in `apps/web/lib` and in the API's emails and controllers.
 - `pnpm db:generate` after changing `packages/db/src/schema.ts`; commit the generated migration.
 - `pnpm db:migrate` applies migrations (needs a build first).
 - `pnpm db:studio` opens a viewer for the tables of the database `DATABASE_URL` names. If its port is taken, run `pnpm --filter @builtiz/db exec drizzle-kit studio --port <another>`.

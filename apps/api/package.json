@@ -14,6 +14,8 @@
     "keygen": "node dist/keygen.js",
     "bluesky-stand-in": "node dist/dev-bluesky.js",
     "bluesky-live-check": "node dist/live-check.js",
+    "linkedin-stand-in": "node dist/dev-linkedin.js",
+    "linkedin-live-check": "node --env-file-if-exists=../../.env dist/linkedin-live-check.js",
     "rekey": "node --env-file-if-exists=../../.env dist/rekey.js",
     "test": "vitest run"
   },

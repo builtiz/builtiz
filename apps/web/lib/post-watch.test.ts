@@ -22,3 +22,14 @@ describe('reading one post after Post now', () => {
     expect(nextSettleCheck(post('posting'), NOW, SETTLE_TRIES)).toBeNull();
   });
 });
+
+describe('a post only the person can settle', () => {
+  it('is not read again by itself', async () => {
+    const { needsWatching, nextSettleCheck } = await import('./post-watch');
+    const now = Date.parse('2026-11-23T18:00:00Z');
+    const post = { state: 'checking' as const, publishAt: new Date(now).toISOString(), problem: 'unclear' as const };
+    expect(needsWatching([post], now)).toBe(false);
+    expect(nextSettleCheck(post, now, 0)).toBeNull();
+    expect(needsWatching([{ ...post, problem: null }], now)).toBe(true);
+  });
+});

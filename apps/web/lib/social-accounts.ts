@@ -9,10 +9,13 @@ import type { Connected, ConnectProblem, Post, PostSummary, SocialAccount } from
 import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import type { Choices } from './social-account-choice';
+import { shownName } from './shown-name';
+import { timeWords } from './schedule-times';
 
 // The banner's words and the addresses of the connect form live in a small module of their own, which the frame
 // of every screen loads (lib/connect-form.ts).
 export { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords };
+export { shownName };
 
 /** Where a person makes an app password. Quoted in the form as Bluesky labels it. */
 export const APP_PASSWORDS_ADDRESS = 'https://bsky.app/settings/app-passwords';
@@ -136,10 +139,10 @@ export function formKind(account: Pick<SocialAccount, 'state'> | null): FormKind
   return account.state === 'disconnected' ? 'connect_again' : 'reconnect';
 }
 
-/** The form's title and its main button. */
+/** The form's title and its main button. `handle`: the account as it is shown (`shownName`). */
 export function formWords(kind: FormKind, handle: string): { title: string; button: string } {
-  if (kind === 'reconnect') return { title: `Reconnect @${handle}`, button: 'Reconnect' };
-  if (kind === 'connect_again') return { title: `Connect @${handle} again`, button: 'Connect' };
+  if (kind === 'reconnect') return { title: `Reconnect ${handle}`, button: 'Reconnect' };
+  if (kind === 'connect_again') return { title: `Connect ${handle} again`, button: 'Connect' };
   return { title: 'Connect Bluesky', button: 'Connect' };
 }
 
@@ -159,10 +162,10 @@ export function connectKind(before: readonly Pick<SocialAccount, 'id' | 'state'>
  * them new times (lib/missed-posts.ts).
  */
 export function connectedWords(result: Connected, kind: ConnectKind): { words: string; newTimes: boolean } {
-  const { handle } = result.account;
-  if (kind === 'first') return { words: `Connected @${handle}. New posts will post on ${RULES[result.account.network].name}.`, newTimes: false };
-  if (kind === 'another') return { words: `Connected @${handle}.`, newTimes: false };
-  const sentences = [kind === 'reconnect' ? `Reconnected @${handle}.` : `Connected @${handle} again.`];
+  const handle = shownName(result.account);
+  if (kind === 'first') return { words: `Connected ${handle}. New posts will post on ${RULES[result.account.network].name}.`, newTimes: false };
+  if (kind === 'another') return { words: `Connected ${handle}.`, newTimes: false };
+  const sentences = [kind === 'reconnect' ? `Reconnected ${handle}.` : `Connected ${handle} again.`];
   if (result.scheduledAgain === 1) sentences.push('1 post is scheduled again.');
   else if (result.scheduledAgain > 1) sentences.push(`${result.scheduledAgain} posts are scheduled again.`);
   if (result.stillOnHold === 1) sentences.push('1 post needs a new time.');
@@ -227,10 +230,10 @@ export function testNetworkNotice(accounts: readonly SocialAccount[], onTestNetw
   const several = connected.length > 1;
   const words = one
     ? several
-      ? `1 scheduled post has no social account, so it will not appear anywhere. It will post as @${first.handle}.`
+      ? `1 scheduled post has no social account, so it will not appear anywhere. It will post as ${shownName(first)}.`
       : '1 scheduled post has no social account, so it will not appear anywhere.'
     : several
-      ? `${onTestNetwork} scheduled posts have no social account, so they will not appear anywhere. They will post as @${first.handle}.`
+      ? `${onTestNetwork} scheduled posts have no social account, so they will not appear anywhere. They will post as ${shownName(first)}.`
       : `${onTestNetwork} scheduled posts have no social account, so they will not appear anywhere.`;
   return { words, button: one ? `Move it to ${name}` : `Move them to ${name}`, accountId: first.id };
 }
@@ -271,7 +274,7 @@ export function postsAtDisconnect(
  * The question before a disconnect, which Builtiz cannot undo: the sign-in is deleted. An account that needs
  * reconnecting is not connected, so its second button never says "Keep connected".
  */
-export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'network'> & Partial<Pick<SocialAccount, 'state'>>, scheduled: number | null | 'on_hold'): { title: string; body: string; tip: string; confirm: string; keep: string } {
+export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'name' | 'network'> & Partial<Pick<SocialAccount, 'state'>>, scheduled: number | null | 'on_hold'): { title: string; body: string; tip: string; confirm: string; keep: string } {
   const name = RULES[account.network].name;
   const body =
     scheduled === 'on_hold'
@@ -283,13 +286,13 @@ export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'netw
           : scheduled === 1
             ? 'Its 1 scheduled post will be on hold, not deleted. Connect it again to schedule it.'
             : `Its ${scheduled} scheduled posts will be on hold, not deleted. Connect it again to schedule them.`;
-  return { title: `Disconnect @${account.handle} on ${name}?`, body, tip: 'If you only need a new app password, use Reconnect.', confirm: 'Disconnect', keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected' };
+  return { title: `Disconnect ${shownName(account)} on ${name}?`, body, tip: RULES[account.network].signIn === 'network-page' ? `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".` : 'If you only need a new app password, use Reconnect.', confirm: 'Disconnect', keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected' };
 }
 
-/** The message after a disconnect. */
+/** The message after a disconnect. `handle`: the account as it is shown (`shownName`). */
 export function disconnectedWords(handle: string, onHold: number): string {
-  if (onHold <= 0) return `Disconnected @${handle}.`;
-  return onHold === 1 ? `Disconnected @${handle}. 1 post is on hold.` : `Disconnected @${handle}. ${onHold} posts are on hold.`;
+  if (onHold <= 0) return `Disconnected ${handle}.`;
+  return onHold === 1 ? `Disconnected ${handle}. 1 post is on hold.` : `Disconnected ${handle}. ${onHold} posts are on hold.`;
 }
 
 /**
@@ -410,8 +413,9 @@ export function textCount(network: PostNetwork, text: string): TextCount {
 
 /** The count in words: "12 of 300 characters", and how many too many once it is past the limit. */
 export function countWords(count: TextCount): string {
-  if (count.over <= 0) return `${count.used} of ${count.max} characters`;
-  return `${count.used} of ${count.max} characters, ${count.over} too many`;
+  const n = (value: number) => value.toLocaleString('en-US');
+  if (count.over <= 0) return `${n(count.used)} of ${n(count.max)} characters`;
+  return `${n(count.used)} of ${n(count.max)} characters, ${n(count.over)} too many`;
 }
 
 /** Whose limit the count is, said beside it. */
@@ -420,13 +424,13 @@ export function countOwner(network: PostNetwork): string {
 }
 
 /** A social account as the chip names it: its @name. The test network by its own name. */
-export function chipName(account: Pick<SocialAccount, 'handle'> | null): string {
-  return account ? `@${account.handle}` : RULES.test.name;
+export function chipName(account: Pick<SocialAccount, 'handle' | 'name'> | null): string {
+  return account ? `${shownName(account)}` : RULES.test.name;
 }
 
 /** The chip for screen readers: where the post goes, as a whole phrase. */
-export function chipLabel(account: Pick<SocialAccount, 'handle'> | null): string {
-  return account ? `Posts on @${account.handle}` : 'Posts on the test network';
+export function chipLabel(account: Pick<SocialAccount, 'handle' | 'name'> | null): string {
+  return account ? `Posts on ${shownName(account)}` : 'Posts on the test network';
 }
 
 /**
@@ -457,11 +461,11 @@ export const NONE_CONNECTED_LINE = 'No social account is connected right now, so
  * The line under the composer's date and time: where the post will appear. It always agrees with the chip: an
  * account that needs reconnecting is named, with what the post waits for. `known`: how many social accounts the list holds.
  */
-export function placeLine(account: (Pick<SocialAccount, 'handle' | 'network'> & { state?: SocialAccount['state'] }) | null, known = 0): string {
+export function placeLine(account: (Pick<SocialAccount, 'handle' | 'name' | 'network'> & { state?: SocialAccount['state'] }) | null, known = 0): string {
   if (!account) return known > 0 ? NONE_CONNECTED_LINE : TEST_NETWORK_LINE;
   const name = RULES[account.network].name;
-  if (account.state === 'needs_reconnecting') return `This will post on ${name} as @${account.handle} after you reconnect.`;
-  return `This will post on ${name} as @${account.handle}.`;
+  if (account.state === 'needs_reconnecting') return `This will post on ${name} as ${shownName(account)} after you reconnect.`;
+  return `This will post on ${name} as ${shownName(account)}.`;
 }
 
 /** The same line for a scheduled post, which has a place of its own. */
@@ -479,7 +483,7 @@ export interface ChipView {
   /** True when the chip names the post's own place (scheduled, posting, posted, waiting on hold); false for a draft or a post scheduled again, which go where the chip says. */
   ownPlace: boolean;
   /** The social account the chip names; null is the test network, shown only when no account can be chosen. */
-  account: Pick<SocialAccount, 'id' | 'handle'> | null;
+  account: Pick<SocialAccount, 'id' | 'handle' | 'name'> | null;
   network: PostNetwork;
   /** The accounts the chip's menu offers. Empty: the chip only says. */
   choices: SocialAccount[];
@@ -539,8 +543,8 @@ export function chipFor(input: {
 }
 
 /** A row of the chip's menu: the @name, and "needs reconnecting" after it when that is so. */
-export function choiceWords(account: Pick<SocialAccount, 'handle' | 'state'>): { name: string; note: string | null } {
-  return { name: `@${account.handle}`, note: account.state === 'needs_reconnecting' ? 'needs reconnecting' : null };
+export function choiceWords(account: Pick<SocialAccount, 'handle' | 'name' | 'state'>): { name: string; note: string | null } {
+  return { name: `${shownName(account)}`, note: account.state === 'needs_reconnecting' ? 'needs reconnecting' : null };
 }
 
 /** Schedule and Post now wait for the list of social accounts: a post must never go somewhere the screen did not name. */
@@ -562,11 +566,16 @@ export interface PostLineWords {
   words: string | null;
   /** A button that opens the connect form for the post's social account, over the post. */
   action: { label: 'Reconnect' | 'Connect again'; accountId: string } | null;
-  /** A link to the post on its network, opened in a new tab. */
+  /** A link opened in a new tab: the post on its network, or the person's own posts there when Builtiz cannot tell. */
   link: { label: string; href: string } | null;
+  /** The two answers to "did it reach the network?", when only the person can tell (LinkedIn cannot be asked). */
+  settle?: { yes: string; no: string } | null;
 }
 
-type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'>;
+type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt'>>;
+
+/** How long after a send its result may still arrive at the network (the API's own wait, `LATE_SUCCESS_MINUTES`). */
+const LATE_MS = 15 * 60_000;
 
 /** True for a post on hold whose social account is connected again: its time passed while it waited, and it is scheduled again like a failed one. */
 export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount'>): boolean {
@@ -577,7 +586,14 @@ export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount'>): bo
  * Two kinds of waiting never look the same. A post on hold past its time waits for the person, who must pick a
  * new time: its badge says "Needs you". A post on hold for a reconnect says "On hold".
  */
-export const needsYou = heldPastItsTime;
+export function needsYou(post: Pick<Post, 'state' | 'socialAccount'> & Partial<Pick<Post, 'problem'>>): boolean {
+  return heldPastItsTime(post) || unclear(post);
+}
+
+/** A post whose answer was lost on a network that cannot be asked: only the person can say whether it is there. */
+export function unclear(post: Partial<Pick<Post, 'state' | 'problem'>>): boolean {
+  return post.state === 'checking' && post.problem === 'unclear';
+}
 
 /** A scheduled post its network asked Builtiz to wait with: it posts by itself, later than "in a few seconds". */
 export function waitsForNetwork(post: Pick<Post, 'state' | 'problem'> | null): boolean {
@@ -588,7 +604,7 @@ export function waitsForNetwork(post: Pick<Post, 'state' | 'problem'> | null): b
  * The sentence, button and link a post's own pane shows for its state. The state's badge sits beside it, so the
  * sentence does not repeat "On hold".
  */
-export function postLine(post: LinePost): PostLineWords {
+export function postLine(post: LinePost, when?: { zone: string; now: number }): PostLineWords {
   const name = RULES[post.network].name;
   const account = post.socialAccount;
   const none: PostLineWords = { words: null, action: null, link: null };
@@ -596,7 +612,7 @@ export function postLine(post: LinePost): PostLineWords {
     if (!account) return { ...none, words: REMOVED_ACCOUNT_LINE };
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };
     if (account.state === 'disconnected' || post.problem === 'disconnected') {
-      return { ...none, words: `@${account.handle} is disconnected. Nothing was posted.`, action: { label: 'Connect again', accountId: account.id } };
+      return { ...none, words: `${shownName(account)} is disconnected. Nothing was posted.`, action: { label: 'Connect again', accountId: account.id } };
     }
     const blocked = cannotPostWords(post.network);
     const words = post.problem === 'account_cannot_post' ? `${blocked.what} Nothing was posted. ${blocked.next}` : `${name} needs reconnecting. Nothing was posted.`;
@@ -605,11 +621,26 @@ export function postLine(post: LinePost): PostLineWords {
   if (post.state === 'failed') {
     if (post.problem === 'refused') return { ...none, words: `${name} refused this post. Nothing was posted. Edit it, then schedule it again.` };
     if (post.problem === 'too_long') return { ...none, words: `This post is too long for ${name}. Nothing was posted. Cut it, then schedule it again.` };
+    if (post.problem === 'not_on_network') {
+      // LinkedIn may still show a post late, so it can be posted again only 15 minutes after it was sent.
+      const from = post.publishAt ? Date.parse(post.publishAt) + LATE_MS : 0;
+      const wait = when && when.now < from ? ` You can schedule it again from ${timeWords(from, when.zone)}.` : ' Pick a time and schedule it again.';
+      return { ...none, words: `You said this post isn't on ${name}. Nothing was posted.${wait}` };
+    }
     if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }
   if (post.state === 'scheduled') {
     return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Builtiz will post this as soon as ${name} allows.` } : none;
+  }
+  if (unclear(post)) {
+    const ownPosts = RULES[post.network].ownPosts;
+    return {
+      ...none,
+      words: ownPosts ? `We don't know if this was posted on ${name}. Look at your recent posts there, then say which.` : `We don't know if this was posted on ${name}. Check your profile there.`,
+      link: ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null,
+      settle: { yes: `It's on ${name}`, no: "It's not there" },
+    };
   }
   if (post.state === 'checking') {
     return { ...none, words: post.network === 'test' ? "We don't know yet. We are checking with the test network." : `We don't know yet. We are checking with ${name}.` };
@@ -627,11 +658,12 @@ const REMOVED_ACCOUNT_LINE = "This post's social account was removed. Nothing wa
 /** What a list row or a Calendar card says under a post that needs the person or waits for its network, in a few words. Null when the state says it all. */
 export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAccount' | 'problem'>): string | null {
   if (post.state === 'failed') return 'Nothing was posted.';
+  if (unclear(post)) return `Check ${RULES[post.network].name}`;
   if (waitsForNetwork(post)) return `Waiting for ${RULES[post.network].name}`;
   if (post.state !== 'on_hold') return null;
   const account = post.socialAccount;
   if (!account) return 'Nothing was posted.';
   if (account.state === 'connected') return 'Its time passed. Nothing was posted.';
-  if (account.state === 'disconnected' || post.problem === 'disconnected') return `@${account.handle} is disconnected.`;
+  if (account.state === 'disconnected' || post.problem === 'disconnected') return `${shownName(account)} is disconnected.`;
   return `${RULES[post.network].name} needs reconnecting.`;
 }

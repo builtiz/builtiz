@@ -28,6 +28,7 @@ import {
   shownHandle,
   type FormProblem,
 } from '../lib/social-accounts';
+import { shownName } from '../lib/shown-name';
 import { connectAndSettle, connectBluesky, ConnectRefused, listSocialAccounts } from '../lib/social-accounts-api';
 import { loadSocialAccounts, socialAccountConnected, useSocialAccounts } from '../lib/social-accounts-store';
 import { giveNewTimesNow } from '../lib/social-post-actions';
@@ -55,7 +56,7 @@ export function ConnectDialog({ asked }: { asked: OpenForm }) {
   /** The social account to reconnect, as it was when the form opened; null for a new one. */
   const [account] = useState<SocialAccount | null>(() => social.accounts.find((row) => row.id === asked.accountId) ?? null);
   const kind = formKind(account);
-  const words = formWords(kind, account?.handle ?? '');
+  const words = formWords(kind, account ? shownName(account) : '');
   const [handle, setHandle] = useState(account?.handle ?? '');
   const [password, setPassword] = useState('');
   const [problem, setProblem] = useState<FormProblem | null>(null);
@@ -166,7 +167,7 @@ export function ConnectDialog({ asked }: { asked: OpenForm }) {
             // Text, not a field: this form reconnects the account it names, and no other.
             <dl className="flex flex-col gap-1.5">
               <dt className="text-body font-semibold">Handle</dt>
-              <dd className="[overflow-wrap:anywhere]">{`@${account.handle}`}</dd>
+              <dd className="[overflow-wrap:anywhere]">{shownName(account)}</dd>
             </dl>
           ) : (
             <Field label="Handle">

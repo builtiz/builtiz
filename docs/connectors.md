@@ -1,6 +1,6 @@
 # Connectors: how Builtiz posts to a network
 
-As of 22 Nov 2026. The framework and the Bluesky connector are built (the Connect Bluesky slice). X and LinkedIn are researched below and not built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks"; this page holds the research, the contract and how to add a network.
+As of 23 Nov 2026. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built. X is researched below and not built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks"; this page holds the research, the contract and how to add a network.
 
 ## What it does
 
@@ -13,7 +13,7 @@ A person connects a social account once. A post scheduled to it is posted there 
 3. One line in the registry (`connectors()` in `packages/connectors/src/index.ts`) and the network's name in `SOCIAL_NETWORKS` (the database's check and the shared shapes).
 4. It passes the shared suite (`describeConnector` in `apps/api/test/connector-suite.ts`) against a stand-in for the network, and gets a table of "what each answer means" with a test per row.
 
-A network that signs people in on its own page (X, LinkedIn) also needs the sign-in round trip (a start route, a return route and a short-lived state row); that piece is not built, and comes with the first such network.
+A network that signs people in on its own page (LinkedIn, and X next) uses the sign-in round trip, built with LinkedIn: its connector fills `signInAddress` and `finishConnect` instead of `connect`, its rules say `signIn: 'network-page'`, and the start route, the return route and the `connect_starts` row (`apps/api/src/networks/connect-starts.ts`) need no change. Its name goes in `SIGN_IN_PAGE_NETWORKS` in the web proxy (`apps/web/lib/proxy-rules.ts`). A network that gives no way to renew a sign-in says `renewal: 'person'`, and its connect answers the date the sign-in ends: the engine ends it on time and the worker reminds the person.
 
 ## What the three networks do
 
@@ -22,12 +22,12 @@ Read on 20 Nov 2026 from each network's own documentation, published source and 
 | | Bluesky | X | LinkedIn (personal profile, self-serve app) |
 |---|---|---|---|
 | **Sign-in** | An app password (`createSession`) or OAuth with a signed, key-bound client. Bluesky asks apps with user sign-in to use OAuth and allows app passwords for bots and tools. No end date for app passwords is documented | OAuth 2.0 with PKCE. OAuth 1.0a stops on 31 Jan 2027 | OAuth 2.0 authorization code. PKCE is documented for native apps only |
-| **Token life and refresh** | App password: access 2 hours, refresh 90 days; a refresh gives a new refresh token and the old one works 2 more hours. OAuth: access about 1 hour, refresh single use, session up to 2 years | Access 2 hours. Refresh about 6 months, single use; X keeps one live grant per user per app, so two refreshes at once lose the account | Access 60 days. No refresh for self-serve apps: the person signs in again in a browser |
+| **Token life and refresh** | App password: access 2 hours, refresh 90 days; a refresh gives a new refresh token and the old one works 2 more hours. OAuth: access about 1 hour, refresh single use, session up to 2 years | Access 2 hours. Refresh about 6 months, single use; X keeps one live grant per user per app, so two refreshes at once lose the account | Access 60 days (`expires_in` 5184000). No refresh for self-serve apps (only for approved partners, 365 days): the person signs in again in a browser. Asking for a different set of scopes ends every earlier sign-in of the person, so Builtiz asks for the same three every time, from an app of its own for posting |
 | **Posting limits** | Per account: 5,000 points an hour and 35,000 a day; a create costs 3 (about 1,666 posts an hour). 3,000 requests per 5 minutes per IP address. 30 sign-ins per 5 minutes and 300 a day per account | 100 creates per 15 minutes per user, 10,000 a day per app. Every create is billed: $0.015, or $0.20 when the text holds a link. A depleted balance answers 402 | 150 creates a day per person, 100,000 a day per app, reset at 00:00 UTC |
 | **Limit headers** | `RateLimit-Limit`, `-Remaining`, `-Reset`, and `Retry-After` on a 429 | `x-rate-limit-*`, plus `x-user-limit-24hour-*` and `x-app-limit-24hour-*` | None documented |
-| **Text length** | 300 characters as people see them (grapheme clusters) and 3,000 bytes. A link counts in full unless we shorten what is shown | 280 weighted: most scripts 1, emoji and Chinese, Japanese, Korean 2, any link 23. Up to 25,000 with X Premium | Not documented (3,000 is the common figure). Fifteen characters must be escaped with a backslash |
-| **Links** | We mark each link, mention and tag by byte position | X wraps links itself | Plain text |
-| **Link previews** | We read the page, upload a thumbnail (up to 1 MB) and attach the card | X builds it | We supply title, description and thumbnail |
+| **Text length** | 300 characters as people see them (grapheme clusters) and 3,000 bytes. A link counts in full unless we shorten what is shown | 280 weighted: most scripts 1, emoji and Chinese, Japanese, Korean 2, any link 23. Up to 25,000 with X Premium | Not documented; Builtiz takes 3,000 counted by code points (never fewer than a person sees). Fifteen characters must be escaped with a backslash: `\| { } @ [ ] ( ) < > # \\ * _ ~`; a hashtag is written `{hashtag\|\#\|tag}` |
+| **Links** | We mark each link, mention and tag by byte position | X wraps links itself | Plain text; the API reads no link ("does not support URL scraping") |
+| **Link previews** | We read the page, upload a thumbnail (up to 1 MB) and attach the card | X builds it | We supply title, description and thumbnail (`content.article`, the picture through the Images API) |
 | **Images** | Upload the bytes, then name them in the post. 4 per post, 2 MB each; an image description is required by the schema; we strip location data. An upload not used within about an hour is removed | Start, append, finish, then wait for processing. 4 per post, 5 MB each. An upload lasts 24 hours | Ask for an upload address, then PUT the bytes. A self-serve app cannot read whether processing finished |
 | **Find a post by our own ID** | **Yes, exactly.** We choose the record key before sending. A read on the person's own server needs no sign-in and answers at once: found, or `400 RecordNotFound` | No. A paid read of the person's recent posts, matched on text and time | No. A self-serve app cannot read a person's posts at all |
 | **Sending twice** | Same key twice: not documented. The published server code refuses it with a plain 500, and nothing is overwritten. Identical text with a new key posts again | Refused: 403 with the words "duplicate content" and no code. People report false alarms | Not documented |
@@ -47,6 +47,17 @@ Every adapter maps every answer to one of six outcomes. The map is data with a t
 | **Limited** (wait until a known time) | 429 `RateLimitExceeded`, with the reset time | 429, with the reset time from the 15-minute or the 24-hour headers | 429, until 00:00 UTC |
 | **Unclear** (never send again without a check) | 500 (also what a used key answers), 502, 503, 504, a timeout or a reset after sending | 403 "duplicate content", every 5xx, a timeout or a reset after sending | 409, 408, every 5xx, a timeout or a reset after sending |
 
+## What the 23 Nov LinkedIn research found
+
+Read on 23 Nov 2026 from learn.microsoft.com/linkedin and LinkedIn's API terms; the full notes are with the slice's records.
+
+1. **The products are self-serve.** "Share on LinkedIn" (`w_member_social`) and "Sign In with LinkedIn using OpenID Connect" (`openid`, `profile`, `email`) are added at once from the app's Products tab, with no review. The app must be tied to a LinkedIn Page. Posting as a Page needs the vetted Community Management API (a legal organisation, a verified Page, its own app, a screencast review): a later slice.
+2. **The API terms (13 Dec 2022, 3.1(26)) forbid "automate posting".** Scheduling a post the person wrote, approved and timed is not named. Decided 23 Nov: Builtiz is a scheduler, and offers LinkedIn like the other networks. A self-serve app is limited to 100,000 lifetime members.
+3. **Posting:** `POST https://api.linkedin.com/rest/posts` with `LinkedIn-Version: 202611` (served until at least Nov 2027; each version for at least a year), `X-Restli-Protocol-Version: 2.0.0`; the id comes back in `x-restli-id` (`urn:li:share:` or `urn:li:ugcPost:`). The author is `urn:li:person:{sub}`, `sub` read from `/v2/userinfo`.
+4. **Limits:** 150 posts a person a day, 100,000 an app a day, reset at 00:00 UTC, no headers.
+5. **Errors** come as `{message, serviceErrorCode, status}`. LinkedIn gives no way to tell an expired sign-in from a revoked one in a 401 without a second call, and either way the person signs in again. A duplicate (422 "Content is a duplicate") is reported by others, not documented.
+6. **No way to read back, no revocation:** `r_member_social` is closed to self-serve apps, and no call ends a person's sign-in. Disconnect deletes Builtiz's copy and tells the person where to remove Builtiz on LinkedIn.
+
 ## What the 22 Nov research changed
 
 Bluesky's documentation and published server code were read again on 22 Nov 2026 (the 20 Nov pass is the table above).
@@ -57,7 +68,7 @@ Bluesky's documentation and published server code were read again on 22 Nov 2026
 4. **A link preview's image may be 1,000,000 bytes;** a post's own images 2,000,000 (was 1,000,000).
 5. **A limit is answered before anything is written,** with the time to come back, so the post waits for that time instead of failing.
 
-X and LinkedIn each need a decision before they are built; what was found about each network's rules for apps is recorded with the decisions, not here. X's public price list bills every post to the app ($0.015, or $0.20 with a link; read 22 Nov).
+X needs a decision before it is built; what was found about its rules for apps is recorded with the decisions, not here. X's public price list bills every post to the app ($0.015, or $0.20 with a link; read 22 Nov).
 
 ## The contract
 
@@ -74,8 +85,11 @@ type Outcome =
 
 interface Connector {
   readonly network: Network;
-  readonly rules: NetworkRules;
-  connect(input, ctx): Promise<{ account: NetworkAccount; secrets: Secrets }>;  // throws ConnectRefused
+  readonly rules: NetworkRules;                                 // signIn: 'app-password' | 'network-page'; renewal: 'builtiz' | 'person'
+  connect?(input, ctx): Promise<Connection>;                    // app password; throws ConnectRefused
+  signInAddress?({ state, returnTo }): string;                  // the network's own sign-in page
+  finishConnect?({ code, returnTo }, ctx): Promise<Connection>; // back from it; throws ConnectRefused
+  // Connection = { account, secrets, signInEndsAt }: signInEndsAt is null where Builtiz renews the sign-in
   needsRefresh(secrets, now): boolean;
   refresh(account, secrets, ctx): Promise<Secrets>;            // throws SignInEnded when refused for good
   signOut(account, secrets, ctx): Promise<void>;
@@ -94,7 +108,7 @@ interface Connector {
 
 ## The shared suite
 
-`describeConnector(name, harness)` runs every case through the real publisher against real Postgres and ends by counting the network's own records. It runs for Bluesky (against a stand-in Bluesky server, `packages/connectors/src/testing/bluesky-stand-in.ts`), for a made-up network with an exact check, and for one that cannot check at all, as LinkedIn cannot.
+`describeConnector(name, harness)` runs every case through the real publisher against real Postgres and ends by counting the network's own records. It runs for Bluesky (against a stand-in Bluesky server, `packages/connectors/src/testing/bluesky-stand-in.ts`), for LinkedIn (against a stand-in LinkedIn, `linkedin-stand-in.ts`, signing in through its sign-in page), for a made-up network with an exact check, and for one that cannot check at all. Each harness signs in the way a person would (`signIn()`), and counts the network's records by the post's key, or by its words where the network takes no key of ours. The two renewal cases run only for a network Builtiz renews; for one the person renews, two others run instead.
 
 | Case | Must hold |
 |---|---|
@@ -110,6 +124,12 @@ interface Connector {
 | A disconnect racing a claim | Posted once or on hold, never both |
 | A second try after one that reached the network | No second post |
 | Several tries | One key |
+| The sign-in reached its end date (`renewal: 'person'`) | On hold with every scheduled post, nothing sent; a reconnect sets a new date and schedules the posts still ahead |
+| The worker's sweep (`renewal: 'person'`) | Never renews it; ends it once its date passes, before its posts come due |
+
+LinkedIn's own tests (`apps/api/test/linkedin.test.ts`, `packages/connectors/test/linkedin.test.ts`): each row of its answer map, the text escaping and hashtags, the sign-in address and its three scopes, the whole round trip through the API (offered only with its app values, used once, only by its own account, 10 minutes, Cancel, posting unticked, a reconnect as someone else, the return path), 3,000 characters, a post with a hashtag and a link card, a lost reply settled both ways, a refused sign-in, the reminder emails and their timing, and that no sign-in or app secret is in a log line, an answer or stored unencrypted. `node loadtest/linkedin-e2e.ts` runs the same path with the API, the worker and the stand-in in separate processes.
+
+**Not proven here for LinkedIn:** anything against LinkedIn's real servers. LinkedIn signs people in only on its own page, so `pnpm --filter @builtiz/api run linkedin-live-check -- --post` uses a LinkedIn account already connected in Builtiz (with `DATABASE_URL` and `TOKEN_KEYS`, the API's values): it checks the stored sign-in with LinkedIn, posts one short post that only the person's connections see, and deletes it (`--keep-seconds 60` waits first, so it can be seen). Without `--post` it only names the account. An unclear answer is never sent again: it says so and stops. Its result is recorded here when it has been run.
 
 Bluesky's own tests (`apps/api/test/social-accounts.test.ts`, `packages/connectors/test/rules.test.ts`): each row of its error map, counting in six scripts, links, mentions and hashtags by byte, the link preview, a used key, and that no app password or pass is in a log line or stored unencrypted.
 
@@ -117,7 +137,7 @@ Bluesky's own tests (`apps/api/test/social-accounts.test.ts`, `packages/connecto
 
 ## Later, each its own brief
 
-Images (they need object storage first), the link preview shown in the composer before posting (once, for every network that needs Builtiz to build it), Bluesky's own sign-in page, results, the "cannot check" path for a person to settle, the sign-in round trip for X and LinkedIn, the clean-up 30 days after a disconnect.
+Images (they need object storage first), the link preview shown in the composer before posting (once, for every network that needs Builtiz to build it), Bluesky's own sign-in page, results, the clean-up 30 days after a disconnect, LinkedIn Pages (the vetted Community Management API), mentions of LinkedIn people (a self-serve app cannot look people up), a live check of the LinkedIn connector against a real profile.
 
 ## Sources
 
@@ -125,6 +145,6 @@ Opened 20 Nov 2026, and Bluesky's again on 22 Nov 2026.
 
 - Bluesky: `bsky.network/docs` (rate limits, posts, rich text, video, timestamps, OAuth client, developer guidelines); `atproto.com/specs` (oauth, permission, xrpc, tid, blob, handle, did); the lexicons in `bluesky-social/atproto` and `bluesky-social/bsky`; the reference server source in `bluesky-social/atproto` (`packages/pds`, `packages/repo`, `packages/oauth`); live reads without sign-in.
 - X: `docs.x.com` (authentication, pricing, rate limits, create post, media upload, counting characters, response codes, metrics, developer policy and agreement); staff answers on `devcommunity.x.com`.
-- LinkedIn: `learn.microsoft.com/linkedin` (authorization code flow, refresh tokens, getting access, Posts API, Images API, rate limits, error handling, versioning, Share on LinkedIn); `linkedin.com/legal/l/api-terms-of-use`.
+- LinkedIn: `learn.microsoft.com/linkedin` (authorization code flow, refresh tokens, getting access, Posts API, Images API, rate limits, error handling, versioning, Share on LinkedIn, Sign In with OpenID Connect, token introspection, Community Management access tiers); `linkedin.com/legal/l/api-terms-of-use`; LinkedIn's help on developer apps and Pages. Read again 23 Nov 2026.
 
-Not verified, and so not relied on: what Bluesky's hosted servers answer to a used key; how long an unused upload survives there; X's account limits page and duplicate window; LinkedIn's text limit and duplicate answer.
+Not verified, and so not relied on: what Bluesky's hosted servers answer to a used key; how long an unused upload survives there; X's account limits page and duplicate window; LinkedIn's text limit and duplicate answer; whether `w_member_social` alone may delete a post; nothing has run against LinkedIn's real servers yet.

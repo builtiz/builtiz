@@ -1,5 +1,6 @@
 import { Suspense, type ReactNode } from 'react';
 import { ConnectDialogHost } from '@/components/connect-dialog-host';
+import { NetworkReturn } from '@/components/network-return';
 import { ReconnectBanner } from '@/components/reconnect-banner';
 import { SessionGate } from '@/components/session-gate';
 import { SideMenu } from '@/components/side-menu';
@@ -18,6 +19,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <ReconnectBanner />
           {children}
         </main>
+        {/* Back from a network's own sign-in page (LinkedIn): says what happened, once. It reads the address. */}
+        <Suspense>
+          <NetworkReturn />
+        </Suspense>
         {/* The one connect form: it opens over the place the person is in, and loads its code only then. */}
         <ConnectDialogHost />
       </div>

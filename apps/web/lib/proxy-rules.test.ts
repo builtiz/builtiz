@@ -226,3 +226,27 @@ describe('answers passed back', () => {
     expect(isJson(null)).toBe(false);
   });
 });
+
+describe('the LinkedIn sign-in round trip', () => {
+  it('passes on the start from this app, and the return LinkedIn sends the browser to', () => {
+    expect(forwarded('POST', 'social-accounts/linkedin/start')).toBe('/api/social-accounts/linkedin/start');
+    // The return is a page load from LinkedIn's site: no header of this app, no origin, cross-site.
+    const back = planCall(call('GET', 'social-accounts/linkedin/return', { origin: null, clientHeader: null, fetchSite: 'cross-site' }));
+    expect(back).toEqual({ kind: 'forward', path: '/api/social-accounts/linkedin/return', hasBody: false, search: 'connect-return' });
+    expect(SEARCH_NAMES['connect-return']).toEqual(['code', 'state', 'error']);
+  });
+
+  it('refuses a start from another site, and everything else under the network', () => {
+    expect(forwarded('POST', 'social-accounts/linkedin/start', { fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('POST', 'social-accounts/linkedin/start', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'social-accounts/linkedin/return')).toBe('refused 404');
+    expect(forwarded('GET', 'social-accounts/linkedin/start')).toBe('refused 404');
+    expect(forwarded('POST', 'social-accounts/linkedin')).toBe('refused 404');
+    expect(forwarded('GET', 'social-accounts/bluesky/return')).toBe('refused 404');
+  });
+
+  it('passes on the answer to "did it reach the network?"', () => {
+    expect(forwarded('POST', `posts/${ID}/settle`)).toBe(`/api/posts/${ID}/settle`);
+    expect(forwarded('GET', `posts/${ID}/settle`)).toBe('refused 404');
+  });
+});

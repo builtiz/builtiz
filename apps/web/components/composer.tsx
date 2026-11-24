@@ -5,6 +5,9 @@ import { ArrowLeft, ChevronDown, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from 'react';
+import { RULES } from '@builtiz/connectors/rules';
+import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
+import { useLeaving } from '../lib/network-sign-in-go';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -18,9 +21,10 @@ import { addressOf, backAddress, writeListAddress } from '../lib/calendar-addres
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving } from '../lib/post-actions';
+import { markedParts } from '../lib/posted-text';
+import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving, settleShown, watchPost } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
-import { connectAddress, openConnectForm } from '../lib/connect-form';
+import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
 import { aboutToPostLine, msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
 import {
   ACCOUNTS_NOT_READ,
@@ -155,6 +159,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     arm();
     return () => window.clearTimeout(timer);
   }, [soonState, soonAt]);
+  // Its time came while this pane was open: read the post again until it is posted, so the pane says so by itself.
+  const watchedPost = draft.post;
+  useEffect(() => {
+    if (soon && watchedPost && watchedPost.state === 'scheduled') watchPost(watchedPost, owner);
+  }, [soon, watchedPost, owner]);
   // Edits the post does not have yet keep the row with Update post in view, even in the last seconds. A post its
   // network asked Builtiz to wait with is not posted "in a few seconds": its own line says what it waits for.
   const aboutToPost = soon && !offered.changed && !waitsForNetwork(post);
@@ -559,12 +568,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {/* With no social account at all. */}
           {ready && social.turnedOn && social.accounts.length === 0 && (!post || post.state === 'scheduled') ? (
             // The saver sends what was typed as this pane is left, so no words are lost on the way.
+            // Social accounts lists every network this copy can connect, each with its own button.
             <Link
-              href={connectAddress()}
+              href={social.offered.length === 1 && social.offered[0] === 'bluesky' ? connectAddress() : SOCIAL_ACCOUNTS}
               data-slot="quiet-link"
               className="rounded-sm text-xs text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
             >
-              Connect Bluesky
+              {social.offered.length === 1 && social.offered[0] === 'bluesky' ? 'Connect Bluesky' : 'Connect a social account'}
             </Link>
           ) : null}
         </div>
@@ -645,7 +655,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             maxLength={TITLE_MAX}
             aria-label="Title"
             aria-describedby={titleId}
-            placeholder="Untitled draft"
+            placeholder={pane.editable ? 'Untitled draft' : 'Untitled post'}
             autoComplete="off"
             className="w-full bg-transparent text-2xl font-bold tracking-[-0.01em] outline-none placeholder:text-muted-foreground"
             onChange={(event) => saver.change({ title: event.target.value })}
@@ -661,7 +671,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {!pane.editable ? (
             // The post's own words: what went, or was meant to go. They cannot be changed here any more.
             <p className="min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {pane.text}
+              {markedParts(pane.text).map((part, index) =>
+                part.mark ? (
+                  <span key={index} className={part.mark === 'link' ? 'text-primary underline underline-offset-2' : 'text-primary'}>
+                    {part.text}
+                  </span>
+                ) : (
+                  part.text
+                ),
+              )}
             </p>
           ) : inBrowser ? (
             <Suspense fallback={earlyEditor}>
@@ -688,7 +706,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               {countWords(count)}
             </Badge>
           ) : (
-            <span id={countId} className="tabular-nums">
+            // No fixed-width figures: the font widens the comma in "3,000" with them.
+            <span id={countId}>
               {countWords(count)}
             </span>
           )}
@@ -716,7 +735,7 @@ function AccountChip({
   onChoose,
 }: {
   network: Post['network'];
-  account: Pick<SocialAccount, 'id' | 'handle'> | null;
+  account: Pick<SocialAccount, 'id' | 'handle' | 'name'> | null;
   /** The address of the account's picture, when the list in memory has a usable one (lib/account-picture.ts). */
   picture: string | null;
   choices: SocialAccount[];
@@ -782,9 +801,22 @@ function AccountChip({
  */
 function PostLine({ post, zone }: { post: Post; zone: string }) {
   const now = Date.now();
-  const line = postLine(post);
+  const line = postLine(post, { zone, now });
+  const [owner] = useState(() => theSession().account());
+  const [settling, setSettling] = useState(false);
+  const going = useLeaving() && signsInOnItsPage(post.network);
+  const lineRef = useRef<HTMLDivElement>(null);
+  const settle = (posted: boolean) => {
+    if (settling) return;
+    setSettling(true);
+    // The two buttons go once answered: the keyboard stays on this line, which then says what is true.
+    void settleShown(post, posted, RULES[post.network].name, owner).finally(() => {
+      setSettling(false);
+      requestAnimationFrame(() => lineRef.current?.focus());
+    });
+  };
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
+    <div ref={lineRef} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {/* The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9). */}
       {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}`}</Badge> : <StateBadge state={post.state} needsYou={needsYou(post)} />}
       {post.state === 'posted' ? <span>{whenWithCity(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span> : null}
@@ -798,9 +830,19 @@ function PostLine({ post, zone }: { post: Post; zone: string }) {
         </a>
       ) : null}
       {line.action ? (
-        <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={() => openConnectForm(line.action ? line.action.accountId : null)}>
-          {line.action.label}
+        <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={going || undefined} onClick={() => openConnectForm(line.action ? line.action.accountId : null)}>
+          {going ? leavingWords(post.network) : line.action.label}
         </Button>
+      ) : null}
+      {line.settle ? (
+        <span className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={settling || undefined} onClick={() => settle(true)}>
+            {line.settle.yes}
+          </Button>
+          <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={settling || undefined} onClick={() => settle(false)}>
+            {line.settle.no}
+          </Button>
+        </span>
       ) : null}
     </div>
   );

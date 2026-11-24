@@ -6,7 +6,8 @@ import { HttpFakeNetwork } from './http-fake-network.js';
 import { networkRouter } from './networks/network-router.js';
 import { createNetworks } from './networks/networks.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
-import { renewQuietSignIns } from './networks/social-accounts.js';
+import { remindSignInsEnding } from './networks/sign-in-reminders.js';
+import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.js';
 import { smtpMailer } from './sign-in/mailer.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
@@ -48,9 +49,12 @@ async function main(): Promise<void> {
   // With mail settings and the web app's address, the owner is emailed once when a social account needs
   // reconnecting. Without them the app alone says so.
   const { SMTP_URL: smtpUrl, MAIL_FROM: mailFrom, APP_URL: appUrl } = process.env;
+  // And reminded before a sign-in that only they can renew (LinkedIn's) ends.
+  let remind: (() => Promise<number>) | undefined;
   if (appUrl && !/^https?:\/\/[^/]+$/.test(appUrl)) console.log('[worker] APP_URL has a path: the reconnect email is off. Set it to the web app\'s address with no path.');
   else if (smtpUrl && mailFrom && appUrl) {
     const mailer = smtpMailer(smtpUrl, mailFrom);
+    remind = () => remindSignInsEnding(db, mailer, new URL(appUrl).origin);
     networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);
   }
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
@@ -71,6 +75,11 @@ async function main(): Promise<void> {
     // Sign-ins nobody used for 30 days are renewed here, so they never run out.
     const quiet = await renewQuietSignIns(db, networks);
     if (quiet.renewed > 0 || quiet.ended > 0) console.log(`[worker] sign-ins renewed ${quiet.renewed}, ended ${quiet.ended}`);
+    // Sign-ins past their end date (LinkedIn's 60 days): their posts go on hold before any comes due.
+    const lapsed = await endLapsedSignIns(db, networks);
+    if (lapsed > 0) console.log(`[worker] sign-ins that reached their end date: ${lapsed}`);
+    const reminded = (await remind?.()) ?? 0;
+    if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
   });
   // The status check reads this heartbeat to tell that the worker is alive.

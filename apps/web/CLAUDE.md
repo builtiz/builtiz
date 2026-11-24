@@ -23,7 +23,7 @@ Each rule here is a mistake already made once on slice 1. `docs/slice-recipe.md`
 - **Anything that outlives the screen belongs to an account.** A saver retries, saves on leaving and saves when a sign-in comes back; by then another person may be signed in. Bind it to the account it was made for (`lib/owned-work.ts`), and never ask "who is signed in now" when writing something that was typed earlier.
 - **"Unsaved" is more than the open draft.** Another draft, or another tab, may hold text only the browser has. Before deleting anything kept in the browser, look at all of it.
 - **Anything kept in the browser belongs to an account:** local storage keys, and lists or drafts held in memory. List them in `docs/architecture.md` for sign-in.
-- **`pnpm check:copy` reads only text written in JSX and in API exceptions.** Words in toasts, in template strings and in plain `.ts` files are yours to check.
+- **`pnpm check:copy` reads text in JSX, API exceptions, and sentences in `lib/` and the API's emails and controllers** (3 words or more, a capital first, a full stop last). A shorter label, a fragment built in pieces, or text in another folder is still yours to check.
 - **A drag fired from a script proves nothing.** The browser's own drag and drop started a drag but never delivered the drop, and scripted events hid it. Dragging here is built on pointer events (`lib/pointer-drag.ts`); check it with a real pointer drag, and check every path the way a person uses it.
 - **Adding the styling pipeline or a new package while `next dev` runs** can loop reloads; restart the dev server.
 - **`pnpm dlx shadcn@latest add …` can wait for an answer;** run it with `</dev/null`.
