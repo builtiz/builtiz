@@ -276,11 +276,18 @@ describe('Disconnect', () => {
       title: 'Disconnect @demo.bsky.social on Bluesky?',
       body: 'Its 3 scheduled posts will be on hold, not deleted. Connect it again to schedule them.',
       tip: 'If you only need a new app password, use Reconnect.',
+      link: null,
       confirm: 'Disconnect',
       keep: 'Keep connected',
     });
     expect(disconnectQuestion(account(), 1).body).toBe('Its 1 scheduled post will be on hold, not deleted. Connect it again to schedule it.');
     expect(disconnectQuestion(account(), 0).body).toBe('Builtiz will stop posting on it. Posts already posted stay on Bluesky.');
+  });
+
+  it("for LinkedIn, links to LinkedIn's own page where Builtiz can be removed there too", () => {
+    const linkedin = disconnectQuestion({ handle: '', name: 'Sam Lee', network: 'linkedin' }, 0);
+    expect(linkedin.link).toEqual({ label: 'Open "Permitted services" on LinkedIn', href: 'https://www.linkedin.com/mypreferences/d/permitted-services' });
+    expect(linkedin.tip).toBe('Builtiz deletes its sign-in here. To remove Builtiz on LinkedIn too, open LinkedIn\'s settings, then "Data privacy", then "Permitted services".');
   });
 
   it('says the posts stay on hold when the account needs reconnecting, since they are on hold already', () => {

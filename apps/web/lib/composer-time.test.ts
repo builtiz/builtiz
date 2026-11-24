@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clockTimeExists, timeFields, unappliedWords, type TimeFieldsInput } from './composer-time';
+import { clockTimeExists, earliestWords, timeFields, unappliedWords, type TimeFieldsInput } from './composer-time';
 import { fromLocal, refuseTime, TIME_PASSED, TIME_TOO_SOON } from './schedule-times';
 
 const LA = 'America/Los_Angeles';
@@ -68,5 +68,20 @@ describe('a time that is still ahead but too near says the rule, not that it pas
     expect(refuseTime(now + 90_000, now)).toBe(TIME_TOO_SOON);
     expect(refuseTime(now + 120_000, now)).toBeNull();
     expect(TIME_TOO_SOON).toBe('Choose a time at least 2 minutes from now.');
+  });
+});
+
+describe('the earliest time, said under the time field', () => {
+  it('names the earliest time Builtiz takes, at least 2 minutes ahead on the next 5-minute mark', () => {
+    // 10:00 now: the earliest is 10:05.
+    expect(timeFields(base).earliest).toBe('Earliest 10:05 AM');
+    expect(earliestWords(at('2026-11-23', '14:03'), LA)).toBe('Earliest 2:05 PM');
+    expect(earliestWords(at('2026-11-23', '14:04'), LA)).toBe('Earliest 2:10 PM');
+  });
+
+  it('the refusal of a time too soon clears as soon as the time typed can be used', () => {
+    const tooSoon = timeFields({ ...base, typed: { date: '2026-11-23', time: '10:01' } });
+    expect(tooSoon.refusal).toBe(TIME_TOO_SOON);
+    expect(timeFields({ ...base, typed: { date: '2026-11-23', time: '10:05' } }).refusal).toBeNull();
   });
 });

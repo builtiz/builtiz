@@ -25,7 +25,7 @@ import { markedParts } from '../lib/posted-text';
 import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving, settleShown, watchPost } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
-import { aboutToPostLine, msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
+import { aboutToPostLine, msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, withFirstPost, type ShownPlace } from '../lib/schedule-actions';
 import {
   ACCOUNTS_NOT_READ,
   ACCOUNTS_NOT_READ_NOW,
@@ -96,7 +96,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const router = useRouter();
   // A post opened from the Calendar goes back to the view it was opened from (`?back=`).
   const backTo = backAddress(useSearchParams().get('back'));
-  const { saver, draft } = useDraftSaver(draftId, panel?.onCreated);
+  const { saver, draft: saved } = useDraftSaver(draftId, panel?.onCreated);
+  // One post per draft, as before a post could go to several accounts: the screens show one row per account in W2.
+  const draft = withFirstPost(saved);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
   // The editor is shown only once the page runs in the browser. Before that the text is a stand-in that
@@ -207,7 +209,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const read = await socialAccountsRead();
       if (!read) return at === null ? ACCOUNTS_NOT_READ_NOW : ACCOUNTS_NOT_READ;
       // Schedule again: the draft's earlier post failed or is on hold, and the API sets it aside for the new one.
-      const snapshot = saver.snapshot();
+      const snapshot = withFirstPost(saver.snapshot());
       const before = snapshot.post;
       const failedBefore = before?.state === 'failed' || before?.state === 'on_hold' ? before.id : null;
       const press = placeAtPress({ shown, post: before, accounts: read.accounts, choices, draftId: snapshot.exists ? snapshot.id : null, picked, now: at === null });
@@ -252,7 +254,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setActionProblem(null);
       setUpdating(true);
       let current: Post = post;
-      if (paneActions(saver.snapshot()).changed) {
+      if (paneActions(withFirstPost(saver.snapshot())).changed) {
         const result = await updateFromDraft(actionsFor(owner), saver, post.id, post.network);
         if (!result.ok) {
           setUpdating(false);
@@ -288,7 +290,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       void saver.flush().then(() => {
         // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
         if (!left.current) return;
-        const offer = unappliedOnLeaving(saver.snapshot(), chosenTime.current);
+        const offer = unappliedOnLeaving(withFirstPost(saver.snapshot()), chosenTime.current);
         if (offer) offerUpdateAfterLeaving(offer, leaving.current.zone, leaving.current.owner);
       });
     };

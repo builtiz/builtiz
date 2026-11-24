@@ -37,6 +37,24 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', `drafts/${ID}/schedule/more`)).toBe('refused 404');
   });
 
+  it("passes on a whole post's calls: where it posts, Move to drafts and Update post, with their bodies", () => {
+    expect(planCall(call('PUT', `drafts/${ID}/social-accounts`))).toEqual({ kind: 'forward', path: `/api/drafts/${ID}/social-accounts`, hasBody: true, search: 'none' });
+    expect(planCall(call('POST', `drafts/${ID}/cancel`))).toEqual({ kind: 'forward', path: `/api/drafts/${ID}/cancel`, hasBody: true, search: 'none' });
+    expect(planCall(call('POST', `drafts/${ID}/update`))).toEqual({ kind: 'forward', path: `/api/drafts/${ID}/update`, hasBody: true, search: 'none' });
+    expect(forwarded('POST', `drafts/${ID}/social-accounts`)).toBe('refused 404');
+    expect(forwarded('GET', `drafts/${ID}/social-accounts`)).toBe('refused 404');
+    expect(forwarded('PUT', `drafts/${ID}/cancel`)).toBe('refused 404');
+    expect(forwarded('GET', `drafts/${ID}/update`)).toBe('refused 404');
+    expect(forwarded('PUT', `drafts/${ID}`)).toBe('refused 404');
+    expect(forwarded('PUT', 'drafts')).toBe('refused 404');
+    expect(forwarded('PUT', `posts/${ID}`)).toBe('refused 404');
+    expect(forwarded('PUT', `drafts/not-an-id/social-accounts`)).toBe('refused 404');
+    // A change: refused from another site, without the page header, or as a form.
+    expect(forwarded('PUT', `drafts/${ID}/social-accounts`, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', `drafts/${ID}/cancel`, { fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('POST', `drafts/${ID}/update`, { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+  });
+
   it('passes on the posts calls by name, and nothing else under posts', () => {
     expect(planCall(call('GET', 'posts'))).toEqual({ kind: 'forward', path: '/api/posts', hasBody: false, search: 'posts-list' });
     expect(forwarded('GET', `posts/${ID}`)).toBe(`/api/posts/${ID}`);

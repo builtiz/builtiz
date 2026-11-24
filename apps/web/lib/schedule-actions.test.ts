@@ -24,7 +24,8 @@ const post = (more: Partial<Post> = {}): Post => ({
   ...more,
 });
 
-const snapshot = (more: Partial<Snapshot> = {}): Snapshot => ({
+/** A saver's snapshot, with the one post the per-post rules below are asked about. */
+const snapshot = (more: Partial<Snapshot> & { post?: Post | null } = {}): Snapshot & { post: Post | null } => ({
   phase: 'ready',
   saveState: 'saved',
   id: 'd1',
@@ -36,6 +37,8 @@ const snapshot = (more: Partial<Snapshot> = {}): Snapshot => ({
   settleFailed: false,
   textReplacements: 0,
   revision: 3,
+  versions: {},
+  posts: [],
   post: null,
   ...more,
 });
@@ -51,7 +54,7 @@ function setUp(api: Partial<ActionApi> = {}) {
   const full: ActionApi = {
     schedule: vi.fn(async (draftId, input) => {
       calls.push(`schedule ${draftId} ${input.revision} ${'now' in input ? 'now' : input.publishAt}`);
-      return { post: post(), existed: false };
+      return { posts: [post()], existed: false };
     }),
     update: vi.fn(async (id, revision) => {
       calls.push(`update ${id} ${revision}`);
@@ -85,7 +88,7 @@ function setUp(api: Partial<ActionApi> = {}) {
 }
 
 /** A saver whose flush lands (or not), and that can be typed in while it saves. */
-function saver(start: Partial<Snapshot>, afterFlush: Partial<Snapshot> = {}, onFlush?: () => void) {
+function saver(start: Partial<Snapshot> & { post?: Post | null }, afterFlush: Partial<Snapshot> = {}, onFlush?: () => void) {
   let shown = snapshot(start);
   const flushes: number[] = [];
   return {
@@ -104,15 +107,15 @@ describe('Schedule', () => {
     const { deps, calls } = setUp();
     const open = saver({ saveState: 'unsaved', revision: 3, text: 'Hello there' }, { saveState: 'saved', revision: 4 });
     const result = await scheduleDraft(deps, open, LATER);
-    expect(result).toEqual({ ok: true, value: { post: post(), existed: false } });
+    expect(result).toEqual({ ok: true, value: { post: post(), posts: [post()], existed: false } });
     expect(open.flushes).toHaveLength(1);
     expect(calls).toEqual([`schedule d1 4 2026-11-22T17:00:00.000Z`]);
   });
 
   it('answers that the draft already had a post, so no Undo is offered for it', async () => {
     const earlier = post({ publishAt: '2026-11-23T17:00:00.000Z' });
-    const { deps } = setUp({ schedule: vi.fn(async () => ({ post: earlier, existed: true })) });
-    expect(await scheduleDraft(deps, saver({}), LATER)).toEqual({ ok: true, value: { post: earlier, existed: true } });
+    const { deps } = setUp({ schedule: vi.fn(async () => ({ posts: [earlier], existed: true })) });
+    expect(await scheduleDraft(deps, saver({}), LATER)).toEqual({ ok: true, value: { post: earlier, posts: [earlier], existed: true } });
   });
 
   it('schedules nothing when the save did not land', async () => {

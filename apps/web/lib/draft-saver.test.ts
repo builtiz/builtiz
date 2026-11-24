@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Draft } from '@builtiz/contracts';
+import type { Draft, DraftVersions, Post } from '@builtiz/contracts';
 import { createDraftSaver, forgetOpenedDrafts, type KeptText, type SaverDeps } from './draft-saver';
 
 class Problem extends Error {
@@ -12,6 +12,8 @@ class Problem extends Error {
 function fakeApi() {
   const drafts = new Map<string, Draft>();
   const calls: string[] = [];
+  /** What each save sent. */
+  const sent: Array<{ title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; revision: number }> = [];
   let failNext: { status: number; call?: string } | null = null;
   let hold: Promise<void> | null = null;
   let loseAnswer = false;
@@ -34,6 +36,7 @@ function fakeApi() {
   return {
     drafts,
     calls,
+    sent,
     /** The next call fails. With `call`, the next call of that kind (read, create, save, delete). */
     failNextWith(status: number, call?: string) {
       failNext = { status, ...(call ? { call } : {}) };
@@ -50,7 +53,7 @@ function fakeApi() {
     },
     put(draft: Partial<Draft> & { id: string }) {
       const now = stamp();
-      const full = { title: '', text: '', revision: 1, createdAt: now, updatedAt: now, post: null, ...draft };
+      const full: Draft = { title: '', text: '', versions: {}, socialAccountIds: [], revision: 1, createdAt: now, updatedAt: now, posts: [], ...draft };
       drafts.set(full.id, full);
       return full;
     },
@@ -70,7 +73,7 @@ function fakeApi() {
         const existing = drafts.get(input.id);
         if (existing) return { draft: { ...existing }, existed: true };
         const now = stamp();
-        const draft = { ...input, revision: 1, createdAt: now, updatedAt: now, post: null };
+        const draft: Draft = { ...input, versions: {}, socialAccountIds: [], revision: 1, createdAt: now, updatedAt: now, posts: [] };
         drafts.set(input.id, draft);
         if (loseAnswer) {
           loseAnswer = false;
@@ -78,14 +81,20 @@ function fakeApi() {
         }
         return { draft: { ...draft }, existed: false };
       },
-      async save(id: string, change: { title: string; text: string; revision: number }) {
+      async save(id: string, change: { title: string; text: string; versions?: Partial<Record<'bluesky' | 'linkedin', string | null>>; revision: number }) {
         calls.push(`save ${id} r${change.revision}`);
+        sent.push(change);
         await maybeHold();
         maybeFail('save');
         const draft = drafts.get(id);
         if (!draft) throw new Problem(404);
         if (draft.revision !== change.revision) throw new Problem(409);
-        const next = { ...draft, title: change.title, text: change.text, revision: draft.revision + 1, updatedAt: stamp() };
+        const versions: DraftVersions = { ...draft.versions };
+        for (const [network, words] of Object.entries(change.versions ?? {}) as Array<['bluesky' | 'linkedin', string | null]>) {
+          if (words === null) delete versions[network];
+          else versions[network] = words;
+        }
+        const next = { ...draft, title: change.title, text: change.text, versions, revision: draft.revision + 1, updatedAt: stamp() };
         drafts.set(id, next);
         return { ...next };
       },
@@ -722,5 +731,242 @@ describe('what lists are told', () => {
       ['id-1', 'one', 1],
       ['id-1', 'two', 2],
     ]);
+  });
+});
+
+describe("a network's own words (a version) are the person's words", () => {
+  it('a version typed is saved after the pause, with the same revision as the shared words', async () => {
+    const { saver, server, kept } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    saver.change({ versions: { bluesky: 'short for Bluesky' } });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'unsaved', versions: { bluesky: 'short for Bluesky' } });
+    expect(kept.get('a')).toMatchObject({ versions: { bluesky: 'short for Bluesky' }, revision: 1 });
+    expect(server.calls).toEqual(['read a']);
+
+    await settle(800);
+    expect(server.sent).toEqual([{ title: '', text: 'shared', versions: { bluesky: 'short for Bluesky' }, revision: 1 }]);
+    expect(server.drafts.get('a')).toMatchObject({ versions: { bluesky: 'short for Bluesky' }, revision: 2 });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', revision: 2 });
+    expect(kept.size).toBe(0);
+  });
+
+  it('a save that changes no version sends no versions', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', versions: { bluesky: 'b' } });
+    await saver.open('a');
+    saver.change({ text: 'shared, more' });
+    await settle(800);
+    expect(server.sent).toEqual([{ title: '', text: 'shared, more', revision: 1 }]);
+    expect(server.drafts.get('a')?.versions).toEqual({ bluesky: 'b' });
+  });
+
+  it('a version taken away is sent once as null, so the network posts the shared words again', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared', versions: { bluesky: 'b', linkedin: 'l' } });
+    await saver.open('a');
+    saver.change({ versions: { linkedin: 'l' } });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared', versions: { bluesky: null }, revision: 1 });
+    expect(server.drafts.get('a')?.versions).toEqual({ linkedin: 'l' });
+
+    saver.change({ text: 'shared again' });
+    await settle(800);
+    expect(server.sent.at(-1)).toEqual({ title: '', text: 'shared again', revision: 2 });
+  });
+
+  it('a new draft with a version is made with its shared words, then its version is saved', async () => {
+    const { saver, server } = setup();
+    await saver.open(null);
+    saver.change({ text: 'hello', versions: { linkedin: 'hello, LinkedIn' } });
+    await settle(800);
+    expect(server.calls).toEqual(['create id-1', 'save id-1 r1']);
+    expect(server.drafts.get('id-1')).toMatchObject({ text: 'hello', versions: { linkedin: 'hello, LinkedIn' }, revision: 2 });
+    expect(saver.snapshot().saveState).toBe('saved');
+  });
+
+  it('a version over what Builtiz stores is not sent', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'shared' });
+    await saver.open('a');
+    saver.change({ versions: { bluesky: 'x'.repeat(51) } });
+    expect(saver.snapshot().saveState).toBe('too_long');
+    await settle(5_000);
+    expect(server.sent).toEqual([]);
+  });
+
+  it('opening a draft shows its versions, and a draft opened before shows them at once', async () => {
+    const made = setup();
+    made.server.put({ id: 'a', text: 'shared', versions: { bluesky: 'b' } });
+    await made.saver.open('a');
+    expect(made.saver.snapshot().versions).toEqual({ bluesky: 'b' });
+    expect(createDraftSaver(setupDepsFrom(made), 'a').snapshot().versions).toEqual({ bluesky: 'b' });
+  });
+
+  it('kept text with a version is brought back and saved; kept text from before versions reads as none', async () => {
+    const withVersion = setup();
+    withVersion.server.put({ id: 'a', text: 'shared' });
+    withVersion.kept.set('a', { id: 'a', title: '', text: 'shared', versions: { bluesky: 'typed, never saved' }, revision: 1 });
+    await withVersion.saver.open('a');
+    expect(withVersion.server.drafts.get('a')).toMatchObject({ versions: { bluesky: 'typed, never saved' }, revision: 2 });
+
+    const older = setup();
+    older.server.put({ id: 'b', text: 'shared', versions: { bluesky: 'saved version' } });
+    older.kept.set('b', { id: 'b', title: '', text: 'shared, typed', revision: 1 });
+    await older.saver.open('b');
+    // Kept before versions existed: it says nothing about them, so the saved version stays.
+    expect(older.server.drafts.get('b')).toMatchObject({ text: 'shared, typed', versions: { bluesky: 'saved version' } });
+  });
+
+  it('the choice after a save refused shows the other side’s versions, and "theirs" takes them', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    server.put({ id: 'a', text: 'v1', versions: { bluesky: 'theirs on Bluesky' }, revision: 2 });
+    saver.change({ versions: { bluesky: 'mine on Bluesky' } });
+    await settle(800);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'changed_elsewhere', versions: { bluesky: 'mine on Bluesky' }, other: { text: 'v1', versions: { bluesky: 'theirs on Bluesky' } } });
+
+    await saver.settle('theirs');
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', versions: { bluesky: 'theirs on Bluesky' }, other: null });
+  });
+
+  it('"mine" keeps this side’s versions with its words', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'v1', versions: { linkedin: 'old' } });
+    await saver.open('a');
+    server.put({ id: 'a', text: 'theirs', versions: { linkedin: 'old', bluesky: 'theirs' }, revision: 2 });
+    saver.change({ versions: {} });
+    await settle(800);
+    await saver.settle('mine');
+    expect(server.drafts.get('a')).toMatchObject({ text: 'v1', versions: {}, revision: 3 });
+    expect(saver.snapshot()).toMatchObject({ saveState: 'saved', versions: {} });
+  });
+
+  it('asks the person when the API holds the same words but other versions', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'v1' });
+    await saver.open('a');
+    server.put({ id: 'a', text: 'same words', versions: { bluesky: 'theirs' }, revision: 2 });
+    saver.change({ text: 'same words' });
+    await settle(800);
+    expect(saver.snapshot()).toMatchObject({ saveState: 'changed_elsewhere', other: { versions: { bluesky: 'theirs' } } });
+
+    // With the same versions too, nothing differs and nothing is asked.
+    const quiet = setup();
+    quiet.server.put({ id: 'b', text: 'v1' });
+    await quiet.saver.open('b');
+    quiet.server.put({ id: 'b', text: 'same', versions: { bluesky: 'same b' }, revision: 2 });
+    quiet.saver.change({ text: 'same', versions: { bluesky: 'same b' } });
+    await settle(800);
+    expect(quiet.saver.snapshot()).toMatchObject({ saveState: 'saved', other: null });
+  });
+});
+
+/** A post of a draft, on a social account (or the test network with `account: null`). */
+function postOf(id: string, account: string | null, more: Partial<Post> = {}): Post {
+  return {
+    id,
+    draftId: 'a',
+    title: '',
+    text: 'words',
+    state: 'scheduled',
+    publishAt: '2026-11-25T10:00:00.000Z',
+    postedAt: null,
+    network: account ? 'bluesky' : 'test',
+    socialAccount: account ? { id: account, network: 'bluesky', handle: `${account}.bsky.social`, name: '', state: 'connected' } : null,
+    url: null,
+    problem: null,
+    changed: false,
+    ...more,
+  };
+}
+
+describe("a draft's posts, kept by id", () => {
+  it('shows every live post the API answers, oldest first', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'words', posts: [postOf('p1', 'sky'), postOf('p2', 'other')] });
+    await saver.open('a');
+    expect(saver.snapshot().posts.map((post) => post.id)).toEqual(['p1', 'p2']);
+  });
+
+  it('a post that changed replaces the one with its id, and no other', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'words', posts: [postOf('p1', 'sky'), postOf('p2', 'other')] });
+    await saver.open('a');
+    saver.upsertPost(postOf('p2', 'other', { state: 'posted' }));
+    expect(saver.snapshot().posts.map((post) => [post.id, post.state])).toEqual([
+      ['p1', 'scheduled'],
+      ['p2', 'posted'],
+    ]);
+  });
+
+  it('a new post on the same account replaces the one it took over from; on another account it is added', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'words', posts: [postOf('p1', 'sky', { state: 'failed' })] });
+    await saver.open('a');
+    saver.upsertPost(postOf('p3', 'sky'));
+    expect(saver.snapshot().posts.map((post) => post.id)).toEqual(['p3']);
+    saver.upsertPost(postOf('p4', 'other'));
+    expect(saver.snapshot().posts.map((post) => post.id)).toEqual(['p3', 'p4']);
+    // Two posts on the test network take the same place.
+    saver.setPosts([postOf('t1', null)]);
+    saver.upsertPost(postOf('t2', null));
+    expect(saver.snapshot().posts.map((post) => post.id)).toEqual(['t2']);
+  });
+
+  it('a late answer about post A never replaces post B on another account', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'words', posts: [postOf('A', 'sky'), postOf('B', 'other')] });
+    await saver.open('a');
+    saver.upsertPost(postOf('A', 'sky', { state: 'posted' }));
+    expect(saver.snapshot().posts.map((post) => [post.id, post.state])).toEqual([
+      ['A', 'posted'],
+      ['B', 'scheduled'],
+    ]);
+  });
+
+  it('a draft moved to drafts and scheduled again never shows the earlier post as its post, also when opened again', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'words', posts: [postOf('A', 'sky')] });
+    await saver.open('a');
+    // Moved to drafts, then scheduled again on the same account: a new post, B.
+    saver.removePosts(['A']);
+    expect(saver.snapshot().posts).toEqual([]);
+    saver.setPosts([postOf('B', 'sky')]);
+    // A watcher's answer about A arrives late: A is older than B, so it is not shown.
+    saver.upsertPost(postOf('A', 'sky', { state: 'scheduled' }));
+    expect(saver.snapshot().posts.map((post) => post.id)).toEqual(['B']);
+
+    // Opened again (from the copy kept in this tab), before and after the fresh read.
+    server.put({ id: 'a', text: 'words', posts: [postOf('B', 'sky')] });
+    const again = createDraftSaver(setupDepsFrom({ server, kept: new Map() } as unknown as ReturnType<typeof setup>), 'a');
+    expect(again.snapshot().posts.map((post) => post.id)).toEqual(['B']);
+    await again.open('a');
+    expect(again.snapshot().posts.map((post) => post.id)).toEqual(['B']);
+    again.upsertPost(postOf('A', 'sky'));
+    expect(again.snapshot().posts.map((post) => post.id)).toEqual(['B']);
+  });
+
+  it("Undo of Move to drafts brings the same post back", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'words', posts: [postOf('A', 'sky')] });
+    await saver.open('a');
+    saver.removePosts(['A']);
+    server.put({ id: 'a', text: 'words' });
+    saver.change({ text: 'words, edited' });
+    await settle(800);
+    saver.upsertPost(postOf('A', 'sky'));
+    expect(saver.snapshot().posts.map((post) => post.id)).toEqual(['A']);
+  });
+
+  it("a save's answer brings the draft's posts as the API holds them", async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'words' });
+    await saver.open('a');
+    server.put({ id: 'a', text: 'words', posts: [postOf('p1', 'sky')] });
+    saver.change({ text: 'words!' });
+    await settle(800);
+    expect(saver.snapshot().posts.map((post) => post.id)).toEqual(['p1']);
   });
 });

@@ -5,7 +5,7 @@
 
 import type { Post } from '@builtiz/contracts';
 import { dateWords, isDate } from './calendar-dates';
-import { fromLocal, readFields, refuseTime, timesInWords, timeWords, toLocal, type LocalTime } from './schedule-times';
+import { earliestTime, fromLocal, readFields, refuseTime, timesInWords, timeWords, toLocal, type LocalTime } from './schedule-times';
 
 export interface TimeFieldsInput {
   /** The scheduled post, or null for a draft not scheduled yet. */
@@ -37,6 +37,13 @@ export interface TimeFields {
   askedPassed: boolean;
   /** The line under the fields: the date in words, the real moment when the clock time does not exist, and the zone. */
   note: string;
+  /** The hint under the time field: the earliest time Builtiz takes now ("Earliest 2:05 PM"). */
+  earliest: string;
+}
+
+/** "Earliest 2:05 PM": the earliest time offered, at least 2 minutes ahead (lib/schedule-times.ts `earliestTime`). */
+export function earliestWords(now: number, zone: string): string {
+  return `Earliest ${timeWords(earliestTime(now), zone)}`;
 }
 
 /**
@@ -51,7 +58,8 @@ export function timeFields(input: TimeFieldsInput): TimeFields {
   const askedPassed = !post && askedAt !== null && refuseTime(askedAt, now) !== null;
   const start = post ? Date.parse(post.publishAt) : askedAt !== null && !askedPassed ? askedAt : offeredAt;
   const shown = typed ?? (start === null ? null : toLocal(start, zone));
-  if (!shown) return { shown: null, at: null, timeChanged: false, refusal: problem, askedPassed, note: `${timesInWords(zone)}.` };
+  const earliest = earliestWords(now, zone);
+  if (!shown) return { shown: null, at: null, timeChanged: false, refusal: problem, askedPassed, note: `${timesInWords(zone)}.`, earliest };
   const read = readFields(shown, zone, now);
   const timeChanged = !!post && typed !== null && read.at !== Date.parse(post.publishAt);
   const judged = typed !== null || pressed;
@@ -65,7 +73,7 @@ export function timeFields(input: TimeFieldsInput): TimeFields {
   ]
     .filter(Boolean)
     .join(' ');
-  return { shown, at: read.at, timeChanged, refusal, askedPassed, note };
+  return { shown, at: read.at, timeChanged, refusal, askedPassed, note, earliest };
 }
 
 /** What of a scheduled post's draft is not in the post yet. */

@@ -126,6 +126,38 @@ Every message about a post uses one of these, word for word:
 - **API and MCP answers:** a person often reads these through an AI assistant. The first sentence states the result in plain words, including whether anything was posted or scheduled. A second sentence may name a field for developers, in backticks: "Send `publishAt` as a date and time." Codes stay in their own fields.
 - **Text Builtiz writes with AI:** the prompt carries these rules and the list below. Drafts follow the person's voice instead.
 
+## One post to several accounts
+
+Added 24 Nov 2026. One post can go to several social accounts. To the person it is still one post, with a row per account. The words below live in `apps/web/lib` (`network-words.ts`, `schedule-actions.ts`, `post-rows.ts`, `composer-time.ts`, `social-accounts.ts`).
+
+| Say | Means | Never say |
+| --- | --- | --- |
+| Shared words | The words every chosen network posts, unless it has its own | base text, default copy |
+| Bluesky version, "Bluesky has its own words" | A network's own words for this post (the glossary's "version") | override, variant |
+
+| Where | Words |
+| --- | --- |
+| Account chips | Clear |
+| Counter, one per chosen network | Bluesky 12 over · LinkedIn 2,788 left |
+| Counter line of a network that is over and has no words of its own | Write a Bluesky version |
+| Mark on a network with its own words | Bluesky has its own words |
+| Before "Use the shared words again" | Use the shared words on Bluesky? The words you wrote for Bluesky will be lost. [Use the shared words] [Keep Bluesky's words] |
+| After it, with Undo | Bluesky posts the shared words again. |
+| Main button | Schedule on Bluesky and LinkedIn · Post now on LinkedIn · Bluesky (@name) when two accounts share a network |
+| Main button, no account chosen | Choose where to post |
+| A chosen account left out | Not scheduled: 12 characters over on Bluesky · Not scheduled: write something first |
+| Press with nothing chosen | Choose where to post. Nothing was scheduled. |
+| Press when every chosen account has a post already | This post is already scheduled on every account you chose. Nothing was changed. |
+| A chosen account with no post yet | Add to this post |
+| A failed row | Try again on LinkedIn, and under it: The Bluesky post will not be posted again. |
+| The whole post | Partly posted · Posted on Bluesky. Not posted on LinkedIn. |
+| After Move to drafts | Moved to drafts. The LinkedIn post had already started, so it stays. |
+| After Update post or Change time | The LinkedIn post had already started, so it keeps its words. · …so it keeps its time. |
+| An Undo that worked for some networks only | Builtiz couldn't undo this on every network. Open the post and schedule it again there. · Builtiz couldn't move every network back. Check the post's time. |
+| Under the time field | Earliest 2:05 PM |
+| Disconnect LinkedIn | Open "Permitted services" on LinkedIn (LinkedIn's own page, quoted as LinkedIn names it) |
+| While the browser goes to LinkedIn, told to screen readers too | Opening LinkedIn… |
+
 ## Before you open a pull request
 
 - New or changed words pass `pnpm check:copy` and use the glossary words.

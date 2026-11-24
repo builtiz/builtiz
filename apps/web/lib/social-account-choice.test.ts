@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KEPT_DRAFTS, readChoices, rememberChoice, withChoice } from './social-account-choice';
+import { KEPT_DRAFTS, readChoices, readLastSet, rememberChoice, rememberLastSet, withChoice } from './social-account-choice';
 
 const SA = '11111111-2222-4333-8444-555555555555';
 const OTHER = '99999999-2222-4333-8444-555555555555';
@@ -86,5 +86,43 @@ describe('the social accounts remembered for posts', () => {
     expect(first).toEqual({ last: SA, drafts: { [DRAFT]: SA } });
     expect(rememberChoice(blocked, 'acc-1', OTHER, DRAFT_2, first)).toEqual({ last: OTHER, drafts: { [DRAFT]: SA, [DRAFT_2]: OTHER } });
     expect(rememberChoice(null, 'acc-1', SA, DRAFT)).toEqual({ last: SA, drafts: { [DRAFT]: SA } });
+  });
+});
+
+describe('the set of social accounts chosen last (a post can go to several)', () => {
+  it('keeps the list, oldest choice first, beside the choices kept before', () => {
+    const store = storage();
+    rememberChoice(store, 'acc-1', SA, DRAFT);
+    expect(rememberLastSet(store, 'acc-1', [OTHER, SA])).toEqual([OTHER, SA]);
+    expect(readLastSet(store, 'acc-1')).toEqual([OTHER, SA]);
+    // The choices kept before stay as they were, and a later single choice keeps the list.
+    expect(readChoices(store, 'acc-1')).toEqual({ last: SA, drafts: { [DRAFT]: SA } });
+    rememberChoice(store, 'acc-1', OTHER, DRAFT_2);
+    expect(readLastSet(store, 'acc-1')).toEqual([OTHER, SA]);
+  });
+
+  it('reads the single id kept before as a list of one, in both old forms', () => {
+    const plain = storage();
+    plain.setItem('builtiz:social-account:acc-1', SA);
+    expect(readLastSet(plain, 'acc-1')).toEqual([SA]);
+    const older = storage();
+    older.setItem('builtiz:social-account:acc-1', JSON.stringify({ last: OTHER, drafts: {} }));
+    expect(readLastSet(older, 'acc-1')).toEqual([OTHER]);
+  });
+
+  it('an empty list is kept as a choice too (Clear), and anything that is not an id is dropped', () => {
+    const store = storage();
+    rememberChoice(store, 'acc-1', SA, null);
+    rememberLastSet(store, 'acc-1', []);
+    expect(readLastSet(store, 'acc-1')).toEqual([]);
+    store.setItem('builtiz:social-account:acc-1', JSON.stringify({ last: SA, drafts: {}, chosen: [OTHER, 'nope', 3, OTHER] }));
+    expect(readLastSet(store, 'acc-1')).toEqual([OTHER]);
+  });
+
+  it('with nobody signed in or a blocked store, nothing is read and the list still answers', () => {
+    expect(readLastSet(null, 'acc-1')).toEqual([]);
+    expect(readLastSet(storage(), null)).toEqual([]);
+    const blocked = { getItem: () => null, setItem: () => { throw new Error('full'); } };
+    expect(rememberLastSet(blocked, 'acc-1', [SA])).toEqual([SA]);
   });
 });

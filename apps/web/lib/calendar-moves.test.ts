@@ -10,7 +10,7 @@ const NEW = Date.parse('2026-11-25T17:00:00Z');
 
 const row: PostSummary = { id: 'p1', draftId: 'd1', title: '', excerpt: 'Hi', state: 'scheduled', publishAt: new Date(OLD).toISOString(), postedAt: null, network: 'test', socialAccount: null, url: null, problem: null, changed: false };
 const post = (more: Partial<Post> = {}): Post => ({ id: 'p1', draftId: 'd1', title: '', text: 'Hi', state: 'scheduled', publishAt: new Date(NEW).toISOString(), postedAt: null, network: 'test', socialAccount: null, url: null, problem: null, changed: false, ...more });
-const draft = (more: Partial<Draft> = {}): Draft => ({ id: 'd2', title: 'T', text: 'Words', revision: 4, createdAt: '', updatedAt: '', post: null, ...more });
+const draft = (more: Partial<Draft> = {}): Draft => ({ id: 'd2', title: 'T', text: 'Words', revision: 4, createdAt: '', updatedAt: '', versions: {}, socialAccountIds: [], posts: [], ...more });
 
 class Refused extends Error {
   constructor(readonly sentence: string) {
@@ -21,7 +21,7 @@ class Refused extends Error {
 function deps(api: Partial<ActionApi> = {}): ActionDeps {
   return {
     api: {
-      schedule: vi.fn(async () => ({ post: post(), existed: false })),
+      schedule: vi.fn(async () => ({ posts: [post()], existed: false })),
       update: vi.fn(),
       changeTime: vi.fn(async (_id: string, at: string) => post({ publishAt: at })),
       cancel: vi.fn(),
@@ -162,7 +162,7 @@ describe('a draft dropped on the Calendar', () => {
   it('refuses words that cannot be posted, and a draft already scheduled', async () => {
     const flush = async () => undefined;
     expect(await readDroppedDraft(async () => draft({ text: '  ' }), flush, 'd2')).toEqual({ ok: false, message: 'Write something first. Nothing was scheduled.' });
-    expect(await readDroppedDraft(async () => draft({ post: post() }), flush, 'd2')).toEqual({ ok: false, message: 'This draft is already scheduled. Nothing was changed.' });
+    expect(await readDroppedDraft(async () => draft({ posts: [post()] }), flush, 'd2')).toEqual({ ok: false, message: 'This draft is already scheduled. Nothing was changed.' });
     expect(await readDroppedDraft(async () => Promise.reject(new Error('offline')), flush, 'd2')).toEqual({ ok: false, message: "Builtiz couldn't open this draft. Nothing was scheduled. Try again." });
   });
 

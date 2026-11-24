@@ -8,11 +8,23 @@
  * someone else has signed in on the browser since.
  */
 
+import { SOCIAL_NETWORKS, type DraftVersions } from '@builtiz/contracts';
 import type { KeptText } from './draft-saver';
 import { ACCOUNT_KEY, KEPT_PREFIX, NOBODY } from './browser-keys';
 
 /** How long unsaved text is kept in the browser: 30 days. */
 const KEPT_FOR_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The networks' own words in kept text: only networks Builtiz knows, with words. Anything else reads as none. */
+export function keptVersions(value: unknown): DraftVersions {
+  const versions: DraftVersions = {};
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return versions;
+  for (const network of SOCIAL_NETWORKS) {
+    const words = (value as Record<string, unknown>)[network];
+    if (typeof words === 'string') versions[network] = words;
+  }
+  return versions;
+}
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -48,6 +60,8 @@ export function keptStore(account: string | null, storage: Storage | null, still
           id: typeof value.id === 'string' ? value.id : null,
           title: value.title,
           text: value.text,
+          // Kept before a network could have words of its own: it holds none.
+          versions: keptVersions(value.versions),
           revision: typeof value.revision === 'number' ? value.revision : null,
         };
       } catch {

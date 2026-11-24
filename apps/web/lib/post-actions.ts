@@ -5,6 +5,8 @@ import { toast } from 'sonner';
 import { createDraft, newId, readDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
+import { cancelDraft, updateDraftPosts } from './posts-api';
+import type { WholePostDeps } from './post-rows';
 import { cancelPost, changePostSocialAccount, changePostTime, readPost, restorePost, schedulePost, sentenceOf, settlePost, updatePost } from './posts-api';
 import { createMoveGuard, guardedMove, undoMove, type MoveScreen } from './calendar-moves';
 import { offerUndo } from './undo-offers';
@@ -16,7 +18,7 @@ import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
 import { alreadyScheduledSentence, changeAccountOnScreen, heldInsteadOfPosting, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, postingSoonWords, scheduledSentence, leavingSentence, updateAfterLeaving, type LeavingOffer, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
 import { theSession } from './session-store';
-import { openDraftPost, setOpenDraftPost } from './use-draft-saver';
+import { openDraftPosts, removeOpenDraftPosts, setOpenDraftPost } from './use-draft-saver';
 
 const UNDO_MS = UNDO_SECONDS * 1000;
 const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
@@ -46,9 +48,19 @@ export function actionsFor(owner: string | null): ActionDeps {
   };
 }
 
+/** The calls that act on a whole post (every account at once), bound to the account they are made for like `actionsFor`. */
+export function wholePostActionsFor(owner: string | null): WholePostDeps {
+  const deps = actionsFor(owner);
+  const whole = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
+    cancelDraft: (draftId: string) => cancelDraft(draftId, owner),
+    updateDraft: (draftId: string, revision: number) => updateDraftPosts(draftId, revision, owner),
+  });
+  return { ...deps, api: { ...whole, restore: deps.api.restore, changeTime: deps.api.changeTime } };
+}
+
 /** The draft is back in Drafts: its row is read once and put in its place. */
-async function backInDrafts(draftId: string, owner: string | null): Promise<void> {
-  setOpenDraftPost(draftId, null);
+async function backInDrafts(draftId: string, owner: string | null, postIds: readonly string[]): Promise<void> {
+  removeOpenDraftPosts(draftId, postIds);
   try {
     const draft = await ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { read: (id: string) => readDraft(id, owner) }).read(draftId);
     draftReturned(draft);
@@ -100,7 +112,7 @@ function undoToDrafts(post: Post, owner: string | null, said?: string): void {
     if (!result.ok) return failureToast(result.message);
     if (!stillTheirs(owner)) return;
     postRemoved(post.id, owner);
-    void backInDrafts(result.value.draftId, owner);
+    void backInDrafts(result.value.draftId, owner, [post.id]);
     if (said) say(said);
   });
 }
@@ -330,8 +342,9 @@ export function changeAccountShown(post: Post, account: Pick<SocialAccount, 'id'
  * so its pane shows what is true now (scheduled again, or still on hold because its time passed) without leaving it.
  */
 export async function rereadOpenPost(socialAccountId: string, owner: string | null): Promise<void> {
-  const open = openDraftPost();
-  if (!open || open.state !== 'on_hold' || open.socialAccount?.id !== socialAccountId) return;
+  // The open draft's post on that account, when it was on hold for it.
+  const open = openDraftPosts().find((post) => post.state === 'on_hold' && post.socialAccount?.id === socialAccountId);
+  if (!open) return;
   const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { read: (id: string) => readPost(id, owner) });
   try {
     changed(await api.read(open.id), owner);
@@ -399,7 +412,7 @@ export async function moveToDraftsWithUndo(postId: string, owner: string | null)
   }
   if (!stillTheirs(owner)) return false;
   postRemoved(postId, owner);
-  void backInDrafts(result.value.draftId, owner);
+  void backInDrafts(result.value.draftId, owner, [postId]);
   say('Moved to drafts.', {
     duration: UNDO_MS,
     action: {

@@ -23,7 +23,7 @@ import type { Draft, Post, PostSummary } from '@builtiz/contracts';
 import { dayOf, takenTimes, upcomingRange } from './calendar-dates';
 import { nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
 import { NotThisAccount } from './owned-work';
-import type { ScheduleInput } from './schedule-actions';
+import { postOn, type ScheduleInput } from './schedule-actions';
 import { EARLIEST_AHEAD_MS, whenWithCity } from './schedule-times';
 import { heldPastItsTime } from './social-accounts';
 
@@ -107,7 +107,7 @@ export interface MissedDeps {
   readUpcoming(from: number, to: number): Promise<readonly Pick<PostSummary, 'publishAt' | 'state'>[]>;
   /** The draft as it is saved now: the schedule call names its revision. */
   readDraft(draftId: string): Promise<Pick<Draft, 'revision'>>;
-  schedule(draftId: string, input: ScheduleInput): Promise<{ post: Post; existed: boolean }>;
+  schedule(draftId: string, input: ScheduleInput): Promise<{ posts: Post[]; existed: boolean }>;
   /** The sentence of a refusal, or `otherwise` when there was none (no answer). */
   sentenceOf(problem: unknown, otherwise: string): string;
   /** One post is scheduled again: the post on hold leaves the lists and the Calendar, and the new one is in them. */
@@ -167,7 +167,10 @@ export async function giveNewTimes(deps: MissedDeps, scope: MissedScope): Promis
       }
       // Taken from here on, whatever the answer: a call that got no answer may still have scheduled it.
       taken.push(at);
-      const { post } = await deps.schedule(held.draftId, { revision, publishAt: new Date(at).toISOString(), socialAccountId: held.socialAccount?.id ?? null });
+      const { posts } = await deps.schedule(held.draftId, { revision, publishAt: new Date(at).toISOString(), socialAccountId: held.socialAccount?.id ?? null });
+      // The draft's post on the held post's account: its other accounts' posts are not this press's.
+      const post = postOn(posts, held.socialAccount?.id ?? null);
+      if (!post) throw new Error('The schedule answer held no post on this account.');
       // The answer is the first account's: once another is signed in, it enters no list.
       if (!deps.stillTheirs()) return { kind: 'not_theirs' };
       deps.placed(held, post);

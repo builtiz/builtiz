@@ -19,6 +19,8 @@ export { shownName };
 
 /** Where a person makes an app password. Quoted in the form as Bluesky labels it. */
 export const APP_PASSWORDS_ADDRESS = 'https://bsky.app/settings/app-passwords';
+/** LinkedIn's own page of the apps a person allowed, where Builtiz can be removed on LinkedIn too. */
+export const PERMITTED_SERVICES_ADDRESS = 'https://www.linkedin.com/mypreferences/d/permitted-services';
 
 /** The fixed explanation of an app password (docs/ui-copy.md, "Where a technical word may appear"). */
 export const APP_PASSWORD_EXPLAINED = 'An app password is a separate password you make in Bluesky, under "App passwords" in its settings. Never enter your main Bluesky password here.';
@@ -274,7 +276,10 @@ export function postsAtDisconnect(
  * The question before a disconnect, which Builtiz cannot undo: the sign-in is deleted. An account that needs
  * reconnecting is not connected, so its second button never says "Keep connected".
  */
-export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'name' | 'network'> & Partial<Pick<SocialAccount, 'state'>>, scheduled: number | null | 'on_hold'): { title: string; body: string; tip: string; confirm: string; keep: string } {
+export function disconnectQuestion(
+  account: Pick<SocialAccount, 'handle' | 'name' | 'network'> & Partial<Pick<SocialAccount, 'state'>>,
+  scheduled: number | null | 'on_hold',
+): { title: string; body: string; tip: string; link: { label: string; href: string } | null; confirm: string; keep: string } {
   const name = RULES[account.network].name;
   const body =
     scheduled === 'on_hold'
@@ -286,7 +291,15 @@ export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'name
           : scheduled === 1
             ? 'Its 1 scheduled post will be on hold, not deleted. Connect it again to schedule it.'
             : `Its ${scheduled} scheduled posts will be on hold, not deleted. Connect it again to schedule them.`;
-  return { title: `Disconnect ${shownName(account)} on ${name}?`, body, tip: RULES[account.network].signIn === 'network-page' ? `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".` : 'If you only need a new app password, use Reconnect.', confirm: 'Disconnect', keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected' };
+  const ownPage = account.network === 'linkedin' ? { label: `Open "Permitted services" on ${name}`, href: PERMITTED_SERVICES_ADDRESS } : null;
+  return {
+    title: `Disconnect ${shownName(account)} on ${name}?`,
+    body,
+    tip: RULES[account.network].signIn === 'network-page' ? `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".` : 'If you only need a new app password, use Reconnect.',
+    link: ownPage,
+    confirm: 'Disconnect',
+    keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected',
+  };
 }
 
 /** The message after a disconnect. `handle`: the account as it is shown (`shownName`). */

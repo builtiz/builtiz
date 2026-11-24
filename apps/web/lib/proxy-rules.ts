@@ -15,7 +15,7 @@ const WORD = /^[A-Za-z0-9_-]{1,512}$/;
 export const CLIENT_HEADER = 'x-builtiz-client';
 export const CLIENT_HEADER_VALUE = 'web';
 
-export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+export type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 /**
  * What the proxy passes on from the browser's call: the signed-in person's cookie, where the call came from, the
@@ -62,6 +62,8 @@ const SOCIAL_ACCOUNT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "
 const CONNECT_NETWORKS = new Set(['bluesky']);
 /** The networks that sign people in on their own page: a start, and the return the network sends the browser to. */
 const SIGN_IN_PAGE_NETWORKS = new Set(['linkedin']);
+/** What a draft can be asked to do, and the one method each takes. All have a body. */
+const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', cancel: 'POST', update: 'POST', 'social-accounts': 'PUT' };
 /** What a post can be asked to do, each by POST. */
 const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
@@ -92,15 +94,16 @@ function route(method: string, path: string[]): Plan {
   const [area, ...rest] = path;
   if (area === 'drafts') {
     const [id, action, ...more] = rest;
-    const restoring = action === 'restore' && method === 'POST';
-    const scheduling = action === 'schedule' && method === 'POST';
-    if (more.length > 0 || (action !== undefined && !restoring && !scheduling) || (id !== undefined && !UUID.test(id))) return DRAFT_NOT_FOUND;
+    // A whole post's calls, each by its one method: Schedule, Undo of a delete, Move to drafts, Update post, and
+    // where it posts (the social accounts ticked).
+    const named = action !== undefined && DRAFT_ACTIONS[action] === method;
+    if (more.length > 0 || (action !== undefined && !named) || (id !== undefined && !UUID.test(id))) return DRAFT_NOT_FOUND;
     if (!id) {
       if (method === 'GET') return { kind: 'forward', path: '/api/drafts', hasBody: false, search: 'drafts-list' };
       if (method === 'POST') return { kind: 'forward', path: '/api/drafts', hasBody: true, search: 'none' };
       return DRAFT_NOT_FOUND;
     }
-    if (restoring || scheduling) return { kind: 'forward', path: `/api/drafts/${id}/${action}`, hasBody: true, search: 'none' };
+    if (named) return { kind: 'forward', path: `/api/drafts/${id}/${action}`, hasBody: true, search: 'none' };
     if (method === 'GET' || method === 'DELETE') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: false, search: 'none' };
     if (method === 'PATCH') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: true, search: 'none' };
     return DRAFT_NOT_FOUND;

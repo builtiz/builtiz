@@ -1,13 +1,29 @@
 /** Calls to the posts API (Schedule, the Scheduled and Posted lists, Change time, Update post, Move to drafts) and the account's time zone. */
 
-import { isPost, isPostCounts, isPostPage, isPostRange, type Post, type PostCounts, type PostPage, type PostRange, type PostSummary, type PostView } from '@builtiz/contracts';
+import {
+  isMovedToDrafts,
+  isPost,
+  isPostCounts,
+  isPostPage,
+  isPostRange,
+  isScheduled,
+  isUpdatedPosts,
+  type MovedToDrafts,
+  type Post,
+  type PostCounts,
+  type PostPage,
+  type PostRange,
+  type PostSummary,
+  type PostView,
+  type UpdatedPosts,
+} from '@builtiz/contracts';
 import { ACCOUNT_HEADER, ApiProblem } from './drafts-api';
 import type { ScheduleInput } from './schedule-actions';
 import { currentAccount } from './current-account';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
 
-export type { Post, PostPage, PostRange, PostSummary, PostView };
+export type { MovedToDrafts, Post, PostPage, PostRange, PostSummary, PostView, UpdatedPosts };
 
 /**
  * The API refused, and said why in a sentence. The API's refusals about posts are already plain words
@@ -59,13 +75,22 @@ async function readAs<T>(response: Response, hasShape: (value: unknown) => value
 }
 
 /**
- * Schedule: the approval of a draft at its saved `revision`. `existed` is true when Schedule had been pressed before.
- * `socialAccountId` is always in the call: an id, or null for the test network (lib/schedule-actions.ts).
+ * Schedule: the approval of a draft at its saved `revision`, on the social accounts named (`socialAccountIds`, or
+ * the older single `socialAccountId`, null for the test network). Answers every live post of the draft after the
+ * press. `existed` is true when every account named already had a live post: nothing was scheduled now.
  */
-export async function schedulePost(draftId: string, input: ScheduleInput, account?: string | null): Promise<{ post: Post; existed: boolean }> {
+export async function schedulePost(draftId: string, input: ScheduleInput, account?: string | null): Promise<{ posts: Post[]; existed: boolean }> {
   const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
-  return { post: await readAs(response, isPost), existed: response.status === 200 };
+  return { posts: (await readAs(response, isScheduled)).posts, existed: response.status === 200 };
 }
+
+/** Move to drafts for the whole post: every account still waiting. Those that started or posted stay, in `kept`. Undo restores each id in `canceled`. */
+export const cancelDraft = async (draftId: string, account?: string | null): Promise<MovedToDrafts> =>
+  readAs(await send(`drafts/${draftId}/cancel`, { method: 'POST' }, account), isMovedToDrafts);
+
+/** Update post for the whole post: every post still scheduled takes the draft's words at `revision` for its own network. */
+export const updateDraftPosts = async (draftId: string, revision: number, account?: string | null): Promise<UpdatedPosts> =>
+  readAs(await send(`drafts/${draftId}/update`, { method: 'POST', body: { revision } }, account), isUpdatedPosts);
 
 /** One page of a list. `search`: only posts whose words or title hold these words; `total` still counts the whole list. */
 export async function listPosts(view: PostView, after: string | null = null, account?: string | null, search = ''): Promise<PostPage> {

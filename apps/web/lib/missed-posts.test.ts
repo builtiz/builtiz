@@ -47,10 +47,10 @@ function setUp(rows: PostSummary[], more: Partial<MissedDeps> & { clock?: { now:
     readDraft: vi.fn(async (draftId: string) => ({ revision: draftId.length })),
     schedule: vi.fn(async (draftId, input) => {
       if (!('publishAt' in input)) throw new Error('a time is always sent');
-      sent.push({ draftId, revision: input.revision, at: Date.parse(input.publishAt), sentAt: clock.now, socialAccountId: input.socialAccountId });
+      sent.push({ draftId, revision: input.revision, at: Date.parse(input.publishAt), sentAt: clock.now, socialAccountId: "socialAccountId" in input ? input.socialAccountId : null });
       clock.now += more.perCallMs ?? 0;
-      const post: Post = { ...row(`new-${draftId}`, 0, { state: 'scheduled', problem: null, publishAt: input.publishAt, draftId }), text: 'Words' };
-      return { post, existed: false };
+      const post: Post = { ...row(`new-${draftId}`, 0, { state: 'scheduled', problem: null, publishAt: input.publishAt, draftId, socialAccount: 'socialAccountId' in input && input.socialAccountId ? { ...account, id: input.socialAccountId } : null }), text: 'Words' };
+      return { posts: [post], existed: false };
     }),
     sentenceOf: (problem, otherwise) => (problem instanceof Refused ? problem.sentence : otherwise),
     placed: (held, post) => void placed.push(`${held.id}>${post.id}`),
@@ -282,7 +282,7 @@ describe('one press for missed posts', () => {
     const schedule = deps.schedule;
     deps.schedule = vi.fn(async (draftId, input) => {
       const answer = await schedule(draftId, input);
-      return draftId === 'd-c' ? { ...answer, post: { ...answer.post, state: 'on_hold' as const, problem: 'needs_reconnecting' as const } } : answer;
+      return draftId === 'd-c' ? { ...answer, posts: answer.posts.map((post) => ({ ...post, state: 'on_hold' as const, problem: 'needs_reconnecting' as const })) } : answer;
     });
     const result = await giveNewTimes(deps, scope);
     expect(result).toMatchObject({ kind: 'given', total: 4, refusal: null, onHold: 'bluesky' });

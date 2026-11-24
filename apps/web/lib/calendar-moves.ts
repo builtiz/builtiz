@@ -12,7 +12,7 @@
 import type { Draft, Post, PostSummary } from '@builtiz/contracts';
 import type { ActionDeps, Place, Result } from './schedule-actions';
 import { NotThisAccount } from './owned-work';
-import { placed, refuseText } from './schedule-actions';
+import { placed, postOn, refuseText } from './schedule-actions';
 import { refuseTime } from './schedule-times';
 
 const NOTHING_CHANGED = 'Nothing was changed.';
@@ -129,7 +129,7 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
   try {
     await flush(id);
     const draft = await read(id);
-    if (draft.post) return { ok: false, message: 'This draft is already scheduled. Nothing was changed.' };
+    if (draft.posts.length > 0) return { ok: false, message: 'This draft is already scheduled. Nothing was changed.' };
     // Counted by the rules of the social account it will go to (the test network when none is connected).
     const words = refuseText(draft.text, place?.network ?? 'test');
     if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
@@ -140,11 +140,14 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
 }
 
 /** Schedule from the dialog: the draft's revision the dialog showed, at `at`, on the place the dialog named (null: the test network, sent as null). */
-export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number, place: Place | null = null): Promise<Result<{ post: Post; existed: boolean }>> {
+export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number, place: Place | null = null): Promise<Result<{ post: Post; posts: Post[]; existed: boolean }>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
   try {
-    return { ok: true, value: await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...placed(place) }) };
+    const { posts, existed } = await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...placed(place) });
+    const post = postOn(posts, place ? place.id : null) ?? posts[0];
+    if (!post) return { ok: false, message: `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.` };
+    return { ok: true, value: { post, posts, existed } };
   } catch (problem) {
     deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
