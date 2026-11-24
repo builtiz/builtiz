@@ -21,7 +21,7 @@ import { addressOf, backAddress, writeListAddress } from '../lib/calendar-addres
 import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { nextFreeTime } from '../lib/next-free-time';
-import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving, settleShown } from '../lib/post-actions';
+import { actionsFor, alreadyScheduled, changeAccountShown, changed as postChangedHere, copyToNewDraft, moveToDraftsWithUndo, postingSoon, postNowMessageShown, undoAboutToPost, scheduled, changeTimeWithUndo, dismissUnapplied, offerUpdateAfterLeaving, settleShown, watchPost } from '../lib/post-actions';
 import { useNow } from '../lib/use-now';
 import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
 import { aboutToPostLine, msUntilSoon, nextTimerWait, paneActions, placeAtPress, postNow, postPane, pressesMainButton, refuseText, scheduleDraft, scheduledSentence, unappliedOnLeaving, updateFromDraft, type ShownPlace } from '../lib/schedule-actions';
@@ -158,6 +158,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     arm();
     return () => window.clearTimeout(timer);
   }, [soonState, soonAt]);
+  // Its time came while this pane was open: read the post again until it is posted, so the pane says so by itself.
+  const watchedPost = draft.post;
+  useEffect(() => {
+    if (soon && watchedPost && watchedPost.state === 'scheduled') watchPost(watchedPost, owner);
+  }, [soon, watchedPost, owner]);
   // Edits the post does not have yet keep the row with Update post in view, even in the last seconds. A post its
   // network asked Builtiz to wait with is not posted "in a few seconds": its own line says what it waits for.
   const aboutToPost = soon && !offered.changed && !waitsForNetwork(post);

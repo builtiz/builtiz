@@ -142,16 +142,37 @@ export function postingSoon(post: Post, owner: string | null, after: AfterSchedu
     action: { label: 'Undo', onClick: () => undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS) },
     ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
+  watchPost(post, owner);
+}
+
+/** Posts being read again right now, so the pane, a Post now and the clock never run two loops for one post. */
+const watched = new Set<string>();
+
+/**
+ * Reads one post again, just after its time and then every few seconds, until it is posted, failed or on hold
+ * (lib/post-watch.ts), and shows the outcome in the pane, the lists and the Calendar. Used after Post now, and by
+ * a pane whose scheduled post's time has come while it was open: the lists read themselves slower, and the pane
+ * must not keep saying "Posting in a few seconds" with a button that no longer does anything.
+ */
+export function watchPost(post: Post, owner: string | null): void {
+  if (watched.has(post.id)) return;
+  watched.add(post.id);
   const screen = screenFor(owner);
   let tries = 0;
   const check = (known: Pick<Post, 'state' | 'publishAt' | 'problem'> | null) => {
     const wait = nextSettleCheck(known, Date.now(), tries);
-    if (wait === null) return;
+    if (wait === null) {
+      watched.delete(post.id);
+      return;
+    }
     window.setTimeout(() => {
       tries += 1;
       void screen.reread(post.id).then((row) => {
         // Null: moved to drafts by Undo. Undefined: no answer this time; asked again.
-        if (row === null || !stillTheirs(owner)) return;
+        if (row === null || !stillTheirs(owner)) {
+          watched.delete(post.id);
+          return;
+        }
         // Also while it is still scheduled, when its network asked Builtiz to wait: the pane says so at once.
         if (row && (row.state !== 'scheduled' || row.problem !== known?.problem || row.publishAt !== known?.publishAt)) {
           postChanged(row, false, owner);
