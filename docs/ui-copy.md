@@ -156,6 +156,15 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Under the time field | Earliest 2:05 PM |
 | Disconnect LinkedIn | Open "Permitted services" on LinkedIn (LinkedIn's own page, quoted as LinkedIn names it) |
 | While the browser goes to LinkedIn, told to screen readers too | Opening LinkedIn… |
+| Account chips, a chip whose account already has this post, pressed | LinkedIn already has this post. To take it off, move the post to drafts. |
+| Over a network's own words | Bluesky has its own words. Editing the shared words does not change them. [Use the shared words again] |
+| Told to screen readers when the words pass a limit | The words are over the limit of Bluesky. |
+| Preview, one per chosen account | Preview · …see more (LinkedIn's fold) · Bluesky does not show the rest: (for screen readers, before the words past 300) |
+| Post pane, a chosen account with no post yet | Not in this post yet [Add to this post] · Adding… |
+| After Schedule on several accounts, with Undo | Scheduled for Tue, Nov 24, 5:00 PM (Los Angeles time) on Bluesky and LinkedIn. |
+| After Post now on several accounts, with Undo | Posting on Bluesky and LinkedIn in 15 seconds. · On hold until you reconnect LinkedIn. |
+| Over posts about to be posted | Posting on Bluesky and LinkedIn in a few seconds. [Don't post] |
+| Drop dialog on the Calendar | This will post on Bluesky and LinkedIn. · LinkedIn waits on hold until you reconnect. |
 
 ## Before you open a pull request
 

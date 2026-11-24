@@ -4,7 +4,8 @@ import type { SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { Check, PencilLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type { ChipState } from '../lib/post-targets';
+import { lockedChipWords, type ChipState } from '../lib/post-targets';
+import { say } from '../lib/toasts';
 import { ownWordsMark } from '../lib/network-words';
 import { shownName } from '../lib/shown-name';
 import { AccountPicture } from './account-picture';
@@ -40,10 +41,10 @@ export function AccountChips({
             variant="secondary"
             size="sm"
             aria-pressed={pressed}
-            aria-disabled={locked || undefined}
             title={account.state === 'needs_reconnecting' ? `${network} · needs reconnecting` : network}
-            onClick={() => (locked ? undefined : onToggle(account))}
-            className={`h-8 max-w-full min-w-0 gap-1.5 rounded-full pr-2.5 pl-1 font-semibold pointer-coarse:h-11 aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:ring-2 aria-pressed:ring-primary aria-[pressed=false]:text-ink-secondary aria-disabled:cursor-default ${pressed ? '' : 'opacity-80'}`}
+            // A chip whose account already has this post stays on: pressed, it says why and how to take it off.
+            onClick={() => (locked ? say(lockedChipWords(network)) : onToggle(account))}
+            className="h-8 max-w-full min-w-0 gap-1.5 rounded-full pr-2.5 pl-1 font-semibold pointer-coarse:h-11 aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:ring-2 aria-pressed:ring-primary aria-[pressed=false]:text-ink-secondary"
           >
             <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="avatar" />
             <span className="sr-only">{`${network}, `}</span>

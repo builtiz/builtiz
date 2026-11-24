@@ -3,7 +3,7 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { chooseSocialAccounts } from './drafts-api';
-import type { Snapshot } from './draft-saver';
+import { chosenAccountsSaved, type Snapshot } from './draft-saver';
 import { browserStorage } from './kept-text';
 import { ownedBy } from './owned-work';
 import { createAccountChoice, type AccountChoice } from './post-targets';
@@ -19,7 +19,11 @@ import type { SocialAccountsState } from './social-accounts-store';
 export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phase' | 'exists' | 'id' | 'socialAccountIds'>, social: SocialAccountsState): { choice: AccountChoice; chosen: string[]; accounts: SocialAccount[] } {
   const [choice] = useState(() =>
     createAccountChoice({
-      send: (draftId, ids) => ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { send: (id: string, list: readonly string[]) => chooseSocialAccounts(id, list, owner) }).send(draftId, ids),
+      send: async (draftId, ids) => {
+        const saved = await ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { send: (id: string, list: readonly string[]) => chooseSocialAccounts(id, list, owner) }).send(draftId, ids);
+        // Opened again later from what this tab remembers, the draft shows this set.
+        chosenAccountsSaved(draftId, saved.socialAccountIds);
+      },
       remember: (ids) => void rememberLastSet(browserStorage(), owner, ids),
     }),
   );
@@ -46,8 +50,15 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
   useEffect(() => {
     if (ready) choice.accounts(social.accounts);
   }, [choice, ready, social.accounts]);
-  // Leaving sends the set that waits, so the next opening shows it.
-  useEffect(() => () => void choice.flush(), [choice]);
+  // Leaving (the screen, or the page) sends the set that waits, so the next opening shows it.
+  useEffect(() => {
+    const send = () => void choice.flush();
+    window.addEventListener('pagehide', send);
+    return () => {
+      window.removeEventListener('pagehide', send);
+      send();
+    };
+  }, [choice]);
   const accounts = chosen.flatMap((chosenId) => social.accounts.filter((account) => account.id === chosenId));
   return { choice, chosen, accounts };
 }

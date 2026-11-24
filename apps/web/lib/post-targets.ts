@@ -205,3 +205,8 @@ export function dropChoice<T extends Choosable>(saved: readonly string[], last: 
   const ids = startingChoice({ saved: saved.length > 0 ? saved : null, last, accounts });
   return ids.flatMap((id) => accounts.filter((account) => account.id === id));
 }
+
+/** Said when a locked chip is pressed: why it stays, and the way to take the account off. */
+export function lockedChipWords(networkName: string): string {
+  return `${networkName} already has this post. To take it off, move the post to drafts.`;
+}

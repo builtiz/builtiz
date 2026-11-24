@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Draft, DraftVersions, Post } from '@builtiz/contracts';
-import { createDraftSaver, forgetOpenedDrafts, type KeptText, type SaverDeps } from './draft-saver';
+import { chosenAccountsSaved, createDraftSaver, forgetOpenedDrafts, type KeptText, type SaverDeps } from './draft-saver';
 
 class Problem extends Error {
   constructor(readonly status: number) {
@@ -987,5 +987,16 @@ describe("a draft's chosen social accounts", () => {
     saver.change({ text: 'Hello' });
     await settle(800);
     expect(saver.snapshot().socialAccountIds).toEqual([]);
+  });
+});
+
+describe('a draft opened again from what this tab remembers', () => {
+  it('starts with the set of social accounts saved since it was read', async () => {
+    const first = setup();
+    first.server.put({ id: 'd3', text: 'Hi', socialAccountIds: [] });
+    await first.saver.open('d3');
+    chosenAccountsSaved('d3', ['a', 'b']);
+    const again = createDraftSaver({ api: first.server.api, kept: { read: () => null, write: () => undefined, clear: () => undefined }, newId: () => 'x', isNotFound: () => false, isConflict: () => false, storable: (t) => t, storedLength: (t) => t.length, textMax: 50 }, 'd3');
+    expect(again.snapshot().socialAccountIds).toEqual(['a', 'b']);
   });
 });

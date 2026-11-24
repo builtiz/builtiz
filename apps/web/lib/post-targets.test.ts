@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SocialAccount } from '@builtiz/contracts';
-import { chipStates, createAccountChoice, dropChoice, startingChoice, toggled, type ChoiceDeps } from './post-targets';
+import { chipStates, createAccountChoice, dropChoice, lockedChipWords, startingChoice, toggled, type ChoiceDeps } from './post-targets';
 
 const account = (id: string, more: Partial<SocialAccount> = {}): Pick<SocialAccount, 'id' | 'state'> => ({ id, state: 'connected', ...more });
 const SKY = account('sky');
@@ -214,5 +214,11 @@ describe('where a dropped draft goes', () => {
   it('its own set, else the set chosen last', () => {
     expect(dropChoice(['b'], ['a'], accounts).map((one) => one.id)).toEqual(['b']);
     expect(dropChoice([], ['a', 'c'], accounts).map((one) => one.id)).toEqual(['a']);
+  });
+});
+
+describe('a locked chip, pressed', () => {
+  it('says why it stays and how to take it off', () => {
+    expect(lockedChipWords('LinkedIn')).toBe('LinkedIn already has this post. To take it off, move the post to drafts.');
   });
 });

@@ -193,6 +193,15 @@ function remember(draft: Draft): void {
   if (opened.size > OPENED_MAX) opened.delete(opened.keys().next().value as string);
 }
 
+/**
+ * The draft's chosen social accounts were saved (PUT …/social-accounts, lib/post-targets.ts): a draft opened again
+ * from what this tab remembers starts with that set, not the one it had when it was last read.
+ */
+export function chosenAccountsSaved(draftId: string, ids: readonly string[]): void {
+  const cached = opened.get(draftId);
+  if (cached) opened.set(draftId, { ...cached, socialAccountIds: [...ids] });
+}
+
 /** For tests: forget every opened draft. */
 export function forgetOpenedDrafts(): void {
   opened.clear();

@@ -143,7 +143,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const networks = chosenNetworks(pressed);
   /** No account can be chosen and none is: the post goes to the test network, as before accounts existed. */
   const onTest = ready && pressed.length === 0 && connected === 0;
-  const counted = counters(onTest || pressed.length === 0 ? ['test'] : networks, words);
+  // No account chosen while some are connected: no counter until one is (the button says to choose).
+  const counted = counters(onTest ? ['test'] : networks, words);
   const pane = wholePane({ text, versions, posts });
   const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts });
   const planNow = mainButton({ chosen: pressed, connected, draft: words, now: true, posts });
@@ -176,7 +177,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     arm();
     return () => window.clearTimeout(timer);
   }, [soonAt]);
-  const soonPosts = useMemo(() => (soon && soonAt ? pane.waiting.filter((post) => post.publishAt === soonAt) : []), [pane.waiting, soon, soonAt]);
+  // Every waiting post whose time is here too (Post now gives each account its own second).
+  const soonPosts = useMemo(() => (soon ? pane.waiting.filter((post) => msUntilSoon(post, Date.now()) === 0) : []), [pane.waiting, soon]);
   // Their time came while this pane was open: read them again until they are posted, so the pane says so by itself.
   useEffect(() => {
     for (const post of soonPosts) watchPost(post, owner);
@@ -581,7 +583,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           busy={busy}
           refused={actionProblem !== null}
           scheduleLabel={busy ? 'Scheduling…' : plan.label}
-          postNowLabel={planNow.label}
+          postNowLabel={planNow.disabled && pressed.length === 0 ? 'Post now' : planNow.label}
           unusable={ready ? (plan.disabled ? (plan.description ?? plan.label) : null) : null}
           beside={
             pane.mode === 'schedule' && left.length > 0 && !plan.disabled ? (
@@ -600,7 +602,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       {/* The words, and beside them (under them on a narrow pane) the post as each network shows it. */}
       <div className="@container/compose flex-1">
         <div
-          className="mx-auto grid w-full max-w-column grid-cols-1 gap-8 px-5 py-8 sm:px-8 sm:py-10 @min-[60rem]/compose:max-w-none @min-[60rem]/compose:grid-cols-[minmax(0,40rem)_minmax(0,22rem)] @min-[60rem]/compose:justify-center"
+          className="mx-auto grid w-full max-w-column grid-cols-1 gap-8 px-5 py-8 sm:px-8 sm:py-10 @min-[52rem]/compose:max-w-[64rem] @min-[52rem]/compose:grid-cols-[minmax(0,1fr)_20rem]"
           // Command or Control with Enter, from the title or the text, presses the pane's main button (Schedule,
           // Update post), unless it is waiting or refused. Caught before the editor makes a new line.
           onKeyDownCapture={(event) => {
@@ -1024,7 +1026,7 @@ function ScheduleRow({
         </div>
       </div>
       {blocked && unusable !== scheduleLabel ? (
-        <p id={whyId} className="text-xs text-not-posted-foreground">
+        <p id={whyId} className="text-xs text-ink-secondary">
           {unusable}
         </p>
       ) : blocked ? (
