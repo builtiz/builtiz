@@ -336,6 +336,8 @@ export async function takeAccountOff(
   postRemoved(post.id, owner);
   screen.setPosts(screen.posts().filter((one) => one.id !== post.id));
   screen.unchoose();
+  // The last account taken off: the post is a draft again, in the Drafts list and its count.
+  if (screen.posts().length === 0) void backInDrafts(result.value.draftId, owner, [post.id]);
   say(takenOffWords(networkName), {
     duration: UNDO_MS,
     action: {

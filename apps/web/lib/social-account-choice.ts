@@ -1,9 +1,9 @@
 import { SOCIAL_ACCOUNT_PREFIX } from './browser-keys';
 
 /**
- * The social accounts a Builtiz account chose for its posts, kept in this browser under that account's own key:
- * the one chosen last (where a new post starts), and the one chosen for each draft (where that draft stays), for
- * the 200 drafts chosen for most recently. It holds only ids. It is read only for its own account, it stays after
+ * The social accounts a Builtiz account chose last, kept in this browser under that account's own key: the set a
+ * new post starts on (a draft's own set is in the API since 24 Nov). The single id kept before, and the per-draft
+ * choices of that time, are read as a set of one and dropped at the next write. It holds only ids. It is read only for its own account, it stays after
  * a sign-out, and an id that can no longer be chosen is ignored by the reader (`readLastSet`, whose ids
  * lib/post-targets.ts `startingChoice` checks). Plain code with tests (social-account-choice.test.ts).
  */
@@ -16,7 +16,7 @@ export interface Choices {
   drafts: Record<string, string>;
 }
 
-/** How many drafts keep a choice of their own (kept by the single chip before; read, never written now). */
+/** How many drafts' own choices are read (kept by the single chip before 24 Nov; never written now). */
 const KEPT_DRAFTS = 200;
 
 const ID = /^[0-9a-f-]{36}$/i;
@@ -82,8 +82,9 @@ export function rememberLastSet(storage: Store | null, account: string | null, i
   const chosen = [...new Set(ids.filter((id) => ID.test(id)))];
   if (!storage || !account) return chosen;
   try {
-    const { last, drafts } = readChoices(storage, account);
-    storage.setItem(keyOf(account), JSON.stringify({ last: chosen.at(-1) ?? last, drafts, chosen }));
+    // Only the set is written now; `drafts`, kept by the single chip before, is dropped at this write.
+    const { last } = readChoices(storage, account);
+    storage.setItem(keyOf(account), JSON.stringify({ last: chosen.at(-1) ?? last, chosen }));
   } catch {
     // A full or blocked store: the choice lasts for this screen only.
   }

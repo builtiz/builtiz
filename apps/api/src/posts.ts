@@ -4,7 +4,7 @@ import { overLimit, RULES } from '@builtiz/connectors/rules';
 import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { laneOf } from './lane.js';
-import { defaultFor, readConnected, readForNewPost } from './networks/social-accounts.js';
+import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 
 /**
@@ -506,7 +506,7 @@ export async function changeSocialAccount(
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, text: posts.text, publishAt: posts.publishAt })
+      .select({ status: posts.status, text: posts.text, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId })
       .from(posts)
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update');
@@ -526,7 +526,12 @@ export async function changeSocialAccount(
       .set({ socialAccountId: place.id, network: place.network, postKey: null, problem: null, notBefore: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')))
       .returning({ id: posts.id });
-    if (moved) await queue.schedulePublish(id, laneOf({ socialAccountId: place.id, accountId }), row.publishAt, executor);
+    if (moved) {
+      await queue.schedulePublish(id, laneOf({ socialAccountId: place.id, accountId }), row.publishAt, executor);
+      // The draft now goes to the new account, and no longer to the old one unless another of its posts is there.
+      await tx.insert(draftSocialAccounts).values({ draftId: draft.id, socialAccountId: place.id }).onConflictDoNothing();
+      if (row.socialAccountId && row.socialAccountId !== place.id) await unchooseIfUnused(tx, draft.id, row.socialAccountId);
+    }
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   });
 }

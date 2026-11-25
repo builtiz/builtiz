@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SocialAccount } from '@builtiz/contracts';
-import { chipPostWords, chipStates, createAccountChoice, dropChoice, lockedChipWords, startingChoice, takenOffWords, toggled, type ChoiceDeps } from './post-targets';
+import { chipPostWords, chipStates, createAccountChoice, dropChoice, lockedChipWords, openStep, startingChoice, takenOffWords, toggled, type ChoiceDeps } from './post-targets';
 
 const account = (id: string, more: Partial<SocialAccount> = {}): Pick<SocialAccount, 'id' | 'state'> => ({ id, state: 'connected', ...more });
 const SKY = account('sky');
@@ -239,5 +239,27 @@ describe('a chip whose account already has this post', () => {
       ['a', true, true, 'scheduled'],
       ['b', true, false, null],
     ]);
+  });
+});
+
+describe('opening the chips on a draft', () => {
+  const base = { opened: null, openedWith: null, startedNew: false, ready: true, exists: true, id: 'd1', saved: ['sky'], unsent: false };
+  it('waits for the draft and the accounts', () => {
+    expect(openStep({ ...base, ready: false })).toEqual({ kind: 'none' });
+    expect(openStep({ ...base, saved: null })).toEqual({ kind: 'none' });
+  });
+  it('opens a saved draft on its set, and a new one on nothing saved', () => {
+    expect(openStep(base)).toEqual({ kind: 'open', key: 'd1', draftId: 'd1', saved: ['sky'] });
+    expect(openStep({ ...base, exists: false, id: null, saved: null })).toEqual({ kind: 'open', key: 'new', draftId: null, saved: null });
+  });
+  it('keeps the chips of a new post when its first save gives it an id, also when that save came before the accounts', () => {
+    expect(openStep({ ...base, opened: 'new', saved: [] })).toEqual({ kind: 'saved', key: 'd1', draftId: 'd1', saved: [], openNewFirst: false });
+    expect(openStep({ ...base, startedNew: true, saved: [] })).toEqual({ kind: 'saved', key: 'd1', draftId: 'd1', saved: [], openNewFirst: true });
+  });
+  it("shows the API's set when another tab changed it and nothing waits here; never over a press not sent yet", () => {
+    const open = { ...base, opened: 'd1', openedWith: ['sky'] };
+    expect(openStep(open)).toEqual({ kind: 'none' });
+    expect(openStep({ ...open, saved: ['sky', 'linked'] })).toEqual({ kind: 'open', key: 'd1', draftId: 'd1', saved: ['sky', 'linked'] });
+    expect(openStep({ ...open, saved: ['sky', 'linked'], unsent: true })).toEqual({ kind: 'none' });
   });
 });

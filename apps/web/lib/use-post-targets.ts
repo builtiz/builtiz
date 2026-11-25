@@ -6,7 +6,7 @@ import { chooseSocialAccounts } from './drafts-api';
 import { chosenAccountsSaved, type Snapshot } from './draft-saver';
 import { browserStorage } from './kept-text';
 import { ownedBy } from './owned-work';
-import { createAccountChoice, type AccountChoice } from './post-targets';
+import { createAccountChoice, openStep, type AccountChoice } from './post-targets';
 import { theSession } from './session-store';
 import { readLastSet, rememberLastSet } from './social-account-choice';
 import type { SocialAccountsState } from './social-accounts-store';
@@ -16,8 +16,6 @@ import type { SocialAccountsState } from './social-accounts-store';
  * after the presses stop, bound to the account the draft was opened for), the set chosen last in this browser, and
  * the social accounts in memory. The chips only show `chosen`.
  */
-const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((one, index) => one === b[index]);
-
 export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phase' | 'exists' | 'id' | 'socialAccountIds'>, social: SocialAccountsState): { choice: AccountChoice; chosen: string[]; accounts: SocialAccount[] } {
   const [choice] = useState(() =>
     createAccountChoice({
@@ -40,30 +38,17 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
   const startedNew = useRef<boolean | null>(null);
   if (startedNew.current === null && phase === 'ready') startedNew.current = !exists;
   useEffect(() => {
-    if (!ready || phase !== 'ready') return;
-    if (exists && (!id || socialAccountIds === null)) return;
-    const key = exists ? id! : 'new';
-    const last = () => readLastSet(browserStorage(), owner);
-    if (opened.current === key) {
-      // Another tab changed this draft's set, and nothing waits to be sent here: show the API's set.
-      if (exists && socialAccountIds && openedWith.current && !sameIds(openedWith.current, socialAccountIds) && !choice.unsent()) {
-        openedWith.current = socialAccountIds;
-        choice.open({ draftId: id, saved: socialAccountIds, last: last(), accounts: social.accounts });
-      }
+    const step = openStep({ opened: opened.current, openedWith: openedWith.current, startedNew: !!startedNew.current, ready: ready && phase === 'ready', exists, id, saved: socialAccountIds, unsent: choice.unsent() });
+    if (step.kind === 'none') return;
+    const last = readLastSet(browserStorage(), owner);
+    opened.current = step.key;
+    openedWith.current = step.saved;
+    if (step.kind === 'saved') {
+      if (step.openNewFirst) choice.open({ draftId: null, saved: null, last, accounts: social.accounts });
+      choice.saved(step.draftId, step.saved);
       return;
     }
-    // A new post that just got its id keeps the chips as they are: the set shown is sent once the API has the draft.
-    // Also when its first save landed before the accounts were read: it still starts as a new post.
-    if ((opened.current === 'new' || (opened.current === null && startedNew.current)) && exists && id) {
-      if (opened.current === null) choice.open({ draftId: null, saved: null, last: last(), accounts: social.accounts });
-      opened.current = id;
-      openedWith.current = socialAccountIds;
-      choice.saved(id, socialAccountIds ?? []);
-      return;
-    }
-    opened.current = key;
-    openedWith.current = exists ? socialAccountIds : null;
-    choice.open({ draftId: exists ? id : null, saved: exists ? socialAccountIds : null, last: last(), accounts: social.accounts });
+    choice.open({ draftId: step.draftId, saved: step.saved, last, accounts: social.accounts });
   }, [choice, exists, id, owner, phase, ready, social.accounts, socialAccountIds]);
   // Accounts read again: any that can no longer be chosen leave the set shown.
   useEffect(() => {

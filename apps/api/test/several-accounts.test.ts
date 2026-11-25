@@ -569,3 +569,59 @@ describe('Move to drafts on a partly posted post', () => {
     expect(moved.kept).toEqual([]);
   });
 });
+
+/** The accounts the draft is chosen for, as stored, whatever their state. */
+const chosenOf = async (draftId: string) =>
+  (await handle.pool.query(`select social_account_id::text as id from draft_social_accounts where draft_id = $1 order by created_at, social_account_id`, [draftId])).rows.map(
+    (r: { id: string }) => r.id,
+  );
+
+describe('moving a post keeps the accounts the draft goes to true', () => {
+  it('a move from one account to another chooses the new one and drops the old one', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Moved');
+    const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    expectStatus(await person.agent.patch(`/api/posts/${post.id}`).send({ socialAccountId: linkedin }), 200);
+    expect(await chosenOf(made.id)).toEqual([linkedin]);
+    expect((await readDraft(person, made.id)).socialAccountIds).toEqual([linkedin]);
+  });
+
+  it('moving test network posts chooses the account, and Undo drops it again', async () => {
+    const person = await api.person();
+    const made = await draft(person, 'On the test network');
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: inAnHour() }), 201);
+    const skyId = (await reconnectBluesky(person)).account.id as string;
+    const moved = expectStatus(await person.agent.post(`/api/social-accounts/${skyId}/test-network-posts`), 200).body;
+    expect(await chosenOf(made.id)).toEqual([skyId]);
+    expectStatus(await person.agent.post(`/api/social-accounts/${skyId}/test-network-posts/undo`).send({ undo: moved.undo }), 200);
+    expect(await chosenOf(made.id)).toEqual([]);
+  });
+});
+
+describe('Update post for one post while a save lands', () => {
+  it('copies the words of the revision the person saw, never words saved meanwhile', async () => {
+    const { person, bluesky } = await personWithBoth();
+    const made = await draft(person, 'Approved words');
+    const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    const holder = await handle.pool.connect();
+    try {
+      await holder.query('begin');
+      const pid = (await holder.query('select pg_backend_pid() as pid')).rows[0].pid as number;
+      await holder.query('select 1 from posts where id = $1 for update', [post.id]);
+      const blockedBy = async (pids: number[]) =>
+        (await handle.pool.query(`select pid from pg_stat_activity where pg_blocking_pids(pid) && $1::int[]`, [pids])).rows.map((r: { pid: number }) => r.pid as number);
+      const updating = person.agent.post(`/api/posts/${post.id}/update`).send({ revision: made.revision }).then((answer) => answer);
+      const updater = await waitFor(async () => ((await blockedBy([pid])).length > 0 ? blockedBy([pid]) : undefined), 5_000);
+      let saved = false;
+      const saving = person.agent.patch(`/api/drafts/${made.id}`).send({ text: 'Newer words', revision: made.revision }).then((answer) => ((saved = true), answer));
+      await waitFor(async () => (saved || (await blockedBy(updater)).length > 0 ? true : undefined), 5_000);
+      await holder.query('rollback');
+      const [updated, save] = await Promise.all([updating, saving]);
+      expectStatus(save, 200);
+      if (updated.status === 200) expect((await row(post.id)).text).toBe('Approved words');
+      else expectStatus(updated, 409);
+    } finally {
+      holder.release();
+    }
+  });
+});

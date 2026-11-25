@@ -314,8 +314,11 @@ export function postRemoved(id: string, forAccount?: string | null): void {
   count(id, null, false);
   for (const view of VIEWS) {
     const list = state[view];
-    if (!list.posts.some((post) => post.id === id)) continue;
-    set(view, { posts: placeRow(list, view, id, null), total: list.total === null ? null : Math.max(0, list.total - 1) });
+    const row = list.posts.find((post) => post.id === id);
+    if (!row) continue;
+    // The total counts drafts, as the API does: another account of the same post still in this list keeps it.
+    const sibling = list.posts.some((post) => post.id !== id && post.draftId === row.draftId);
+    set(view, { posts: placeRow(list, view, id, null), total: list.total === null || sibling ? list.total : Math.max(0, list.total - 1) });
   }
 }
 

@@ -263,6 +263,17 @@ describe('the counts beside the lists', () => {
     stop();
   });
 
+  it("a list's total counts posts as people see them: one account of a post on several leaving keeps the total", async () => {
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60, { draftId: 'd1' }), row('b', 60, { draftId: 'd1' }), row('c', 120)], total: 2, next: null });
+    await flush();
+    store.postRemoved('a');
+    expect(s.list.total).toBe(2);
+    store.postRemoved('b');
+    expect(s.list.total).toBe(1);
+    s.unsubscribe();
+  });
+
   it('are read once more when the change is to one account of a post on several accounts', async () => {
     const stop = store.subscribeCountsForTest(() => undefined);
     countCalls[0]!({ scheduled: 1, posted: 0, failed: 0 });

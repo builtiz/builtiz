@@ -30,12 +30,47 @@ export function startingChoice(input: { saved: readonly string[] | null; last: r
   return accounts.filter((account) => account.state === 'connected').map((account) => account.id);
 }
 
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => id === b[index]);
+/** What the chips do when the open draft's state changes: nothing, open on a draft, or take the id a first save gave. */
+export type OpenStep =
+  | { kind: 'none' }
+  | { kind: 'open'; key: string; draftId: string | null; saved: readonly string[] | null }
+  | { kind: 'saved'; key: string; draftId: string; saved: readonly string[]; openNewFirst: boolean };
+
+/**
+ * The rules for opening the chips on a draft (`lib/use-post-targets.ts` only follows them):
+ * - Nothing until the draft and the accounts are read.
+ * - A new post that just got its id keeps the chips as they are (the set shown is sent once the API has the draft),
+ *   also when its first save landed before the accounts were read: it still starts as a new post.
+ * - Opened on a draft already: when another tab changed its set and nothing waits to be sent here, the API's set shows.
+ */
+export function openStep(input: {
+  opened: string | null;
+  openedWith: readonly string[] | null;
+  startedNew: boolean;
+  ready: boolean;
+  exists: boolean;
+  id: string | null;
+  saved: readonly string[] | null;
+  unsent: boolean;
+}): OpenStep {
+  const { opened, openedWith, startedNew, ready, exists, id, saved, unsent } = input;
+  if (!ready) return { kind: 'none' };
+  if (exists && (!id || saved === null)) return { kind: 'none' };
+  const key = exists ? id! : 'new';
+  if (opened === key) {
+    if (exists && saved && openedWith && !sameSet(openedWith, saved) && !unsent) return { kind: 'open', key, draftId: id, saved };
+    return { kind: 'none' };
+  }
+  if ((opened === 'new' || (opened === null && startedNew)) && exists && id) return { kind: 'saved', key: id, draftId: id, saved: saved ?? [], openNewFirst: opened === null };
+  return { kind: 'open', key, draftId: exists ? id : null, saved: exists ? saved : null };
+}
+
 /** The set after a chip is pressed: added at the end (the newest choice), or taken away. */
 export function toggled(chosen: readonly string[], id: string): string[] {
   return chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id];
 }
 
-const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => id === b[index]);
 
 export interface ChoiceDeps {
   /** PUT …/social-accounts: replaces the draft's whole set. */

@@ -177,6 +177,10 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | A Calendar block or list row on more accounts than fit | +2 (the names in the title, and for screen readers) · its "…" is named "More for {title} on Bluesky (@a) and LinkedIn" |
 | A Calendar block of the accounts that did not post, beside ones that did | Posted on Bluesky. Not posted on LinkedIn. |
 | API, moving a post to an account the post is already on | This post is already on that account. Nothing was changed. |
+| API, versions it cannot read | Builtiz couldn't read the versions. Send `versions` as an object with a network's words, like `{ "bluesky": "…" }`, or `null` to use the shared words. Nothing was saved. |
+| A post on hold, or posting, with words newer than its own | This post is on hold with its earlier text. Your changes are not in it. · Builtiz is posting the earlier text. Your changes were not added. |
+| Save state of a waiting post with edits not in it | Edits saved · post not updated |
+| Copy to a new draft did not work | Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again. |
 | API, a list of accounts with one not connected | One of those social accounts is not connected. Nothing was saved. · …Nothing was scheduled. |
 
 ## Before you open a pull request

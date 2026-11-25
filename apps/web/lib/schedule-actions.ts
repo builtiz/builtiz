@@ -22,9 +22,9 @@ import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE } fr
 export { FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE };
 
 /**
- * What Schedule and Post now send: the saved revision, when, and where. `socialAccountId` is always sent: the
- * social account the screen showed, or null when it showed the test network. It is never left out, so the API
- * never chooses a place the screen did not name; when the accounts changed meanwhile, the API refuses.
+ * What Schedule and Post now send: the saved revision, when, and where: `socialAccountIds`, the accounts the chips
+ * showed (empty for the test network), or `socialAccountId` from older callers. Where is never left out, so the API
+ * never chooses a place the screen did not name; an account no longer connected is refused.
  */
 export type ScheduleInput = ({ revision: number; publishAt: string } | { revision: number; now: true }) & ({ socialAccountId: string | null } | { socialAccountIds: string[] });
 

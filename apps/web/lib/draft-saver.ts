@@ -57,7 +57,11 @@ export function versionChange(saved: DraftVersions, typed: DraftVersions): Versi
 /** Where a post goes: its social account, or the test network. A newer post there takes the place of an older one. */
 const placeOf = (post: Pick<Post, 'socialAccount'>) => post.socialAccount?.id ?? 'test';
 
-/** The order posts were first seen in this tab: a post made later is seen later. */
+/**
+ * The order posts were first seen in this tab. A post this tab made, or read with the ones before it, is seen after
+ * them; an older post first seen later (another tab's, read late) would count as newer, which is safe here: a post is
+ * only ever replaced on its own place, and the API keeps one live post per place.
+ */
 const postOrder = new Map<string, number>();
 let postsSeen = 0;
 function orderOf(id: string): number {

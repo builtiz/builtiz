@@ -10,7 +10,7 @@ import {
   type Problem,
   type Secrets,
 } from '@builtiz/connectors';
-import { inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
+import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
@@ -409,6 +409,19 @@ export async function readForNewPost(db: Database | TxDatabase, accountId: strin
   return row;
 }
 
+/** Takes a social account off a draft's chosen ones, unless a live post of the draft still goes there. */
+export async function unchooseIfUnused(tx: TxDatabase, draftId: string, socialAccountId: string): Promise<void> {
+  await tx
+    .delete(draftSocialAccounts)
+    .where(
+      and(
+        eq(draftSocialAccounts.draftId, draftId),
+        eq(draftSocialAccounts.socialAccountId, socialAccountId),
+        sql`not exists (select 1 from posts p where p.draft_id = ${draftId} and p.social_account_id = ${socialAccountId} and p.status <> 'canceled')`,
+      ),
+    );
+}
+
 /**
  * "Post them on Bluesky": the account's scheduled posts that go to the test network are set to post on this
  * social account, at their own times. Only posts still scheduled move. Each gets a job in its new lane, in the
@@ -435,8 +448,12 @@ export async function adoptTestPosts(
           sql`not exists (select 1 from posts other where other.draft_id = posts.draft_id and other.social_account_id = ${account.id} and other.status <> 'canceled')`,
         ),
       )
-      .returning({ id: posts.id, at: sql<Date>`greatest(${posts.publishAt}, ${posts.notBefore})` });
+      .returning({ id: posts.id, draftId: posts.draftId, at: sql<Date>`greatest(${posts.publishAt}, ${posts.notBefore})` });
     for (const post of moved) await queue.schedulePublish(post.id, account.id, new Date(post.at), executor);
+    // Each draft moved now goes to this account, as if the person had chosen it.
+    if (moved.length > 0) {
+      await tx.insert(draftSocialAccounts).values(moved.map((post) => ({ draftId: post.draftId, socialAccountId: account.id }))).onConflictDoNothing();
+    }
     return { kind: 'done' as const, moved: moved.length, postIds: moved.map((post) => post.id) };
   });
 }
@@ -454,8 +471,11 @@ export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'sched
       .update(posts)
       .set({ socialAccountId: null, network: 'fake', postKey: null, problem: null, notBefore: null })
       .where(and(eq(posts.accountId, accountId), eq(posts.socialAccountId, id), eq(posts.status, 'scheduled'), inArray(posts.id, postIds)))
-      .returning({ id: posts.id, publishAt: posts.publishAt });
-    for (const post of back) await queue.schedulePublish(post.id, accountId, post.publishAt, executor);
+      .returning({ id: posts.id, draftId: posts.draftId, publishAt: posts.publishAt });
+    for (const post of back) {
+      await queue.schedulePublish(post.id, accountId, post.publishAt, executor);
+      await unchooseIfUnused(tx, post.draftId, id);
+    }
     return back.length;
   });
 }

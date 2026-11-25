@@ -39,7 +39,11 @@ export interface MovedToDrafts {
   draftId: string;
   /** The ids of the posts moved back to drafts. Undo restores each. */
   canceled: string[];
-  /** The posts that could not be stopped (posting, checking or posted), as they are now. */
+  /**
+   * Every live post of the draft that was not moved back, as it is now: posting, checking or posted; failed, when
+   * another post of the draft is posting, checking or posted (it stays in Failed), or while a send whose reply was
+   * lost could still turn out posted; on hold, only in that same case.
+   */
   kept: Post[];
 }
 

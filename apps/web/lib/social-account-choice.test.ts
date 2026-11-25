@@ -11,14 +11,14 @@ function storage() {
 }
 
 describe('the set of social accounts chosen last (a post can go to several)', () => {
-  it('keeps the list, oldest choice first, beside the choices kept before', () => {
+  it('keeps the list, oldest choice first, and drops the per-draft choices nothing reads any more', () => {
     const store = storage();
     // Kept by the single chip before a post could go to several accounts.
     store.setItem('builtiz:social-account:acc-1', JSON.stringify({ last: SA, drafts: { [DRAFT]: SA } }));
     expect(rememberLastSet(store, 'acc-1', [OTHER, SA])).toEqual([OTHER, SA]);
     expect(readLastSet(store, 'acc-1')).toEqual([OTHER, SA]);
-    // The choices kept before stay as they were.
-    expect(readChoices(store, 'acc-1').drafts).toEqual({ [DRAFT]: SA });
+    // Per-draft choices are no longer read: a draft's set is in the API now.
+    expect(readChoices(store, 'acc-1').drafts).toEqual({});
     expect(readLastSet(storage(), 'acc-2')).toEqual([]);
   });
 

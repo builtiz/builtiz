@@ -115,13 +115,6 @@ export const readPost = async (id: string, account?: string | null) => readAs(aw
 export const changePostTime = async (id: string, publishAt: string, account?: string | null, ifPublishAt?: string) =>
   readAs(await send(`posts/${id}`, { method: 'PATCH', body: ifPublishAt ? { publishAt, ifPublishAt } : { publishAt } }, account), isPost);
 
-/** Changes where a scheduled post goes: to another of the account's connected social accounts. */
-export const changePostSocialAccount = async (id: string, socialAccountId: string, account?: string | null) =>
-  readAs(await send(`posts/${id}`, { method: 'PATCH', body: { socialAccountId } }, account), isPost);
-
-export const updatePost = async (id: string, revision: number, account?: string | null) =>
-  readAs(await send(`posts/${id}/update`, { method: 'POST', body: { revision } }, account), isPost);
-
 const isMoved = (value: unknown): value is { draftId: string } =>
   typeof value === 'object' && value !== null && typeof (value as { draftId?: unknown }).draftId === 'string';
 

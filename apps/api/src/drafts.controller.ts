@@ -45,7 +45,7 @@ type VersionChange = Partial<Record<SocialNetwork, string | null>>;
 /** Reads `versions`: a network's own words, or `null` to post the shared words there again. */
 function parseVersions(value: unknown): VersionChange | undefined {
   if (value === undefined) return undefined;
-  const send = 'Send `versions` as an object with a network’s words, like `{ "bluesky": "…" }`, or `null` to use the shared words.';
+  const send = "Send `versions` as an object with a network's words, like `{ \"bluesky\": \"…\" }`, or `null` to use the shared words.";
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new BadRequestException(`Builtiz couldn't read the versions. ${send} Nothing was saved.`);
   const versions: VersionChange = {};
   for (const [network, text] of Object.entries(value)) {
