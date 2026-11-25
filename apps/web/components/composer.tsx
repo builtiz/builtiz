@@ -5,7 +5,7 @@ import { ArrowLeft, Ellipsis, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { UNDO_SECONDS, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
@@ -18,11 +18,9 @@ import { offerUndo } from '../lib/delete-draft';
 import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
-import { backAddress, writeListAddress } from '../lib/calendar-address';
-import { dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
-import { useCalendarRange } from '../lib/calendar-store';
+import { addressOf, backAddress, writeListAddress } from '../lib/calendar-address';
+import { dayOf } from '../lib/calendar-dates';
 import { targetsChanged } from '../lib/calendar-moves';
-import { nextFreeTime } from '../lib/next-free-time';
 import { markedParts } from '../lib/posted-text';
 import {
   actionsFor,
@@ -33,14 +31,13 @@ import {
   moveWholeToDraftsWithUndo,
   offerWholeUpdateAfterLeaving,
   postingSoonAll,
-  postNowMessageShown,
   scheduledAll,
   takeAccountOff,
   undoAllAboutToPost,
   updateWholeShown,
   watchPost,
 } from '../lib/post-actions';
-import { aboutToPostAll, wholeLeavingOffer, wholePane } from '../lib/post-rows';
+import { wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
 import { chosenNetworks, counters, FIT_AGAIN, limitLine, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
@@ -53,6 +50,8 @@ import {
   leftOutOf,
   notGoingWords,
   nowGoesTo,
+  addedWords,
+  paintNetworks,
   onlyWords,
   onWords,
   pressNetwork,
@@ -66,25 +65,25 @@ import {
   type LastOn,
 } from '../lib/network-rail';
 import { LONG_MS } from '../lib/toast-time';
-import { useNow } from '../lib/use-now';
 import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
-import { addToPostOffer, addToPostWhen, mainButton, msUntilSoon, nextTimerWait, postsMade, pressesMainButton, scheduleWhatFits, whatFits, type TargetAccount } from '../lib/schedule-actions';
+import { addToPostOffer, addToPostWhen, mainButton, msUntilSoon, nextTimerWait, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForNetwork, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
 import { say } from '../lib/toasts';
 import { usePostTargets } from '../lib/use-post-targets';
-import { type LocalTime } from '../lib/schedule-times';
-import { timeFields, unappliedWords } from '../lib/composer-time';
 import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
-import { Input } from '@/components/ui/input';
-import { PostPreviews, type PreviewItem } from './composer-preview';
+import { LinkCard, PostPreviews, type PreviewItem } from './composer-preview';
+import { useSavedChoiceRail } from './saved-choices';
 import { NetworkIcon } from './network-mark';
 import { NetworkRail, RailFirstUse, RailWaiting, type Dock, type RailActions } from './network-rail';
 import { AccountChip, QuietLink } from './network-rail-panels';
 import { RailDivider } from './rail-divider';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
+import { CheckDialog, ScheduleBar, SettledBar } from './schedule-bar';
+import { Badge } from '@/components/ui/badge';
+import { CANCELED, checkPlan, choiceOnceSettled, networksOf, settledOf, settledSaid, settledWords, typingIn, undoKey, type Settled } from '../lib/schedule-bar';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
 
@@ -175,8 +174,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // No account chosen while some are connected: no counter until one is (the button says to choose).
   const counted = counters(onTest ? ['test'] : networks, words);
   const pane = wholePane({ text, versions, posts });
-  const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts });
-  const left = whatFits(pressed, words, posts).left;
+  // Nothing connected where one can be: the button connects one (`canConnect`); a local build keeps the test network.
+  const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts, canConnect: social.turnedOn });
   const addable = addToPostOffer(posts, pressed).filter((account): account is SocialAccount => 'avatarUrl' in account);
   /** What the press compares with: the accounts the chips showed. */
   const shownTargets = useRef<TargetAccount[]>([]);
@@ -230,6 +229,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     },
     [railToast, targets.choice],
   );
+  /** Saved choices and "Last post": chips under the count, "Save this choice" beside All and None. */
+  const savedChoices = useSavedChoiceRail({ accounts: social.accounts, chosen: targets.chosen, ready, choose: chooseWithUndo, lineFor });
 
   // The rail's width is the person's, kept in this browser for the account (it holds only a number).
   const [railAsked, setRailAsked] = useState(() => {
@@ -291,12 +292,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // Edits the posts do not have yet keep the row with Update post in view, even in the last seconds. A post its
   // network asked Builtiz to wait with is not posted "in a few seconds": its own row says what it waits for.
   const aboutToPost = soonPosts.length > 0 && !pane.changed && !soonPosts.some((post) => waitsForNetwork(post));
-  const soonLine = aboutToPostAll(soonPosts, soonPosts.some((post) => postNowMessageShown(post.id)));
   const [copying, setCopying] = useState(false);
   // Where the keyboard goes after Schedule and after Move to drafts: the pane's main button, else its date field.
   const mainButtonRef = useRef<HTMLButtonElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
-  const dateField = useRef<HTMLInputElement>(null);
+  const dateField = useRef<HTMLButtonElement>(null);
   const focusMain = useCallback(() => (mainButtonRef.current ?? dateField.current ?? titleField.current)?.focus(), []);
   // A refusal about the words is about the words as they were: new typing clears it.
   useEffect(() => setActionProblem(null), [text, versions]);
@@ -304,14 +304,74 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // "Add to this post" at the post's own time, or now (lib/schedule-actions.ts `addToPostWhen`).
   /** What the message after Schedule or Post now offers: "Write another", in Write or in the Calendar's panel. */
   const writeAnother = useCallback(() => (panel ? panel.onNew() : router.push('/drafts/new')), [panel, router]);
-  /** The post is made: over the Calendar the panel closes; in Write the list shows Scheduled, with this post selected. */
+  /**
+   * The post is made, and the bar at the foot says so: over the Calendar the panel stays ("See it on the Calendar"
+   * closes it onto the post's card); in Write the list shows Scheduled, with this post selected. A new draft's pane
+   * stays the same pane (its address changes without a new screen), so the settled bar and its keyboard stay.
+   */
   const afterScheduling = useCallback(
     (post: Post) => {
-      if (panel) return panel.onScheduled(post);
-      router.replace(`/drafts/${post.draftId}?view=scheduled`, { scroll: false });
+      if (panel) return;
+      const address = `/drafts/${post.draftId}?view=scheduled`;
+      if (draftId) router.replace(address, { scroll: false });
+      else window.history.replaceState(null, '', address);
     },
-    [panel, router],
+    [draftId, panel, router],
   );
+
+  // The settled bar (lib/schedule-bar.ts): after Schedule or Post now there is no message; the bar says what happened.
+  /** The posts the last Post now here made: past their time the bar says Posting, then Posted. */
+  const [madeHere, setMadeHere] = useState<string[]>([]);
+  /** "Change the time" pressed: the fields come back with "Keep this time". */
+  const [retiming, setRetiming] = useState(false);
+  /** Read aloud once, right after a press: what happened and where the way back is. */
+  const [barSaid, setBarSaid] = useState('');
+  /** The choice before the press: the left-out networks are un-chosen once settled, and the way back puts them back. */
+  const settleBefore = useRef<string[] | null>(null);
+  const railNow = useRef<typeof rail>([]);
+  railNow.current = rail;
+  /** Where the keyboard goes once the bar has changed: "Write another" after a press, the main button after the way back. */
+  const focusNext = useRef<'another' | 'main' | null>(null);
+  const anotherRef = useRef<HTMLButtonElement>(null);
+  const settle = useCallback(
+    (made: readonly Post[], at: number | 'now', accountZone: string) => {
+      const going = made.filter((post) => post.state !== 'on_hold');
+      if (going.length === 0) return;
+      const next = choiceOnceSettled(targets.choice.chosen(), railNow.current, lastOn.current);
+      lastOn.current = next.last;
+      settleBefore.current = next.before;
+      if (next.chosen.length !== next.before.length) targets.choice.set(next.chosen);
+      setRetiming(false);
+      setMadeHere(at === 'now' ? going.map((post) => post.id) : []);
+      const said: Settled = at === 'now' ? { kind: 'posting', at: Math.max(...going.map((post) => Date.parse(post.publishAt))), networks: networksOf(going) } : { kind: 'scheduled', at, networks: networksOf(going) };
+      setBarSaid(settledSaid(said, accountZone, Date.now()));
+      focusNext.current = 'another';
+    },
+    [targets.choice],
+  );
+  /** The check before Schedule and Post now: open while it holds the time asked for. */
+  const [check, setCheck] = useState<{ at: number | 'now' } | null>(null);
+  /** What the bar at the foot says now, or null when it shows the date, the time and the buttons. */
+  const settled = settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming, posts, madeHere, now: Date.now() });
+  const settledKind = settled?.kind ?? null;
+  // Once the bar has changed, the keyboard goes where the press asked: "Write another", or the button that came back.
+  useEffect(() => {
+    const where = focusNext.current;
+    if (!where) return;
+    const target = where === 'another' ? anotherRef.current : settledKind === null ? (mainButtonRef.current ?? dateField.current) : null;
+    if (!target) return;
+    focusNext.current = null;
+    target.focus();
+  }, [settledKind]);
+  /** Unschedule and Cancel post put back what was chosen before the press. */
+  const unsettle = useCallback(() => {
+    const before = settleBefore.current;
+    settleBefore.current = null;
+    if (before) targets.choice.set(before);
+    setMadeHere([]);
+    setRetiming(false);
+    focusNext.current = 'main';
+  }, [targets.choice]);
 
   /**
    * One press: Schedule at `at` the date and time fields show, or Post now (`'now'`), on the accounts the chips show
@@ -343,13 +403,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const made = postsMade(all, result.value.targets);
       // A failed post or one on hold on an account sent again is set aside by the API for the new one.
       const replaced = before.filter((post) => !isLive(post) && !all.some((one) => one.id === post.id)).map((post) => post.id);
+      // The pane's own press settles the bar instead of a message (lib/schedule-bar.ts); "Add to this post" and
+      // "Try again" keep theirs, since the bar does not speak of one account.
+      const quiet = !only;
       if (result.value.existed || made.length === 0) alreadyScheduledAll(all, owner);
-      else if (now) postingSoonAll(made, all, owner, { writeAnother, replaced, left: result.value.left });
-      else scheduledAll(made, all, accountZone, owner, { writeAnother, replaced, left: result.value.left });
+      else if (now) postingSoonAll(made, all, owner, { writeAnother, replaced, left: result.value.left, quiet });
+      else scheduledAll(made, all, accountZone, owner, { writeAnother, replaced, left: result.value.left, quiet });
+      if (!only && made.length > 0 && !result.value.existed) settle(made, at, accountZone);
       if (!only && made[0]) afterScheduling(made[0]);
       return null;
     },
-    [afterScheduling, connected, owner, saver, targets.choice, writeAnother, zone.saved],
+    [afterScheduling, connected, owner, saver, settle, targets.choice, writeAnother, zone.saved],
   );
 
   /** The blue button (or Post now): Schedule on what fits, at the time the fields show. */
@@ -360,12 +424,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setScheduling(true);
       const problem = await press(at);
       setScheduling(false);
-      if (problem) return setActionProblem(problem);
-      // The keyboard goes to the button that shows now, not to the page.
-      if (!panel) requestAnimationFrame(focusMain);
+      setCheck(null);
+      if (problem) setActionProblem(problem);
     },
-    [focusMain, panel, press, scheduling],
+    [press, scheduling],
   );
+
 
   /** A pressed chip whose account's post still waits: that account comes off this post, with Undo. */
   const onTakeOff = useCallback(
@@ -449,15 +513,65 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     };
   }, [saver]);
 
-  const onMoveToDrafts = useCallback(() => {
-    const id = saver.snapshot().id;
-    if (!id) return;
+  const [backBusy, setBackBusy] = useState(false);
+  const onMoveToDrafts = useCallback(
+    (words: 'move' | 'unschedule' = 'move') => {
+      const id = saver.snapshot().id;
+      if (!id || backBusy) return;
+      setActionProblem(null);
+      setBackBusy(true);
+      void moveWholeToDraftsWithUndo(id, owner, words).then((moved) => {
+        setBackBusy(false);
+        if (!moved) return;
+        unsettle();
+        // The keyboard goes to the Schedule button that comes back, not to the page.
+        requestAnimationFrame(focusMain);
+      });
+    },
+    [backBusy, focusMain, owner, saver, unsettle],
+  );
+
+  /** "Cancel post" while Post now counts down: every post about to go back to drafts, nothing posted. */
+  const onCancelPost = useCallback(() => {
+    const going = soonPosts.length > 0 ? soonPosts : posts.filter((post) => madeHere.includes(post.id) && post.state === 'scheduled');
+    if (going.length === 0) return;
     setActionProblem(null);
-    void moveWholeToDraftsWithUndo(id, owner).then((moved) => {
-      // The keyboard goes to the Schedule button that comes back, not to the page.
-      if (moved) requestAnimationFrame(focusMain);
-    });
-  }, [focusMain, owner, saver]);
+    undoAllAboutToPost(going, owner, CANCELED);
+    unsettle();
+  }, [madeHere, owner, posts, soonPosts, unsettle]);
+  /** The way back the settled bar offers: Unschedule, or Cancel post while it counts down. */
+  const settledBack = settled?.kind === 'scheduled' ? () => onMoveToDrafts('unschedule') : onCancelPost;
+
+  // Command or Control with Z unschedules or cancels while the bar is settled: never while typing in a field or the
+  // words, and never under a dialog or a menu.
+  const backKey = useRef(settledBack);
+  backKey.current = settledBack;
+  const backOffered = settled !== null && settledWords(settled, zone.shown, Date.now()).back !== null;
+  useEffect(() => {
+    if (!backOffered) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !undoKey(event) || event.repeat) return;
+      if (typingIn(event.target as HTMLElement | null) || document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"]')) return;
+      event.preventDefault();
+      backKey.current();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [backOffered]);
+
+  /** "See it on the Calendar": over the Calendar the panel closes onto the post's card; from Write, the Calendar's week of that day. */
+  const onCalendar = useCallback(() => {
+    const first = posts.find((post) => post.state !== 'failed') ?? posts[0];
+    if (!first) return;
+    if (panel) return panel.onScheduled(first);
+    router.push(addressOf('week', dayOf(Date.parse(first.publishAt), zone.shown)));
+  }, [panel, posts, router, zone.shown]);
+
+  /** "Connect a social account": the connect form over this post, or the Social accounts screen when several networks are offered. */
+  const onConnect = useCallback(() => {
+    if (social.offered.length === 1) openConnectForm(null, social.offered[0]);
+    else router.push(SOCIAL_ACCOUNTS);
+  }, [router, social.offered]);
 
   const onCopy = useCallback(async () => {
     if (copying) return;
@@ -579,6 +693,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       lastOn.current = next.last;
       const changed = next.chosen.length !== before.length || next.chosen.some((id) => !before.includes(id));
       if (changed) chooseWithUndo(next.chosen, onlyWords(network));
+    },
+    onPaint: (marks, on) => {
+      const next = paintNetworks(targets.choice.chosen(), rail, marks, on, lastOn.current);
+      lastOn.current = next.last;
+      anchor.current = marks.at(-1) ?? anchor.current;
+      if (next.changed.length === 0) return;
+      chooseWithUndo(next.chosen, on ? addedWords(next.changed.length, lineFor(next.chosen)) : next.chosen.length === 0 ? GOES_NOWHERE : notGoingWords(next.changed));
     },
     onPostWithout: () => {
       const next = withoutLeftOut(targets.choice.chosen(), rail, lastOn.current);
@@ -764,7 +885,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       onChoose={solo ? null : () => setRailMode('choose')}
       problem={previewProblem}
       solo={solo}
-      // Stage B: the link card goes here (`extra`).
+      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} />}
     />
   );
 
@@ -936,7 +1057,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           onDock={setDock}
           actions={railActions}
           below={waitsLines}
-          // Stage B: `saved` (the "Saved choices" chips) and `saveAction` ("Save this choice") go here.
+          {...savedChoices}
         />
         </TabsContent>
       </Tabs>
@@ -956,8 +1077,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           </Link>
         </Button>
         <div className="flex flex-wrap items-center justify-end gap-2">
+          {/* Settled: the state of the post, in its own colour (lilac while it waits, green once posted). */}
+          {settled && saveState === 'saved' ? (
+            <Badge variant={settled.kind === 'posted' ? 'posted' : 'scheduled'}>{settledWords(settled, zone.shown, Date.now()).pill}</Badge>
+          ) : null}
           {/* Seen, not read aloud: it changes on every pause in typing. A save that fails is announced by its notice. */}
-          <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
+          <span className={settled && saveState === 'saved' ? 'hidden' : 'flex items-center gap-1.5 whitespace-nowrap text-muted-foreground'}>
             {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
             {saveState === 'saving' || saveState === 'unsaved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" /> : null}
             {saveState === 'saving' ? 'Saving…' : null}
@@ -977,7 +1102,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={onMoveToDrafts}>Move to drafts</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onMoveToDrafts()}>Move to drafts</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
@@ -1172,20 +1297,23 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           </span>
         </aside>
       </div>
-      {/* When it posts, and the buttons: from 640 px up in view at the foot of the window, as the last step after the words. */}
-      {aboutToPost ? (
-        <div role="status" data-compose-bar className="z-10 rounded-b-2xl border-t bg-card text-ink-secondary sm:sticky sm:bottom-0">
-          <div className="mx-auto flex w-full max-w-column flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-3 sm:px-8">
-            <span>{soonLine.words}</span>
-            {soonLine.stop ? (
-              <Button variant="secondary" size="sm" onClick={() => undoAllAboutToPost(soonPosts, owner)}>
-                Don't post
-              </Button>
-            ) : null}
-          </div>
-        </div>
+      {/* When it posts, and the buttons, pinned at the foot. After Schedule or Post now the bar itself says what happened. */}
+      {settled ? (
+        <SettledBar
+          settled={settled}
+          zone={zone.shown}
+          backBusy={backBusy}
+          onBack={settledBack}
+          onCalendar={onCalendar}
+          onWriteAnother={writeAnother}
+          onRetime={() => {
+            setRetiming(true);
+            requestAnimationFrame(() => dateField.current?.focus());
+          }}
+          anotherRef={anotherRef}
+        />
       ) : pane.mode === 'schedule' || pane.mode === 'update' ? (
-        <ScheduleRow
+        <ScheduleBar
           key={firstWaiting ? `${firstWaiting.id} ${firstWaiting.publishAt}` : 'new'}
           placeWords={placeWords}
           zone={zone.shown}
@@ -1197,21 +1325,60 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           scheduleLabel={busy ? 'Scheduling…' : plan.label}
           unusable={ready ? (plan.disabled ? (plan.description ?? plan.label) : null) : null}
           quietWhy={plan.quiet}
-          wide=""
+          postNow={!plan.connect}
+          connect={ready && plan.connect}
+          retiming={retiming}
           onBlocked={() => {
             // A press that cannot send answers by taking the keyboard to what is missing: a network's mark, or the words.
             const where = pressed.length === 0 && connected > 0 ? document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"], [data-account-chip]') : document.querySelector<HTMLElement>('[data-lexical-editor]');
             where?.focus();
           }}
-          beside={pane.mode === 'schedule' && left.length > 0 && !plan.disabled ? <LeftOutLine left={left} /> : null}
           buttonRef={mainButtonRef}
           dateRef={dateField}
-          onSchedule={(at) => void scheduleAt(at)}
-          onPostNow={() => void scheduleAt('now')}
-          onUpdate={onUpdate}
+          onCheck={(at) => {
+            setActionProblem(null);
+            // The test network of a local build has no networks to list: it schedules at once, as before.
+            if (plan.testNetwork) return void scheduleAt(at);
+            setCheck({ at });
+          }}
+          onConnect={onConnect}
+          onUpdate={async (at) => {
+            const problem = await onUpdate(at);
+            // Updated: the bar settles again on the post's time.
+            if (!problem && !wholePane(saver.snapshot()).changed) {
+              focusNext.current = 'another';
+              setRetiming(false);
+            }
+            return problem;
+          }}
+          onKeepTime={() => {
+            focusNext.current = 'another';
+            setRetiming(false);
+          }}
+          onUnschedule={() => onMoveToDrafts('unschedule')}
           chosen={chosenTime}
         />
       ) : null}
+      <CheckDialog
+        open={check !== null}
+        plan={checkPlan(plan.targets, rail)}
+        at={check?.at ?? 'now'}
+        zone={zone.shown}
+        busy={scheduling}
+        onConfirm={() => check && void scheduleAt(check.at)}
+        onClose={() => {
+          setCheck(null);
+          requestAnimationFrame(focusMain);
+        }}
+        onSeeFixes={() => {
+          setCheck(null);
+          seeFixes();
+        }}
+      />
+      {/* Read once, right after Schedule or Post now: what happened, and where the way back is. */}
+      <span role="status" className="sr-only">
+        {barSaid}
+      </span>
     </Section>
   );
 }
@@ -1225,241 +1392,6 @@ function WaitsLine({ account }: { account: SocialAccount }) {
       <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={going || undefined} onClick={() => openConnectForm(account.id)}>
         {going ? leavingWords(account.network) : 'Reconnect'}
       </Button>
-    </div>
-  );
-}
-
-/** Beside the button: the chosen accounts it leaves out, and why, with the one-click fix where there is one. */
-function LeftOutLine({ left }: { left: { reason: string }[] }) {
-  // Two accounts on one network are left out for one reason: said once.
-  const reasons = [...new Set(left.map((row) => row.reason))];
-  return (
-    <span className="flex flex-col gap-1">
-      {reasons.map((reason) => (
-        <span key={reason} className="text-xs text-not-posted-foreground">
-          {reason}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/**
- * When the post posts, always in view: a date field and a time field in the account's zone, and one button. For a
- * new draft they start on the time a suggested time in the Calendar asked for, or the next open time
- * (lib/next-free-time.ts) over the posts of the next 30 days, fixed once those are read, and the blue button names
- * where it posts ("Schedule on Bluesky and LinkedIn"). For a post that waits they show its time, and one button,
- * "Update post", puts whatever changed into every waiting post (the words, the time, or both), with a line beside
- * it that says what is not in the post yet. A time that cannot be used is said under the fields, and the button is
- * neutral until it is fixed; under the time field, the earliest time Builtiz takes now. What the fields show and
- * refuse is plain code (lib/composer-time.ts).
- */
-function ScheduleRow({
-  zone,
-  askedAt,
-  post,
-  placeWords,
-  wordsChanged,
-  busy,
-  refused,
-  scheduleLabel,
-  unusable,
-  quietWhy,
-  wide,
-  onBlocked,
-  beside,
-  buttonRef,
-  dateRef,
-  onSchedule,
-  onPostNow,
-  onUpdate,
-  chosen,
-}: {
-  zone: string;
-  askedAt: number | null;
-  /** The first waiting post, or null for a draft not scheduled yet. */
-  post: Pick<Post, 'publishAt'> | null;
-  /** One line under the fields: where the post will appear when the button cannot say it (the test network). */
-  placeWords: string;
-  /** True when the draft's words differ from a waiting post's. */
-  wordsChanged: boolean;
-  busy: boolean;
-  refused: boolean;
-  /** The blue button's words, from lib/schedule-actions.ts `mainButton`. */
-  scheduleLabel: string;
-  /** Why nothing can be sent (no account chosen, every chosen network over): the button is neutral and says why. */
-  unusable: string | null;
-  /** True when the reason is plain on screen already (no words yet): said to screen readers only, so nothing moves. */
-  quietWhy: boolean;
-  /** Classes that widen the bar with the words when a preview sits beside them. */
-  wide: string;
-  /** A press while nothing can be sent. */
-  onBlocked: () => void;
-  /** Beside the button: the accounts it leaves out. */
-  beside: ReactNode;
-  buttonRef: Ref<HTMLButtonElement>;
-  dateRef: Ref<HTMLInputElement>;
-  onSchedule: (at: number) => void;
-  /** Post now: posted a few seconds after the press, with Undo until then. Not offered for a waiting post. */
-  onPostNow: () => void;
-  /** Update post: the words, and the time when `at` is one. Answers a sentence when the time was not changed. */
-  onUpdate: (at: number | null) => Promise<string | null>;
-  /** Told the time the fields ask for while it differs from the post's and can be used; null otherwise. */
-  chosen: { current: number | null };
-}) {
-  const now = useNow();
-  const today = dayOf(now, zone);
-  const { from, to } = useMemo(() => upcomingRange(today, zone), [today, zone]);
-  const upcoming = useCalendarRange(from, to);
-  /** What the person typed in the fields. Until they do, the fields follow the offered time (or the post's). */
-  const [typed, setTyped] = useState<LocalTime | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [pressed, setPressed] = useState(false);
-  const timeRef = useRef<HTMLInputElement>(null);
-  const dateId = useId();
-  const timeId = useId();
-  const noteId = useId();
-  const earliestId = useId();
-  const whyId = useId();
-  const besideId = useId();
-  // The next open time is worked out once, when the upcoming posts are known, and never moves under the person.
-  const offered = useRef<number | null>(null);
-  if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
-
-  const fields = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed, problem, zone, now });
-  chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
-  const waiting = fields.shown === null;
-  const shown = fields.shown ?? { date: '', time: '' };
-  const unapplied = { words: !!post && wordsChanged, time: fields.timeChanged };
-  const pending = unappliedWords(unapplied);
-  const type = (next: LocalTime) => {
-    setTyped(next);
-    setProblem(null);
-    setPressed(false);
-  };
-
-  const press = async () => {
-    if (busy || waiting) return;
-    if (!post && unusable) return onBlocked();
-    const asked = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed: true, problem: null, zone, now: Date.now() });
-    if (asked.refusal || asked.at === null) {
-      setPressed(true);
-      // The keyboard goes to the field to change.
-      timeRef.current?.focus();
-      return;
-    }
-    if (!post) return onSchedule(asked.at);
-    setProblem(await onUpdate(asked.timeChanged ? asked.at : null));
-  };
-
-  const label = post ? (busy ? 'Updating…' : 'Update post') : scheduleLabel;
-  const blocked = !post && unusable !== null;
-  // The bar's height, for the page's scroll padding (app/globals.css): a refusal or a left-out line makes it taller.
-  const bar = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = bar.current;
-    if (!element || typeof ResizeObserver === 'undefined') return;
-    const root = document.documentElement;
-    const observer = new ResizeObserver(() => root.style.setProperty('--compose-bar', `${Math.ceil(element.getBoundingClientRect().height)}px`));
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-      root.style.removeProperty('--compose-bar');
-    };
-  }, []);
-  // While there are no words, the buttons look ready: a press takes the keyboard to the words (the reason is told
-  // to screen readers). Only a reason a person must act on (nothing fits, nothing chosen) turns them quiet.
-  const quietBlock = blocked && quietWhy;
-  const looksBlocked = blocked && !quietWhy;
-  return (
-    // At the foot of the window from 640 px up; on a phone it follows the words, so it never covers a third of the screen.
-    <div ref={bar} data-compose-bar className="z-10 rounded-b-2xl border-t bg-card sm:sticky sm:bottom-0">
-    {/* The same left edge as the words above. */}
-    <div className={`mx-auto flex w-full max-w-column flex-col gap-2 px-5 py-3 sm:px-8 ${wide}`}>
-      {looksBlocked && unusable !== scheduleLabel ? (
-        <p id={whyId} className="text-xs text-ink-secondary">
-          {unusable}
-        </p>
-      ) : blocked ? (
-        <span id={whyId} className="sr-only">
-          {unusable}
-        </span>
-      ) : null}
-      {beside ? <div id={besideId}>{beside}</div> : null}
-      {/* Always there, so a refusal that appears while typing is read when the reader is free, and one after a press at once. */}
-      <p aria-live={pressed ? 'assertive' : 'polite'} className={fields.refusal ? 'text-xs font-semibold text-not-posted-foreground' : 'sr-only'}>
-        {fields.refusal}
-      </p>
-      <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-        <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor={dateId} className="text-xs font-semibold text-ink-secondary">
-            Date
-          </label>
-          <Input ref={dateRef} id={dateId} type="date" value={shown.date} required disabled={waiting} className="w-auto" aria-describedby={noteId} onChange={(event) => type({ ...shown, date: event.target.value })} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor={timeId} className="text-xs font-semibold text-ink-secondary">
-            Time
-          </label>
-          <Input
-            ref={timeRef}
-            id={timeId}
-            type="time"
-            step={300}
-            value={shown.time}
-            required
-            disabled={waiting}
-            className="w-auto"
-            aria-invalid={fields.refusal ? true : undefined}
-            aria-describedby={`${earliestId} ${noteId}`}
-            onChange={(event) => type({ ...shown, time: event.target.value })}
-          />
-        </div>
-        {/* The quiet button first, the blue one last, at the right: where the eye ends. One press each; a second waits. */}
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {pending ? <span className="text-xs text-needs-you-foreground">{pending}</span> : null}
-          {/* Quiet beside the blue button: posts in a few seconds to the same accounts, with Undo until then. */}
-          {!post ? (
-            <Button
-              variant="secondary"
-              className="h-10 pointer-coarse:h-11 aria-disabled:opacity-50"
-              aria-disabled={busy || looksBlocked}
-              aria-describedby={blocked ? whyId : undefined}
-              onClick={() => (busy ? undefined : blocked ? onBlocked() : onPostNow())}
-            >
-              Post now
-            </Button>
-          ) : null}
-          {!post || pending ? (
-            <Button
-              ref={buttonRef}
-              data-main-action
-              data-refused={fields.refusal || refused || looksBlocked ? '' : undefined}
-              variant={!fields.refusal && !refused && !looksBlocked ? 'default' : 'secondary'}
-              // The label names where it posts: it wraps rather than cutting those names off on a phone.
-              className="h-auto min-h-10 max-w-full py-2 text-left whitespace-normal pointer-coarse:min-h-11"
-              aria-disabled={busy || waiting || looksBlocked}
-              aria-describedby={[blocked ? whyId : null, beside ? besideId : null].filter(Boolean).join(' ') || undefined}
-              aria-keyshortcuts="Control+Enter Meta+Enter"
-              title="Ctrl+Enter, or Command+Enter on a Mac"
-              data-quiet-block={quietBlock ? '' : undefined}
-              onClick={() => void press()}
-            >
-              <span>{label}</span>
-            </Button>
-          ) : null}
-        </div>
-      </div>
-      <p className="text-xs text-ink-secondary">
-        <span id={noteId}>
-          {fields.note} {placeWords}
-        </span>{' '}
-        {/* The earliest time Builtiz takes now, so a time too soon is never a surprise. */}
-        <span id={earliestId} className="text-muted-foreground">
-          {fields.earliest}
-        </span>
-      </p>
-    </div>
     </div>
   );
 }

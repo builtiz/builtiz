@@ -1,6 +1,6 @@
 import type { Post, PostSocialAccount } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { aboutToPostAll, addRow, allAlike, changeWholeTime, keptWords, refusedWords, wholeLeavingOffer, wholePane, movedWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
+import { aboutToPostAll, addRow, allAlike, changeWholeTime, keptWords, refusedWords, wholeLeavingOffer, wholePane, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
 const LATER = Date.parse('2026-11-22T17:00:00Z');
@@ -134,6 +134,8 @@ describe('Move to drafts, for the whole post', () => {
     expect(result).toEqual({ ok: true, value: { draftId: 'd1', canceled: ['p-sky'], kept: [post(LINKED, { state: 'posting' })] } });
     expect(movedWholeWords(result.ok ? result.value : { draftId: 'd1', canceled: [], kept: [] })).toBe('Moved to drafts. LinkedIn was already posting, so its post was not moved.');
     expect(movedWholeWords({ draftId: 'd1', canceled: ['a', 'b'], kept: [] })).toBe('Moved to drafts.');
+    // The same action, pressed as "Unschedule" in the open post's bar.
+    expect(unscheduledWholeWords({ draftId: 'd1', canceled: ['a', 'b'], kept: [] })).toBe('Unscheduled. Nothing was posted.');
   });
 
   it('says why each kept post stayed: posted, still posting, or failed (never "already posting" for a failed one)', () => {

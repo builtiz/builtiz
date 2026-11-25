@@ -251,25 +251,45 @@ export interface MainButton {
   /** True when the reason is plain on screen already (no words yet): it is not shown as a line, so nothing moves under the pointer. */
   quiet: boolean;
   targets: TargetAccount[];
-  /** True when no social account is connected: the post goes to the test network, as before accounts existed. */
+  /** True when no social account is connected and none can be (a local or test build): the post goes to the test network, as before accounts existed. */
   testNetwork: boolean;
+  /** True when no social account is connected yet but one can be: the button opens the connect form, and there is no Post now. */
+  connect: boolean;
 }
 
-/** The blue button of a draft not scheduled yet: it names where it posts, and only what fits. */
-export function mainButton(input: { chosen: readonly TargetAccount[]; connected: number; draft: { text: string; versions: Snapshot['versions'] }; now: boolean; posts?: readonly Pick<Post, 'state' | 'socialAccount'>[] }): MainButton {
+/** Each network of some accounts once, in their order. */
+const networksOfAccounts = (accounts: readonly TargetAccount[]) => [...new Set(accounts.map((account) => account.network))];
+
+/** Where the button posts: a network's name when it is one, else "2 networks". It never names more than one. */
+function buttonWhere(accounts: readonly TargetAccount[]): string {
+  const networks = networksOfAccounts(accounts);
+  return networks.length === 1 ? RULES[networks[0]!].name : `${networks.length} networks`;
+}
+
+/**
+ * The blue button of a draft not scheduled yet: it says where it posts by the one count of networks ("Schedule on
+ * 2 networks", "Schedule on Bluesky"), and only what fits. `canConnect`: social accounts can be connected here (the
+ * API has network keys). With none connected the button then opens the connect form; without, a local or test
+ * build posts to the test network as before.
+ */
+export function mainButton(input: { chosen: readonly TargetAccount[]; connected: number; draft: { text: string; versions: Snapshot['versions'] }; now: boolean; posts?: readonly Pick<Post, 'state' | 'socialAccount'>[]; canConnect?: boolean }): MainButton {
   const plain = input.now ? 'Post now' : 'Schedule';
+  const base = { description: null, quiet: false, testNetwork: false, connect: false };
   if (input.chosen.length === 0) {
-    return input.connected > 0
-      ? { label: 'Choose where to post', disabled: true, description: null, quiet: false, targets: [], testNetwork: false }
-      : { label: plain, disabled: false, description: null, quiet: false, targets: [], testNetwork: true };
+    if (input.connected > 0) return { ...base, label: 'Choose where to post', disabled: true, targets: [] };
+    if (input.canConnect) return { ...base, label: CONNECT_ACCOUNT, disabled: false, targets: [], connect: true };
+    return { ...base, label: plain, disabled: false, targets: [], testNetwork: true };
   }
   const { targets, left } = whatFits(input.chosen, input.draft, input.posts);
   if (targets.length === 0 && left.length > 0 && left.every((row) => row.reason === WRITE_FIRST)) {
-    return { label: `${plain} on ${targetNames(left.map((row) => row.account))}`, disabled: true, description: WRITE_FIRST, quiet: true, targets, testNetwork: false };
+    return { ...base, label: `${plain} on ${buttonWhere(left.map((row) => row.account))}`, disabled: true, description: WRITE_FIRST, quiet: true, targets };
   }
-  if (targets.length === 0) return { label: plain, disabled: true, description: left[0]?.reason ?? null, quiet: false, targets, testNetwork: false };
-  return { label: `${plain} on ${targetNames(targets)}`, disabled: false, description: null, quiet: false, targets, testNetwork: false };
+  if (targets.length === 0) return { ...base, label: plain, disabled: true, description: left[0]?.reason ?? null, targets };
+  return { ...base, label: `${plain} on ${buttonWhere(targets)}`, disabled: false, targets };
 }
+
+/** The main button while no social account is connected and one can be. */
+export const CONNECT_ACCOUNT = 'Connect a social account';
 
 /** A press when every chosen account already has a live post: nothing is sent. */
 export const ALREADY_ON_EVERY_ACCOUNT = 'This post is already scheduled or posted on every account you chose. Nothing was changed.';

@@ -57,12 +57,14 @@ describe('what fits', () => {
 });
 
 describe('the main button names where it posts', () => {
-  const button = (chosen: TargetAccount[], text: string, more: { connected?: number; now?: boolean; versions?: object } = {}) =>
-    mainButton({ chosen, connected: more.connected ?? 2, draft: words(text, more.versions ?? {}), now: more.now ?? false });
+  const button = (chosen: TargetAccount[], text: string, more: { connected?: number; now?: boolean; versions?: object; canConnect?: boolean } = {}) =>
+    mainButton({ chosen, connected: more.connected ?? 2, draft: words(text, more.versions ?? {}), now: more.now ?? false, canConnect: more.canConnect });
 
-  it('by network, and the account in brackets when two accounts share a network', () => {
-    expect(button([SKY, LINKED], 'Hello')).toMatchObject({ label: 'Schedule on Bluesky and LinkedIn', disabled: false, description: null });
+  it('by the one count of networks, never naming more than one', () => {
+    expect(button([SKY, LINKED], 'Hello')).toMatchObject({ label: 'Schedule on 2 networks', disabled: false, description: null });
     expect(button([LINKED], 'Hello', { now: true })).toMatchObject({ label: 'Post now on LinkedIn', disabled: false });
+    // Two accounts on one network: one network.
+    expect(button([SKY, SKY_2], 'Hello')).toMatchObject({ label: 'Schedule on Bluesky' });
     expect(targetNames([SKY, SKY_2, LINKED])).toBe('Bluesky (@me.bsky.social), Bluesky (@work.bsky.social) and LinkedIn');
   });
 
@@ -71,17 +73,23 @@ describe('the main button names where it posts', () => {
   });
 
   it('nothing fits: disabled, with the reason as its description', () => {
-    expect(button([SKY], 'x'.repeat(320))).toEqual({ label: 'Schedule', disabled: true, description: 'Bluesky is 20 characters over, so this will not post there.', quiet: false, targets: [], testNetwork: false });
+    expect(button([SKY], 'x'.repeat(320))).toEqual({ label: 'Schedule', disabled: true, description: 'Bluesky is 20 characters over, so this will not post there.', quiet: false, targets: [], testNetwork: false, connect: false });
   });
 
   it('no words yet: names where it will post, waits quietly, and says why only to a screen reader and at a press', () => {
-    expect(button([SKY, LINKED], '  ')).toEqual({ label: 'Schedule on Bluesky and LinkedIn', disabled: true, description: 'Write something first.', quiet: true, targets: [], testNetwork: false });
+    expect(button([SKY, LINKED], '  ')).toEqual({ label: 'Schedule on 2 networks', disabled: true, description: 'Write something first.', quiet: true, targets: [], testNetwork: false, connect: false });
   });
 
-  it('no account chosen: "Choose where to post" while one is connected, else the test network as today', () => {
-    expect(button([], 'Hello')).toEqual({ label: 'Choose where to post', disabled: true, description: null, quiet: false, targets: [], testNetwork: false });
-    expect(button([], 'Hello', { connected: 0 })).toEqual({ label: 'Schedule', disabled: false, description: null, quiet: false, targets: [], testNetwork: true });
+  it('no account chosen: "Choose where to post" while one is connected, else the test network where none can be connected', () => {
+    expect(button([], 'Hello')).toEqual({ label: 'Choose where to post', disabled: true, description: null, quiet: false, targets: [], testNetwork: false, connect: false });
+    expect(button([], 'Hello', { connected: 0 })).toEqual({ label: 'Schedule', disabled: false, description: null, quiet: false, targets: [], testNetwork: true, connect: false });
     expect(button([], 'Hello', { connected: 0, now: true })).toMatchObject({ label: 'Post now', testNetwork: true });
+  });
+
+  it('nothing connected where one can be: "Connect a social account", never the test network', () => {
+    expect(button([], 'Hello', { connected: 0, canConnect: true })).toEqual({ label: 'Connect a social account', disabled: false, description: null, quiet: false, targets: [], testNetwork: false, connect: true });
+    // Connected accounts win: the person chooses among them.
+    expect(button([], 'Hello', { connected: 1, canConnect: true })).toMatchObject({ label: 'Choose where to post', connect: false });
   });
 });
 

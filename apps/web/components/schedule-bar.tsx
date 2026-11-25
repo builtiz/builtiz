@@ -1,0 +1,547 @@
+'use client';
+
+import { CalendarDays, Check } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import type { Post, SocialNetwork } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
+import { Button } from '@/components/ui/button';
+import { Calendar } from '@/components/ui/calendar';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { addMonths, dateWords, dayOf, postsByDay, startOfDay, takenTimes, upcomingRange } from '../lib/calendar-dates';
+import { useCalendarRange } from '../lib/calendar-store';
+import { timeFields, unappliedWords } from '../lib/composer-time';
+import { nextFreeTime } from '../lib/next-free-time';
+import { addDays, toLocal, whenWords, type LocalTime } from '../lib/schedule-times';
+import { checkWords, dayLine, goesToWords, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, secondsLeft, settledWords, type CheckPlan, type Settled } from '../lib/schedule-bar';
+import { leftOutHeading } from '../lib/network-rail';
+import { pressesMainButton } from '../lib/schedule-actions';
+import { shownName } from '../lib/shown-name';
+import { useNow } from '../lib/use-now';
+import { NetworkIcon } from './network-mark';
+import { QuietLink } from './network-rail-panels';
+
+/** The bar's height, for the page's scroll padding and the rail's height (app/globals.css `--compose-bar`). */
+function useBarHeight() {
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = bar.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty('--compose-bar', `${Math.ceil(element.getBoundingClientRect().height)}px`));
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--compose-bar');
+    };
+  }, []);
+  return bar;
+}
+
+/** The foot of the open post, always in view: one row wide, three short rows in a narrow pane (the Calendar's panel, a phone). */
+const BAR = 'z-10 sticky bottom-0 rounded-b-2xl border-t bg-card shadow-[0_-8px_24px_-12px_rgb(27_29_34/0.12)] @min-[640px]/compose:shadow-none';
+const ROW = 'flex flex-wrap items-center gap-2 px-4 pt-3 pb-2 @min-[640px]/compose:min-h-[68px] @min-[640px]/compose:flex-nowrap @min-[640px]/compose:py-2.5 @min-[640px]/compose:pr-4 @min-[640px]/compose:pl-8';
+/** The two short lines: under the buttons in a narrow pane, beside the fields wide. */
+const LINES = 'order-last flex w-full min-w-0 flex-col items-center text-center text-xs leading-4 @min-[640px]/compose:order-none @min-[640px]/compose:ml-2 @min-[640px]/compose:w-auto @min-[640px]/compose:flex-1 @min-[640px]/compose:items-start @min-[640px]/compose:text-left';
+const BUTTONS = 'flex w-full gap-2 @min-[640px]/compose:ml-auto @min-[640px]/compose:w-auto @min-[640px]/compose:flex-none';
+const BIG = 'h-11 @min-[640px]/compose:h-10';
+
+/** "2026-11-25" as a date in the browser, for the month picker (only its day matters). */
+const asDate = (date: string) => {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(y!, m! - 1, d!);
+};
+const pad = (value: number) => String(value).padStart(2, '0');
+const fromDate = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+
+/**
+ * The date field: the day in words on a button, and a month to pick from in a popover. Days that already have a
+ * post carry a small lilac dot, read from the Calendar's own store for the month shown. Keys: the arrows move by
+ * day, Page Up and Page Down by month, Enter picks, Esc closes; the keyboard goes back to the button.
+ */
+function DateField({ value, today, zone, disabled, describedBy, onPick, fieldRef }: { value: string; today: string; zone: string; disabled: boolean; describedBy: string; onPick: (date: string) => void; fieldRef: Ref<HTMLButtonElement> }) {
+  const [open, setOpen] = useState(false);
+  const labelId = useId();
+  return (
+    <div className="flex min-w-0 flex-1 flex-col @min-[640px]/compose:flex-none">
+      <span id={labelId} className="sr-only">
+        Date
+      </span>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            ref={fieldRef}
+            variant="outline"
+            disabled={disabled}
+            aria-labelledby={`${labelId} ${labelId}-value`}
+            aria-describedby={describedBy}
+            className={`${BIG} w-full justify-start gap-2 px-3 font-normal tabular-nums @min-[640px]/compose:w-auto`}
+          >
+            <CalendarDays aria-hidden="true" className="text-muted-foreground" />
+            <span id={`${labelId}-value`}>{value ? dateWords(value, today) : ''}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-auto p-2" align="start" side="top">
+          <MonthPicker
+            value={value}
+            today={today}
+            zone={zone}
+            onPick={(date) => {
+              onPick(date);
+              setOpen(false);
+            }}
+          />
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
+/** The month inside the date field's popover, with the days that already have posts. */
+function MonthPicker({ value, today, zone, onPick }: { value: string; today: string; zone: string; onPick: (date: string) => void }) {
+  const [month, setMonth] = useState(() => `${(value || today).slice(0, 7)}-01`);
+  const next = addMonths(month, 1);
+  const { from, to } = useMemo(() => ({ from: startOfDay(addDays(month, -7), zone), to: startOfDay(addDays(next, 7), zone) }), [month, next, zone]);
+  const range = useCalendarRange(from, to);
+  const marked = useMemo(() => [...postsByDay(range.posts.filter((post) => post.state === 'scheduled' || post.state === 'posted'), zone).keys()].map(asDate), [range.posts, zone]);
+  return (
+    <Calendar
+      mode="single"
+      required
+      autoFocus
+      selected={value ? asDate(value) : undefined}
+      month={asDate(month)}
+      onMonthChange={(shown) => setMonth(`${fromDate(shown).slice(0, 7)}-01`)}
+      disabled={{ before: asDate(today) }}
+      modifiers={{ marked }}
+      labels={{ labelDayButton: (date, modifiers) => `${dateWords(fromDate(date), today)}${modifiers.marked ? ', has a post' : ''}${modifiers.selected ? ', chosen' : ''}` }}
+      onSelect={(date) => date && onPick(fromDate(date))}
+    />
+  );
+}
+
+/**
+ * When the post posts, at the foot of the open post: the date (a month to pick from) and the time in the account's
+ * zone, two short lines (the day and the zone; the next open time), "Post now" and the blue button that names where
+ * it posts ("Schedule on 2 networks"). For a new draft the fields start on the time a suggested time in the
+ * Calendar asked for, or the next open time (lib/next-free-time.ts) over the posts of the next 30 days, fixed once
+ * those are read. For a post that waits ("Change the time", or words edited since), the fields show its time and
+ * one button, "Update post", puts whatever changed into every waiting post. What the fields show and refuse is
+ * plain code (lib/composer-time.ts); the lines are lib/schedule-bar.ts.
+ */
+export function ScheduleBar({
+  zone,
+  askedAt,
+  post,
+  placeWords,
+  wordsChanged,
+  busy,
+  refused,
+  scheduleLabel,
+  unusable,
+  quietWhy,
+  postNow,
+  connect,
+  retiming,
+  onBlocked,
+  buttonRef,
+  dateRef,
+  onCheck,
+  onConnect,
+  onUpdate,
+  onKeepTime,
+  onUnschedule,
+  chosen,
+}: {
+  zone: string;
+  askedAt: number | null;
+  /** The first waiting post, or null for a draft not scheduled yet. */
+  post: Pick<Post, 'publishAt'> | null;
+  /** Where the post will appear when the button cannot say it (the test network of a local build). */
+  placeWords: string;
+  /** True when the draft's words differ from a waiting post's. */
+  wordsChanged: boolean;
+  busy: boolean;
+  refused: boolean;
+  /** The blue button's words, from lib/schedule-actions.ts `mainButton`. */
+  scheduleLabel: string;
+  /** Why nothing can be sent (no account chosen, every chosen network over): the button is neutral and says why. */
+  unusable: string | null;
+  /** True when the reason is plain on screen already (no words yet): said to screen readers only, so nothing moves. */
+  quietWhy: boolean;
+  /** False with nothing connected: the blue button connects an account, and there is nothing to post now. */
+  postNow: boolean;
+  /** True when the blue button opens the connect form. */
+  connect: boolean;
+  /** "Change the time" was pressed on the settled bar: "Keep this time" goes back to it. */
+  retiming: boolean;
+  /** A press while nothing can be sent. */
+  onBlocked: () => void;
+  buttonRef: Ref<HTMLButtonElement>;
+  dateRef: Ref<HTMLButtonElement>;
+  /** Schedule (at a time) or Post now: opens the check. */
+  onCheck: (at: number | 'now') => void;
+  onConnect: () => void;
+  /** Update post: the words, and the time when `at` is one. Answers a sentence when the time was not changed. */
+  onUpdate: (at: number | null) => Promise<string | null>;
+  onKeepTime: () => void;
+  onUnschedule: () => void;
+  /** Told the time the fields ask for while it differs from the post's and can be used; null otherwise. */
+  chosen: { current: number | null };
+}) {
+  const now = useNow();
+  const today = dayOf(now, zone);
+  const { from, to } = useMemo(() => upcomingRange(today, zone), [today, zone]);
+  const upcoming = useCalendarRange(from, to);
+  /** What the person typed in the fields. Until they do, the fields follow the offered time (or the post's). */
+  const [typed, setTyped] = useState<LocalTime | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pressed, setPressed] = useState(false);
+  const timeRef = useRef<HTMLInputElement>(null);
+  const timeId = useId();
+  const noteId = useId();
+  const whyId = useId();
+  const linesId = useId();
+  // The next open time is worked out once, when the upcoming posts are known, and never moves under the person.
+  const offered = useRef<number | null>(null);
+  if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
+
+  const fields = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed, problem, zone, now });
+  chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
+  const waiting = fields.shown === null;
+  const shown = fields.shown ?? { date: '', time: '' };
+  const pending = unappliedWords({ words: !!post && wordsChanged, time: fields.timeChanged });
+  const type = (next: LocalTime) => {
+    setTyped(next);
+    setProblem(null);
+    setPressed(false);
+  };
+
+  const press = async (now_: boolean) => {
+    if (busy) return;
+    if (connect) return onConnect();
+    if (!post && unusable) return onBlocked();
+    if (now_) return onCheck('now');
+    if (waiting) return;
+    const asked = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed: true, problem: null, zone, now: Date.now() });
+    if (asked.refusal || asked.at === null) {
+      setPressed(true);
+      // The keyboard goes to the field to change.
+      timeRef.current?.focus();
+      return;
+    }
+    if (!post) return onCheck(asked.at);
+    setProblem(await onUpdate(asked.timeChanged ? asked.at : null));
+  };
+
+  const label = post ? (busy ? 'Updating…' : 'Update post') : scheduleLabel;
+  const blocked = !post && !connect && unusable !== null;
+  const bar = useBarHeight();
+  // While there are no words, the buttons look ready: a press takes the keyboard to the words (the reason is told
+  // to screen readers). Only a reason a person must act on (nothing fits, nothing chosen) turns them quiet.
+  const quietBlock = blocked && quietWhy;
+  const looksBlocked = blocked && !quietWhy;
+  const isNext = !post && offered.current !== null && fields.at === offered.current;
+  const nextOpen = !post && offered.current !== null && !isNext && offered.current > Date.now() ? offered.current : null;
+  // A waiting post whose time and words are as they were: nothing to update yet ("Keep this time" goes back).
+  const updateIdle = !!post && !pending;
+
+  // Two short lines, one fact each: when (or what is wrong with it), and how that time sits with the person's.
+  const first: ReactNode = looksBlocked && unusable !== scheduleLabel ? <span className="text-ink-secondary">{unusable}</span> : fields.refusal ? <span className="font-semibold text-not-posted-foreground">{fields.refusal}</span> : dayLine(fields.at, zone, now);
+  const second: ReactNode = pending ? (
+    <span className="text-needs-you-foreground">
+      {pending} <QuietLink onClick={onUnschedule}>Unschedule</QuietLink>
+    </span>
+  ) : fields.refusal ? (
+    fields.earliest
+  ) : post ? (
+    `Scheduled now for ${whenWords(Date.parse(post.publishAt), zone, now)}`
+  ) : placeWords ? (
+    placeWords
+  ) : fields.askedPassed && typed === null ? (
+    'The time you picked has passed. This is the next open time.'
+  ) : isNext ? (
+    NEXT_IS_OPEN
+  ) : nextOpen !== null ? (
+    <QuietLink onClick={() => type(toLocal(nextOpen, zone))}>{nextOpenWords(nextOpen, zone)}</QuietLink>
+  ) : null;
+
+  return (
+    <div ref={bar} data-compose-bar className={BAR}>
+      {blocked ? (
+        <span id={whyId} className="sr-only">
+          {unusable}
+        </span>
+      ) : null}
+      {/* Always there, so a refusal that appears while typing is read when the reader is free, and one after a press at once. */}
+      <p aria-live={pressed ? 'assertive' : 'polite'} className="sr-only">
+        {fields.refusal}
+      </p>
+      <span id={noteId} className="sr-only">
+        {fields.note}
+      </span>
+      <div className={ROW}>
+        <div className="flex w-full gap-2 @min-[640px]/compose:w-auto">
+          <DateField value={shown.date} today={today} zone={zone} disabled={waiting} describedBy={noteId} onPick={(date) => type({ ...shown, date })} fieldRef={dateRef} />
+          <label htmlFor={timeId} className="sr-only">
+            Time
+          </label>
+          <Input
+            ref={timeRef}
+            id={timeId}
+            type="time"
+            step={300}
+            value={shown.time}
+            required
+            disabled={waiting}
+            className={`${BIG} w-[7.5rem] flex-none tabular-nums`}
+            aria-invalid={fields.refusal ? true : undefined}
+            aria-describedby={`${linesId} ${noteId}`}
+            onChange={(event) => type({ ...shown, time: event.target.value })}
+          />
+        </div>
+        <p id={linesId} className={LINES}>
+          <span className="max-w-full truncate font-medium text-ink-secondary">{first}</span>
+          {second ? <span className="max-w-full text-ink-secondary @min-[640px]/compose:truncate">{second}</span> : null}
+        </p>
+        <div className={BUTTONS}>
+          {retiming && updateIdle ? (
+            <Button variant="ghost" className={`${BIG} flex-none text-ink-secondary`} onClick={onKeepTime}>
+              Keep this time
+            </Button>
+          ) : null}
+          {/* Quiet beside the blue button: posts in a few seconds to the same accounts, after the same check. */}
+          {!post && postNow ? (
+            <Button
+              variant="ghost"
+              className={`${BIG} flex-none bg-muted text-ink-secondary @min-[640px]/compose:bg-transparent aria-disabled:opacity-50`}
+              aria-disabled={busy || looksBlocked}
+              aria-describedby={blocked ? whyId : undefined}
+              onClick={() => void press(true)}
+            >
+              Post now
+            </Button>
+          ) : null}
+          <Button
+            ref={buttonRef}
+            data-main-action
+            data-refused={fields.refusal || refused || looksBlocked || updateIdle ? '' : undefined}
+            variant={!fields.refusal && !refused && !looksBlocked ? 'default' : 'secondary'}
+            className={`${BIG} min-w-0 flex-1 px-4 shadow-[0_1px_2px_rgb(37_99_235/0.35)] @min-[640px]/compose:flex-none aria-disabled:opacity-40 aria-disabled:shadow-none`}
+            aria-disabled={busy || waiting || looksBlocked || updateIdle}
+            aria-busy={busy || undefined}
+            aria-describedby={blocked ? whyId : undefined}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            title="Ctrl+Enter, or Command+Enter on a Mac"
+            data-quiet-block={quietBlock ? '' : undefined}
+            onClick={() => (updateIdle ? undefined : void press(false))}
+          >
+            <span className="truncate">{label}</span>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The bar after Schedule or Post now, in place of a message: what happened and when, a way back that stays
+ * ("Unschedule", or "Cancel post" while Post now counts down), and the ways on ("See it on the Calendar",
+ * "Write another"). The words are lib/schedule-bar.ts `settledWords`.
+ */
+export function SettledBar({
+  settled,
+  zone,
+  backBusy,
+  onBack,
+  onCalendar,
+  onWriteAnother,
+  onRetime,
+  anotherRef,
+}: {
+  settled: Settled;
+  zone: string;
+  /** True while Unschedule or Cancel post is on its way: a second press waits. */
+  backBusy: boolean;
+  onBack: () => void;
+  onCalendar: () => void;
+  onWriteAnother: () => void;
+  onRetime: () => void;
+  anotherRef: Ref<HTMLButtonElement>;
+}) {
+  // Each second while it counts down; else as the rest of the screen.
+  const now = useNow(settled.kind === 'posting' ? 1000 : 30_000);
+  const words = settledWords(settled, zone, now);
+  const bar = useBarHeight();
+  const posting = settled.kind === 'posting';
+  const mark =
+    settled.kind === 'posting' ? (
+      <span aria-hidden="true" className="flex size-8 flex-none items-center justify-center rounded-full bg-scheduled text-body font-semibold text-scheduled-foreground tabular-nums">
+        {secondsLeft(settled.at, now) || <CalendarDays className="size-4" />}
+      </span>
+    ) : (
+      <span aria-hidden="true" className={`flex size-8 flex-none items-center justify-center rounded-full ${settled.kind === 'posted' ? 'bg-posted text-posted-foreground' : 'bg-scheduled text-scheduled-foreground'}`}>
+        {settled.kind === 'posted' ? <Check className="size-4" /> : <CalendarDays className="size-4" />}
+      </span>
+    );
+  const retime = settled.kind === 'scheduled' ? <QuietLink onClick={onRetime}>Change the time</QuietLink> : null;
+  const back = words.back ? (
+    <Button
+      variant={posting ? 'outline' : 'ghost'}
+      className={`${BIG} flex-none ${posting ? '' : 'text-ink-secondary'} aria-disabled:opacity-50`}
+      aria-disabled={backBusy || undefined}
+      aria-keyshortcuts="Control+Z Meta+Z"
+      title={`${words.back} · Ctrl+Z, or Command+Z on a Mac`}
+      onClick={() => (backBusy ? undefined : onBack())}
+    >
+      {words.back}
+    </Button>
+  ) : null;
+  return (
+    <div ref={bar} data-compose-bar data-settled={settled.kind} className={BAR}>
+      <div className={ROW}>
+        <div className="flex w-full min-w-0 items-center gap-2.5 @min-[640px]/compose:w-auto @min-[640px]/compose:flex-1 @min-[640px]/compose:-ml-4">
+          {mark}
+          <span className="flex min-w-0 flex-col leading-4">
+            <span className="text-body font-semibold @min-[640px]/compose:truncate">{words.line}</span>
+            <span className="hidden min-w-0 items-center gap-2 text-xs text-muted-foreground @min-[640px]/compose:flex">
+              {words.sub ? <span className="truncate">{words.sub}</span> : null}
+              {retime ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  {retime}
+                </>
+              ) : null}
+            </span>
+          </span>
+        </div>
+        <div className={BUTTONS}>
+          {/* Wide, the way back sits first; narrow, only Cancel post keeps a button (Unschedule is a link below). */}
+          {back ? <span className={posting ? 'contents' : 'hidden @min-[640px]/compose:contents'}>{back}</span> : null}
+          {settled.kind !== 'posting' ? (
+            <Button variant="outline" className={`${BIG} flex-none`} onClick={onCalendar}>
+              See it on the Calendar
+            </Button>
+          ) : null}
+          <Button ref={anotherRef} className={`${BIG} min-w-0 flex-1 px-4 shadow-[0_1px_2px_rgb(37_99_235/0.35)] @min-[640px]/compose:flex-none`} onClick={onWriteAnother}>
+            Write another
+          </Button>
+        </div>
+        {/* Narrow: the zone and the lasting links under the buttons. */}
+        <p className="order-last flex w-full flex-wrap items-center justify-center gap-x-4 text-xs text-ink-secondary @min-[640px]/compose:hidden">
+          {words.sub ? <span>{words.sub}</span> : null}
+          {retime}
+          {words.back && !posting ? <QuietLink onClick={() => (backBusy ? undefined : onBack())}>{words.back}</QuietLink> : null}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The check before Schedule and Post now: where the post goes, by network with its accounts, and what is left out
+ * with a way to its fixes. The blue button is the approval; Command or Control with Enter presses it again.
+ */
+export function CheckDialog({
+  open,
+  plan,
+  at,
+  zone,
+  busy,
+  onConfirm,
+  onClose,
+  onSeeFixes,
+}: {
+  open: boolean;
+  plan: CheckPlan;
+  at: number | 'now';
+  zone: string;
+  busy: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+  onSeeFixes: () => void;
+}) {
+  const now = useNow();
+  const words = checkWords(plan, at, zone, now);
+  const heading = leftOutHeading(plan.left.length);
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next || busy ? undefined : onClose())}>
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[calc(100dvh-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[520px] max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none"
+        // Command or Control with Enter, from anywhere in the check, presses its blue button.
+        onKeyDown={(event) => {
+          if (!pressesMainButton(event)) return;
+          event.preventDefault();
+          if (!event.repeat && !busy) onConfirm();
+        }}
+        // The keyboard starts on the blue button: the second Command or Control with Enter, or Enter, confirms.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          document.querySelector<HTMLElement>('[data-check-go]')?.focus();
+        }}
+        // Where the keyboard goes after is the open post's to say: "Write another" once settled, else the button that opened it.
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
+        <div className="flex-none px-5 pt-5 pb-3">
+          <DialogTitle className="text-title font-semibold tracking-[-0.01em]">{words.title}</DialogTitle>
+          <DialogDescription className="mt-1 text-body text-ink-secondary">{words.line}</DialogDescription>
+        </div>
+        <div className="min-h-0 overflow-y-auto px-5 text-body">
+          {plan.goes.length > 0 ? (
+            <>
+              <p className="pt-2 pb-1 text-xs font-semibold text-ink-secondary">{goesToWords(plan.goes.length)}</p>
+              <ul>
+                {plan.goes.map((one) => (
+                  <li key={one.network} className="flex flex-wrap items-center gap-x-2.5 border-t py-2 sm:flex-nowrap">
+                    <NetworkIcon network={one.network} className="size-5 flex-none" />
+                    <span className="min-w-0 flex-1 truncate font-medium sm:w-[120px] sm:flex-none">{RULES[one.network].name}</span>
+                    <span className="order-last basis-full truncate pl-[30px] text-xs text-muted-foreground sm:order-none sm:min-w-0 sm:flex-1 sm:basis-auto sm:pl-0">{one.accounts.map(shownName).join(', ')}</span>
+                    {one.own ? <span className="flex-none text-xs text-muted-foreground">own words</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {plan.left.length > 0 ? (
+            <>
+              <div className="mt-1 flex items-center gap-2 border-t pt-3 pb-1">
+                <p className="text-xs font-semibold text-not-posted-foreground">{heading.title}</p>
+                <span className="ml-auto text-xs">
+                  <QuietLink onClick={onSeeFixes}>See the fixes</QuietLink>
+                </span>
+              </div>
+              <ul className="grid grid-cols-1 gap-x-4 pb-3 sm:grid-cols-2">
+                {plan.left.map((one) => (
+                  <li key={one.network} className="flex h-7 min-w-0 items-center gap-2 text-xs">
+                    <NetworkIcon network={one.network as SocialNetwork} className="size-4 flex-none opacity-50" />
+                    <span className="truncate text-ink-secondary">{RULES[one.network].name}</span>
+                    <span className="ml-auto flex-none font-medium text-not-posted-foreground tabular-nums">{one.tag}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="border-t py-3 text-xs text-muted-foreground">{NOTHING_LEFT_OUT}</p>
+          )}
+        </div>
+        <div className="flex flex-none flex-col-reverse gap-2 px-5 pt-4 pb-5 sm:flex-row sm:justify-end">
+          <Button variant="ghost" className="h-11 text-ink-secondary sm:h-10" onClick={onClose} aria-disabled={busy || undefined}>
+            Keep editing
+          </Button>
+          <Button
+            data-check-go
+            className="h-11 px-4 sm:h-10 aria-disabled:opacity-70"
+            aria-disabled={busy || undefined}
+            aria-busy={busy || undefined}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            onClick={() => (busy ? undefined : onConfirm())}
+          >
+            {busy ? (at === 'now' ? 'Posting…' : 'Scheduling…') : words.button}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

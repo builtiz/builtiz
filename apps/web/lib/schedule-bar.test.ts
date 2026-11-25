@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import type { SocialAccount } from '@builtiz/contracts';
+import { railNetworks } from './network-rail';
+import { chipStates } from './post-targets';
+import {
+  buttonWhere,
+  checkPlan,
+  checkWords,
+  choiceOnceSettled,
+  dayLine,
+  goesToWords,
+  nextOpenWords,
+  sayWhere,
+  secondsLeft,
+  settledOf,
+  settledSaid,
+  settledWords,
+  typingIn,
+  undoKey,
+} from './schedule-bar';
+
+type Account = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>;
+const acc = (id: string, network: Account['network']): Account => ({ id, network, handle: `${id}.bsky.social`, name: id, state: 'connected' });
+const SKY = acc('sky', 'bluesky');
+const SKY2 = acc('sky2', 'bluesky');
+const LI = acc('li', 'linkedin');
+const ALL = [LI, SKY, SKY2];
+const rail = (chosen: string[], text = 'hello', versions = {}) => railNetworks(chipStates(ALL, chosen, []), { text, versions }, []);
+
+const ZONE = 'America/Los_Angeles';
+// Tue, Nov 24 2026, 10:00 AM in Los Angeles.
+const NOW = Date.parse('2026-11-24T18:00:00Z');
+const WED_905 = Date.parse('2026-11-25T17:05:00Z');
+
+const post = (id: string, network: 'bluesky' | 'linkedin', state: 'scheduled' | 'posting' | 'posted' | 'failed' | 'on_hold' | 'checking', publishAt = WED_905) => ({ id, network, state, publishAt: new Date(publishAt).toISOString() });
+
+describe('where, in a button and in a sentence', () => {
+  it('a button names one network, else counts them', () => {
+    expect(buttonWhere(['bluesky'])).toBe('Bluesky');
+    expect(buttonWhere(['bluesky', 'linkedin'])).toBe('2 networks');
+  });
+  it('a sentence names up to two networks, else counts them', () => {
+    expect(sayWhere(['bluesky', 'linkedin'])).toBe('Bluesky and LinkedIn');
+    expect(sayWhere(['bluesky', 'linkedin', 'x' as never])).toBe('3 networks');
+  });
+});
+
+describe('the two lines beside the date and time', () => {
+  it('how far ahead the day is, and the zone by its city', () => {
+    expect(dayLine(WED_905, ZONE, NOW)).toBe('Tomorrow · Los Angeles time');
+    expect(dayLine(NOW + 3_600_000, ZONE, NOW)).toBe('Today · Los Angeles time');
+    expect(dayLine(WED_905 + 2 * 86_400_000, ZONE, NOW)).toBe('In 3 days · Los Angeles time');
+    expect(dayLine(null, ZONE, NOW)).toBe('Los Angeles time');
+  });
+  it('the next open time, with its weekday', () => {
+    expect(nextOpenWords(WED_905, ZONE)).toBe('Next open time: Wed, 9:05 AM');
+  });
+});
+
+describe('the check before Schedule and Post now', () => {
+  it('lists the accounts the press sends by network, and the chosen networks left out', () => {
+    const plan = checkPlan([SKY, SKY2], rail(['sky', 'sky2', 'li'], 'x'.repeat(310)));
+    // 310 characters: over on Bluesky (300), fine on LinkedIn; here only Bluesky is sent, to show the grouping.
+    expect(plan.goes.map((one) => [one.network, one.accounts.map((a) => a.id)])).toEqual([['bluesky', ['sky', 'sky2']]]);
+    expect(plan.left).toEqual([{ network: 'bluesky', tag: '10 over' }]);
+    expect(plan.accounts).toBe(2);
+  });
+
+  it('says how many accounts post, when, and in which zone', () => {
+    const plan = checkPlan([SKY, LI], rail(['sky', 'li']));
+    expect(checkWords(plan, WED_905, ZONE, NOW)).toEqual({ title: 'Schedule on 2 networks?', line: '2 accounts post on Wed, Nov 25 at 9:05 AM (Los Angeles time).', button: 'Schedule on 2 networks' });
+    expect(checkWords(checkPlan([LI], rail(['li'])), 'now', ZONE, NOW)).toEqual({ title: 'Post now on LinkedIn?', line: '1 account posts in 15 seconds. You can undo until then.', button: 'Post now on LinkedIn' });
+    expect(goesToWords(2)).toBe('Goes to · 2 networks');
+  });
+});
+
+describe('the settled bar', () => {
+  const base = { soon: [], waiting: [], changed: false, retiming: false, posts: [], madeHere: [], now: NOW };
+
+  it('scheduled: while the posts wait for their time and have the newest words', () => {
+    const waiting = [post('a', 'bluesky', 'scheduled'), post('b', 'linkedin', 'scheduled')];
+    expect(settledOf({ ...base, waiting, posts: waiting })).toEqual({ kind: 'scheduled', at: WED_905, networks: ['bluesky', 'linkedin'] });
+    // Edited since, or "Change the time" pressed: the fields come back.
+    expect(settledOf({ ...base, waiting, posts: waiting, changed: true })).toBeNull();
+    expect(settledOf({ ...base, waiting, posts: waiting, retiming: true })).toBeNull();
+  });
+
+  it('posting: counts down to the latest time of the posts about to post', () => {
+    const soon = [post('a', 'bluesky', 'scheduled', NOW + 14_000), post('b', 'linkedin', 'scheduled', NOW + 15_000)];
+    expect(settledOf({ ...base, soon, waiting: soon, posts: soon })).toEqual({ kind: 'posting', at: NOW + 15_000, networks: ['bluesky', 'linkedin'] });
+  });
+
+  it('past its time, a post made here is still posting until it is posted; then Posted', () => {
+    const going = [post('a', 'bluesky', 'posting', NOW - 1000)];
+    expect(settledOf({ ...base, posts: going, madeHere: ['a'] })?.kind).toBe('posting');
+    const done = [post('a', 'bluesky', 'posted', NOW - 1000), post('b', 'linkedin', 'on_hold', NOW - 1000)];
+    expect(settledOf({ ...base, posts: done, madeHere: ['a', 'b'] })).toEqual({ kind: 'posted', networks: ['bluesky'] });
+    // A post that failed is said by its own row, not as Posted.
+    expect(settledOf({ ...base, posts: [post('a', 'bluesky', 'failed', NOW - 1000)], madeHere: ['a'] })).toBeNull();
+    // A post that went out before this pane opened: no "Just now".
+    expect(settledOf({ ...base, posts: [post('a', 'bluesky', 'posted', NOW - 1000)] })).toBeNull();
+  });
+
+  it('says what happened, the way back, and the header pill', () => {
+    expect(settledWords({ kind: 'scheduled', at: WED_905, networks: ['bluesky', 'linkedin'] }, ZONE, NOW)).toEqual({
+      line: 'Scheduled for Wed, Nov 25, 9:05 AM on Bluesky and LinkedIn',
+      sub: 'Los Angeles time',
+      back: 'Unschedule',
+      pill: 'Scheduled · Wed, Nov 25, 9:05 AM',
+    });
+    expect(settledWords({ kind: 'posting', at: NOW + 12_000, networks: ['bluesky'] }, ZONE, NOW)).toMatchObject({ line: 'Posting on Bluesky in 12 seconds', sub: 'Nothing is posted yet.', back: 'Cancel post' });
+    expect(settledWords({ kind: 'posting', at: NOW + 1_000, networks: ['bluesky'] }, ZONE, NOW).line).toBe('Posting on Bluesky in 1 second');
+    // Its time has come: nothing to cancel any more.
+    expect(settledWords({ kind: 'posting', at: NOW, networks: ['bluesky'] }, ZONE, NOW)).toMatchObject({ line: 'Posting on Bluesky now', back: null });
+    expect(settledWords({ kind: 'posted', networks: ['bluesky', 'linkedin'] }, ZONE, NOW)).toEqual({ line: 'Posted on Bluesky and LinkedIn', sub: 'Just now', back: null, pill: 'Posted' });
+  });
+
+  it('the test network of a local build is named nowhere', () => {
+    expect(settledWords({ kind: 'scheduled', at: WED_905, networks: [] }, ZONE, NOW).line).toBe('Scheduled for Wed, Nov 25, 9:05 AM');
+    expect(settledWords({ kind: 'posting', at: NOW + 3_000, networks: [] }, ZONE, NOW).line).toBe('Posting in 3 seconds');
+  });
+
+  it('reads aloud once where the way back is', () => {
+    expect(settledSaid({ kind: 'scheduled', at: WED_905, networks: ['bluesky'] }, ZONE, NOW)).toBe('Scheduled for Wed, Nov 25, 9:05 AM (Los Angeles time) on Bluesky. Unschedule is in the bar.');
+    expect(settledSaid({ kind: 'posting', at: NOW + 15_000, networks: ['bluesky'] }, ZONE, NOW)).toBe('Posting on Bluesky in 15 seconds. Cancel post is in the bar.');
+  });
+
+  it('counts whole seconds, never below 0', () => {
+    expect(secondsLeft(NOW + 14_100, NOW)).toBe(15);
+    expect(secondsLeft(NOW - 5_000, NOW)).toBe(0);
+  });
+});
+
+describe('once settled', () => {
+  it('the networks left out are no longer chosen, and the choice before is kept for Unschedule', () => {
+    const marks = rail(['sky', 'li'], 'x'.repeat(310));
+    const next = choiceOnceSettled(['sky', 'li'], marks, {});
+    expect(next.chosen).toEqual(['li']);
+    expect(next.before).toEqual(['sky', 'li']);
+    expect(next.last).toEqual({ bluesky: ['sky'] });
+  });
+
+  it('nothing left out: the choice stays', () => {
+    expect(choiceOnceSettled(['sky', 'li'], rail(['sky', 'li']), {}).chosen).toEqual(['sky', 'li']);
+  });
+});
+
+describe('Command or Control with Z', () => {
+  const key = (more: Partial<{ key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }>) => ({ key: 'z', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...more });
+  it('alone, with either key', () => {
+    expect(undoKey(key({ metaKey: true }))).toBe(true);
+    expect(undoKey(key({ ctrlKey: true }))).toBe(true);
+    expect(undoKey(key({ metaKey: true, shiftKey: true }))).toBe(false);
+    expect(undoKey(key({}))).toBe(false);
+  });
+  it('never while typing in a field or the words', () => {
+    expect(typingIn({ tagName: 'INPUT', type: 'text' })).toBe(true);
+    expect(typingIn({ tagName: 'INPUT', type: 'time' })).toBe(true);
+    expect(typingIn({ tagName: 'TEXTAREA' })).toBe(true);
+    expect(typingIn({ tagName: 'DIV', isContentEditable: true })).toBe(true);
+    expect(typingIn({ tagName: 'BUTTON' })).toBe(false);
+    expect(typingIn(null)).toBe(false);
+  });
+});

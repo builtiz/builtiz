@@ -6,7 +6,7 @@ import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelDraft, updateDraftPosts } from './posts-api';
-import { changeWholeTime, keptWords, movedWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
+import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
 import type { DraftSaver } from './draft-saver';
 import { cancelPost, changePostTime, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
@@ -423,9 +423,13 @@ function undoMade(made: readonly Post[], owner: string | null, said?: string): v
 /** The chosen accounts a press left out, said once each in the message, since the line beside the button goes with the press. */
 const leftWords = (left: readonly { reason: string }[] = []) => [...new Set(left.map((row) => row.reason))];
 
-export function scheduledAll(made: readonly Post[], all: readonly Post[], zone: string, owner: string | null, after: AfterSchedule & { replaced?: readonly string[]; left?: readonly { reason: string }[] } = {}): void {
+export function scheduledAll(made: readonly Post[], all: readonly Post[], zone: string, owner: string | null, after: AfterSchedule & { replaced?: readonly string[]; left?: readonly { reason: string }[]; quiet?: boolean } = {}): void {
   allPlaced(all, made, owner, after.replaced ?? []);
-  if (made.some((post) => post.state === 'on_hold')) loadSocialAccounts(true);
+  const held = made.some((post) => post.state === 'on_hold');
+  if (held) loadSocialAccounts(true);
+  // `quiet`: the open post's own bar says it, with its way back (Unschedule): no message over the page. A post that
+  // went straight on hold is still said, since the bar speaks only of the posts that wait for their time.
+  if (after.quiet && !held) return;
   say([scheduledAllSentence(made, zone, Date.now()), ...leftWords(after.left)].join(' '), {
     id: `scheduled-${made.map((post) => post.id).join('-')}`,
     duration: UNDO_MS,
@@ -435,10 +439,15 @@ export function scheduledAll(made: readonly Post[], all: readonly Post[], zone: 
 }
 
 /** After Post now on several accounts: one message for exactly as long as Undo works, then each post is watched. */
-export function postingSoonAll(made: readonly Post[], all: readonly Post[], owner: string | null, after: AfterSchedule & { replaced?: readonly string[]; left?: readonly { reason: string }[] } = {}): void {
+export function postingSoonAll(made: readonly Post[], all: readonly Post[], owner: string | null, after: AfterSchedule & { replaced?: readonly string[]; left?: readonly { reason: string }[]; quiet?: boolean } = {}): void {
   allPlaced(all, made, owner, after.replaced ?? []);
   const going = made.filter((post) => post.state !== 'on_hold');
   if (going.length < made.length) loadSocialAccounts(true);
+  // `quiet`: the open post's bar counts down with "Cancel post": no message, so no second way to cancel either.
+  if (after.quiet && going.length === made.length) {
+    for (const post of going) watchPost(post, owner);
+    return;
+  }
   const id = postNowToast(made.map((post) => post.id).join('-'));
   for (const post of going) {
     undoInMessage.add(post.id);
@@ -454,16 +463,16 @@ export function postingSoonAll(made: readonly Post[], all: readonly Post[], owne
   for (const post of going) watchPost(post, owner);
 }
 
-/** The Post now message each post's countdown is in, so the pane's own "Don't post" can close it. */
+/** The Post now message each post's countdown is in, so the open post's own "Cancel post" can close it. */
 const allNowToasts = new Map<string, string>();
 
-/** "Don't post" from the pane, for posts about to be posted: every one goes back to drafts, and their message goes. */
-export function undoAllAboutToPost(posts: readonly Post[], owner: string | null): void {
+/** "Cancel post" from the pane, for posts about to be posted: every one goes back to drafts, and their message goes. */
+export function undoAllAboutToPost(posts: readonly Post[], owner: string | null, said: string = NOT_POSTED_IN_DRAFTS): void {
   for (const post of posts) {
     undoInMessage.delete(post.id);
     toast.dismiss(allNowToasts.get(post.id) ?? postNowToast(post.id));
   }
-  undoMade(posts, owner, NOT_POSTED_IN_DRAFTS);
+  undoMade(posts, owner, said);
 }
 
 /** Schedule found every chosen account already had a post (another tab was first): what is true, no Undo. */
@@ -472,8 +481,11 @@ export function alreadyScheduledAll(all: readonly Post[], owner: string | null):
   say(ALREADY_ON_EVERY_ACCOUNT);
 }
 
-/** Move to drafts for the whole post: every account still waiting, at once, with Undo; any that started is named. */
-export async function moveWholeToDraftsWithUndo(draftId: string, owner: string | null): Promise<boolean> {
+/**
+ * Move to drafts for the whole post: every account still waiting, at once, with Undo; any that started is named.
+ * `unschedule`: pressed as "Unschedule" in the open post's bar, so its message says so.
+ */
+export async function moveWholeToDraftsWithUndo(draftId: string, owner: string | null, words: 'move' | 'unschedule' = 'move'): Promise<boolean> {
   const deps = wholePostActionsFor(owner);
   await flushOpenDraft(draftId);
   const result = await moveWholeToDrafts(deps, draftId);
@@ -488,7 +500,7 @@ export async function moveWholeToDraftsWithUndo(draftId: string, owner: string |
   for (const id of canceled) postRemoved(id, owner);
   removeOpenDraftPosts(draftId, canceled);
   if (kept.length === 0) void backInDrafts(draftId, owner, canceled);
-  say(movedWholeWords(result.value, known), {
+  say(words === 'unschedule' ? unscheduledWholeWords(result.value, known) : movedWholeWords(result.value, known), {
     duration: UNDO_MS,
     action: {
       label: 'Undo',

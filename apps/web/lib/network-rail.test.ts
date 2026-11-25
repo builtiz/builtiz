@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { SocialAccount } from '@builtiz/contracts';
 import {
+  addedWords,
+  marksBetween,
+  paintNetworks,
   allNone,
   chooseAll,
   chooseNone,
@@ -170,6 +173,7 @@ describe('choosing by network', () => {
     expect(hintWords(2, 0)).toBe('Nothing chosen yet.');
     expect(hintWords(2, 1)).toBe('');
     expect(hintWords(5, 1)).toBe('Shift-click for several.');
+    expect(hintWords(5, 1, true)).toBe('Drag or Shift-click for several.');
   });
 });
 
@@ -193,5 +197,25 @@ describe("the rail's width", () => {
 
   it('the line says both widths', () => {
     expect(dividerWords(1040, 360)).toBe('Words 1,040 pixels wide, Posting to 360');
+  });
+});
+
+describe('a drag across the marks', () => {
+  it('the first mark decides: every network crossed turns on (its usual accounts), or off', () => {
+    const on = paintNetworks([], rail([]), ['bluesky', 'linkedin'], true, {});
+    expect(on.chosen.sort()).toEqual(['li', 'sky', 'sky2']);
+    expect(on.changed).toEqual(['bluesky', 'linkedin']);
+    const off = paintNetworks(['sky', 'li'], rail(['sky', 'li']), ['bluesky', 'linkedin'], false, {});
+    expect(off.chosen).toEqual([]);
+    expect(off.last).toEqual({ bluesky: ['sky'], linkedin: ['li'] });
+    expect(paintNetworks(['sky'], rail(['sky']), ['bluesky'], true, {}).changed).toEqual([]);
+    expect(addedWords(2, '3 accounts on 2 networks')).toBe('2 networks added. This post now goes to 3 accounts on 2 networks.');
+  });
+
+  it('a fast pointer that skips marks in one row or one column fills those between', () => {
+    expect(marksBetween(12, 0, 3, 5)).toEqual([0, 1, 2, 3]);
+    expect(marksBetween(12, 1, 11, 5)).toEqual([1, 6, 11]);
+    expect(marksBetween(12, 0, 7, 5)).toEqual([7]);
+    expect(marksBetween(12, 0, -1, 5)).toEqual([]);
   });
 });

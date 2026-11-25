@@ -4,7 +4,9 @@ import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { cardLink } from '../lib/link-card';
 import { previewOf } from '../lib/network-words';
+import { useLinkPreview } from '../lib/use-link-preview';
 import type { RailNetwork } from '../lib/network-rail';
 import { markedParts } from '../lib/posted-text';
 import { shownName } from '../lib/shown-name';
@@ -69,6 +71,24 @@ export function PreviewCard({ item, extra }: { item: PreviewItem; extra?: ReactN
         {extra}
       </div>
     </article>
+  );
+}
+
+/**
+ * The card a network shows under the first link in its words: picture, site and title, read once typing has
+ * stopped and kept per address (lib/link-card.ts). Nothing while there is no card, or none yet.
+ */
+export function LinkCard({ network, words }: { network: PostNetwork; words: string }) {
+  const card = useLinkPreview(cardLink(network, words));
+  if (!card) return null;
+  return (
+    <div className="mt-1 overflow-hidden rounded-lg border bg-card" data-link-card>
+      {card.image ? <img src={card.image} alt="" className="h-28 w-full object-cover" /> : null}
+      <div className="flex min-w-0 flex-col px-2.5 py-1.5">
+        <span className="truncate text-xs text-muted-foreground">{card.site}</span>
+        <span className="truncate font-medium text-foreground">{card.title}</span>
+      </div>
+    </div>
   );
 }
 

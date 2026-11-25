@@ -176,9 +176,14 @@ export function keptWords(kept: readonly Stayed[], what: 'words' | 'time', all: 
 }
 
 /** The message after Move to drafts for the whole post, with Undo. `all`: every post of the draft that is known. */
-export function movedWholeWords(moved: MovedToDrafts, all: readonly Named[] = moved.kept): string {
+export function movedWholeWords(moved: MovedToDrafts, all: readonly Named[] = moved.kept, first = 'Moved to drafts.'): string {
   const rest = stayedWords(moved.kept, all, (why) => (why === 'failed' ? ['stays in Failed', 'stay in Failed'] : ['was not moved', 'were not moved']));
-  return rest ? `Moved to drafts. ${rest}` : 'Moved to drafts.';
+  return rest ? `${first} ${rest}` : first;
+}
+
+/** The message after "Unschedule" in the open post's bar (the same action as Move to drafts), with Undo. */
+export function unscheduledWholeWords(moved: MovedToDrafts, all: readonly Named[] = moved.kept): string {
+  return movedWholeWords(moved, all, 'Unscheduled. Nothing was posted.');
 }
 
 /** Said when an Undo could put back only some of the accounts. */

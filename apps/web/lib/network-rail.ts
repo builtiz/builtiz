@@ -208,6 +208,39 @@ export function pressRange<T extends RailAccount>(chosen: readonly string[], rai
   return next;
 }
 
+/**
+ * A drag across the marks: every network crossed takes the state the first one did not have (a drag that starts on
+ * a network that is off turns them on). `changed` names the networks that changed, for the one message.
+ */
+export function paintNetworks<T extends RailAccount>(
+  chosen: readonly string[],
+  rail: readonly RailNetwork<T>[],
+  networks: readonly SocialNetwork[],
+  on: boolean,
+  last: LastOn,
+): { chosen: string[]; last: LastOn; changed: SocialNetwork[] } {
+  let next = { chosen: [...chosen], last };
+  const changed: SocialNetwork[] = [];
+  for (const one of rail) {
+    if (!networks.includes(one.network)) continue;
+    if (on && one.on === 0) next = { chosen: networkOn(next.chosen, one, next.last), last: next.last };
+    else if (!on && one.on > 0) next = networkOff(next.chosen, one, next.last);
+    else continue;
+    changed.push(one.network);
+  }
+  return { ...next, changed };
+}
+
+/** The marks a drag crossed from one to the next: in one row or one column, every mark between them too. */
+export function marksBetween(count: number, from: number, to: number, columns: number): number[] {
+  if (from < 0 || to < 0 || from >= count || to >= count) return to >= 0 && to < count ? [to] : [];
+  const step = Math.floor(from / columns) === Math.floor(to / columns) ? 1 : from % columns === to % columns ? columns : 0;
+  if (step === 0) return [to];
+  const out: number[] = [];
+  for (let at = Math.min(from, to); at <= Math.max(from, to); at += step) out.push(at);
+  return out;
+}
+
 /** "All": every account that can be chosen. */
 export function chooseAll<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[]): string[] {
   return [...chosen, ...rail.flatMap(choosable).filter((id) => !chosen.includes(id))];
@@ -262,6 +295,11 @@ export function onlyWords(network: SocialNetwork): string {
 
 export const GOES_NOWHERE = 'This post goes nowhere yet.';
 
+/** After a drag turned networks on. */
+export function addedWords(count: number, line: string): string {
+  return `${networksWords(count)} added. This post now goes to ${line}.`;
+}
+
 /** After a network was turned off, or "Post without them". */
 export function notGoingWords(networks: readonly SocialNetwork[]): string {
   return networks.length === 1 ? `This post will not go to ${RULES[networks[0]!].name}.` : `This post will not go to ${networksWords(networks.length)}.`;
@@ -272,10 +310,10 @@ export function onWords(network: SocialNetwork, line: string): string {
   return `${RULES[network].name} is on this post. Posting to ${line}.`;
 }
 
-/** The hint under the marks while nothing is under the pointer. */
-export function hintWords(networks: number, chosen: number): string {
+/** The hint under the marks while nothing is under the pointer. `drag`: a mouse or pen can drag across the marks. */
+export function hintWords(networks: number, chosen: number, drag = false): string {
   const nothing = chosen === 0 ? 'Nothing chosen yet.' : '';
-  const shift = networks > 3 ? 'Shift-click for several.' : '';
+  const shift = networks > 3 ? (drag ? 'Drag or Shift-click for several.' : 'Shift-click for several.') : '';
   return [nothing, shift].filter(Boolean).join(' ');
 }
 

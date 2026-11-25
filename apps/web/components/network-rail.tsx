@@ -2,11 +2,15 @@
 
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
-import { AlertTriangle, Check, ChevronDown } from 'lucide-react';
-import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { AlertTriangle, Bookmark, Check, ChevronDown, Search, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { allNone, allWords, hintWords, leftOutOf, leftOutWords, type RailNetwork } from '../lib/network-rail';
+import { allNone, allWords, hintWords, leftOutOf, leftOutWords, marksBetween, type RailNetwork } from '../lib/network-rail';
+import { createPointerDrag } from '../lib/pointer-drag';
+import { firstFound, nothingMatches, searchHelps, searchRail, type Found } from '../lib/rail-search';
+import { choiceSummary, sameIds, type ShownChoice } from '../lib/saved-choices-store';
+import { shownName } from '../lib/shown-name';
 import { AccountsPanel, LeftOutPanel, type PanelActions } from './network-rail-panels';
 import { NetworkIcon } from './network-mark';
 
@@ -22,7 +26,12 @@ export interface RailActions extends PanelActions {
   onAll: () => void;
   onNone: () => void;
   onPostWithout: () => void;
+  /** A drag across the marks: these networks turned on, or off. */
+  onPaint: (networks: SocialNetwork[], on: boolean) => void;
 }
+
+/** A press is a drag once the pointer moved this far (a slip over a mark's edge stays a press). */
+const PAINT_THRESHOLD = 8;
 
 /**
  * "Posting to", beside the words: the count of what will post (always two lines, so nothing under it moves), All and
@@ -39,6 +48,8 @@ export function NetworkRail({
   actions,
   saved,
   saveAction,
+  choices = [],
+  onChoice,
   below,
 }: {
   rail: RailNetwork<SocialAccount>[];
@@ -52,6 +63,9 @@ export function NetworkRail({
   saved?: ReactNode;
   /** Stage B: "Save this choice" goes here, beside All and None. */
   saveAction?: ReactNode;
+  /** Saved choices, for search to find. */
+  choices?: ShownChoice[];
+  onChoice?: (choice: ShownChoice) => void;
   /** Under the marks, always: accounts that need reconnecting. */
   below?: ReactNode;
 }) {
@@ -69,7 +83,122 @@ export function NetworkRail({
   const cur = rail.some((one) => one.network === current) ? current : (rail[0]?.network ?? null);
   /** The network under the pointer or the keyboard, named with its state in the line under the marks. */
   const [hint, setHint] = useState<string | null>(null);
-  const defaultHint = hintWords(rail.length, on);
+  const defaultHint = hintWords(rail.length, on, true);
+
+  // Search: one field for networks, accounts and saved choices, when there is enough to find (lib/rail-search.ts).
+  const searchable = searchHelps(rail, choices);
+  const [query, setQuery] = useState('');
+  const found = searchable ? searchRail(query, rail, choices) : [];
+  const [active, setActive] = useState(0);
+  const at = Math.min(active, Math.max(0, found.length - 1));
+  const searchField = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const accounts = rail.flatMap((one) => one.accounts.map((chip) => chip.account));
+  const isOn = (item: Found<SocialAccount>) =>
+    item.kind === 'network' ? (rail.find((one) => one.network === item.network)?.on ?? 0) > 0 : item.kind === 'account' ? !!rail.some((one) => one.accounts.some((chip) => chip.account.id === item.account.id && chip.pressed)) : sameIds(item.choice.ids, chosen);
+  const pickFound = (index: number) => {
+    const item = found[index];
+    if (!item) return;
+    setActive(index);
+    if (item.kind === 'network') actions.onNetwork(item.network, false);
+    else if (item.kind === 'account') {
+      const chip = rail.flatMap((one) => one.accounts).find((one) => one.account.id === item.account.id);
+      if (chip) actions.onAccount(chip);
+    } else onChoice?.(item.choice);
+  };
+  // ⌘K / Ctrl K: to the search field, or to the marks when there is no field.
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      if (searchField.current) {
+        searchField.current.focus();
+        searchField.current.select();
+      } else document.querySelector<HTMLElement>('[data-marks] [data-mark][tabindex="0"]')?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (found.length > 0) setActive(Math.max(0, Math.min(found.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))));
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      pickFound(at);
+      searchField.current?.select();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (query) {
+        setQuery('');
+        setActive(0);
+      } else document.querySelector<HTMLElement>('section[aria-label="Open draft"] [contenteditable="true"], section[aria-label="Open draft"] textarea')?.focus();
+    }
+  };
+
+  // Drag across the marks to turn several on or off: the first mark decides (lib/pointer-drag.ts for the press and the click after).
+  const [paint, setPaint] = useState<{ on: boolean; networks: SocialNetwork[] } | null>(null);
+  const painting = useRef<{ on: boolean; networks: SocialNetwork[]; last: number } | null>(null);
+  const [drag] = useState(() =>
+    createPointerDrag<SocialNetwork>((state) => {
+      const now = painting.current;
+      if (!now || state.item === null) return;
+      const marks = railRef.current;
+      const index = marks.findIndex((one) => one.network === state.over);
+      const crossed = marksBetween(marks.length, now.last, index, COLUMNS).map((i) => marks[i]!.network);
+      if (index >= 0) now.last = index;
+      now.networks = [...new Set([...now.networks, ...crossed])];
+      setPaint({ on: now.on, networks: now.networks });
+    }, PAINT_THRESHOLD),
+  );
+  const railRef = useRef(rail);
+  railRef.current = rail;
+  const onMarksDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch' || event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey) return;
+    const mark = (event.target as HTMLElement).closest<HTMLElement>('[data-mark]');
+    const network = mark?.dataset.network as SocialNetwork | undefined;
+    const start = railRef.current.findIndex((one) => one.network === network);
+    if (!network || start < 0) return;
+    painting.current = { on: railRef.current[start]!.on === 0, networks: [network], last: start };
+    drag.press(network, event.clientX, event.clientY);
+    const placeAt = (x: number, y: number) => {
+      const under = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-marks] [data-mark-tile]');
+      return under?.dataset.network ?? null;
+    };
+    const move = (moved: PointerEvent) => {
+      if (!(moved.buttons & 1)) return up();
+      const place = placeAt(moved.clientX, moved.clientY);
+      // A drag begins on reaching another mark: a slip within the pressed one stays a press.
+      if (!drag.dragging() && (place === null || place === network)) return;
+      drag.move(moved.clientX, moved.clientY, place);
+    };
+    const key = (pressed: globalThis.KeyboardEvent) => {
+      if (pressed.key !== 'Escape' || !drag.dragging()) return;
+      pressed.preventDefault();
+      drag.cancel();
+      painting.current = null;
+      setPaint(null);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      window.removeEventListener('keydown', key, true);
+      const dropped = drag.release();
+      const done = painting.current;
+      painting.current = null;
+      setPaint(null);
+      if (dropped && done) {
+        actions.onPaint(done.networks, done.on);
+        setCurrent(rail[done.last]?.network ?? null);
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    window.addEventListener('keydown', key, true);
+  };
 
   const onGridKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
@@ -136,17 +265,75 @@ export function NetworkRail({
           </span>
         </div>
       </div>
-      {saved ? <div className="flex-none px-4 pt-1">{saved}</div> : null}
+      {searchable ? (
+        <label className="mx-4 mt-1.5 flex h-9 flex-none items-center gap-2 rounded-[10px] border border-input-edge bg-card px-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring pointer-coarse:h-11">
+          <Search aria-hidden="true" className="size-4 flex-none" />
+          <input
+            ref={searchField}
+            type="text"
+            role="combobox"
+            aria-expanded={found.length > 0}
+            aria-autocomplete="list"
+            aria-controls={found.length > 0 ? listId : undefined}
+            aria-activedescendant={found.length > 0 ? `${listId}-${at}` : undefined}
+            aria-label="Find a network, an account or a saved choice"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Find a network or an account"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActive(firstFound(searchRail(event.target.value, rail, choices), event.target.value));
+            }}
+            onKeyDown={onSearchKey}
+            className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
+          />
+          {query ? (
+            <button
+              type="button"
+              aria-label="Clear"
+              title="Clear"
+              onClick={() => {
+                setQuery('');
+                searchField.current?.focus();
+              }}
+              className="flex size-6 flex-none items-center justify-center rounded-md text-ink-secondary outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
+            >
+              <X aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : (
+            <kbd className="flex-none text-xs text-muted-foreground pointer-coarse:hidden">{typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
+          )}
+        </label>
+      ) : null}
+      {saved && !query ? <div className="flex-none px-4 pt-2">{saved}</div> : null}
       <div className="mt-2 flex min-h-0 flex-col border-t">
+        {query ? (
+          <div className="px-2 py-2">
+            {found.length === 0 ? (
+              <p className="px-3 py-6 text-center text-muted-foreground">{nothingMatches(query)}</p>
+            ) : (
+              <div role="listbox" id={listId} aria-label="Results" aria-multiselectable="true">
+                {found.map((item, index) => (
+                  <FoundRow key={`${item.kind}-${item.kind === 'network' ? item.network : item.kind === 'account' ? item.account.id : item.choice.id}`} id={`${listId}-${index}`} item={item} active={index === at} on={isOn(item)} rail={rail} accounts={accounts} onPoint={() => setActive(index)} onPress={() => pickFound(index)} />
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+        <>
         <div className="px-2 py-2">
-          <div role="group" aria-label="Networks" data-marks onKeyDown={onGridKey} onPointerLeave={() => setHint(null)} className="grid grid-cols-5 gap-0.5 select-none">
+          <div role="group" aria-label="Networks" data-marks onKeyDown={onGridKey} onPointerDown={onMarksDown} onPointerLeave={() => setHint(null)} className={`grid grid-cols-5 gap-0.5 select-none ${paint ? 'cursor-default' : ''}`}>
             {rail.map((one) => (
               <Mark
                 key={one.network}
                 one={one}
+                painted={paint && paint.networks.includes(one.network) ? paint.on : undefined}
                 tabStop={one.network === cur}
                 open={openNet?.network === one.network}
                 onPress={(range) => {
+                  // The click a browser sends after a drag is not a press.
+                  if (drag.swallowClick()) return;
                   setCurrent(one.network);
                   actions.onNetwork(one.network, range);
                 }}
@@ -172,7 +359,69 @@ export function NetworkRail({
             ) : null}
           </div>
         ) : null}
+        </>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** One row of what search found: a network, an account or a saved choice, ticked when it is on this post. */
+function FoundRow({
+  id,
+  item,
+  active,
+  on,
+  rail,
+  accounts,
+  onPoint,
+  onPress,
+}: {
+  id: string;
+  item: Found<SocialAccount>;
+  active: boolean;
+  on: boolean;
+  rail: RailNetwork<SocialAccount>[];
+  accounts: SocialAccount[];
+  onPoint: () => void;
+  onPress: () => void;
+}) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active) row.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+  let lead: ReactNode;
+  let name: string;
+  let line: string;
+  if (item.kind === 'network') {
+    const one = rail.find((entry) => entry.network === item.network)!;
+    lead = <NetworkIcon network={item.network} className="size-5" />;
+    name = RULES[item.network].name;
+    line = `Network · ${one.on > 0 ? `${one.on} of ${one.total} on` : one.total === 1 ? '1 account' : `${one.total} accounts`}`;
+  } else if (item.kind === 'account') {
+    lead = <NetworkIcon network={item.account.network} className="size-5" />;
+    name = shownName(item.account);
+    line = RULES[item.account.network].name;
+  } else {
+    lead = <Bookmark aria-hidden="true" className="size-4 text-ink-secondary" />;
+    name = item.choice.name;
+    line = `Saved choice · ${choiceSummary(item.choice.ids, accounts)}`;
+  }
+  return (
+    // The keyboard stays in the field (aria-activedescendant); a press uses the row.
+    <div
+      ref={row}
+      id={id}
+      role="option"
+      aria-selected={on}
+      onPointerMove={onPoint}
+      onClick={onPress}
+      className={`flex h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2 pointer-coarse:h-12 ${active ? 'bg-secondary' : ''}`}
+    >
+      <span className="flex size-5 flex-none items-center justify-center">{lead}</span>
+      <span className={`truncate ${on ? 'font-medium text-foreground' : 'text-ink-secondary'}`}>{name}</span>
+      <span className="truncate text-xs text-muted-foreground">{line}</span>
+      <span className="ml-auto flex size-4 flex-none items-center justify-center text-foreground">{on ? <Check aria-hidden="true" className="size-4" /> : null}</span>
     </div>
   );
 }
@@ -184,6 +433,7 @@ export function NetworkRail({
  */
 function Mark({
   one,
+  painted,
   tabStop,
   open,
   onPress,
@@ -191,6 +441,8 @@ function Mark({
   onHint,
 }: {
   one: RailNetwork<SocialAccount>;
+  /** While a drag crosses it: the state it will take. */
+  painted?: boolean | undefined;
   tabStop: boolean;
   open: boolean;
   onPress: (range: boolean) => void;
@@ -198,11 +450,13 @@ function Mark({
   onHint: (hint: string | null) => void;
 }) {
   const name = RULES[one.network].name;
-  const on = one.on > 0;
-  const red = on && !!one.problem;
+  const on = painted ?? one.on > 0;
+  const red = on && painted === undefined && !!one.problem;
   const hint = `${name} · ${one.state}`;
   return (
     <div
+      data-mark-tile
+      data-network={one.network}
       className={`relative min-w-0 rounded-[10px] transition-colors duration-150 ${on ? 'bg-primary/10 hover:ring-1 hover:ring-primary' : 'hover:bg-secondary'}`}
       onPointerEnter={() => onHint(hint)}
     >
