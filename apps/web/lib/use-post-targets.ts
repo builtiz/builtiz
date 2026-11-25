@@ -46,6 +46,9 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
   const startedNew = useRef<boolean | null>(null);
   if (startedNew.current === null && phase === 'ready') startedNew.current = !exists;
   useEffect(() => {
+    // The draft's save has caught up with this tab's own set: the older sets are no longer news, so another tab
+    // putting one of them back is seen again.
+    if (socialAccountIds && openedWith.current && socialAccountIds.length === openedWith.current.length && socialAccountIds.every((id, at) => id === openedWith.current![at])) known.current = [];
     const step = openStep({ opened: opened.current, openedWith: openedWith.current, known: known.current, startedNew: !!startedNew.current, ready: ready && phase === 'ready', exists, id, saved: socialAccountIds, unsent: choice.unsent() });
     if (step.kind === 'none') return;
     const last = readLastSet(browserStorage(), owner);

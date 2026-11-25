@@ -80,9 +80,13 @@ export function PostPanel({
       <SheetContent
         data-place
         title={isNew ? 'New post' : 'Post'}
-        // Opened before the composer's code arrived (a reload with the panel open): the keyboard stays on the panel,
-        // not on Close, so a key pressed meanwhile closes nothing; the composer places it once it is drawn.
-        onOpenAutoFocus={(event) => (composerHere ? undefined : event.preventDefault())}
+        // Opened before the composer's code arrived (a reload with the panel open): the keyboard goes to the panel
+        // itself, not to Close, so a key pressed meanwhile closes nothing; the composer places it once it is drawn.
+        onOpenAutoFocus={(event) => {
+          if (composerHere) return;
+          event.preventDefault();
+          (event.currentTarget as HTMLElement | null)?.focus();
+        }}
       >
         <Composer key={key} draftId={draftId} startAt={panel.kind === 'new' ? panel.at : undefined} panel={inPanel} />
       </SheetContent>

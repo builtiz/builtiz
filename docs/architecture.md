@@ -128,14 +128,14 @@ The composer was redesigned around the network as the unit (Direction A in the D
 
 | Table | Holds |
 |---|---|
-| `saved_choices` | A name the person gave to a set of their social accounts ("Save this choice"): `id` (chosen by the caller, so a save is safe twice), `account_id`, `name` (1 to 40 characters, once per account whatever its capitals), `social_account_ids` (uuid array, each the account's own when saved; a disconnected one is left out when read and comes back if connected again), `created_at`, `updated_at`. At most 20 per account, counted under a lock on the account's row. Migration 0009 |
+| `saved_choices` | A name the person gave to a set of their social accounts ("Save this choice"): `id` (chosen by the caller, so a save is safe twice), `account_id`, `name` (1 to 40 characters, once per account whatever its capitals), `social_account_ids` (uuid array, each the account's own when saved; a disconnected one is left out when read and comes back if connected again), `created_at`, `updated_at`. At most 20 per account, counted under a lock on the account's row; a choice whose accounts are all disconnected is deleted when the next one is saved (the composer cannot show it, so it must not count or hold its name). The web asks for 24 characters at most, so a chip stays short; the API allows 40 for other callers. Migration 0009 |
 
 | Route | Does |
 |---|---|
-| `GET /api/saved-choices` | The account's saved choices, oldest first (the order chips appear, so a chip never moves) |
+| `GET /api/saved-choices` | The account's saved choices, oldest first (the order chips appear; an Undo of a delete saves the choice again, so it comes back last) |
 | `PUT /api/saved-choices/:id {name, socialAccountIds}` | Creates or replaces one; also renames; Undo of a delete is the same PUT |
 | `DELETE /api/saved-choices/:id` | 204, or 404 with a sentence |
-| `GET /api/link-previews?url=` | The card a network will show for a link: `{ url, site, title, description, image }`, the picture as a `data:` address of at most 150 KB or null. Read through the guarded client (`networks/guarded-http.ts`), never an address inside our own network; http and https only, 2,048 characters at most; kept in memory per address (500 entries: a card 10 minutes, a miss 2), and two reads of one page at once share one. A page that cannot be read answers 404 with a sentence, and the web shows no card |
+| `GET /api/link-previews?url=` | The card a network will show for a link: `{ url, site, title, description, image }`, the picture as a `data:` address of at most 150 KB or null. Read through the guarded client (`networks/guarded-http.ts`), never an address inside our own network; http and https only, 2,048 characters at most; kept in memory per address (500 entries and about 8 MB in all: a card 10 minutes, a miss 2), and two reads of one page at once share one. Each account reads 30 new pages a minute and the server 16 at once; past that a 429 with a sentence. A page that cannot be read answers 404 with a sentence, and the web shows no card |
 
 ### The Calendar in the browser
 
