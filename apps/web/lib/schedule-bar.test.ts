@@ -22,7 +22,16 @@ import {
   checkKeys,
   coveredFor,
   undoKey,
+  backOfferedAt,
+  cancelTakes,
+  countsDown,
+  placeAtPress,
+  setAsideBy,
+  settledByPress,
+  soonCheck,
+  soonOf,
 } from './schedule-bar';
+import { LONGEST_TIMER_MS, SOON_MS } from './schedule-actions';
 
 type Account = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>;
 const acc = (id: string, network: Account['network']): Account => ({ id, network, handle: `${id}.bsky.social`, name: id, state: 'connected' });
@@ -219,5 +228,86 @@ describe('where the check puts the keyboard', () => {
   });
   it('on "See the fixes", and the shortcut never confirms, when a network is left out', () => {
     expect(checkKeys({ left: [{ network: 'linkedin', tag: '12 over' }] })).toEqual({ startOn: 'fixes', shortcutConfirms: false });
+  });
+});
+
+describe('the press', () => {
+  it('sends only to the accounts the chips showed that are still connected', () => {
+    const read = [LI, { ...SKY, state: 'disconnected' as const }, SKY2];
+    expect(placeAtPress([LI, SKY2], read, { shown: 3, now: 3 }, false)).toEqual({ current: [LI, SKY2], changed: false });
+  });
+
+  it('sends nothing when an account the chips showed went or changed in another tab', () => {
+    // Disconnected since: it is not sent, and the press says the place changed.
+    expect(placeAtPress([LI, SKY], [LI, { ...SKY, state: 'disconnected' as const }], { shown: 2, now: 1 }, false)).toEqual({ current: [LI], changed: true });
+    // Needs reconnecting since: its post would go on hold, which the chips did not say.
+    expect(placeAtPress([SKY], [{ ...SKY, state: 'needs_reconnecting' as const }], { shown: 1, now: 1 }, false).changed).toBe(true);
+  });
+
+  it("the pane's own press sends nothing when the first account was connected or the last went since; one account alone is not asked", () => {
+    // No account chosen and none connected (the test network): an account connected in another tab changes where it goes.
+    expect(placeAtPress([], [LI], { shown: 0, now: 1 }, false).changed).toBe(true);
+    expect(placeAtPress([LI], [LI], { shown: 1, now: 2 }, false).changed).toBe(false);
+    expect(placeAtPress([LI], [LI], { shown: 0, now: 1 }, true).changed).toBe(false);
+  });
+
+  it('a failed post or one on hold that the API replaced is set aside; live posts and those still answered stay', () => {
+    const before = [post('f', 'bluesky', 'failed'), post('h', 'linkedin', 'on_hold'), post('s', 'bluesky', 'scheduled'), post('kept', 'linkedin', 'failed')];
+    expect(setAsideBy(before, [{ id: 's' }, { id: 'kept' }, { id: 'new' }])).toEqual(['f', 'h']);
+  });
+
+  it('Schedule settles the bar on its time and networks; Post now counts down to its latest post and keeps the posts it made', () => {
+    const made = [post('a', 'linkedin', 'scheduled', NOW + 15_000), post('b', 'bluesky', 'scheduled', NOW + 16_000), post('c', 'linkedin', 'on_hold', NOW + 15_000)];
+    expect(settledByPress(made, WED_905)).toEqual({ settled: { kind: 'scheduled', at: WED_905, networks: ['bluesky', 'linkedin'] }, madeHere: [] });
+    expect(settledByPress(made, 'now')).toEqual({ settled: { kind: 'posting', at: NOW + 16_000, networks: ['bluesky', 'linkedin'] }, madeHere: ['a', 'b'] });
+  });
+
+  it('every post went straight on hold: nothing is settled, their rows say so', () => {
+    expect(settledByPress([post('a', 'linkedin', 'on_hold')], 'now')).toBeNull();
+  });
+});
+
+describe('the way back', () => {
+  it('"Cancel post" takes back the posts about to be posted, else those this pane posted now that still wait', () => {
+    const soon = [post('a', 'bluesky', 'scheduled', NOW + 10_000)];
+    const posts = [post('a', 'bluesky', 'scheduled', NOW + 10_000), post('b', 'linkedin', 'scheduled', NOW + 11_000), post('c', 'linkedin', 'posting', NOW - 1_000), post('d', 'bluesky', 'scheduled')];
+    expect(cancelTakes(soon, posts, ['b', 'c']).map((one) => one.id)).toEqual(['a']);
+    // Nothing counted down (the pane was drawn before the timer): the posts made here that still wait, never one posting.
+    expect(cancelTakes([], posts, ['b', 'c']).map((one) => one.id)).toEqual(['b']);
+    // A post this pane did not make is never canceled by it.
+    expect(cancelTakes([], posts, [])).toEqual([]);
+  });
+
+  it('is offered while the bar says Scheduled or counts down, and not once the post is posting or posted', () => {
+    expect(backOfferedAt({ kind: 'scheduled', at: WED_905, networks: ['bluesky'] }, ZONE, NOW)).toBe(true);
+    expect(backOfferedAt({ kind: 'posting', at: NOW + 5_000, networks: ['bluesky'] }, ZONE, NOW)).toBe(true);
+    expect(backOfferedAt({ kind: 'posting', at: NOW, networks: ['bluesky'] }, ZONE, NOW)).toBe(false);
+    expect(backOfferedAt({ kind: 'posted', networks: ['bluesky'] }, ZONE, NOW)).toBe(false);
+    expect(backOfferedAt(null, ZONE, NOW)).toBe(false);
+  });
+});
+
+describe('posts about to be posted', () => {
+  it('the timer: soon from 20 seconds before the time, never longer than a timer keeps, none when nothing waits', () => {
+    const at = NOW + 60 * 60_000;
+    expect(soonCheck(new Date(at).toISOString(), at - SOON_MS)).toEqual({ soon: true, wait: null });
+    expect(soonCheck(new Date(at).toISOString(), NOW)).toEqual({ soon: false, wait: at - SOON_MS - NOW });
+    expect(soonCheck(new Date(NOW + 40 * 24 * 3_600_000).toISOString(), NOW)).toEqual({ soon: false, wait: LONGEST_TIMER_MS });
+    expect(soonCheck(null, NOW)).toEqual({ soon: false, wait: null });
+    // Well past its time and still waiting: not "in a few seconds", and no timer.
+    expect(soonCheck(new Date(NOW - 5 * 60_000).toISOString(), NOW)).toEqual({ soon: false, wait: null });
+  });
+
+  it('are the waiting posts whose time is here', () => {
+    const waiting = [post('a', 'bluesky', 'scheduled', NOW + 10_000), post('b', 'linkedin', 'scheduled', NOW + 60 * 60_000)];
+    expect(soonOf(waiting, NOW).map((one) => one.id)).toEqual(['a']);
+  });
+
+  it('are counted down, except while they lack the newest words or a network asked Builtiz to wait', () => {
+    const soon = [{ ...post('a', 'bluesky', 'scheduled', NOW + 10_000), problem: null }];
+    expect(countsDown(soon, false)).toBe(true);
+    expect(countsDown(soon, true)).toBe(false);
+    expect(countsDown([...soon, { ...post('b', 'linkedin', 'scheduled', NOW + 10_000), problem: 'limited' as const }], false)).toBe(false);
+    expect(countsDown([], false)).toBe(false);
   });
 });

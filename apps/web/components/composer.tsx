@@ -21,7 +21,6 @@ import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
 import { addressOf, backAddress } from '../lib/calendar-address';
 import { dayOf } from '../lib/calendar-dates';
-import { targetsChanged } from '../lib/calendar-moves';
 import { markedParts } from '../lib/posted-text';
 import {
   actionsFor,
@@ -68,8 +67,8 @@ import {
   type LastOn,
 } from '../lib/network-rail';
 import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
-import { addToPostOffer, addToPostWhen, mainButton, msUntilSoon, nextTimerWait, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
-import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForNetwork, waitsForReconnect } from '../lib/social-accounts';
+import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
+import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
 import { clearTimedMessages, say } from '../lib/toasts';
 import { headerState, savedAgain } from '../lib/save-state';
@@ -88,7 +87,7 @@ import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { CheckDialog, ScheduleBar, SettledBar } from './schedule-bar';
 import { Badge } from '@/components/ui/badge';
-import { CANCELED, checkPlan, choiceOnceSettled, networksOf, settledOf, settledSaid, settledWords, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey, type Settled } from '../lib/schedule-bar';
+import { backOfferedAt, CANCELED, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey } from '../lib/schedule-bar';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
 import { useWriteFold } from './write-fold';
@@ -311,26 +310,24 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const soonAt = firstWaiting?.publishAt ?? null;
   useEffect(() => {
     let timer: number | undefined;
-    // A timer keeps at most about 24 days (lib/schedule-actions.ts `nextTimerWait`): for a post further ahead it
-    // is set again each time it fires, until the post's time is near.
+    // For a post further ahead than a timer keeps, it is set again each time it fires (lib/schedule-bar.ts `soonCheck`).
     const arm = () => {
-      const wait = msUntilSoon(soonAt ? { state: 'scheduled', publishAt: soonAt } : null, Date.now());
-      setSoon(wait === 0);
-      if (wait === null || wait === 0) return;
-      timer = window.setTimeout(arm, nextTimerWait(wait));
+      const next = soonCheck(soonAt, Date.now());
+      setSoon(next.soon);
+      if (next.wait !== null) timer = window.setTimeout(arm, next.wait);
     };
     arm();
     return () => window.clearTimeout(timer);
   }, [soonAt]);
   // Every waiting post whose time is here too (Post now gives each account its own second).
-  const soonPosts = useMemo(() => (soon ? pane.waiting.filter((post) => msUntilSoon(post, Date.now()) === 0) : []), [pane.waiting, soon]);
+  const soonPosts = useMemo(() => (soon ? soonOf(pane.waiting, Date.now()) : []), [pane.waiting, soon]);
   // Their time came while this pane was open: read them again until they are posted, so the pane says so by itself.
   useEffect(() => {
     for (const post of soonPosts) watchPost(post, owner);
   }, [soonPosts, owner]);
   // Edits the posts do not have yet keep the row with Update post in view, even in the last seconds. A post its
   // network asked Builtiz to wait with is not posted "in a few seconds": its own row says what it waits for.
-  const aboutToPost = soonPosts.length > 0 && !pane.changed && !soonPosts.some((post) => waitsForNetwork(post));
+  const aboutToPost = countsDown(soonPosts, pane.changed);
   const [copying, setCopying] = useState(false);
   // Where the keyboard goes after Schedule and after Move to drafts: the pane's main button, else its date field.
   const mainButtonRef = useRef<HTMLButtonElement>(null);
@@ -376,17 +373,16 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const anotherRef = useRef<HTMLButtonElement>(null);
   const settle = useCallback(
     (made: readonly Post[], at: number | 'now', accountZone: string) => {
-      const going = made.filter((post) => post.state !== 'on_hold');
-      if (going.length === 0) return;
+      const pressed = settledByPress(made, at);
+      if (!pressed) return;
       const next = choiceOnceSettled(targets.choice.chosen(), railNow.current, lastOn.current);
       lastOn.current = next.last;
       settleBefore.current = next.before;
       if (next.chosen.length !== next.before.length) targets.choice.set(next.chosen, { remember: false });
       setRetiming(false);
-      setMadeHere(at === 'now' ? going.map((post) => post.id) : []);
+      setMadeHere(pressed.madeHere);
       setPressedHere(true);
-      const said: Settled = at === 'now' ? { kind: 'posting', at: Math.max(...going.map((post) => Date.parse(post.publishAt))), networks: networksOf(going) } : { kind: 'scheduled', at, networks: networksOf(going) };
-      setBarSaid(settledSaid(said, accountZone, Date.now()));
+      setBarSaid(settledSaid(pressed.settled, accountZone, Date.now()));
       focusNext.current = 'another';
     },
     [targets.choice],
@@ -483,8 +479,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const read = await socialAccountsRead();
       if (!read) return now ? ACCOUNTS_NOT_READ_NOW : ACCOUNTS_NOT_READ;
       const readConnected = connectedOf(read.accounts).length;
-      const current = shown.flatMap((account) => read.accounts.filter((one) => one.id === account.id && one.state !== 'disconnected'));
-      if (targetsChanged(shown, current) || (!only && (connected === 0) !== (readConnected === 0))) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
+      const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
+      if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
       const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: current, connected: readConnected });
       if (!result.ok) return result.message;
@@ -494,7 +490,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const all = result.value.posts;
       const made = postsMade(all, result.value.targets);
       // A failed post or one on hold on an account sent again is set aside by the API for the new one.
-      const replaced = before.filter((post) => !isLive(post) && !all.some((one) => one.id === post.id)).map((post) => post.id);
+      const replaced = setAsideBy(before, all);
       // The pane's own press settles the bar instead of a message (lib/schedule-bar.ts); "Add to this post" and
       // "Try again" keep theirs, since the bar does not speak of one account.
       const quiet = !only;
@@ -628,7 +624,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   /** "Cancel post" while Post now counts down: every post about to go back to drafts, nothing posted. */
   const onCancelPost = useCallback(() => {
-    const going = soonPosts.length > 0 ? soonPosts : posts.filter((post) => madeHere.includes(post.id) && post.state === 'scheduled');
+    const going = cancelTakes(soonPosts, posts, madeHere);
     if (going.length === 0 || backBusy) return;
     setActionProblem(null);
     setBackBusy(true);
@@ -646,8 +642,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // later from the Calendar or the list is not undone by a key): never while typing in a field or the words, and
   // never under a dialog or a menu.
   const backKey = useRef<{ run: () => void; live: () => boolean }>({ run: settledBack, live: () => false });
-  backKey.current = { run: settledBack, live: () => settled !== null && settledWords(settled, zone.shown, Date.now()).back !== null };
-  const backOffered = pressedHere && settled !== null && settledWords(settled, zone.shown, Date.now()).back !== null;
+  backKey.current = { run: settledBack, live: () => backOfferedAt(settled, zone.shown, Date.now()) };
+  const backOffered = pressedHere && backOfferedAt(settled, zone.shown, Date.now());
   useEffect(() => {
     if (!backOffered) return;
     const onKey = (event: KeyboardEvent) => {

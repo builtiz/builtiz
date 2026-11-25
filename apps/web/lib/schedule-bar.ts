@@ -19,7 +19,9 @@ import { POST_NOW_SECONDS, SOCIAL_NETWORKS, type Post, type SocialNetwork } from
 import { RULES } from '@builtiz/connectors/rules';
 import { daysBetween, dayWords, timeWords, toLocal, whenWords, zoneName } from './schedule-times';
 import { withoutLeftOut, type LastOn, type RailNetwork } from './network-rail';
-import type { TargetAccount } from './schedule-actions';
+import { msUntilSoon, nextTimerWait, type TargetAccount } from './schedule-actions';
+import { targetsChanged } from './calendar-moves';
+import { waitsForNetwork } from './social-accounts';
 import { saysOnlyItsState, type AccountRow } from './post-rows';
 
 const number = (value: number) => value.toLocaleString('en-US');
@@ -272,4 +274,80 @@ export function typingIn(target: { tagName?: string; isContentEditable?: boolean
   const tag = (target.tagName ?? '').toLowerCase();
   if (tag === 'textarea' || tag === 'select') return true;
   return tag === 'input' && !['button', 'checkbox', 'radio', 'submit', 'reset'].includes(target.type ?? 'text');
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The press, and its way back
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * The accounts a press sends to, as the social accounts read at the press say them: those the chips showed that are
+ * still connected. `changed` when they are not what the chips showed (an account went or changed in another tab), or,
+ * for the pane's own press (not `only` one account), when the first account was connected or the last one went
+ * since: then nothing is sent, so a post never goes somewhere the pane did not name.
+ */
+export function placeAtPress<T extends Pick<TargetAccount, 'id' | 'state'>>(
+  shown: readonly Pick<TargetAccount, 'id' | 'state'>[],
+  read: readonly T[],
+  connected: { shown: number; now: number },
+  only: boolean,
+): { current: T[]; changed: boolean } {
+  const current = shown.flatMap((account) => read.filter((one) => one.id === account.id && one.state !== 'disconnected'));
+  const changed = targetsChanged(shown, current) || (!only && (connected.shown === 0) !== (connected.now === 0));
+  return { current, changed };
+}
+
+/** The posts a press set aside: failed or on hold before it, and no longer among the posts the API answered (a new post took the account's place). */
+export function setAsideBy(before: readonly Pick<Post, 'id' | 'state'>[], after: readonly Pick<Post, 'id'>[]): string[] {
+  return before.filter((post) => (post.state === 'failed' || post.state === 'on_hold') && !after.some((one) => one.id === post.id)).map((post) => post.id);
+}
+
+/**
+ * What the bar says right after the pane's own Schedule or Post now, and the posts a Post now made here (watched until
+ * they are posted). Null when every post went straight on hold: their rows say so, and nothing is settled.
+ */
+export function settledByPress(made: readonly SettlePost[], at: number | 'now'): { settled: Settled; madeHere: string[] } | null {
+  const going = made.filter((post) => post.state !== 'on_hold');
+  if (going.length === 0) return null;
+  const networks = networksOf(going);
+  if (at === 'now') return { settled: { kind: 'posting', at: Math.max(...going.map((post) => Date.parse(post.publishAt))), networks }, madeHere: going.map((post) => post.id) };
+  return { settled: { kind: 'scheduled', at, networks }, madeHere: [] };
+}
+
+/** The posts "Cancel post" takes back: those about to be posted, else those this pane's Post now made that still wait. */
+export function cancelTakes<T extends Pick<Post, 'id' | 'state'>>(soon: readonly T[], posts: readonly T[], madeHere: readonly string[]): T[] {
+  return soon.length > 0 ? [...soon] : posts.filter((post) => madeHere.includes(post.id) && post.state === 'scheduled');
+}
+
+/** True while the settled bar offers its way back (Unschedule, or Cancel post while it counts down). */
+export function backOfferedAt(settled: Settled | null, zone: string, now: number): boolean {
+  return settled !== null && settledWords(settled, zone, now).back !== null;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Posts about to be posted
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * Whether the first waiting post (at `publishAt`) is about to be posted now, and how long to set the timer for until
+ * it is: null when no timer is needed (it already is, or nothing waits for a time). A timer keeps about 24 days at
+ * most, so for a post further ahead it fires early and this is asked again.
+ */
+export function soonCheck(publishAt: string | null, now: number): { soon: boolean; wait: number | null } {
+  const wait = msUntilSoon(publishAt ? { state: 'scheduled', publishAt } : null, now);
+  return { soon: wait === 0, wait: wait === null || wait === 0 ? null : nextTimerWait(wait) };
+}
+
+/** Of the waiting posts, those whose time is here (Post now gives each account its own second). */
+export function soonOf<T extends Pick<Post, 'state' | 'publishAt'>>(waiting: readonly T[], now: number): T[] {
+  return waiting.filter((post) => msUntilSoon(post, now) === 0);
+}
+
+/**
+ * True when the bar counts the posts about to be posted down. Not while they lack the draft's newest words (the row
+ * with Update post stays in view, even in the last seconds), nor when a network asked Builtiz to wait: such a post is
+ * not posted "in a few seconds", and its own row says what it waits for.
+ */
+export function countsDown(soon: readonly Pick<Post, 'state' | 'problem'>[], changed: boolean): boolean {
+  return soon.length > 0 && !changed && !soon.some((post) => waitsForNetwork(post));
 }
