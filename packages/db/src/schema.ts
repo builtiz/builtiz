@@ -487,3 +487,37 @@ export type AuthUser = typeof authUsers.$inferSelect;
 export type Account = typeof accounts.$inferSelect;
 export type SocialAccountRow = typeof socialAccounts.$inferSelect;
 export type ConnectStartRow = typeof connectStarts.$inferSelect;
+
+/** The longest name a saved choice can have, and how many one account can keep. The API refuses more in plain words. */
+export const SAVED_CHOICE_NAME_MAX = 40;
+export const SAVED_CHOICES_MAX = 20;
+
+/**
+ * A saved choice: a name the person gave to a set of their social accounts in the composer ("Save this choice"),
+ * so one press chooses those accounts again. The caller chooses the id, so saving twice is safe. Each id in
+ * `social_account_ids` was one of the account's own social accounts when it was saved; one that is later
+ * disconnected or removed is left out when the choice is read, and comes back if the account is connected again.
+ */
+export const savedChoices = pgTable(
+  'saved_choices',
+  {
+    id: uuid('id').primaryKey(),
+    /** Whose it is. Deleted with its account. */
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** As the person typed it, trimmed. */
+    name: text('name').notNull(),
+    /** The social accounts it chooses, in the order they were chosen. */
+    socialAccountIds: uuid('social_account_ids').array().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('saved_choices_name_length_check', sql`char_length(${t.name}) between 1 and ${sql.raw(String(SAVED_CHOICE_NAME_MAX))}`),
+    // One name once per account, whatever its capitals.
+    uniqueIndex('saved_choices_account_name_idx').on(t.accountId, sql`lower(${t.name})`),
+    // The list: one account's choices, oldest first.
+    index('saved_choices_account_created_idx').on(t.accountId, t.createdAt, t.id),
+  ],
+).enableRLS();

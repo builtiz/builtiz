@@ -1,0 +1,99 @@
+import type { SavedChoice } from '@builtiz/contracts';
+import { accounts, inTransaction, SAVED_CHOICES_MAX, savedChoices, socialAccounts, type Database } from '@builtiz/db';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
+
+/**
+ * Saved choices: social accounts a person named in the composer, so one press chooses them again. Every query
+ * here names the account, so one account can never reach another's choice.
+ */
+
+type Row = typeof savedChoices.$inferSelect;
+
+/** The account's social accounts that can be chosen now: every one but those disconnected. */
+async function choosable(db: Database, accountId: string): Promise<Set<string>> {
+  const rows = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')));
+  return new Set(rows.map((row) => row.id));
+}
+
+const answer = (row: Row, kept: Set<string>): SavedChoice => ({
+  id: row.id,
+  name: row.name,
+  // A social account disconnected or removed since is left out; connected again, it comes back.
+  socialAccountIds: row.socialAccountIds.filter((id) => kept.has(id)),
+  createdAt: row.createdAt.toISOString(),
+  updatedAt: row.updatedAt.toISOString(),
+});
+
+/** Oldest first: the order they were saved in, so a chip never moves when another is saved. */
+export async function listSavedChoices(db: Database, accountId: string): Promise<SavedChoice[]> {
+  const [rows, kept] = await Promise.all([
+    db.select().from(savedChoices).where(eq(savedChoices.accountId, accountId)).orderBy(asc(savedChoices.createdAt), asc(savedChoices.id)),
+    choosable(db, accountId),
+  ]);
+  return rows.map((row) => answer(row, kept));
+}
+
+export type SaveResult =
+  | { kind: 'saved'; choice: SavedChoice }
+  | { kind: 'unknown_social_account' }
+  | { kind: 'name_taken' }
+  | { kind: 'too_many' }
+  /** The id is another account's choice. */
+  | { kind: 'id_taken' };
+
+/**
+ * Creates the choice, or replaces the name and accounts of the one with this id. The caller chooses the id, so
+ * sending it twice is safe. The account's row is locked for the length of the save, so saves sent at once
+ * cannot pass the limit together.
+ */
+export async function saveChoice(db: Database, accountId: string, id: string, input: { name: string; socialAccountIds: string[] }): Promise<SaveResult> {
+  try {
+    return await inTransaction(db, async ({ db: tx }) => {
+      await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, accountId)).for('update');
+      const owned = await tx
+        .select({ id: socialAccounts.id })
+        .from(socialAccounts)
+        .where(and(eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected'), inArray(socialAccounts.id, input.socialAccountIds)));
+      if (owned.length !== input.socialAccountIds.length) return { kind: 'unknown_social_account' } as const;
+      const [existing] = await tx.select({ accountId: savedChoices.accountId }).from(savedChoices).where(eq(savedChoices.id, id));
+      if (existing && existing.accountId !== accountId) return { kind: 'id_taken' } as const;
+      if (!existing) {
+        const [count] = await tx.select({ n: sql<number>`count(*)::int` }).from(savedChoices).where(eq(savedChoices.accountId, accountId));
+        if ((count?.n ?? 0) >= SAVED_CHOICES_MAX) return { kind: 'too_many' } as const;
+      }
+      const [row] = await tx
+        .insert(savedChoices)
+        .values({ id, accountId, name: input.name, socialAccountIds: input.socialAccountIds })
+        .onConflictDoUpdate({
+          target: savedChoices.id,
+          set: { name: input.name, socialAccountIds: input.socialAccountIds, updatedAt: sql`now()` },
+          // Never another account's row, even if one were made between the read above and here.
+          setWhere: eq(savedChoices.accountId, accountId),
+        })
+        .returning();
+      if (!row) return { kind: 'id_taken' } as const;
+      return { kind: 'saved', choice: answer(row, new Set(input.socialAccountIds)) } as const;
+    });
+  } catch (error) {
+    if (isUniqueBreak(error, 'saved_choices_account_name_idx')) return { kind: 'name_taken' };
+    if (isUniqueBreak(error, 'saved_choices_pkey')) return { kind: 'id_taken' };
+    throw error;
+  }
+}
+
+/** Deletes one of the account's choices. False when the account has none with this id. */
+export async function deleteSavedChoice(db: Database, accountId: string, id: string): Promise<boolean> {
+  const rows = await db.delete(savedChoices).where(and(eq(savedChoices.id, id), eq(savedChoices.accountId, accountId))).returning({ id: savedChoices.id });
+  return rows.length > 0;
+}
+
+function isUniqueBreak(error: unknown, constraint: string): boolean {
+  for (let current: unknown = error; current && typeof current === 'object'; current = (current as { cause?: unknown }).cause) {
+    const { code, constraint: name } = current as { code?: unknown; constraint?: unknown };
+    if (code === '23505' && name === constraint) return true;
+  }
+  return false;
+}

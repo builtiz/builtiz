@@ -125,6 +125,29 @@ describe('what the proxy passes on', () => {
     expect(SEARCH_NAMES['drafts-list']).toEqual(['q', 'after']);
   });
 
+  it('passes on the saved choices calls by name, and nothing else under saved choices', () => {
+    expect(forwarded('GET', 'saved-choices')).toBe('/api/saved-choices');
+    expect(forwarded('PUT', `saved-choices/${ID}`)).toBe(`/api/saved-choices/${ID}`);
+    expect(forwarded('DELETE', `saved-choices/${ID}`)).toBe(`/api/saved-choices/${ID}`);
+    expect(planCall(call('PUT', `saved-choices/${ID}`))).toMatchObject({ hasBody: true, search: 'none' });
+    expect(forwarded('POST', 'saved-choices')).toBe('refused 404');
+    expect(forwarded('GET', `saved-choices/${ID}`)).toBe('refused 404');
+    expect(forwarded('PUT', 'saved-choices/not-an-id')).toBe('refused 404');
+    expect(forwarded('PUT', `saved-choices/${ID}/more`)).toBe('refused 404');
+    // A change needs this app's own page and a JSON body.
+    expect(forwarded('PUT', `saved-choices/${ID}`, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('DELETE', `saved-choices/${ID}`, { fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('PUT', `saved-choices/${ID}`, { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+  });
+
+  it('passes on a link preview as a GET with only its address', () => {
+    expect(planCall(call('GET', 'link-previews'))).toEqual({ kind: 'forward', path: '/api/link-previews', hasBody: false, search: 'link-preview' });
+    expect(SEARCH_NAMES['link-preview']).toEqual(['url']);
+    expect(forwarded('POST', 'link-previews')).toBe('refused 404');
+    expect(forwarded('GET', 'link-previews/more')).toBe('refused 404');
+    expect(forwarded('GET', 'link-previews', { origin: 'https://evil.test' })).toBe('refused 403');
+  });
+
   it('passes on a change to the account only as PATCH', () => {
     expect(forwarded('PATCH', 'account')).toBe('/api/account');
     expect(forwarded('GET', 'account')).toBe('refused 404');
