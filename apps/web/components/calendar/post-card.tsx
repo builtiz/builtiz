@@ -115,8 +115,8 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
         </span>
         {showsStateWord(post.state, isToday) ? <StateBadge state={post.state} needsYou={needsYou(post)} /> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
-        <span className="flex min-w-0 items-start gap-1 text-ink-secondary">
-          {/* The mark's place in a card too narrow to hold it on the time line. */}
+        <span className="flex min-w-0 items-start gap-1 text-ink-secondary @max-[7rem]/card:flex-col @max-[7rem]/card:gap-0.5">
+          {/* The mark's place in a card too narrow to hold it on the time line: a line of its own above the words, so they keep the card's width and break between words. */}
           <span className="mt-0.5 hidden items-center gap-0.5 @max-[7rem]/card:flex">
             <NetworkMarks posts={rows} max={CHIP_MARKS} />
           </span>
