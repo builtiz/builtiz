@@ -51,6 +51,7 @@ export function NetworkRail({
   choices = [],
   onChoice,
   below,
+  posted = false,
 }: {
   rail: RailNetwork<SocialAccount>[];
   /** The chosen account ids. */
@@ -68,8 +69,10 @@ export function NetworkRail({
   onChoice?: (choice: ShownChoice) => void;
   /** Under the marks, always: accounts that need reconnecting. */
   below?: ReactNode;
+  /** The post went out and cannot change: no All, None or saved choices (the marks still open each network's accounts, to add one). */
+  posted?: boolean;
 }) {
-  const offer = allNone(chosen, rail);
+  const offer = posted ? { all: false, none: false } : allNone(chosen, rail);
   const left = leftOutOf(rail);
   const on = rail.filter((one) => one.on > 0).length;
   const loOpen = dock?.kind === 'left-out' && left.length > 0;
@@ -106,10 +109,16 @@ export function NetworkRail({
       if (chip) actions.onAccount(chip);
     } else onChoice?.(item.choice);
   };
-  // ⌘K / Ctrl K: to the search field, or to the marks when there is no field.
+  const root = useRef<HTMLDivElement>(null);
+  // ⌘K / Ctrl K: to the search field, or to the marks when there is no field. Not while a dialog, a sheet or a menu
+  // that does not hold this rail is open, and not while the rail is not on screen: the key then goes on its way.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'k') return;
+      const here = root.current;
+      if (!here || here.getClientRects().length === 0) return;
+      const over = document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"]');
+      if ([...over].some((layer) => !layer.contains(here))) return;
       event.preventDefault();
       if (searchField.current) {
         searchField.current.focus();
@@ -228,9 +237,9 @@ export function NetworkRail({
   };
 
   return (
-    <div className="flex min-h-0 flex-col">
+    <div ref={root} className="flex min-h-0 flex-col">
       <div className="flex flex-none flex-col px-4 pt-2.5">
-        <p className="sr-only">Posting to</p>
+        <p className="sr-only">{posted ? 'Posted to' : 'Posting to'}</p>
         <p className="text-lead font-semibold tracking-[-0.01em]" data-count-line>
           {count.line}
         </p>
@@ -305,6 +314,12 @@ export function NetworkRail({
             <kbd className="flex-none text-xs text-muted-foreground pointer-coarse:hidden">{typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
           )}
         </label>
+      ) : null}
+      {/* What search found, told to screen readers once typing changes it. */}
+      {searchable ? (
+        <p role="status" className="sr-only">
+          {!query ? '' : found.length === 0 ? nothingMatches(query) : found.length === 1 ? '1 result' : `${found.length} results`}
+        </p>
       ) : null}
       {saved && !query ? <div className="flex-none px-4 pt-2">{saved}</div> : null}
       <div className="mt-2 flex min-h-0 flex-col border-t">
@@ -457,7 +472,7 @@ function Mark({
     <div
       data-mark-tile
       data-network={one.network}
-      className={`relative min-w-0 rounded-[10px] transition-colors duration-150 ${on ? 'bg-primary/10 hover:ring-1 hover:ring-primary' : 'hover:bg-secondary'}`}
+      className={`relative min-w-0 rounded-[10px] transition-colors duration-150 ${on ? 'bg-primary/10 hover:ring-1 hover:ring-primary' : 'hover:bg-accent'}`}
       onPointerEnter={() => onHint(hint)}
     >
       <button
@@ -473,12 +488,12 @@ function Mark({
         onClick={(event) => onPress(event.shiftKey)}
         className="flex h-[62px] w-full flex-col items-center gap-[5px] rounded-[10px] px-px pt-[7px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span className={`relative flex rounded-[7px] ${on ? 'ring-2 ring-primary ring-offset-2 ring-offset-[color-mix(in_srgb,var(--primary)_10%,var(--card))]' : ''}`}>
+        <span className={`relative flex rounded-[7px] ${on ? 'ring-2 ring-primary ring-offset-2 ring-offset-[color-mix(in_srgb,var(--primary)_10%,var(--rail))]' : ''}`}>
           <NetworkIcon network={one.network} className="size-6" />
           {on ? (
             <span
               aria-hidden="true"
-              className={`absolute -right-1.5 -bottom-1 flex size-3 items-center justify-center rounded-full text-[10px] leading-none font-bold text-primary-foreground ring-[1.5px] ring-card ${red ? 'bg-not-posted-foreground' : 'bg-primary'}`}
+              className={`absolute -right-1.5 -bottom-1 flex size-3 items-center justify-center rounded-full text-xs leading-none font-bold text-primary-foreground ring-[1.5px] ring-card ${red ? 'bg-not-posted-foreground' : 'bg-primary'}`}
             >
               {red ? '!' : <Check className="size-2" strokeWidth={3} />}
             </span>
@@ -488,7 +503,7 @@ function Mark({
           {name}
         </span>
         {one.tag && on ? (
-          <span aria-hidden="true" className={`w-full truncate text-center text-[11px] leading-[13px] font-medium tabular-nums ${red ? 'text-not-posted-foreground' : 'text-muted-foreground'}`}>
+          <span aria-hidden="true" className={`w-full truncate text-center text-xs leading-[13px] font-medium ${red ? 'text-not-posted-foreground' : 'text-muted-foreground'}`}>
             {one.tag}
           </span>
         ) : null}
@@ -502,10 +517,10 @@ function Mark({
           aria-label={`${name}: ${one.on} of ${one.total} accounts are on. Choose accounts`}
           onClick={onCount}
           onPointerEnter={() => onHint(`${name} · ${one.on} of ${one.total} accounts are on. Press to choose accounts.`)}
-          className="absolute top-0 right-0 z-10 flex h-6 min-w-[26px] items-start justify-end rounded-lg pt-px pr-px outline-none pointer-coarse:size-8"
+          className="absolute top-0 right-0 z-10 flex h-6 min-w-[26px] items-start justify-end rounded-lg pt-px pr-px outline-none pointer-coarse:after:absolute pointer-coarse:after:-top-1.5 pointer-coarse:after:-right-1.5 pointer-coarse:after:size-11 pointer-coarse:after:content-['']"
         >
           <i
-            className={`block h-4 rounded-lg border px-1 text-[10px] leading-[14px] font-semibold not-italic tabular-nums ${open ? 'border-foreground bg-foreground text-card' : 'border-input-edge bg-card text-ink-secondary hover:border-foreground hover:text-foreground'}`}
+            className={`block h-4 rounded-lg border px-1 text-xs leading-[14px] font-semibold not-italic ${open ? 'border-foreground bg-foreground text-card' : 'border-input-edge bg-card text-ink-secondary hover:border-foreground hover:text-foreground'}`}
           >
             {`${one.on}/${one.total}`}
           </i>

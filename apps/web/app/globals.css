@@ -53,6 +53,12 @@
 
   --radius: 0.625rem; /* 10px: buttons and fields */
   --shadow-card: 0 1px 2px rgba(27, 29, 34, 0.05);
+  /* The bar at the foot of an open post, lifted over the words that scroll under it. */
+  --shadow-bar: 0 -8px 24px -12px rgb(27 29 34 / 0.12);
+  /* The blue main button: a soft edge of its own blue. */
+  --shadow-main: 0 1px 2px color-mix(in srgb, var(--primary) 35%, transparent);
+  /* A message (components/message-card.tsx), floating over the place it speaks about. */
+  --shadow-message: 0 1px 2px rgb(27 29 34 / 0.08), 0 14px 32px -10px rgb(27 29 34 / 0.32);
 }
 
 /* Builtiz is light only. The base components carry `dark:` styles, which would otherwise switch on with the
@@ -106,8 +112,6 @@
   --spacing-pane: calc(100dvh - 28px); /* the tallest a pane that stays while the page scrolls can be */
   --container-compose-split: 52rem; /* 832px: a compose pane this wide puts the rail beside the words (words 480 + rail 320 + the line); narrower, the phone layout (lib/network-rail.ts SPLIT_FROM) */
   --breakpoint-wide: 100rem; /* 1600px: a window this wide keeps Write's list beside an open draft (lib/draft-list.ts LIST_BESIDE_FROM) */
-  --container-compose: 64rem; /* 1024px: the words and the preview side by side */
-  --spacing-preview: 20rem; /* 320px: the preview column beside the words */
   --container-sheet: 46rem; /* 736px: a panel over a place, wide enough for the 680px writing column */
   --spacing-pane-header: 3.25rem; /* 52px: the strip at the top of a pane */
   --radius-sm: calc(var(--radius) * 0.6);
@@ -116,6 +120,9 @@
   --radius-xl: calc(var(--radius) * 1.4); /* 14px: the top bar */
   --radius-2xl: calc(var(--radius) * 1.6); /* 16px: section cards */
   --shadow-card: var(--shadow-card);
+  --shadow-bar: var(--shadow-bar);
+  --shadow-main: var(--shadow-main);
+  --shadow-message: var(--shadow-message);
 }
 
 @layer base {
@@ -192,6 +199,7 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }
@@ -203,11 +211,14 @@
 }
 
 /* Messages (components/message-card.tsx): in over 180 ms, a 6 px drop from the top bar or an 8 px rise over the bar at
-   the foot, with a fade; none for a person who asked for less motion (the rule above). */
-[data-sonner-toast] {
-  transition:
-    transform 180ms ease-out,
-    opacity 180ms ease-out !important;
+   the foot, with a fade. Only for a person who has not asked for less motion: this rule carries !important to beat
+   sonner's own, so it would beat the reduced-motion rule above too if it applied to everyone. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-sonner-toast] {
+    transition:
+      transform 180ms ease-out,
+      opacity 180ms ease-out !important;
+  }
 }
 [data-sonner-toast][data-y-position='top'],
 [data-sonner-toast][data-y-position='top'][data-removed='true'][data-front='true'][data-swipe-out='false'] {

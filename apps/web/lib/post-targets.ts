@@ -96,8 +96,12 @@ export interface AccountChoice {
   /** The social accounts read again: any that can no longer be chosen leave the set shown. */
   accounts(list: readonly Choosable[]): void;
   toggle(id: string): void;
-  /** A whole set at once (a network, All, None, Undo): ids that cannot be chosen are dropped, the order is kept. */
-  set(ids: readonly string[]): void;
+  /**
+   * A whole set at once (a network, All, None, Undo): ids that cannot be chosen are dropped, the order is kept.
+   * `remember: false` for a change the person did not choose (the left-out networks un-chosen once a post is made),
+   * so the next new draft still starts on the set they chose.
+   */
+  set(ids: readonly string[], options?: { remember?: boolean }): void;
   /** The draft was saved: its id, and the set the API answered. */
   saved(draftId: string, apiIds: readonly string[]): void;
   /** Sends what waits now, so Schedule reads the set shown. */
@@ -157,10 +161,10 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
     return running;
   }
 
-  function choose(next: string[]): void {
+  function choose(next: string[], remember = true): void {
     chosen = next;
     // An empty set is never remembered: the next new draft starts where the person last chose something.
-    if (chosen.length > 0) deps.remember(chosen);
+    if (remember && chosen.length > 0) deps.remember(chosen);
     retries = 0;
     tell();
     if (waiting()) later(sendAfterMs);
@@ -195,10 +199,10 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
       if (!chosen.includes(id) && !canChoose(known, id)) return;
       choose(toggled(chosen, id));
     },
-    set: (ids) => {
+    set: (ids, options) => {
       const next = [...new Set(ids)].filter((id) => canChoose(known, id));
       if (sameSet(next, chosen)) return;
-      choose(next);
+      choose(next, options?.remember ?? true);
     },
     saved(id, apiIds) {
       if (draftId !== null && draftId !== id) return;

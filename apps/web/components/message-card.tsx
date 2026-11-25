@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Info, TriangleAlert, Undo2, WifiOff, X } from 'lucide-react';
+import { Check, CircleAlert, Info, TriangleAlert, Undo2, WifiOff, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Button } from './ui/button';
 import type { Tone } from '../lib/toast-time';
@@ -14,11 +14,13 @@ const LOOK: Record<Tone, { card: string; mark: string }> = {
   failed: { card: 'border-not-posted-foreground/25 bg-not-posted', mark: 'bg-card text-not-posted-foreground' },
 };
 
+/** One mark per tone, the same as a `Notice` of that colour: "i" news, a circled "!" peach, a triangle rose, a tick done. */
 function Mark({ tone, offline }: { tone: Tone; offline: boolean }) {
   const icon = 'size-3.5';
   if (tone === 'news') return <Info aria-hidden="true" className={icon} />;
+  if (tone === 'first') return <CircleAlert aria-hidden="true" className={icon} />;
   if (tone === 'failed' && offline) return <WifiOff aria-hidden="true" className={icon} />;
-  if (tone === 'first' || tone === 'failed') return <TriangleAlert aria-hidden="true" className={icon} />;
+  if (tone === 'failed') return <TriangleAlert aria-hidden="true" className={icon} />;
   return <Check aria-hidden="true" className={icon} />;
 }
 
@@ -105,7 +107,7 @@ export function MessageCard({
     <div
       ref={card}
       data-message={tone}
-      className={`mx-auto flex w-full max-w-[40rem] items-center gap-2.5 rounded-xl border py-1 pr-1 pl-3 text-body text-foreground shadow-[0_1px_2px_rgb(27_29_34/0.08),0_14px_32px_-10px_rgb(27_29_34/0.32)] sm:w-fit sm:py-1.5 sm:pr-1.5 sm:pl-2.5 ${look.card}`}
+      className={`mx-auto flex w-full max-w-[40rem] items-center gap-2.5 rounded-xl border py-1 pr-1 pl-3 text-body text-foreground shadow-message sm:w-fit sm:py-1.5 sm:pr-1.5 sm:pl-2.5 ${look.card}`}
     >
       <span className={`flex size-6 flex-none items-center justify-center rounded-full ${look.mark}`}>
         <Mark tone={tone} offline={offline} />

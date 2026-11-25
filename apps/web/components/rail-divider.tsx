@@ -5,10 +5,16 @@ import { dividerWords, RAIL_DEFAULT, RAIL_MAX, RAIL_MIN, RAIL_STEP, railWidth } 
 
 /**
  * The line between the words and "Posting to": drag it, or with the keyboard ← → (16 px), Home (widest), End
- * (narrowest), Enter or a double-click (back to 360). The rail is 320 to 560 px and the words never under 480
+ * (narrowest), Enter or a double-click (back to 360). A press without a drag on the strip left or right of the grip
+ * moves the line 16 px that way, so one press does what a drag does (WCAG 2.5.7). The rail is 320 to 560 px and the words never under 480
  * (lib/network-rail.ts `railWidth`). Built on pointer events, so a real drag is what moves it; Escape during a
  * drag puts it back.
  */
+/** A press that moves less than this is a press, not a drag. */
+const PRESS_SLOP = 4;
+/** A press this close to the line is on the grip itself, which steps nowhere. */
+const GRIP_HALF = 3;
+
 export function RailDivider({
   width,
   room,
@@ -26,7 +32,7 @@ export function RailDivider({
   onReset: () => void;
   controls: string;
 }) {
-  const drag = useRef<{ x: number; from: number } | null>(null);
+  const drag = useRef<{ x: number; from: number; side: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const set = (next: number, keep: boolean) => onWidth(railWidth(next, room), keep);
   const most = railWidth(RAIL_MAX, room);
@@ -47,7 +53,9 @@ export function RailDivider({
         if (event.button !== 0) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { x: event.clientX, from: width };
+        const line = event.currentTarget.getBoundingClientRect().left;
+        const side = event.clientX - line;
+        drag.current = { x: event.clientX, from: width, side: Math.abs(side) <= GRIP_HALF ? 0 : Math.sign(side) };
         setDragging(true);
       }}
       onPointerMove={(event) => {
@@ -56,10 +64,13 @@ export function RailDivider({
       }}
       onPointerUp={(event) => {
         if (!drag.current) return;
-        const { x, from } = drag.current;
+        const { x, from, side } = drag.current;
         drag.current = null;
         setDragging(false);
-        set(from - (event.clientX - x), true);
+        const moved = event.clientX - x;
+        // A press beside the grip: one step toward that side (left widens the rail, as ← does).
+        if (Math.abs(moved) < PRESS_SLOP) set(side === 0 ? from : from - side * RAIL_STEP, true);
+        else set(from - moved, true);
       }}
       onPointerCancel={() => {
         if (!drag.current) return;

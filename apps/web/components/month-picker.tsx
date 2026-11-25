@@ -29,9 +29,10 @@ export function MonthPicker({ value, today, zone, onPick }: { value: string; tod
       selected={value ? asDate(value) : undefined}
       month={asDate(month)}
       onMonthChange={(shown) => setMonth(`${fromDate(shown).slice(0, 7)}-01`)}
+      today={asDate(today)}
       disabled={{ before: asDate(today) }}
       modifiers={{ marked }}
-      labels={{ labelDayButton: (date, modifiers) => `${dateWords(fromDate(date), today)}${modifiers.marked ? ', has a post' : ''}${modifiers.selected ? ', chosen' : ''}` }}
+      labels={{ labelDayButton: (date, modifiers) => `${dateWords(fromDate(date), today)}${modifiers.today ? ', today' : ''}${modifiers.marked ? ', has a post' : ''}${modifiers.selected ? ', chosen' : ''}` }}
       onSelect={(date) => date && onPick(fromDate(date))}
     />
   );

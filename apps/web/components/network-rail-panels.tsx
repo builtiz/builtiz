@@ -92,7 +92,7 @@ export function AccountsPanel({
       </div>
       <div className="text-xs">
         {!isOn ? (
-          <p className="text-muted-foreground">{`This post will not go to ${name}. Tick an account to add it.`}</p>
+          <p className="text-muted-foreground">{`This post will not go to ${name}. Choose an account to add it.`}</p>
         ) : problem?.leftOut ? (
           <>
             <p className="text-not-posted-foreground">{problem.sentence}</p>
@@ -106,7 +106,7 @@ export function AccountsPanel({
             <QuietLink onClick={() => actions.onFix('shared', one.network)}>Use the shared words again</QuietLink>
           </p>
         ) : networks < 2 || chosenNetworks < 2 ? (
-          <p className="text-muted-foreground tabular-nums">{`${left} left on ${name}.`}</p>
+          <p className="text-muted-foreground">{`${left} left on ${name}.`}</p>
         ) : (
           <p className="text-muted-foreground">
             {`${name} posts the shared words, with ${left} left. `}

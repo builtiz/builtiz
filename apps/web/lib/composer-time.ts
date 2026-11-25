@@ -70,7 +70,7 @@ export function timeFields(input: TimeFieldsInput): TimeFields {
     isDate(shown.date) ? `${dateWords(shown.date, today)}.` : null,
     moved ? `${timeWords(read.at!, zone)}, clocks go forward.` : null,
     `${timesInWords(zone)}.`,
-    askedPassed && typed === null ? 'The time you picked has passed. This is the next open time.' : null,
+    askedPassed && typed === null ? 'That time has passed. This is the next open time.' : null,
   ]
     .filter(Boolean)
     .join(' ');

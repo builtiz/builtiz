@@ -17,7 +17,7 @@ describe('the composer date and time fields', () => {
     expect(timeFields({ ...base, askedAt: at('2026-11-24', '09:00') }).shown).toEqual({ date: '2026-11-24', time: '09:00' });
     const passed = timeFields({ ...base, askedAt: at('2026-11-23', '09:00') });
     expect(passed.shown).toEqual({ date: '2026-11-23', time: '12:30' });
-    expect(passed.note).toBe('Mon, Nov 23. Times in Los Angeles. The time you picked has passed. This is the next open time.');
+    expect(passed.note).toBe('Mon, Nov 23. Times in Los Angeles. That time has passed. This is the next open time.');
   });
 
   it('what the person typed stays, whatever the offered time becomes', () => {

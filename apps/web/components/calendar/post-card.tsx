@@ -106,7 +106,7 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
           - under 112 px a long time ("12:30 PM") leaves no room for the mark at all: it sits before the words
             instead, so it never hangs over the card's edge.
         */}
-        <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap tabular-nums text-foreground @min-[10rem]/card:pr-6 pointer-coarse:pr-10">
+        <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap text-foreground @min-[10rem]/card:pr-6 pointer-coarse:pr-10">
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[toneOf(post)]}`} />
           {timeWords(at, zone)}
           <span className="ml-auto flex items-center gap-0.5 text-ink-secondary @max-[7rem]/card:hidden @max-[10rem]/card:group-focus-within/card:hidden @max-[10rem]/card:group-hover/card:hidden">
@@ -182,7 +182,7 @@ export const PostChip = memo(
         {...dragSource(drag, { kind: 'post', post, group: rows }, movable)}
         className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-[filter,opacity] duration-150 select-none hover:brightness-95 data-dragging:opacity-50 pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''} ${STATE_FILL[toneOf(post)]}`}
       >
-        <span className="shrink-0 font-semibold tabular-nums">{timeWords(Date.parse(post.publishAt), zone)}</span>
+        <span className="shrink-0 font-semibold">{timeWords(Date.parse(post.publishAt), zone)}</span>
         <NetworkMarks posts={rows} max={CHIP_MARKS} />
         {word ? <span className="shrink-0 font-semibold">{word}</span> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {rows.some((row) => row.changed && row.state === 'scheduled') ? (

@@ -390,16 +390,17 @@ function allPlaced(all: readonly Post[], made: readonly Post[], owner: string | 
 }
 
 /** The posts a press made go back to drafts (Undo of Schedule or Post now). The draft returns to Drafts once nothing of it waits. */
-function undoMade(made: readonly Post[], owner: string | null, said?: string): void {
+/** Answers true when every post went back to drafts (none was posted), false when any could not. */
+function undoMade(made: readonly Post[], owner: string | null, said?: string): Promise<boolean> {
   const fresh = made.filter((post) => !undoing.has(post.id));
-  if (fresh.length === 0) return;
+  if (fresh.length === 0) return Promise.resolve(false);
   for (const post of fresh) undoing.add(post.id);
   const deps = actionsFor(owner);
-  void Promise.all(fresh.map((post) => moveToDrafts(deps, post.id))).then(async (results) => {
+  return Promise.all(fresh.map((post) => moveToDrafts(deps, post.id))).then(async (results) => {
     for (const post of fresh) undoing.delete(post.id);
     const failed = results.find((result) => !result.ok);
     const moved = fresh.filter((_, index) => results[index]?.ok);
-    if (!stillTheirs(owner)) return;
+    if (!stillTheirs(owner)) return false;
     for (const post of moved) postRemoved(post.id, owner);
     const draftId = fresh[0]!.draftId;
     removeOpenDraftPosts(draftId, moved.map((post) => post.id));
@@ -410,8 +411,12 @@ function undoMade(made: readonly Post[], owner: string | null, said?: string): v
     } catch {
       loadDrafts(true);
     }
-    if (failed && !failed.ok) return failureToast(moved.length === 0 ? failed.message : UNDO_NOT_EVERY_ACCOUNT);
+    if (failed && !failed.ok) {
+      failureToast(moved.length === 0 ? failed.message : UNDO_NOT_EVERY_ACCOUNT);
+      return false;
+    }
     if (said) say(said, { tone: 'worked' });
+    return true;
   });
 }
 
@@ -430,7 +435,7 @@ export function scheduledAll(made: readonly Post[], all: readonly Post[], zone: 
     id: `scheduled-${made.map((post) => post.id).join('-')}`,
     tone: 'done',
     duration: UNDO_MS,
-    undo: () => undoMade(made, owner),
+    undo: () => void undoMade(made, owner),
     ...(after.writeAnother ? { action: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
 }
@@ -455,7 +460,7 @@ export function postingSoonAll(made: readonly Post[], all: readonly Post[], owne
     id,
     tone: 'done',
     duration: going.length > 0 ? POST_NOW_SECONDS * 1000 : UNDO_MS,
-    undo: () => undoMade(made, owner, NOT_POSTED_IN_DRAFTS),
+    undo: () => void undoMade(made, owner, NOT_POSTED_IN_DRAFTS),
     ...(after.writeAnother ? { action: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
   for (const post of going) watchPost(post, owner);
@@ -465,12 +470,13 @@ export function postingSoonAll(made: readonly Post[], all: readonly Post[], owne
 const allNowToasts = new Map<string, string>();
 
 /** "Cancel post" from the pane, for posts about to be posted: every one goes back to drafts, and their message goes. */
-export function undoAllAboutToPost(posts: readonly Post[], owner: string | null, said: string = NOT_POSTED_IN_DRAFTS): void {
+/** Answers true once every post is back in drafts; false when any went out or could not be moved (a message says which). */
+export function undoAllAboutToPost(posts: readonly Post[], owner: string | null, said: string = NOT_POSTED_IN_DRAFTS): Promise<boolean> {
   for (const post of posts) {
     undoInMessage.delete(post.id);
     toast.dismiss(allNowToasts.get(post.id) ?? postNowToast(post.id));
   }
-  undoMade(posts, owner, said);
+  return undoMade(posts, owner, said);
 }
 
 /** Schedule found every chosen account already had a post (another tab was first): what is true, no Undo. */

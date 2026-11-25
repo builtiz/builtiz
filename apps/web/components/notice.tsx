@@ -1,4 +1,4 @@
-import { Check, Info, TriangleAlert, WifiOff } from 'lucide-react';
+import { Check, CircleAlert, Info, TriangleAlert, WifiOff } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { leadOf } from '../lib/toast-time';
@@ -8,7 +8,8 @@ import { leadOf } from '../lib/toast-time';
  * buttons that act on it. Peach when the person must choose, rose when
  * something was not saved or posted, green when it went through after all
  * ("Saved. Builtiz has your newest text."), grey for plain news ("Your email is confirmed").
- * Colour never speaks alone: each tone but grey has its mark. In rose and green the first
+ * Colour never speaks alone: each tone has its mark, the same as a message of that colour (message-card.tsx): a
+ * circled "!" peach, a triangle rose (no-signal when offline), a tick green, "i" grey. In rose and green the first
  * sentence of plain words is bold, so the fact is read first.
  */
 export function Notice({
@@ -32,8 +33,10 @@ export function Notice({
     ) : tone === 'posted' ? (
       <Check aria-hidden="true" className={mark} />
     ) : tone === 'needs-you' ? (
+      <CircleAlert aria-hidden="true" className={mark} />
+    ) : (
       <Info aria-hidden="true" className={mark} />
-    ) : null;
+    );
   const words =
     typeof children === 'string' && (tone === 'not-posted' || tone === 'posted') ? (
       (() => {

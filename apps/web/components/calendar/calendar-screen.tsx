@@ -60,7 +60,7 @@ import { CalendarActionsContext, type CalendarActions } from './calendar-actions
 import { DropDialog } from './drop-dialog';
 import { DraftsSheet, DraftsTray } from './drafts-tray';
 import { MonthView } from './month-view';
-import { PostPanel } from './post-panel';
+import { PostPanel, preloadComposer } from './post-panel';
 
 /** One empty list for every day without posts, so a day is not drawn again for nothing. */
 const NO_POSTS: PostSummary[] = [];
@@ -93,6 +93,11 @@ export function CalendarScreen() {
   const tz = zone.shown;
   const now = useNow();
   const today = dayOf(now, tz);
+  // The panel's composer is fetched once the Calendar has drawn, so a post opens at once without weighing on its first paint.
+  useEffect(() => {
+    const idle = window.requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 1));
+    idle(() => preloadComposer());
+  }, []);
   const first = useMemo(() => firstWeekday(), []);
   const [remembered] = useState(() => rememberedView(storage(), zone.account));
   const address = readAddress(params.toString(), today, remembered);

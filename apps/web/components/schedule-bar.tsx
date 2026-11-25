@@ -40,7 +40,7 @@ function useBarHeight() {
 }
 
 /** The foot of the open post, always in view: one row from a pane of 832 px (the words and the rail side by side), three short rows in the phone layout (a phone, the Calendar's panel, a narrow window). */
-const BAR = 'z-10 sticky bottom-0 rounded-b-2xl border-t bg-card shadow-[0_-8px_24px_-12px_rgb(27_29_34/0.12)] @min-compose-split/compose:shadow-none';
+const BAR = 'z-10 sticky bottom-0 rounded-b-2xl border-t bg-card shadow-bar @min-compose-split/compose:shadow-none';
 const ROW = 'flex flex-wrap items-center gap-2 px-4 pt-3 pb-2 @min-compose-split/compose:min-h-[68px] @min-compose-split/compose:flex-nowrap @min-compose-split/compose:py-2.5 @min-compose-split/compose:pr-4 @min-compose-split/compose:pl-8';
 /** The two short lines: under the buttons in a narrow pane, beside the fields wide. */
 const LINES = 'order-last flex w-full min-w-0 flex-col items-center text-center text-xs leading-4 @min-compose-split/compose:order-none @min-compose-split/compose:ml-2 @min-compose-split/compose:w-auto @min-compose-split/compose:flex-1 @min-compose-split/compose:items-start @min-compose-split/compose:text-left';
@@ -232,7 +232,7 @@ export function ScheduleBar({
   ) : placeWords ? (
     placeWords
   ) : fields.askedPassed && typed === null ? (
-    'The time you picked has passed. This is the next open time.'
+    'That time has passed. This is the next open time.'
   ) : isNext ? (
     NEXT_IS_OPEN
   ) : nextOpen !== null ? (
@@ -300,7 +300,7 @@ export function ScheduleBar({
             data-main-action
             data-refused={fields.refusal || refused || looksBlocked || updateIdle ? '' : undefined}
             variant={!fields.refusal && !refused && !looksBlocked ? 'default' : 'secondary'}
-            className={`${BIG} min-w-0 flex-1 px-4 shadow-[0_1px_2px_rgb(37_99_235/0.35)] @min-compose-split/compose:flex-none aria-disabled:opacity-40 aria-disabled:shadow-none`}
+            className={`${BIG} min-w-0 flex-1 px-4 ${!fields.refusal && !refused && !looksBlocked ? 'shadow-main' : ''} @min-compose-split/compose:flex-none aria-disabled:opacity-40 aria-disabled:shadow-none`}
             aria-disabled={busy || waiting || looksBlocked || updateIdle}
             aria-busy={busy || undefined}
             aria-describedby={blocked ? whyId : undefined}
@@ -331,6 +331,8 @@ export function SettledBar({
   onWriteAnother,
   onRetime,
   anotherRef,
+  keyOffered,
+  fresh,
 }: {
   settled: Settled;
   zone: string;
@@ -341,12 +343,24 @@ export function SettledBar({
   onWriteAnother: () => void;
   onRetime: () => void;
   anotherRef: Ref<HTMLButtonElement>;
+  /** True when Command or Control with Z presses the way back: only right after this pane's own press. */
+  keyOffered: boolean;
+  /** True right after this pane's own press: "Write another" is the blue button then. */
+  fresh: boolean;
 }) {
   // Each second while it counts down; else as the rest of the screen.
   const now = useNow(settled.kind === 'posting' ? 1000 : 30_000);
   const words = settledWords(settled, zone, now);
   const bar = useBarHeight();
   const posting = settled.kind === 'posting';
+  // "Cancel post" goes when the countdown ends: the keyboard on it moves to "Write another", not to the page.
+  const backHeld = useRef(false);
+  const another = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (words.back || !backHeld.current) return;
+    backHeld.current = false;
+    another.current?.focus();
+  }, [words.back]);
   const mark =
     settled.kind === 'posting' ? (
       <span aria-hidden="true" className="flex size-8 flex-none items-center justify-center rounded-full bg-scheduled text-body font-semibold text-scheduled-foreground tabular-nums">
@@ -363,8 +377,10 @@ export function SettledBar({
       variant={posting ? 'outline' : 'ghost'}
       className={`${BIG} flex-none ${posting ? '' : 'text-ink-secondary'} aria-disabled:opacity-50`}
       aria-disabled={backBusy || undefined}
-      aria-keyshortcuts="Control+Z Meta+Z"
-      title={`${words.back} · Ctrl+Z, or Command+Z on a Mac`}
+      aria-keyshortcuts={keyOffered ? 'Control+Z Meta+Z' : undefined}
+      title={keyOffered ? `${words.back} · Ctrl+Z, or Command+Z on a Mac` : undefined}
+      onFocus={() => (backHeld.current = true)}
+      onBlur={() => (backHeld.current = false)}
       onClick={() => (backBusy ? undefined : onBack())}
     >
       {words.back}
@@ -396,7 +412,17 @@ export function SettledBar({
               See it on the Calendar
             </Button>
           ) : null}
-          <Button ref={anotherRef} className={`${BIG} min-w-0 flex-1 px-4 shadow-[0_1px_2px_rgb(37_99_235/0.35)] @min-compose-split/compose:flex-none`} onClick={onWriteAnother}>
+          <Button
+            ref={(element) => {
+              another.current = element;
+              if (typeof anotherRef === 'function') anotherRef(element);
+              else if (anotherRef) (anotherRef as { current: HTMLButtonElement | null }).current = element;
+            }}
+            // Blue only right after this pane's press; a post opened later was opened to look or change, not to leave.
+            variant={fresh ? 'default' : 'outline'}
+            className={`${BIG} min-w-0 flex-1 px-4 ${fresh ? 'shadow-main' : ''} @min-compose-split/compose:flex-none`}
+            onClick={onWriteAnother}
+          >
             Write another
           </Button>
         </div>
@@ -441,7 +467,7 @@ export function CheckDialog({
     <Dialog open={open} onOpenChange={(next) => (next || busy ? undefined : onClose())}>
       <DialogContent
         showCloseButton={false}
-        className="max-h-[calc(100dvh-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[520px] max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none"
+        className="max-h-[calc(100dvh-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[520px]! max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none"
         // Command or Control with Enter, from anywhere in the check, presses its blue button.
         onKeyDown={(event) => {
           if (!pressesMainButton(event)) return;
@@ -469,7 +495,8 @@ export function CheckDialog({
                   <li key={one.network} className="flex flex-wrap items-center gap-x-2.5 border-t py-2 sm:flex-nowrap">
                     <NetworkIcon network={one.network} className="size-5 flex-none" />
                     <span className="min-w-0 flex-1 truncate font-medium sm:w-[120px] sm:flex-none">{RULES[one.network].name}</span>
-                    <span className="order-last basis-full truncate pl-[30px] text-xs text-muted-foreground sm:order-none sm:min-w-0 sm:flex-1 sm:basis-auto sm:pl-0">{one.accounts.map(shownName).join(', ')}</span>
+                    {/* Wraps, never cut: this is the one place that says where the post goes. */}
+                    <span className="order-last basis-full pl-[30px] text-xs break-words text-muted-foreground sm:order-none sm:min-w-0 sm:flex-1 sm:basis-auto sm:pl-0">{one.accounts.map(shownName).join(', ')}</span>
                     {one.own ? <span className="flex-none text-xs text-muted-foreground">own words</span> : null}
                   </li>
                 ))}
@@ -499,7 +526,7 @@ export function CheckDialog({
           )}
         </div>
         <div className="flex flex-none flex-col-reverse gap-2 px-5 pt-4 pb-5 sm:flex-row sm:justify-end">
-          <Button variant="ghost" className="h-11 text-ink-secondary sm:h-10" onClick={onClose} aria-disabled={busy || undefined}>
+          <Button variant="ghost" className="h-11 text-ink-secondary sm:h-10" onClick={() => (busy ? undefined : onClose())} aria-disabled={busy || undefined}>
             Keep editing
           </Button>
           <Button

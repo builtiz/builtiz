@@ -16,6 +16,7 @@ import {
   settledSaid,
   settledWords,
   typingIn,
+  rowsRepeatBar,
   coveredFor,
   undoKey,
 } from './schedule-bar';
@@ -70,7 +71,7 @@ describe('the check before Schedule and Post now', () => {
   it('says how many accounts post, when, and in which zone', () => {
     const plan = checkPlan([SKY, LI], rail(['sky', 'li']));
     expect(checkWords(plan, WED_905, ZONE, NOW)).toEqual({ title: 'Schedule on 2 networks?', line: '2 accounts post on Wed, Nov 25 at 9:05 AM (Los Angeles time).', button: 'Schedule on 2 networks' });
-    expect(checkWords(checkPlan([LI], rail(['li'])), 'now', ZONE, NOW)).toEqual({ title: 'Post now on LinkedIn?', line: '1 account posts in 15 seconds. You can undo until then.', button: 'Post now on LinkedIn' });
+    expect(checkWords(checkPlan([LI], rail(['li'])), 'now', ZONE, NOW)).toEqual({ title: 'Post now on LinkedIn?', line: '1 account posts in 15 seconds. You can cancel until then.', button: 'Post now on LinkedIn' });
     expect(goesToWords(2)).toBe('Goes to · 2 networks');
   });
 });
@@ -124,6 +125,7 @@ describe('the settled bar', () => {
   it('reads aloud once where the way back is', () => {
     expect(settledSaid({ kind: 'scheduled', at: WED_905, networks: ['bluesky'] }, ZONE, NOW)).toBe('Scheduled for Wed, Nov 25, 9:05 AM (Los Angeles time) on Bluesky. Unschedule is in the bar.');
     expect(settledSaid({ kind: 'posting', at: NOW + 15_000, networks: ['bluesky'] }, ZONE, NOW)).toBe('Posting on Bluesky in 15 seconds. Cancel post is in the bar.');
+    expect(settledSaid({ kind: 'posting', at: NOW + 1_000, networks: ['bluesky'] }, ZONE, NOW)).toBe('Posting on Bluesky in 1 second. Cancel post is in the bar.');
   });
 
   it('counts whole seconds, never below 0', () => {
@@ -176,5 +178,20 @@ describe('when Command or Control with Z waits for a layer over the page', () =>
     expect(coveredFor(inside, [holds('dialog'), lacks('dialog')])).toBe(true);
     expect(coveredFor(inside, [holds('menu')])).toBe(true);
     expect(coveredFor(inside, [holds('alertdialog')])).toBe(true);
+  });
+});
+
+describe("the accounts' rows while the bar is settled", () => {
+  const waiting = [{ state: 'scheduled' }, { state: 'scheduled' }];
+  it('hide while they would only repeat Scheduled or Posting', () => {
+    expect(rowsRepeatBar('scheduled', waiting, 0)).toBe(true);
+    expect(rowsRepeatBar('posting', [{ state: 'scheduled' }, { state: 'posting' }], 0)).toBe(true);
+  });
+  it('show when a row needs the person, when something can be added, once posted, and when the bar is not settled', () => {
+    expect(rowsRepeatBar('scheduled', [{ state: 'scheduled' }, { state: 'on_hold' }], 0)).toBe(false);
+    expect(rowsRepeatBar('posting', [{ state: 'failed' }], 0)).toBe(false);
+    expect(rowsRepeatBar('scheduled', waiting, 1)).toBe(false);
+    expect(rowsRepeatBar('posted', [{ state: 'posted' }], 0)).toBe(false);
+    expect(rowsRepeatBar(null, waiting, 0)).toBe(false);
   });
 });

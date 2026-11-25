@@ -2,7 +2,7 @@
 
 import type { SavedChoice, SocialAccount } from '@builtiz/contracts';
 import { X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { nowGoesTo } from '../lib/network-rail';
@@ -119,7 +119,7 @@ export function useSavedChoiceRail({
 
   const full = current ? store.choices.find((one) => one.id === current.id) : undefined;
   const saveAction = !on || naming ? null : full ? (
-    <Button variant="link" size="sm" className="h-7 px-0 text-xs pointer-coarse:h-11" aria-label={`Delete the saved choice ${full.name}`} onClick={() => void onDelete(full)}>
+    <Button variant="link" size="sm" className="h-7 px-0 text-xs pointer-coarse:h-11" aria-label={`Delete saved choice: ${full.name}`} onClick={() => void onDelete(full)}>
       Delete saved choice
     </Button>
   ) : canSaveChoice(chosen, choices) ? (
@@ -148,9 +148,11 @@ function Chip({ id, pressed, label, title, onPress }: { id?: string; pressed: bo
   );
 }
 
-/** "Save this choice": a name, then Save choice. Enter saves, Escape closes. */
+/** "Save this choice": its label, a name, then Save choice. Enter saves, Escape closes. A problem is read with the field. */
 function NameField({ onSave, onCancel }: { onSave: (name: string) => Promise<void>; onCancel: () => void }) {
   const field = useRef<HTMLInputElement>(null);
+  const fieldId = useId();
+  const problemId = useId();
   const [empty, setEmpty] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -176,15 +178,18 @@ function NameField({ onSave, onCancel }: { onSave: (name: string) => Promise<voi
   };
   return (
     <div className="flex flex-col gap-1">
+      <label htmlFor={fieldId} className="text-xs font-medium text-ink-secondary">
+        Name this choice
+      </label>
       <div className="flex items-center gap-2">
         <Input
           ref={field}
+          id={fieldId}
           type="text"
           maxLength={CHOICE_NAME_MAX}
           autoComplete="off"
-          aria-label="Name this choice"
           aria-invalid={empty || problem !== null}
-          placeholder={empty ? 'Type a name first' : 'Name this choice'}
+          aria-describedby={empty || problem !== null ? problemId : undefined}
           onChange={() => setEmpty(false)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
@@ -197,7 +202,7 @@ function NameField({ onSave, onCancel }: { onSave: (name: string) => Promise<voi
               onCancel();
             }
           }}
-          className={`h-7 min-w-0 flex-1 px-2.5 pointer-coarse:h-11 ${empty ? 'placeholder:text-not-posted-foreground' : ''}`}
+          className="h-7 min-w-0 flex-1 px-2.5 pointer-coarse:h-11"
         />
         <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-busy={busy} onClick={() => void save()}>
           Save choice
@@ -206,7 +211,7 @@ function NameField({ onSave, onCancel }: { onSave: (name: string) => Promise<voi
           <X aria-hidden="true" />
         </Button>
       </div>
-      <p role="alert" className="text-xs text-not-posted-foreground empty:hidden">
+      <p id={problemId} role="alert" className="text-xs text-not-posted-foreground empty:hidden">
         {empty ? 'Type a name first.' : (problem ?? '')}
       </p>
     </div>

@@ -2,7 +2,7 @@
 
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { cardLink } from '../lib/link-card';
 import { previewOf } from '../lib/network-words';
@@ -83,13 +83,26 @@ export function LinkCard({ network, words }: { network: PostNetwork; words: stri
   if (!card) return null;
   return (
     <div className="mt-1 overflow-hidden rounded-lg border bg-card" data-link-card>
-      {card.image ? <img src={card.image} alt="" className="h-28 w-full object-cover" /> : null}
+      {card.image ? <LinkPicture key={card.image} src={card.image} /> : null}
       <div className="flex min-w-0 flex-col px-2.5 py-1.5">
         <span className="truncate text-xs text-muted-foreground">{card.site}</span>
         <span className="truncate font-medium text-foreground">{card.title}</span>
       </div>
     </div>
   );
+}
+
+/** The link card's picture, from whatever host the page names: loaded when it comes into view, sending no referrer, and gone if it fails. */
+function LinkPicture({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  const picture = useRef<HTMLImageElement>(null);
+  // A picture that failed before this code ran never fires onError: look once it is on the page.
+  useEffect(() => {
+    const img = picture.current;
+    if (img?.complete && img.naturalWidth === 0) setFailed(true);
+  }, []);
+  if (failed) return null;
+  return <img ref={picture} src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} className="h-28 w-full object-cover" />;
 }
 
 type Frame = 'phone' | 'computer';
@@ -129,7 +142,7 @@ export function PostPreviews({
   if (nets.length === 0) {
     return (
       <div className="flex flex-col items-center gap-3 px-6 py-12 text-center text-ink-secondary">
-        <p>{solo ? 'Tick an account above to see how this post looks there.' : 'Choose where this posts to see how it looks there.'}</p>
+        <p>{solo ? 'Choose an account above to see how this post looks there.' : 'Choose where this posts to see how it looks there.'}</p>
         {onChoose ? (
           <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={onChoose}>
             Choose in Posting to
@@ -182,7 +195,7 @@ export function PostPreviews({
                 >
                   <NetworkIcon network={one.network} className="size-6" />
                   {red ? (
-                    <span aria-hidden="true" className="absolute top-0.5 right-0.5 flex size-3.5 items-center justify-center rounded-full border border-card bg-not-posted-foreground text-[10px] leading-none font-bold text-primary-foreground">
+                    <span aria-hidden="true" className="absolute top-0.5 right-0.5 flex size-3.5 items-center justify-center rounded-full border border-card bg-not-posted-foreground text-xs leading-none font-bold text-primary-foreground">
                       !
                     </span>
                   ) : null}
@@ -222,7 +235,7 @@ export function PostPreviews({
               {frame === 'phone' ? <div aria-hidden="true" className="mx-auto mb-2 h-1 w-12 rounded-full bg-accent" /> : null}
               <PreviewCard item={first(current.network)} extra={extra?.(current.network)} />
             </div>
-            <p className="mt-4 text-xs text-muted-foreground">{`A close likeness of ${RULES[current.network].name}, not its own screen.`}</p>
+            <p className="mt-4 text-xs text-muted-foreground">{`This looks close to ${RULES[current.network].name}. It is not ${RULES[current.network].name}'s own screen.`}</p>
           </div>
         )}
       </div>
@@ -233,5 +246,5 @@ export function PostPreviews({
 /** "288 left", or the reason it is left out in red. */
 function State({ one }: { one: RailNetwork<SocialAccount> }) {
   const red = !!one.problem;
-  return <span className={`ml-auto flex-none tabular-nums ${red ? 'font-medium text-not-posted-foreground' : 'text-muted-foreground'}`}>{one.tag ?? `${one.left.toLocaleString('en-US')} left`}</span>;
+  return <span className={`ml-auto flex-none ${red ? 'font-medium text-not-posted-foreground' : 'text-muted-foreground'}`}>{one.tag ?? `${one.left.toLocaleString('en-US')} left`}</span>;
 }

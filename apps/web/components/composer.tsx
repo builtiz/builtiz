@@ -88,7 +88,7 @@ import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { CheckDialog, ScheduleBar, SettledBar } from './schedule-bar';
 import { Badge } from '@/components/ui/badge';
-import { CANCELED, checkPlan, choiceOnceSettled, networksOf, settledOf, settledSaid, settledWords, coveredFor, openLayers, typingIn, undoKey, type Settled } from '../lib/schedule-bar';
+import { CANCELED, checkPlan, choiceOnceSettled, networksOf, settledOf, settledSaid, settledWords, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey, type Settled } from '../lib/schedule-bar';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
 import { useWriteFold } from './write-fold';
@@ -159,7 +159,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const [owner] = useState(() => theSession().account());
   const zone = useTimeZone();
   /** The time a suggested time in the Calendar asked for, kept from when the draft opened. */
-  const [askedAt] = useState<number | null>(() => startAt ?? null);
+  /** The time the fields start on: one the Calendar asked for, or the time a post had before Unschedule. */
+  const [askedAt, setAskedAt] = useState<number | null>(() => startAt ?? null);
   const [scheduling, setScheduling] = useState(false);
   /** The account an "Add to this post" or "Try again" press works on. */
   const [addingTo, setAddingTo] = useState<string | null>(null);
@@ -360,6 +361,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // The settled bar (lib/schedule-bar.ts): after Schedule or Post now there is no message; the bar says what happened.
   /** The posts the last Post now here made: past their time the bar says Posting, then Posted. */
   const [madeHere, setMadeHere] = useState<string[]>([]);
+  /** True from this pane's own Schedule or Post now until its way back: only then does Command or Control with Z unschedule. */
+  const [pressedHere, setPressedHere] = useState(false);
   /** "Change the time" pressed: the fields come back with "Keep this time". */
   const [retiming, setRetiming] = useState(false);
   /** Read aloud once, right after a press: what happened and where the way back is. */
@@ -378,9 +381,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const next = choiceOnceSettled(targets.choice.chosen(), railNow.current, lastOn.current);
       lastOn.current = next.last;
       settleBefore.current = next.before;
-      if (next.chosen.length !== next.before.length) targets.choice.set(next.chosen);
+      if (next.chosen.length !== next.before.length) targets.choice.set(next.chosen, { remember: false });
       setRetiming(false);
       setMadeHere(at === 'now' ? going.map((post) => post.id) : []);
+      setPressedHere(true);
       const said: Settled = at === 'now' ? { kind: 'posting', at: Math.max(...going.map((post) => Date.parse(post.publishAt))), networks: networksOf(going) } : { kind: 'scheduled', at, networks: networksOf(going) };
       setBarSaid(settledSaid(said, accountZone, Date.now()));
       focusNext.current = 'another';
@@ -392,6 +396,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** What the bar at the foot says now, or null when it shows the date, the time and the buttons. */
   const settled = settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming, posts, madeHere, now: Date.now() });
   const settledKind = settled?.kind ?? null;
+  // After this pane's Post now, the moment it posts is read aloud too, not only the countdown.
+  const settledNow = useRef(settled);
+  settledNow.current = settled;
+  useEffect(() => {
+    if (settledKind === 'posted' && pressedHere && settledNow.current) setBarSaid(settledSaid(settledNow.current, zone.shown, Date.now()));
+  }, [settledKind, pressedHere, zone.shown]);
   // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
   const online = useOnline();
   const headerNow = headerState({
@@ -420,20 +430,24 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     return () => clearTimeout(timer);
   }, [savedNote]);
   // Once the bar has changed, the keyboard goes where the press asked: "Write another", or the button that came back.
+  // The check's focus trap would pull the keyboard back while it is open: wait until it has closed.
+  const checkOpen = check !== null;
   useEffect(() => {
     const where = focusNext.current;
-    if (!where) return;
+    if (!where || checkOpen) return;
     const target = where === 'another' ? anotherRef.current : settledKind === null ? (mainButtonRef.current ?? dateField.current) : null;
     if (!target) return;
     focusNext.current = null;
-    target.focus();
-  }, [settledKind]);
+    // After the dialog has gone from the page, so its closing never takes the focus back.
+    requestAnimationFrame(() => target.focus());
+  }, [settledKind, checkOpen]);
   /** Unschedule and Cancel post put back what was chosen before the press. */
   const unsettle = useCallback(() => {
     const before = settleBefore.current;
     settleBefore.current = null;
     if (before) targets.choice.set(before);
     setMadeHere([]);
+    setPressedHere(false);
     setRetiming(false);
     focusNext.current = 'main';
   }, [targets.choice]);
@@ -580,7 +594,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   const [backBusy, setBackBusy] = useState(false);
   const onMoveToDrafts = useCallback(
-    (words: 'move' | 'unschedule' = 'move') => {
+    (words: 'move' | 'unschedule' = 'move', keepAt: number | null = null) => {
       const id = saver.snapshot().id;
       if (!id || backBusy) return;
       setActionProblem(null);
@@ -588,6 +602,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       void moveWholeToDraftsWithUndo(id, owner, words).then((moved) => {
         setBackBusy(false);
         if (!moved) return;
+        // The fields come back on the time it had, so scheduling it again is one press (never a time now past).
+        if (keepAt !== null && keepAt > Date.now()) setAskedAt(keepAt);
         unsettle();
         // The keyboard goes to the Schedule button that comes back, not to the page.
         requestAnimationFrame(focusMain);
@@ -599,26 +615,33 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** "Cancel post" while Post now counts down: every post about to go back to drafts, nothing posted. */
   const onCancelPost = useCallback(() => {
     const going = soonPosts.length > 0 ? soonPosts : posts.filter((post) => madeHere.includes(post.id) && post.state === 'scheduled');
-    if (going.length === 0) return;
+    if (going.length === 0 || backBusy) return;
     setActionProblem(null);
-    undoAllAboutToPost(going, owner, CANCELED);
-    unsettle();
-  }, [madeHere, owner, posts, soonPosts, unsettle]);
+    setBackBusy(true);
+    // The bar stays until the posts are back in drafts: a cancel that came too late leaves it saying Posted.
+    void undoAllAboutToPost(going, owner, CANCELED).then((back) => {
+      setBackBusy(false);
+      if (back) unsettle();
+    });
+  }, [backBusy, madeHere, owner, posts, soonPosts, unsettle]);
   /** The way back the settled bar offers: Unschedule, or Cancel post while it counts down. */
-  const settledBack = settled?.kind === 'scheduled' ? () => onMoveToDrafts('unschedule') : onCancelPost;
+  const settledBack = settled?.kind === 'scheduled' ? () => onMoveToDrafts('unschedule', settled.at) : onCancelPost;
 
-  // Command or Control with Z unschedules or cancels while the bar is settled: never while typing in a field or the
-  // words, and never under a dialog or a menu.
-  const backKey = useRef(settledBack);
-  backKey.current = settledBack;
-  const backOffered = settled !== null && settledWords(settled, zone.shown, Date.now()).back !== null;
+  // Command or Control with Z unschedules or cancels while the bar is settled by this pane's own press (a post opened
+  // later from the Calendar or the list is not undone by a key): never while typing in a field or the words, and
+  // never under a dialog or a menu.
+  const backKey = useRef<{ run: () => void; live: () => boolean }>({ run: settledBack, live: () => false });
+  backKey.current = { run: settledBack, live: () => settled !== null && settledWords(settled, zone.shown, Date.now()).back !== null };
+  const backOffered = pressedHere && settled !== null && settledWords(settled, zone.shown, Date.now()).back !== null;
   useEffect(() => {
     if (!backOffered) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !undoKey(event) || event.repeat) return;
       if (typingIn(event.target as HTMLElement | null) || coveredFor(document.activeElement, openLayers())) return;
+      // Read at the press: the countdown may have ended since this screen was last drawn.
+      if (!backKey.current.live()) return;
       event.preventDefault();
-      backKey.current();
+      backKey.current.run();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -984,7 +1007,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         </p>
       ) : inBrowser ? (
         <Suspense fallback={earlyEditor}>
-          <PostEditor
+          {/* Once the editor itself has the keyboard, the asks to focus it are spent: a later tab or version that
+              draws the editor again leaves the keyboard where the person put it. */}
+          <div
+            className="contents"
+            onFocus={(event) => {
+              if ((event.target as Element) === earlyBox.current) return;
+              focusWords.current = false;
+              earlyFocus.current = false;
+            }}
+          >
+            <PostEditor
             key={`${activeTab} ${draft.textReplacements}`}
             initialText={shownWords}
             onChange={changeWords}
@@ -994,6 +1027,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             describedBy={countId}
             autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current || focusWords.current}
           />
+          </div>
         </Suspense>
       ) : (
         earlyEditor
@@ -1083,10 +1117,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     </div>
   ) : null;
 
+  /** A post that went out and cannot change: the rail says where it went, without the ways to choose again. */
+  const railPosted = pane.mode === 'none' && posts.some((post) => post.state === 'posted');
+  const railHead = railPosted ? 'Posted to' : 'Posting to';
+
   /** One network: its accounts, on top of its preview. */
   const soloHead = solo ? (
     <div className="flex flex-col gap-1 px-4 pt-3 pb-2.5">
-      <p className="text-xs text-muted-foreground">Posting to</p>
+      <p className="text-xs text-muted-foreground">{railHead}</p>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <NetworkIcon network={rail[0]!.network} className="size-6" />
         <span className="font-semibold">{RULES[rail[0]!.network].name}</span>
@@ -1100,7 +1138,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     </div>
   ) : null;
   const networkRail = (
-    <NetworkRail rail={rail} chosen={targets.chosen} count={count} dock={dock} onDock={setDock} actions={railActions} below={waitsLines} {...savedChoices} />
+    <NetworkRail rail={rail} chosen={targets.chosen} count={count} dock={dock} onDock={setDock} actions={railActions} below={waitsLines} posted={railPosted} {...(railPosted ? {} : savedChoices)} />
   );
   /** Where the post goes, before the accounts are read and with none connected: the same beside the words and in the sheet. */
   const railWaits = !ready ? (
@@ -1128,7 +1166,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       <div className="flex flex-col">
         <Tabs value={railMode} onValueChange={(next) => setRailMode(next as 'choose' | 'preview')} className="gap-0">
           <TabsList aria-label="This side shows" className="mx-4 mt-3 w-auto pointer-coarse:h-11">
-            <TabsTrigger value="choose">Posting to</TabsTrigger>
+            <TabsTrigger value="choose">{railHead}</TabsTrigger>
             <TabsTrigger value="preview">Preview</TabsTrigger>
           </TabsList>
           <TabsContent value="preview" className="mt-2.5 border-t">
@@ -1195,7 +1233,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => onMoveToDrafts()}>Move to drafts</DropdownMenuItem>
+                {/* One name for one action on this screen: the bar says Unschedule, so the menu does while a post waits. */}
+                {posts.some((post) => post.state === 'scheduled') ? (
+                  <DropdownMenuItem onSelect={() => onMoveToDrafts('unschedule', firstWaiting ? Date.parse(firstWaiting.publishAt) : null)}>Unschedule</DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem onSelect={() => onMoveToDrafts()}>Move to drafts</DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
@@ -1228,7 +1271,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="text-xs leading-4 text-muted-foreground">
-              {ready ? (line.leftOut > 0 ? <span className="font-medium text-not-posted-foreground">{line.top}</span> : line.top) : 'Posting to'}
+              {ready ? (line.leftOut > 0 ? <span className="font-medium text-not-posted-foreground">{line.top}</span> : line.top) : railHead}
             </span>
             <span className="truncate text-body leading-[17px] font-semibold">
               {!ready ? (social.status === 'failed' ? 'Social accounts did not load' : 'Loading your social accounts…') : rail.length === 0 && !social.turnedOn ? RULES.test.name : line.line}
@@ -1267,13 +1310,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           event.preventDefault();
           event.stopPropagation();
           const main = mainButtonRef.current;
-          if (main && main.getAttribute('aria-disabled') !== 'true' && !main.hasAttribute('data-refused')) main.click();
+          // After a refusal the shortcut tries again, as a click does ("Try again" must work from the keyboard).
+          if (main && main.getAttribute('aria-disabled') !== 'true') main.click();
         }}
       >
         <div id={wordsPaneId} className="@container/words flex min-w-0 flex-1 flex-col px-4 pt-4 sm:px-8 sm:pt-6 md:min-h-0 md:overflow-y-auto @min-compose-split/compose:pt-7 @min-[1100px]/compose:px-12">
-          {/* One row per account, with what each needs: post state, at the words' left edge (the rail is for choosing). */}
+          {/* One row per account, with what each needs: post state, at the words' left edge (the rail is for choosing).
+              Hidden while they would only repeat the settled bar (lib/schedule-bar.ts rowsRepeatBar). */}
           <div className="-mx-4 mb-4 empty:hidden sm:-mx-8 @min-[1100px]/compose:-mx-12">
-            <PostRowsPane
+            {rowsRepeatBar(settledKind, posts, addable.length) ? null : <PostRowsPane
               wide="max-w-none! px-4! sm:px-8! @min-[1100px]/compose:px-12!"
               posts={posts}
               zone={zone.shown}
@@ -1287,7 +1332,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 else setActionProblem(PLACE_CHANGED_NOW);
               }}
               onAdd={(account) => void onOne(account, addToPostWhen(posts, Date.now()))}
-            />
+            />}
           </div>
           <div className="flex flex-col gap-4">
             {actionProblem ? <Notice>{actionProblem}</Notice> : null}
@@ -1462,6 +1507,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             requestAnimationFrame(() => dateField.current?.focus());
           }}
           anotherRef={anotherRef}
+          keyOffered={backOffered}
+          fresh={pressedHere}
         />
       ) : pane.mode === 'schedule' || pane.mode === 'update' ? (
         <ScheduleBar

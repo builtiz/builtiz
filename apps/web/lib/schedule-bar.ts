@@ -118,7 +118,7 @@ export interface CheckWords {
 /** The check's title, its one line, and its button, for Schedule at `at` or Post now (`'now'`). */
 export function checkWords(plan: CheckPlan, at: number | 'now', zone: string, now: number): CheckWords {
   const where = buttonWhere(plan.goes.map((one) => one.network));
-  if (at === 'now') return { title: `Post now on ${where}?`, line: `${accountsPost(plan.accounts)} in ${POST_NOW_SECONDS} seconds. You can undo until then.`, button: `Post now on ${where}` };
+  if (at === 'now') return { title: `Post now on ${where}?`, line: `${accountsPost(plan.accounts)} in ${POST_NOW_SECONDS} seconds. You can cancel until then.`, button: `Post now on ${where}` };
   return { title: `Schedule on ${where}?`, line: `${accountsPost(plan.accounts)} on ${dayWords(at, zone, now)} at ${timeWords(at, zone)} (${zoneName(zone)}).`, button: `Schedule on ${where}` };
 }
 
@@ -199,8 +199,21 @@ export function settledSaid(settled: Settled, zone: string, now: number): string
   const named = sayWhere(settled.networks);
   const where = named ? ` on ${named}` : '';
   if (settled.kind === 'scheduled') return `Scheduled for ${whenWords(settled.at, zone, now)} (${zoneName(zone)})${where}. Unschedule is in the bar.`;
-  if (settled.kind === 'posting') return `Posting${where} in ${secondsLeft(settled.at, now)} seconds. Cancel post is in the bar.`;
+  if (settled.kind === 'posting') {
+    const left = secondsLeft(settled.at, now);
+    return `Posting${where} in ${left === 1 ? '1 second' : `${left} seconds`}. Cancel post is in the bar.`;
+  }
   return named ? `Posted on ${named}.` : 'Posted.';
+}
+
+/**
+ * True when the rows of the post's accounts would only repeat the settled bar: it says Scheduled or Posting, every
+ * post waits or is posting, and no account is offered to add. Rows that need the person (a failure, a post on hold,
+ * an account to add) and the posted rows (with their links) always show.
+ */
+export function rowsRepeatBar(kind: Settled['kind'] | null, posts: readonly { state: string }[], addable: number): boolean {
+  if (kind !== 'scheduled' && kind !== 'posting') return false;
+  return addable === 0 && posts.length > 0 && posts.every((post) => post.state === 'scheduled' || post.state === 'posting');
 }
 
 /** After Unschedule and Cancel post from the bar. */

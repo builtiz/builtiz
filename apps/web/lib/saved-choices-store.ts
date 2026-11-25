@@ -116,7 +116,7 @@ export function choiceSummary(ids: readonly string[], accounts: readonly Account
 /** After a press on a chip. */
 export const sameAsLastPostWords = (line: string) => `This post now goes to ${line}, the same as your last post.`;
 export const savedAsWords = (name: string) => `Saved as ${name}. One press chooses these accounts again.`;
-export const deletedWords = (name: string) => `The saved choice ${name} is deleted.`;
+export const deletedWords = (name: string) => `Deleted the saved choice ${name}.`;
 export const NOT_SAVED = "Builtiz couldn't save this choice. Nothing was changed.";
 export const NOT_DELETED = "Builtiz couldn't delete this choice. It is still saved.";
 

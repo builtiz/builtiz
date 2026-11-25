@@ -87,6 +87,15 @@ describe('choosing accounts for a saved draft', () => {
     expect(remembered.at(-1)).toEqual(['linked', 'sky']);
   });
 
+  it('a set the person did not choose (left-out networks un-chosen once posted) is sent but not remembered for the next draft', async () => {
+    const { choice, sent, remembered } = setUp();
+    choice.open({ draftId: 'd1', saved: ['sky', 'linked'], last: [], accounts: [SKY, LINKED] });
+    choice.set(['linked'], { remember: false });
+    await settle(500);
+    expect(sent).toEqual([{ draftId: 'd1', ids: ['linked'] }]);
+    expect(remembered).toEqual([]);
+  });
+
   it('sends nothing when the presses end where they began', async () => {
     const { choice, sent } = setUp();
     choice.open({ draftId: 'd1', saved: ['sky'], last: [], accounts: [SKY, LINKED] });
