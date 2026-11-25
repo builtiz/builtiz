@@ -15,11 +15,12 @@
  * - Command or Control with Z unschedules or cancels, never while typing in a field or the words.
  */
 
-import { POST_NOW_SECONDS, type Post, type SocialNetwork } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, SOCIAL_NETWORKS, type Post, type SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { daysBetween, dayWords, timeWords, toLocal, whenWords, zoneName } from './schedule-times';
 import { withoutLeftOut, type LastOn, type RailNetwork } from './network-rail';
 import type { TargetAccount } from './schedule-actions';
+import { saysOnlyItsState, type AccountRow } from './post-rows';
 
 const number = (value: number) => value.toLocaleString('en-US');
 /** "1 network", "3 networks". */
@@ -27,7 +28,9 @@ export const networksWords = (count: number) => (count === 1 ? '1 network' : `${
 
 /** Each network once, in the order first met. */
 export function networksOf(items: readonly { network: SocialNetwork | 'test' }[]): SocialNetwork[] {
-  return [...new Set(items.map((item) => item.network).filter((network): network is SocialNetwork => network !== 'test'))];
+  // In the one order networks have everywhere (the rail's), whatever order the posts came back in.
+  const present = new Set(items.map((item) => item.network));
+  return SOCIAL_NETWORKS.filter((network) => present.has(network));
 }
 
 /** Where, for a button or a title: the network's name when there is one, else "3 networks". Never more than one name. */
@@ -206,28 +209,15 @@ export function settledSaid(settled: Settled, zone: string, now: number): string
   return named ? `Posted on ${named}.` : 'Posted.';
 }
 
-/** What a row of the post's accounts says beyond its state (lib/post-rows.ts `AccountRow`). */
-export interface RowSays {
-  state: string;
-  ownTime?: unknown;
-  edited?: unknown;
-  next?: unknown;
-  line: { words?: unknown; action?: unknown; link?: unknown };
-}
-
 /**
  * True when the rows of the post's accounts would only repeat the settled bar: it says Scheduled or Posting, every
  * row waits or is posting at the bar's one time and says nothing more (no time of its own, no edit, no words, button
  * or link), and no account is offered to add. Rows that need the person (a failure, a post on hold, an account to
  * add), rows that differ, and the posted rows (with their links) always show.
  */
-export function rowsRepeatBar(kind: Settled['kind'] | null, rows: readonly RowSays[], addable: number): boolean {
+export function rowsRepeatBar(kind: Settled['kind'] | null, rows: readonly AccountRow[], addable: number): boolean {
   if (kind !== 'scheduled' && kind !== 'posting') return false;
-  return (
-    addable === 0 &&
-    rows.length > 0 &&
-    rows.every((row) => (row.state === 'scheduled' || row.state === 'posting') && !row.ownTime && !row.edited && (row.next ?? null) === null && !row.line.words && !row.line.action && !row.line.link)
-  );
+  return addable === 0 && rows.length > 0 && rows.every((row) => (row.state === 'scheduled' || row.state === 'posting') && saysOnlyItsState(row));
 }
 
 /** After Unschedule and Cancel post from the bar. */
@@ -251,14 +241,13 @@ export function undoKey(key: { key: string; metaKey: boolean; ctrlKey: boolean; 
 /**
  * True when something sits over the place the keys are in: a menu, a question, a popover, or any dialog that is not
  * a place holding the focus. Command or Control with Z waits then. A place (`data-place`: the post's panel over the
- * Calendar, the phone's rail sheet) that holds the focus is where the person works, so the key works there.
+ * Calendar, the phone's rail sheet) that holds the focus is where the person works, so the key works there; a place
+ * under it (the panel under its own rail sheet) is where it came from, not something over it.
  */
-export function coveredFor(focused: Element | null, open: Iterable<{ role: string; place?: boolean; contains: (node: Element | null) => boolean }>): boolean {
-  for (const layer of open) {
-    if (layer.role !== 'dialog' || !layer.place) return true;
-    if (!layer.contains(focused)) return true;
-  }
-  return false;
+export function coveredFor(focused: Element | null, open: readonly { role: string; place?: boolean; contains: (node: Element | null) => boolean }[]): boolean {
+  if (open.length === 0) return false;
+  if (open.some((layer) => layer.role !== 'dialog' || !layer.place)) return true;
+  return !open.some((layer) => layer.contains(focused));
 }
 
 /** The open dialogs, menus and questions on the page, for coveredFor. */

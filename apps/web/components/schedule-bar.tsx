@@ -267,7 +267,7 @@ export function ScheduleBar({
             value={shown.time}
             required
             disabled={waiting}
-            className={`${BIG} w-[8.5rem] flex-none tabular-nums`}
+            className={`${BIG} w-[9.5rem] flex-none @min-compose-split/compose:w-[8.5rem]`}
             aria-invalid={fields.refusal ? true : undefined}
             aria-describedby={`${linesId} ${noteId}`}
             onChange={(event) => type({ ...shown, time: event.target.value })}
@@ -299,8 +299,8 @@ export function ScheduleBar({
             ref={buttonRef}
             data-main-action
             data-refused={fields.refusal || refused || looksBlocked || updateIdle ? '' : undefined}
-            variant={!fields.refusal && !refused && !looksBlocked ? 'default' : 'secondary'}
-            className={`${BIG} min-w-0 flex-1 px-4 ${!fields.refusal && !refused && !looksBlocked ? 'shadow-main' : ''} @min-compose-split/compose:flex-none aria-disabled:opacity-40 aria-disabled:shadow-none`}
+            variant={!fields.refusal && !refused && !looksBlocked && !updateIdle ? 'default' : 'secondary'}
+            className={`${BIG} min-w-0 flex-1 px-4 ${!fields.refusal && !refused && !looksBlocked && !updateIdle ? 'shadow-main' : ''} @min-compose-split/compose:flex-none aria-disabled:opacity-40 aria-disabled:shadow-none`}
             aria-disabled={busy || waiting || looksBlocked || updateIdle}
             aria-busy={busy || undefined}
             aria-describedby={blocked ? whyId : undefined}

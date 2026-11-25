@@ -338,7 +338,7 @@ export function NetworkRail({
         ) : (
         <>
         <div className="px-2 py-2">
-          <div role="group" aria-label="Networks" data-marks onKeyDown={onGridKey} onPointerDown={onMarksDown} onPointerLeave={() => setHint(null)} className={`grid grid-cols-5 gap-0.5 select-none ${paint ? 'cursor-default' : ''}`}>
+          <div role="group" aria-label="Networks" data-marks onKeyDown={onGridKey} onPointerDown={onMarksDown} onPointerLeave={() => setHint(null)} className={`grid grid-cols-5 gap-2 px-0.5 pt-1.5 select-none ${paint ? 'cursor-default' : ''}`}>
             {rail.map((one) => (
               <Mark
                 key={one.network}
@@ -468,11 +468,20 @@ function Mark({
   const on = painted ?? one.on > 0;
   const red = on && painted === undefined && !!one.problem;
   const hint = `${name} · ${one.state}`;
+  // The networks' own marks are often blue (Bluesky, LinkedIn), so being chosen is said in ink and paper, not in
+  // more blue: a chosen network is a white raised tile with its mark in full colour and an ink tick; one that is
+  // not chosen sits flat, its mark grey. A drag shows the state it will take with a dashed edge.
+  const tile = painted !== undefined
+    ? `outline-1 outline-dashed outline-ink-secondary ${on ? 'bg-card' : 'bg-transparent'}`
+    : on
+      ? `bg-card shadow-[0_1px_2px_rgb(27_29_34/0.06)] ring-1 ${red ? 'ring-not-posted-foreground/50' : 'ring-border'} hover:ring-input-edge`
+      : 'hover:bg-accent';
   return (
     <div
       data-mark-tile
       data-network={one.network}
-      className={`relative min-w-0 rounded-[10px] transition-colors duration-150 ${on ? 'bg-primary/10 hover:ring-1 hover:ring-primary' : 'hover:bg-accent'}`}
+      data-on={on || undefined}
+      className={`group/mark relative min-w-0 rounded-[10px] transition-[background-color,box-shadow] duration-150 ${tile}`}
       onPointerEnter={() => onHint(hint)}
     >
       <button
@@ -486,27 +495,27 @@ function Mark({
         onFocus={() => onHint(hint)}
         onBlur={() => onHint(null)}
         onClick={(event) => onPress(event.shiftKey)}
-        className="flex h-[62px] w-full flex-col items-center gap-[5px] rounded-[10px] px-px pt-[7px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-1 ${one.tag && on ? 'gap-1' : 'gap-1.5'} outline-none focus-visible:ring-2 focus-visible:ring-ring`}
       >
-        <span className={`relative flex rounded-[7px] ${on ? 'ring-2 ring-primary ring-offset-2 ring-offset-[color-mix(in_srgb,var(--primary)_10%,var(--rail))]' : ''}`}>
-          <NetworkIcon network={one.network} className="size-6" />
+        <span className="relative flex">
+          <NetworkIcon
+            network={one.network}
+            className={`${one.tag && on ? 'size-6' : 'size-7'} transition-[filter,opacity] duration-150 ${on ? '' : 'opacity-45 grayscale group-hover/mark:opacity-80 group-hover/mark:grayscale-0'}`}
+          />
           {on ? (
             <span
               aria-hidden="true"
-              className={`absolute -right-1.5 -bottom-1 flex size-3 items-center justify-center rounded-full text-xs leading-none font-bold text-primary-foreground ring-[1.5px] ring-card ${red ? 'bg-not-posted-foreground' : 'bg-primary'}`}
+              className={`absolute -right-1.5 -bottom-1 flex size-3.5 items-center justify-center rounded-full text-xs leading-none font-bold text-card ring-2 ring-card ${red ? 'bg-not-posted-foreground' : 'bg-foreground'}`}
             >
-              {red ? '!' : <Check className="size-2" strokeWidth={3} />}
+              {red ? '!' : <Check className="size-2.5" strokeWidth={3} />}
             </span>
           ) : null}
         </span>
-        <span aria-hidden="true" className={`w-full truncate text-center text-xs leading-[13px] ${on ? 'font-medium text-foreground' : 'text-ink-secondary'}`}>
-          {name}
+        <span aria-hidden="true" className="flex w-full flex-col items-center">
+          <span className={`w-full truncate text-center text-xs leading-4 ${on ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{name}</span>
+          {/* What to fix, in rose, under the name: "12 over", "No words", "Reconnect". */}
+          {one.tag && on ? <span className={`w-full truncate text-center text-xs leading-4 font-medium ${red ? 'text-not-posted-foreground' : 'text-muted-foreground'}`}>{one.tag}</span> : null}
         </span>
-        {one.tag && on ? (
-          <span aria-hidden="true" className={`w-full truncate text-center text-xs leading-[13px] font-medium ${red ? 'text-not-posted-foreground' : 'text-muted-foreground'}`}>
-            {one.tag}
-          </span>
-        ) : null}
         <span className="sr-only">{`${name}, ${one.state}. Enter opens its accounts.`}</span>
       </button>
       {one.total > 1 ? (
@@ -517,10 +526,12 @@ function Mark({
           aria-label={`${name}: ${one.on} of ${one.total} accounts are on. Choose accounts`}
           onClick={onCount}
           onPointerEnter={() => onHint(`${name} · ${one.on} of ${one.total} accounts are on. Press to choose accounts.`)}
-          className="absolute top-0 right-0 z-10 flex h-6 min-w-[26px] items-start justify-end rounded-lg pt-px pr-px outline-none pointer-coarse:after:absolute pointer-coarse:after:-top-1.5 pointer-coarse:after:-right-1.5 pointer-coarse:after:size-11 pointer-coarse:after:content-['']"
+          // In the tile's corner, clear of the mark; on touch a 32 px target reaching outward over the gap, so a tap
+          // on the mark itself still turns the network on or off.
+          className="absolute -top-1.5 -right-1.5 z-10 flex outline-none pointer-coarse:after:absolute pointer-coarse:after:-top-2 pointer-coarse:after:-right-2 pointer-coarse:after:size-8 pointer-coarse:after:content-['']"
         >
           <i
-            className={`block h-4 rounded-lg border px-1 text-xs leading-[14px] font-semibold not-italic ${open ? 'border-foreground bg-foreground text-card' : 'border-input-edge bg-card text-ink-secondary hover:border-foreground hover:text-foreground'}`}
+            className={`block h-4 min-w-6 rounded-full px-1 text-center text-xs leading-4 font-semibold not-italic shadow-[0_0_0_2px_var(--rail)] ${open ? 'bg-foreground text-card' : `bg-card ring-1 ring-input-edge hover:bg-foreground hover:text-card hover:ring-foreground ${on ? 'text-foreground' : 'text-muted-foreground'}`}`}
           >
             {`${one.on}/${one.total}`}
           </i>

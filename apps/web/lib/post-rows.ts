@@ -41,7 +41,12 @@ export interface AccountRow {
  */
 export function allAlike(rows: readonly AccountRow[], addable: number): boolean {
   if (rows.length < 2 || addable > 0) return false;
-  return rows.every((row) => row.state === 'scheduled' && !row.ownTime && !row.edited && row.next === null && !row.line.words && !row.line.action && !row.line.link);
+  return rows.every((row) => row.state === 'scheduled' && saysOnlyItsState(row));
+}
+
+/** True when a row says nothing beyond its state: no time of its own, no edit, nothing next, no words, button or link. */
+export function saysOnlyItsState(row: AccountRow): boolean {
+  return !row.ownTime && !row.edited && row.next === null && !row.line.words && !row.line.action && !row.line.link;
 }
 
 type Named = Pick<Post, 'network' | 'socialAccount'>;

@@ -121,6 +121,13 @@ export function say(words: string, options: SayOptions = {}): void {
     },
   );
   announce(spokenWords(words, undo !== undefined), readsAtOnce(tone));
+  // The keyboard was on a message now behind this one (a kept failure's Hide): it moves to this one, not the page.
+  const wasOnMessage = document.activeElement?.closest('[data-sonner-toast]') ?? null;
+  if (wasOnMessage)
+    requestAnimationFrame(() => {
+      const front = document.querySelector<HTMLElement>('[data-sonner-toast][data-front="true"]');
+      if (front && front !== wasOnMessage) front.querySelector<HTMLElement>('button')?.focus();
+    });
   window.dispatchEvent(new Event('builtiz:message'));
 }
 

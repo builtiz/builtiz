@@ -151,6 +151,10 @@
   p {
     text-wrap: pretty;
   }
+  /* Not in the words being typed: lines that re-break as each word lands make the text jump. */
+  [contenteditable] p {
+    text-wrap: wrap;
+  }
   button:not(:disabled),
   [role='button']:not(:disabled) {
     cursor: pointer;

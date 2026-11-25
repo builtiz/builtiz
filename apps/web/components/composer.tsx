@@ -391,8 +391,16 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     },
     [targets.choice],
   );
+  // The tab says which post is open (in Write; over the Calendar the tab stays the Calendar's).
+  const shownTitle = title.trim() || (!exists ? 'New post' : pane.editable ? 'Untitled draft' : 'Untitled post');
+  useEffect(() => {
+    if (panel) return;
+    document.title = `${shownTitle}, Builtiz`;
+  }, [panel, shownTitle]);
   /** The check before Schedule and Post now: open while it holds the time asked for. */
   const [check, setCheck] = useState<{ at: number | 'now' } | null>(null);
+  /** What had the keyboard when the check opened, so "Keep editing" returns there. */
+  const checkOpener = useRef<HTMLElement | null>(null);
   /** What the bar at the foot says now, or null when it shows the date, the time and the buttons. */
   const settled = settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming, posts, madeHere, now: Date.now() });
   const settledKind = settled?.kind ?? null;
@@ -404,10 +412,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   }, [settledKind, pressedHere, zone.shown]);
   // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
   const online = useOnline();
+  // "Change the time" opens the fields, but the post still waits at its time: the header keeps saying so.
+  const headerSettled = retiming ? settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming: false, posts, madeHere, now: Date.now() }) : settled;
   const headerNow = headerState({
     save: saveState,
     online,
-    settled: settled ? { kind: settled.kind === 'posted' ? 'posted' : 'scheduled', pill: settledWords(settled, zone.shown, Date.now()).pill } : null,
+    settled: headerSettled ? { kind: headerSettled.kind === 'posted' ? 'posted' : 'scheduled', pill: settledWords(headerSettled, zone.shown, Date.now()).pill } : null,
     changed: pane.changed,
   });
   const failedSince = useRef(false);
@@ -1545,6 +1555,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             setActionProblem(null);
             // The test network of a local build has no networks to list: it schedules at once, as before.
             if (plan.testNetwork) return void scheduleAt(at);
+            // Where the keyboard was (the words, after Command or Control with Enter): "Keep editing" goes back there.
+            checkOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
             setCheck({ at });
           }}
           onConnect={onConnect}
@@ -1574,7 +1586,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         onConfirm={() => check && void scheduleAt(check.at)}
         onClose={() => {
           setCheck(null);
-          requestAnimationFrame(focusMain);
+          const back = checkOpener.current;
+          checkOpener.current = null;
+          requestAnimationFrame(() => (back?.isConnected ? back.focus() : focusMain()));
         }}
         onSeeFixes={() => {
           setCheck(null);

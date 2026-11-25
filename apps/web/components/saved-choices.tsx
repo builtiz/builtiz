@@ -89,9 +89,12 @@ export function useSavedChoiceRail({
       id,
       undo: () => void restoreSavedChoice(choice, at).catch(() => failureToast(NOT_SAVED)),
     });
+    // The × went with its chip: the keyboard goes to "Save this choice", which comes back in its place.
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-save-choice]')?.focus());
   }, [store.choices]);
 
   const showLast = on && showsLastPost(last, choices);
+  const full = current ? store.choices.find((one) => one.id === current.id) : undefined;
   const saved = !on ? null : naming ? (
     <NameField
       onCancel={() => {
@@ -112,17 +115,21 @@ export function useSavedChoiceRail({
         <Chip pressed={sameIds(last, chosen)} label="Last post" title={`The same as your last post · ${choiceSummary(last, accounts)}`} onPress={() => !sameIds(last, chosen) && choose(last, sameAsLastPostWords(lineFor(last)))} />
       ) : null}
       {choices.map((choice) => (
-        <Chip key={choice.id} id={choice.id} pressed={current?.id === choice.id} label={choice.name} title={`${choice.name} · Saved choice · ${choiceSummary(choice.ids, accounts)}`} onPress={() => onChoice(choice)} />
+        <Chip
+          key={choice.id}
+          id={choice.id}
+          pressed={current?.id === choice.id}
+          label={choice.name}
+          title={`${choice.name} · Saved choice · ${choiceSummary(choice.ids, accounts)}`}
+          onPress={() => onChoice(choice)}
+          // Delete sits on the chip it deletes, once that chip is chosen, never in the place of "Save this choice".
+          onDelete={current?.id === choice.id && full ? () => void onDelete(full) : undefined}
+        />
       ))}
     </div>
   ) : null;
 
-  const full = current ? store.choices.find((one) => one.id === current.id) : undefined;
-  const saveAction = !on || naming ? null : full ? (
-    <Button variant="link" size="sm" className="h-7 px-0 text-xs pointer-coarse:h-11" aria-label={`Delete saved choice: ${full.name}`} onClick={() => void onDelete(full)}>
-      Delete saved choice
-    </Button>
-  ) : canSaveChoice(chosen, choices) ? (
+  const saveAction = !on || naming || full ? null : canSaveChoice(chosen, choices) ? (
     <Button variant="link" size="sm" className="h-7 px-0 text-xs pointer-coarse:h-11" title="Name these accounts. One press chooses them again." data-save-choice onClick={() => setNaming(true)}>
       Save this choice
     </Button>
@@ -131,9 +138,9 @@ export function useSavedChoiceRail({
   return { saved, saveAction, choices: on ? choices : [], onChoice };
 }
 
-/** One saved choice: a round chip, dark while it is exactly what is chosen. */
-function Chip({ id, pressed, label, title, onPress }: { id?: string; pressed: boolean; label: string; title: string; onPress: () => void }) {
-  return (
+/** One saved choice: a round chip, dark while it is exactly what is chosen; then with a × that deletes it (with Undo). */
+function Chip({ id, pressed, label, title, onPress, onDelete }: { id?: string; pressed: boolean; label: string; title: string; onPress: () => void; onDelete?: (() => void) | undefined }) {
+  const chip = (
     <Button
       variant="secondary"
       size="sm"
@@ -145,6 +152,21 @@ function Chip({ id, pressed, label, title, onPress }: { id?: string; pressed: bo
     >
       <span className="truncate">{label}</span>
     </Button>
+  );
+  if (!onDelete) return chip;
+  return (
+    <span className="flex max-w-full items-center rounded-full bg-foreground [&>button:first-child]:pr-1.5">
+      {chip}
+      <button
+        type="button"
+        aria-label={`Delete saved choice: ${label}`}
+        title="Delete saved choice"
+        onClick={onDelete}
+        className="mr-1 flex size-5 flex-none items-center justify-center rounded-full text-card/70 outline-none hover:bg-card/20 hover:text-card focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-9"
+      >
+        <X aria-hidden="true" className="size-3" />
+      </button>
+    </span>
   );
 }
 

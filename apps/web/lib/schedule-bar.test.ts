@@ -1,3 +1,4 @@
+import type { AccountRow } from './post-rows';
 import { describe, expect, it } from 'vitest';
 import type { SocialAccount } from '@builtiz/contracts';
 import { railNetworks } from './network-rail';
@@ -17,6 +18,7 @@ import {
   settledWords,
   typingIn,
   rowsRepeatBar,
+  networksOf,
   coveredFor,
   undoKey,
 } from './schedule-bar';
@@ -175,7 +177,10 @@ describe('when Command or Control with Z waits for a layer over the page', () =>
     expect(coveredFor(inside, [])).toBe(false);
   });
   it('waits under a dialog that does not hold the focus, a menu or a question', () => {
-    expect(coveredFor(inside, [holds('dialog'), lacks('dialog')])).toBe(true);
+    // A place under the place that holds the focus (the Calendar's panel under its rail sheet) is not over it.
+    expect(coveredFor(inside, [lacks('dialog'), holds('dialog')])).toBe(false);
+    // A place that does not hold the focus, with the focus elsewhere: waits.
+    expect(coveredFor(inside, [lacks('dialog')])).toBe(true);
     expect(coveredFor(inside, [holds('menu')])).toBe(true);
     expect(coveredFor(inside, [holds('alertdialog')])).toBe(true);
     // The check, the date's popover or a sign-in dialog holding the focus is a question, not a place.
@@ -184,7 +189,7 @@ describe('when Command or Control with Z waits for a layer over the page', () =>
 });
 
 describe("the accounts' rows while the bar is settled", () => {
-  const row = (state: string, more: object = {}) => ({ state, next: null, line: {}, ...more });
+  const row = (state: string, more: object = {}) => ({ state, next: null, line: {}, ...more }) as unknown as AccountRow;
   const waiting = [row('scheduled'), row('scheduled')];
   it('hide while they would only repeat Scheduled or Posting', () => {
     expect(rowsRepeatBar('scheduled', waiting, 0)).toBe(true);
@@ -198,5 +203,11 @@ describe("the accounts' rows while the bar is settled", () => {
     expect(rowsRepeatBar('scheduled', waiting, 1)).toBe(false);
     expect(rowsRepeatBar('posted', [row('posted')], 0)).toBe(false);
     expect(rowsRepeatBar(null, waiting, 0)).toBe(false);
+  });
+});
+
+describe('the networks a post goes to, in words', () => {
+  it('keep the one order networks have everywhere, whatever order the posts came in', () => {
+    expect(networksOf([{ network: 'linkedin' }, { network: 'bluesky' }, { network: 'test' }])).toEqual(['bluesky', 'linkedin']);
   });
 });
