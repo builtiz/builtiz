@@ -140,6 +140,21 @@ describe('choosing accounts for a saved draft', () => {
     expect(calls).toEqual([['sky'], ['sky', 'linked']]);
   });
 
+  it('a whole set at once (a network, All, None, Undo) shows at once and is sent once, without accounts that cannot be chosen', async () => {
+    const { choice, sent } = setUp();
+    choice.open({ draftId: 'd1', saved: ['sky'], last: [], accounts: [SKY, LINKED, GONE] });
+    choice.set(['linked', 'gone', 'sky', 'linked']);
+    expect(choice.chosen()).toEqual(['linked', 'sky']);
+    choice.set([]);
+    choice.set(['sky']);
+    await settle(500);
+    // Back where it began: nothing to send.
+    expect(sent).toEqual([]);
+    choice.set([]);
+    await settle(500);
+    expect(sent).toEqual([{ draftId: 'd1', ids: [] }]);
+  });
+
   it('flush sends at once what waits, so Schedule never reads an older set', async () => {
     const { choice, sent } = setUp();
     choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY_HELD] });

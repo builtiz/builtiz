@@ -93,6 +93,8 @@ export interface AccountChoice {
   /** The social accounts read again: any that can no longer be chosen leave the set shown. */
   accounts(list: readonly Choosable[]): void;
   toggle(id: string): void;
+  /** A whole set at once (a network, All, None, Undo): ids that cannot be chosen are dropped, the order is kept. */
+  set(ids: readonly string[]): void;
   /** The draft was saved: its id, and the set the API answered. */
   saved(draftId: string, apiIds: readonly string[]): void;
   /** Sends what waits now, so Schedule reads the set shown. */
@@ -189,6 +191,11 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
     toggle: (id) => {
       if (!chosen.includes(id) && !canChoose(known, id)) return;
       choose(toggled(chosen, id));
+    },
+    set: (ids) => {
+      const next = [...new Set(ids)].filter((id) => canChoose(known, id));
+      if (sameSet(next, chosen)) return;
+      choose(next);
     },
     saved(id, apiIds) {
       if (draftId !== null && draftId !== id) return;

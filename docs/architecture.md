@@ -295,6 +295,8 @@ The browser remembers three things for an account that sign-out empties (a fourt
 
 Since Connect Bluesky the browser also holds, for an account: the list of social accounts in memory (`social-accounts-store.ts`, read once per session, changed row by row, emptied at sign-out with the other lists; an answer asked before a change made here never brings the old row back), and the social accounts chosen last, in local storage under `builtiz:social-account:<account>` as `{ last, chosen }`. Since One post to several accounts (24 Nov) a draft's chosen accounts are in the database (`draft_social_accounts`), so they follow the person to another device; the key's `chosen` is the set chosen last, which a new draft starts with in this browser (with none kept, every connected account; `last`, written before, is read as a set of one, and the per-draft choices of that time are dropped at the next write). That key holds only ids, stays after sign-out, and is read only for its own account.
 
+Since the page and the rail (25 Nov) the browser also keeps the width the person gave the composer's rail, in local storage under `builtiz:rail-width:<account>`. It holds only a number, stays after sign-out, and is read only for its own account; a browser that keeps nothing still resizes.
+
 ### Where a post goes, in the browser
 
 The rules are plain code with tests (`lib/social-accounts.ts`, `social-account-choice.ts`, `connect-form.ts`, `schedule-actions.ts`), and the screens only show what they say:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chosenNetworks, counterLines, LINKEDIN_FOLD, markFrom, overNotice, previewOf, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
+import { CHOOSE_TO_COUNT, chosenNetworks, counterLines, limitLine, limitWords, LINKEDIN_FOLD, markFrom, overNotice, previewOf, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
 
 const words = (text: string, versions = {}) => ({ text, versions });
 
@@ -142,5 +142,34 @@ describe('what screen readers are told at the limit', () => {
   it('names the networks the words are over, once', () => {
     expect(overNotice(counters(['bluesky', 'linkedin'], words('x'.repeat(301))))).toBe('The words are too long for Bluesky.');
     expect(overNotice(counters(['bluesky'], words('hi')))).toBeNull();
+  });
+});
+
+describe('the one line under the words', () => {
+  it('on the shared words: the room left on the shortest network that posts them', () => {
+    expect(limitLine(counters(['bluesky', 'linkedin'], words('x'.repeat(267))), 'shared')).toEqual({ over: null, fit: '33 left · Bluesky is the shortest', quiet: null });
+    expect(limitLine(counters(['linkedin'], words('hello')), 'shared')).toEqual({ over: null, fit: '2,995 left on LinkedIn', quiet: null });
+  });
+
+  it('a network over its limit comes first, named alone or counted', () => {
+    expect(limitLine(counters(['bluesky', 'linkedin'], words('x'.repeat(312))), 'shared')).toEqual({ over: '12 over on Bluesky', fit: '2,688 left on LinkedIn', quiet: null });
+    const both = counters(['bluesky', 'linkedin'], words('x'.repeat(3100)));
+    expect(limitLine(both, 'shared')).toEqual({ over: 'Too long for 2 networks', fit: null, quiet: null });
+  });
+
+  it("a network with its own words is not the shortest of the shared words, but its own words over the limit are said", () => {
+    const own = counters(['bluesky', 'linkedin'], words('hello', { bluesky: 'x'.repeat(310) }));
+    expect(limitLine(own, 'shared')).toEqual({ over: '10 over on Bluesky', fit: '2,995 left on LinkedIn', quiet: null });
+  });
+
+  it("on a network's own tab, that network alone", () => {
+    const own = counters(['bluesky', 'linkedin'], words('hello', { bluesky: 'x'.repeat(310) }));
+    expect(limitLine(own, 'bluesky')).toEqual({ over: '10 over on Bluesky', fit: null, quiet: null });
+    expect(limitLine(counters(['bluesky'], words('', { bluesky: 'hi' })), 'bluesky')).toEqual({ over: null, fit: '298 left on Bluesky', quiet: null });
+  });
+
+  it('with nothing chosen, says how to see it; read to screen readers as one sentence', () => {
+    expect(limitLine([], 'shared')).toEqual({ over: null, fit: null, quiet: CHOOSE_TO_COUNT });
+    expect(limitWords({ over: '12 over on Bluesky', fit: '2,688 left on LinkedIn', quiet: null })).toBe('12 over on Bluesky. 2,688 left on LinkedIn');
   });
 });

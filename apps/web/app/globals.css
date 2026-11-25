@@ -33,6 +33,8 @@
   --accent: #e7e9f0;
   --accent-foreground: #1b1d22;
   --border: #eef0f4;
+  /* The composer's rail beside the words ("Posting to"): a shade off white, so the two sides read apart. */
+  --rail: #fafafc;
   --input: #e7e9f0;
   /* The edge of a field: 3.3 to 1 on white, so a field can be found without its label (WCAG 1.4.11). */
   --input-edge: #8b90a0;
@@ -76,6 +78,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-border: var(--border);
+  --color-rail: var(--rail);
   --color-input: var(--input);
   --color-input-edge: var(--input-edge);
   --color-ring: var(--ring);
@@ -92,7 +95,9 @@
   /* Sizes with a name. A screen uses these, never a one-off pixel value. */
   --text-body: 0.8125rem; /* 13px: everything unless said otherwise */
   --text-lead: 0.9375rem; /* 15px: headings inside a pane */
-  --text-title: 1.0625rem; /* 17px: a place's name */
+  --text-title: 1.0625rem; /* 17px: a place's name, and the words of a post */
+  --text-display: 1.5rem; /* 24px: the title of an open draft */
+  --text-display--line-height: 2rem;
   --container-column: 42.5rem; /* 680px: one comfortable column of writing */
   --container-card: 22.5rem; /* 360px: the one card of a sign-in screen */
   --spacing-menu: 13.25rem; /* 212px: the side menu */

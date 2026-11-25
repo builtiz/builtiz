@@ -183,3 +183,41 @@ export function overNotice(list: readonly Counter[]): string | null {
   const names = over.length === 1 ? over[0] : `${over.slice(0, -1).join(', ')} and ${over.at(-1)}`;
   return `The words are too long for ${names}.`;
 }
+
+/**
+ * The one quiet line under the words: how much room is left, and only the problems the words cause. On the shared
+ * words: the networks over their limit first ("12 over on Bluesky", "Too long for 2 networks"), each fixed from the
+ * left-out list ("See the fixes"); then the room left on the shortest network that posts them ("33 left · Bluesky
+ * is the shortest", or "33 left on Bluesky" when one network posts them). On a network's own tab, that network
+ * alone. With nothing chosen, a line that says how to see it.
+ */
+export interface LimitLine {
+  /** Said in the over colour, with "See the fixes" after it. */
+  over: string | null;
+  /** The room left, quiet. */
+  fit: string | null;
+  /** A plain line when nothing is counted. */
+  quiet: string | null;
+}
+
+export const CHOOSE_TO_COUNT = 'Choose where this posts to see how much room is left.';
+
+export function limitLine(list: readonly Counter[], tab: WordsTab): LimitLine {
+  if (list.length === 0) return { over: null, fit: null, quiet: CHOOSE_TO_COUNT };
+  const mine = tab === 'shared' ? null : list.find((counter) => counter.network === tab);
+  if (mine) {
+    const name = RULES[mine.network].name;
+    return mine.over > 0 ? { over: `${number(mine.over)} over on ${name}`, fit: null, quiet: null } : { over: null, fit: `${number(mine.limit - mine.used)} left on ${name}`, quiet: null };
+  }
+  const overs = list.filter((counter) => counter.over > 0);
+  const over = overs.length === 0 ? null : overs.length === 1 ? `${number(overs[0]!.over)} over on ${RULES[overs[0]!.network].name}` : `Too long for ${overs.length} networks`;
+  const fits = list.filter((counter) => !counter.own && counter.over === 0).sort((a, b) => a.limit - a.used - (b.limit - b.used));
+  const first = fits[0];
+  const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${RULES[first.network].name} is the shortest` : ` on ${RULES[first.network].name}`}` : null;
+  return { over, fit, quiet: null };
+}
+
+/** The limit line in one sentence for screen readers: the editor's description. */
+export function limitWords(line: LimitLine): string {
+  return [line.over, line.fit, line.quiet].filter(Boolean).join('. ');
+}

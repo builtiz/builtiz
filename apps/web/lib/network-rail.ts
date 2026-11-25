@@ -1,0 +1,314 @@
+/**
+ * The rail beside the words ("Posting to"): one mark per connected network, the one count of what will post, and
+ * what is left out, as plain code with tests (network-rail.test.ts). The rail only shows what this answers.
+ *
+ * The rules:
+ * - The network is the unit. A mark turns a whole network on (the accounts it had last on this post, else all of
+ *   them) or off. Its accounts are one press away, under the marks.
+ * - An account with a post of this draft that waits or went out stays pressed: a network turned off, All or None
+ *   never takes it off (its own chip does, with Undo).
+ * - One count everywhere, of what will post: "N accounts on M networks". A chosen network whose words cannot go
+ *   (too long, an empty version) is left out, said on a second line, "K left out", with the fixes. Why a network is
+ *   left out is the same sentence the main button reads (`whatFits` in schedule-actions.ts).
+ * - Red is only for what the person can fix: words too long, an empty version, an account to reconnect. An account
+ *   to reconnect is not left out: its post waits on hold until the person reconnects.
+ * - The rail's width is the person's: 360 px at first, from 320 to 560, and the words never under 480.
+ */
+
+import { SOCIAL_NETWORKS, type DraftVersions, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
+import { overLimit, RULES } from '@builtiz/connectors/rules';
+import { counters, wordsFor } from './network-words';
+import type { ChipState } from './post-targets';
+import { whatFits, WRITE_FIRST, type TargetAccount } from './schedule-actions';
+import { shownName } from './shown-name';
+
+type Words = { text: string; versions: DraftVersions };
+type RailAccount = TargetAccount & Pick<SocialAccount, 'state'>;
+type RailPost = Pick<Post, 'state' | 'socialAccount'>;
+
+/** Why a chosen network will not take the post as it is: `over` and `empty` leave it out; `reconnect` waits on hold. */
+export interface NetworkProblem {
+  kind: 'over' | 'empty' | 'reconnect';
+  /** Characters over, for `over`. */
+  by: number;
+  /** True when the post will not go there (the count leaves it out). */
+  leftOut: boolean;
+  /** The whole sentence, as the main button and the left-out list say it. */
+  sentence: string;
+}
+
+export interface RailNetwork<T extends RailAccount = RailAccount> {
+  network: SocialNetwork;
+  /** Its accounts' chips, in the list's order. */
+  accounts: ChipState<T>[];
+  /** Accounts pressed (chosen, or holding a post of this draft). */
+  on: number;
+  total: number;
+  /** For the mark as a checkbox: on, off, or some of its accounts. */
+  checked: 'true' | 'false' | 'mixed';
+  /** Only for a network that is on. */
+  problem: NetworkProblem | null;
+  /** The few words under the mark: "12 over", "No words", "Reconnect". */
+  tag: string | null;
+  /** True when the network has words of its own. */
+  own: boolean;
+  /** Characters left on its words (negative when over). */
+  left: number;
+  /** Its state in words, after its name: for screen readers and the hint line under the marks. */
+  state: string;
+}
+
+const number = (value: number) => value.toLocaleString('en-US');
+const accountsWords = (count: number) => (count === 1 ? '1 account' : `${number(count)} accounts`);
+const networksWords = (count: number) => (count === 1 ? '1 network' : `${number(count)} networks`);
+const order = (network: SocialNetwork) => SOCIAL_NETWORKS.indexOf(network);
+
+/** A post that waits for its time or went out: its account stays on this post whatever the rail does. */
+const livePost = (post: RailPost) => post.state !== 'failed' && post.state !== 'on_hold';
+
+function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: readonly ChipState<T>[], draft: Words, posts: readonly RailPost[]): NetworkProblem | null {
+  const free = pressed.filter((chip) => !chip.locked).map((chip) => chip.account);
+  if (free.length === 0) return null;
+  // The same answer the main button reads, so the rail and the button never disagree.
+  const left = whatFits(free, draft, posts).left.find((row) => row.reason !== WRITE_FIRST);
+  if (left) {
+    const own = typeof draft.versions[network] === 'string';
+    const by = overLimit(network, wordsFor(network, draft));
+    return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence: left.reason };
+  }
+  if (free.some((account) => account.state === 'needs_reconnecting')) {
+    return { kind: 'reconnect', by: 0, leftOut: false, sentence: `${RULES[network].name} needs reconnecting, so its post will wait on hold until you reconnect.` };
+  }
+  return null;
+}
+
+const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> = {
+  over: (problem) => `${number(problem.by)} over`,
+  empty: () => 'No words',
+  reconnect: () => 'Reconnect',
+};
+
+/** One entry per connected network, in one fixed order, from the chips (lib/post-targets.ts `chipStates`). */
+export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>[], draft: Words, posts: readonly RailPost[] = []): RailNetwork<T>[] {
+  const networks = [...new Set(chips.map((chip) => chip.account.network))].sort((a, b) => order(a) - order(b));
+  return networks.map((network) => {
+    const accounts = chips.filter((chip) => chip.account.network === network);
+    const pressed = accounts.filter((chip) => chip.pressed);
+    const on = pressed.length;
+    const total = accounts.length;
+    const problem = on > 0 ? problemOf(network, pressed, draft, posts) : null;
+    const own = typeof draft.versions[network] === 'string';
+    const [count] = counters([network], draft);
+    const left = count!.over > 0 ? -count!.over : count!.limit - count!.used;
+    const state = on === 0 ? `Off · ${accountsWords(total)}` : stateWords(problem, left, own) + (on < total ? ` · ${on} of ${total} accounts` : '');
+    return { network, accounts, on, total, checked: on === 0 ? 'false' : on < total ? 'mixed' : 'true', problem, tag: problem ? TAG[problem.kind](problem) : null, own, left, state };
+  });
+}
+
+function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : 'needs reconnecting';
+  return `${number(left)} left${own ? ' · own words' : ''}`;
+}
+
+/** The networks that will get the post: on, and not left out. */
+const going = <T extends RailAccount>(rail: readonly RailNetwork<T>[]) => rail.filter((one) => one.on > 0 && !one.problem?.leftOut);
+
+/** The chosen networks the post will not go to, with why. */
+export function leftOutOf<T extends RailAccount>(rail: readonly RailNetwork<T>[]): RailNetwork<T>[] {
+  return rail.filter((one) => one.on > 0 && one.problem?.leftOut);
+}
+
+/**
+ * The count, once for the whole screen: what will post. `line` is the first line ("2 accounts on 2 networks",
+ * "@name on Bluesky", "Nowhere yet"); `leftOut` is how many chosen networks will not get it (the second line).
+ */
+export function countLine<T extends RailAccount>(rail: readonly RailNetwork<T>[]): { line: string; leftOut: number } {
+  if (rail.length === 0) return { line: 'No social account yet', leftOut: 0 };
+  const nets = going(rail);
+  const accounts = nets.flatMap((one) => one.accounts.filter((chip) => chip.pressed).map((chip) => chip.account));
+  const leftOut = leftOutOf(rail).length;
+  if (accounts.length === 0) return { line: 'Nowhere yet', leftOut };
+  if (accounts.length === 1) return { line: `${shownName(accounts[0]!)} on ${RULES[accounts[0]!.network].name}`, leftOut };
+  return { line: `${accountsWords(accounts.length)} on ${nets.length === 1 ? RULES[nets[0]!.network].name : networksWords(nets.length)}`, leftOut };
+}
+
+/** "2 left out", and its name for screen readers, which says what a press does. */
+export function leftOutWords(count: number, open: boolean): { words: string; label: string } {
+  return { words: `${number(count)} left out`, label: `${number(count)} left out. ${open ? 'Hide' : 'Show'} why` };
+}
+
+/** What fixes a left-out network, one press each. `write` is offered only when another chosen network shares the words. */
+export type Fix = 'write' | 'edit' | 'shared';
+
+export function fixesFor<T extends RailAccount>(one: RailNetwork<T>, chosenNetworks: number): Fix[] {
+  if (!one.problem?.leftOut) return [];
+  if (one.problem.kind === 'empty') return ['shared'];
+  if (one.own) return ['edit'];
+  return chosenNetworks > 1 ? ['write'] : [];
+}
+
+/** The words of a fix's button. */
+export function fixWords(fix: Fix, network: SocialNetwork): string {
+  const name = RULES[network].name;
+  if (fix === 'write') return `Write a ${name} version`;
+  if (fix === 'edit') return `Edit the ${name} version`;
+  return 'Use the shared words again';
+}
+
+/** Over the left-out list. */
+export function leftOutHeading(count: number): { title: string; line: string; button: string } {
+  return {
+    title: `Left out · ${networksWords(count)}`,
+    line: count === 1 ? 'This network is chosen, but this post will not go there.' : 'These networks are chosen, but this post will not go there.',
+    button: count === 1 ? 'Post without it' : 'Post without them',
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Choosing: each answers the whole set of chosen ids, so one Undo puts back the set before
+// ---------------------------------------------------------------------------------------------------------
+
+/** The accounts of a network last on this post, kept while the post is open, so turning it on again restores them. */
+export type LastOn = Partial<Record<SocialNetwork, string[]>>;
+
+const choosable = <T extends RailAccount>(one: RailNetwork<T>) => one.accounts.filter((chip) => chip.account.state !== 'disconnected' && !chip.locked).map((chip) => chip.account.id);
+const chosenOf = <T extends RailAccount>(one: RailNetwork<T>, chosen: readonly string[]) => one.accounts.map((chip) => chip.account.id).filter((id) => chosen.includes(id));
+
+function networkOn<T extends RailAccount>(chosen: readonly string[], one: RailNetwork<T>, last: LastOn): string[] {
+  const can = choosable(one);
+  const back = (last[one.network] ?? []).filter((id) => can.includes(id));
+  const add = (back.length > 0 ? back : can).filter((id) => !chosen.includes(id));
+  return [...chosen, ...add];
+}
+
+function networkOff<T extends RailAccount>(chosen: readonly string[], one: RailNetwork<T>, last: LastOn): { chosen: string[]; last: LastOn } {
+  const mine = chosenOf(one, chosen);
+  return { chosen: chosen.filter((id) => !mine.includes(id)), last: mine.length > 0 ? { ...last, [one.network]: mine } : last };
+}
+
+/** A press on a network's mark: off when any of its accounts is on, else on with the accounts it had last. */
+export function pressNetwork<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[], network: SocialNetwork, last: LastOn): { chosen: string[]; last: LastOn; on: boolean } {
+  const one = rail.find((entry) => entry.network === network);
+  if (!one) return { chosen: [...chosen], last, on: false };
+  if (one.on > 0) return { ...networkOff(chosen, one, last), on: false };
+  return { chosen: networkOn(chosen, one, last), last, on: true };
+}
+
+/** Shift and a press: every network from the one pressed before to this one takes the state that one has now. */
+export function pressRange<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[], from: SocialNetwork, to: SocialNetwork, last: LastOn): { chosen: string[]; last: LastOn } {
+  const a = rail.findIndex((one) => one.network === from);
+  const b = rail.findIndex((one) => one.network === to);
+  if (a < 0 || b < 0) return { chosen: [...chosen], last };
+  const on = rail[a]!.on > 0;
+  let next = { chosen: [...chosen], last };
+  for (const one of rail.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+    if (on && one.on === 0) next = { chosen: networkOn(next.chosen, one, next.last), last: next.last };
+    if (!on && one.on > 0) next = networkOff(next.chosen, one, next.last);
+  }
+  return next;
+}
+
+/** "All": every account that can be chosen. */
+export function chooseAll<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[]): string[] {
+  return [...chosen, ...rail.flatMap(choosable).filter((id) => !chosen.includes(id))];
+}
+
+/** "None": nothing chosen. Accounts with a post of this draft stay pressed by their post. */
+export function chooseNone<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[], last: LastOn): { chosen: string[]; last: LastOn } {
+  let next = { chosen: [...chosen], last };
+  for (const one of rail) if (one.on > 0) next = networkOff(next.chosen, one, next.last);
+  return { chosen: [], last: next.last };
+}
+
+/** "Only Bluesky": that network alone, with the accounts it has on (else the ones it had last, else all). */
+export function chooseOnly<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[], network: SocialNetwork, last: LastOn): { chosen: string[]; last: LastOn } {
+  let next = { chosen: [...chosen], last };
+  for (const one of rail) if (one.network !== network && one.on > 0) next = networkOff(next.chosen, one, next.last);
+  const one = rail.find((entry) => entry.network === network);
+  if (one && chosenOf(one, next.chosen).length === 0) next = { chosen: networkOn(next.chosen, one, next.last), last: next.last };
+  return next;
+}
+
+/** "Post without them": the left-out networks are no longer chosen. */
+export function withoutLeftOut<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[], last: LastOn): { chosen: string[]; last: LastOn } {
+  let next = { chosen: [...chosen], last };
+  for (const one of leftOutOf(rail)) next = networkOff(next.chosen, one, next.last);
+  return next;
+}
+
+/** Whether "All" and "None" are offered: All while some account is not chosen; None while something is and there is more than one account. */
+export function allNone<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[]): { all: boolean; none: boolean } {
+  const can = rail.flatMap(choosable);
+  return { all: can.some((id) => !chosen.includes(id)), none: chosen.length > 0 && rail.reduce((sum, one) => sum + one.total, 0) > 1 };
+}
+
+/** "All 2": the button names how many networks it turns on. */
+export function allWords(networks: number): string {
+  return `All ${number(networks)}`;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The messages after a change, each with Undo
+// ---------------------------------------------------------------------------------------------------------
+
+/** After All, Only, a range, or a network turned on with a message: where the post goes now. */
+export function nowGoesTo(line: string): string {
+  return `This post now goes to ${line}.`;
+}
+
+export function onlyWords(network: SocialNetwork): string {
+  return `This post now goes to ${RULES[network].name} only.`;
+}
+
+export const GOES_NOWHERE = 'This post goes nowhere yet.';
+
+/** After a network was turned off, or "Post without them". */
+export function notGoingWords(networks: readonly SocialNetwork[]): string {
+  return networks.length === 1 ? `This post will not go to ${RULES[networks[0]!].name}.` : `This post will not go to ${networksWords(networks.length)}.`;
+}
+
+/** Told to screen readers when a network is turned on: no message is shown, the mark shows it. */
+export function onWords(network: SocialNetwork, line: string): string {
+  return `${RULES[network].name} is on this post. Posting to ${line}.`;
+}
+
+/** The hint under the marks while nothing is under the pointer. */
+export function hintWords(networks: number, chosen: number): string {
+  const nothing = chosen === 0 ? 'Nothing chosen yet.' : '';
+  const shift = networks > 3 ? 'Shift-click for several.' : '';
+  return [nothing, shift].filter(Boolean).join(' ');
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The rail's width
+// ---------------------------------------------------------------------------------------------------------
+
+export const RAIL_DEFAULT = 360;
+export const RAIL_MIN = 320;
+export const RAIL_MAX = 560;
+/** The words never get narrower than this. */
+export const WORDS_MIN = 480;
+/** A press of ← or → moves the line this far. */
+export const RAIL_STEP = 16;
+
+/** The rail's width for a wish, in the room the words and the rail share. */
+export function railWidth(asked: number, room: number): number {
+  const most = Math.max(RAIL_MIN, Math.min(RAIL_MAX, room - WORDS_MIN));
+  return Math.round(Math.max(RAIL_MIN, Math.min(most, Number.isFinite(asked) ? asked : RAIL_DEFAULT)));
+}
+
+/** A width kept in the browser, or the default when there is none or it cannot be used. */
+export function keptRailWidth(kept: string | null): number {
+  const value = Number(kept);
+  return kept !== null && Number.isFinite(value) && value >= RAIL_MIN && value <= RAIL_MAX ? Math.round(value) : RAIL_DEFAULT;
+}
+
+/** Where the rail's width is kept: per account, holding only a number. */
+export const railWidthKey = (account: string) => `builtiz:rail-width:${account}`;
+
+/** The line's name for screen readers, with the two widths. */
+export function dividerWords(words: number, rail: number): string {
+  return `Words ${number(words)} pixels wide, Posting to ${number(rail)}`;
+}
+
+export const RAIL_RESET = 'Posting to is back to its usual width.';
