@@ -126,7 +126,8 @@ export function say(words: string, options: SayOptions = {}): void {
   if (wasOnMessage)
     requestAnimationFrame(() => {
       const front = document.querySelector<HTMLElement>('[data-sonner-toast][data-front="true"]');
-      if (front && front !== wasOnMessage) front.querySelector<HTMLElement>('button')?.focus();
+      // Its last button (Hide), never Undo, so a held Enter undoes nothing.
+      if (front && front !== wasOnMessage) [...front.querySelectorAll<HTMLElement>('button')].at(-1)?.focus();
     });
   window.dispatchEvent(new Event('builtiz:message'));
 }

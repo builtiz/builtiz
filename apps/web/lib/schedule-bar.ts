@@ -26,7 +26,7 @@ const number = (value: number) => value.toLocaleString('en-US');
 /** "1 network", "3 networks". */
 export const networksWords = (count: number) => (count === 1 ? '1 network' : `${number(count)} networks`);
 
-/** Each network once, in the order first met. */
+/** Each network once, in the one order networks have everywhere (SOCIAL_NETWORKS). */
 export function networksOf(items: readonly { network: SocialNetwork | 'test' }[]): SocialNetwork[] {
   // In the one order networks have everywhere (the rail's), whatever order the posts came back in.
   const present = new Set(items.map((item) => item.network));

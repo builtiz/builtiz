@@ -90,7 +90,8 @@ export function useSavedChoiceRail({
       undo: () => void restoreSavedChoice(choice, at).catch(() => failureToast(NOT_SAVED)),
     });
     // The × went with its chip: the keyboard goes to "Save this choice", which comes back in its place.
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-save-choice]')?.focus());
+    // Else (nothing to save), to the group of chips; failing both, the rail's marks.
+    requestAnimationFrame(() => (document.querySelector<HTMLElement>('[data-save-choice]') ?? document.querySelector<HTMLElement>('[data-saved-choice]') ?? document.querySelector<HTMLElement>('[data-marks] [data-mark][tabindex="0"]'))?.focus());
   }, [store.choices]);
 
   const showLast = on && showsLastPost(last, choices);
@@ -162,7 +163,7 @@ function Chip({ id, pressed, label, title, onPress, onDelete }: { id?: string; p
         aria-label={`Delete saved choice: ${label}`}
         title="Delete saved choice"
         onClick={onDelete}
-        className="mr-1 flex size-5 flex-none items-center justify-center rounded-full text-card/70 outline-none hover:bg-card/20 hover:text-card focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-9"
+        className="mr-0.5 flex size-6 flex-none items-center justify-center rounded-full text-card/70 outline-none hover:bg-card/20 hover:text-card focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
       >
         <X aria-hidden="true" className="size-3" />
       </button>

@@ -474,7 +474,7 @@ function Mark({
   const tile = painted !== undefined
     ? `outline-1 outline-dashed outline-ink-secondary ${on ? 'bg-card' : 'bg-transparent'}`
     : on
-      ? `bg-card shadow-[0_1px_2px_rgb(27_29_34/0.06)] ring-1 ${red ? 'ring-not-posted-foreground/50' : 'ring-border'} hover:ring-input-edge`
+      ? `bg-card shadow-[0_1px_2px_rgb(27_29_34/0.06)] ring-1 ${red ? 'ring-not-posted-foreground' : 'ring-input-edge'} hover:ring-ink-secondary`
       : 'hover:bg-accent';
   return (
     <div
@@ -500,7 +500,7 @@ function Mark({
         <span className="relative flex">
           <NetworkIcon
             network={one.network}
-            className={`${one.tag && on ? 'size-6' : 'size-7'} transition-[filter,opacity] duration-150 ${on ? '' : 'opacity-45 grayscale group-hover/mark:opacity-80 group-hover/mark:grayscale-0'}`}
+            className={`${one.tag && on ? 'size-6' : 'size-7'} transition-[filter,opacity] duration-150 ${on ? '' : 'opacity-60 grayscale group-hover/mark:opacity-90 group-hover/mark:grayscale-0'}`}
           />
           {on ? (
             <span
@@ -526,9 +526,9 @@ function Mark({
           aria-label={`${name}: ${one.on} of ${one.total} accounts are on. Choose accounts`}
           onClick={onCount}
           onPointerEnter={() => onHint(`${name} · ${one.on} of ${one.total} accounts are on. Press to choose accounts.`)}
-          // In the tile's corner, clear of the mark; on touch a 32 px target reaching outward over the gap, so a tap
-          // on the mark itself still turns the network on or off.
-          className="absolute -top-1.5 -right-1.5 z-10 flex outline-none pointer-coarse:after:absolute pointer-coarse:after:-top-2 pointer-coarse:after:-right-2 pointer-coarse:after:size-8 pointer-coarse:after:content-['']"
+          // In the tile's corner, clear of the mark: 24 px with a mouse; on touch 32 px, reaching out no further than
+          // the 8 px gap, so a tap on the mark itself still turns the network on or off and never lands on the next.
+          className="absolute -top-1.5 -right-1.5 z-10 flex h-6 min-w-7 items-center justify-center outline-none pointer-coarse:after:absolute pointer-coarse:after:-top-0.5 pointer-coarse:after:-right-0.5 pointer-coarse:after:size-8 pointer-coarse:after:content-['']"
         >
           <i
             className={`block h-4 min-w-6 rounded-full px-1 text-center text-xs leading-4 font-semibold not-italic shadow-[0_0_0_2px_var(--rail)] ${open ? 'bg-foreground text-card' : `bg-card ring-1 ring-input-edge hover:bg-foreground hover:text-card hover:ring-foreground ${on ? 'text-foreground' : 'text-muted-foreground'}`}`}
