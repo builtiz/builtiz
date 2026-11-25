@@ -103,8 +103,8 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
           button. The card's own width decides what fits (a week column at 1280 px is about 110 px wide beside the drafts tray):
           - 160 px and wider: the mark sits beside room kept for "…".
           - narrower: no room is kept, and the mark gives way while "…" shows.
-          - under 112 px a long time ("12:30 PM") leaves no room for the mark at all: it sits before the words
-            instead, so it never hangs over the card's edge.
+          - under 112 px a long time ("12:30 PM") leaves no room for the mark at all: it takes a line of its own above
+            the words instead, so it never hangs over the card's edge and the words keep the card's width.
         */}
         <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap text-foreground @min-[10rem]/card:pr-6 pointer-coarse:pr-10">
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[toneOf(post)]}`} />

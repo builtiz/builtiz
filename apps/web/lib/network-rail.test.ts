@@ -178,10 +178,9 @@ describe('choosing by network', () => {
   });
 
   it('the hint under the marks', () => {
-    expect(hintWords(2, 0)).toBe('Choose where this posts.');
-    expect(hintWords(2, 1)).toBe('');
-    expect(hintWords(5, 1)).toBe('Shift-click for several.');
-    expect(hintWords(5, 1, true)).toBe('Drag or Shift-click for several.');
+    expect(hintWords(2)).toBe('');
+    expect(hintWords(5)).toBe('Shift-click for several.');
+    expect(hintWords(5, true)).toBe('Drag or Shift-click for several.');
   });
 });
 
@@ -272,9 +271,10 @@ describe('the folded line of a post that went out', () => {
 });
 
 describe('the All button says what it turns on', () => {
-  it('names the networks, or the accounts when there is one network', () => {
-    expect(allWords(2)).toBe('All 2 networks');
-    expect(allWords(20)).toBe('All 20 networks');
-    expect(allWords(1)).toBe('All accounts');
+  it('names the networks it can turn on, or the accounts when there is one', () => {
+    expect(allWords(rail([]))).toBe('All 2 networks');
+    expect(allWords(rail([], 'hello', {}, [], [SKY, SKY2]))).toBe('All accounts');
+    // A network whose only account is disconnected is not one All turns on.
+    expect(allWords(rail([], 'hello', {}, [], [SKY, acc('li', 'linkedin', { state: 'disconnected' })]))).toBe('All accounts');
   });
 });

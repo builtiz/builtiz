@@ -17,7 +17,7 @@
 
 import { SOCIAL_NETWORKS, type DraftVersions, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { overLimit, RULES } from '@builtiz/connectors/rules';
-import { CHOOSE_WHERE, counters, wordsFor } from './network-words';
+import { counters, wordsFor } from './network-words';
 import type { ChipState } from './post-targets';
 import { whatFits, WRITE_FIRST, type TargetAccount } from './schedule-actions';
 import { shownName } from './shown-name';
@@ -288,9 +288,10 @@ export function allNone<T extends RailAccount>(chosen: readonly string[], rail: 
   return { all: can.some((id) => !chosen.includes(id)), none: chosen.length > 0 && rail.reduce((sum, one) => sum + one.total, 0) > 1 };
 }
 
-/** "All 2 networks": the button says what it turns on; with one network, its accounts. */
-export function allWords(networks: number): string {
-  return networks === 1 ? 'All accounts' : `All ${networksWords(networks)}`;
+/** "All 2 networks": the button says what it turns on (networks with an account it can choose); with one network, its accounts. */
+export function allWords<T extends RailAccount>(rail: readonly RailNetwork<T>[]): string {
+  const networks = rail.filter((one) => choosable(one).length > 0).length;
+  return networks <= 1 ? 'All accounts' : `All ${networksWords(networks)}`;
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -323,11 +324,12 @@ export function onWords(network: SocialNetwork, line: string): string {
   return `${RULES[network].name} is on this post. Posting to ${line}.`;
 }
 
-/** The hint under the marks while nothing is under the pointer. `drag`: a mouse or pen can drag across the marks. */
-export function hintWords(networks: number, chosen: number, drag = false): string {
-  const nothing = chosen === 0 ? `${CHOOSE_WHERE}.` : '';
-  const shift = networks > 3 ? (drag ? 'Drag or Shift-click for several.' : 'Shift-click for several.') : '';
-  return [nothing, shift].filter(Boolean).join(' ');
+/**
+ * The hint under the marks while nothing is under the pointer. `drag`: a mouse or pen can drag across the marks.
+ * Nothing chosen is not said here: the count right above says "Nowhere yet" and the main button asks for a choice.
+ */
+export function hintWords(networks: number, drag = false): string {
+  return networks > 3 ? (drag ? 'Drag or Shift-click for several.' : 'Shift-click for several.') : '';
 }
 
 // ---------------------------------------------------------------------------------------------------------

@@ -173,3 +173,12 @@ describe('the one line under the words', () => {
     expect(limitWords({ over: '12 over on Bluesky', fit: '2,688 left on LinkedIn', quiet: null })).toBe('12 over on Bluesky. 2,688 left on LinkedIn');
   });
 });
+
+describe('nothing chosen is said one way', () => {
+  it('every ask for a choice starts with the main button\'s words', async () => {
+    const words = await import('./network-words');
+    for (const sentence of [words.CHOOSE_TO_COUNT, words.CHOOSE_TO_PREVIEW, words.CHOOSE_NOTHING_SCHEDULED, words.CHOOSE_NOTHING_POSTED]) {
+      expect(sentence.startsWith(`${words.CHOOSE_WHERE} `) || sentence.startsWith(`${words.CHOOSE_WHERE}.`)).toBe(true);
+    }
+  });
+});

@@ -13,7 +13,7 @@ import type { Draft, DraftVersions, Post, PostSummary, SocialNetwork } from '@bu
 import type { ActionDeps, LeftOut, Result, TargetAccount } from './schedule-actions';
 import { NotThisAccount } from './owned-work';
 import { mainButton, postsMade, refuseText, whatFits } from './schedule-actions';
-import { CHOOSE_WHERE, wordsFor } from './network-words';
+import { CHOOSE_NOTHING_SCHEDULED, wordsFor } from './network-words';
 import { refuseTime } from './schedule-times';
 
 const NOTHING_CHANGED = 'Nothing was changed.';
@@ -143,7 +143,7 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
     const { chosen, connected } = chosenFor(draft);
     const plan = mainButton({ chosen, connected, draft, now: false, posts: draft.posts });
     if (plan.disabled) {
-      if (chosen.length === 0) return { ok: false, message: `${CHOOSE_WHERE}. ${NOTHING_SCHEDULED}` };
+      if (chosen.length === 0) return { ok: false, message: CHOOSE_NOTHING_SCHEDULED };
       const first = chosen[0]!;
       return { ok: false, message: `${refuseText(wordsFor(first.network, draft), first.network) ?? 'Write something first.'} ${NOTHING_SCHEDULED}` };
     }
@@ -191,7 +191,7 @@ export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at:
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
   const plan = droppedPlan(draft);
-  if (plan.blocked) return { ok: false, message: `${CHOOSE_WHERE}. ${NOTHING_SCHEDULED}` };
+  if (plan.blocked) return { ok: false, message: CHOOSE_NOTHING_SCHEDULED };
   try {
     const where = plan.testNetwork ? { socialAccountId: null } : { socialAccountIds: plan.targets.map((account) => account.id) };
     const { posts, existed } = await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...where });

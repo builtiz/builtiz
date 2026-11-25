@@ -5,7 +5,7 @@ import { clearUndoOffers, undoFor } from './undo-offers';
 import { NO_ANSWER, STILL_MOVING } from './calendar-moves';
 import { NOT_POSTED_IN_DRAFTS } from './schedule-actions';
 import { UNDO_NOT_EVERY_ACCOUNT } from './post-rows';
-import { TIME_PASSED } from './schedule-times';
+import { TIME_PASSED, TIME_TOO_SOON, TOO_FAR } from './schedule-times';
 
 /**
  * The actions that guard a person's posts (lib/post-actions.ts), joined to a fake API, a fake sign-in and spies in
@@ -511,6 +511,9 @@ describe('Change time for the whole post', () => {
     expect(postChanged).toHaveBeenCalledWith(expect.objectContaining({ id: refused.id, publishAt: new Date(at).toISOString() }), false, 'owner');
     expect(postChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id: moves.id, publishAt: new Date(at).toISOString() }), false, 'owner');
     expect(postChanged).toHaveBeenCalledWith(expect.objectContaining({ id: refused.id, publishAt: refused.publishAt }), false, 'owner');
+    // The refused post ends at its own time: the put-back comes after the show at the new time.
+    const refusedCalls = postChanged.mock.calls.filter(([row]) => (row as Post).id === refused.id);
+    expect((refusedCalls.at(-1)![0] as Post).publishAt).toBe(refused.publishAt);
     expect(lastSaid()[0]).toContain('LinkedIn was not moved. This post is already posting.');
     expect(undoFor(moves.id)).not.toBeNull();
     expect(undoFor(refused.id)).toBeNull();
@@ -558,6 +561,28 @@ describe('Change time for the whole post', () => {
     expect(changePostTime).not.toHaveBeenCalled();
     // The lists and the Calendar keep the post at its own time: it never moves on screen to a time that was refused.
     expect(postChanged).not.toHaveBeenCalled();
+  });
+
+  it('a time too soon or too far ahead is refused the same way, with nothing shown at it', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    expect(await changeWholeTimeWithUndo([post], NOW + 60_000, ZONE, 'owner')).toBe(TIME_TOO_SOON);
+    expect(await changeWholeTimeWithUndo([post], NOW + 3 * 366 * 24 * HOUR, ZONE, 'owner')).toBe(TOO_FAR);
+    expect(changePostTime).not.toHaveBeenCalled();
+    expect(postChanged).not.toHaveBeenCalled();
+  });
+
+  it('when nothing moved and nothing was named as refused, every waiting post is shown at its own time again', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    const at = NOW + 2 * HOUR;
+    // The clock passes the line between the first check and the second: the second refuses, after the show.
+    let calls = 0;
+    const realNow = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => (++calls > 1 ? at : realNow()));
+    expect(await changeWholeTimeWithUndo([post], at, ZONE, 'owner')).toBe(TIME_PASSED);
+    vi.mocked(Date.now).mockRestore();
+    expect(postChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id: post.id, publishAt: post.publishAt }), false, 'owner');
   });
 });
 

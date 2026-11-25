@@ -559,6 +559,8 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
   const { moved, stayed, refused, problem } = result;
   if (!stillTheirs(owner)) return problem;
   for (const { post } of refused) postChanged(post, false, owner);
+  // Nothing moved and none named: the time was refused here after all (the clock passed a line since the check above).
+  if (moved.length === 0 && refused.length === 0) for (const row of waiting) postChanged(row, false, owner);
   for (const { post } of moved) changed(post, owner);
   if (moved.length === 0) return problem ?? null;
   const sentence = (shown: readonly Post[]) =>

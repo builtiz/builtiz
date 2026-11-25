@@ -200,10 +200,15 @@ export interface LimitLine {
   quiet: string | null;
 }
 
-/** Nothing chosen: every place that asks for a choice starts with these words (the state itself is "Nowhere yet"). */
+/**
+ * Nothing chosen: every place that asks for a choice starts with the main button's words (the state itself is
+ * "Nowhere yet"). Each sentence is written whole (docs/ui-copy.md); a test keeps them starting alike.
+ */
 export const CHOOSE_WHERE = 'Choose where this posts';
-export const CHOOSE_TO_COUNT = `${CHOOSE_WHERE} to see how much room is left.`;
-export const CHOOSE_TO_PREVIEW = `${CHOOSE_WHERE} to see how it looks there.`;
+export const CHOOSE_TO_COUNT = 'Choose where this posts to see how much room is left.';
+export const CHOOSE_TO_PREVIEW = 'Choose where this posts to see how it looks there.';
+export const CHOOSE_NOTHING_SCHEDULED = 'Choose where this posts. Nothing was scheduled.';
+export const CHOOSE_NOTHING_POSTED = 'Choose where this posts. Nothing was posted.';
 
 export function limitLine(list: readonly Counter[], tab: WordsTab): LimitLine {
   if (list.length === 0) return { over: null, fit: null, quiet: CHOOSE_TO_COUNT };

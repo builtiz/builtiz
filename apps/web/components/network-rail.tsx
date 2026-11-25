@@ -86,7 +86,7 @@ export function NetworkRail({
   const cur = rail.some((one) => one.network === current) ? current : (rail[0]?.network ?? null);
   /** The network under the pointer or the keyboard, named with its state in the line under the marks. */
   const [hint, setHint] = useState<string | null>(null);
-  const defaultHint = hintWords(rail.length, on, true);
+  const defaultHint = hintWords(rail.length, true);
 
   // Search: one field for networks, accounts and saved choices, when there is enough to find (lib/rail-search.ts).
   const searchable = searchHelps(rail, choices);
@@ -263,7 +263,7 @@ export function NetworkRail({
             {saveAction}
             {offer.all ? (
               <Button variant="link" size="sm" className="h-7 px-0 text-xs pointer-coarse:h-11" data-rail-all onClick={actions.onAll}>
-                {allWords(rail.length)}
+                {allWords(rail)}
               </Button>
             ) : null}
             {offer.none ? (
@@ -360,7 +360,7 @@ export function NetworkRail({
           {/* The network under the pointer or the keyboard, with its state; a tooltip here would cover the next mark. */}
           {hint || defaultHint ? (
             <p className="flex h-5 items-end px-2 text-xs text-muted-foreground">
-              <span className={`truncate ${hint ? 'text-ink-secondary' : on === 0 ? 'font-semibold text-ink-secondary' : ''}`}>{hint ?? defaultHint}</span>
+              <span className={`truncate ${hint ? 'text-ink-secondary' : ''}`}>{hint ?? defaultHint}</span>
             </p>
           ) : null}
           {below}
