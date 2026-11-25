@@ -350,3 +350,28 @@ export function dividerWords(words: number, rail: number): string {
 }
 
 export const RAIL_RESET = 'Posting to is back to its usual width.';
+
+// ---------------------------------------------------------------------------------------------------------
+// The phone layout
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * The composer's own width (not the window's) from which the words and the rail sit side by side: the words at
+ * least 480, the rail at least 320, and the line between with its room (`--container-compose-split`). Narrower, the
+ * rail folds to one line over the words and opens as a sheet; so does the Calendar's panel, whatever the window.
+ */
+export const SPLIT_FROM = 832;
+export const foldsRail = (pane: number) => pane < SPLIT_FROM;
+
+/** The marks the folded line shows: the chosen networks, 3 at most, and how many more. */
+export function lineMarks(rail: readonly Pick<RailNetwork, 'network' | 'on'>[]): { marks: SocialNetwork[]; more: number } {
+  const on = rail.filter((one) => one.on > 0).map((one) => one.network);
+  return { marks: on.slice(0, 3), more: Math.max(0, on.length - 3) };
+}
+
+/** The folded rail, one line over the words: "Posting to · 2 left out", then the one count. */
+export function postingLine<T extends RailAccount>(rail: readonly RailNetwork<T>[]): { top: string; leftOut: number; line: string; marks: SocialNetwork[]; more: number } {
+  if (rail.length === 0) return { top: 'No social account yet', leftOut: 0, line: 'Connect one to post', marks: [], more: 0 };
+  const { line, leftOut } = countLine(rail);
+  return { top: leftOut > 0 ? `Posting to · ${leftOutWords(leftOut, false).words}` : 'Posting to', leftOut, line, ...lineMarks(rail) };
+}

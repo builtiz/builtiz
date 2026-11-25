@@ -37,7 +37,7 @@ const signedInAs = (owner: string | null) => () => (stillTheirs(owner) ? owner :
  */
 export function movedWithUndo(moved: MovedPosts, to: Pick<SocialAccount, 'id' | 'network'>, owner: string | null): void {
   const words = testPostsMovedWords(moved.moved, to);
-  if (!offersUndo(moved)) return say(words);
+  if (!offersUndo(moved)) return say(words, { tone: 'worked' });
   const id = `test-posts-moved-${to.id}`;
   const api = ownedBy(owner, signedInAs(owner), { undo: (accountId: string, undo: string) => undoTestNetworkPostsMove(accountId, undo, owner) });
   const press = undoForMove(
@@ -56,25 +56,21 @@ export function movedWithUndo(moved: MovedPosts, to: Pick<SocialAccount, 'id' | 
     const result = await press();
     // A press while one is on its way, or another account is signed in: the press does nothing.
     if (result.kind === 'busy' || result.kind === 'not_theirs') return;
-    // Nothing answered: the Undo stays to try again while its 30 seconds last.
-    if (result.kind === 'failed') return failureToast(result.words);
+    // Nothing answered: the same message says so, with Try again while its 30 seconds last.
+    if (result.kind === 'failed') return say(result.words, { tone: 'failed', id, action: { label: 'Try again', onClick: () => void run() } });
     toast.dismiss(id);
     // Used up already: the message closes, and nothing more is said.
     if (result.kind === 'used') return;
     if (result.kind === 'refused') return failureToast(result.words);
-    say(result.words);
+    say(result.words, { tone: 'worked' });
   };
   say(words, {
+    tone: 'done',
     id,
     duration: UNDO_MS,
-    action: {
-      label: 'Undo',
-      onClick: (event) => {
-        // The message stays until the Undo is settled.
-        event.preventDefault();
-        void run();
-      },
-    },
+    // The message stays until the Undo is settled.
+    undoWaits: true,
+    undo: () => void run(),
   });
 }
 
@@ -142,6 +138,6 @@ export async function giveNewTimesNow(owner: string | null, zone: string, scope:
     refreshPostLists();
   }
   const said = givenWords(result, zone, Date.now());
-  if (said.words) say(said.words);
+  if (said.words) say(said.words, { tone: 'worked' });
   if (said.refusal) failureToast(said.refusal);
 }

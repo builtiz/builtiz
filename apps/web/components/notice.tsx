@@ -1,25 +1,59 @@
+import { Check, Info, TriangleAlert, WifiOff } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Alert } from '@/components/ui/alert';
+import { leadOf } from '../lib/toast-time';
 
 /**
  * A message inside a screen that needs the person: what happened, then the
  * buttons that act on it. Peach when the person must choose, rose when
- * something was not saved or posted, grey for plain news ("Your email is confirmed").
+ * something was not saved or posted, green when it went through after all
+ * ("Saved. Builtiz has your newest text."), grey for plain news ("Your email is confirmed").
+ * Colour never speaks alone: each tone but grey has its mark. In rose and green the first
+ * sentence of plain words is bold, so the fact is read first.
  */
 export function Notice({
   tone = 'needs-you',
   role = 'alert',
+  offline = false,
   children,
   actions,
 }: {
-  tone?: 'needs-you' | 'not-posted' | 'note';
+  tone?: 'needs-you' | 'not-posted' | 'posted' | 'note';
   role?: 'alert' | 'status';
+  /** A rose notice that is about being offline shows the no-signal mark. */
+  offline?: boolean;
   children: ReactNode;
   actions?: ReactNode;
 }) {
+  const mark = 'mt-0.5 size-4 flex-none self-start';
+  const icon =
+    tone === 'not-posted' ? (
+      offline ? <WifiOff aria-hidden="true" className={mark} /> : <TriangleAlert aria-hidden="true" className={mark} />
+    ) : tone === 'posted' ? (
+      <Check aria-hidden="true" className={mark} />
+    ) : tone === 'needs-you' ? (
+      <Info aria-hidden="true" className={mark} />
+    ) : null;
+  const words =
+    typeof children === 'string' && (tone === 'not-posted' || tone === 'posted') ? (
+      (() => {
+        const { lead, rest } = leadOf(children);
+        return (
+          <>
+            <span className="font-semibold">{lead}</span>
+            {rest}
+          </>
+        );
+      })()
+    ) : (
+      children
+    );
   return (
     <Alert variant={tone} role={role} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      <span className="min-w-0 flex-1">{children}</span>
+      <span className="flex min-w-0 flex-1 gap-2">
+        {icon}
+        <span className="min-w-0 flex-1">{words}</span>
+      </span>
       {actions ? <span className="flex flex-wrap gap-2">{actions}</span> : null}
     </Alert>
   );

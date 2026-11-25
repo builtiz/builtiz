@@ -47,7 +47,7 @@ export function AccountMenu() {
     setPageInert(false);
     trigger.current?.focus();
     if (result === 'unsaved') return setAsking(theSession().unsavedTitles());
-    say(UNREACHABLE);
+    say(UNREACHABLE, { tone: 'failed' });
   };
 
   return (

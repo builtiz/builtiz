@@ -155,7 +155,7 @@ export function CalendarScreen() {
       if (item.kind === 'post') {
         const plan = planMove(item.post, target, tz, pressNow);
         // A drop on its own day is not a failure: one plain sentence says what to do instead.
-        if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void say(plan.message) : failureToast(plan.message);
+        if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void say(plan.message, { tone: 'first' }) : failureToast(plan.message);
         if (plan.kind !== 'move') return;
         // A block of several accounts moves every account still waiting in it, and names any that stayed.
         const rows = item.group ?? [item.post];

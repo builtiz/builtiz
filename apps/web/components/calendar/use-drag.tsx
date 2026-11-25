@@ -101,7 +101,7 @@ export function useCalendarDrag(enabled: boolean, zone: string, onDrop: (item: D
         end();
         if (!result) return;
         const answer = releaseAnswer(blocked, result.place);
-        if (answer.kind === 'say') say(answer.message);
+        if (answer.kind === 'say') say(answer.message, { tone: 'news' });
         if (answer.kind === 'drop') dropped.current(result.item, answer.target);
       };
       // The browser took the pointer away, or the window lost it: no release will come, so the drag ends here.

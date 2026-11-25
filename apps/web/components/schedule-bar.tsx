@@ -39,13 +39,13 @@ function useBarHeight() {
   return bar;
 }
 
-/** The foot of the open post, always in view: one row wide, three short rows in a narrow pane (the Calendar's panel, a phone). */
-const BAR = 'z-10 sticky bottom-0 rounded-b-2xl border-t bg-card shadow-[0_-8px_24px_-12px_rgb(27_29_34/0.12)] @min-[640px]/compose:shadow-none';
-const ROW = 'flex flex-wrap items-center gap-2 px-4 pt-3 pb-2 @min-[640px]/compose:min-h-[68px] @min-[640px]/compose:flex-nowrap @min-[640px]/compose:py-2.5 @min-[640px]/compose:pr-4 @min-[640px]/compose:pl-8';
+/** The foot of the open post, always in view: one row from a pane of 832 px (the words and the rail side by side), three short rows in the phone layout (a phone, the Calendar's panel, a narrow window). */
+const BAR = 'z-10 sticky bottom-0 rounded-b-2xl border-t bg-card shadow-[0_-8px_24px_-12px_rgb(27_29_34/0.12)] @min-compose-split/compose:shadow-none';
+const ROW = 'flex flex-wrap items-center gap-2 px-4 pt-3 pb-2 @min-compose-split/compose:min-h-[68px] @min-compose-split/compose:flex-nowrap @min-compose-split/compose:py-2.5 @min-compose-split/compose:pr-4 @min-compose-split/compose:pl-8';
 /** The two short lines: under the buttons in a narrow pane, beside the fields wide. */
-const LINES = 'order-last flex w-full min-w-0 flex-col items-center text-center text-xs leading-4 @min-[640px]/compose:order-none @min-[640px]/compose:ml-2 @min-[640px]/compose:w-auto @min-[640px]/compose:flex-1 @min-[640px]/compose:items-start @min-[640px]/compose:text-left';
-const BUTTONS = 'flex w-full gap-2 @min-[640px]/compose:ml-auto @min-[640px]/compose:w-auto @min-[640px]/compose:flex-none';
-const BIG = 'h-11 @min-[640px]/compose:h-10';
+const LINES = 'order-last flex w-full min-w-0 flex-col items-center text-center text-xs leading-4 @min-compose-split/compose:order-none @min-compose-split/compose:ml-2 @min-compose-split/compose:w-auto @min-compose-split/compose:flex-1 @min-compose-split/compose:items-start @min-compose-split/compose:text-left';
+const BUTTONS = 'flex w-full gap-2 @min-compose-split/compose:ml-auto @min-compose-split/compose:w-auto @min-compose-split/compose:flex-none';
+const BIG = 'h-11 @min-compose-split/compose:h-10';
 
 /** "2026-11-25" as a date in the browser, for the month picker (only its day matters). */
 const asDate = (date: string) => {
@@ -64,7 +64,7 @@ function DateField({ value, today, zone, disabled, describedBy, onPick, fieldRef
   const [open, setOpen] = useState(false);
   const labelId = useId();
   return (
-    <div className="flex min-w-0 flex-1 flex-col @min-[640px]/compose:flex-none">
+    <div className="flex min-w-0 flex-1 flex-col @min-compose-split/compose:flex-none">
       <span id={labelId} className="sr-only">
         Date
       </span>
@@ -76,7 +76,7 @@ function DateField({ value, today, zone, disabled, describedBy, onPick, fieldRef
             disabled={disabled}
             aria-labelledby={`${labelId} ${labelId}-value`}
             aria-describedby={describedBy}
-            className={`${BIG} w-full justify-start gap-2 px-3 font-normal tabular-nums @min-[640px]/compose:w-auto`}
+            className={`${BIG} w-full justify-start gap-2 px-3 font-normal tabular-nums @min-compose-split/compose:w-auto`}
           >
             <CalendarDays aria-hidden="true" className="text-muted-foreground" />
             <span id={`${labelId}-value`}>{value ? dateWords(value, today) : ''}</span>
@@ -282,7 +282,7 @@ export function ScheduleBar({
         {fields.note}
       </span>
       <div className={ROW}>
-        <div className="flex w-full gap-2 @min-[640px]/compose:w-auto">
+        <div className="flex w-full gap-2 @min-compose-split/compose:w-auto">
           <DateField value={shown.date} today={today} zone={zone} disabled={waiting} describedBy={noteId} onPick={(date) => type({ ...shown, date })} fieldRef={dateRef} />
           <label htmlFor={timeId} className="sr-only">
             Time
@@ -303,7 +303,7 @@ export function ScheduleBar({
         </div>
         <p id={linesId} className={LINES}>
           <span className="max-w-full truncate font-medium text-ink-secondary">{first}</span>
-          {second ? <span className="max-w-full text-ink-secondary @min-[640px]/compose:truncate">{second}</span> : null}
+          {second ? <span className="max-w-full text-ink-secondary @min-compose-split/compose:truncate">{second}</span> : null}
         </p>
         <div className={BUTTONS}>
           {retiming && updateIdle ? (
@@ -315,7 +315,7 @@ export function ScheduleBar({
           {!post && postNow ? (
             <Button
               variant="ghost"
-              className={`${BIG} flex-none bg-muted text-ink-secondary @min-[640px]/compose:bg-transparent aria-disabled:opacity-50`}
+              className={`${BIG} flex-none bg-muted text-ink-secondary @min-compose-split/compose:bg-transparent aria-disabled:opacity-50`}
               aria-disabled={busy || looksBlocked}
               aria-describedby={blocked ? whyId : undefined}
               onClick={() => void press(true)}
@@ -328,7 +328,7 @@ export function ScheduleBar({
             data-main-action
             data-refused={fields.refusal || refused || looksBlocked || updateIdle ? '' : undefined}
             variant={!fields.refusal && !refused && !looksBlocked ? 'default' : 'secondary'}
-            className={`${BIG} min-w-0 flex-1 px-4 shadow-[0_1px_2px_rgb(37_99_235/0.35)] @min-[640px]/compose:flex-none aria-disabled:opacity-40 aria-disabled:shadow-none`}
+            className={`${BIG} min-w-0 flex-1 px-4 shadow-[0_1px_2px_rgb(37_99_235/0.35)] @min-compose-split/compose:flex-none aria-disabled:opacity-40 aria-disabled:shadow-none`}
             aria-disabled={busy || waiting || looksBlocked || updateIdle}
             aria-busy={busy || undefined}
             aria-describedby={blocked ? whyId : undefined}
@@ -401,11 +401,11 @@ export function SettledBar({
   return (
     <div ref={bar} data-compose-bar data-settled={settled.kind} className={BAR}>
       <div className={ROW}>
-        <div className="flex w-full min-w-0 items-center gap-2.5 @min-[640px]/compose:w-auto @min-[640px]/compose:flex-1 @min-[640px]/compose:-ml-4">
+        <div className="flex w-full min-w-0 items-center gap-2.5 @min-compose-split/compose:w-auto @min-compose-split/compose:flex-1 @min-compose-split/compose:-ml-4">
           {mark}
           <span className="flex min-w-0 flex-col leading-4">
-            <span className="text-body font-semibold @min-[640px]/compose:truncate">{words.line}</span>
-            <span className="hidden min-w-0 items-center gap-2 text-xs text-muted-foreground @min-[640px]/compose:flex">
+            <span className="text-body font-semibold @min-compose-split/compose:truncate">{words.line}</span>
+            <span className="hidden min-w-0 items-center gap-2 text-xs text-muted-foreground @min-compose-split/compose:flex">
               {words.sub ? <span className="truncate">{words.sub}</span> : null}
               {retime ? (
                 <>
@@ -418,18 +418,18 @@ export function SettledBar({
         </div>
         <div className={BUTTONS}>
           {/* Wide, the way back sits first; narrow, only Cancel post keeps a button (Unschedule is a link below). */}
-          {back ? <span className={posting ? 'contents' : 'hidden @min-[640px]/compose:contents'}>{back}</span> : null}
+          {back ? <span className={posting ? 'contents' : 'hidden @min-compose-split/compose:contents'}>{back}</span> : null}
           {settled.kind !== 'posting' ? (
             <Button variant="outline" className={`${BIG} flex-none`} onClick={onCalendar}>
               See it on the Calendar
             </Button>
           ) : null}
-          <Button ref={anotherRef} className={`${BIG} min-w-0 flex-1 px-4 shadow-[0_1px_2px_rgb(37_99_235/0.35)] @min-[640px]/compose:flex-none`} onClick={onWriteAnother}>
+          <Button ref={anotherRef} className={`${BIG} min-w-0 flex-1 px-4 shadow-[0_1px_2px_rgb(37_99_235/0.35)] @min-compose-split/compose:flex-none`} onClick={onWriteAnother}>
             Write another
           </Button>
         </div>
         {/* Narrow: the zone and the lasting links under the buttons. */}
-        <p className="order-last flex w-full flex-wrap items-center justify-center gap-x-4 text-xs text-ink-secondary @min-[640px]/compose:hidden">
+        <p className="order-last flex w-full flex-wrap items-center justify-center gap-x-4 text-xs text-ink-secondary @min-compose-split/compose:hidden">
           {words.sub ? <span>{words.sub}</span> : null}
           {retime}
           {words.back && !posting ? <QuietLink onClick={() => (backBusy ? undefined : onBack())}>{words.back}</QuietLink> : null}

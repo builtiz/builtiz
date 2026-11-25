@@ -97,11 +97,11 @@ export function PostEditor({
               aria-describedby={describedBy}
               aria-placeholder={placeholder}
               placeholder={
-                <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 text-title leading-7 text-muted-foreground">
+                <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 text-muted-foreground">
                   {placeholder}
                 </div>
               }
-              className="min-h-48 text-title leading-7 whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
+              className="min-h-48 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
             />
           }
           ErrorBoundary={LexicalErrorBoundary}

@@ -113,7 +113,7 @@ function undoToDrafts(post: Post, owner: string | null, said?: string): void {
     if (!stillTheirs(owner)) return;
     postRemoved(post.id, owner);
     void backInDrafts(result.value.draftId, owner, [post.id]);
-    if (said) say(said);
+    if (said) say(said, { tone: 'worked' });
   });
 }
 
@@ -123,10 +123,11 @@ export function scheduled(post: Post, zone: string, owner: string | null, after:
   // A post that went straight on hold changes what the banner and the Social accounts screen count.
   if (post.state === 'on_hold') loadSocialAccounts(true);
   say(scheduledSentence(post, zone, Date.now()), {
+    tone: 'done',
     id: scheduledToast(post.id),
     duration: UNDO_MS,
-    action: { label: 'Undo', onClick: () => undoToDrafts(post, owner) },
-    ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
+    undo: () => undoToDrafts(post, owner),
+    ...(after.writeAnother ? { action: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
 }
 
@@ -230,7 +231,8 @@ function offerMoveUndo(owner: string | null, before: string, after: Post, words:
     const result = await undoMove(actionsFor(owner), moves, screenFor(owner), rowOf(after), before);
     busy = false;
     if (!result.ok) {
-      if (result.keepUndo) return failureToast(result.message);
+      // Nothing answered: the same message says so, with Try again, and its Undo stays in the post's "…" menu.
+      if (result.keepUndo) return say(result.message, { tone: 'failed', id, onDismiss: () => takeBack(), action: { label: 'Try again', onClick: () => void run() } });
       takeBack();
       toast.dismiss(id);
       return failureToast(result.message);
@@ -239,23 +241,19 @@ function offerMoveUndo(owner: string | null, before: string, after: Post, words:
     changed(result.value, owner);
     // A new toast without Undo: the old one's Undo would put the post back again.
     toast.dismiss(id);
-    say(words(result.value));
+    say(words(result.value), { tone: 'worked' });
     focusPost(after.id);
   };
   const takeBack = offerUndo(after.id, () => void run());
   say(words(after), {
+    tone: 'done',
     id,
     duration: UNDO_MS,
     onDismiss: () => takeBack(),
     onAutoClose: () => takeBack(),
-    action: {
-      label: 'Undo',
-      onClick: (event) => {
-        // The toast stays until the Undo is settled, so a try that got no answer can be tried again.
-        event.preventDefault();
-        void run();
-      },
-    },
+    // The message stays until the Undo is settled, so a try that got no answer can be tried again.
+    undoWaits: true,
+    undo: () => void run(),
   });
 }
 
@@ -307,7 +305,7 @@ export async function settleShown(post: Post, posted: boolean, network: string, 
   const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { settle: (id: string, answer: boolean) => settlePost(id, answer, owner) });
   try {
     changed(await api.settle(post.id, posted), owner);
-    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Nothing was posted.');
+    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Nothing was posted.', { tone: 'worked' });
   } catch (problem) {
     failureToast(sentenceOf(problem, "Builtiz couldn't save your answer. Nothing was changed. Try again in 1 minute."));
   }
@@ -339,18 +337,16 @@ export async function takeAccountOff(
   // The last account taken off: the post is a draft again, in the Drafts list and its count.
   if (screen.posts().length === 0) void backInDrafts(result.value.draftId, owner, [post.id]);
   say(takenOffWords(networkName), {
+    tone: 'done',
     duration: UNDO_MS,
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        void undoMoveToDrafts(deps, post.id).then((undone) => {
-          if (!undone.ok) return failureToast(undone.message);
-          nowScheduled(undone.value, owner);
-          screen.setPosts([...screen.posts().filter((one) => one.id !== undone.value.id), undone.value]);
-          screen.choose();
-          focusPost(post.id);
-        });
-      },
+    undo: () => {
+      void undoMoveToDrafts(deps, post.id).then((undone) => {
+        if (!undone.ok) return failureToast(undone.message);
+        nowScheduled(undone.value, owner);
+        screen.setPosts([...screen.posts().filter((one) => one.id !== undone.value.id), undone.value]);
+        screen.choose();
+        focusPost(post.id);
+      });
     },
   });
   return true;
@@ -415,7 +411,7 @@ function undoMade(made: readonly Post[], owner: string | null, said?: string): v
       loadDrafts(true);
     }
     if (failed && !failed.ok) return failureToast(moved.length === 0 ? failed.message : UNDO_NOT_EVERY_ACCOUNT);
-    if (said) say(said);
+    if (said) say(said, { tone: 'worked' });
   });
 }
 
@@ -432,9 +428,10 @@ export function scheduledAll(made: readonly Post[], all: readonly Post[], zone: 
   if (after.quiet && !held) return;
   say([scheduledAllSentence(made, zone, Date.now()), ...leftWords(after.left)].join(' '), {
     id: `scheduled-${made.map((post) => post.id).join('-')}`,
+    tone: 'done',
     duration: UNDO_MS,
-    action: { label: 'Undo', onClick: () => undoMade(made, owner) },
-    ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
+    undo: () => undoMade(made, owner),
+    ...(after.writeAnother ? { action: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
 }
 
@@ -456,9 +453,10 @@ export function postingSoonAll(made: readonly Post[], all: readonly Post[], owne
   }
   say([postingSoonAllWords(made), ...leftWords(after.left)].join(' '), {
     id,
+    tone: 'done',
     duration: going.length > 0 ? POST_NOW_SECONDS * 1000 : UNDO_MS,
-    action: { label: 'Undo', onClick: () => undoMade(made, owner, NOT_POSTED_IN_DRAFTS) },
-    ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
+    undo: () => undoMade(made, owner, NOT_POSTED_IN_DRAFTS),
+    ...(after.writeAnother ? { action: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
   for (const post of going) watchPost(post, owner);
 }
@@ -478,7 +476,7 @@ export function undoAllAboutToPost(posts: readonly Post[], owner: string | null,
 /** Schedule found every chosen account already had a post (another tab was first): what is true, no Undo. */
 export function alreadyScheduledAll(all: readonly Post[], owner: string | null): void {
   allPlaced(all, [], owner, []);
-  say(ALREADY_ON_EVERY_ACCOUNT);
+  say(ALREADY_ON_EVERY_ACCOUNT, { tone: 'news' });
 }
 
 /**
@@ -501,17 +499,15 @@ export async function moveWholeToDraftsWithUndo(draftId: string, owner: string |
   removeOpenDraftPosts(draftId, canceled);
   if (kept.length === 0) void backInDrafts(draftId, owner, canceled);
   say(words === 'unschedule' ? unscheduledWholeWords(result.value, known) : movedWholeWords(result.value, known), {
+    tone: 'done',
     duration: UNDO_MS,
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        void undoWholeMove(deps, canceled).then(({ restored, problem }) => {
-          if (!stillTheirs(owner)) return;
-          for (const post of restored) nowScheduled(post, owner);
-          if (problem) failureToast(problem);
-          if (restored[0]) focusPost(restored[0].id);
-        });
-      },
+    undo: () => {
+      void undoWholeMove(deps, canceled).then(({ restored, problem }) => {
+        if (!stillTheirs(owner)) return;
+        for (const post of restored) nowScheduled(post, owner);
+        if (problem) failureToast(problem);
+        if (restored[0]) focusPost(restored[0].id);
+      });
     },
   });
   return true;
@@ -523,7 +519,7 @@ export async function updateWholeShown(saver: Pick<DraftSaver, 'flush' | 'snapsh
   if (!result.ok) return result.message;
   for (const post of result.value.updated) changed(post, owner);
   const first = result.value.updated[0];
-  if (say_ && first) say([`Post updated. ${scheduledAllSentence(result.value.updated, zone, Date.now())}`, keptWords(result.value.kept, 'words', [...result.value.updated, ...result.value.kept])].filter(Boolean).join(' '));
+  if (say_ && first) say([`Post updated. ${scheduledAllSentence(result.value.updated, zone, Date.now())}`, keptWords(result.value.kept, 'words', [...result.value.updated, ...result.value.kept])].filter(Boolean).join(' '), { tone: 'worked' });
   return null;
 }
 
@@ -577,7 +573,7 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
       for (const post of back) changed(post, owner);
       if (undoProblem) return failureToast(undoProblem);
       if (back[0]) {
-        say(words === 'moved' ? movedSentence(back[0], zone, Date.now()) : scheduledAllSentence(back, zone, Date.now()));
+        say(words === 'moved' ? movedSentence(back[0], zone, Date.now()) : scheduledAllSentence(back, zone, Date.now()), { tone: 'worked' });
         focusPost(back[0].id);
       }
     });
@@ -592,13 +588,8 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
     duration: UNDO_MS,
     onDismiss: () => takeBack(),
     onAutoClose: () => takeBack(),
-    action: {
-      label: 'Undo',
-      onClick: (event) => {
-        event.preventDefault();
-        run();
-      },
-    },
+    undoWaits: true,
+    undo: () => run(),
   });
   // Some moved: the message names any that stayed, so nothing is left to say under the fields.
   return null;
@@ -610,14 +601,14 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
  */
 export function offerWholeUpdateAfterLeaving(offer: WholeLeavingOffer, zone: string, owner: string | null): void {
   const id = unappliedId(offer.draftId);
-  toast(offer.revision === null ? UNAPPLIED_TIME_ON_LEAVING : UNAPPLIED_ON_LEAVING, {
+  // The person has a choice to make, so it is peach, and it stays until it is closed.
+  say(offer.revision === null ? UNAPPLIED_TIME_ON_LEAVING : UNAPPLIED_ON_LEAVING, {
+    tone: 'first',
     id,
     duration: Number.POSITIVE_INFINITY,
-    closeButton: true,
     action: {
       label: 'Update post',
-      onClick: (event) => {
-        event.preventDefault();
+      onClick: () => {
         void (async () => {
           const deps = wholePostActionsFor(owner);
           let problem: string | null = null;
@@ -639,7 +630,7 @@ export function offerWholeUpdateAfterLeaving(offer: WholeLeavingOffer, zone: str
           toast.dismiss(id);
           for (const post of shown) changed(post, owner);
           if (problem) return failureToast(problem);
-          if (shown.length > 0) say(`Post updated. ${scheduledAllSentence(shown, zone, Date.now())}`);
+          if (shown.length > 0) say(`Post updated. ${scheduledAllSentence(shown, zone, Date.now())}`, { tone: 'worked' });
         })();
       },
     },

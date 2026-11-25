@@ -51,3 +51,20 @@ export function timeAgo(iso: string, now = Date.now()): string {
   if (minutes < 60 * 24) return relative.format(-Math.floor(minutes / 60), 'hour');
   return relative.format(-Math.floor(minutes / (60 * 24)), 'day');
 }
+
+/** The names of Write's lists, as their filter and the folded list's button say them. */
+export const LIST_WORDS = { drafts: 'Drafts', scheduled: 'Scheduled', posted: 'Posted', failed: 'Failed' } as const;
+
+/**
+ * The window width (not the pane's) from which Write's list stays beside an open draft: the menu 212, the list
+ * 320, and a composer of at least 1040 with the words and the rail side by side. Narrower, an open draft folds
+ * the list into a "Drafts 3" button at the top left of the draft; the button opens the list over the draft, which
+ * stays open behind it. With no draft open, the list is the place and never folds. (`--breakpoint-wide`.)
+ */
+export const LIST_BESIDE_FROM = 1600;
+export const listFolds = (windowWidth: number, draftOpen: boolean) => draftOpen && windowWidth < LIST_BESIDE_FROM;
+
+/** The folded list's button: the list the open item is in, and its count. */
+export function foldButton(list: keyof typeof LIST_WORDS, count: number | null): { words: string; count: string } {
+  return { words: LIST_WORDS[list], count: count ? count.toLocaleString('en-US') : '' };
+}

@@ -107,7 +107,7 @@ export function SocialAccountsScreen() {
       const { onHold } = await calls.disconnect(account.id);
       socialAccountDisconnected(account.id, onHold);
       postsChanged();
-      say(disconnectedWords(shownName(account), onHold));
+      say(disconnectedWords(shownName(account), onHold), { tone: 'worked' });
     } catch (problem) {
       // Already gone (disconnected in another tab): the list is read again, and says so by itself.
       if (isGone(problem)) loadSocialAccounts(true);

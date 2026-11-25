@@ -3,7 +3,6 @@
 import type { SavedChoice, SocialAccount } from '@builtiz/contracts';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { nowGoesTo } from '../lib/network-rail';
@@ -29,7 +28,6 @@ import {
   useSavedChoices,
   type ShownChoice,
 } from '../lib/saved-choices-store';
-import { LONG_MS, toastMs } from '../lib/toast-time';
 import { failureToast, say } from '../lib/toasts';
 
 /** What the rail takes from saved choices: the chips under the count, the link beside All and None, and what search finds. */
@@ -87,9 +85,9 @@ export function useSavedChoiceRail({
       return;
     }
     say(deletedWords(choice.name), {
+      tone: 'done',
       id,
-      duration: LONG_MS,
-      action: { label: 'Undo', onClick: () => void restoreSavedChoice(choice, at).catch(() => failureToast(NOT_SAVED)) },
+      undo: () => void restoreSavedChoice(choice, at).catch(() => failureToast(NOT_SAVED)),
     });
   }, [store.choices]);
 
@@ -104,10 +102,7 @@ export function useSavedChoiceRail({
         const made = await addSavedChoice(name, chosen);
         setNaming(false);
         const message = savedAsWords(made.name);
-        toast.success(message, {
-          duration: toastMs(message, LONG_MS),
-          action: { label: 'Undo', onClick: () => void removeSavedChoice(made).catch(() => failureToast(NOT_DELETED)) },
-        });
+        say(message, { tone: 'worked', undo: () => void removeSavedChoice(made).catch(() => failureToast(NOT_DELETED)) });
         requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-saved-choice="${made.id}"]`)?.focus());
       }}
     />

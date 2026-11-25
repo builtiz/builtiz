@@ -65,6 +65,7 @@ Every message about a post uses one of these, word for word:
 | Untitled post | A scheduled, posted or failed post with no title | Untitled draft (once it is a post) |
 | Edited · post not updated | A scheduled post whose text was edited after it was scheduled. The post still has the old text until the person presses Update post | Changes not in the post yet, unapplied, pending changes |
 | Saving…, Saved, Not saved yet | Whether Builtiz has the draft's newest text | synced, stored, autosaved |
+| Offline, Offline · not saved yet | The browser has no connection: with nothing unsaved (a peach pill), or with text only this browser has (a rose pill) | disconnected, no network, connection lost |
 | Delete draft, Keep draft | Remove a draft from the person's drafts, or leave it | discard, remove, trash |
 | Post | An approved item with a time. "The X version" is its text for X | target, job, tweet |
 | post (verb) | Put it on a network | publish, go out, go live, send |
@@ -120,7 +121,8 @@ Every message about a post uses one of these, word for word:
 - **Waiting:** a verb ending in "…" ("Reading your page…"). After 10 seconds, say how long it usually takes and that the person can leave.
 - **Empty:** what will appear here, and one way to start. Never fake data.
 - **Confirmation:** a question that names the action and the count, one sentence on what happens, and buttons that name both choices ("Cancel post", "Keep post"). Never "OK", "Yes", "Submit" or a bare "Cancel". When it can't be undone, say "You can't undo this."
-- **Toast with Undo:** one sentence, Undo, and at most one more action ("Write another"). Undo stays at least 10 seconds and, once the activity log exists, is also there.
+- **Message (toast):** one sentence, or two, in one of five tones: done (a change with Undo), worked, news, do this first (the press did nothing: say what to do, as in "Choose where to post. Nothing was scheduled."), failed ("Builtiz couldn't …", stays until closed). At most Undo and one more action ("Write another", "Try again"). Undo stays at least 10 seconds, 30 for a post, and, once the activity log exists, is also there.
+- **Notice after a failed save goes through:** "Saved. Builtiz has your newest text." (green, "Saved." in bold). A rose notice puts its first sentence in bold.
 - **Banner:** at most 2 sentences and 1 button. It says what stopped and whether posts are safe.
 - **Limit:** the number used, the reset date, every way forward, and "Not now".
 - **Email:** the subject has at most 50 characters, states the fact and holds no draft text. The first sentence repeats the fact, says whether anything was posted, and gives the time with its city.
@@ -156,6 +158,9 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Rail, loading / did not load / nothing connected | Loading your social accounts… · Social accounts did not load · Builtiz couldn't load your social accounts. Your words are saved. Nothing was changed. [Try again] · No social account yet · Connect one so Builtiz can post there. You can write first. · Under the words meanwhile: Your words are saved as you type. · (did not load) Your words are saved as you type. Scheduling waits until your social accounts load. |
 | The line between the words and the rail (a separator) | Width of the words and of Posting to · Words 880 pixels wide, Posting to 360 · after Enter or a double-click: Posting to is back to its usual width. |
 | Preview, in the rail (one network at a time) | Preview on (group) · All 2 · Phone · Computer ("Show it as on") · Bluesky · as @name · Bluesky: show it larger · The words show here as you write. · Choose where this posts to see how it looks there. [Choose in Posting to] · One network: Tick an account above to see how this post looks there. · A close likeness of Bluesky, not its own screen. |
+| Phone layout: the rail folded to one line over the words (a press opens a sheet) | Posting to · 3 accounts on 2 networks · Posting to · 1 left out (rose) · +2 (more networks than the 3 marks) · nothing connected: No social account yet · Connect one to post · while loading: Loading your social accounts… · Social accounts did not load |
+| Phone layout: the sheets | Where this post goes (read, not shown) [Done] · the button beside the line: Preview · its sheet: Preview [Back to the words] |
+| Write's list folded beside an open draft (under 1600 px) | Drafts 3 › Launch day (the list the item is in: Drafts · Scheduled · Posted · Failed, then its count, then the title; no title: Untitled draft · Untitled post · New post) · the list over the draft: Your drafts and posts · opened from the Calendar: Calendar (the way back) |
 | Mark on a network with its own words | Bluesky has its own words |
 | "Use the shared words again" (at once, no question: Undo puts the exact words back) | Bluesky uses the shared words again. [Undo] |
 | Main button (the one count of networks, never more than one name; 25 Nov) | Schedule on 2 networks · Schedule on Bluesky (one network, however many of its accounts) · Post now on 2 networks (in the check). The quiet button beside it stays "Post now". Nothing connected where one can be: Connect a social account (no Post now). While changing the time: Keep this time · Update post |
@@ -201,7 +206,10 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | API, moving a post to an account the post is already on | This post is already on that account. Nothing was changed. |
 | API, versions it cannot read | Builtiz couldn't read the versions. Send `versions` as an object with a network's words, like `{ "bluesky": "…" }`, or `null` to use the shared words. Nothing was saved. |
 | A post on hold, or posting, with words newer than its own | This post is on hold with its earlier text. Your changes are not in it. · Builtiz is posting the earlier text. Your changes were not added. |
-| Save state of a waiting post with edits not in it | Edits saved · post not updated |
+| Save state of a waiting post with edits not in it | Edited · post not updated ("Edits saved · post not updated" until 25 Nov) |
+| Header of an open draft, offline | Offline · Offline · not saved yet |
+| Notice, a save failed while offline | You are offline, so this draft is not saved yet. Your text is kept in this browser. Builtiz saves it when you are back online. |
+| Notice, a failed save went through | Saved. Builtiz has your newest text. |
 | Copy to a new draft did not work | Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again. |
 | API, a list of accounts with one not connected | One of those social accounts is not connected. Nothing was saved. · …Nothing was scheduled. |
 

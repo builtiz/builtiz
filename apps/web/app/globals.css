@@ -104,7 +104,8 @@
   --spacing-list: 20rem; /* 320px: the list pane of a place */
   --spacing-tray: 13rem; /* 208px: the drafts tray beside the Calendar */
   --spacing-pane: calc(100dvh - 28px); /* the tallest a pane that stays while the page scrolls can be */
-  --container-compose-split: 52rem; /* 832px: a compose pane this wide puts the preview beside the words */
+  --container-compose-split: 52rem; /* 832px: a compose pane this wide puts the rail beside the words (words 480 + rail 320 + the line); narrower, the phone layout (lib/network-rail.ts SPLIT_FROM) */
+  --breakpoint-wide: 100rem; /* 1600px: a window this wide keeps Write's list beside an open draft (lib/draft-list.ts LIST_BESIDE_FROM) */
   --container-compose: 64rem; /* 1024px: the words and the preview side by side */
   --spacing-preview: 20rem; /* 320px: the preview column beside the words */
   --container-sheet: 46rem; /* 736px: a panel over a place, wide enough for the 680px writing column */
@@ -195,8 +196,27 @@
   }
 }
 
-/* Outside the layers, so it wins over the bar's `sm:sticky`: in the Calendar's panel the composer's bar follows the
-   words (the panel is the scroller, and the page's scroll padding does not reach it). */
-[data-slot='sheet-content'] [data-compose-bar] {
-  position: static;
+/* In the Calendar's panel the panel is the scroller: the caret and the keyboard's focus are scrolled into view above
+   the composer's bar, which stays pinned at the foot as on a page. */
+[data-slot='sheet-content']:has([data-compose-bar]) {
+  scroll-padding-bottom: calc(var(--compose-bar, 9rem) + 1rem);
+}
+
+/* Messages (components/message-card.tsx): in over 180 ms, a 6 px drop from the top bar or an 8 px rise over the bar at
+   the foot, with a fade; none for a person who asked for less motion (the rule above). */
+[data-sonner-toast] {
+  transition:
+    transform 180ms ease-out,
+    opacity 180ms ease-out !important;
+}
+[data-sonner-toast][data-y-position='top'],
+[data-sonner-toast][data-y-position='top'][data-removed='true'][data-front='true'][data-swipe-out='false'] {
+  --y: translateY(-6px);
+}
+[data-sonner-toast][data-y-position='bottom'],
+[data-sonner-toast][data-y-position='bottom'][data-removed='true'][data-front='true'][data-swipe-out='false'] {
+  --y: translateY(8px);
+}
+[data-sonner-toast][data-mounted='true'][data-removed='false'] {
+  --y: translateY(0);
 }

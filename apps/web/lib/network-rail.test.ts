@@ -24,6 +24,10 @@ import {
   railWidth,
   RAIL_DEFAULT,
   withoutLeftOut,
+  foldsRail,
+  lineMarks,
+  postingLine,
+  SPLIT_FROM,
 } from './network-rail';
 import { chipStates } from './post-targets';
 
@@ -217,5 +221,40 @@ describe('a drag across the marks', () => {
     expect(marksBetween(12, 1, 11, 5)).toEqual([1, 6, 11]);
     expect(marksBetween(12, 0, 7, 5)).toEqual([7]);
     expect(marksBetween(12, 0, -1, 5)).toEqual([]);
+  });
+});
+
+describe('the phone layout: the rail folds to one line over the words', () => {
+  it('folds under 832 px of pane: words 480, rail 320 and the line between need that much side by side', () => {
+    expect(SPLIT_FROM).toBe(832);
+    expect(foldsRail(375)).toBe(true);
+    expect(foldsRail(736)).toBe(true);
+    expect(foldsRail(831)).toBe(true);
+    expect(foldsRail(832)).toBe(false);
+  });
+
+  it('says where the post goes in one line, with up to 3 marks of the chosen networks and how many more', () => {
+    expect(postingLine(rail(['sky', 'li']))).toEqual({ top: 'Posting to', leftOut: 0, line: '2 accounts on 2 networks', marks: ['bluesky', 'linkedin'], more: 0 });
+    expect(postingLine(rail([]))).toEqual({ top: 'Posting to', leftOut: 0, line: 'Nowhere yet', marks: [], more: 0 });
+  });
+
+  it('counts what is left out on the first line', () => {
+    const line = postingLine(rail(['sky', 'li'], 'x'.repeat(400)));
+    expect(line.top).toBe('Posting to · 1 left out');
+    expect(line.leftOut).toBe(1);
+    expect(line.line).toBe('@li on LinkedIn');
+    // A left-out network is still chosen: its mark stays in the line.
+    expect(line.marks).toEqual(['bluesky', 'linkedin']);
+  });
+
+  it('with nothing connected, asks to connect one', () => {
+    expect(postingLine([])).toEqual({ top: 'No social account yet', leftOut: 0, line: 'Connect one to post', marks: [], more: 0 });
+  });
+
+  it('shows 3 marks at most, then +N', () => {
+    const many = ['bluesky', 'linkedin', 'test', 'bluesky'].map((network, index) => ({ network, on: index === 3 ? 0 : 1 }));
+    expect(lineMarks(many as never)).toEqual({ marks: ['bluesky', 'linkedin', 'test'], more: 0 });
+    const five = Array.from({ length: 5 }, (_, index) => ({ network: `n${index}`, on: 1 }));
+    expect(lineMarks(five as never)).toEqual({ marks: ['n0', 'n1', 'n2'], more: 2 });
   });
 });

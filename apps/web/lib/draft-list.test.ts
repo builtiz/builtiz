@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageGroup, rowAfterKey } from './draft-list';
+import { ageGroup, foldButton, LIST_BESIDE_FROM, listFolds, rowAfterKey } from './draft-list';
 
 describe('where the arrow keys go in the list', () => {
   const ids = ['a', 'b', 'c'];
@@ -38,5 +38,21 @@ describe('how drafts are grouped by age', () => {
     expect(ageGroup(at(2026, 10, 14, 0), now)).toBe('This week');
     expect(ageGroup(at(2026, 10, 13, 23), now)).toBe('Older');
     expect(ageGroup(at(2025, 0, 1), now)).toBe('Older');
+  });
+});
+
+describe('the Write list beside an open draft', () => {
+  it('stays beside it from 1600 px of window; narrower, it folds into a button', () => {
+    expect(LIST_BESIDE_FROM).toBe(1600);
+    expect(listFolds(1599, true)).toBe(true);
+    expect(listFolds(1600, true)).toBe(false);
+    // With no draft open the list is the place: it never folds.
+    expect(listFolds(375, false)).toBe(false);
+  });
+
+  it('the button names the list the open item is in, with its count', () => {
+    expect(foldButton('drafts', 3)).toEqual({ words: 'Drafts', count: '3' });
+    expect(foldButton('scheduled', null)).toEqual({ words: 'Scheduled', count: '' });
+    expect(foldButton('drafts', 1200).count).toBe('1,200');
   });
 });

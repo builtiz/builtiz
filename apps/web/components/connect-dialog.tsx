@@ -95,7 +95,7 @@ export function ConnectDialog({ asked }: { asked: OpenForm }) {
     // Posts still need a new time: one press gives each the next open time (lib/missed-posts.ts), for the account
     // this form was opened by, and only to the missed posts of the social account just reconnected (its `stillOnHold`).
     const reconnected = { accountId: result.account.id };
-    say(said.words, said.newTimes ? { duration: NEW_TIMES_MS, action: { label: newTimesButton(result.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone.shown, reconnected) } } : {});
+    say(said.words, said.newTimes ? { tone: 'worked', duration: NEW_TIMES_MS, action: { label: newTimesButton(result.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone.shown, reconnected) } } : { tone: 'worked' });
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {

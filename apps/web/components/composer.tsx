@@ -1,7 +1,7 @@
 'use client';
 
 import { caretAtEnd, typedBeforeCode } from '../lib/early-text';
-import { ArrowLeft, Ellipsis, Plus } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Ellipsis, Eye, List, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -12,13 +12,14 @@ import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Sheet, SheetClose, SheetContent } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { offerUndo } from '../lib/delete-draft';
 import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
-import { addressOf, backAddress, writeListAddress } from '../lib/calendar-address';
+import { addressOf, backAddress } from '../lib/calendar-address';
 import { dayOf } from '../lib/calendar-dates';
 import { targetsChanged } from '../lib/calendar-moves';
 import { markedParts } from '../lib/posted-text';
@@ -45,6 +46,7 @@ import {
   chooseNone,
   chooseOnly,
   countLine,
+  foldsRail,
   GOES_NOWHERE,
   keptRailWidth,
   leftOutOf,
@@ -52,6 +54,7 @@ import {
   nowGoesTo,
   addedWords,
   paintNetworks,
+  postingLine,
   onlyWords,
   onWords,
   pressNetwork,
@@ -64,12 +67,14 @@ import {
   type Fix,
   type LastOn,
 } from '../lib/network-rail';
-import { LONG_MS } from '../lib/toast-time';
 import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
 import { addToPostOffer, addToPostWhen, mainButton, msUntilSoon, nextTimerWait, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForNetwork, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
 import { say } from '../lib/toasts';
+import { headerState, savedAgain } from '../lib/save-state';
+import { useOnline } from '../lib/use-online';
+import { SaveStateMark } from './save-state';
 import { usePostTargets } from '../lib/use-post-targets';
 import { theSession } from '../lib/session-store';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
@@ -86,6 +91,8 @@ import { Badge } from '@/components/ui/badge';
 import { CANCELED, checkPlan, choiceOnceSettled, networksOf, settledOf, settledSaid, settledWords, typingIn, undoKey, type Settled } from '../lib/schedule-bar';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
+import { useWriteFold } from './write-fold';
+import { foldButton } from '../lib/draft-list';
 
 /**
  * The editor is the heaviest piece of the screen (about 84 KB), so it is not
@@ -225,7 +232,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (next.length === before.length && next.every((id, index) => id === before[index])) return;
       targets.choice.set(next);
       if (!message) return;
-      say(message, { id: railToast, duration: LONG_MS, action: { label: 'Undo', onClick: () => targets.choice.set(before) } });
+      say(message, { tone: 'done', id: railToast, undo: () => targets.choice.set(before) });
     },
     [railToast, targets.choice],
   );
@@ -241,6 +248,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     }
   });
   const split = useRef<HTMLDivElement>(null);
+  const composerBox = useRef<HTMLElement>(null);
   /** The room the words and the rail share, measured; wide until it is. */
   const [room, setRoom] = useState(1280);
   useLayoutEffect(() => {
@@ -253,6 +261,28 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     return () => observer.disconnect();
   }, [phase]);
   const railW = railWidth(railAsked, room);
+  /** The phone layout, by the composer's own width (also the Calendar's panel): the rail folds to one line over the words. */
+  const phone = foldsRail(room);
+  /** In the phone layout: the sheet open over the page, "Where this post goes" or "Preview". */
+  const [sheet, setSheet] = useState<'rail' | 'preview' | null>(null);
+  /** What takes the keyboard once the sheet is open; and whether the keyboard stays where it went once it shuts. */
+  const sheetFocus = useRef<string | null>(null);
+  const sheetKeepsFocus = useRef(false);
+  // Wide again: the rail is beside the words, so its sheet goes.
+  useEffect(() => {
+    if (!phone) setSheet(null);
+  }, [phone]);
+  /** Opens "Where this post goes" over the page, the keyboard on what the selector names. */
+  const openRailSheet = useCallback((focus: string | null) => {
+    sheetFocus.current = focus;
+    setSheet('rail');
+  }, []);
+  /** Shuts the sheet, leaving the keyboard where the action put it (the words, a tab). */
+  const shutSheet = useCallback(() => {
+    sheetKeepsFocus.current = true;
+    setSheet(null);
+  }, []);
+  const writeFold = useWriteFold();
   const onRailWidth = useCallback(
     (next: number, keep: boolean) => {
       setRailAsked(next);
@@ -354,6 +384,33 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** What the bar at the foot says now, or null when it shows the date, the time and the buttons. */
   const settled = settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming, posts, madeHere, now: Date.now() });
   const settledKind = settled?.kind ?? null;
+  // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
+  const online = useOnline();
+  const headerNow = headerState({
+    save: saveState,
+    online,
+    settled: settled ? { kind: settled.kind === 'posted' ? 'posted' : 'scheduled', pill: settledWords(settled, zone.shown, Date.now()).pill } : null,
+    changed: pane.changed,
+  });
+  const failedSince = useRef(false);
+  const [savedNote, setSavedNote] = useState(false);
+  useEffect(() => {
+    if (saveState === 'failed') failedSince.current = true;
+    if (savedAgain(failedSince.current, saveState)) {
+      failedSince.current = false;
+      setSavedNote(true);
+    } else if (saveState !== 'saved') setSavedNote(false);
+  }, [saveState]);
+  // Back online: what Builtiz does not have yet is sent at once, as the offline notice promises.
+  useEffect(() => {
+    if (online && (saveState === 'failed' || saveState === 'unsaved')) void saver.flush();
+    // Only the moment the browser comes back online.
+  }, [online]);
+  useEffect(() => {
+    if (!savedNote) return;
+    const timer = setTimeout(() => setSavedNote(false), 5_000);
+    return () => clearTimeout(timer);
+  }, [savedNote]);
   // Once the bar has changed, the keyboard goes where the press asked: "Write another", or the button that came back.
   useEffect(() => {
     const where = focusNext.current;
@@ -617,15 +674,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setTab('shared');
       // As long as every other Undo: the short default went before a person could reach the button (24 Nov).
       say(sharedAgainWords(network), {
+        tone: 'done',
         id: sharedAgainToast,
         duration: UNDO_SECONDS * 1000,
-        action: {
-          label: 'Undo',
-          onClick: () => {
-            saver.change({ versions: withVersion(network, saver.snapshot().versions, removed) });
-            focusWords.current = true;
-            setTab(network);
-          },
+        undo: () => {
+          saver.change({ versions: withVersion(network, saver.snapshot().versions, removed) });
+          focusWords.current = true;
+          setTab(network);
         },
       });
     },
@@ -638,7 +693,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const { account, locked, postState } = chip;
       if (!locked) return targets.choice.toggle(account.id);
       if (postState === 'scheduled' || postState === 'on_hold') return onTakeOff(account);
-      say(lockedChipWords(RULES[account.network].name, postState ?? ''));
+      say(lockedChipWords(RULES[account.network].name, postState ?? ''), { tone: 'news' });
     },
     [onTakeOff, targets.choice],
   );
@@ -709,9 +764,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"]')?.focus());
     },
     onAccount,
-    onFix,
+    // In the phone layout a fix works on the words: the sheet shuts so they show, with the keyboard in them.
+    onFix: (fix, network) => {
+      if (phone) shutSheet();
+      onFix(fix, network);
+    },
     onSeePreview: (network) => {
       setPreviewShown(network);
+      if (phone) return setSheet('preview');
       setRailMode('preview');
     },
   };
@@ -720,8 +780,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const seeFixes = useCallback(() => {
     setRailMode('choose');
     setDock({ kind: 'left-out' });
+    // In the phone layout the list is in the sheet: it opens with the keyboard on the list.
+    if (phone) return openRailSheet('[data-left-out-close]');
     requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-left-out-close]')?.focus());
-  }, []);
+  }, [openRailSheet, phone]);
+  const sheetNow = useRef(sheet);
+  sheetNow.current = sheet;
 
   useEffect(() => {
     // Text typed into the box the server drew, before this page's code ran, is the person's: keep it. Only text
@@ -828,7 +892,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       aria-describedby={countId}
       placeholder="Write what you want to say."
       rows={6}
-      className="block min-h-48 w-full resize-none bg-transparent p-0 text-title leading-7 outline-none placeholder:text-muted-foreground [overflow-wrap:anywhere]"
+      className="block min-h-48 w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 outline-none placeholder:text-muted-foreground [overflow-wrap:anywhere]"
     />
   );
 
@@ -882,7 +946,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       rail={rail}
       shown={previewShown}
       onShow={setPreviewShown}
-      onChoose={solo ? null : () => setRailMode('choose')}
+      onChoose={solo ? null : () => (phone ? openRailSheet(null) : setRailMode('choose'))}
       problem={previewProblem}
       solo={solo}
       extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} />}
@@ -897,7 +961,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       </span>
       {!pane.editable ? (
         // The post's own words: what went, or was meant to go. They cannot be changed here any more.
-        <p className="min-h-48 text-title leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <p className="min-h-48 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">
           {markedParts(pane.text).map((part, index) =>
             part.mark ? (
               <span key={index} className={part.mark === 'link' ? 'text-primary underline underline-offset-2' : 'text-primary'}>
@@ -1009,8 +1073,27 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     </div>
   ) : null;
 
-  /** The rail: where the post goes (or, with one network, how it looks), beside the words. */
-  const railBody = !ready ? (
+  /** One network: its accounts, on top of its preview. */
+  const soloHead = solo ? (
+    <div className="flex flex-col gap-1 px-4 pt-3 pb-2.5">
+      <p className="text-xs text-muted-foreground">Posting to</p>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <NetworkIcon network={rail[0]!.network} className="size-6" />
+        <span className="font-semibold">{RULES[rail[0]!.network].name}</span>
+        <span role="group" aria-label="Post to" className="flex flex-wrap gap-1">
+          {rail[0]!.accounts.map((chip) => (
+            <AccountChip key={chip.account.id} chip={chip} onPress={onAccount} />
+          ))}
+        </span>
+      </div>
+      {waitsLines}
+    </div>
+  ) : null;
+  const networkRail = (
+    <NetworkRail rail={rail} chosen={targets.chosen} count={count} dock={dock} onDock={setDock} actions={railActions} below={waitsLines} {...savedChoices} />
+  );
+  /** Where the post goes, before the accounts are read and with none connected: the same beside the words and in the sheet. */
+  const railWaits = !ready ? (
     <RailWaiting failed={social.status === 'failed'} onRetry={() => loadSocialAccounts()} />
   ) : rail.length === 0 ? (
     social.turnedOn ? (
@@ -1021,74 +1104,74 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         <p className="text-lead font-semibold tracking-[-0.01em]">{RULES.test.name}</p>
       </div>
     )
-  ) : solo ? (
-    <div className="flex flex-col">
-      <div className="flex flex-col gap-1 px-4 pt-3 pb-2.5">
-        <p className="text-xs text-muted-foreground">Posting to</p>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <NetworkIcon network={rail[0]!.network} className="size-6" />
-          <span className="font-semibold">{RULES[rail[0]!.network].name}</span>
-          <span role="group" aria-label="Post to" className="flex flex-wrap gap-1">
-            {rail[0]!.accounts.map((chip) => (
-              <AccountChip key={chip.account.id} chip={chip} onPress={onAccount} />
-            ))}
-          </span>
-        </div>
-        {waitsLines}
+  ) : null;
+
+  /** The rail: where the post goes (or, with one network, how it looks), beside the words. */
+  const railBody =
+    railWaits ??
+    (solo ? (
+      <div className="flex flex-col">
+        {soloHead}
+        <div className="border-t">{previewPane}</div>
       </div>
-      <div className="border-t">{previewPane}</div>
-    </div>
-  ) : (
-    <div className="flex flex-col">
-      <Tabs value={railMode} onValueChange={(next) => setRailMode(next as 'choose' | 'preview')} className="gap-0">
-        <TabsList aria-label="This side shows" className="mx-4 mt-3 w-auto pointer-coarse:h-11">
-          <TabsTrigger value="choose">Posting to</TabsTrigger>
-          <TabsTrigger value="preview">Preview</TabsTrigger>
-        </TabsList>
-        <TabsContent value="preview" className="mt-2.5 border-t">
-          {previewPane}
-        </TabsContent>
-        <TabsContent value="choose">
-        <NetworkRail
-          rail={rail}
-          chosen={targets.chosen}
-          count={count}
-          dock={dock}
-          onDock={setDock}
-          actions={railActions}
-          below={waitsLines}
-          {...savedChoices}
-        />
-        </TabsContent>
-      </Tabs>
-    </div>
-  );
+    ) : (
+      <div className="flex flex-col">
+        <Tabs value={railMode} onValueChange={(next) => setRailMode(next as 'choose' | 'preview')} className="gap-0">
+          <TabsList aria-label="This side shows" className="mx-4 mt-3 w-auto pointer-coarse:h-11">
+            <TabsTrigger value="choose">Posting to</TabsTrigger>
+            <TabsTrigger value="preview">Preview</TabsTrigger>
+          </TabsList>
+          <TabsContent value="preview" className="mt-2.5 border-t">
+            {previewPane}
+          </TabsContent>
+          <TabsContent value="choose">{networkRail}</TabsContent>
+        </Tabs>
+      </div>
+    ));
+  /** The phone layout's sheet "Where this post goes": the rail without its preview, which has its own button. */
+  const sheetBody = railWaits ?? (solo ? soloHead : networkRail);
+  /** The folded rail: one line over the words that opens the sheet (lib/network-rail.ts `postingLine`). */
+  const line = postingLine(rail);
+  /** The list this item is in, for the folded list's button. */
+  const inList = firstPost ? listOf(firstPost) : 'drafts';
+  const fold = writeFold && !backTo ? foldButton(inList, writeFold.countOf(inList)) : null;
+  /** Where the sheets from the foot sit: over the composer, so a narrow pane on a wide window keeps them in it. */
+  const sheetPlace = () => {
+    const box = composerBox.current?.getBoundingClientRect();
+    if (!box || typeof window === 'undefined' || window.innerWidth < 640) return undefined;
+    return { left: box.left, right: 'auto', width: box.width };
+  };
 
   return (
-    <Section aria-label="Open draft" className="@container/compose flex-1">
+    <Section ref={composerBox} aria-label="Open draft" className="@container/compose flex-1 md:min-h-0">
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
-      <div className={`flex min-h-pane-header items-center gap-3 border-b px-4 py-2 ${panel ? 'justify-end' : 'justify-between'}`}>
-        {/* Wide, where the list sits beside it, the bar names what is open instead of the way back. */}
-        <h2 className={panel ? 'hidden' : 'hidden text-lead font-semibold lg:block'}>{!exists ? 'New post' : posts.length > 0 ? 'Post' : 'Draft'}</h2>
-        <Button variant="ghost" size="sm" asChild className={panel ? 'hidden' : '-ml-2 lg:hidden'}>
-          <Link href={firstPost ? (backTo ?? writeListAddress(listOf(firstPost))) : '/'}>
-            <ArrowLeft aria-hidden="true" />
-            {firstPost ? (backTo ? 'Calendar' : firstPost.state === 'posted' ? 'Posted' : firstPost.state === 'failed' ? 'Failed' : 'Scheduled') : 'All drafts'}
-          </Link>
-        </Button>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {/* Settled: the state of the post, in its own colour (lilac while it waits, green once posted). */}
-          {settled && saveState === 'saved' ? (
-            <Badge variant={settled.kind === 'posted' ? 'posted' : 'scheduled'}>{settledWords(settled, zone.shown, Date.now()).pill}</Badge>
+      {/* data-message-anchor: a message sits centred in this bar, between what is open and whether it is saved. */}
+      <div data-message-anchor className={`flex min-h-pane-header items-center gap-3 border-b px-4 py-2 ${panel ? 'justify-end' : 'justify-between'}`}>
+        {/* Where it is: the list folded into a button ("Drafts 3", until the list stays beside it from 1600 px), then
+            what is open. Opened from the Calendar, the way back to it instead. */}
+        <div className={panel ? 'hidden' : 'flex min-w-0 items-center gap-1'}>
+          {fold && writeFold ? (
+            <>
+              <Button variant="ghost" size="sm" aria-haspopup="dialog" className="-ml-2 flex-none text-ink-secondary wide:hidden pointer-coarse:h-11" onClick={() => writeFold.open(inList)}>
+                <List aria-hidden="true" />
+                {fold.words}
+                {fold.count ? <span className="text-xs text-muted-foreground tabular-nums">{fold.count}</span> : null}
+              </Button>
+              <ChevronRight aria-hidden="true" className="hidden size-3 flex-none text-muted-foreground @min-[480px]/compose:block wide:hidden!" />
+            </>
+          ) : backTo ? (
+            <Button variant="ghost" size="sm" asChild className="-ml-2 flex-none">
+              <Link href={backTo}>
+                <ArrowLeft aria-hidden="true" />
+                Calendar
+              </Link>
+            </Button>
           ) : null}
-          {/* Seen, not read aloud: it changes on every pause in typing. A save that fails is announced by its notice. */}
-          <span className={settled && saveState === 'saved' ? 'hidden' : 'flex items-center gap-1.5 whitespace-nowrap text-muted-foreground'}>
-            {saveState === 'saved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-posted-foreground" /> : null}
-            {saveState === 'saving' || saveState === 'unsaved' ? <span aria-hidden="true" className="size-1.5 rounded-full bg-needs-you-mark" /> : null}
-            {saveState === 'saving' ? 'Saving…' : null}
-            {saveState === 'saved' ? (pane.changed ? 'Edits saved · post not updated' : 'Saved') : null}
-            {saveState === 'unsaved' ? 'Not saved yet' : null}
-          </span>
+          <h2 className="hidden min-w-0 truncate px-1 text-body font-medium @min-[480px]/compose:block">{title.trim() || (!exists ? 'New post' : pane.editable ? 'Untitled draft' : 'Untitled post')}</h2>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {/* Saved, Saving…, Not saved yet, Offline, or the post's state in its own colour (lib/save-state.ts). */}
+          <SaveStateMark state={headerNow} />
           {exists && posts.length === 0 ? (
             <Button variant="secondary" size="sm" disabled={deleting} onClick={() => void onDelete()}>
               Delete draft
@@ -1109,10 +1192,61 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         </div>
       </div>
 
-      {/* The words and the rail. Wide (832 px and more), side by side with a line to drag between them; narrower, the rail sits over the words. */}
+      {/* The phone layout (a pane under 832 px): the rail folds to one line over the words, and opens as a sheet. */}
+      <div className="flex flex-none border-b bg-rail @min-compose-split/compose:hidden">
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => openRailSheet(null)}
+          className="flex h-15 min-w-0 flex-1 items-center gap-2.5 px-4 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          <span className="flex flex-none items-center gap-1.5">
+            {line.marks.length > 0 ? (
+              <span className="flex flex-none -space-x-1.5">
+                {line.marks.map((network) => (
+                  <span key={network} className="rounded-md ring-2 ring-rail">
+                    <NetworkIcon network={network} className="size-6" />
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span className="flex size-6 items-center justify-center rounded-md border border-dashed border-input-edge text-ink-secondary">
+                <Plus aria-hidden="true" className="size-3" />
+              </span>
+            )}
+            {line.more > 0 ? <span className="text-xs font-medium text-ink-secondary tabular-nums">{`+${line.more}`}</span> : null}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="text-xs leading-4 text-muted-foreground">
+              {ready ? (line.leftOut > 0 ? <span className="font-medium text-not-posted-foreground">{line.top}</span> : line.top) : 'Posting to'}
+            </span>
+            <span className="truncate text-body leading-[17px] font-semibold">
+              {!ready ? (social.status === 'failed' ? 'Social accounts did not load' : 'Loading your social accounts…') : rail.length === 0 && !social.turnedOn ? RULES.test.name : line.line}
+            </span>
+          </span>
+          <ChevronRight aria-hidden="true" className="size-4 flex-none text-muted-foreground" />
+        </button>
+        {ready && rail.length > 0 ? (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => {
+              sheetFocus.current = null;
+              setSheet('preview');
+            }}
+            className="flex h-15 w-17 flex-none flex-col items-center justify-center gap-1 border-l text-xs font-medium text-ink-secondary outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            <Eye aria-hidden="true" className="size-4" />
+            Preview
+          </button>
+        ) : null}
+      </div>
+
+      {/* The words and the rail, side by side with a line to drag between them, from 832 px of pane. From a window of
+          768 px the header and the bar stay put: the words and the rail scroll inside. */}
       <div
         ref={split}
-        className="flex flex-1 flex-col @min-compose-split/compose:flex-row"
+        className="flex flex-1 flex-col md:min-h-0 @min-compose-split/compose:flex-row"
         style={{ ['--rail-w' as string]: `${railW}px` }}
         // Command or Control with Enter, from the title or the text, presses the pane's main button (Schedule,
         // Update post), unless it is waiting or refused. Caught before the editor makes a new line.
@@ -1126,11 +1260,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           if (main && main.getAttribute('aria-disabled') !== 'true' && !main.hasAttribute('data-refused')) main.click();
         }}
       >
-        <div id={wordsPaneId} className="@container/words order-2 flex min-w-0 flex-1 flex-col px-5 pt-6 sm:px-8 @min-compose-split/compose:order-1 @min-compose-split/compose:pt-7 @min-[1100px]/compose:px-12">
+        <div id={wordsPaneId} className="@container/words flex min-w-0 flex-1 flex-col px-4 pt-4 sm:px-8 sm:pt-6 md:min-h-0 md:overflow-y-auto @min-compose-split/compose:pt-7 @min-[1100px]/compose:px-12">
           {/* One row per account, with what each needs: post state, at the words' left edge (the rail is for choosing). */}
-          <div className="-mx-5 mb-4 empty:hidden sm:-mx-8 @min-[1100px]/compose:-mx-12">
+          <div className="-mx-4 mb-4 empty:hidden sm:-mx-8 @min-[1100px]/compose:-mx-12">
             <PostRowsPane
-              wide="max-w-none! px-5! sm:px-8! @min-[1100px]/compose:px-12!"
+              wide="max-w-none! px-4! sm:px-8! @min-[1100px]/compose:px-12!"
               posts={posts}
               zone={zone.shown}
               owner={owner}
@@ -1166,13 +1300,21 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             {saveState === 'failed' ? (
               <Notice
                 tone="not-posted"
+                offline={!online}
                 actions={
                   <Button variant="outline" size="sm" onClick={() => void saver.flush()}>
                     Try again
                   </Button>
                 }
               >
-                Builtiz couldn't save this draft. Your text is kept in this browser.
+                {online
+                  ? "Builtiz couldn't save this draft. Your text is kept in this browser."
+                  : 'You are offline, so this draft is not saved yet. Your text is kept in this browser. Builtiz saves it when you are back online.'}
+              </Notice>
+            ) : null}
+            {savedNote ? (
+              <Notice tone="posted" role="status">
+                Saved. Builtiz has your newest text.
               </Notice>
             ) : null}
             {saveState === 'changed_elsewhere' ? (
@@ -1264,14 +1406,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {limitRow}
         </div>
 
-        <div className="order-3 hidden @min-compose-split/compose:flex">
+        <div className="hidden @min-compose-split/compose:flex">
           <RailDivider width={railW} room={room} onWidth={onRailWidth} onReset={() => setRailSaid(RAIL_RESET)} controls={wordsPaneId} />
         </div>
 
         {/* The rail. Esc goes back: from the preview to Posting to, and shuts what is open under the marks. */}
         <aside
           aria-label={solo ? 'Where this post goes, and how it looks' : railMode === 'preview' ? 'How this post looks' : 'Where this post goes'}
-          className="order-1 flex-none border-b bg-rail @min-compose-split/compose:order-4 @min-compose-split/compose:w-(--rail-w) @min-compose-split/compose:border-b-0 @min-compose-split/compose:border-l"
+          className="hidden flex-none border-l bg-rail @min-compose-split/compose:block @min-compose-split/compose:w-(--rail-w) md:overflow-y-auto"
           onKeyDown={(event) => {
             if (event.key !== 'Escape') return;
             if (railMode === 'preview' && !solo) {
@@ -1289,9 +1431,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             }
           }}
         >
-          <div className="@min-compose-split/compose:sticky @min-compose-split/compose:top-0 @min-compose-split/compose:max-h-[calc(100dvh-var(--compose-bar,9rem))] @min-compose-split/compose:overflow-y-auto">
-            {railBody}
-          </div>
+          {/* In the phone layout the rail is drawn only in its sheet: one rail on the page, one place for the keyboard. */}
+          {phone ? null : railBody}
           <span role="status" className="sr-only">
             {railSaid}
           </span>
@@ -1330,7 +1471,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           retiming={retiming}
           onBlocked={() => {
             // A press that cannot send answers by taking the keyboard to what is missing: a network's mark, or the words.
-            const where = pressed.length === 0 && connected > 0 ? document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"], [data-account-chip]') : document.querySelector<HTMLElement>('[data-lexical-editor]');
+            const marks = '[data-network-mark][tabindex="0"], [data-account-chip]';
+            // In the phone layout the marks are in the sheet: it opens with the keyboard on them.
+            if (phone && pressed.length === 0 && connected > 0) return openRailSheet(marks);
+            const where = pressed.length === 0 && connected > 0 ? document.querySelector<HTMLElement>(marks) : document.querySelector<HTMLElement>('[data-lexical-editor]');
             where?.focus();
           }}
           buttonRef={mainButtonRef}
@@ -1375,6 +1519,66 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           seeFixes();
         }}
       />
+      {/* The phone layout's sheets from the foot, over the composer: where the post goes, and how it looks. */}
+      <Sheet open={sheet === 'rail'} onOpenChange={(open) => setSheet(open ? 'rail' : null)}>
+        <SheetContent
+          side="bottom"
+          title="Where this post goes"
+          titleHidden
+          style={sheet ? sheetPlace() : undefined}
+          footer={
+            <SheetClose asChild>
+              <Button className="h-11 w-full bg-foreground text-lead font-medium text-card hover:bg-foreground/90">Done</Button>
+            </SheetClose>
+          }
+          onOpenAutoFocus={(event) => {
+            const want = sheetFocus.current;
+            sheetFocus.current = null;
+            if (!want) return;
+            event.preventDefault();
+            const box = event.currentTarget as HTMLElement;
+            requestAnimationFrame(() => box.querySelector<HTMLElement>(want)?.focus());
+          }}
+          onCloseAutoFocus={(event) => {
+            // A fix put the keyboard in the words, or the preview opened instead: it stays there.
+            if (sheetKeepsFocus.current || sheetNow.current !== null) event.preventDefault();
+            sheetKeepsFocus.current = false;
+          }}
+          onEscapeKeyDown={(event) => {
+            // Esc shuts what is open under the marks first, as beside the words.
+            if (!dock) return;
+            event.preventDefault();
+            const was = dock;
+            setDock(null);
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLElement>(was.kind === 'left-out' ? '[data-left-out]' : `[data-network-mark][data-network="${was.network}"]`)?.focus(),
+            );
+          }}
+        >
+          {sheetBody}
+          <span role="status" className="sr-only">
+            {sheet === 'rail' ? railSaid : ''}
+          </span>
+        </SheetContent>
+      </Sheet>
+      <Sheet open={sheet === 'preview'} onOpenChange={(open) => setSheet(open ? 'preview' : null)}>
+        <SheetContent
+          side="bottom"
+          title="Preview"
+          style={sheet ? sheetPlace() : undefined}
+          footer={
+            <SheetClose asChild>
+              <Button className="h-11 w-full bg-foreground text-lead font-medium text-card hover:bg-foreground/90">Back to the words</Button>
+            </SheetClose>
+          }
+          onCloseAutoFocus={(event) => {
+            if (sheetKeepsFocus.current || sheetNow.current !== null) event.preventDefault();
+            sheetKeepsFocus.current = false;
+          }}
+        >
+          {sheet === 'preview' ? previewPane : null}
+        </SheetContent>
+      </Sheet>
       {/* Read once, right after Schedule or Post now: what happened, and where the way back is. */}
       <span role="status" className="sr-only">
         {barSaid}

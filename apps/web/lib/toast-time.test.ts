@@ -1,24 +1,62 @@
 import { describe, expect, it } from 'vitest';
-import { LONG_MS, sentencesIn, SHORT_MS, toastMs } from './toast-time';
+import { leadOf, LONG_MS, messageMs, readsAtOnce, sentencesIn, SHORT_MS, spokenWords, toneOf } from './toast-time';
 
 describe('how long a message stays', () => {
   it('counts sentences, not the dots inside a handle or a time', () => {
     expect(sentencesIn('Connected @demo.bsky.social.')).toBe(1);
     expect(sentencesIn('Scheduled for Tue, Nov 25, 2:03 PM on Bluesky.')).toBe(1);
     expect(sentencesIn('Reconnected @demo.bsky.social. 2 posts are scheduled again.')).toBe(2);
-    expect(sentencesIn('Disconnect @demo.bsky.social on Bluesky? You can\'t undo this.')).toBe(2);
     expect(sentencesIn('Moved to drafts')).toBe(0);
   });
 
-  it('keeps a message of 2 or more sentences at least 10 seconds', () => {
-    expect(toastMs('Draft deleted.')).toBe(SHORT_MS);
-    expect(toastMs('Disconnected @demo.bsky.social. 1 post is on hold.')).toBe(LONG_MS);
-    expect(toastMs('Post updated. Scheduled for Tue, Nov 25, 2:03 PM.', 4_000)).toBe(LONG_MS);
+  it('keeps done 10 seconds with Undo and 5 without', () => {
+    expect(messageMs('Draft deleted.', 'done', { button: true })).toBe(LONG_MS);
+    expect(messageMs('Draft deleted.', 'done')).toBe(SHORT_MS);
   });
 
-  it('never shortens a time that was asked for', () => {
-    expect(toastMs('Posting on Bluesky in 15 seconds.', 15_000)).toBe(15_000);
-    expect(toastMs('Reconnected @demo.bsky.social. 1 post needs a new time.', 30_000)).toBe(30_000);
-    expect(toastMs('Builtiz did not answer. Nothing was changed. Try again.', Number.POSITIVE_INFINITY)).toBe(Number.POSITIVE_INFINITY);
+  it('keeps worked and news 5 seconds, 10 for 2 sentences or with a button', () => {
+    expect(messageMs('Bluesky connected.', 'worked')).toBe(SHORT_MS);
+    expect(messageMs('Password saved. Your other devices are signed out.', 'worked')).toBe(LONG_MS);
+    expect(messageMs('Saved as Mine.', 'worked', { button: true })).toBe(LONG_MS);
+    expect(messageMs('A post carries up to 4 photos.', 'news')).toBe(SHORT_MS);
+  });
+
+  it('keeps "do this first" 10 seconds and a failure until it is closed', () => {
+    expect(messageMs('Write something first.', 'first')).toBe(LONG_MS);
+    expect(messageMs('Builtiz did not answer.', 'failed')).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it("never shortens a time that was asked for, so a post's Undo keeps its 30 seconds", () => {
+    expect(messageMs('Moved to drafts.', 'done', { button: true, asked: 30_000 })).toBe(30_000);
+    expect(messageMs('Draft deleted.', 'done', { asked: 2_000 })).toBe(SHORT_MS);
+  });
+});
+
+describe('which messages are read at once', () => {
+  it('reads "do this first" and failures at once, the rest when free', () => {
+    expect(readsAtOnce('first')).toBe(true);
+    expect(readsAtOnce('failed')).toBe(true);
+    expect(readsAtOnce('done')).toBe(false);
+    expect(readsAtOnce('worked')).toBe(false);
+    expect(readsAtOnce('news')).toBe(false);
+  });
+
+  it('says that Undo is there', () => {
+    expect(spokenWords('Draft deleted.', true)).toBe('Draft deleted. You can undo this.');
+    expect(spokenWords('Draft deleted.', false)).toBe('Draft deleted.');
+  });
+
+  it('calls a change with Undo done and anything else news, unless a tone is named', () => {
+    expect(toneOf(undefined, true)).toBe('done');
+    expect(toneOf(undefined, false)).toBe('news');
+    expect(toneOf('failed', false)).toBe('failed');
+  });
+});
+
+describe('the bold first sentence of a notice', () => {
+  it('splits at the first sentence, not at a dot in a handle', () => {
+    expect(leadOf('Saved. Builtiz has your newest text.')).toEqual({ lead: 'Saved.', rest: ' Builtiz has your newest text.' });
+    expect(leadOf("Builtiz couldn't reach @a.bsky.social. Try again.")).toEqual({ lead: "Builtiz couldn't reach @a.bsky.social.", rest: ' Try again.' });
+    expect(leadOf('No end')).toEqual({ lead: 'No end', rest: '' });
   });
 });

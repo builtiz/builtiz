@@ -15,17 +15,15 @@ export function offerUndo(id: string): void {
   const account = currentAccount();
   const remembered = dropDraft(tabStorage(), account, id);
   say('Draft deleted.', {
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        restoreDraft(id).then(
-          () => {
-            putBack(tabStorage(), account, remembered);
-            loadDrafts(true);
-          },
-          () => say("Builtiz couldn't bring this draft back. Nothing was changed."),
-        );
-      },
+    tone: 'done',
+    undo: () => {
+      restoreDraft(id).then(
+        () => {
+          putBack(tabStorage(), account, remembered);
+          loadDrafts(true);
+        },
+        () => say("Builtiz couldn't bring this draft back. Nothing was changed.", { tone: 'failed' }),
+      );
     },
   });
 }
@@ -37,7 +35,7 @@ export async function deleteWithUndo(id: string): Promise<boolean> {
   const throughComposer = deleteOpenDraft(id);
   if (throughComposer) {
     if (!(await throughComposer)) {
-      say("Builtiz couldn't delete this draft. Nothing was deleted.");
+      say("Builtiz couldn't delete this draft. Nothing was deleted.", { tone: 'failed' });
       return false;
     }
     draftDeleted(id);
@@ -48,7 +46,7 @@ export async function deleteWithUndo(id: string): Promise<boolean> {
       await deleteDraft(id);
     } catch (problem) {
       if (!isNotFound(problem)) {
-        say("Builtiz couldn't delete this draft. Nothing was deleted.");
+        say("Builtiz couldn't delete this draft. Nothing was deleted.", { tone: 'failed' });
         return false;
       }
     }
