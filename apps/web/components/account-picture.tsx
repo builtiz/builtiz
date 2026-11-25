@@ -1,7 +1,7 @@
 'use client';
 
 import type { PostNetwork } from '@builtiz/connectors/rules';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { pictureFailed, pictureKnownToFail, usablePicture } from '../lib/account-picture';
 import { NetworkIcon } from './network-mark';
 
@@ -10,15 +10,17 @@ import { NetworkIcon } from './network-mark';
  * address and it loads, else the network's mark alone, exactly as before there were pictures. Decoration: the
  * @name beside it is the name, so the picture has no words of its own.
  *
- * - `row`: one box of 36 px. The picture fills it as a circle, with the network's mark as a small badge on its corner.
- *   Without a picture: the mark in its grey box. The box has one size either way, so nothing moves.
+ * - `row`: one circle of 36 px. The picture fills it, with the network's mark as a badge on its corner.
+ *   Without a picture: the mark in its own colour, in a white circle. The box has one size either way, so nothing moves.
  * - `chip`: the mark first, then the picture at the mark's size. Without a picture: the mark alone.
+ * - `avatar`: a 24 px circle, the composer's account chips and its preview: the picture with the mark as a badge
+ *   on its corner, or the mark in its own colour in a white circle.
  *
  * Which address may be shown is plain code (lib/account-picture.ts): https only. The address is whatever https
  * address the person's own server on the network gives, which may be any host, so it is a plain `<img>` that
  * sends no referrer.
  */
-export function AccountPicture({ network, avatarUrl, size }: { network: PostNetwork; avatarUrl: string | null | undefined; size: 'row' | 'chip' }) {
+export function AccountPicture({ network, avatarUrl, size }: { network: PostNetwork; avatarUrl: string | null | undefined; size: 'row' | 'chip' | 'avatar' }) {
   const address = usablePicture(avatarUrl);
   // The address that failed here; with the ones that failed before in this tab, the mark shows at once.
   const [failed, setFailed] = useState<string | null>(null);
@@ -28,31 +30,43 @@ export function AccountPicture({ network, avatarUrl, size }: { network: PostNetw
     pictureFailed(address);
     setFailed(address);
   };
+  // A picture that failed before this page's code ran never fires onError: look once it is on the page.
+  const picture = useRef<HTMLImageElement>(null);
+  /** The picture that has drawn: until then the mark underneath shows, with no badge, so the mark is never doubled. */
+  const [loaded, setLoaded] = useState<string | null>(null);
+  useEffect(() => {
+    const img = picture.current;
+    if (!img || !img.complete) return;
+    if (img.naturalWidth === 0 && img.naturalHeight === 0) onError();
+    else if (shown && loaded !== shown) setLoaded(shown);
+  });
 
   if (size === 'chip') {
     return (
       <>
         <NetworkIcon network={network} className="size-3.5" />
         {shown ? (
-          <img src={shown} alt="" width={14} height={14} loading="lazy" decoding="async" referrerPolicy="no-referrer" data-account-picture onError={onError} className="size-3.5 shrink-0 rounded-full bg-accent object-cover" />
+          <img src={shown} alt="" width={14} height={14} loading="lazy" decoding="async" referrerPolicy="no-referrer" ref={picture} data-account-picture onError={onError} className="size-3.5 shrink-0 rounded-full bg-accent object-cover" />
         ) : null}
       </>
     );
   }
 
-  if (!shown) {
-    return (
-      <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-ink-secondary">
-        <NetworkIcon network={network} className="size-4" />
-      </span>
-    );
-  }
+  // The network's mark is always underneath: a picture still loading, or one that never comes, never shows a blank circle.
+  const box = size === 'avatar' ? 'size-6' : 'size-9';
   return (
-    <span aria-hidden="true" className="relative flex size-9 shrink-0">
-      <img src={shown} alt="" width={36} height={36} loading="lazy" decoding="async" referrerPolicy="no-referrer" data-account-picture onError={onError} className="size-9 rounded-full bg-secondary object-cover" />
-      <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-card text-ink-secondary ring-1 ring-border">
-        <NetworkIcon network={network} className="size-2.5" />
+    <span aria-hidden="true" className={`relative flex shrink-0 ${box}`}>
+      <span className={`flex items-center justify-center rounded-full bg-card ring-1 ring-border ${box}`}>
+        <NetworkIcon network={network} className={size === 'avatar' ? 'size-3.5' : 'size-[18px]'} />
       </span>
+      {shown ? (
+        <>
+          <img src={shown} alt="" width={size === 'avatar' ? 24 : 36} height={size === 'avatar' ? 24 : 36} loading="lazy" decoding="async" referrerPolicy="no-referrer" ref={picture} data-account-picture onLoad={() => setLoaded(shown)} onError={onError} className={`absolute inset-0 rounded-full bg-card object-cover ${box} ${loaded === shown ? '' : 'opacity-0'}`} />
+          <span className={`${loaded === shown ? 'flex' : 'hidden'} absolute -right-1 -bottom-1 items-center justify-center rounded-full bg-card ring-1 ring-border ${size === 'avatar' ? 'size-4' : 'size-[18px]'}`}>
+            <NetworkIcon network={network} className={size === 'avatar' ? 'size-2.5' : 'size-3'} />
+          </span>
+        </>
+      ) : null}
     </span>
   );
 }

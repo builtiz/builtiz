@@ -84,6 +84,28 @@ describe('the sweeper', () => {
     expect(await queuedJobs(handle, PUBLISH_QUEUE, id)).toHaveLength(0);
   });
 
+  it('queues a released post and a late one in its social account’s lane', async () => {
+    const onAccount = async (id: string) => {
+      const [{ account_id: accountId }] = (await handle.pool.query(`select account_id from posts where id = $1`, [id])).rows;
+      const [{ id: social }] = (
+        await handle.pool.query(
+          `insert into social_accounts (account_id, network, network_account_id, handle) values ($1, 'bluesky', $2, 'lane.test') returning id`,
+          [accountId, `did:plc:${id}`],
+        )
+      ).rows;
+      await handle.pool.query(`update posts set social_account_id = $2, network = 'bluesky' where id = $1`, [id, social]);
+      return social as string;
+    };
+    const { id: released, attemptId } = await claimed();
+    const releasedLane = await onAccount(released);
+    await handle.pool.query(`update publish_attempts set claimed_at = ${ago(11)} where id = $1`, [attemptId]);
+    const late = await newPost(new Date(Date.now() - 11 * 60_000));
+    const lateLane = await onAccount(late);
+    await sweep(deps());
+    expect((await queuedJobs(handle, PUBLISH_QUEUE, released)).map((job) => job.lane)).toEqual([releasedLane]);
+    expect((await queuedJobs(handle, PUBLISH_QUEUE, late)).map((job) => job.lane)).toEqual([lateLane]);
+  });
+
   it('queues a check for an unconfirmed post that has none recently', async () => {
     const id = await newPost();
     await handle.pool.query(`update posts set status = 'unconfirmed' where id = $1`, [id]);

@@ -17,7 +17,7 @@ As of 22 Nov 2026. The decision and costs are in the Decision Register and Bluep
 
 ## How a post goes out
 
-The queue part of the v1 publishing pipeline, on the `posts` table (one network per post). States, outcomes, settings and the reasons: `docs/publishing-core.md`.
+The queue part of the v1 publishing pipeline, on the `posts` table (one row per post on one social account; since 24 Nov a draft can have one such post per social account). States, outcomes, settings and the reasons: `docs/publishing-core.md`.
 
 1. `POST /api/drafts/:id/schedule {revision, publishAt}` (Schedule, below) copies the draft's words into a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job. Jobs carry only the post ID and are keyed by account, so one account has one post going at a time.
 2. The worker (`worker.ts`) runs up to `PUBLISH_CONCURRENCY` posts at once (default 10), polling every second.
@@ -57,12 +57,12 @@ The saving rules are plain code in `apps/web/lib/draft-saver.ts`, with their own
 
 ## Schedule and approve
 
-Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov: a post the person writes is scheduled when they press Schedule). One network per post: the split into a post and one row per social account waits for the "More accounts" slice (decided 21 Nov).
+Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov: a post the person writes is scheduled when they press Schedule). A `posts` row is one post on one social account. Since "One post to several accounts" (24 Nov) a draft can have one live post per social account; see that section.
 
 | Column | Holds |
 |---|---|
 | `posts.account_id` | Whose post it is: a link to `accounts` (text until migration 0004) |
-| `posts.draft_id` | The draft it was approved from. A draft has at most one post that is not `canceled` (`posts_draft_live_idx`, a partial unique index), so Schedule pressed twice, or in two tabs, makes one post |
+| `posts.draft_id` | The draft it was approved from. A draft has at most one post that is not `canceled` per social account, and one on the test network (`posts_draft_live_idx`, a partial unique index on the draft and the social account, the test network read as the zero id), so Schedule pressed twice, or in two tabs, makes one post per account |
 | `posts.text` | The words as approved, copied from the draft. Later saves of the draft change the post only through Update post |
 | `posts.approved_at`, `posts.canceled_at` | When Schedule (or Update post) was pressed; when it was moved to drafts |
 | `posts.status` | Adds `canceled`: moved to drafts or undone, will never post |
@@ -86,7 +86,7 @@ A post answers its state in the glossary's words: `scheduled`, `posting`, `poste
 
 Rules, each with a test (`apps/api/test/posts.test.ts`, `migration-0004.test.ts`):
 
-- **A person's change and the worker's claim never both win.** Change time, Move to drafts and Update post each change a post only while it is `scheduled` (Move to drafts also from `failed`), in a conditional UPDATE or under the post's row lock, the same way the claim moves it. Ten cancels raced against ten claims: each time exactly one won. Once posting has started, the answer is "Builtiz is posting this now. Nothing was changed.", or, for an edit, "The earlier version was posted. Your changes were not."
+- **A person's change and the worker's claim never both win.** Change time, Move to drafts and Update post each change a post only while it is `scheduled` (Move to drafts also from `failed`), in a conditional UPDATE or under the post's row lock, the same way the claim moves it. Ten cancels raced against ten claims: each time exactly one won. Once posting has started, the answer is "Builtiz is posting this now. Nothing was changed.", or, for an edit, "The earlier text was posted. Your changes were not."
 - **Change time needs no change in the engine.** The job queued for the old time may still run; the claim then finds the post not yet due (`publish_at <= now()`) and skips it, and the fresh job claims it at the new time. Moved earlier, it posts once at the earlier time.
 - **Never at a moment the person did not choose.** A time that has passed, or is under a minute away, is refused; so is an Undo whose post time passed meanwhile.
 - **Update post uses only words the person saw.** It names the draft revision; a newer save is refused. The post's row is locked while the words are copied, so the claim either waits and posts the new words, or came first and the edit is refused.
@@ -95,6 +95,47 @@ Rules, each with a test (`apps/api/test/posts.test.ts`, `migration-0004.test.ts`
 The publishing engine changed in three places only: the `account_id` type, the `canceled` status (which only these routes write and nothing in the engine reads), and `publish_at` to the millisecond. `publisher.ts`, `sweeper.ts`, `worker.ts` and `packages/queue` are unchanged. The load test makes real accounts and drafts for its posts.
 
 Speed, measured 21 Nov 2026 against 100,000 posts with 10,000 in one account (the middle of 5 runs): a page of the Scheduled list 1.3 ms (walks `posts_account_publish_at_idx`, reads 51 rows plus the ones of other states it passes), the Posted list 0.2 ms (the same index backwards), each list's count under 1 ms (`posts_account_status_idx`, index only), the Drafts list 2.4 ms and its count 12 ms (the account's drafts less its live posts; checking each draft against the posts took 53 ms). The Calendar's range read (`from`/`to`, 42 days), against 50,000 posts in 50 accounts: 0.6 to 1.4 ms, a bitmap scan of `posts_account_publish_at_idx` reading only that account's rows in the range.
+
+## One post to several accounts
+
+Built 24 Nov 2026 (decided the same day: one shared text plus an optional version per network; Schedule schedules what fits and says what it left out). A `posts` row stays one post on one social account, so the claim, attempts, sweeper and checks are unchanged: what a person calls "a post" is the draft's live posts, one per social account.
+
+| Table | Holds |
+|---|---|
+| `draft_versions` | A draft's words for one network when they differ from its shared words (`draft_texts`): `draft_id`, `network` (`bluesky`, `linkedin`), `text` (at most 10,000 characters). One row per draft and network. No row: the network posts the shared words. Editing the shared words never changes a version. Reached only through its draft |
+| `draft_social_accounts` | The social accounts a draft is set to post to (the chips ticked): `draft_id`, `social_account_id`, `created_at`. One row per draft and social account; deleted with either. Not words, so not part of the revision. Reached only through its draft. Schedule adds the accounts it posts to (never removes them); moving a post to another account adds the new one and drops the old one unless another live post of the draft is on it; "Post them on Bluesky" (test-network posts moved onto a social account) adds it, and its Undo drops it again, also when the person had chosen it before; migration 0008 filled it from the live posts there were. A chip change leaves a disconnected account's row alone, so it is chosen again on reconnect |
+
+| Route | Does |
+|---|---|
+| `GET /api/drafts/:id` | Also answers `posts` (every live post, oldest first; replaces `post`), `versions` (`{ bluesky: "…" }`, only networks with their own words) and `socialAccountIds` (disconnected ones left out) |
+| `PATCH /api/drafts/:id {versions?}` | A version is the person's words: it rides the same revision as the text. A text sets it, `null` clears it |
+| `PUT /api/drafts/:id/social-accounts {socialAccountIds}` | Replaces the set; no revision; safe twice. Refuses an id that is not the account's or is disconnected |
+| `POST /api/drafts/:id/schedule {socialAccountIds}` | Under the draft's lock, for each chosen account with no live post (or a failed one, or one on hold whose account is connected again, set aside first; one on hold whose account still needs reconnecting keeps its time, and the reconnect posts it): a post with that network's words (version, else shared) and its job. An account that has a live post keeps it, so pressing twice, two tabs, "Add to this post" and "Try again on LinkedIn" are the same call. All or nothing over what is sent: words over a network's limit name it and nothing is written; the web sends only what fits. Answers `{ posts }`. The older single `socialAccountId` still works |
+| `POST /api/drafts/:id/cancel` | Move to drafts for the whole post: every scheduled or on-hold post, and a failed one only while nothing of the draft is posting, checking or posted (so a partly posted post keeps its Failed row); the others stay and are answered in `kept`. Undo is per post (`restore`), refused only when the draft has a live post on the same account again |
+| `POST /api/drafts/:id/update {revision}` | Update post for the whole post: every post still scheduled takes its network's words; all or nothing |
+
+`changed` on a post now compares its words with its own network's newest words. Write's counts (`/api/posts/counts`, a list's `total`) count drafts, as people see posts: a partly posted post is once in Posted and once in Failed. `posts_account_status_idx` gained `draft_id`, so these counts read the index alone.
+
+The publishing engine changed in one place: the queue's one-at-a-time key (`schedulePublish`'s `lane`) is the post's social account, not the account, so a hung LinkedIn send does not delay a Bluesky post due at the same minute (`apps/api/test/queue.test.ts`). Rules, each with a test (`apps/api/test/several-accounts.test.ts`): one post per draft and social account under two tabs with different account sets; ten deliveries of each post's job send once per network; a refusal, a lapsed sign-in or a lost reply on LinkedIn leaves the Bluesky post alone; Schedule again replaces only the failed account's post; a post on hold for an account that still needs reconnecting keeps its time when another account is added; every queue call (schedule, restore, Change time, a move to another account, the sweeper, a reconnect, a retry) uses the post's lane; another person's draft, versions, choice and social accounts answer "not found" or "not connected".
+
+Names: the database, the API and the contracts call a draft's chosen accounts `socialAccountIds` (`draft_social_accounts`); the web's code calls the accounts one press sends to `targets` (`TargetAccount`, `lib/post-targets.ts`), a word for code only that no screen shows.
+
+Speed, measured 24 Nov 2026 on 30,000 drafts and 29,972 posts (one account: 600 drafts, 597 live posts): the counts 0.25 ms (index only, no heap fetches), a list page 0.3 ms, a draft's posts, versions and chosen accounts under 0.1 ms each.
+
+### The page and the rail (25 Nov 2026)
+
+The composer was redesigned around the network as the unit (Direction A in the Decision Register). Two pieces of data came with it; the rest is the web app (`components/network-rail.tsx`, `schedule-bar.tsx`, `message-card.tsx`, `write-fold.tsx`; the rules in `lib/network-rail.ts`, `lib/schedule-bar.ts`, `lib/saved-choices-store.ts`, `lib/link-card.ts`, `lib/save-state.ts`, `lib/toast-time.ts`).
+
+| Table | Holds |
+|---|---|
+| `saved_choices` | A name the person gave to a set of their social accounts ("Save this choice"): `id` (chosen by the caller, so a save is safe twice), `account_id`, `name` (1 to 40 characters, once per account whatever its capitals), `social_account_ids` (uuid array, each the account's own when saved; a disconnected one is left out when read and comes back if connected again), `created_at`, `updated_at`. At most 20 per account, counted under a lock on the account's row; a choice whose accounts are all disconnected is deleted when the next one is saved (the composer cannot show it, so it must not count or hold its name). The web asks for 24 characters at most, so a chip stays short; the API allows 40 for other callers. Migration 0009 |
+
+| Route | Does |
+|---|---|
+| `GET /api/saved-choices` | The account's saved choices, oldest first (the order chips appear; an Undo of a delete saves the choice again, so it comes back last) |
+| `PUT /api/saved-choices/:id {name, socialAccountIds}` | Creates or replaces one; also renames; Undo of a delete is the same PUT |
+| `DELETE /api/saved-choices/:id` | 204, or 404 with a sentence |
+| `GET /api/link-previews?url=` | The card a network will show for a link: `{ url, site, title, description, image }`, the picture as a `data:` address of at most 150 KB or null. Read through the guarded client (`networks/guarded-http.ts`), never an address inside our own network; http and https only, 2,048 characters at most; kept in memory per address (500 entries and about 8 MB in all: a card 10 minutes, a miss 2), and two reads of one page at once share one. Each account reads 30 new pages a minute and the server 16 at once; past that a 429 with a sentence. A page that cannot be read answers 404 with a sentence, and the web shows no card |
 
 ### The Calendar in the browser
 
@@ -148,7 +189,7 @@ Built 22 Nov 2026 (the Connect Bluesky slice), and LinkedIn on 23 Nov (the Conne
 | `POST /api/social-accounts/:id/test-network-posts` | Sets the account's scheduled posts on the test network to post on this social account, at their own times. Answers how many, and `undo`: the posts it took, sealed with `TOKEN_KEYS` and bound to the account and the social account (null for more than 1,000 posts) |
 | `POST /api/social-accounts/:id/test-network-posts/undo {undo}` | Undo of that move, for 2 minutes: each post the move took goes back to the test network, only while it is still scheduled on this social account. The posts come only from the sealed value, never from the caller |
 | `POST /api/drafts/:id/schedule` | Also takes `socialAccountId`. An id: that social account; one that needs reconnecting takes the post on hold, with no job, and a reconnect schedules it. `null`: the test network, refused once a social account could take the post (the web app always names the place, so a screen that still says "test network" never sends a post elsewhere). Left out: the oldest connected social account, else the oldest that needs reconnecting, else the test network. A post on hold is scheduled again like a failed one, and may name another social account |
-| `PATCH /api/posts/:id {socialAccountId}` | Changes where a scheduled post goes, under its row lock |
+| `PATCH /api/posts/:id {socialAccountId}` | Changes where a scheduled post goes, under the draft's and the post's locks, and queues it in the new account's lane. Refused in words when the draft already has a live post on that account ("This post is already on that account. Nothing was changed.") |
 
 A post answers `network` (`bluesky`, or `test`), `socialAccount` (`id`, `network`, `handle`, `state`), `url` and `problem`; its `state` may be `on_hold`. On hold posts are in the Scheduled list and its count.
 
@@ -180,7 +221,7 @@ For a local demo with no real account, `pnpm --filter @builtiz/api run bluesky-s
 
 | Queue | Settings |
 |---|---|
-| `publish-post` | `singleton` per account; a run that throws or is lost runs again up to 3 times, 5, 10 and 20 s later (the claim makes a repeat harmless); 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
+| `publish-post` | `singleton` per lane: the post's social account, or the account for the test network (24 Nov; was the account, so a slow LinkedIn send held back Bluesky); a run that throws or is lost runs again up to 3 times, 5, 10 and 20 s later (the claim makes a repeat harmless); 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
 | `check-post` | Retries with growing waits up to an hour apart, about 6 hours in all |
 | `sweep` | Every 5 minutes, one at a time |
 
@@ -267,13 +308,15 @@ A browser that cannot keep anything (storage switched off, blocked or full) stil
 
 The browser remembers three things for an account that sign-out empties (a fourth, which holds only ids and stays, is in the next paragraph): kept text in local storage under `builtiz:draft:<account>:…`; the signed-in account's id under `builtiz:account`, so kept text is found before the API has answered; and, in memory, the list of drafts and the drafts opened before. Text kept before sign-in existed sits under `builtiz:draft:local:…` and is no longer read.
 
-Since Connect Bluesky the browser also holds, for an account: the list of social accounts in memory (`social-accounts-store.ts`, read once per session, changed row by row, emptied at sign-out with the other lists; an answer asked before a change made here never brings the old row back), and which social account each draft is set to, in local storage under `builtiz:social-account:<account>` as `{ last, drafts }` for the 200 drafts chosen most recently. That key holds only ids, stays after sign-out, and is read only for its own account. A draft's choice is not in the database yet, so it does not follow the person to another device.
+Since Connect Bluesky the browser also holds, for an account: the list of social accounts in memory (`social-accounts-store.ts`, read once per session, changed row by row, emptied at sign-out with the other lists; an answer asked before a change made here never brings the old row back), and the social accounts chosen last, in local storage under `builtiz:social-account:<account>` as `{ last, chosen }`. Since One post to several accounts (24 Nov) a draft's chosen accounts are in the database (`draft_social_accounts`), so they follow the person to another device; the key's `chosen` is the set chosen last, which a new draft starts with in this browser (with none kept, every connected account; `last`, written before, is read as a set of one, and the per-draft choices of that time are dropped at the next write). That key holds only ids, stays after sign-out, and is read only for its own account.
+
+Since the page and the rail (25 Nov) the browser also keeps the width the person gave the composer's rail, in local storage under `builtiz:rail-width:<account>`. It holds only a number, stays after sign-out, and is read only for its own account; a browser that keeps nothing still resizes. In memory it holds the account's saved choices and "Last post" (`saved-choices-store.ts`: read once per session with the first page of Posted, changed row by row by a save, a delete or an Undo, bound to the account like a draft's saver, emptied at sign-out; "Last post" is every account of the newest post that went out, and moves when a newer one is seen) and the link cards read for the Preview (`link-card.ts`: one read per account and address, 600 ms after the link stops changing, forgotten at sign-out).
 
 ### Where a post goes, in the browser
 
 The rules are plain code with tests (`lib/social-accounts.ts`, `social-account-choice.ts`, `connect-form.ts`, `schedule-actions.ts`), and the screens only show what they say:
 
-- **What the chip shows is what is sent.** The web app names the place in every schedule call: the id on the chip, or `null` for the test network, which the API refuses once a social account could take the post. A post can be set to any social account that is connected or needs reconnecting, never a disconnected one. A draft keeps its own choice; a new draft starts on the last one chosen, else the oldest connected, else the oldest that needs reconnecting, else the test network. Schedule, Post now and Schedule again always send that id, and count characters by that network's rules. At the press the place is worked out once more from the accounts the browser holds; if it differs from what was on screen, or nothing was on screen yet, nothing is sent and the person is told. The browser's list can be old (another tab connected an account), so the API's refusal is the real guard, and the list is read again after it.
+- **What the chip shows is what is sent.** The web app names the place in every schedule call: the id on the chip, or `null` for the test network, which the API refuses once a social account could take the post. A post can be set to any social account that is connected or needs reconnecting, never a disconnected one. Since One post to several accounts (24 Nov) the chips are a set and Schedule sends `socialAccountIds`; a draft keeps its own set, and a new draft (or one with an empty set) starts on the set chosen last in this browser, else on every connected account (`lib/post-targets.ts` `startingChoice`); with no social account, the test network. Schedule, Post now and Schedule again always send that id, and count characters by that network's rules. At the press the place is worked out once more from the accounts the browser holds; if it differs from what was on screen, or nothing was on screen yet, nothing is sent and the person is told. The browser's list can be old (another tab connected an account), so the API's refusal is the real guard, and the list is read again after it.
 - **A row belongs to the account the action started for.** A late answer (a change of social account, a Calendar move) writes to no list once another account is signed in.
 - **Two kinds of waiting look different.** On hold: the social account needs reconnecting or is disconnected, and a reconnect schedules the post again. Needs you: the account is connected again but the post's time passed, so only the person can settle it (Schedule again, Post now, or another connected account); or LinkedIn's answer was lost and only the person can say whether it posted.
 - **A network that signs people in on its own page has no form** (`lib/network-sign-in.ts`, `network-sign-in-go.ts`). Connect and every Reconnect (the row, the banner, a post) go straight to that page and come back to the page the person left; `components/network-return.tsx`, in the frame, says what happened once and puts the address back. A link that names an account to reconnect (`?reconnect=`) never leaves Builtiz by itself: the row's Reconnect takes the keyboard. Accounts are named by `shownName` (`@handle`, or the name where there is no @name).
@@ -326,9 +369,8 @@ The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), s
 - If a delete follows a save that did not land, the unsaved text stays in the browser for up to 30 days so Undo can bring it back.
 - Both draft tables have row-level security on with no policy, set by their migration. With no policy, only the role that owns the tables (the one that ran the migration) and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner today; no test covers another role yet. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
 - The web app's tests cover its plain code: the saving rules, the shared list, the list's age groups and arrow-key moves, what the proxy passes on, and the rules of signing in and out. The screens themselves, and the proxy's route file, were checked by hand in a browser and with `curl`.
-- The claim lives on `posts`, one network per post; it moves to one row per social account in the "More accounts" slice. The first migration was regenerated on 19 Nov, which is fine only because no database was deployed yet.
+- The first migration was regenerated on 19 Nov, which is fine only because no database was deployed yet.
 - Nothing here has been run against Bluesky's real servers yet: the connector is proven against a stand-in built from Bluesky's documentation and published server code. `pnpm --filter @builtiz/api run bluesky-live-check` (with `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`) runs the connector against a real account: it posts once with a chosen key, reads it back, sends the same key again, renews the sign-in and deletes the post, and prints pass or fail for each step. No automatic second send is switched on.
-- A post goes to one social account. Several accounts for one post, and a version per network, are the "More accounts" slice.
 - Images, Bluesky's own sign-in page, and results are not built. A post whose link preview image is over 1,000,000 bytes posts with a preview that has no image.
 - 30 days after a disconnect nothing is cleaned up and no email is sent; posts on hold stay until the person acts. A person's picture is read when they connect or reconnect, so a new picture on Bluesky shows only after the next reconnect. The reconnect email is sent without the post waiting for it, so a worker that stops at that moment can lose it; the banner still shows.
 - The limit of 10 connect tries in 5 minutes is kept in each API copy's memory, so two copies allow 20.
@@ -337,7 +379,7 @@ The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), s
 - The Drafts list checks each draft for a live post as it walks; with thousands of posted drafts and few drafts left, a page reads many rows (2.4 ms with 1,456 read for 51 shown). A flag on the draft would fix that if it grows.
 - A post is put on hold only for its social account (needs reconnecting, disconnected). Other held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
 - A network that cannot check exactly (LinkedIn, and X when built) leaves a post `unconfirmed` with the problem `unclear` until the person answers "It's on LinkedIn" or "It's not there". A post the person never answers stays so; nothing reminds them yet beyond its "Needs you" badge.
-- If the connection freezes while a post is being scheduled, the API cannot know whether it was saved, and answers with an error. Sending Schedule again is safe: a draft has one live post, and the second answer is the first post.
+- If the connection freezes while a post is being scheduled, the API cannot know whether it was saved, and answers with an error. Sending Schedule again is safe: a draft has one live post per social account, and the second answer is the same posts.
 - Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
 - The API's pg-boss client connects through the dedicated pooler in transaction mode and only sends jobs. Confirm on first deploy that sending works there.
 

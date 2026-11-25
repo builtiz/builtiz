@@ -29,11 +29,13 @@ export type CheckHandler = (data: CheckJobData) => Promise<void>;
 export interface Queue {
   stop(): Promise<void>;
   /**
-   * Queues a publish job for the post. One job per account runs at a time.
+   * Queues a publish job for the post. One job per `lane` runs at a time: the lane is the post's social
+   * account (the Builtiz account's id for the test network), so a slow send on LinkedIn never holds back a
+   * Bluesky post due at the same minute (One post to several accounts, 24 Nov 2026).
    * With `executor`, the job is written on the caller's connection, so it
    * commits or rolls back with the caller's transaction.
    */
-  schedulePublish(postId: string, accountId: string, at: Date, executor?: SqlExecutor): Promise<string | null>;
+  schedulePublish(postId: string, lane: string, at: Date, executor?: SqlExecutor): Promise<string | null>;
   /** Queues a read-only check of an unconfirmed post. Safe to send twice. */
   scheduleCheck(postId: string, at: Date, executor?: SqlExecutor): Promise<string | null>;
   startPublishWorker(handler: PublishHandler): Promise<void>;
@@ -64,7 +66,7 @@ export interface QueueOptions {
 
 /** Heartbeat, expiry and the 5-minute ceiling for publish jobs. */
 const PUBLISH_SETTINGS = {
-  policy: 'singleton', // one active job per singletonKey (the account), enforced by a unique index
+  policy: 'singleton', // one active job per singletonKey (the post's lane: its social account), enforced by a unique index
   // A run that throws, or whose worker lost it (it died, or the database handed out the job after
   // the worker had stopped waiting for the reply), runs again after 5, 10, then 20 s. A repeat is
   // harmless: the post's claim lets only one run reach the network. A "not sent" outcome does not
@@ -195,10 +197,10 @@ export async function createQueue(connectionString: string, options: QueueOption
     async stop() {
       await boss.stop({ graceful: true, timeout: STOP_TIMEOUT_MS });
     },
-    async schedulePublish(postId, accountId, at, executor) {
+    async schedulePublish(postId, lane, at, executor) {
       return boss.send(PUBLISH_QUEUE, { postId } satisfies PublishJobData, {
         startAfter: at,
-        singletonKey: accountId,
+        singletonKey: lane,
         ...(executor ? { db: executor } : {}),
       });
     },

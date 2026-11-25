@@ -39,7 +39,7 @@ Every message about a post uses one of these, word for word:
 | Some networks posted | Posted on {posted}. Not posted on {notPosted}. |
 | Posted | Posted on {network}. (with a link to the post) |
 | Not known yet | We don't know yet. We are checking with {network}. |
-| An edit came too late | The earlier version was posted. Your changes were not. |
+| An edit came too late | The earlier text was posted. Your changes were not. |
 
 ## Tone
 
@@ -65,6 +65,7 @@ Every message about a post uses one of these, word for word:
 | Untitled post | A scheduled, posted or failed post with no title | Untitled draft (once it is a post) |
 | Edited · post not updated | A scheduled post whose text was edited after it was scheduled. The post still has the old text until the person presses Update post | Changes not in the post yet, unapplied, pending changes |
 | Saving…, Saved, Not saved yet | Whether Builtiz has the draft's newest text | synced, stored, autosaved |
+| Offline, Offline · not saved yet | The browser has no connection: with nothing unsaved (a peach pill), or with text only this browser has (a rose pill) | disconnected, no network, connection lost |
 | Delete draft, Keep draft | Remove a draft from the person's drafts, or leave it | discard, remove, trash |
 | Post | An approved item with a time. "The X version" is its text for X | target, job, tweet |
 | post (verb) | Put it on a network | publish, go out, go live, send |
@@ -79,6 +80,7 @@ Every message about a post uses one of these, word for word:
 | On hold | Waiting, for a reason we always name: "On hold: X needs reconnecting" | held, blocked |
 | Paused by you, Builtiz paused posting | Always say who paused | "paused" alone |
 | Canceled | Will not post. "Cancel" is only for posts and plans | aborted |
+| Unschedule | From the open post's own bar, and its "…" menu while a post waits: the waiting post back to a draft, words and accounts kept (the same action as "Move to drafts", decided 25 Nov) | deschedule, cancel schedule |
 | Try again, Edit and try again | Do it again, with or without a change | retry |
 | Reconnect | Sign in to the network again so Builtiz can post | reauthorize, refresh |
 | Posting times | Weekly times when Builtiz posts, a few minutes after the hour | slots |
@@ -119,12 +121,99 @@ Every message about a post uses one of these, word for word:
 - **Waiting:** a verb ending in "…" ("Reading your page…"). After 10 seconds, say how long it usually takes and that the person can leave.
 - **Empty:** what will appear here, and one way to start. Never fake data.
 - **Confirmation:** a question that names the action and the count, one sentence on what happens, and buttons that name both choices ("Cancel post", "Keep post"). Never "OK", "Yes", "Submit" or a bare "Cancel". When it can't be undone, say "You can't undo this."
-- **Toast with Undo:** one sentence, Undo, and at most one more action ("Write another"). Undo stays at least 10 seconds and, once the activity log exists, is also there.
+- **Message (toast):** one sentence, or two, in one of five tones: done (a change with Undo), worked, news, do this first (the press did nothing: say what to do, as in "Choose where this posts. Nothing was scheduled."), failed ("Builtiz couldn't …", stays until closed). At most Undo and one more action ("Write another", "Try again"). Undo stays at least 10 seconds, 30 for a post, and, once the activity log exists, is also there.
+- **Notice after a failed save goes through:** "Saved. Builtiz has your newest text." (green, "Saved." in bold). A rose notice puts its first sentence in bold.
 - **Banner:** at most 2 sentences and 1 button. It says what stopped and whether posts are safe.
 - **Limit:** the number used, the reset date, every way forward, and "Not now".
 - **Email:** the subject has at most 50 characters, states the fact and holds no draft text. The first sentence repeats the fact, says whether anything was posted, and gives the time with its city.
 - **API and MCP answers:** a person often reads these through an AI assistant. The first sentence states the result in plain words, including whether anything was posted or scheduled. A second sentence may name a field for developers, in backticks: "Send `publishAt` as a date and time." Codes stay in their own fields.
 - **Text Builtiz writes with AI:** the prompt carries these rules and the list below. Drafts follow the person's voice instead.
+
+## One post to several accounts
+
+Added 24 Nov 2026. One post can go to several social accounts. To the person it is still one post, with a row per account. The words below live in `apps/web/lib` (`network-words.ts`, `schedule-actions.ts`, `post-rows.ts`, `post-targets.ts`, `composer-time.ts`, `social-accounts.ts`).
+
+| Say | Means | Never say |
+| --- | --- | --- |
+| Shared words | The words every chosen network posts, unless it has its own | base text, default copy |
+| Bluesky version, "Bluesky has its own words" | A network's own words for this post (the glossary's "version") | override, variant |
+
+| Where | Words |
+| --- | --- |
+| The one line under the words (replaced the counter per network, 25 Nov) | 33 left · Bluesky is the shortest · 33 left on Bluesky · 12 over on Bluesky · See the fixes · Too long for 2 networks · See the fixes · On a network's tab: 298 left on Bluesky · Nothing chosen: Choose where this posts to see how much room is left. |
+| Tab line over the words (always there with 2 or more connected networks; 1 network: no tabs) | Shared words (with "1 network" once a version exists) · Bluesky (with "12 over") · beside it: Every network posts these · + Own words for a network (narrow: Own words) opens: Write a Bluesky version |
+| The rail beside the words: its two sides | Posting to · Preview (group named "This side shows") · once a post has gone out and cannot change: Posted to, without All, None or saved choices |
+| The count, two lines (Posting to) | 2 accounts on 2 networks · 2 accounts on Bluesky · @name on Bluesky · Nowhere yet · second line: 1 left out (for screen readers: "1 left out. Show why" / "Hide why") · All 2 networks (one network: All accounts) · None · Nothing chosen is said one way: the state "Nowhere yet", and every ask starts "Choose where this posts" |
+| A network's mark (a checkbox; its state for screen readers and in the line under the marks) | Bluesky · 288 left · 12 over · its version is empty · needs reconnecting · own words · 1 of 2 accounts · Off · 2 accounts · under the name: 12 over · No words · Reconnect · count: 1/2 ("Bluesky: 1 of 2 accounts are on. Choose accounts") · Shift-click for several. (4 or more networks; with a mouse or pen: Drag or Shift-click for several.) |
+| A network's accounts, under the marks | 1 of 2 · Off · Only Bluesky · Close Bluesky · This post will not go to Bluesky. Choose an account to add it. · Bluesky posts the shared words, with 288 left. [Write a Bluesky version] · Bluesky has its own words, with 298 left. [Edit them] · [Use the shared words again] · 288 left on Bluesky. · See how it looks on Bluesky |
+| Left-out list, under the marks | Left out · 1 network · This network is chosen, but this post will not go there. / These networks are chosen, but this post will not go there. · [Post without it / Post without them] · each network's sentence (as the main button's) and its fix: Write a Bluesky version · Edit the Bluesky version · Use the shared words again · Nothing is left out now. |
+| Saved choices, under the count (chips; group "Saved choices") | Last post (tooltip: The same as your last post · 2 accounts on 2 networks) · each saved choice by its name (tooltip: Launch · Saved choice · 3 accounts on 2 networks) · beside All and None: Save this choice (tooltip: Name these accounts. One press chooses them again.) · while a saved choice is chosen: a × on its chip (named "Delete saved choice: Launch"; tooltip: Delete saved choice) |
+| Naming a saved choice (an inline field, 24 characters) | Name this choice (a visible label) · Type a name first. · [Save choice] · Close · the API's own refusal (a name another choice has, the limit) as it says it · Builtiz couldn't save this choice. Nothing was changed. |
+| After a saved choice, with Undo | This post now goes to 3 accounts on 2 networks. · This post now goes to 2 accounts on 2 networks, the same as your last post. · worked (green tick): Saved as Launch. One press chooses these accounts again. · Deleted the saved choice Launch. · stays until closed: Builtiz couldn't delete this choice. It is still saved. |
+| A drag across the marks, with Undo | 2 networks added. This post now goes to 3 accounts on 2 networks. · This post will not go to 2 networks. |
+| Search in the rail (6 or more accounts and saved choices; ⌘K or Ctrl K) | Find a network or an account ("Find a network, an account or a saved choice") · ⌘K / Ctrl K · Clear · Results · Bluesky · Network · 1 of 2 on / 2 accounts · @name · Bluesky · Launch · Saved choice · 3 accounts on 2 networks · Nothing matches “lin”. · for screen readers: 1 result / 3 results |
+| The link card in the Preview (a network that shows link cards, once typing stops) | the page's picture, its site (example.com) and its title; nothing when the page gives none |
+| The link preview API's refusals (the web shows no card) | Builtiz couldn't read this page, so there is no link preview. · Builtiz is reading many pages right now, so there is no link preview. Try again in 1 minute. |
+| The date's month, said to screen readers per day | Wed, Nov 25, today · Thu, Nov 26, has a post · Fri, Nov 27, chosen |
+| An account to reconnect (red, not left out: its post waits on hold) | Bluesky needs reconnecting, so its post will wait on hold until you reconnect. |
+| After a change in the rail, with Undo | This post will not go to Bluesky. · This post will not go to 2 networks. · This post now goes to 2 accounts on 2 networks. · This post now goes to LinkedIn only. · This post goes nowhere yet. · For screen readers only, when a network is turned on: Bluesky is on this post. Posting to 2 accounts on 2 networks. |
+| Rail, loading / did not load / nothing connected | Loading your social accounts… · Social accounts did not load · Builtiz couldn't load your social accounts. Your words are saved. Nothing was changed. [Try again] · No social account yet · Connect one so Builtiz can post there. You can write first. · Under the words meanwhile: Your words are saved as you type. · (did not load) Your words are saved as you type. Scheduling waits until your social accounts load. |
+| The line between the words and the rail (a separator) | Width of the words and of Posting to · Words 880 pixels wide, Posting to 360 · after Enter or a double-click: Posting to is back to its usual width. |
+| Preview, in the rail (one network at a time) | Preview on (group) · All · Phone · Computer ("Show it as on") · Bluesky · as @name · Bluesky: show it larger · The words show here as you write. · Choose where this posts to see how it looks there. [Choose in Posting to] · One network: Choose an account above to see how this post looks there. · This looks close to Bluesky. It is not Bluesky's own screen. |
+| Phone layout: the rail folded to one line over the words (a press opens a sheet) | Posting to · 3 accounts on 2 networks · Posting to · 1 left out (rose) · +2 (more networks than the 3 marks) · nothing connected: No social account yet · Connect one to post · while loading: Loading your social accounts… · Social accounts did not load |
+| Phone layout: the sheets | Where this post goes (read, not shown) [Done] · the button beside the line: Preview · its sheet: Preview [Back to the words] |
+| Write's list folded beside an open draft (under 1600 px) | Drafts 3 › Launch day (the list the item is in: Drafts · Scheduled · Posted · Failed, then its count, then the title; no title: Untitled draft · Untitled post · New post) · the list over the draft: Your drafts and posts · opened from the Calendar: Calendar (the way back) |
+| Mark on a network with its own words | Bluesky has its own words |
+| "Use the shared words again" (at once, no question: Undo puts the exact words back) | Bluesky uses the shared words again. [Undo] |
+| Main button (the one count of networks, never more than one name; 25 Nov) | Schedule on 2 networks · Schedule on Bluesky (one network, however many of its accounts) · Post now on 2 networks (in the check). The quiet button beside it stays "Post now". Nothing connected where one can be: Connect a social account (no Post now). While changing the time: Keep this time · Update post |
+| Beside the date and time, two short lines | Tomorrow · Los Angeles time · Today · In 3 days · Your next posting time with no post · [Next open time: Wed, 1:05 PM] · Scheduled now for Wed, Nov 25, 9:05 AM (changing the time) · edited: This post will still be posted with the old text. Press Update post to use your edits. [Unschedule] · the date field's name: Date (each day: Wed, Nov 25, has a post, chosen) |
+| The check before Schedule and Post now (a dialog; decided 25 Nov) | Schedule on 2 networks? · 2 accounts post on Wed, Nov 25 at 9:05 AM (Los Angeles time). · Post now on Bluesky? · 1 account posts in 15 seconds. You can cancel until then. · Goes to · 2 networks (rows: Bluesky, its accounts, own words) · Left out · 1 network [See the fixes] (rows: LinkedIn, 12 over) · Nothing is left out. · [Keep editing] [Schedule on 2 networks / Post now on Bluesky] · while it sends: Scheduling… / Posting… |
+| The settled bar, after Schedule or Post now (no message; decided 25 Nov) | Scheduled for Wed, Nov 25, 9:05 AM on Bluesky and LinkedIn · Los Angeles time · [Change the time] · [Unschedule] [See it on the Calendar] [Write another] · Posting on Bluesky in 12 seconds (in 1 second) · Nothing is posted yet. · [Cancel post] · Posting on Bluesky now · Posted on Bluesky and LinkedIn · Just now · three networks or more: on 3 networks · header pill: Scheduled · Wed, Nov 25, 9:05 AM · Posting now · Posted · read aloud once: Scheduled for Wed, Nov 25, 9:05 AM (Los Angeles time) on Bluesky. Unschedule is in the bar. · Posting on Bluesky in 15 seconds. Cancel post is in the bar. |
+| After Unschedule and Cancel post (Unschedule is Move to drafts: the post is a draft again, words and accounts kept) | Unscheduled. Nothing was posted. [Undo] (then any account that stayed, as after Move to drafts) · Canceled. Nothing was posted. |
+| Main button with no words yet (no line shows; told to screen readers, and a press takes the keyboard to the words) | Write something first. |
+| Main button, no account chosen | Choose where this posts |
+| A chosen account left out (once per network) | Bluesky is 12 characters over, so this will not post there. · The Bluesky version is empty, so this will not post there. |
+| Press with nothing chosen | Choose where this posts. Nothing was scheduled. |
+| Press when every chosen account has a post already | This post is already scheduled or posted on every account you chose. Nothing was changed. |
+| A failed row | Try again on LinkedIn, and under it: The Bluesky post will not be posted again. |
+| The whole post | Partly posted · Posted on Bluesky. Not posted on LinkedIn. |
+| After Move to drafts, for accounts that stayed (by why) | Moved to drafts. LinkedIn was already posting, so its post was not moved. · LinkedIn already posted it, so its post was not moved. · LinkedIn did not post, so its post stays in Failed. |
+| After Update post or Change time | LinkedIn was already posting, so its post keeps its words. · …keeps its time. Several: "Bluesky and LinkedIn were already posting, so their posts keep their time." Two accounts on one network: "Bluesky (@a)" |
+| Change time, an account the API refused or that got no answer | LinkedIn was not moved. {the API's sentence} · LinkedIn was not moved. Builtiz did not answer. Try again. |
+| An Undo that worked for some accounts only | Builtiz couldn't undo this for every account. Open the post to schedule the ones that are missing. · Builtiz couldn't change the time back on every account. Open the post to check each time. |
+| The line under the date and time, only for the date that time falls on | Earliest 2:05 PM |
+| The bar over the open post (wide windows) | New post · Draft · Post |
+| A list or a Calendar range whose last read failed | Builtiz couldn't check these posts. They may be out of date. |
+| Account chips (a group named for screen readers) | Post to |
+| Tabs over the words, once a network has its own (named "Words for") | Shared words · Bluesky |
+| The post pane's rows (named for screen readers) | Where this post goes |
+| Disconnect LinkedIn | Open "Permitted services" on LinkedIn (LinkedIn's own page, quoted as LinkedIn names it) |
+| While the browser goes to LinkedIn, told to screen readers too | Opening LinkedIn… |
+| Account chips, a chip whose account's post still waits, pressed: that account comes off at once, with Undo | This post will not go to LinkedIn. [Undo] |
+| Account chips, a chip whose account is posting or posted it, pressed | LinkedIn is posting this now. · This post is already on LinkedIn. |
+| Account chips, said to screen readers with a chip that has a post | scheduled, press to take it off · posting now · posted |
+| Over a network's own words | Bluesky posts these words, not the shared words. [Use the shared words again] |
+| Told to screen readers when the words pass a limit, and when they fit again | The words are too long for Bluesky. · The words fit every network now. |
+| Preview, one per chosen account | Preview · …see more (LinkedIn's fold) · Over the Bluesky limit, not posted: (for screen readers, before the words past 300) |
+| Post pane, a chosen account with no post yet | While a post waits: Not scheduled on this account [Schedule on LinkedIn] · Scheduling… · Otherwise (it posts at once): Not posted on this account [Post now on LinkedIn] · Posting… |
+| Post pane, a waiting account with edits not in its post | Edited · post not updated (the one Update post is the main button) |
+| After Schedule on several accounts, with Undo (from a list, the Calendar or Add to this post; the open post's own press settles its bar instead, unless a post went on hold) | Scheduled for Tue, Nov 24, 5:00 PM (Los Angeles time) on Bluesky and LinkedIn. · The LinkedIn post is on hold until you reconnect LinkedIn. It then posts on … · then each account left out, as its line said |
+| After Post now on several accounts, with Undo (as above) | Posting on Bluesky and LinkedIn in 15 seconds. · The LinkedIn post is on hold until you reconnect. |
+| Over posts about to be posted | The settled bar's count: Posting on Bluesky and LinkedIn in 12 seconds. [Cancel post] ("Don't post" until 25 Nov) |
+| Drop dialog on the Calendar | This will post on Bluesky. · LinkedIn needs reconnecting, so its post will wait on hold until you reconnect. |
+| Drop dialog, a network with its own words | LinkedIn posts its own words: (then those words) |
+| Drop dialog, no chosen account can take the draft | each left-out line, and [Open draft] (Schedule stays neutral) |
+| A Calendar block or list row on more accounts than fit | +2 (the names in the title, and for screen readers) · its "…" is named "More for {title} on Bluesky (@a) and LinkedIn" |
+| A Calendar block of the accounts that did not post, beside ones that did | Posted on Bluesky. Not posted on LinkedIn. |
+| API, moving a post to an account the post is already on | This post is already on that account. Nothing was changed. |
+| API, versions it cannot read | Builtiz couldn't read the versions. Send `versions` as an object with a network's words, like `{ "bluesky": "…" }`, or `null` to use the shared words. Nothing was saved. |
+| A post on hold, or posting, with words newer than its own | This post is on hold with its earlier text. Your changes are not in it. · Builtiz is posting the earlier text. Your changes were not added. |
+| Save state of a waiting post with edits not in it | Edited · post not updated ("Edits saved · post not updated" until 25 Nov) |
+| Header of an open draft, offline | Offline · Offline · not saved yet |
+| Notice, a save failed while offline | You are offline, so this draft is not saved yet. Your text is kept in this browser. Builtiz saves it when you are back online. |
+| Notice, a failed save went through | Saved. Builtiz has your newest text. |
+| Copy to a new draft did not work | Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again. |
+| API, a list of accounts with one not connected | One of those social accounts is not connected. Nothing was saved. · …Nothing was scheduled. |
 
 ## Before you open a pull request
 

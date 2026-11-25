@@ -7,6 +7,7 @@ import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request, Response } from 'express';
 import { DraftsController } from './drafts.controller.js';
 import { HealthController } from './health.controller.js';
+import { LinkPreviewsController } from './link-previews.controller.js';
 import type { Networks } from './networks/social-accounts.js';
 import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
@@ -14,6 +15,7 @@ import { readBody } from './request-body.js';
 import { CLIENT_ADDRESS_HEADER, type SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { SignInController } from './sign-in/sign-in.controller.js';
+import { SavedChoicesController } from './saved-choices.controller.js';
 import { SocialAccountsController } from './social-accounts.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
 import type { Mailer } from './sign-in/mailer.js';
@@ -37,7 +39,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, PostsController, DraftsController, SignInController, SocialAccountsController],
+      controllers: [HealthController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },

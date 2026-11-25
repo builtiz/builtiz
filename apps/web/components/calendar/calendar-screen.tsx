@@ -30,20 +30,20 @@ import {
   type CalendarView,
   type Drop,
 } from '../../lib/calendar-dates';
-import { readDroppedDraft, scheduleDropped, type DroppedDraft } from '../../lib/calendar-moves';
-import { placeAtPress } from '../../lib/schedule-actions';
+import { readDroppedDraft, scheduleDropped, targetsChanged, type DroppedDraft } from '../../lib/calendar-moves';
 import { reloadRange, useCalendarRange } from '../../lib/calendar-store';
 import { readDraft } from '../../lib/drafts-api';
 import { ownedBy } from '../../lib/owned-work';
 import { firstShown, focusPost } from '../../lib/focus';
-import { actionsFor, alreadyScheduled, moveOnCalendar, moveToDraftsWithUndo, scheduled, changeTimeWithUndo } from '../../lib/post-actions';
-import { failedToRead, loadPosts, usePostCounts, usePosts } from '../../lib/posts-store';
+import { actionsFor, alreadyScheduledAll, changeWholeTimeWithUndo, moveOnCalendar, moveWholeToDraftsWithUndo, scheduledAll, changeTimeWithUndo } from '../../lib/post-actions';
+import { groupMove } from '../../lib/post-groups';
+import { dropChoice } from '../../lib/post-targets';
+import { failedToRead, loadPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../../lib/posts-store';
 import { timesInWords } from '../../lib/schedule-times';
 import { browserStorage } from '../../lib/kept-text';
-import { readChoices } from '../../lib/social-account-choice';
-import { ACCOUNTS_NOT_READ, chosenAccount, connectedOf, testNetworkNote } from '../../lib/social-accounts';
+import { readLastSet } from '../../lib/social-account-choice';
+import { ACCOUNTS_NOT_READ, connectedOf, PLACE_CHANGED, testNetworkNote } from '../../lib/social-accounts';
 import { socialAccountsRead, useSocialAccounts } from '../../lib/social-accounts-store';
-import type { SocialAccount } from '@builtiz/contracts';
 import { theSession } from '../../lib/session-store';
 import { ensureZone, useTimeZone } from '../../lib/time-zone';
 import { failureToast, say } from '../../lib/toasts';
@@ -60,7 +60,7 @@ import { CalendarActionsContext, type CalendarActions } from './calendar-actions
 import { DropDialog } from './drop-dialog';
 import { DraftsSheet, DraftsTray } from './drafts-tray';
 import { MonthView } from './month-view';
-import { PostPanel } from './post-panel';
+import { PostPanel, preloadComposer } from './post-panel';
 
 /** One empty list for every day without posts, so a day is not drawn again for nothing. */
 const NO_POSTS: PostSummary[] = [];
@@ -93,6 +93,11 @@ export function CalendarScreen() {
   const tz = zone.shown;
   const now = useNow();
   const today = dayOf(now, tz);
+  // The panel's composer is fetched once the Calendar has drawn, so a post opens at once without weighing on its first paint.
+  useEffect(() => {
+    const idle = window.requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 1));
+    idle(() => preloadComposer());
+  }, []);
   const first = useMemo(() => firstWeekday(), []);
   const [remembered] = useState(() => rememberedView(storage(), zone.account));
   const address = readAddress(params.toString(), today, remembered);
@@ -142,20 +147,10 @@ export function CalendarScreen() {
     if (failedToRead([...shown.posts, ...upcoming.posts], known, askedFailed.current).length > 0) loadPosts('failed', true);
   }, [failedList, shown.posts, upcoming.posts]);
 
-  /** `account`: the social account the dropped draft will post on, read with the draft; null is the test network. */
-  const [dropping, setDropping] = useState<{ at: number; draft: DroppedDraft | null; problem: string | null; account: SocialAccount | null } | null>(null);
+  /** `ids`: the dropped draft's own set of social accounts, as read with it, so the press can check where it goes now. */
+  const [dropping, setDropping] = useState<{ at: number; draft: DroppedDraft | null; problem: string | null; ids: string[] } | null>(null);
   const social = useSocialAccounts();
   const socialAccounts = social.accounts;
-  // The social accounts were read again while the dialog is open (a refusal reads them, a connect changes them):
-  // the dialog names where the draft goes now, so the next press sends it where the dialog says.
-  useEffect(() => {
-    if (social.status !== 'ready') return;
-    setDropping((open) => {
-      if (!open?.draft || social.owner !== zone.account) return open;
-      const account = chosenAccount(social.accounts, readChoices(browserStorage(), social.owner), open.draft.id);
-      return (account?.id ?? null) === (open.account?.id ?? null) && account?.state === open.account?.state ? open : { ...open, account };
-    });
-  }, [social, zone.account]);
   const connectedCount = connectedOf(socialAccounts).length;
   /** The post the drop dialog scheduled: the keyboard goes to its card when the dialog closes. */
   const scheduledFromDrop = useRef<string | null>(null);
@@ -165,12 +160,21 @@ export function CalendarScreen() {
       if (item.kind === 'post') {
         const plan = planMove(item.post, target, tz, pressNow);
         // A drop on its own day is not a failure: one plain sentence says what to do instead.
-        if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void say(plan.message) : failureToast(plan.message);
-        if (plan.kind === 'move') void moveOnCalendar(item.post, plan.at, tz, zone.account);
+        if (plan.kind === 'refuse') return plan.message === SAME_DAY ? void say(plan.message, { tone: 'first' }) : failureToast(plan.message);
+        if (plan.kind !== 'move') return;
+        // A block of several accounts moves every account still waiting in it, and names any that stayed.
+        const rows = item.group ?? [item.post];
+        if (rows.length > 1) {
+          // Every account still waiting moves; the rest stay and are named (lib/post-groups.ts `groupMove`).
+          const { move, stay } = groupMove({ rows });
+          void changeWholeTimeWithUndo([...move, ...stay], plan.at, tz, zone.account, 'moved').then((problem) => {
+            if (problem) failureToast(problem);
+          });
+        } else void moveOnCalendar(item.post, plan.at, tz, zone.account);
         return;
       }
       const at = draftDropTime(target, tz, pressNow, taken);
-      setDropping({ at, draft: null, problem: null, account: null });
+      setDropping({ at, draft: null, problem: null, ids: [] });
       // Bound to the account the drag began under: an answer that arrives after someone else signed in is never shown.
       const owner = zone.account;
       const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { read: (id: string) => readDraft(id, owner) });
@@ -179,11 +183,13 @@ export function CalendarScreen() {
         const read = await socialAccountsRead();
         if (!theSession().stillSignedInAs(owner)) return;
         if (!read) return setDropping((open) => (open && open.at === at ? { ...open, problem: ACCOUNTS_NOT_READ } : open));
-        // The account this draft was set to in its chip, else where a new post starts: the same rule as the composer's.
-        const account = chosenAccount(read.accounts, readChoices(browserStorage(), owner), item.id);
-        const result = await readDroppedDraft((id) => api.read(id), flushOpenDraft, item.id, account);
+        let ids: string[] = [];
+        const result = await readDroppedDraft((id) => api.read(id), flushOpenDraft, item.id, (draft) => {
+          ids = draft.socialAccountIds;
+          return { chosen: dropChoice(draft.socialAccountIds, readLastSet(browserStorage(), owner), read.accounts), connected: connectedOf(read.accounts).length };
+        });
         if (!theSession().stillSignedInAs(owner)) return;
-        setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value, account } : { ...open, problem: result.message }) : open));
+        setDropping((open) => (open && open.at === at ? (result.ok ? { ...open, draft: result.value, ids } : { ...open, problem: result.message }) : open));
       })();
     },
     [taken, tz, zone.account],
@@ -203,25 +209,26 @@ export function CalendarScreen() {
     } catch {
       return say("Builtiz couldn't save your time zone, so nothing was scheduled. Try again.");
     }
-    // A post never goes somewhere the dialog did not name: the same rule as the composer's press, in plain code.
+    // A post never goes somewhere the dialog did not name: the accounts are read again, and when they are not the
+    // ones it named, nothing is sent and the dialog names where it would go now (lib/calendar-moves.ts `targetsChanged`).
     const read = await socialAccountsRead();
     if (!theSession().stillSignedInAs(owner)) return;
     if (!read) return say(ACCOUNTS_NOT_READ);
-    const press = placeAtPress({ shown: { id: asked.account?.id ?? null, state: asked.account?.state }, post: null, accounts: read.accounts, choices: readChoices(browserStorage(), owner), draftId: asked.draft.id });
-    if (!press.ok) {
-      // The dialog now names where it would go, for the next press.
-      return setDropping((open) => (open && open.at === asked.at && open.draft === asked.draft ? { ...open, account: press.place, problem: press.message } : open));
+    const chosen = dropChoice(asked.ids, readLastSet(browserStorage(), owner), read.accounts);
+    const connected = connectedOf(read.accounts).length;
+    if (targetsChanged(asked.draft.chosen, chosen) || (asked.draft.connected === 0) !== (connected === 0)) {
+      return setDropping((open) => (open && open.at === asked.at && open.draft === asked.draft ? { ...open, draft: { ...asked.draft!, chosen, connected }, problem: PLACE_CHANGED } : open));
     }
-    const result = await scheduleDropped(actionsFor(owner), asked.draft, asked.at, press.place);
+    const result = await scheduleDropped(actionsFor(owner), asked.draft, asked.at);
     if (!result.ok) return say(result.message);
-    if (result.value.existed) alreadyScheduled(result.value.post, accountZone, owner);
-    else scheduled(result.value.post, accountZone, owner);
-    scheduledFromDrop.current = result.value.post.id;
+    if (result.value.existed) alreadyScheduledAll(result.value.posts, owner);
+    else scheduledAll(result.value.made, result.value.posts, accountZone, owner, { left: result.value.left });
+    scheduledFromDrop.current = result.value.made[0]?.id ?? null;
     setDropping((open) => (open && open.at === asked.at ? null : open));
   }, [dropping, zone.account, zone.saved]);
 
   // A card's "…" menu: Change time in the schedule sheet, and Move to drafts with Undo.
-  const [moving, setMoving] = useState<PostSummary | null>(null);
+  const [moving, setMoving] = useState<PostSummary[] | null>(null);
   // A post opens over the Calendar, in a panel the address names. The Calendar behind it stays as it was.
   const panel = readPanel(params.toString());
   const plain = addressOf(view, date);
@@ -275,9 +282,9 @@ export function CalendarScreen() {
     () => ({
       postHref: (draftId) => panelAddress(view, date, { kind: 'post', draftId }),
       newHref: (at) => panelAddress(view, date, { kind: 'new', at }),
-      changeTime: (post) => setMoving(post),
+      changeTime: (rows) => setMoving(rows),
       moveToDrafts: (post, next) =>
-        void moveToDraftsWithUndo(post.id, zone.account).then((moved) => {
+        void moveWholeToDraftsWithUndo(post.draftId, zone.account).then((moved) => {
           // The card is gone: the keyboard stays in its day, on the next item.
           if (moved) requestAnimationFrame(() => next?.focus());
         }),
@@ -286,10 +293,9 @@ export function CalendarScreen() {
   );
   const confirmMove = useCallback(
     async (at: number): Promise<string | null> => {
-      if (!moving) return null;
-      const problem = await changeTimeWithUndo(moving, at, tz, zone.account);
-      if (problem) return problem;
-      return null;
+      if (!moving?.[0]) return null;
+      // One account alone keeps the single move (with its own guard); a block moves every account still waiting.
+      return moving.length === 1 ? changeTimeWithUndo(moving[0], at, tz, zone.account) : changeWholeTimeWithUndo(moving, at, tz, zone.account);
     },
     [moving, tz, zone.account],
   );
@@ -301,7 +307,7 @@ export function CalendarScreen() {
   const status = [
     empty ? emptyWords(view, days, today) : null,
     !shown.complete ? 'These days hold more posts than Builtiz shows at once. Open a day to see all of its posts.' : null,
-    shown.stale ? "Builtiz couldn't check these just now. They may be out of date." : null,
+    shown.stale ? OUT_OF_DATE : null,
   ].filter(Boolean);
 
   return (
@@ -324,9 +330,15 @@ export function CalendarScreen() {
           </div>
         )}
         {/* Read when it changes, so a person who moves by keyboard hears which days are shown. Pressed, it jumps to any date. */}
-        <h2 aria-live="polite" className="min-w-0 text-title font-bold tracking-[-0.01em]">
-          <JumpToDate title={title} date={date} onGo={(day) => go(view, day)} />
-        </h2>
+        {/* The range, and beside it the time zone its times are in. */}
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <h2 aria-live="polite" className="min-w-0 text-title font-bold tracking-[-0.01em]">
+            <JumpToDate title={title} date={date} onGo={(day) => go(view, day)} />
+          </h2>
+          <Link href="/settings" data-slot="quiet-link" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" aria-label={`${timesInWords(tz)}. Change it in Settings`}>
+            {timesInWords(tz)}
+          </Link>
+        </div>
         <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 sm:ml-auto sm:w-auto">
           <TabsList aria-label="View" className="w-full sm:w-auto">
             {(Object.keys(VIEW_WORDS) as CalendarView[]).map((name) => (
@@ -335,9 +347,6 @@ export function CalendarScreen() {
               </TabsTrigger>
             ))}
           </TabsList>
-          <Link href="/settings" data-slot="quiet-link" className="text-ink-secondary underline-offset-4 hover:text-foreground hover:underline" aria-label={`${timesInWords(tz)}. Change it in Settings`}>
-            {timesInWords(tz)}
-          </Link>
           {tray ? (
             <Button variant="secondary" className="xl:hidden" onClick={() => setDraftsOpen(true)}>
               <FileText aria-hidden="true" />
@@ -414,7 +423,6 @@ export function CalendarScreen() {
           draft={dropping.draft}
           problem={dropping.problem}
           at={dropping.at}
-          account={dropping.account}
           known={socialAccounts.length}
           zone={tz}
           now={now}
@@ -435,12 +443,12 @@ export function CalendarScreen() {
           onOpenChange={(open) => (open ? undefined : setMoving(null))}
           mode="change_time"
           zone={tz}
-          note={testNetworkNote(moving.network, connectedCount, socialAccounts.length)}
-          current={Date.parse(moving.publishAt)}
+          note={moving[0] ? testNetworkNote(moving[0].network, connectedCount, socialAccounts.length) : null}
+          current={Date.parse(moving[0]?.publishAt ?? new Date().toISOString())}
           onConfirm={confirmMove}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            focusPost(moving.id);
+            if (moving[0]) focusPost(moving[0].id);
           }}
         />
       ) : null}

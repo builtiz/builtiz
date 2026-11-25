@@ -17,7 +17,7 @@ const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`)
  * while it waits. Reconnecting schedules it again if its time is still ahead.
  */
 export const POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed', 'canceled', 'on_hold'] as const;
-/** The states in which a post still belongs to its draft: everything but `canceled`. A draft has at most one such post. */
+/** The states in which a post still belongs to its draft: everything but `canceled`. A draft has at most one such post per social account (and one on the test network). */
 export const LIVE_POST_STATUSES = ['scheduled', 'publishing', 'posted', 'failed', 'unconfirmed', 'on_hold'] as const;
 export type PostStatus = (typeof POST_STATUSES)[number];
 
@@ -67,12 +67,16 @@ export const posts = pgTable(
   (t) => [
     check('posts_status_check', sql`${t.status} in (${oneOf(POST_STATUSES)})`),
     index('posts_status_publish_at_idx').on(t.status, t.publishAt),
-    // Pressing Schedule twice, or in two tabs, makes one post: a draft has at most one post that is not canceled.
-    uniqueIndex('posts_draft_live_idx').on(t.draftId).where(sql`${t.status} <> 'canceled'`),
+    // Pressing Schedule twice, or in two tabs, makes one post per place: a draft has at most one post that is not
+    // canceled per social account, and one on the test network (no social account, read as the zero id here).
+    uniqueIndex('posts_draft_live_idx')
+      .on(t.draftId, sql`coalesce(${t.socialAccountId}, '00000000-0000-0000-0000-000000000000'::uuid)`)
+      .where(sql`${t.status} <> 'canceled'`),
     // The Scheduled and Posted lists: one account's posts by time, then by id so no two tie.
     index('posts_account_publish_at_idx').on(t.accountId, t.publishAt, t.id),
-    // The lists' counts, and the Drafts count, read this index alone (measured: under 1 ms for 10,000 posts).
-    index('posts_account_status_idx').on(t.accountId, t.status),
+    // The lists' counts, and the Drafts count, read this index alone. It carries the draft, so a draft posting to
+    // several accounts is counted once without reading the rows.
+    index('posts_account_status_idx').on(t.accountId, t.status, t.draftId),
     // A social account's waiting posts: put on hold at a disconnect, scheduled again at a reconnect.
     index('posts_social_account_status_idx').on(t.socialAccountId, t.status).where(sql`${t.socialAccountId} is not null`),
   ],
@@ -430,6 +434,50 @@ export const draftTexts = pgTable(
   ],
 ).enableRLS();
 
+/**
+ * A draft's words for one network when they differ from its shared words (`draft_texts`): a version, in the
+ * glossary's sense, a network's wording as people see it. No row: the network posts the shared words. Editing
+ * the shared words never changes a version. Reached only through its draft, which carries the account.
+ */
+export const draftVersions = pgTable(
+  'draft_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    text: text('text').notNull(),
+  },
+  (t) => [
+    check('draft_versions_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
+    check('draft_versions_text_length_check', sql`char_length(${t.text}) <= ${sql.raw(String(DRAFT_TEXT_MAX))}`),
+    uniqueIndex('draft_versions_draft_network_idx').on(t.draftId, t.network),
+  ],
+).enableRLS();
+
+/**
+ * The social accounts a draft is set to post to: the chips ticked in the composer. Not words, so not part of
+ * the draft's revision. Reached only through its draft, which carries the account; deleted with either side.
+ */
+export const draftSocialAccounts = pgTable(
+  'draft_social_accounts',
+  {
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    socialAccountId: uuid('social_account_id')
+      .notNull()
+      .references(() => socialAccounts.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.draftId, t.socialAccountId] }),
+    // Deleting a social account removes its rows here without reading the whole table.
+    index('draft_social_accounts_social_account_idx').on(t.socialAccountId),
+  ],
+).enableRLS();
+
 export type Post = typeof posts.$inferSelect;
 export type NewPost = typeof posts.$inferInsert;
 export type PublishAttempt = typeof publishAttempts.$inferSelect;
@@ -439,3 +487,37 @@ export type AuthUser = typeof authUsers.$inferSelect;
 export type Account = typeof accounts.$inferSelect;
 export type SocialAccountRow = typeof socialAccounts.$inferSelect;
 export type ConnectStartRow = typeof connectStarts.$inferSelect;
+
+/** The longest name a saved choice can have, and how many one account can keep. The API refuses more in plain words. */
+export const SAVED_CHOICE_NAME_MAX = 40;
+export const SAVED_CHOICES_MAX = 20;
+
+/**
+ * A saved choice: a name the person gave to a set of their social accounts in the composer ("Save this choice"),
+ * so one press chooses those accounts again. The caller chooses the id, so saving twice is safe. Each id in
+ * `social_account_ids` was one of the account's own social accounts when it was saved; one that is later
+ * disconnected or removed is left out when the choice is read, and comes back if the account is connected again.
+ */
+export const savedChoices = pgTable(
+  'saved_choices',
+  {
+    id: uuid('id').primaryKey(),
+    /** Whose it is. Deleted with its account. */
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** As the person typed it, trimmed. */
+    name: text('name').notNull(),
+    /** The social accounts it chooses, in the order they were chosen. */
+    socialAccountIds: uuid('social_account_ids').array().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('saved_choices_name_length_check', sql`char_length(${t.name}) between 1 and ${sql.raw(String(SAVED_CHOICE_NAME_MAX))}`),
+    // One name once per account, whatever its capitals.
+    uniqueIndex('saved_choices_account_name_idx').on(t.accountId, sql`lower(${t.name})`),
+    // The list: one account's choices, oldest first.
+    index('saved_choices_account_created_idx').on(t.accountId, t.createdAt, t.id),
+  ],
+).enableRLS();

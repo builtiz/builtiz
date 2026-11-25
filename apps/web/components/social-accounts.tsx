@@ -107,7 +107,7 @@ export function SocialAccountsScreen() {
       const { onHold } = await calls.disconnect(account.id);
       socialAccountDisconnected(account.id, onHold);
       postsChanged();
-      say(disconnectedWords(shownName(account), onHold));
+      say(disconnectedWords(shownName(account), onHold), { tone: 'worked' });
     } catch (problem) {
       // Already gone (disconnected in another tab): the list is read again, and says so by itself.
       if (isGone(problem)) loadSocialAccounts(true);
@@ -141,13 +141,13 @@ export function SocialAccountsScreen() {
   const networks = (
     <ul className="flex flex-col gap-3">
       {offered.map((network: SocialNetwork) => (
-        <li key={network} className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <li key={network} className="flex flex-wrap items-start gap-x-3 gap-y-2">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-ink-secondary">
             <NetworkIcon network={network} className="size-4" />
           </span>
           <span className="flex min-w-0 flex-1 basis-48 flex-col">
             <span className="font-semibold">{RULES[network].name}</span>
-            <span className="text-xs text-ink-secondary">{connectLine(network)}</span>
+            <span className="max-w-[60ch] text-xs text-ink-secondary">{connectLine(network)}</span>
           </span>
           <Button
             variant="secondary"
@@ -167,7 +167,7 @@ export function SocialAccountsScreen() {
     <>
       {/* No blue button here: each network's own Connect is in the list below, and none is the one main action. */}
       <TopBar title="Social accounts" />
-      <div className="mx-auto flex w-full max-w-column flex-col gap-3">
+      <div className="flex w-full max-w-column flex-col gap-3">
         {status === 'ready' && !turnedOn ? (
           <Notice tone="note" role="status">
             {NOT_TURNED_ON}
@@ -217,7 +217,7 @@ export function SocialAccountsScreen() {
           ) : null}
           {status === 'ready' && accounts.length === 0 ? (
             <EmptyState title="No social account connected yet">
-              <p>{turnedOn ? 'You can write and schedule posts first. They will not appear anywhere until you choose a social account for them.' : 'You can write and schedule posts. They will not appear anywhere.'}</p>
+              <p>{turnedOn ? 'Connect one so Builtiz can post there. You can write first.' : 'You can write and schedule posts. They will not appear anywhere.'}</p>
             </EmptyState>
           ) : null}
           {status === 'ready' && accounts.length > 0 ? (
@@ -280,6 +280,13 @@ function DisconnectQuestion({ account, scheduled, onConfirm }: { account: Social
         <AlertDialogDescription>{words.body}</AlertDialogDescription>
         {/* Reconnect is the lighter way when only the app password changed. */}
         {account.state !== 'disconnected' ? <p className="text-body text-ink-secondary">{words.tip}</p> : null}
+        {/* LinkedIn's own page, where Builtiz can be removed on LinkedIn too. */}
+        {words.link ? (
+          <a href={words.link.href} target="_blank" rel="noopener noreferrer" data-slot="quiet-link" className="self-start rounded-sm text-body text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
+            {words.link.label}
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        ) : null}
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel className="pointer-coarse:h-11">{words.keep}</AlertDialogCancel>
@@ -312,7 +319,7 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
         {line ? <span className="mt-0.5 text-xs text-ink-secondary">{line}</span> : null}
       </span>
       <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        {words.needsYou ? <Badge variant="needs-you">{words.state}</Badge> : <span className="text-xs text-muted-foreground">{words.state}</span>}
+        <Badge variant={words.needsYou || soon ? 'needs-you' : account.state === 'connected' ? 'posted' : 'secondary'}>{words.state}</Badge>
         {words.button && canConnect ? (
           <Button variant="secondary" size="sm" data-reconnect className="pointer-coarse:h-11" aria-disabled={going || undefined} aria-label={going ? leavingWords(account.network) : `${words.button} ${shownName(account)}`} onClick={onReconnect}>
             {going ? leavingWords(account.network) : words.button}

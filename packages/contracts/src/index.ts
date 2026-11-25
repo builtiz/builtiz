@@ -12,14 +12,46 @@ export const DRAFT_TEXT_MAX = 10_000;
 export interface Draft {
   id: string;
   title: string;
-  /** The words for the short network family (X, Bluesky), the only family today. People see it as "the short version". */
+  /** The shared words: what every chosen network posts unless it has a version of its own in `versions`. */
   text: string;
+  /** A network's own words, only for networks that have them (a version, in the glossary's sense). Saved with `text`, at the same revision. */
+  versions: DraftVersions;
+  /** The social accounts the draft is set to post to, oldest choice first. Not part of the revision. */
+  socialAccountIds: string[];
   /** Goes up by one on every save. A save names the revision it changes. */
   revision: number;
   createdAt: string;
   updatedAt: string;
-  /** The post approved from this draft, while it is not canceled. Null for a draft that is not scheduled. */
-  post: Post | null;
+  /** The posts approved from this draft that are not canceled, one per social account, oldest first. Empty for a draft that is not scheduled. */
+  posts: Post[];
+}
+
+/** A draft's own words per network. A network missing here posts the shared words. */
+export type DraftVersions = Partial<Record<SocialNetwork, string>>;
+
+/** The answer to Schedule and Post now: every live post of the draft after the press, oldest first. */
+export interface Scheduled {
+  posts: Post[];
+}
+
+/** The answer to Move to drafts for a whole post: what was moved back, and what had already started or posted and so stayed. */
+export interface MovedToDrafts {
+  draftId: string;
+  /** The ids of the posts moved back to drafts. Undo restores each. */
+  canceled: string[];
+  /**
+   * Every live post of the draft that was not moved back, as it is now: posting, checking or posted; failed, when
+   * another post of the draft is posting, checking or posted (it stays in Failed), or while a send whose reply was
+   * lost could still turn out posted; on hold, only in that same case.
+   */
+  kept: Post[];
+}
+
+/** The answer to Update post for a whole post: the posts that took the new words, and those left as they were. */
+export interface UpdatedPosts {
+  updated: Post[];
+  /** Posts that had started or posted, so kept their words. */
+  kept: Post[];
 }
 
 /** A draft as a row in a list. */
@@ -215,8 +247,28 @@ export function isDraft(value: unknown): value is Draft {
     typeof value.revision === 'number' &&
     isText(value.createdAt) &&
     isText(value.updatedAt) &&
-    (value.post === null || isPost(value.post))
+    isVersions(value.versions) &&
+    Array.isArray(value.socialAccountIds) &&
+    value.socialAccountIds.every(isText) &&
+    Array.isArray(value.posts) &&
+    value.posts.every(isPost)
   );
+}
+
+function isVersions(value: unknown): value is DraftVersions {
+  return isRecord(value) && Object.entries(value).every(([network, text]) => isOneOf(SOCIAL_NETWORKS, network) && isText(text));
+}
+
+export function isScheduled(value: unknown): value is Scheduled {
+  return isRecord(value) && Array.isArray(value.posts) && value.posts.every(isPost);
+}
+
+export function isMovedToDrafts(value: unknown): value is MovedToDrafts {
+  return isRecord(value) && isText(value.draftId) && Array.isArray(value.canceled) && value.canceled.every(isText) && Array.isArray(value.kept) && value.kept.every(isPost);
+}
+
+export function isUpdatedPosts(value: unknown): value is UpdatedPosts {
+  return isRecord(value) && Array.isArray(value.updated) && value.updated.every(isPost) && Array.isArray(value.kept) && value.kept.every(isPost);
 }
 
 const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T => typeof value === 'string' && (list as readonly string[]).includes(value);
@@ -409,3 +461,67 @@ export function isDevices(value: unknown): value is Device[] {
 
 /** The API's answer (403, `{ message }`) to a call that did not come through the web app at its own address. */
 export const NOT_THROUGH_THE_APP = 'Builtiz answers this address only through its own app, so nothing was changed.';
+
+/** The longest name a saved choice can have, and how many saved choices one account can keep. */
+export const SAVED_CHOICE_NAME_MAX = 40;
+export const SAVED_CHOICES_MAX = 20;
+
+/**
+ * A saved choice: social accounts the person named in the composer ("Save this choice"), so one press chooses
+ * them again. `socialAccountIds` leaves out a social account that was disconnected since; it may then be empty.
+ */
+export interface SavedChoice {
+  id: string;
+  name: string;
+  /** In the order they were chosen. */
+  socialAccountIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The account's saved choices, oldest first: the order they were saved in, so a chip never moves. */
+export interface SavedChoices {
+  savedChoices: SavedChoice[];
+}
+
+export function isSavedChoice(value: unknown): value is SavedChoice {
+  return (
+    isRecord(value) &&
+    isText(value.id) &&
+    isText(value.name) &&
+    Array.isArray(value.socialAccountIds) &&
+    value.socialAccountIds.every(isText) &&
+    isText(value.createdAt) &&
+    isText(value.updatedAt)
+  );
+}
+
+export function isSavedChoices(value: unknown): value is SavedChoices {
+  return isRecord(value) && Array.isArray(value.savedChoices) && value.savedChoices.every(isSavedChoice);
+}
+
+/** The longest address a link preview is read for. */
+export const LINK_PREVIEW_URL_MAX = 2048;
+
+/**
+ * The card a network shows under a link (a link preview), as the composer shows it. `site` is the address's host
+ * without `www.`. `image` is the page's picture as a `data:` address when it is small enough, else null.
+ */
+export interface LinkPreview {
+  url: string;
+  site: string;
+  title: string;
+  description: string;
+  image: string | null;
+}
+
+export function isLinkPreview(value: unknown): value is LinkPreview {
+  return (
+    isRecord(value) &&
+    isText(value.url) &&
+    isText(value.site) &&
+    isText(value.title) &&
+    isText(value.description) &&
+    (value.image === null || (isText(value.image) && value.image.startsWith('data:image/')))
+  );
+}

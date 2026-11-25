@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readAccountWith } from './current-account';
-import { ACCOUNT_HEADER, createDraft, deleteDraft, listDrafts, restoreDraft, saveDraft } from './drafts-api';
+import { ACCOUNT_HEADER, chooseSocialAccounts, createDraft, deleteDraft, listDrafts, restoreDraft, saveDraft } from './drafts-api';
 
-const draft = { id: 'd1', title: '', text: '', revision: 1, createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z', post: null };
+const draft = { id: 'd1', title: '', text: '', versions: {}, socialAccountIds: [], revision: 1, createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z', posts: [] };
 
 /** Every call made, with the account it named. */
 function watchCalls() {
-  const calls: Array<{ method: string; path: string; account: string | null }> = [];
+  const calls: Array<{ method: string; path: string; account: string | null; body: unknown }> = [];
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
-    calls.push({ method: init?.method ?? 'GET', path, account: new Headers(init?.headers).get(ACCOUNT_HEADER) });
+    calls.push({ method: init?.method ?? 'GET', path, account: new Headers(init?.headers).get(ACCOUNT_HEADER), body: typeof init?.body === 'string' ? JSON.parse(init.body) : null });
     const list = path.startsWith('/api/drafts?') || path === '/api/drafts';
     if (init?.method === 'DELETE') return new Response(null, { status: 204 });
     return new Response(JSON.stringify(list && !init?.method ? { drafts: [], total: 0, next: null } : draft), { status: 200 });
@@ -45,5 +45,24 @@ describe('every drafts call names the account it is meant for', () => {
     const calls = watchCalls();
     await listDrafts();
     expect(calls[0]?.account).toBeNull();
+  });
+});
+
+describe("a draft's versions and social accounts", () => {
+  it('a save sends versions only when it is given them, a cleared one as null', async () => {
+    const calls = watchCalls();
+    await saveDraft('d1', { title: '', text: 'y', revision: 1 }, 'acct-sam');
+    await saveDraft('d1', { title: '', text: 'y', versions: { bluesky: 'b', linkedin: null }, revision: 2 }, 'acct-sam');
+    expect(calls.map((call) => call.body)).toEqual([
+      { title: '', text: 'y', revision: 1 },
+      { title: '', text: 'y', versions: { bluesky: 'b', linkedin: null }, revision: 2 },
+    ]);
+  });
+
+  it('choosing social accounts replaces the whole set with one PUT, and answers the draft', async () => {
+    const calls = watchCalls();
+    const answer = await chooseSocialAccounts('d1', ['s1', 's2'], 'acct-sam');
+    expect(calls).toEqual([{ method: 'PUT', path: '/api/drafts/d1/social-accounts', account: 'acct-sam', body: { socialAccountIds: ['s1', 's2'] } }]);
+    expect(answer.id).toBe('d1');
   });
 });

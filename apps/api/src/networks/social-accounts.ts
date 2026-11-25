@@ -10,7 +10,7 @@ import {
   type Problem,
   type Secrets,
 } from '@builtiz/connectors';
-import { inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
+import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
@@ -136,7 +136,7 @@ export async function saveConnection(
       .set({ status: 'scheduled', problem: null, notBefore: null })
       .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), sql`${posts.publishAt} > now()`))
       .returning({ id: posts.id, publishAt: posts.publishAt });
-    for (const post of again) await queue.schedulePublish(post.id, accountId, post.publishAt, executor);
+    for (const post of again) await queue.schedulePublish(post.id, row.id, post.publishAt, executor);
     const [held] = await tx
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
@@ -409,34 +409,75 @@ export async function readForNewPost(db: Database | TxDatabase, accountId: strin
   return row;
 }
 
+/** Takes a social account off a draft's chosen ones, unless a live post of the draft still goes there. */
+export async function unchooseIfUnused(tx: TxDatabase, draftId: string, socialAccountId: string): Promise<void> {
+  await tx
+    .delete(draftSocialAccounts)
+    .where(
+      and(
+        eq(draftSocialAccounts.draftId, draftId),
+        eq(draftSocialAccounts.socialAccountId, socialAccountId),
+        sql`not exists (select 1 from posts p where p.draft_id = ${draftId} and p.social_account_id = ${socialAccountId} and p.status <> 'canceled')`,
+      ),
+    );
+}
+
 /**
  * "Post them on Bluesky": the account's scheduled posts that go to the test network are set to post on this
- * social account, at their own times. Only posts still scheduled move; the publish job each already has posts it.
+ * social account, at their own times. Only posts still scheduled move. Each gets a job in its new lane, in the
+ * same transaction; the job it had in the old lane finds it claimed, or posts it once.
  */
-export async function adoptTestPosts(db: Database, accountId: string, id: string): Promise<{ kind: 'done'; moved: number; postIds: string[] } | { kind: 'not_found' }> {
+export async function adoptTestPosts(
+  db: Database,
+  queue: Pick<Queue, 'schedulePublish'>,
+  accountId: string,
+  id: string,
+): Promise<{ kind: 'done'; moved: number; postIds: string[] } | { kind: 'not_found' }> {
   const account = await readConnected(db, accountId, id);
   if (!account) return { kind: 'not_found' };
-  const moved = await db
-    .update(posts)
-    .set({ socialAccountId: account.id, network: account.network })
-    .where(and(eq(posts.accountId, accountId), eq(posts.status, 'scheduled'), isNull(posts.socialAccountId)))
-    .returning({ id: posts.id });
-  return { kind: 'done', moved: moved.length, postIds: moved.map((post) => post.id) };
+  return inTransaction(db, async ({ db: tx, executor }) => {
+    const moved = await tx
+      .update(posts)
+      .set({ socialAccountId: account.id, network: account.network })
+      .where(
+        and(
+          eq(posts.accountId, accountId),
+          eq(posts.status, 'scheduled'),
+          isNull(posts.socialAccountId),
+          // A draft already posting to this social account keeps its test post where it is: one live post per account.
+          sql`not exists (select 1 from posts other where other.draft_id = posts.draft_id and other.social_account_id = ${account.id} and other.status <> 'canceled')`,
+        ),
+      )
+      .returning({ id: posts.id, draftId: posts.draftId, at: sql<Date>`greatest(${posts.publishAt}, ${posts.notBefore})` });
+    for (const post of moved) await queue.schedulePublish(post.id, account.id, new Date(post.at), executor);
+    // Each draft moved now goes to this account, as if the person had chosen it.
+    if (moved.length > 0) {
+      await tx.insert(draftSocialAccounts).values(moved.map((post) => ({ draftId: post.draftId, socialAccountId: account.id }))).onConflictDoNothing();
+    }
+    return { kind: 'done' as const, moved: moved.length, postIds: moved.map((post) => post.id) };
+  });
 }
 
 /**
  * Undo of that move: the posts it took go back to the test network, each only while it is still scheduled and
- * still set to this social account. A post that was posted, moved again or put on hold meanwhile stays as it is.
- * `postIds` must be the move's own list: the route takes it only from the sealed value the move answered.
+ * still set to this social account, with a job in the account's own lane. A post that was posted, moved again or
+ * put on hold meanwhile stays as it is. `postIds` must be the move's own list: the route takes it only from the
+ * sealed value the move answered.
  */
-export async function undoAdoptTestPosts(db: Database, accountId: string, id: string, postIds: string[]): Promise<number> {
+export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string, id: string, postIds: string[]): Promise<number> {
   if (postIds.length === 0) return 0;
-  const back = await db
-    .update(posts)
-    .set({ socialAccountId: null, network: 'fake', postKey: null, problem: null, notBefore: null })
-    .where(and(eq(posts.accountId, accountId), eq(posts.socialAccountId, id), eq(posts.status, 'scheduled'), inArray(posts.id, postIds)))
-    .returning({ id: posts.id });
-  return back.length;
+  return inTransaction(db, async ({ db: tx, executor }) => {
+    const back = await tx
+      .update(posts)
+      .set({ socialAccountId: null, network: 'fake', postKey: null, problem: null, notBefore: null })
+      .where(and(eq(posts.accountId, accountId), eq(posts.socialAccountId, id), eq(posts.status, 'scheduled'), inArray(posts.id, postIds)))
+      .returning({ id: posts.id, draftId: posts.draftId, publishAt: posts.publishAt });
+    for (const post of back) {
+      await queue.schedulePublish(post.id, accountId, post.publishAt, executor);
+      await unchooseIfUnused(tx, post.draftId, id);
+    }
+    return back.length;
+  });
 }
 
 /**

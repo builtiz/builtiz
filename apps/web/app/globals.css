@@ -33,6 +33,8 @@
   --accent: #e7e9f0;
   --accent-foreground: #1b1d22;
   --border: #eef0f4;
+  /* The composer's rail beside the words ("Posting to"): a shade off white, so the two sides read apart. */
+  --rail: #fafafc;
   --input: #e7e9f0;
   /* The edge of a field: 3.3 to 1 on white, so a field can be found without its label (WCAG 1.4.11). */
   --input-edge: #8b90a0;
@@ -51,6 +53,12 @@
 
   --radius: 0.625rem; /* 10px: buttons and fields */
   --shadow-card: 0 1px 2px rgba(27, 29, 34, 0.05);
+  /* The bar at the foot of an open post, lifted over the words that scroll under it. */
+  --shadow-bar: 0 -8px 24px -12px rgb(27 29 34 / 0.12);
+  /* The blue main button: a soft edge of its own blue. */
+  --shadow-main: 0 1px 2px color-mix(in srgb, var(--primary) 35%, transparent);
+  /* A message (components/message-card.tsx), floating over the place it speaks about. */
+  --shadow-message: 0 1px 2px rgb(27 29 34 / 0.08), 0 14px 32px -10px rgb(27 29 34 / 0.32);
 }
 
 /* Builtiz is light only. The base components carry `dark:` styles, which would otherwise switch on with the
@@ -76,6 +84,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-border: var(--border);
+  --color-rail: var(--rail);
   --color-input: var(--input);
   --color-input-edge: var(--input-edge);
   --color-ring: var(--ring);
@@ -92,13 +101,17 @@
   /* Sizes with a name. A screen uses these, never a one-off pixel value. */
   --text-body: 0.8125rem; /* 13px: everything unless said otherwise */
   --text-lead: 0.9375rem; /* 15px: headings inside a pane */
-  --text-title: 1.0625rem; /* 17px: a place's name */
+  --text-title: 1.0625rem; /* 17px: a place's name, and the words of a post */
+  --text-display: 1.5rem; /* 24px: the title of an open draft */
+  --text-display--line-height: 2rem;
   --container-column: 42.5rem; /* 680px: one comfortable column of writing */
   --container-card: 22.5rem; /* 360px: the one card of a sign-in screen */
   --spacing-menu: 13.25rem; /* 212px: the side menu */
   --spacing-list: 20rem; /* 320px: the list pane of a place */
   --spacing-tray: 13rem; /* 208px: the drafts tray beside the Calendar */
   --spacing-pane: calc(100dvh - 28px); /* the tallest a pane that stays while the page scrolls can be */
+  --container-compose-split: 52rem; /* 832px: a compose pane this wide puts the rail beside the words (words 480 + rail 320 + the line); narrower, the phone layout (lib/network-rail.ts SPLIT_FROM) */
+  --breakpoint-wide: 100rem; /* 1600px: a window this wide keeps Write's list beside an open draft (lib/draft-list.ts LIST_BESIDE_FROM) */
   --container-sheet: 46rem; /* 736px: a panel over a place, wide enough for the 680px writing column */
   --spacing-pane-header: 3.25rem; /* 52px: the strip at the top of a pane */
   --radius-sm: calc(var(--radius) * 0.6);
@@ -107,6 +120,9 @@
   --radius-xl: calc(var(--radius) * 1.4); /* 14px: the top bar */
   --radius-2xl: calc(var(--radius) * 1.6); /* 16px: section cards */
   --shadow-card: var(--shadow-card);
+  --shadow-bar: var(--shadow-bar);
+  --shadow-main: var(--shadow-main);
+  --shadow-message: var(--shadow-message);
 }
 
 @layer base {
@@ -117,6 +133,14 @@
     @apply font-sans;
     -webkit-text-size-adjust: 100%;
   }
+  /* The composer's action bar stays at the foot of the window from 640 px up, on a page (not in the Calendar's sheet,
+     where it follows the words): the caret and the keyboard's focus are scrolled into view above it, by the bar's own
+     measured height (`--compose-bar`, written by the bar). */
+  @media (min-width: 40rem) {
+    html:has(#main [data-compose-bar]) {
+      scroll-padding-bottom: calc(var(--compose-bar, 9rem) + 1rem);
+    }
+  }
   body {
     @apply bg-background text-foreground text-body leading-[1.45] antialiased;
   }
@@ -126,6 +150,10 @@
   }
   p {
     text-wrap: pretty;
+  }
+  /* Not in the words being typed: lines that re-break as each word lands make the text jump. */
+  [contenteditable] p {
+    text-wrap: wrap;
   }
   button:not(:disabled),
   [role='button']:not(:disabled) {
@@ -175,6 +203,41 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* In the Calendar's panel the panel is the scroller: the caret and the keyboard's focus are scrolled into view above
+   the composer's bar, which stays pinned at the foot as on a page. */
+[data-slot='sheet-content']:has([data-compose-bar]) {
+  scroll-padding-bottom: calc(var(--compose-bar, 9rem) + 1rem);
+}
+
+/* Messages (components/message-card.tsx): in over 180 ms, a 6 px drop from the top bar or an 8 px rise over the bar at
+   the foot, with a fade. Only for a person who has not asked for less motion: this rule carries !important to beat
+   sonner's own, so it would beat the reduced-motion rule above too if it applied to everyone. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-sonner-toast] {
+    transition:
+      transform 180ms ease-out,
+      opacity 180ms ease-out !important;
+  }
+}
+[data-sonner-toast][data-y-position='top'],
+[data-sonner-toast][data-y-position='top'][data-removed='true'][data-front='true'][data-swipe-out='false'] {
+  --y: translateY(-6px);
+}
+[data-sonner-toast][data-y-position='bottom'],
+[data-sonner-toast][data-y-position='bottom'][data-removed='true'][data-front='true'][data-swipe-out='false'] {
+  --y: translateY(8px);
+}
+[data-sonner-toast][data-mounted='true'][data-removed='false'] {
+  --y: translateY(0);
+}
+
+/* A message waiting behind the one shown (a failure kept until closed, lib/toasts.ts) is out of sight and out of the
+   tab order until it shows again. */
+[data-sonner-toast][data-visible='false'] {
+  visibility: hidden;
 }

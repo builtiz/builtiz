@@ -3,8 +3,6 @@
  * code with tests (account-picture.test.ts). The picture is decoration: the @name beside it says whose it is.
  */
 
-import type { SocialAccount } from '@builtiz/contracts';
-
 /** The longest address shown as a picture. A longer one is not a picture's address on any network Builtiz posts to. */
 const LONGEST = 2048;
 
@@ -25,12 +23,6 @@ export function usablePicture(address: string | null | undefined): string | null
   }
   if (parsed.protocol !== 'https:' || parsed.hostname === '' || parsed.username !== '' || parsed.password !== '') return null;
   return parsed.href;
-}
-
-/** The picture address of the social account a chip or a row names, from the list in memory. Null when it has none there. */
-export function pictureOf(accounts: readonly Pick<SocialAccount, 'id' | 'avatarUrl'>[], id: string | null | undefined): string | null {
-  if (!id) return null;
-  return usablePicture(accounts.find((account) => account.id === id)?.avatarUrl);
 }
 
 /**

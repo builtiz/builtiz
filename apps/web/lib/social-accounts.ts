@@ -8,7 +8,6 @@
 import type { Connected, ConnectProblem, Post, PostSummary, SocialAccount } from '@builtiz/contracts';
 import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
-import type { Choices } from './social-account-choice';
 import { shownName } from './shown-name';
 import { timeWords } from './schedule-times';
 
@@ -19,6 +18,8 @@ export { shownName };
 
 /** Where a person makes an app password. Quoted in the form as Bluesky labels it. */
 export const APP_PASSWORDS_ADDRESS = 'https://bsky.app/settings/app-passwords';
+/** LinkedIn's own page of the apps a person allowed, where Builtiz can be removed on LinkedIn too. */
+export const PERMITTED_SERVICES_ADDRESS = 'https://www.linkedin.com/mypreferences/d/permitted-services';
 
 /** The fixed explanation of an app password (docs/ui-copy.md, "Where a technical word may appear"). */
 export const APP_PASSWORD_EXPLAINED = 'An app password is a separate password you make in Bluesky, under "App passwords" in its settings. Never enter your main Bluesky password here.';
@@ -212,11 +213,6 @@ export function connectedOf<T extends Pick<SocialAccount, 'state'>>(accounts: re
   return accounts.filter((account) => account.state === 'connected');
 }
 
-/** The social accounts a post can be set to: connected, or needing reconnecting (the post then waits on hold). Never a disconnected one. */
-export function choosableOf<T extends Pick<SocialAccount, 'state'>>(accounts: readonly T[]): T[] {
-  return accounts.filter((account) => account.state !== 'disconnected');
-}
-
 /**
  * The notice when scheduled posts have no social account although one is connected: they would appear nowhere.
  * One button sets them to post on the oldest connected account, which the sentence names when there are several.
@@ -274,7 +270,10 @@ export function postsAtDisconnect(
  * The question before a disconnect, which Builtiz cannot undo: the sign-in is deleted. An account that needs
  * reconnecting is not connected, so its second button never says "Keep connected".
  */
-export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'name' | 'network'> & Partial<Pick<SocialAccount, 'state'>>, scheduled: number | null | 'on_hold'): { title: string; body: string; tip: string; confirm: string; keep: string } {
+export function disconnectQuestion(
+  account: Pick<SocialAccount, 'handle' | 'name' | 'network'> & Partial<Pick<SocialAccount, 'state'>>,
+  scheduled: number | null | 'on_hold',
+): { title: string; body: string; tip: string; link: { label: string; href: string } | null; confirm: string; keep: string } {
   const name = RULES[account.network].name;
   const body =
     scheduled === 'on_hold'
@@ -286,7 +285,15 @@ export function disconnectQuestion(account: Pick<SocialAccount, 'handle' | 'name
           : scheduled === 1
             ? 'Its 1 scheduled post will be on hold, not deleted. Connect it again to schedule it.'
             : `Its ${scheduled} scheduled posts will be on hold, not deleted. Connect it again to schedule them.`;
-  return { title: `Disconnect ${shownName(account)} on ${name}?`, body, tip: RULES[account.network].signIn === 'network-page' ? `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".` : 'If you only need a new app password, use Reconnect.', confirm: 'Disconnect', keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected' };
+  const ownPage = account.network === 'linkedin' ? { label: `Open "Permitted services" on ${name}`, href: PERMITTED_SERVICES_ADDRESS } : null;
+  return {
+    title: `Disconnect ${shownName(account)} on ${name}?`,
+    body,
+    tip: RULES[account.network].signIn === 'network-page' ? `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".` : 'If you only need a new app password, use Reconnect.',
+    link: ownPage,
+    confirm: 'Disconnect',
+    keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected',
+  };
 }
 
 /** The message after a disconnect. `handle`: the account as it is shown (`shownName`). */
@@ -315,61 +322,6 @@ export const TEST_POSTS_FAILED = 'Builtiz could not change these posts. Nothing 
 // ---------------------------------------------------------------------------------------------------------
 // Where a post goes, and how its text is counted
 // ---------------------------------------------------------------------------------------------------------
-
-/**
- * The social account a draft starts on: the one chosen for this draft while it can still be chosen; else the one
- * chosen last; else the oldest connected one; else the oldest that needs reconnecting (the post then waits on
- * hold); else none, which is the test network. A disconnected account is never chosen.
- */
-export function chosenAccount<T extends Pick<SocialAccount, 'id' | 'state'>>(accounts: readonly T[], choices: Choices, draftId: string | null): T | null {
-  const choosable = choosableOf(accounts);
-  const own = draftId ? choices.drafts[draftId] : undefined;
-  return (
-    choosable.find((account) => account.id === own) ??
-    choosable.find((account) => account.id === choices.last) ??
-    choosable.find((account) => account.state === 'connected') ??
-    choosable[0] ??
-    null
-  );
-}
-
-type PlacedPost = Pick<Post, 'state' | 'socialAccount'>;
-
-/**
- * True when a post on hold, waiting for its social account, was set in this pane to another account that is
- * connected: it is then scheduled again for that account, and the post on hold is set aside.
- */
-export function sentElsewhere(post: PlacedPost | null, accounts: readonly Pick<SocialAccount, 'id' | 'state'>[], picked: string | null): boolean {
-  if (!post || post.state !== 'on_hold' || heldPastItsTime(post) || !picked || picked === post.socialAccount?.id) return false;
-  return accounts.some((account) => account.id === picked && account.state === 'connected');
-}
-
-/** True when the pane's blue button is "Schedule again": a failed post, one on hold past its time, or one on hold sent to another account. */
-export function scheduledAgain(post: PlacedPost | null, elsewhere = false): boolean {
-  return !!post && (post.state === 'failed' || heldPastItsTime(post) || (post.state === 'on_hold' && elsewhere));
-}
-
-/**
- * Where the open draft goes at the next Schedule, Schedule again or Post now, which is also what its chip
- * shows: the account picked in this pane; else, for a post scheduled again, its own social account while that
- * can still be chosen; else the draft's chosen one (`chosenAccount`). A post on hold that waits for its account
- * stays on it unless a connected one was picked.
- */
-export function placeFor<T extends Pick<SocialAccount, 'id' | 'state'>>(post: PlacedPost | null, accounts: readonly T[], choices: Choices, draftId: string | null, picked: string | null = null): T | null {
-  const choosable = choosableOf(accounts);
-  const own = choosable.find((account) => account.id === post?.socialAccount?.id);
-  if (post?.state === 'on_hold' && !heldPastItsTime(post)) {
-    return sentElsewhere(post, accounts, picked) ? (choosable.find((account) => account.id === picked) ?? null) : (own ?? null);
-  }
-  return choosable.find((account) => account.id === picked) ?? own ?? chosenAccount(accounts, choices, draftId);
-}
-
-/** The network whose rules count the open text: the post's own while it has one to go to, else the chosen account's. */
-export function networkOf(post: Pick<Post, 'state' | 'network' | 'socialAccount'> | null, chosen: Pick<SocialAccount, 'network'> | null, elsewhere = false): PostNetwork {
-  // A post scheduled again goes where the chip says.
-  if (post && !scheduledAgain(post, elsewhere)) return post.network;
-  return chosen?.network ?? 'test';
-}
 
 export interface TextCount {
   used: number;
@@ -411,37 +363,6 @@ export function textCount(network: PostNetwork, text: string): TextCount {
   return { used, max, over, markFrom: length };
 }
 
-/** The count in words: "12 of 300 characters", and how many too many once it is past the limit. */
-export function countWords(count: TextCount): string {
-  const n = (value: number) => value.toLocaleString('en-US');
-  if (count.over <= 0) return `${n(count.used)} of ${n(count.max)} characters`;
-  return `${n(count.used)} of ${n(count.max)} characters, ${n(count.over)} too many`;
-}
-
-/** Whose limit the count is, said beside it. */
-export function countOwner(network: PostNetwork): string {
-  return network === 'test' ? 'Short version, for X and Bluesky' : `${RULES[network].name}'s limit`;
-}
-
-/** A social account as the chip names it: its @name. The test network by its own name. */
-export function chipName(account: Pick<SocialAccount, 'handle' | 'name'> | null): string {
-  return account ? `${shownName(account)}` : RULES.test.name;
-}
-
-/** The chip for screen readers: where the post goes, as a whole phrase. */
-export function chipLabel(account: Pick<SocialAccount, 'handle' | 'name'> | null): string {
-  return account ? `Posts on ${shownName(account)}` : 'Posts on the test network';
-}
-
-/**
- * Whether a scheduled post's own chip can be changed: when a connected account other than its own exists. The
- * test network is never offered as a choice.
- */
-export function canChangeAccount(post: Pick<Post, 'state' | 'socialAccount'>, accounts: readonly Pick<SocialAccount, 'id' | 'state'>[]): boolean {
-  if (post.state !== 'scheduled') return false;
-  return accounts.some((account) => account.state === 'connected' && account.id !== post.socialAccount?.id);
-}
-
 /** Under Change time: where the post goes, when it goes nowhere a person can see. Null for a post on a social account. */
 export function testNetworkNote(network: PostNetwork, connectedCount: number, known = 0): string | null {
   if (network !== 'test') return null;
@@ -468,83 +389,9 @@ export function placeLine(account: (Pick<SocialAccount, 'handle' | 'name' | 'net
   return `This will post on ${name} as ${shownName(account)}.`;
 }
 
-/** The same line for a scheduled post, which has a place of its own. */
-export function postPlaceLine(post: Pick<Post, 'network' | 'socialAccount'>, connectedCount: number, known = 0): string {
-  if (post.socialAccount) return placeLine(post.socialAccount);
-  return connectedCount === 0 ? placeLine(null, known) : 'This post has no social account, so it will not appear anywhere. Choose one above.';
-}
-
 /** What the chip says of an account that needs reconnecting, beside it, with a "Reconnect" button. */
 export function waitsForReconnect(network: PostNetwork): string {
   return `${RULES[network].name} needs reconnecting. This post will wait on hold until you reconnect.`;
-}
-
-export interface ChipView {
-  /** True when the chip names the post's own place (scheduled, posting, posted, waiting on hold); false for a draft or a post scheduled again, which go where the chip says. */
-  ownPlace: boolean;
-  /** The social account the chip names; null is the test network, shown only when no account can be chosen. */
-  account: Pick<SocialAccount, 'id' | 'handle' | 'name'> | null;
-  network: PostNetwork;
-  /** The accounts the chip's menu offers. Empty: the chip only says. */
-  choices: SocialAccount[];
-  /** Beside the chip when its account needs reconnecting: the sentence, and the account "Reconnect" opens the form for. */
-  waits: { words: string; accountId: string } | null;
-  /** The line under the date and time. Empty until the social accounts are read, unless the post names its own. */
-  placeWords: string;
-}
-
-/**
- * What the composer's chip shows and offers, and the line under the date and time, which always agree with it.
- * `place` is where the next Schedule sends the draft (`placeFor`); `again`: the pane's button is "Schedule again"
- * (`scheduledAgain`); `ready`: the social accounts are read.
- *
- * - A draft, or a post scheduled again: the chip is `place`, and its menu offers every account that can be
- *   chosen, when there are 2 or more.
- * - A scheduled post: its own account, and the connected accounts when another one exists.
- * - A post on hold that waits for its account: its own account, and the connected ones when there is one, so it
- *   can be sent there (`sentElsewhere`).
- * - Posting, checking, posted: it only says.
- */
-export function chipFor(input: {
-  post: Pick<Post, 'state' | 'network' | 'socialAccount'> | null;
-  again: boolean;
-  place: SocialAccount | null;
-  accounts: readonly SocialAccount[];
-  ready: boolean;
-}): ChipView {
-  const { post, again, place, accounts, ready } = input;
-  const ownPlace = !!post && !again;
-  const account = ownPlace ? post.socialAccount : place;
-  const network = ownPlace ? post.network : (place?.network ?? 'test');
-  const connected = connectedOf(accounts);
-  const ownId = post?.socialAccount?.id;
-  // The connected accounts, and the post's own while it can still be chosen, in the list's order.
-  const withOwn = accounts.filter((row) => row.state === 'connected' || (row.id === ownId && row.state === 'needs_reconnecting'));
-  const others = connected.some((row) => row.id !== ownId);
-  let choices: SocialAccount[] = [];
-  if (ready) {
-    if (post?.state === 'on_hold' && !heldPastItsTime(post)) choices = others ? withOwn : [];
-    else if (ownPlace) choices = canChangeAccount(post, accounts) ? withOwn : [];
-    else {
-      const choosable = choosableOf(accounts);
-      choices = choosable.length >= 2 ? choosable : [];
-    }
-  }
-  const listed = account ? accounts.find((row) => row.id === account.id) : undefined;
-  const waits = listed?.state === 'needs_reconnecting' && (!ownPlace || post.state === 'scheduled') ? { words: waitsForReconnect(listed.network), accountId: listed.id } : null;
-  const placeWords = ready
-    ? ownPlace && post.state === 'scheduled'
-      ? postPlaceLine({ network: post.network, socialAccount: listed && post.socialAccount ? { ...post.socialAccount, state: listed.state } : post.socialAccount }, connected.length, accounts.length)
-      : placeLine(place, accounts.length)
-    : ownPlace && post.state === 'scheduled' && post.socialAccount
-      ? placeLine(post.socialAccount)
-      : '';
-  return { ownPlace, account, network, choices, waits, placeWords };
-}
-
-/** A row of the chip's menu: the @name, and "needs reconnecting" after it when that is so. */
-export function choiceWords(account: Pick<SocialAccount, 'handle' | 'name' | 'state'>): { name: string; note: string | null } {
-  return { name: `${shownName(account)}`, note: account.state === 'needs_reconnecting' ? 'needs reconnecting' : null };
 }
 
 /** Schedule and Post now wait for the list of social accounts: a post must never go somewhere the screen did not name. */

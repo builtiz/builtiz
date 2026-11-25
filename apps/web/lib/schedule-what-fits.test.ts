@@ -1,0 +1,242 @@
+import type { Post, PostSocialAccount } from '@builtiz/contracts';
+import { describe, expect, it, vi } from 'vitest';
+import type { Snapshot } from './draft-saver';
+import { addToPostOffer, addToPostWhen, mainButton, targetsLine, postingSoonAllWords, postsMade, scheduledAllSentence, scheduleWhatFits, targetNames, tryAgainLabel, whatFits, type ActionApi, type ActionDeps, type TargetAccount } from './schedule-actions';
+
+const NOW = Date.parse('2026-11-21T23:02:00Z');
+const LATER = Date.parse('2026-11-22T17:00:00Z');
+
+const SKY: TargetAccount = { id: 'sky', network: 'bluesky', handle: 'me.bsky.social', name: 'Me', state: 'connected' };
+const SKY_2: TargetAccount = { id: 'sky2', network: 'bluesky', handle: 'work.bsky.social', name: 'Work', state: 'connected' };
+const LINKED: TargetAccount = { id: 'linked', network: 'linkedin', handle: '', name: 'Me at work', state: 'connected' };
+
+const post = (account: PostSocialAccount | null, more: Partial<Post> = {}): Post => ({
+  id: `p-${account?.id ?? 'test'}`,
+  draftId: 'd1',
+  title: '',
+  text: 'Hello',
+  state: 'scheduled',
+  publishAt: new Date(LATER).toISOString(),
+  postedAt: null,
+  network: account?.network ?? 'test',
+  socialAccount: account,
+  url: null,
+  problem: null,
+  changed: false,
+  ...more,
+});
+
+const words = (text: string, versions = {}) => ({ text, versions });
+
+describe('what fits', () => {
+  it('schedules every chosen account whose network’s words fit, and leaves the others out with the reason', () => {
+    const plan = whatFits([SKY, LINKED], words('x'.repeat(312)));
+    expect(plan.targets).toEqual([LINKED]);
+    expect(plan.left).toEqual([{ account: SKY, reason: 'Bluesky is 12 characters over, so this will not post there.' }]);
+  });
+
+  it("counts each network's own words: a Bluesky version that fits puts Bluesky back in", () => {
+    expect(whatFits([SKY, LINKED], words('x'.repeat(312), { bluesky: 'short' })).targets).toEqual([SKY, LINKED]);
+  });
+
+  it('says 1 character, and asks for words when there are none', () => {
+    expect(whatFits([SKY], words('x'.repeat(301))).left[0]?.reason).toBe('Bluesky is 1 character over, so this will not post there.');
+    expect(whatFits([SKY, LINKED], words('   ')).left.map((row) => row.reason)).toEqual(['Write something first.', 'Write something first.']);
+    // A network with words of its own is judged by those.
+    expect(whatFits([SKY, LINKED], words('', { linkedin: 'Hello' })).targets).toEqual([LINKED]);
+    // An empty version says where.
+    expect(whatFits([SKY, LINKED], words('Hello', { bluesky: ' ' })).left[0]?.reason).toBe('The Bluesky version is empty, so this will not post there.');
+  });
+
+  it('an account that already has a live post is neither sent again nor left out; a failed one is sent again', () => {
+    const plan = whatFits([SKY, LINKED], words('Hello'), [post(SKY), post(LINKED, { state: 'failed' })]);
+    expect(plan.targets).toEqual([LINKED]);
+    expect(plan.already).toEqual([SKY]);
+    expect(plan.left).toEqual([]);
+  });
+});
+
+describe('the main button names where it posts', () => {
+  const button = (chosen: TargetAccount[], text: string, more: { connected?: number; now?: boolean; versions?: object; canConnect?: boolean } = {}) =>
+    mainButton({ chosen, connected: more.connected ?? 2, draft: words(text, more.versions ?? {}), now: more.now ?? false, canConnect: more.canConnect });
+
+  it('by the one count of networks, never naming more than one', () => {
+    expect(button([SKY, LINKED], 'Hello')).toMatchObject({ label: 'Schedule on 2 networks', disabled: false, description: null });
+    expect(button([LINKED], 'Hello', { now: true })).toMatchObject({ label: 'Post now on LinkedIn', disabled: false });
+    // Two accounts on one network: one network.
+    expect(button([SKY, SKY_2], 'Hello')).toMatchObject({ label: 'Schedule on Bluesky' });
+    expect(targetNames([SKY, SKY_2, LINKED])).toBe('Bluesky (@me.bsky.social), Bluesky (@work.bsky.social) and LinkedIn');
+  });
+
+  it('only what fits, when something is left out', () => {
+    expect(button([SKY, LINKED], 'x'.repeat(320))).toMatchObject({ label: 'Schedule on LinkedIn', disabled: false });
+  });
+
+  it('nothing fits: disabled, with the reason as its description', () => {
+    expect(button([SKY], 'x'.repeat(320))).toEqual({ label: 'Schedule', disabled: true, description: 'Bluesky is 20 characters over, so this will not post there.', quiet: false, targets: [], testNetwork: false, connect: false });
+  });
+
+  it('no words yet: names where it will post, waits quietly, and says why only to a screen reader and at a press', () => {
+    expect(button([SKY, LINKED], '  ')).toEqual({ label: 'Schedule on 2 networks', disabled: true, description: 'Write something first.', quiet: true, targets: [], testNetwork: false, connect: false });
+  });
+
+  it('no account chosen: "Choose where this posts" while one is connected, else the test network where none can be connected', () => {
+    expect(button([], 'Hello')).toEqual({ label: 'Choose where this posts', disabled: true, description: null, quiet: false, targets: [], testNetwork: false, connect: false });
+    expect(button([], 'Hello', { connected: 0 })).toEqual({ label: 'Schedule', disabled: false, description: null, quiet: false, targets: [], testNetwork: true, connect: false });
+    expect(button([], 'Hello', { connected: 0, now: true })).toMatchObject({ label: 'Post now', testNetwork: true });
+  });
+
+  it('nothing connected where one can be: "Connect a social account", never the test network', () => {
+    expect(button([], 'Hello', { connected: 0, canConnect: true })).toEqual({ label: 'Connect a social account', disabled: false, description: null, quiet: false, targets: [], testNetwork: false, connect: true });
+    // Connected accounts win: the person chooses among them.
+    expect(button([], 'Hello', { connected: 1, canConnect: true })).toMatchObject({ label: 'Choose where this posts', connect: false });
+  });
+});
+
+class Refused extends Error {
+  constructor(readonly sentence: string) {
+    super(sentence);
+  }
+}
+
+/** A saver that holds `start` until it is flushed, then `afterFlush`. */
+function saver(start: Partial<Snapshot>, afterFlush: Partial<Snapshot> = {}) {
+  let shown = { id: 'd1', exists: true, saveState: 'saved', revision: 3, text: 'Hello', versions: {}, posts: [], ...start } as Snapshot;
+  const set: Post[][] = [];
+  return {
+    set,
+    snapshot: () => shown,
+    flush: vi.fn(async () => {
+      shown = { ...shown, ...afterFlush };
+    }),
+    setPosts: (posts: readonly Post[]) => void set.push([...posts]),
+  };
+}
+
+function setUp(schedule?: ActionApi['schedule']) {
+  const calls: unknown[] = [];
+  const deps: ActionDeps = {
+    api: {
+      schedule: schedule ?? vi.fn(async (draftId, input) => {
+        calls.push({ draftId, ...input });
+        const ids = 'socialAccountIds' in input ? input.socialAccountIds : [];
+        return { posts: [SKY, SKY_2, LINKED].filter((account) => ids.includes(account.id)).map((account) => post(account)), existed: false };
+      }),
+    } as ActionApi,
+    now: () => NOW,
+    sentenceOf: (problem, otherwise) => (problem instanceof Refused ? problem.sentence : otherwise),
+  };
+  return { deps, calls };
+}
+
+describe('Schedule sends only what fits', () => {
+  it('saves first, then sends the accounts whose words fit, and the answer replaces the posts shown', async () => {
+    const { deps, calls } = setUp();
+    const open = saver({ saveState: 'unsaved', text: 'x'.repeat(320) }, { saveState: 'saved', revision: 4 });
+    const result = await scheduleWhatFits(deps, open, LATER, { chosen: [SKY, LINKED], connected: 2 });
+    expect(open.flush).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([{ draftId: 'd1', revision: 4, publishAt: new Date(LATER).toISOString(), socialAccountIds: ['linked'] }]);
+    expect(result).toMatchObject({ ok: true, value: { posts: [post(LINKED)], existed: false, left: [{ account: SKY, reason: 'Bluesky is 20 characters over, so this will not post there.' }] } });
+    expect(open.set).toEqual([[post(LINKED)]]);
+  });
+
+  it('judges again from the words saved at the press: a version saved meanwhile puts its network back in', async () => {
+    const { deps, calls } = setUp();
+    const open = saver({ saveState: 'unsaved', text: 'x'.repeat(320) }, { saveState: 'saved', revision: 5, versions: { bluesky: 'short' } });
+    await scheduleWhatFits(deps, open, 'now', { chosen: [SKY, LINKED], connected: 2 });
+    expect(calls).toEqual([{ draftId: 'd1', revision: 5, now: true, socialAccountIds: ['sky', 'linked'] }]);
+  });
+
+  it('sends nothing when nothing fits, in the API’s words', async () => {
+    const { deps, calls } = setUp();
+    expect(await scheduleWhatFits(deps, saver({ text: 'x'.repeat(320) }), LATER, { chosen: [SKY], connected: 1 })).toEqual({ ok: false, message: 'Cut 20 characters to post this on Bluesky. Nothing was scheduled.' });
+    expect(await scheduleWhatFits(deps, saver({ text: '' }), 'now', { chosen: [SKY], connected: 1 })).toEqual({ ok: false, message: 'Write something first. Nothing was posted.' });
+    expect(calls).toEqual([]);
+  });
+
+  it('sends nothing when every chosen account already has a live post', async () => {
+    const { deps, calls } = setUp();
+    expect(await scheduleWhatFits(deps, saver({ posts: [post(SKY)] }), LATER, { chosen: [SKY], connected: 1 })).toEqual({ ok: false, message: 'This post is already scheduled or posted on every account you chose. Nothing was changed.' });
+    expect(calls).toEqual([]);
+  });
+
+  it('sends nothing when no account is chosen while one is connected', async () => {
+    const { deps, calls } = setUp();
+    expect(await scheduleWhatFits(deps, saver({}), LATER, { chosen: [], connected: 1 })).toEqual({ ok: false, message: 'Choose where this posts. Nothing was scheduled.' });
+    expect(calls).toEqual([]);
+  });
+
+  it('with no account connected, posts on the test network as today', async () => {
+    const { deps, calls } = setUp(vi.fn(async () => ({ posts: [post(null)], existed: false })));
+    const result = await scheduleWhatFits(deps, saver({}), LATER, { chosen: [], connected: 0 });
+    expect(deps.api.schedule).toHaveBeenCalledWith('d1', { revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountId: null });
+    expect(result).toMatchObject({ ok: true, value: { posts: [post(null)] } });
+    void calls;
+  });
+
+  it('sends nothing when the save did not land, or the time is not one Builtiz can use', async () => {
+    const { deps, calls } = setUp();
+    expect(await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'failed' }), LATER, { chosen: [SKY], connected: 1 })).toEqual({ ok: false, message: "Builtiz couldn't save this draft, so nothing was scheduled. Try again." });
+    expect(await scheduleWhatFits(deps, saver({}), NOW - 1, { chosen: [SKY], connected: 1 })).toEqual({ ok: false, message: 'That time has passed. Choose a later time.' });
+    expect(calls).toEqual([]);
+  });
+
+  it("shows the API's sentence when it refuses", async () => {
+    const { deps } = setUp(vi.fn(async () => Promise.reject(new Refused('Cut 3 characters to post this on Bluesky. Nothing was scheduled.'))));
+    expect(await scheduleWhatFits(deps, saver({}), LATER, { chosen: [SKY], connected: 1 })).toEqual({ ok: false, message: 'Cut 3 characters to post this on Bluesky. Nothing was scheduled.' });
+  });
+});
+
+describe('"Add to this post" and "Try again"', () => {
+  it('is offered on each chosen account that has no post yet, once the post has live posts', () => {
+    expect(addToPostOffer([post(SKY)], [SKY, LINKED])).toEqual([LINKED]);
+    expect(addToPostOffer([], [SKY, LINKED])).toEqual([]);
+    // A failed post is not live: its account has "Try again" instead.
+    expect(addToPostOffer([post(SKY), post(LINKED, { state: 'failed' })], [SKY, LINKED])).toEqual([]);
+  });
+
+  it('names the network to try again on', () => {
+    expect(tryAgainLabel('linkedin')).toBe('Try again on LinkedIn');
+  });
+});
+
+describe('the message after a press on several accounts', () => {
+  const ZONE = 'America/Los_Angeles';
+  const NOW = Date.parse('2026-11-21T20:00:00Z');
+  const AT = new Date(Date.parse('2026-11-22T17:00:00Z')).toISOString();
+  it('names every network once, with one time', () => {
+    expect(scheduledAllSentence([{ publishAt: AT, network: 'bluesky' }, { publishAt: AT, network: 'linkedin' }], ZONE, NOW)).toBe('Scheduled for Sun, Nov 22, 9:00 AM (Los Angeles time) on Bluesky and LinkedIn.');
+  });
+  it('says a post that went on hold apart', () => {
+    expect(scheduledAllSentence([{ publishAt: AT, network: 'bluesky', state: 'scheduled' }, { publishAt: AT, network: 'linkedin', state: 'on_hold', problem: 'needs_reconnecting' }], ZONE, NOW)).toMatch(
+      /^Scheduled for .* on Bluesky\. The LinkedIn post is on hold until you reconnect LinkedIn\. It then posts on /,
+    );
+  });
+  it('counts down Post now for every network at once', () => {
+    expect(postingSoonAllWords([{ network: 'bluesky' }, { network: 'linkedin' }])).toBe('Posting on Bluesky and LinkedIn in 15 seconds.');
+    expect(postingSoonAllWords([{ network: 'bluesky' }, { network: 'linkedin', state: 'on_hold' }])).toBe('Posting on Bluesky in 15 seconds. The LinkedIn post is on hold until you reconnect.');
+    expect(postingSoonAllWords([{ network: 'bluesky' }])).toBe('Posting on Bluesky in 15 seconds.');
+  });
+  it('knows which posts the press made', () => {
+    const posts = [{ id: 'a', socialAccount: { id: 's1' } }, { id: 'b', socialAccount: { id: 's2' } }];
+    expect(postsMade(posts, [{ id: 's2' }]).map((post) => post.id)).toEqual(['b']);
+  });
+});
+
+describe('when "Add to this post" schedules', () => {
+  const NOW = Date.parse('2026-11-21T20:00:00Z');
+  it('at the post’s own time while it still waits, else now', () => {
+    const at = new Date(NOW + 3_600_000).toISOString();
+    expect(addToPostWhen([{ state: 'posted', publishAt: new Date(NOW - 60_000).toISOString() }, { state: 'scheduled', publishAt: at }], NOW)).toBe(Date.parse(at));
+    expect(addToPostWhen([{ state: 'posted', publishAt: new Date(NOW - 60_000).toISOString() }], NOW)).toBe('now');
+  });
+});
+
+describe('the line before the drop dialog’s press', () => {
+  const sky = { id: 's', network: 'bluesky' as const, handle: 'me.bsky.social', name: '', state: 'connected' as const };
+  const linked = { id: 'l', network: 'linkedin' as const, handle: '', name: 'Sam', state: 'needs_reconnecting' as const };
+  it('names where it posts, and what waits for a reconnect', () => {
+    expect(targetsLine([sky])).toBe('This will post on Bluesky.');
+    expect(targetsLine([sky, linked])).toBe('This will post on Bluesky. LinkedIn needs reconnecting, so its post will wait on hold until you reconnect.');
+  });
+});

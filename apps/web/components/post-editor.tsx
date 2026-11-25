@@ -15,6 +15,7 @@ import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
 import { $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, type EditorState } from 'lexical';
 import { useCallback } from 'react';
+import { $plainText } from '../lib/editor-text';
 
 /**
  * Where a post's text is written, everywhere in the product. The text is
@@ -69,8 +70,8 @@ export function PostEditor({
 }) {
   const report = useCallback(
     (state: EditorState) => {
-      // In plain text the whole post is one paragraph, so this is the text exactly as typed, new lines included.
-      state.read(() => onChange($getRoot().getTextContent()));
+      // The text exactly as typed, new lines included, also when words past a limit are marked (lib/editor-text.ts).
+      state.read(() => onChange($plainText()));
     },
     [onChange],
   );
@@ -96,11 +97,11 @@ export function PostEditor({
               aria-describedby={describedBy}
               aria-placeholder={placeholder}
               placeholder={
-                <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 text-lg leading-[1.55] text-muted-foreground">
+                <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 text-muted-foreground">
                   {placeholder}
                 </div>
               }
-              className="min-h-48 text-lg leading-[1.55] whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
+              className="min-h-48 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 whitespace-pre-wrap outline-none [overflow-wrap:anywhere]"
             />
           }
           ErrorBoundary={LexicalErrorBoundary}

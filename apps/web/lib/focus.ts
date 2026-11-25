@@ -15,9 +15,9 @@ export function focusPost(id: string): void {
   requestAnimationFrame(() => {
     // An answer can come back after the person clicked somewhere else: never take the keyboard from a field they chose.
     const now = document.activeElement;
-    if (now && now !== document.body && !now.closest('[data-sonner-toaster], [data-post-id], [role="menu"]') && now.isConnected) return;
+    if (now && now !== document.body && !now.closest('[data-sonner-toaster], [data-post-id], [data-post-ids], [role="menu"]') && now.isConnected) return;
     const target =
-      firstShown(document.querySelectorAll<HTMLElement>(`[data-post-id="${CSS.escape(id)}"]`)) ??
+      firstShown(document.querySelectorAll<HTMLElement>(`[data-post-id="${CSS.escape(id)}"], [data-post-ids~="${CSS.escape(id)}"]`)) ??
       firstShown(document.querySelectorAll<HTMLElement>('[data-main-action]')) ??
       firstShown(document.querySelectorAll<HTMLElement>('[data-calendar-title]'));
     target?.focus();

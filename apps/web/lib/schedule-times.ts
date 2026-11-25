@@ -155,7 +155,7 @@ export function readFields(local: LocalTime, zone: string, now: number): { at: n
 }
 
 /** Days from one calendar date to another (`2026-11-21` to `2026-11-22` is 1). */
-function daysBetween(from: string, to: string): number {
+export function daysBetween(from: string, to: string): number {
   const day = (value: string) => {
     const [y, m, d] = value.split('-').map(Number);
     return Date.UTC(y!, m! - 1, d!) / DAY_MS;

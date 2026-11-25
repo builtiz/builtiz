@@ -263,6 +263,39 @@ describe('the counts beside the lists', () => {
     stop();
   });
 
+  it("a list's total counts posts as people see them: one account of a post on several leaving keeps the total", async () => {
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60, { draftId: 'd1' }), row('b', 60, { draftId: 'd1' }), row('c', 120)], total: 2, next: null });
+    await flush();
+    store.postRemoved('a');
+    expect(s.list.total).toBe(2);
+    store.postRemoved('b');
+    expect(s.list.total).toBe(1);
+    // Scheduled on two accounts: one more post as people see it.
+    store.postChanged(row('d', 180, { draftId: 'd2' }), true);
+    store.postChanged(row('e', 180, { draftId: 'd2' }), true);
+    expect(s.list.total).toBe(2);
+    // One account posts while the other still waits: still one post waiting.
+    store.postChanged(row('d', 180, { draftId: 'd2', state: 'posted' }));
+    expect(s.list.total).toBe(2);
+    store.postChanged(row('e', 180, { draftId: 'd2', state: 'posted' }));
+    expect(s.list.total).toBe(1);
+    s.unsubscribe();
+  });
+
+  it('are read once more when the change is to one account of a post on several accounts', async () => {
+    const stop = store.subscribeCountsForTest(() => undefined);
+    countCalls[0]!({ scheduled: 1, posted: 0, failed: 0 });
+    const s = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60, { draftId: 'd1' })], total: 1, next: null });
+    await flush();
+    // The same post on a second account: still one post as people see it.
+    store.postChanged(row('b', 60, { draftId: 'd1' }), true);
+    expect(countCalls).toHaveLength(2);
+    s.unsubscribe();
+    stop();
+  });
+
   it('are read once more when a change is to a post no list here holds', async () => {
     const stop = store.subscribeCountsForTest(() => undefined);
     countCalls[0]!({ scheduled: 60, posted: 0, failed: 0 });

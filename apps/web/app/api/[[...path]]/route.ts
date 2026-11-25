@@ -83,7 +83,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
 
   const target = new URL(plan.path, base);
   if (plan.search === 'all') target.search = request.nextUrl.search;
-  if (plan.search === 'drafts-list' || plan.search === 'posts-list' || plan.search === 'connect-return') {
+  if (plan.search === 'drafts-list' || plan.search === 'posts-list' || plan.search === 'connect-return' || plan.search === 'link-preview') {
     // A list takes only the named parts of the address (lib/proxy-rules.ts, `SEARCH_NAMES`). Nothing else is passed on.
     for (const name of SEARCH_NAMES[plan.search]) {
       const value = request.nextUrl.searchParams.get(name);
@@ -125,4 +125,4 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   }
 }
 
-export { forward as GET, forward as POST, forward as PATCH, forward as DELETE };
+export { forward as GET, forward as POST, forward as PATCH, forward as PUT, forward as DELETE };

@@ -9,8 +9,9 @@ export interface CalendarActions {
   postHref(draftId: string): string;
   /** The address that opens a new post in the panel, at a time or at the next open time. */
   newHref(at: number | null): string;
-  changeTime(post: PostSummary): void;
-  /** `next`: where the keyboard goes once the card is gone (the next item of its day). */
+  /** Change time for a card: every account of its block (one post as people see it). */
+  changeTime(rows: PostSummary[]): void;
+  /** Move to drafts for the whole post. `next`: where the keyboard goes once the card is gone (the next item of its day). */
   moveToDrafts(post: PostSummary, next: HTMLElement | null): void;
 }
 

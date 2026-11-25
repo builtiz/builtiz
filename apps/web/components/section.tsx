@@ -9,7 +9,7 @@ export function Section({ className, ...props }: ComponentProps<'section'>) {
 export function SectionHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="flex min-h-pane-header items-center justify-between gap-3 border-b px-4 py-2 sm:px-[22px]">
-      <h2 className="text-sm font-bold">{title}</h2>
+      <h2 className="text-lead font-bold">{title}</h2>
       {children}
     </div>
   );

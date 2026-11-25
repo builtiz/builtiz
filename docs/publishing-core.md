@@ -51,7 +51,7 @@ Each attempt row has a phase: `preparing` (claimed, nothing sent), `sending` (th
 | Supervise and monitor intervals | 15 s | So detection is about 105 s, not 150 s |
 | Hard limit per job | 5 minutes (`expireInSeconds`), enforced through `job.signal` | No run hangs forever |
 | Posts at once per worker | 10 (`PUBLISH_CONCURRENCY`) | The baseline sent one at a time |
-| One post at a time per account | `singleton` policy keyed by account | Enforced by a unique index, even with two workers |
+| One post at a time per social account | `singleton` policy keyed by the post's lane: its social account, or the account for the test network (24 Nov 2026; was the account) | Enforced by a unique index, even with two workers. A slow or hung LinkedIn send no longer holds back a Bluesky post due at the same minute |
 | Graceful stop | 80 s | Finishes sends inside the host's 90 s window |
 | Database pool | posts at once + 2; pg-boss 4 | The architecture's connection budget |
 | Database time limits | 10 s to get a connection (API 2 s); 15 s for a reply (API 12 s, pg-boss 60 s); inside a transaction 5 s for a lock and 10 s for a statement | A frozen database or a dead network path fails at the limit instead of holding a posting slot forever; the connection is then thrown away |
@@ -69,7 +69,7 @@ None yet: there is no screen. The states map to the glossary words Scheduled, Po
 - Check: found becomes posted, absent becomes failed, a read error retries; a late success overrides failed.
 - Sweeper: an unarmed claim older than 10 minutes goes back to scheduled and cannot arm afterwards; an armed one becomes unconfirmed; an overdue scheduled post gets a fresh job; a fresh claim is left alone.
 - The shared HTTP client: connect refused is "not sent"; a reset after the body was written is "unknown".
-- Queue: one active job per account with two workers; a run that fails runs again; the API's queue sends without supervising.
+- Queue: one active job per lane with two workers; a hung job in one lane does not delay another (24 Nov); a run that fails runs again; the API's queue sends without supervising.
 
 ## Connected pieces
 

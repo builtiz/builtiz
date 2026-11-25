@@ -10,6 +10,7 @@ import { timeWords, whenWords } from '../../lib/schedule-times';
 import { useCalendarActions } from './calendar-actions';
 import { dropPlace, type DragControl } from './drag';
 import { PostCard, type Roving } from './post-card';
+import { groupRows } from '../../lib/post-groups';
 
 
 interface Common {
@@ -23,13 +24,14 @@ interface Common {
 
 /**
  * Week and Day: a column for each day with its posts as stacked cards in time order, no hour grid. From today
- * on, a day also shows its suggested times as dashed marks (in Week only on a day with fewer than 2 posts), and
- * "Add post" at its end. On a narrow window the days of a week stack, one under the other. Each day is one stop
+ * on, a day also shows its suggested times as quiet marks (in Week only on a day with fewer than 2 posts); a day
+ * without them ends with "Add post". On a narrow window the days of a week stack, one under the other. Each day is one stop
  * for the keyboard; arrow keys, Home and End move inside it.
  */
 export function DayColumns({ days, wide, onOpenDay, ...common }: Common & { days: string[]; wide?: boolean; onOpenDay?: (date: string) => void }) {
   return (
-    <ol aria-label={wide ? 'Day' : 'Week'} className={`grid min-h-0 flex-1 gap-2 p-2 ${wide ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-7'}`}>
+    // While something that can move is dragged, the suggested times show their dashed edge as places to drop on.
+    <ol aria-label={wide ? 'Day' : 'Week'} data-dragging={common.drag.dragged && !common.drag.blocked ? '' : undefined} className={`group/days grid min-h-0 flex-1 gap-1.5 p-1.5 ${wide ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-7'}`}>
       {days.map((date) => (
         <DayColumn key={date} date={date} wide={wide} onOpenDay={onOpenDay} {...common} />
       ))}
@@ -45,16 +47,19 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
   const { newHref } = useCalendarActions();
   const past = isPastDay(date, today);
   const isToday = date === today;
-  const posts = postsOf(date);
-  const slots = past || !showsSuggestions(wide ? 'day' : 'week', posts.length) ? [] : suggestedTimes(date, zone, now, taken);
+  // One card per post as people see it, with a mark per account; it splits when times or states differ (lib/post-groups.ts).
+  const groups = groupRows(postsOf(date));
+  const slots = past || !showsSuggestions(wide ? 'day' : 'week', groups.length) ? [] : suggestedTimes(date, zone, now, taken);
   // Posts and suggested times, in time order; the Now line goes between them on today.
-  const items = [...posts.map((post) => ({ at: Date.parse(post.publishAt), post })), ...slots.map((at) => ({ at, post: null }))].sort((a, b) => a.at - b.at);
+  const items = [...groups.map((group) => ({ at: group.minute, post: group })), ...slots.map((at) => ({ at, post: null }))].sort((a, b) => a.at - b.at);
   const nowAt = isToday ? nowLineAt(items.map((item) => ({ publishAt: new Date(item.at).toISOString() })), now) : -1;
   const target = dropPlace(drag, { kind: 'day', date }, !past);
-  const count = posts.length === 1 ? '1 post' : `${posts.length} posts`;
+  const count = groups.length === 1 ? '1 post' : `${groups.length} posts`;
 
-  const keyOf = (item: (typeof items)[number]) => (item.post ? item.post.id : `slot-${item.at}`);
-  const keys = [...(wide || !onOpenDay ? [] : [HEAD]), ...items.map(keyOf), ...(past ? [] : [ADD])];
+  const keyOf = (item: (typeof items)[number]) => (item.post ? item.post.key : `slot-${item.at}`);
+  // A day that shows suggested times needs no "Add post": each time starts a post.
+  const adds = !past && slots.length === 0;
+  const keys = [...(wide || !onOpenDay ? [] : [HEAD]), ...items.map(keyOf), ...(adds ? [ADD] : [])];
   const current = active && keys.includes(active) ? active : (items[0] ? keyOf(items[0]) : keys[0]);
   const roving = (key: string): Roving => ({ itemKey: key, tabIndex: key === current ? 0 : -1, onFocus: () => setActive(key) });
 
@@ -79,14 +84,14 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
         <div key={keyOf(item)} className="contents">
           {index === nowAt ? <NowLine /> : null}
           {item.post ? (
-            <PostCard post={item.post} zone={zone} long={wide} isToday={isToday} drag={drag} roving={roving(keyOf(item))} />
+            <PostCard group={item.post} zone={zone} long={wide} isToday={isToday} drag={drag} roving={roving(keyOf(item))} />
           ) : (
             <SuggestedTime at={item.at} zone={zone} now={now} drag={drag} roving={roving(keyOf(item))} />
           )}
         </div>
       ))}
       {isToday && nowAt === items.length ? <NowLine /> : null}
-      {!past ? (
+      {adds ? (
         <Link
           href={newHref(addPostTime(date, zone, now, taken))}
           scroll={false}
@@ -99,7 +104,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
           <Plus aria-hidden="true" className="size-3.5" />
           Add post
         </Link>
-      ) : posts.length === 0 ? (
+      ) : past && groups.length === 0 ? (
         <span className="px-1.5 py-1 text-xs text-muted-foreground">No posts</span>
       ) : null}
     </li>
@@ -132,18 +137,13 @@ function DayHeading({
         <span aria-hidden="true">{weekdayWords(date, true)}</span>
         <span className="sr-only">{weekdayWords(date)}</span>
       </span>
-      {/* Today is marked by a ring and bold type, not a second blue control. */}
+      {/* Today is marked by a filled dark circle, not a second blue control. */}
       <span
-        className={`flex size-7 items-center justify-center rounded-full text-body tabular-nums ${isToday ? 'font-extrabold text-foreground ring-2 ring-foreground' : past ? 'font-bold text-muted-foreground' : 'font-bold text-foreground'}`}
+        className={`flex size-7 items-center justify-center rounded-full text-body tabular-nums ${isToday ? 'bg-foreground font-bold text-card' : past ? 'font-bold text-muted-foreground' : 'font-bold text-foreground'}`}
       >
         <span className="sr-only">{dateWords(date, today).split(', ').slice(1).join(', ')}</span>
         <span aria-hidden="true">{Number(date.slice(8, 10))}</span>
       </span>
-      {isToday ? (
-        <span aria-hidden="true" className="text-xs font-bold text-foreground">
-          Today
-        </span>
-      ) : null}
       <span className="sr-only">{`, ${count}`}</span>
     </>
   );
@@ -174,7 +174,7 @@ function NowLine() {
   );
 }
 
-/** A suggested time: a dashed mark that starts a post at that time. A post or a draft can be dropped on it to take the time. */
+/** A suggested time: a quiet mark that starts a post at that time; its dashed edge shows on hover, focus and while dragging. A post or a draft can be dropped on it to take the time. */
 function SuggestedTime({ at, zone, now, drag, roving }: { at: number; zone: string; now: number; drag: DragControl; roving: Roving }) {
   const { newHref } = useCalendarActions();
   const target = dropPlace(drag, { kind: 'time', at } satisfies Drop, true);
@@ -187,10 +187,10 @@ function SuggestedTime({ at, zone, now, drag, roving }: { at: number; zone: stri
       tabIndex={roving.tabIndex}
       onFocus={roving.onFocus}
       {...target}
-      className="flex items-center gap-1 rounded-lg border border-dashed border-input-edge/60 px-2 py-1.5 text-xs text-ink-secondary transition-colors duration-150 hover:border-input-edge hover:bg-card hover:text-foreground data-over:border-primary data-over:bg-card data-over:text-foreground pointer-coarse:min-h-11"
+      className="flex items-center gap-1 rounded-lg border border-dashed border-transparent px-2 py-1.5 text-xs text-muted-foreground transition-colors duration-150 group-data-dragging/days:border-input-edge/60 hover:border-input-edge hover:bg-card hover:text-foreground focus-visible:border-input-edge focus-visible:text-foreground data-over:border-primary data-over:bg-card data-over:text-foreground pointer-coarse:min-h-11"
     >
       <Plus aria-hidden="true" className="size-3.5" />
-      <span className="tabular-nums">{timeWords(at, zone)}</span>
+      <span>{timeWords(at, zone)}</span>
     </Link>
   );
 }

@@ -1,0 +1,280 @@
+import { describe, expect, it } from 'vitest';
+import type { SocialAccount } from '@builtiz/contracts';
+import {
+  allWords,
+  addedWords,
+  marksBetween,
+  paintNetworks,
+  allNone,
+  chooseAll,
+  chooseNone,
+  chooseOnly,
+  countLine,
+  dividerWords,
+  fixesFor,
+  fixWords,
+  hintWords,
+  keptRailWidth,
+  leftOutHeading,
+  leftOutOf,
+  leftOutWords,
+  notGoingWords,
+  pressNetwork,
+  pressRange,
+  railNetworks,
+  railWidth,
+  RAIL_DEFAULT,
+  withoutLeftOut,
+  foldsRail,
+  lineMarks,
+  postingLine,
+  SPLIT_FROM,
+} from './network-rail';
+import { chipStates } from './post-targets';
+
+type Account = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>;
+const acc = (id: string, network: Account['network'], more: Partial<Account> = {}): Account => ({ id, network, handle: id, name: id, state: 'connected', ...more });
+const SKY = acc('sky', 'bluesky');
+const SKY2 = acc('sky2', 'bluesky');
+const LI = acc('li', 'linkedin');
+const ALL = [LI, SKY, SKY2];
+const words = (text: string, versions = {}) => ({ text, versions });
+const rail = (chosen: string[], text = 'hello', versions = {}, posts: { state: 'scheduled' | 'posted' | 'failed'; socialAccount: { id: string } }[] = [], accounts = ALL) =>
+  railNetworks(chipStates(accounts, chosen, posts), words(text, versions), posts as never);
+
+describe('the marks: one per connected network', () => {
+  it('in one fixed order, whatever the order of the accounts, with its accounts and how many are on', () => {
+    const marks = rail(['sky']);
+    expect(marks.map((one) => one.network)).toEqual(['bluesky', 'linkedin']);
+    expect(marks.map((one) => [one.on, one.total, one.checked])).toEqual([
+      [1, 2, 'mixed'],
+      [0, 1, 'false'],
+    ]);
+    expect(rail(['sky', 'sky2'])[0]!.checked).toBe('true');
+  });
+
+  it('a network whose words are too long is left out, in red words under its mark, with the sentence the main button reads', () => {
+    const [sky] = rail(['sky', 'li'], 'x'.repeat(312));
+    expect(sky!.problem).toEqual({ kind: 'over', by: 12, leftOut: true, sentence: 'Bluesky is 12 characters over, so this will not post there.' });
+    expect(sky!.tag).toBe('12 over');
+    expect(sky!.state).toBe('12 over · 1 of 2 accounts');
+  });
+
+  it('an empty version is left out; empty shared words are not (the post just has no words yet)', () => {
+    expect(rail(['sky'], 'hello', { bluesky: '' })[0]!.problem).toMatchObject({ kind: 'empty', leftOut: true, sentence: 'The Bluesky version is empty, so this will not post there.' });
+    expect(rail(['sky'], 'hello', { bluesky: '' })[0]!.tag).toBe('No words');
+    expect(rail(['sky'], '')[0]!.problem).toBeNull();
+  });
+
+  it('an account that needs reconnecting is red but not left out: its post waits on hold', () => {
+    const marks = rail(['sky'], 'hello', {}, [], [acc('sky', 'bluesky', { state: 'needs_reconnecting' })]);
+    expect(marks[0]!.problem).toMatchObject({ kind: 'reconnect', leftOut: false });
+    expect(marks[0]!.tag).toBe('Reconnect');
+    expect(countLine(marks)).toEqual({ line: '@sky on Bluesky', leftOut: 0 });
+  });
+
+  it('a network that is off has no problem, and says how many accounts it has', () => {
+    const li = rail(['sky'], 'x'.repeat(4000))[1]!;
+    expect(li.problem).toBeNull();
+    expect(li.state).toBe('Off · 1 account');
+  });
+
+  it('an account already holding this post is not judged by the words again', () => {
+    const marks = rail([], 'x'.repeat(400), {}, [{ state: 'scheduled', socialAccount: { id: 'sky' } }]);
+    expect(marks[0]!.on).toBe(1);
+    expect(marks[0]!.problem).toBeNull();
+  });
+
+  it('says the room left, and own words', () => {
+    expect(rail(['li'], 'hello', { linkedin: 'hi' })[1]!.state).toBe('2,998 left · own words');
+  });
+});
+
+describe('the count: what will post', () => {
+  it('names one account, counts several, and says nowhere when nothing is chosen', () => {
+    expect(countLine(rail(['sky']))).toEqual({ line: '@sky on Bluesky', leftOut: 0 });
+    expect(countLine(rail(['sky', 'sky2']))).toEqual({ line: '2 accounts on Bluesky', leftOut: 0 });
+    expect(countLine(rail(['sky', 'li']))).toEqual({ line: '2 accounts on 2 networks', leftOut: 0 });
+    expect(countLine(rail([]))).toEqual({ line: 'Nowhere yet', leftOut: 0 });
+    expect(countLine([])).toEqual({ line: 'No social account yet', leftOut: 0 });
+  });
+
+  it('leaves out the networks that will not get it, and counts them on the second line', () => {
+    const marks = rail(['sky', 'sky2', 'li'], 'x'.repeat(400));
+    expect(countLine(marks)).toEqual({ line: '@li on LinkedIn', leftOut: 1 });
+    expect(leftOutOf(marks).map((one) => one.network)).toEqual(['bluesky']);
+    expect(leftOutWords(1, false)).toEqual({ words: '1 left out', label: '1 left out. Show why' });
+    expect(leftOutWords(2, true).label).toBe('2 left out. Hide why');
+  });
+});
+
+describe('the left-out list', () => {
+  it('names its fixes: a version when another network shares the words, the own words, or the shared words again', () => {
+    const over = rail(['sky', 'li'], 'x'.repeat(400));
+    expect(fixesFor(over[0]!, 2)).toEqual(['write']);
+    expect(fixesFor(over[0]!, 1)).toEqual([]);
+    expect(fixesFor(rail(['sky'], 'hi', { bluesky: 'x'.repeat(400) })[0]!, 2)).toEqual(['edit']);
+    expect(fixesFor(rail(['sky'], 'hi', { bluesky: '' })[0]!, 2)).toEqual(['shared']);
+    expect(fixWords('write', 'bluesky')).toBe('Write a Bluesky version');
+    expect(fixWords('edit', 'linkedin')).toBe('Edit the LinkedIn version');
+    expect(fixWords('shared', 'linkedin')).toBe('Use the shared words again');
+  });
+
+  it('its heading and its one button speak of one network or several', () => {
+    expect(leftOutHeading(1)).toEqual({ title: 'Left out · 1 network', line: 'This network is chosen, but this post will not go there.', button: 'Post without it' });
+    expect(leftOutHeading(2).button).toBe('Post without them');
+  });
+
+  it('"Post without them" un-chooses the left-out networks only', () => {
+    const marks = rail(['sky', 'li'], 'x'.repeat(400));
+    expect(withoutLeftOut(['sky', 'li'], marks, {}).chosen).toEqual(['li']);
+    expect(notGoingWords(['bluesky'])).toBe('This post will not go to Bluesky.');
+    expect(notGoingWords(['bluesky', 'linkedin'])).toBe('This post will not go to 2 networks.');
+  });
+});
+
+describe('choosing by network', () => {
+  it('a press turns a network off, and on again with the accounts it had last', () => {
+    const off = pressNetwork(['sky', 'li'], rail(['sky', 'li']), 'bluesky', {});
+    expect(off).toEqual({ chosen: ['li'], last: { bluesky: ['sky'] }, on: false, held: false });
+    const on = pressNetwork(off.chosen, rail(off.chosen), 'bluesky', off.last);
+    expect(on.chosen).toEqual(['li', 'sky']);
+    expect(on.on).toBe(true);
+  });
+
+  it('a network never chosen comes on with all its accounts', () => {
+    expect(pressNetwork([], rail([]), 'bluesky', {}).chosen).toEqual(['sky', 'sky2']);
+  });
+
+  it('a network with a post on one of its accounts changes nothing on a press: its accounts open instead', () => {
+    const posts = [{ state: 'scheduled' as const, socialAccount: { id: 'sky' } }];
+    const marks = rail(['sky', 'sky2'], 'hello', {}, posts);
+    expect(pressNetwork(['sky', 'sky2'], marks, 'bluesky', {})).toEqual({ chosen: ['sky', 'sky2'], last: {}, on: true, held: true });
+    // A drag, a range or None never takes a post off either: only what is free leaves, the held account stays chosen.
+    expect(paintNetworks(['sky', 'sky2'], marks, ['bluesky'], false, {}).changed).toEqual([]);
+    expect(chooseNone(['sky', 'sky2'], marks, {}).chosen).toEqual(['sky']);
+    // On again: only what can be chosen is added.
+    expect(pressNetwork([], rail([], 'hello', {}, []), 'bluesky', {}).chosen).toEqual(['sky', 'sky2']);
+  });
+
+  it('Shift and a press give every network between the state of the one pressed before', () => {
+    expect(pressRange(['sky'], rail(['sky']), 'bluesky', 'linkedin', {}).chosen).toEqual(['sky', 'li']);
+    expect(pressRange(['li'], rail(['li']), 'bluesky', 'linkedin', {}).chosen).toEqual([]);
+  });
+
+  it('All, None and Only', () => {
+    expect(chooseAll(['li'], rail(['li']))).toEqual(['li', 'sky', 'sky2']);
+    expect(chooseNone(['sky', 'li'], rail(['sky', 'li']), {})).toEqual({ chosen: [], last: { bluesky: ['sky'], linkedin: ['li'] } });
+    expect(chooseOnly(['sky', 'li'], rail(['sky', 'li']), 'linkedin', {}).chosen).toEqual(['li']);
+    expect(chooseOnly(['sky'], rail(['sky']), 'linkedin', {}).chosen).toEqual(['li']);
+  });
+
+  it('offers All while some account is not chosen, and None while something is', () => {
+    expect(allNone(['sky'], rail(['sky']))).toEqual({ all: true, none: true });
+    expect(allNone(['sky', 'sky2', 'li'], rail(['sky', 'sky2', 'li']))).toEqual({ all: false, none: true });
+    expect(allNone([], rail([]))).toEqual({ all: true, none: false });
+    // One account in all: None is the same press as its mark.
+    expect(allNone(['sky'], rail(['sky'], 'hi', {}, [], [SKY])).none).toBe(false);
+  });
+
+  it('the hint under the marks', () => {
+    expect(hintWords(2)).toBe('');
+    expect(hintWords(5)).toBe('Shift-click for several.');
+    expect(hintWords(5, true)).toBe('Drag or Shift-click for several.');
+  });
+});
+
+describe("the rail's width", () => {
+  it('is 360 at first, from 320 to 560, and leaves the words at least 480', () => {
+    expect(railWidth(360, 1200)).toBe(360);
+    expect(railWidth(900, 1200)).toBe(560);
+    expect(railWidth(100, 1200)).toBe(320);
+    expect(railWidth(560, 900)).toBe(420);
+    // Too little room for both: the rail keeps its least.
+    expect(railWidth(560, 700)).toBe(320);
+    expect(railWidth(Number.NaN, 1200)).toBe(RAIL_DEFAULT);
+  });
+
+  it('a kept width is used only when it is one the rail can take', () => {
+    expect(keptRailWidth('400')).toBe(400);
+    expect(keptRailWidth(null)).toBe(RAIL_DEFAULT);
+    expect(keptRailWidth('9000')).toBe(RAIL_DEFAULT);
+    expect(keptRailWidth('wide')).toBe(RAIL_DEFAULT);
+  });
+
+  it('the line says both widths', () => {
+    expect(dividerWords(1040, 360)).toBe('Words 1,040 pixels wide, Posting to 360');
+  });
+});
+
+describe('a drag across the marks', () => {
+  it('the first mark decides: every network crossed turns on (its usual accounts), or off', () => {
+    const on = paintNetworks([], rail([]), ['bluesky', 'linkedin'], true, {});
+    expect(on.chosen.sort()).toEqual(['li', 'sky', 'sky2']);
+    expect(on.changed).toEqual(['bluesky', 'linkedin']);
+    const off = paintNetworks(['sky', 'li'], rail(['sky', 'li']), ['bluesky', 'linkedin'], false, {});
+    expect(off.chosen).toEqual([]);
+    expect(off.last).toEqual({ bluesky: ['sky'], linkedin: ['li'] });
+    expect(paintNetworks(['sky'], rail(['sky']), ['bluesky'], true, {}).changed).toEqual([]);
+    expect(addedWords(2, '3 accounts on 2 networks')).toBe('2 networks added. This post now goes to 3 accounts on 2 networks.');
+  });
+
+  it('a fast pointer that skips marks in one row or one column fills those between', () => {
+    expect(marksBetween(12, 0, 3, 5)).toEqual([0, 1, 2, 3]);
+    expect(marksBetween(12, 1, 11, 5)).toEqual([1, 6, 11]);
+    expect(marksBetween(12, 0, 7, 5)).toEqual([7]);
+    expect(marksBetween(12, 0, -1, 5)).toEqual([]);
+  });
+});
+
+describe('the phone layout: the rail folds to one line over the words', () => {
+  it('folds under 832 px of pane: words 480, rail 320 and the line between need that much side by side', () => {
+    expect(SPLIT_FROM).toBe(832);
+    expect(foldsRail(375)).toBe(true);
+    expect(foldsRail(736)).toBe(true);
+    expect(foldsRail(831)).toBe(true);
+    expect(foldsRail(832)).toBe(false);
+  });
+
+  it('says where the post goes in one line, with up to 3 marks of the chosen networks and how many more', () => {
+    expect(postingLine(rail(['sky', 'li']))).toEqual({ top: 'Posting to', leftOut: 0, line: '2 accounts on 2 networks', marks: ['bluesky', 'linkedin'], more: 0 });
+    expect(postingLine(rail([]))).toEqual({ top: 'Posting to', leftOut: 0, line: 'Nowhere yet', marks: [], more: 0 });
+  });
+
+  it('counts what is left out on the first line', () => {
+    const line = postingLine(rail(['sky', 'li'], 'x'.repeat(400)));
+    expect(line.top).toBe('Posting to · 1 left out');
+    expect(line.leftOut).toBe(1);
+    expect(line.line).toBe('@li on LinkedIn');
+    // A left-out network is still chosen: its mark stays in the line.
+    expect(line.marks).toEqual(['bluesky', 'linkedin']);
+  });
+
+  it('with nothing connected, asks to connect one', () => {
+    expect(postingLine([])).toEqual({ top: 'No social account yet', leftOut: 0, line: 'Connect one to post', marks: [], more: 0 });
+  });
+
+  it('shows 3 marks at most, then +N', () => {
+    const many = ['bluesky', 'linkedin', 'test', 'bluesky'].map((network, index) => ({ network, on: index === 3 ? 0 : 1 }));
+    expect(lineMarks(many as never)).toEqual({ marks: ['bluesky', 'linkedin', 'test'], more: 0 });
+    const five = Array.from({ length: 5 }, (_, index) => ({ network: `n${index}`, on: 1 }));
+    expect(lineMarks(five as never)).toEqual({ marks: ['n0', 'n1', 'n2'], more: 2 });
+  });
+});
+
+describe('the folded line of a post that went out', () => {
+  it('says Posted to, without a left-out count', () => {
+    const marks = rail(['sky']);
+    expect(postingLine(marks, true).top).toBe('Posted to');
+    expect(postingLine(marks).top).toBe('Posting to');
+  });
+});
+
+describe('the All button says what it turns on', () => {
+  it('names the networks it can turn on, or the accounts when there is one', () => {
+    expect(allWords(rail([]))).toBe('All 2 networks');
+    expect(allWords(rail([], 'hello', {}, [], [SKY, SKY2]))).toBe('All accounts');
+    // A network whose only account is disconnected is not one All turns on.
+    expect(allWords(rail([], 'hello', {}, [], [SKY, acc('li', 'linkedin', { state: 'disconnected' })]))).toBe('All accounts');
+  });
+});

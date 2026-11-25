@@ -1,22 +1,27 @@
 'use client';
 
-import { POST_NOW_SECONDS, UNDO_SECONDS, type Post, type PostSummary, type SocialAccount } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, UNDO_SECONDS, type DraftVersions, type Post, type PostSummary } from '@builtiz/contracts';
 import { toast } from 'sonner';
-import { createDraft, newId, readDraft } from './drafts-api';
+import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
-import { cancelPost, changePostSocialAccount, changePostTime, readPost, restorePost, schedulePost, sentenceOf, settlePost, updatePost } from './posts-api';
-import { createMoveGuard, guardedMove, undoMove, type MoveScreen } from './calendar-moves';
+import { cancelDraft, updateDraftPosts } from './posts-api';
+import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
+import type { DraftSaver } from './draft-saver';
+import { cancelPost, changePostTime, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
+import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
 import { offerUndo } from './undo-offers';
 import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
+import { takenOffWords } from './post-targets';
 import { postChanged, postRemoved, rowOf } from './posts-store';
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
-import { alreadyScheduledSentence, changeAccountOnScreen, heldInsteadOfPosting, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, postingSoonWords, scheduledSentence, leavingSentence, updateAfterLeaving, type LeavingOffer, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { ALREADY_ON_EVERY_ACCOUNT, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { refuseTime } from './schedule-times';
 import { theSession } from './session-store';
-import { openDraftPost, setOpenDraftPost } from './use-draft-saver';
+import { flushOpenDraft, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost, setOpenDraftPosts } from './use-draft-saver';
 
 const UNDO_MS = UNDO_SECONDS * 1000;
 const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
@@ -29,11 +34,9 @@ const NOT_YOURS = 'You are signed in to another account now. Nothing was changed
 export function actionsFor(owner: string | null): ActionDeps {
   const api: ActionApi = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     schedule: (draftId: string, input: ScheduleInput) => schedulePost(draftId, input, owner),
-    update: (postId: string, revision: number) => updatePost(postId, revision, owner),
     changeTime: (postId: string, publishAt: string, ifPublishAt?: string) => changePostTime(postId, publishAt, owner, ifPublishAt),
     cancel: (postId: string) => cancelPost(postId, owner),
     restore: (postId: string) => restorePost(postId, owner),
-    changeSocialAccount: (postId: string, socialAccountId: string) => changePostSocialAccount(postId, socialAccountId, owner),
   });
   return {
     api,
@@ -46,9 +49,19 @@ export function actionsFor(owner: string | null): ActionDeps {
   };
 }
 
+/** The calls that act on a whole post (every account at once), bound to the account they are made for like `actionsFor`. */
+export function wholePostActionsFor(owner: string | null): WholePostDeps {
+  const deps = actionsFor(owner);
+  const whole = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
+    cancelDraft: (draftId: string) => cancelDraft(draftId, owner),
+    updateDraft: (draftId: string, revision: number) => updateDraftPosts(draftId, revision, owner),
+  });
+  return { ...deps, api: { ...whole, restore: deps.api.restore, changeTime: deps.api.changeTime } };
+}
+
 /** The draft is back in Drafts: its row is read once and put in its place. */
-async function backInDrafts(draftId: string, owner: string | null): Promise<void> {
-  setOpenDraftPost(draftId, null);
+async function backInDrafts(draftId: string, owner: string | null, postIds: readonly string[]): Promise<void> {
+  removeOpenDraftPosts(draftId, postIds);
   try {
     const draft = await ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { read: (id: string) => readDraft(id, owner) }).read(draftId);
     draftReturned(draft);
@@ -100,8 +113,8 @@ function undoToDrafts(post: Post, owner: string | null, said?: string): void {
     if (!result.ok) return failureToast(result.message);
     if (!stillTheirs(owner)) return;
     postRemoved(post.id, owner);
-    void backInDrafts(result.value.draftId, owner);
-    if (said) say(said);
+    void backInDrafts(result.value.draftId, owner, [post.id]);
+    if (said) say(said, { tone: 'worked' });
   });
 }
 
@@ -111,39 +124,12 @@ export function scheduled(post: Post, zone: string, owner: string | null, after:
   // A post that went straight on hold changes what the banner and the Social accounts screen count.
   if (post.state === 'on_hold') loadSocialAccounts(true);
   say(scheduledSentence(post, zone, Date.now()), {
+    tone: 'done',
     id: scheduledToast(post.id),
     duration: UNDO_MS,
-    action: { label: 'Undo', onClick: () => undoToDrafts(post, owner) },
-    ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
+    undo: () => undoToDrafts(post, owner),
+    ...(after.writeAnother ? { action: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
-}
-
-/**
- * After Post now: "Posting in 15 seconds." for exactly as long as Undo works, with "Write another". Then the one
- * post is read until it is posted or failed (lib/post-watch.ts), so the pane, the lists and the Calendar show
- * Posting now and the outcome without waiting for their own slower reading.
- */
-export function postingSoon(post: Post, owner: string | null, after: AfterSchedule = {}): void {
-  nowPlaced(post, owner, after.failedBefore);
-  if (post.state === 'on_hold') {
-    // Its social account needs reconnecting: nothing posts in 15 seconds, so nothing says it will.
-    loadSocialAccounts(true);
-    say(heldInsteadOfPosting(post), {
-      duration: UNDO_MS,
-      action: { label: 'Undo', onClick: () => undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS) },
-    });
-    return;
-  }
-  undoInMessage.add(post.id);
-  window.setTimeout(() => undoInMessage.delete(post.id), POST_NOW_SECONDS * 1000);
-  say(postingSoonWords(post), {
-    id: postNowToast(post.id),
-    // From the press, not from this browser's clock against the API's time.
-    duration: POST_NOW_SECONDS * 1000,
-    action: { label: 'Undo', onClick: () => undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS) },
-    ...(after.writeAnother ? { cancel: { label: 'Write another', onClick: after.writeAnother } } : {}),
-  });
-  watchPost(post, owner);
 }
 
 /** Posts being read again right now, so the pane, a Post now and the clock never run two loops for one post. */
@@ -199,23 +185,6 @@ const scheduledToast = (postId: string) => `scheduled-${postId}`;
 const undoInMessage = new Set<string>();
 export const postNowMessageShown = (postId: string): boolean => undoInMessage.has(postId);
 
-/** Undo from the pane of a post about to be posted: the same as Undo on its message, which then goes. */
-export function undoAboutToPost(post: Post, owner: string | null): void {
-  undoInMessage.delete(post.id);
-  toast.dismiss(postNowToast(post.id));
-  undoToDrafts(post, owner, NOT_POSTED_IN_DRAFTS);
-}
-
-/**
- * Schedule found the draft already had a post (another tab scheduled it first): the pane and the lists show that
- * post, and the toast says what was already true. No Undo: this press did nothing, and an Undo would cancel the
- * other tab's schedule.
- */
-export function alreadyScheduled(post: Post, zone: string, owner: string | null): void {
-  nowScheduled(post, owner);
-  say(alreadyScheduledSentence(post, zone, Date.now()));
-}
-
 /**
  * After Change time or Update post: the row and the open draft show the post as the API answered it. `owner` is
  * the account the action started for: once another account is signed in here, nothing is shown.
@@ -263,7 +232,8 @@ function offerMoveUndo(owner: string | null, before: string, after: Post, words:
     const result = await undoMove(actionsFor(owner), moves, screenFor(owner), rowOf(after), before);
     busy = false;
     if (!result.ok) {
-      if (result.keepUndo) return failureToast(result.message);
+      // Nothing answered: the same message says so, with Try again, and its Undo stays in the post's "…" menu.
+      if (result.keepUndo) return say(result.message, { tone: 'failed', id, onDismiss: () => takeBack(), action: { label: 'Try again', onClick: () => void run() } });
       takeBack();
       toast.dismiss(id);
       return failureToast(result.message);
@@ -272,23 +242,19 @@ function offerMoveUndo(owner: string | null, before: string, after: Post, words:
     changed(result.value, owner);
     // A new toast without Undo: the old one's Undo would put the post back again.
     toast.dismiss(id);
-    say(words(result.value));
+    say(words(result.value), { tone: 'worked' });
     focusPost(after.id);
   };
   const takeBack = offerUndo(after.id, () => void run());
   say(words(after), {
+    tone: 'done',
     id,
     duration: UNDO_MS,
     onDismiss: () => takeBack(),
     onAutoClose: () => takeBack(),
-    action: {
-      label: 'Undo',
-      onClick: (event) => {
-        // The toast stays until the Undo is settled, so a try that got no answer can be tried again.
-        event.preventDefault();
-        void run();
-      },
-    },
+    // The message stays until the Undo is settled, so a try that got no answer can be tried again.
+    undoWaits: true,
+    undo: () => void run(),
   });
 }
 
@@ -316,22 +282,13 @@ export async function moveOnCalendar(post: PostSummary, at: number, zone: string
 }
 
 /**
- * A scheduled post is set to post on another social account. The pane, the lists and the Calendar show it at
- * once; if the API refuses, they show the post as it was, and the API's sentence is answered. Null when done.
- * The rule is plain code (lib/schedule-actions.ts `changeAccountOnScreen`): an answer that arrives after
- * another account signed in here touches no list.
- */
-export function changeAccountShown(post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>, owner: string | null): Promise<string | null> {
-  return changeAccountOnScreen(actionsFor(owner), { show: (shown) => changed(shown, owner), stillTheirs: () => stillTheirs(owner) }, post, account);
-}
-
-/**
  * A social account was connected again: the open post, when it was on hold for that account, is read once more,
  * so its pane shows what is true now (scheduled again, or still on hold because its time passed) without leaving it.
  */
 export async function rereadOpenPost(socialAccountId: string, owner: string | null): Promise<void> {
-  const open = openDraftPost();
-  if (!open || open.state !== 'on_hold' || open.socialAccount?.id !== socialAccountId) return;
+  // The open draft's post on that account, when it was on hold for it.
+  const open = openDraftPosts().find((post) => post.state === 'on_hold' && post.socialAccount?.id === socialAccountId);
+  if (!open) return;
   const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { read: (id: string) => readPost(id, owner) });
   try {
     changed(await api.read(open.id), owner);
@@ -349,7 +306,7 @@ export async function settleShown(post: Post, posted: boolean, network: string, 
   const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { settle: (id: string, answer: boolean) => settlePost(id, answer, owner) });
   try {
     changed(await api.settle(post.id, posted), owner);
-    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Nothing was posted.');
+    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Nothing was posted.', { tone: 'worked' });
   } catch (problem) {
     failureToast(sentenceOf(problem, "Builtiz couldn't save your answer. Nothing was changed. Try again in 1 minute."));
   }
@@ -358,59 +315,39 @@ export async function settleShown(post: Post, posted: boolean, network: string, 
 const unappliedId = (postId: string) => `unapplied-${postId}`;
 
 /**
- * After leaving a scheduled post whose draft holds words the post does not have, or with a time chosen but not
- * applied: a message that stays, with
- * "Update post". The press sends the revision that was saved when the person left, for the account they left as,
- * so it applies only the words they saw; if the draft changed since, the API says so and nothing changes.
+ * A chip pressed whose account already has this post waiting: that one account comes off at once (its post is
+ * canceled, the others stay), with Undo, which schedules it again at its time while that time is still ahead.
+ * `screen` keeps the open draft's posts and its chosen accounts in step.
  */
-export function offerUpdateAfterLeaving(offer: LeavingOffer, zone: string, owner: string | null): void {
-  const id = unappliedId(offer.postId);
-  toast(leavingSentence(offer), {
-    id,
-    duration: Number.POSITIVE_INFINITY,
-    closeButton: true,
-    action: {
-      label: 'Update post',
-      onClick: (event) => {
-        event.preventDefault();
-        void updateAfterLeaving(actionsFor(owner), offer).then(({ post, problem }) => {
-          toast.dismiss(id);
-          if (post) changed(post, owner);
-          if (problem) return failureToast(problem);
-          if (post) say(`Post updated. ${scheduledSentence(post, zone, Date.now())}`);
-        });
-      },
-    },
-  });
-}
-
-/** The post is open again: its own pane says what is not in it yet, so the message goes. */
-export function dismissUnapplied(postId: string): void {
-  toast.dismiss(unappliedId(postId));
-}
-
-/** Move to drafts at once, with Undo. Answers false when the API refused, after saying why. */
-export async function moveToDraftsWithUndo(postId: string, owner: string | null): Promise<boolean> {
+export async function takeAccountOff(
+  post: Post,
+  networkName: string,
+  owner: string | null,
+  screen: { posts(): readonly Post[]; setPosts(posts: readonly Post[]): void; unchoose(): void; choose(): void },
+): Promise<boolean> {
   const deps = actionsFor(owner);
-  const result = await moveToDrafts(deps, postId);
+  const result = await moveToDrafts(deps, post.id);
   if (!result.ok) {
     failureToast(result.message);
     return false;
   }
   if (!stillTheirs(owner)) return false;
-  postRemoved(postId, owner);
-  void backInDrafts(result.value.draftId, owner);
-  say('Moved to drafts.', {
+  postRemoved(post.id, owner);
+  screen.setPosts(screen.posts().filter((one) => one.id !== post.id));
+  screen.unchoose();
+  // The last account taken off: the post is a draft again, in the Drafts list and its count.
+  if (screen.posts().length === 0) void backInDrafts(result.value.draftId, owner, [post.id]);
+  say(takenOffWords(networkName), {
+    tone: 'done',
     duration: UNDO_MS,
-    action: {
-      label: 'Undo',
-      onClick: () => {
-        void undoMoveToDrafts(deps, postId).then((undone) => {
-          if (!undone.ok) return failureToast(undone.message);
-          nowScheduled(undone.value, owner);
-          focusPost(postId);
-        });
-      },
+    undo: () => {
+      void undoMoveToDrafts(deps, post.id).then((undone) => {
+        if (!undone.ok) return failureToast(undone.message);
+        nowScheduled(undone.value, owner);
+        screen.setPosts([...screen.posts().filter((one) => one.id !== undone.value.id), undone.value]);
+        screen.choose();
+        focusPost(post.id);
+      });
     },
   });
   return true;
@@ -420,16 +357,299 @@ export async function moveToDraftsWithUndo(postId: string, owner: string | null)
  * Copy to a new draft: words the post did not take become a draft of their own, so they can still be posted.
  * Bound to the account the open draft belongs to. Answers the new draft's id, or null when it was not made.
  */
-export async function copyToNewDraft(words: { title: string; text: string }, owner: string | null): Promise<string | null> {
+export async function copyToNewDraft(words: { title: string; text: string; versions?: DraftVersions }, owner: string | null): Promise<string | null> {
   const api = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     create: (draft: { id: string; title: string; text: string }) => createDraft(draft, owner),
+    save: (id: string, change: { title: string; text: string; versions: DraftVersions; revision: number }) => saveDraft(id, change, owner),
   });
   try {
     const { draft, existed } = await api.create({ id: newId(), title: words.title, text: words.text });
+    // A network's own words are the person's words too: the copy carries them (a new draft is made, then they are saved on it).
+    if (!existed && words.versions && Object.keys(words.versions).length > 0) await api.save(draft.id, { title: draft.title, text: draft.text, versions: words.versions, revision: draft.revision });
     if (existed) loadDrafts(true);
     else draftCreated();
     return draft.id;
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// One post on several accounts: the actions on the whole post, joined to the lists, the pane and the messages
+// ---------------------------------------------------------------------------------------------------------
+
+/** Every live post of the draft is on screen: the lists, the Calendar and the open pane. `made`: the press made them. */
+function allPlaced(all: readonly Post[], made: readonly Post[], owner: string | null, replaced: readonly string[]): void {
+  if (!stillTheirs(owner)) return;
+  for (const id of replaced) postRemoved(id, owner);
+  for (const post of all) postChanged(post, made.some((one) => one.id === post.id), owner);
+  const first = all[0];
+  if (first) {
+    draftScheduled(first.draftId);
+    setOpenDraftPosts(first.draftId, all);
+  }
+}
+
+/** The posts a press made go back to drafts (Undo of Schedule or Post now). The draft returns to Drafts once nothing of it waits. */
+/** Answers true when every post went back to drafts (none was posted), false when any could not. */
+function undoMade(made: readonly Post[], owner: string | null, said?: string): Promise<boolean> {
+  const fresh = made.filter((post) => !undoing.has(post.id));
+  if (fresh.length === 0) return Promise.resolve(false);
+  for (const post of fresh) undoing.add(post.id);
+  const deps = actionsFor(owner);
+  return Promise.all(fresh.map((post) => moveToDrafts(deps, post.id))).then(async (results) => {
+    for (const post of fresh) undoing.delete(post.id);
+    const failed = results.find((result) => !result.ok);
+    const moved = fresh.filter((_, index) => results[index]?.ok);
+    if (!stillTheirs(owner)) return false;
+    for (const post of moved) postRemoved(post.id, owner);
+    const draftId = fresh[0]!.draftId;
+    removeOpenDraftPosts(draftId, moved.map((post) => post.id));
+    try {
+      const draft = await ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { read: (id: string) => readDraft(id, owner) }).read(draftId);
+      setOpenDraftPosts(draftId, draft.posts);
+      if (draft.posts.length === 0) draftReturned(draft);
+    } catch {
+      loadDrafts(true);
+    }
+    if (failed && !failed.ok) {
+      failureToast(moved.length === 0 ? failed.message : UNDO_NOT_EVERY_ACCOUNT);
+      return false;
+    }
+    if (said) say(said, { tone: 'worked' });
+    return true;
+  });
+}
+
+/** After Schedule on several accounts: one message for the whole press, Undo for 30 seconds, and "Write another". */
+/** The chosen accounts a press left out, said once each in the message, since the line beside the button goes with the press. */
+const leftWords = (left: readonly { reason: string }[] = []) => [...new Set(left.map((row) => row.reason))];
+
+export function scheduledAll(made: readonly Post[], all: readonly Post[], zone: string, owner: string | null, after: AfterSchedule & { replaced?: readonly string[]; left?: readonly { reason: string }[]; quiet?: boolean } = {}): void {
+  allPlaced(all, made, owner, after.replaced ?? []);
+  const held = made.some((post) => post.state === 'on_hold');
+  if (held) loadSocialAccounts(true);
+  // `quiet`: the open post's own bar says it, with its way back (Unschedule): no message over the page. A post that
+  // went straight on hold is still said, since the bar speaks only of the posts that wait for their time.
+  if (after.quiet && !held) return;
+  say([scheduledAllSentence(made, zone, Date.now()), ...leftWords(after.left)].join(' '), {
+    id: `scheduled-${made.map((post) => post.id).join('-')}`,
+    tone: 'done',
+    duration: UNDO_MS,
+    undo: () => void undoMade(made, owner),
+    ...(after.writeAnother ? { action: { label: 'Write another', onClick: after.writeAnother } } : {}),
+  });
+}
+
+/** After Post now on several accounts: one message for exactly as long as Undo works, then each post is watched. */
+export function postingSoonAll(made: readonly Post[], all: readonly Post[], owner: string | null, after: AfterSchedule & { replaced?: readonly string[]; left?: readonly { reason: string }[]; quiet?: boolean } = {}): void {
+  allPlaced(all, made, owner, after.replaced ?? []);
+  const going = made.filter((post) => post.state !== 'on_hold');
+  if (going.length < made.length) loadSocialAccounts(true);
+  // `quiet`: the open post's bar counts down with "Cancel post": no message, so no second way to cancel either.
+  if (after.quiet && going.length === made.length) {
+    for (const post of going) watchPost(post, owner);
+    return;
+  }
+  const id = postNowToast(made.map((post) => post.id).join('-'));
+  for (const post of going) {
+    undoInMessage.add(post.id);
+    window.setTimeout(() => undoInMessage.delete(post.id), POST_NOW_SECONDS * 1000);
+    allNowToasts.set(post.id, id);
+  }
+  say([postingSoonAllWords(made), ...leftWords(after.left)].join(' '), {
+    id,
+    tone: 'done',
+    duration: going.length > 0 ? POST_NOW_SECONDS * 1000 : UNDO_MS,
+    undo: () => void undoMade(made, owner, NOT_POSTED_IN_DRAFTS),
+    ...(after.writeAnother ? { action: { label: 'Write another', onClick: after.writeAnother } } : {}),
+  });
+  for (const post of going) watchPost(post, owner);
+}
+
+/** The Post now message each post's countdown is in, so the open post's own "Cancel post" can close it. */
+const allNowToasts = new Map<string, string>();
+
+/** "Cancel post" from the pane, for posts about to be posted: every one goes back to drafts, and their message goes. */
+/** Answers true once every post is back in drafts; false when any went out or could not be moved (a message says which). */
+export function undoAllAboutToPost(posts: readonly Post[], owner: string | null, said: string = NOT_POSTED_IN_DRAFTS): Promise<boolean> {
+  for (const post of posts) {
+    undoInMessage.delete(post.id);
+    toast.dismiss(allNowToasts.get(post.id) ?? postNowToast(post.id));
+  }
+  return undoMade(posts, owner, said);
+}
+
+/** Schedule found every chosen account already had a post (another tab was first): what is true, no Undo. */
+export function alreadyScheduledAll(all: readonly Post[], owner: string | null): void {
+  allPlaced(all, [], owner, []);
+  say(ALREADY_ON_EVERY_ACCOUNT, { tone: 'news' });
+}
+
+/**
+ * Move to drafts for the whole post: every account still waiting, at once, with Undo; any that started is named.
+ * `unschedule`: pressed as "Unschedule" in the open post's bar, so its message says so.
+ */
+export async function moveWholeToDraftsWithUndo(draftId: string, owner: string | null, words: 'move' | 'unschedule' = 'move'): Promise<boolean> {
+  const deps = wholePostActionsFor(owner);
+  await flushOpenDraft(draftId);
+  const result = await moveWholeToDrafts(deps, draftId);
+  if (!result.ok) {
+    failureToast(result.message);
+    return false;
+  }
+  if (!stillTheirs(owner)) return false;
+  const { canceled, kept } = result.value;
+  // Read before the moved posts leave the pane: every account of the draft, so two on one network are told apart.
+  const known = openDraftPosts().filter((post) => post.draftId === draftId);
+  for (const id of canceled) postRemoved(id, owner);
+  removeOpenDraftPosts(draftId, canceled);
+  if (kept.length === 0) void backInDrafts(draftId, owner, canceled);
+  say(words === 'unschedule' ? unscheduledWholeWords(result.value, known) : movedWholeWords(result.value, known), {
+    tone: 'done',
+    duration: UNDO_MS,
+    undo: () => {
+      void undoWholeMove(deps, canceled).then(({ restored, problem }) => {
+        if (!stillTheirs(owner)) return;
+        for (const post of restored) nowScheduled(post, owner);
+        if (problem) failureToast(problem);
+        if (restored[0]) focusPost(restored[0].id);
+      });
+    },
+  });
+  return true;
+}
+
+/** Update post for the whole post: every waiting post takes its network's newest words; any that started is named. */
+export async function updateWholeShown(saver: Pick<DraftSaver, 'flush' | 'snapshot'>, draftId: string, zone: string, owner: string | null, say_ = true): Promise<string | null> {
+  const result = await updateWholePost(wholePostActionsFor(owner), saver, draftId);
+  if (!result.ok) return result.message;
+  for (const post of result.value.updated) changed(post, owner);
+  const first = result.value.updated[0];
+  if (say_ && first) say([`Post updated. ${scheduledAllSentence(result.value.updated, zone, Date.now())}`, keptWords(result.value.kept, 'words', [...result.value.updated, ...result.value.kept])].filter(Boolean).join(' '), { tone: 'worked' });
+  return null;
+}
+
+/**
+ * Change time for the whole post (the pane, a list row, a Calendar block dragged): every account still waiting moves,
+ * with one Undo for all (in the message, and in each moved post's "…" menu while the message shows); any that stayed
+ * is named by why, and any the API refused with its sentence. One move per post at a time, as one post moves.
+ * Answers a sentence when nothing moved.
+ */
+export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummary)[], at: number, zone: string, owner: string | null, words: 'scheduled' | 'moved' = 'scheduled'): Promise<string | null> {
+  const deps = wholePostActionsFor(owner);
+  // A time Builtiz will not take is said before anything moves on screen (as one post's move does).
+  const refusedTime = refuseTime(at, deps.now());
+  if (refusedTime) return refusedTime;
+  const rows = posts.map((post) => rowOf(post));
+  const waiting = rows.filter((row) => row.state === 'scheduled');
+  const taken = waiting.filter((row) => moves.begin(row.id));
+  if (taken.length < waiting.length) {
+    for (const row of taken) moves.end(row.id);
+    return STILL_MOVING;
+  }
+  let result: Awaited<ReturnType<typeof changeWholeTime<(typeof rows)[number]>>>;
+  try {
+    // Shown at their new time at once, as one post moves; put back below when the API refused.
+    if (stillTheirs(owner)) for (const row of waiting) postChanged({ ...row, publishAt: new Date(at).toISOString() }, false, owner);
+    result = await changeWholeTime(deps, rows, at);
+  } finally {
+    for (const row of taken) moves.end(row.id);
+  }
+  const { moved, stayed, refused, problem } = result;
+  if (!stillTheirs(owner)) return problem;
+  for (const { post } of refused) postChanged(post, false, owner);
+  // Nothing moved and none named: the time was refused here after all (the clock passed a line since the check above).
+  if (moved.length === 0 && refused.length === 0) for (const row of waiting) postChanged(row, false, owner);
+  for (const { post } of moved) changed(post, owner);
+  if (moved.length === 0) return problem ?? null;
+  const sentence = (shown: readonly Post[]) =>
+    [words === 'moved' && shown[0] ? movedSentence(shown[0], zone, Date.now()) : scheduledAllSentence(shown, zone, Date.now()), keptWords(stayed, 'time', rows), refusedWords(refused, rows)].filter(Boolean).join(' ');
+  const id = `move-${moved.map(({ post }) => post.id).join('-')}`;
+  let busy = false;
+  const run = () => {
+    if (busy) return;
+    const ids = moved.map(({ post }) => post.id);
+    const begun = ids.filter((one) => moves.begin(one));
+    if (begun.length < ids.length) {
+      for (const one of begun) moves.end(one);
+      return failureToast(STILL_MOVING);
+    }
+    busy = true;
+    void undoWholeTime(deps, moved).then(({ back, problem: undoProblem }) => {
+      busy = false;
+      for (const one of ids) moves.end(one);
+      takeBack();
+      toast.dismiss(id);
+      if (!stillTheirs(owner)) return;
+      for (const post of back) changed(post, owner);
+      if (undoProblem) return failureToast(undoProblem);
+      if (back[0]) {
+        say(words === 'moved' ? movedSentence(back[0], zone, Date.now()) : scheduledAllSentence(back, zone, Date.now()), { tone: 'worked' });
+        focusPost(back[0].id);
+      }
+    });
+  };
+  // The same Undo in each moved post's "…" menu ("Undo last move") while the message shows.
+  const takeBacks = moved.map(({ post }) => offerUndo(post.id, run));
+  const takeBack = () => {
+    for (const one of takeBacks) one();
+  };
+  say(sentence(moved.map(({ post }) => post)), {
+    id,
+    duration: UNDO_MS,
+    onDismiss: () => takeBack(),
+    onAutoClose: () => takeBack(),
+    undoWaits: true,
+    undo: () => run(),
+  });
+  // Some moved: the message names any that stayed, so nothing is left to say under the fields.
+  return null;
+}
+
+/**
+ * After leaving a post whose waiting posts lack the newest words, or with a time chosen but not applied: a message
+ * that stays, with "Update post", which sends exactly the saved revision and time the person left.
+ */
+export function offerWholeUpdateAfterLeaving(offer: WholeLeavingOffer, zone: string, owner: string | null): void {
+  const id = unappliedId(offer.draftId);
+  // The person has a choice to make, so it is peach, and it stays until it is closed.
+  say(offer.revision === null ? UNAPPLIED_TIME_ON_LEAVING : UNAPPLIED_ON_LEAVING, {
+    tone: 'first',
+    id,
+    duration: Number.POSITIVE_INFINITY,
+    action: {
+      label: 'Update post',
+      onClick: () => {
+        void (async () => {
+          const deps = wholePostActionsFor(owner);
+          let problem: string | null = null;
+          let shown: Post[] = [];
+          if (offer.revision !== null) {
+            try {
+              const answer = await deps.api.updateDraft(offer.draftId, offer.revision);
+              shown = answer.updated;
+            } catch (refusal) {
+              problem = deps.sentenceOf(refusal, 'Builtiz did not answer. The post was not changed. Try again.');
+            }
+          }
+          if (!problem && offer.time) {
+            const answers = await Promise.allSettled(offer.time.posts.map((post) => deps.api.changeTime(post.id, new Date(offer.time!.at).toISOString(), post.from)));
+            for (const answer of answers) if (answer.status === 'fulfilled') shown = [...shown.filter((post) => post.id !== answer.value.id), answer.value];
+            const refused = answers.find((answer) => answer.status === 'rejected');
+            if (refused && refused.status === 'rejected') problem = deps.sentenceOf(refused.reason, 'Builtiz did not answer. Nothing was changed. Try again.');
+          }
+          toast.dismiss(id);
+          for (const post of shown) changed(post, owner);
+          if (problem) return failureToast(problem);
+          if (shown.length > 0) say(`Post updated. ${scheduledAllSentence(shown, zone, Date.now())}`, { tone: 'worked' });
+        })();
+      },
+    },
+  });
+}
+
+/** The post is open again: its pane says what is not in it yet, so the message about the whole post goes. */
+export function dismissWholeUnapplied(draftId: string): void {
+  toast.dismiss(unappliedId(draftId));
 }

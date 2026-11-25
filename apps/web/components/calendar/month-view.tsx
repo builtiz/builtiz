@@ -8,6 +8,7 @@ import { needsYou } from '../../lib/social-accounts';
 import { DayColumns } from './day-columns';
 import { dropPlace, type DragControl } from './drag';
 import { PostChip } from './post-card';
+import { groupRows } from '../../lib/post-groups';
 
 /** Dots a day shows on a phone before "6+". */
 const DOTS = 6;
@@ -144,8 +145,10 @@ const MonthDay = memo(function MonthDay({
 }) {
   const past = isPastDay(date, today);
   const isToday = date === today;
-  const { shown, more } = chipsOf(posts);
-  const count = posts.length === 1 ? '1 post' : `${posts.length} posts`;
+  // One chip per post as people see it, with a mark per account (lib/post-groups.ts).
+  const groups = groupRows(posts);
+  const { shown, more } = chipsOf(groups);
+  const count = groups.length === 1 ? '1 post' : `${groups.length} posts`;
   const target = dropPlace(drag, { kind: 'day', date }, !past);
   const name = `${isToday ? 'Today, ' : ''}${dateWords(date, today)}, ${count}`;
   const number = (
@@ -173,11 +176,11 @@ const MonthDay = memo(function MonthDay({
       >
         {number}
         <span aria-hidden="true" className="flex flex-wrap items-center justify-center gap-0.5">
-          {posts.slice(0, DOTS).map((post) => (
+          {groups.slice(0, DOTS).map(({ rows: [post] }) => (
             // A failed post is a small diamond and one on hold a small square, not a round dot: told by shape as well as colour.
-            <span key={post.id} title={needsYou(post) ? NEEDS_YOU : STATE_WORDS[post.state]} className={`size-1.5 ${post.state === 'failed' ? 'rotate-45' : toneOf(post) === 'on_hold' ? '' : 'rounded-full'} ${STATE_DOT[toneOf(post)]}`} />
+            <span key={post!.id} title={needsYou(post!) ? NEEDS_YOU : STATE_WORDS[post!.state]} className={`size-1.5 ${post!.state === 'failed' ? 'rotate-45' : toneOf(post!) === 'on_hold' ? '' : 'rounded-full'} ${STATE_DOT[toneOf(post!)]}`} />
           ))}
-          {posts.length > DOTS ? <span className="text-xs leading-none font-semibold text-ink-secondary">{`${DOTS}+`}</span> : null}
+          {groups.length > DOTS ? <span className="text-xs leading-none font-semibold text-ink-secondary">{`${DOTS}+`}</span> : null}
         </span>
       </button>
       {/* Wider: the day's number opens it as a day, then up to 3 chips. */}
@@ -193,8 +196,8 @@ const MonthDay = memo(function MonthDay({
         >
           {number}
         </button>
-        {shown.map((post) => (
-          <PostChip key={post.id} post={post} zone={zone} drag={drag} />
+        {shown.map((group) => (
+          <PostChip key={group.key} group={group} zone={zone} drag={drag} />
         ))}
         {more > 0 ? (
           <button

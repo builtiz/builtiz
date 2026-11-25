@@ -61,9 +61,17 @@ async function draft(person: TestPerson, text: string) {
   return made.body as { id: string; revision: number };
 }
 const inAnHour = () => new Date(Date.now() + 3_600_000).toISOString();
+/** Schedule answers every live post of the draft; these drafts each have one, read as the answer's body. */
+function onePost<T extends { status: number; body: any }>(answer: T): T {
+  if (answer.status === 200 || answer.status === 201) {
+    expect(answer.body.posts).toHaveLength(1);
+    return Object.assign(answer, { body: answer.body.posts[0] });
+  }
+  return answer;
+}
 async function schedule(person: TestPerson, text: string, more: Record<string, unknown> = {}) {
   const made = await draft(person, text);
-  return person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: inAnHour(), ...more });
+  return onePost(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: inAnHour(), ...more }));
 }
 function expectStatus<T extends { status: number; body: any }>(answer: T, status: number): T {
   expect(answer.status, JSON.stringify(answer.body)).toBe(status);
@@ -334,9 +342,9 @@ describe('disconnecting and reconnecting', () => {
     const person = await api.person();
     await connect(person).expect(200);
     const first = await draft(person, 'on hold, then to drafts');
-    const one = await person.agent.post(`/api/drafts/${first.id}/schedule`).send({ revision: first.revision, publishAt: inAnHour() }).expect(201);
+    const one = onePost(await person.agent.post(`/api/drafts/${first.id}/schedule`).send({ revision: first.revision, publishAt: inAnHour() }).expect(201));
     const second = await draft(person, 'on hold, then scheduled again');
-    const two = await person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: inAnHour() }).expect(201);
+    const two = onePost(await person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: inAnHour() }).expect(201));
     stand.endSignIns();
     stand.expirePasses();
     expect(await post(one.body.id)).toBe('on_hold');
@@ -349,7 +357,7 @@ describe('disconnecting and reconnecting', () => {
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 60_000) }).where(eq(posts.id, two.body.id));
     const back = await connect(person).expect(200);
     expect(back.body).toMatchObject({ scheduledAgain: 0, stillOnHold: 1 });
-    const again = await person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: inAnHour() }).expect(201);
+    const again = onePost(await person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: inAnHour() }).expect(201));
     expect(again.body).toMatchObject({ state: 'scheduled', network: 'bluesky' });
     expect(again.body.id).not.toBe(two.body.id);
     expect(stand.records).toHaveLength(0);

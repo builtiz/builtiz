@@ -40,7 +40,7 @@ export function NetworkReturn() {
     if (returned.kind === 'refused') {
       const words = refusedBackWords(returned.network, returned.problem);
       if (words.tryAgain) {
-        say(words.words, { duration: NEW_TIMES_MS, action: { label: 'Try again', onClick: () => void goToNetworkSignIn(returned.network as SocialNetwork, null) } });
+        say(words.words, { tone: 'failed', duration: NEW_TIMES_MS, action: { label: 'Try again', onClick: () => void goToNetworkSignIn(returned.network as SocialNetwork, null) } });
       } else failureToast(words.words);
       return;
     }
@@ -51,12 +51,12 @@ export function NetworkReturn() {
     void socialAccountsRead().then((state) => {
       const account = state?.accounts.find((row) => row.id === returned.accountId);
       // Connected, but the list could not be read just now: say so plainly, without who and until when.
-      if (!account) return say(`${RULES[returned.network].name} connected.`);
+      if (!account) return say(`${RULES[returned.network].name} connected.`, { tone: 'worked' });
       const words = connectedBackWords(account, returned, zone, Date.now());
       say(
         words.words,
         // The only confirmation of the connection, and the address is cleaned at once: it stays long enough to read.
-        words.newTimes ? { duration: NEW_TIMES_MS, action: { label: newTimesButton(returned.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone, { accountId: account.id }) } } : { duration: 10_000 },
+        words.newTimes ? { tone: 'worked', duration: NEW_TIMES_MS, action: { label: newTimesButton(returned.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone, { accountId: account.id }) } } : { tone: 'worked', duration: 10_000 },
       );
     });
     // Only when the address changes.

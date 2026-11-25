@@ -246,7 +246,7 @@ async function schedulePosts(
           .insert(posts)
           .values({ text, publishAt: dueTimes[i]!, accountId, draftId: draft!.id })
           .returning();
-        await queue.schedulePublish(post!.id, post!.accountId, post!.publishAt, executor);
+        await queue.schedulePublish(post!.id, post!.socialAccountId ?? post!.accountId, post!.publishAt, executor);
       });
     } catch (error) {
       failed += 1;

@@ -273,6 +273,7 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
         return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: 'refused with the old sign-in' };
       };
       expect(await publishPost(deps, id)).toBe('not_sent');
+      expect((await queuedJobs(handle, PUBLISH_QUEUE, id)).at(-1)!.lane).toBe(account.id);
       expect(await social(account.id)).toMatchObject({ status: 'connected' });
       const post = await row(id);
       expect(post.status).toBe('scheduled');
@@ -328,6 +329,8 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(harness.records(post)).toBe(0);
       const jobs = await queuedJobs(handle, PUBLISH_QUEUE, id);
       expect(jobs.at(-1)!.startAfter.getTime()).toBeGreaterThan(Date.now() + 5 * 60_000);
+      // In the social account's own lane.
+      expect(jobs.at(-1)!.lane).toBe(account.id);
     });
 
     it('fails a post the network refuses, with our own reason, and does not try again', async () => {

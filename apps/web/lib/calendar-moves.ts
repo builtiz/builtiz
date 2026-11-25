@@ -9,10 +9,11 @@
  *   revision the person saw. If the draft changed since, the API refuses and says so.
  */
 
-import type { Draft, Post, PostSummary } from '@builtiz/contracts';
-import type { ActionDeps, Place, Result } from './schedule-actions';
+import type { Draft, DraftVersions, Post, PostSummary, SocialNetwork } from '@builtiz/contracts';
+import type { ActionDeps, LeftOut, Result, TargetAccount } from './schedule-actions';
 import { NotThisAccount } from './owned-work';
-import { placed, refuseText } from './schedule-actions';
+import { mainButton, postsMade, refuseText, whatFits } from './schedule-actions';
+import { CHOOSE_NOTHING_SCHEDULED, wordsFor } from './network-words';
 import { refuseTime } from './schedule-times';
 
 const NOTHING_CHANGED = 'Nothing was changed.';
@@ -113,38 +114,90 @@ export async function undoMove(deps: ActionDeps, guard: MoveGuard, screen: MoveS
   }
 }
 
-/** A draft dropped on the Calendar, as the dialog shows it: its words and the save the press approves. */
+/** A draft dropped on the Calendar, as the dialog shows it: its words, the save the press approves, and where it goes. */
 export interface DroppedDraft {
   id: string;
   title: string;
   text: string;
+  versions: DraftVersions;
   revision: number;
+  /** The accounts the draft is set to post to (its own set, else the set chosen last), as they were read with it. */
+  chosen: TargetAccount[];
+  /** How many social accounts are connected: none means the test network, as before accounts existed. */
+  connected: number;
 }
 
+/** Where a dropped draft goes, worked out from the draft and the social accounts read with it. */
+export type ChosenFor = (draft: Draft) => { chosen: TargetAccount[]; connected: number };
+
 /**
- * Reads the dropped draft, after sending what was typed in it on this tab. Answers why it cannot be scheduled
- * (no words, too long) as a sentence, or the draft.
+ * Reads the dropped draft, after sending what was typed in it on this tab. Answers why it cannot be scheduled (no
+ * account chosen, no words, every chosen network over its limit) as a sentence, or the draft. A draft whose words fit
+ * some of its networks is offered: the dialog names where it goes and what is left out.
  */
-export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string, place: Place | null = null): Promise<Result<DroppedDraft>> {
+export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flush: (id: string) => Promise<void>, id: string, chosenFor: ChosenFor = () => ({ chosen: [], connected: 0 })): Promise<Result<DroppedDraft>> {
   try {
     await flush(id);
     const draft = await read(id);
-    if (draft.post) return { ok: false, message: 'This draft is already scheduled. Nothing was changed.' };
-    // Counted by the rules of the social account it will go to (the test network when none is connected).
-    const words = refuseText(draft.text, place?.network ?? 'test');
-    if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
-    return { ok: true, value: { id: draft.id, title: draft.title, text: draft.text, revision: draft.revision } };
+    if (draft.posts.some((post) => post.state !== 'failed' && post.state !== 'on_hold')) return { ok: false, message: 'This draft is already scheduled. Nothing was changed.' };
+    const { chosen, connected } = chosenFor(draft);
+    const plan = mainButton({ chosen, connected, draft, now: false, posts: draft.posts });
+    if (plan.disabled) {
+      if (chosen.length === 0) return { ok: false, message: CHOOSE_NOTHING_SCHEDULED };
+      const first = chosen[0]!;
+      return { ok: false, message: `${refuseText(wordsFor(first.network, draft), first.network) ?? 'Write something first.'} ${NOTHING_SCHEDULED}` };
+    }
+    if (plan.testNetwork) {
+      const words = refuseText(draft.text, 'test');
+      if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
+    }
+    return { ok: true, value: { id: draft.id, title: draft.title, text: draft.text, versions: draft.versions, revision: draft.revision, chosen, connected } };
   } catch {
     return { ok: false, message: `Builtiz couldn't open this draft. ${NOTHING_SCHEDULED} Try again.` };
   }
 }
 
-/** Schedule from the dialog: the draft's revision the dialog showed, at `at`, on the place the dialog named (null: the test network, sent as null). */
-export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number, place: Place | null = null): Promise<Result<{ post: Post; existed: boolean }>> {
+/**
+ * What the dialog says about where the dropped draft goes: the accounts sent, and those left out with why.
+ * `blocked` when nothing can go (every chosen account left out): the dialog then says why, and offers the draft to open.
+ */
+export function droppedPlan(draft: DroppedDraft): { targets: TargetAccount[]; left: LeftOut[]; testNetwork: boolean; blocked: boolean } {
+  if (draft.chosen.length === 0) return { targets: [], left: [], testNetwork: draft.connected === 0, blocked: draft.connected !== 0 };
+  const { targets, left } = whatFits(draft.chosen, draft);
+  return { targets, left, testNetwork: false, blocked: targets.length === 0 };
+}
+
+/**
+ * The words the dialog shows, since its press approves them: the shared words when a network it posts to uses them
+ * (or the test network), and each network with words of its own, once per network, in the order first chosen.
+ */
+export function droppedWords(draft: Pick<DroppedDraft, 'text' | 'versions'>, targets: readonly Pick<TargetAccount, 'network'>[]): { shared: string | null; own: { network: SocialNetwork; text: string }[] } {
+  const networks = [...new Set(targets.map((account) => account.network))];
+  const own = networks.map((network) => ({ network, text: wordsFor(network, draft) })).filter((words) => words.text !== draft.text);
+  const shared = networks.length === 0 || own.length < networks.length ? draft.text : null;
+  return { shared, own };
+}
+
+/** True when the accounts a press would send to are not the ones the dialog named (an account changed meanwhile). */
+export function targetsChanged(shown: readonly Pick<TargetAccount, 'id' | 'state'>[], now: readonly Pick<TargetAccount, 'id' | 'state'>[]): boolean {
+  return shown.length !== now.length || shown.some((account, index) => account.id !== now[index]?.id || account.state !== now[index]?.state);
+}
+
+/**
+ * Schedule from the dialog: the draft's revision the dialog showed, at `at`, on the accounts it named whose words fit
+ * (the test network, sent as null, when none is connected). Answers every live post of the draft and those it made.
+ */
+export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number): Promise<Result<{ made: Post[]; posts: Post[]; existed: boolean; left: LeftOut[] }>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
+  const plan = droppedPlan(draft);
+  if (plan.blocked) return { ok: false, message: CHOOSE_NOTHING_SCHEDULED };
   try {
-    return { ok: true, value: await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...placed(place) }) };
+    const where = plan.testNetwork ? { socialAccountId: null } : { socialAccountIds: plan.targets.map((account) => account.id) };
+    const { posts, existed } = await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...where });
+    const made = postsMade(posts, plan.targets);
+    if (posts.length === 0) return { ok: false, message: `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.` };
+    return { ok: true, value: { made: made.length > 0 ? made : posts, posts, existed, left: plan.left } };
   } catch (problem) {
     deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };

@@ -18,7 +18,7 @@ export interface SweepResult {
   checks: number;
 }
 
-type Row = { id: string; account_id: string };
+type Row = { id: string; lane: string };
 
 /**
  * Settles what a crash, a kill or a lost job left behind. Runs every 5 minutes,
@@ -37,10 +37,10 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          returning a.post_id)
        update posts set status = 'scheduled', requeued_at = now()
        where id in (select post_id from stale) and status = 'publishing'
-       returning id, account_id`,
+       returning id, coalesce(social_account_id, account_id) as lane`,
       [STUCK_MINUTES],
     );
-    for (const r of rows as Row[]) await queue.schedulePublish(r.id, r.account_id, new Date(), executor);
+    for (const r of rows as Row[]) await queue.schedulePublish(r.id, r.lane, new Date(), executor);
     return rows.length;
   });
 
@@ -56,7 +56,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          returning a.post_id)
        update posts set status = 'unconfirmed', requeued_at = now()
        where id in (select post_id from stale) and status = 'publishing'
-       returning id, account_id`,
+       returning id, coalesce(social_account_id, account_id) as lane`,
       [STUCK_MINUTES],
     );
     for (const r of rows as Row[]) await queue.scheduleCheck(r.id, new Date(), executor);
@@ -74,10 +74,10 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          order by publish_at
          limit $2
          for update skip locked)
-       returning id, account_id`,
+       returning id, coalesce(social_account_id, account_id) as lane`,
       [LATE_MINUTES, LATE_BATCH],
     );
-    for (const r of rows as Row[]) await queue.schedulePublish(r.id, r.account_id, new Date(), executor);
+    for (const r of rows as Row[]) await queue.schedulePublish(r.id, r.lane, new Date(), executor);
     return rows.length;
   });
 
@@ -85,7 +85,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
     const { rows } = await executor.executeSql(
       `update posts set requeued_at = now()
        where status = 'unconfirmed' and (requeued_at is null or requeued_at < now() - make_interval(mins => $1))
-       returning id, account_id`,
+       returning id, coalesce(social_account_id, account_id) as lane`,
       [RECHECK_MINUTES],
     );
     for (const r of rows as Row[]) await queue.scheduleCheck(r.id, new Date(), executor);

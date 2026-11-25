@@ -58,6 +58,28 @@ describe('the publish queue', () => {
     expect(maxRunning).toBeGreaterThan(1);
   });
 
+  it('runs a post on one social account while a send on another hangs: lanes are per social account', async () => {
+    await Promise.all(queues.splice(0).map((q) => q.stop()));
+    const q = await createQueue(testDatabaseUrl(), { role: 'worker', pollingIntervalSeconds: 0.5, publishConcurrency: 5 });
+    queues.push(q);
+    const linkedInPost = randomUUID();
+    const blueskyPost = randomUUID();
+    const finished = new Map<string, number>();
+    let release: () => void = () => undefined;
+    const hung = new Promise<void>((resolve) => (release = resolve));
+    await q.startPublishWorker(async ({ postId }) => {
+      if (postId === linkedInPost) await hung;
+      finished.set(postId, Date.now());
+    });
+    // The same person, two social accounts, both due now: the LinkedIn send hangs.
+    await q.schedulePublish(linkedInPost, 'linkedin-social-account', new Date());
+    await q.schedulePublish(blueskyPost, 'bluesky-social-account', new Date());
+    await waitFor(async () => (finished.has(blueskyPost) ? true : undefined), 15_000);
+    expect(finished.has(linkedInPost)).toBe(false);
+    release();
+    await waitFor(async () => (finished.has(linkedInPost) ? true : undefined), 15_000);
+  }, 40_000);
+
   it('runs a job again when its run failed, so a lost run does not leave the post waiting', async () => {
     // pg-boss fails a run that throws, and a run whose heartbeat lapsed, through the same path.
     await Promise.all(queues.splice(0).map((q) => q.stop())); // the first test's workers would take the job

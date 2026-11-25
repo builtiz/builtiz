@@ -9,12 +9,20 @@ import { useSyncExternalStore } from 'react';
 
 /** True while the browser is on its way to a network's page: a second press does nothing. */
 let leaving = false;
+/** The network the browser is on its way to, while it is. */
+let leavingTo: SocialNetwork | null = null;
 const listeners = new Set<() => void>();
 const tell = () => {
   for (const listener of listeners) listener();
 };
 
 export const isLeaving = (): boolean => leaving;
+const networkLeftFor = (): SocialNetwork | null => (leaving ? leavingTo : null);
+
+/** The network the browser is on its way to, or null: what the screen reader is told ("Opening LinkedIn…"). */
+export function useLeavingTo(): SocialNetwork | null {
+  return useSyncExternalStore(onLeavingChange, networkLeftFor, () => null);
+}
 
 /** True while the browser is on its way to a network's sign-in page: every button that started it says so. */
 export function useLeaving(): boolean {
@@ -41,6 +49,7 @@ export function onLeavingChange(listener: () => void): () => void {
 export async function goToNetworkSignIn(network: SocialNetwork, accountId: string | null): Promise<void> {
   if (leaving) return;
   leaving = true;
+  leavingTo = network;
   tell();
   try {
     const { address } = await startNetworkSignIn(network, accountId, returnPathOf(window.location));

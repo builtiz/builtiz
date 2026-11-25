@@ -56,7 +56,7 @@ export async function schedulePost(
     .post(`/api/drafts/${draft.body.id}/schedule`)
     .send({ revision: draft.body.revision, publishAt: input.publishAt.toISOString() })
     .expect(201);
-  return post.body;
+  return post.body.posts[0];
 }
 
 export async function waitFor<T>(check: () => Promise<T | undefined>, timeoutMs: number, stepMs = 100): Promise<T> {
@@ -70,12 +70,12 @@ export async function waitFor<T>(check: () => Promise<T | undefined>, timeoutMs:
 }
 
 /** Jobs queued for a post, read from pg-boss's table (tests only). */
-export async function queuedJobs(handle: DbHandle, queue: string, postId: string): Promise<Array<{ state: string; startAfter: Date }>> {
+export async function queuedJobs(handle: DbHandle, queue: string, postId: string): Promise<Array<{ state: string; startAfter: Date; lane: string | null }>> {
   const result = await handle.pool.query(
-    `select state::text, start_after from pgboss.job where name = $1 and data->>'postId' = $2 order by created_on`,
+    `select state::text, start_after, singleton_key from pgboss.job where name = $1 and data->>'postId' = $2 order by created_on`,
     [queue, postId],
   );
-  return result.rows.map((r: { state: string; start_after: Date }) => ({ state: r.state, startAfter: r.start_after }));
+  return result.rows.map((r: { state: string; start_after: Date; singleton_key: string | null }) => ({ state: r.state, startAfter: r.start_after, lane: r.singleton_key }));
 }
 
 // ---- Sign-in ----

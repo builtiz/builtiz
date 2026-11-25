@@ -1,6 +1,6 @@
 import type { Draft, Post, PostSummary } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { createMoveGuard, guardedMove, movePost, NO_ANSWER, readDroppedDraft, scheduleDropped, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
+import { createMoveGuard, droppedPlan, droppedWords, guardedMove, movePost, NO_ANSWER, readDroppedDraft, scheduleDropped, STILL_MOVING, targetsChanged, undoMove, type MoveScreen } from './calendar-moves';
 import type { ActionApi, ActionDeps } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
@@ -10,7 +10,7 @@ const NEW = Date.parse('2026-11-25T17:00:00Z');
 
 const row: PostSummary = { id: 'p1', draftId: 'd1', title: '', excerpt: 'Hi', state: 'scheduled', publishAt: new Date(OLD).toISOString(), postedAt: null, network: 'test', socialAccount: null, url: null, problem: null, changed: false };
 const post = (more: Partial<Post> = {}): Post => ({ id: 'p1', draftId: 'd1', title: '', text: 'Hi', state: 'scheduled', publishAt: new Date(NEW).toISOString(), postedAt: null, network: 'test', socialAccount: null, url: null, problem: null, changed: false, ...more });
-const draft = (more: Partial<Draft> = {}): Draft => ({ id: 'd2', title: 'T', text: 'Words', revision: 4, createdAt: '', updatedAt: '', post: null, ...more });
+const draft = (more: Partial<Draft> = {}): Draft => ({ id: 'd2', title: 'T', text: 'Words', revision: 4, createdAt: '', updatedAt: '', versions: {}, socialAccountIds: [], posts: [], ...more });
 
 class Refused extends Error {
   constructor(readonly sentence: string) {
@@ -21,7 +21,7 @@ class Refused extends Error {
 function deps(api: Partial<ActionApi> = {}): ActionDeps {
   return {
     api: {
-      schedule: vi.fn(async () => ({ post: post(), existed: false })),
+      schedule: vi.fn(async () => ({ posts: [post()], existed: false })),
       update: vi.fn(),
       changeTime: vi.fn(async (_id: string, at: string) => post({ publishAt: at })),
       cancel: vi.fn(),
@@ -148,6 +148,10 @@ describe('Undo of a move', () => {
 });
 
 describe('a draft dropped on the Calendar', () => {
+  const SKY = { id: 'sa-1', network: 'bluesky' as const, handle: 'me.bsky.social', name: '', state: 'connected' as const };
+  const LINKED = { id: 'sa-2', network: 'linkedin' as const, handle: '', name: 'Sam', state: 'connected' as const };
+  const shown = (more = {}) => ({ id: 'd2', title: 'T', text: 'Words', versions: {}, revision: 4, chosen: [] as (typeof SKY | typeof LINKED)[], connected: 0, ...more });
+
   it('sends what was typed first, then reads it, so the press approves the save the dialog shows', async () => {
     const order: string[] = [];
     const result = await readDroppedDraft(
@@ -156,35 +160,66 @@ describe('a draft dropped on the Calendar', () => {
       'd2',
     );
     expect(order).toEqual(['flush d2', 'read d2']);
-    expect(result).toEqual({ ok: true, value: { id: 'd2', title: 'T', text: 'Words', revision: 4 } });
+    expect(result).toEqual({ ok: true, value: shown() });
   });
 
-  it('refuses words that cannot be posted, and a draft already scheduled', async () => {
+  it('refuses words that cannot be posted, no account chosen, and a draft already scheduled', async () => {
     const flush = async () => undefined;
     expect(await readDroppedDraft(async () => draft({ text: '  ' }), flush, 'd2')).toEqual({ ok: false, message: 'Write something first. Nothing was scheduled.' });
-    expect(await readDroppedDraft(async () => draft({ post: post() }), flush, 'd2')).toEqual({ ok: false, message: 'This draft is already scheduled. Nothing was changed.' });
+    expect(await readDroppedDraft(async () => draft(), flush, 'd2', () => ({ chosen: [], connected: 1 }))).toEqual({ ok: false, message: 'Choose where this posts. Nothing was scheduled.' });
+    expect(await readDroppedDraft(async () => draft({ text: 'x'.repeat(301) }), flush, 'd2', () => ({ chosen: [SKY], connected: 1 }))).toEqual({ ok: false, message: 'Cut 1 character to post this on Bluesky. Nothing was scheduled.' });
+    expect(await readDroppedDraft(async () => draft({ posts: [post()] }), flush, 'd2')).toEqual({ ok: false, message: 'This draft is already scheduled. Nothing was changed.' });
     expect(await readDroppedDraft(async () => Promise.reject(new Error('offline')), flush, 'd2')).toEqual({ ok: false, message: "Builtiz couldn't open this draft. Nothing was scheduled. Try again." });
   });
 
-  it('schedules the revision the dialog showed, and shows the API sentence when it changed elsewhere', async () => {
+  it('offers a draft that fits some of its networks, and names what is left out', async () => {
+    const result = await readDroppedDraft(async () => draft({ text: 'x'.repeat(301) }), async () => undefined, 'd2', () => ({ chosen: [SKY, LINKED], connected: 2 }));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(droppedPlan(result.value)).toEqual({ targets: [LINKED], left: [{ account: SKY, reason: 'Bluesky is 1 character over, so this will not post there.' }], testNetwork: false, blocked: false });
+  });
+
+  it('when every chosen account is over its limit, nothing can be scheduled: the dialog says why instead of offering the press', () => {
+    const plan = droppedPlan(shown({ chosen: [SKY], connected: 1, text: 'x'.repeat(301) }));
+    expect(plan).toEqual({ targets: [], left: [{ account: SKY, reason: 'Bluesky is 1 character over, so this will not post there.' }], testNetwork: false, blocked: true });
+    expect(droppedPlan(shown()).blocked).toBe(false);
+  });
+
+  it('shows the words each network will post: the shared words, and each network that has its own', () => {
+    // The test network, or every network on the shared words: the shared words alone.
+    expect(droppedWords(shown(), [])).toEqual({ shared: 'Words', own: [] });
+    expect(droppedWords(shown({ chosen: [SKY] }), [SKY])).toEqual({ shared: 'Words', own: [] });
+    // LinkedIn has its own words: both, since Bluesky posts the shared ones.
+    const both = shown({ chosen: [SKY, LINKED], versions: { linkedin: 'Longer words' } });
+    expect(droppedWords(both, [SKY, LINKED])).toEqual({ shared: 'Words', own: [{ network: 'linkedin', text: 'Longer words' }] });
+    // Only LinkedIn, with its own words: the shared words are not posted anywhere, so they are not shown.
+    expect(droppedWords(both, [LINKED])).toEqual({ shared: null, own: [{ network: 'linkedin', text: 'Longer words' }] });
+  });
+
+  it('schedules the revision the dialog showed, on what fits, and shows the API sentence when it changed elsewhere', async () => {
     const d = deps();
-    const shown = { id: 'd2', title: 'T', text: 'Words', revision: 4 };
-    await scheduleDropped(d, shown, NEW);
+    await scheduleDropped(d, shown(), NEW);
     // The test network is named, as null: the place is never left out.
     expect(d.api.schedule).toHaveBeenLastCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString(), socialAccountId: null });
-    await scheduleDropped(d, shown, NEW, { id: 'sa-1', network: 'bluesky' });
-    expect(d.api.schedule).toHaveBeenLastCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString(), socialAccountId: 'sa-1' });
+    await scheduleDropped(d, shown({ chosen: [SKY, LINKED], connected: 2, text: 'x'.repeat(301) }), NEW);
+    expect(d.api.schedule).toHaveBeenLastCalledWith('d2', { revision: 4, publishAt: new Date(NEW).toISOString(), socialAccountIds: ['sa-2'] });
     const changed = deps({ schedule: vi.fn(async () => Promise.reject(new Refused('This draft was changed somewhere else. Nothing was scheduled.'))) });
-    expect(await scheduleDropped(changed, shown, NEW)).toEqual({ ok: false, message: 'This draft was changed somewhere else. Nothing was scheduled.' });
-    expect(await scheduleDropped(d, shown, NOW)).toEqual({ ok: false, message: TIME_PASSED });
+    expect(await scheduleDropped(changed, shown(), NEW)).toEqual({ ok: false, message: 'This draft was changed somewhere else. Nothing was scheduled.' });
+    expect(await scheduleDropped(d, shown(), NOW)).toEqual({ ok: false, message: TIME_PASSED });
   });
 
   it('a refusal reads the social accounts again, so the dialog names where the draft goes now', async () => {
     const CHANGED = 'Your social accounts changed. Nothing was scheduled. Check where this post goes, then try again.';
     const reread = vi.fn();
     const refusing = { ...deps({ schedule: vi.fn(async () => Promise.reject(new Refused(CHANGED))) }), scheduleRefused: reread };
-    expect(await scheduleDropped(refusing, { id: 'd2', title: 'T', text: 'Words', revision: 4 }, NEW, null)).toEqual({ ok: false, message: CHANGED });
+    expect(await scheduleDropped(refusing, shown(), NEW)).toEqual({ ok: false, message: CHANGED });
     expect(reread).toHaveBeenCalledTimes(1);
+  });
+
+  it('knows when the accounts a press would send to changed since the dialog named them', () => {
+    expect(targetsChanged([SKY], [SKY])).toBe(false);
+    expect(targetsChanged([SKY], [{ ...SKY, state: 'needs_reconnecting' }])).toBe(true);
+    expect(targetsChanged([SKY], [SKY, LINKED])).toBe(true);
   });
 });
 

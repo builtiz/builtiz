@@ -15,7 +15,7 @@ const WORD = /^[A-Za-z0-9_-]{1,512}$/;
 export const CLIENT_HEADER = 'x-builtiz-client';
 export const CLIENT_HEADER_VALUE = 'web';
 
-export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+export type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 /**
  * What the proxy passes on from the browser's call: the signed-in person's cookie, where the call came from, the
@@ -41,7 +41,7 @@ export interface Call {
 
 export type Plan =
   | { kind: 'refuse'; status: number; message: string }
-  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'all' };
+  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'all' };
 
 /**
  * The parts of the address a list passes on. The drafts list takes search words and a page mark; the posts list
@@ -52,16 +52,21 @@ export const SEARCH_NAMES = {
   'posts-list': ['view', 'after', 'q', 'from', 'to'],
   // The return from a network's sign-in page: its code and state, or why the person did not finish.
   'connect-return': ['code', 'state', 'error'],
+  // A link preview: the one address it is asked for.
+  'link-preview': ['url'],
 } as const;
 
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
 const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this draft. It may have been deleted." };
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
+const SAVED_CHOICE_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this saved choice. It may have been deleted." };
 const SOCIAL_ACCOUNT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this social account. Nothing was changed." };
 /** The networks a social account can be connected on with a form here. */
 const CONNECT_NETWORKS = new Set(['bluesky']);
 /** The networks that sign people in on their own page: a start, and the return the network sends the browser to. */
 const SIGN_IN_PAGE_NETWORKS = new Set(['linkedin']);
+/** What a draft can be asked to do, and the one method each takes. All have a body. */
+const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', cancel: 'POST', update: 'POST', 'social-accounts': 'PUT' };
 /** What a post can be asked to do, each by POST. */
 const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
@@ -92,15 +97,16 @@ function route(method: string, path: string[]): Plan {
   const [area, ...rest] = path;
   if (area === 'drafts') {
     const [id, action, ...more] = rest;
-    const restoring = action === 'restore' && method === 'POST';
-    const scheduling = action === 'schedule' && method === 'POST';
-    if (more.length > 0 || (action !== undefined && !restoring && !scheduling) || (id !== undefined && !UUID.test(id))) return DRAFT_NOT_FOUND;
+    // A whole post's calls, each by its one method: Schedule, Undo of a delete, Move to drafts, Update post, and
+    // where it posts (the social accounts ticked).
+    const named = action !== undefined && DRAFT_ACTIONS[action] === method;
+    if (more.length > 0 || (action !== undefined && !named) || (id !== undefined && !UUID.test(id))) return DRAFT_NOT_FOUND;
     if (!id) {
       if (method === 'GET') return { kind: 'forward', path: '/api/drafts', hasBody: false, search: 'drafts-list' };
       if (method === 'POST') return { kind: 'forward', path: '/api/drafts', hasBody: true, search: 'none' };
       return DRAFT_NOT_FOUND;
     }
-    if (restoring || scheduling) return { kind: 'forward', path: `/api/drafts/${id}/${action}`, hasBody: true, search: 'none' };
+    if (named) return { kind: 'forward', path: `/api/drafts/${id}/${action}`, hasBody: true, search: 'none' };
     if (method === 'GET' || method === 'DELETE') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: false, search: 'none' };
     if (method === 'PATCH') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: true, search: 'none' };
     return DRAFT_NOT_FOUND;
@@ -146,6 +152,19 @@ function route(method: string, path: string[]): Plan {
     if (action === undefined) return method === 'DELETE' ? { kind: 'forward', path: `/api/social-accounts/${first}`, hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     if (action === 'test-network-posts' && method === 'POST') return { kind: 'forward', path: `/api/social-accounts/${first}/test-network-posts`, hasBody: true, search: 'none' };
     return SOCIAL_ACCOUNT_NOT_FOUND;
+  }
+  if (area === 'saved-choices') {
+    const [id, ...more] = rest;
+    if (more.length > 0) return SAVED_CHOICE_NOT_FOUND;
+    // The list, with no part of the address passed on; then one choice by its id: saved or replaced, or deleted.
+    if (id === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/saved-choices', hasBody: false, search: 'none' } : SAVED_CHOICE_NOT_FOUND;
+    if (!UUID.test(id)) return SAVED_CHOICE_NOT_FOUND;
+    if (method === 'PUT') return { kind: 'forward', path: `/api/saved-choices/${id}`, hasBody: true, search: 'none' };
+    if (method === 'DELETE') return { kind: 'forward', path: `/api/saved-choices/${id}`, hasBody: false, search: 'none' };
+    return SAVED_CHOICE_NOT_FOUND;
+  }
+  if (area === 'link-previews' && rest.length === 0) {
+    return method === 'GET' ? { kind: 'forward', path: '/api/link-previews', hasBody: false, search: 'link-preview' } : NOT_FOUND;
   }
   if (area === 'account' && rest.length === 0) {
     return method === 'PATCH' ? { kind: 'forward', path: '/api/account', hasBody: true, search: 'none' } : NOT_FOUND;

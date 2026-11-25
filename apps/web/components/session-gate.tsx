@@ -15,6 +15,8 @@ import { forgetPlaces } from '@/lib/last-place';
 import { tabStorage } from '@/lib/use-last-place';
 import { resetPostsStore } from '@/lib/posts-store';
 import { resetSocialAccountsStore } from '@/lib/social-accounts-store';
+import { resetSavedChoicesStore } from '@/lib/saved-choices-store';
+import { linkCards } from '@/lib/link-card';
 import { forgetZone } from '@/lib/time-zone';
 import { tellWhenRefused } from '@/lib/refused';
 import { theSession, useSession, whenForgettingDrafts } from '@/lib/session-store';
@@ -43,13 +45,15 @@ function DialogLoading() {
   );
 }
 
-// What this tab holds of an account: the list of drafts, the lists of posts, the Calendar's posts, its social accounts, its time zone, the drafts opened before, and any message about one of
+// What this tab holds of an account: the list of drafts, the lists of posts, the Calendar's posts, its social accounts, its saved choices and link cards, its time zone, the drafts opened before, and any message about one of
 // them ("Draft deleted. Undo" would otherwise stay on screen for the next person).
 whenForgettingDrafts(() => {
   resetDraftsStore();
   resetPostsStore();
   resetCalendarStore();
   resetSocialAccountsStore();
+  resetSavedChoicesStore();
+  linkCards.forget();
   clearUndoOffers();
   forgetPlaces(tabStorage());
   forgetZone();

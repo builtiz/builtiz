@@ -1,0 +1,231 @@
+/**
+ * Each network's words and its counter, as plain code with tests (network-words.test.ts).
+ *
+ * The rules:
+ * - A network posts its own words (its version, in the glossary's sense) when it has them, else the shared words.
+ * - One counter per chosen network, even with two accounts on it, counted that network's own way
+ *   (`@builtiz/connectors/rules`), so the count a person sees is the count that is enforced.
+ * - A version starts as a copy of the shared words and is the person's own from then on.
+ * - Taking a version away happens at once (it can be undone), and Undo puts back the exact words.
+ */
+
+import type { DraftVersions, SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { textCount } from './social-accounts';
+
+type Words = { text: string; versions: DraftVersions };
+
+const isSocial = (network: PostNetwork): network is SocialNetwork => network !== 'test';
+
+/** The words a network posts: its own version, else the shared words. */
+export function wordsFor(network: PostNetwork, draft: Words): string {
+  const own = isSocial(network) ? draft.versions[network] : undefined;
+  return typeof own === 'string' ? own : draft.text;
+}
+
+/** The networks of the chosen accounts, once each, in the order first chosen. */
+export function chosenNetworks(accounts: readonly Pick<SocialAccount, 'network'>[]): SocialNetwork[] {
+  return [...new Set(accounts.map((account) => account.network))];
+}
+
+export interface Counter {
+  network: PostNetwork;
+  used: number;
+  limit: number;
+  /** How many characters to cut; 0 when the words fit (at least 1 when only the bytes are over). */
+  over: number;
+  /** True when the network has words of its own. */
+  own: boolean;
+}
+
+/** One counter per network, from that network's own words. */
+export function counters(networks: readonly PostNetwork[], draft: Words): Counter[] {
+  return networks.map((network) => {
+    const words = wordsFor(network, draft);
+    return { network, used: countText(network, words), limit: RULES[network].text.max, over: overLimit(network, words), own: isSocial(network) && typeof draft.versions[network] === 'string' };
+  });
+}
+
+const number = (value: number) => value.toLocaleString('en-US');
+
+/** "LinkedIn 2,788 left", "Bluesky 12 over". */
+export function counterWords(counter: Counter): string {
+  const name = RULES[counter.network].name;
+  return counter.over > 0 ? `${name} ${number(counter.over)} over` : `${name} ${number(counter.limit - counter.used)} left`;
+}
+
+/** The button on the counter line of a network that is over and has no words of its own. */
+export function writeVersionLabel(network: PostNetwork): string {
+  return `Write a ${RULES[network].name} version`;
+}
+
+/** The mark on a network that has words of its own. */
+export function ownWordsMark(network: PostNetwork): string {
+  return `${RULES[network].name} has its own words`;
+}
+
+/** One line under the words: what it says, whether it is over (and said in the over colour), and the offer to write a version. */
+export interface CounterLine {
+  network: PostNetwork;
+  words: string;
+  over: boolean;
+  offer: string | null;
+}
+
+/**
+ * The lines under the words. In a network's tab, only its own counter: those are the words on screen. On the shared
+ * words, a counter for each network that posts them, and for a network with its own words that mark instead (the
+ * shared words are not what it posts). "Write a Bluesky version" is offered for each network that shares the words
+ * with another network once there are words (quietly while it fits); one network alone has nobody to differ from, so the person cuts.
+ */
+export function counterLines(list: readonly Counter[], tab: WordsTab): CounterLine[] {
+  const sharing = list.filter((counter) => !counter.own).length;
+  if (tab !== 'shared') return list.filter((counter) => counter.network === tab).map((counter) => ({ network: counter.network, words: counterWords(counter), over: counter.over > 0, offer: null }));
+  return list.map((counter) =>
+    counter.own
+      ? { network: counter.network, words: ownWordsMark(counter.network), over: false, offer: null }
+      : { network: counter.network, words: counterWords(counter), over: counter.over > 0, offer: sharing > 1 && counter.used > 0 && isSocial(counter.network) ? writeVersionLabel(counter.network) : null },
+  );
+}
+
+/** "Write a Bluesky version": the versions with that network's words, a copy of the shared words. Words already written stay. */
+export function writeVersion(network: SocialNetwork, draft: Words): DraftVersions {
+  if (typeof draft.versions[network] === 'string') return draft.versions;
+  return { ...draft.versions, [network]: draft.text };
+}
+
+/** The versions without that network's words, and the exact words taken away (for Undo), or null when it had none. */
+export function withoutVersion(network: SocialNetwork, versions: DraftVersions): { versions: DraftVersions; removed: string | null } {
+  const removed = versions[network];
+  if (typeof removed !== 'string') return { versions, removed: null };
+  const rest = { ...versions };
+  delete rest[network];
+  return { versions: rest, removed };
+}
+
+/** Undo: the versions with those exact words back. Saved like typing. */
+export function withVersion(network: SocialNetwork, versions: DraftVersions, words: string): DraftVersions {
+  return { ...versions, [network]: words };
+}
+
+/** The message after "Use the shared words again", with Undo: nothing is asked first, since Undo puts the exact words back. */
+export function sharedAgainWords(network: SocialNetwork): string {
+  return `${RULES[network].name} uses the shared words again.`;
+}
+
+/** Where LinkedIn folds a long post behind "…see more" in the feed: about 210 characters (it may fold sooner, at 3 lines). */
+export const LINKEDIN_FOLD = 210;
+
+/** The characters of a text, counted the network's way: graphemes where it counts what people see, else code points. */
+function charactersOf(network: PostNetwork, text: string): string[] {
+  if (RULES[network].text.count === 'code-points') return Array.from(text);
+  return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
+}
+
+export interface Preview {
+  /** The words the network shows at first. */
+  shown: string;
+  /** True when the network folds the rest behind "…see more" (LinkedIn). */
+  folded: boolean;
+  /** Words past the network's limit, which it never shows; null when everything fits. */
+  cut: string | null;
+}
+
+/**
+ * A network's words as it shows them in a feed, for the preview beside the words: Bluesky shows at most 300 of what
+ * people see as characters, LinkedIn folds after about 210 behind "…see more" (at a space, when one is near) and
+ * takes at most 3,000.
+ */
+export function previewOf(network: PostNetwork, words: string): Preview {
+  const characters = charactersOf(network, words);
+  const max = RULES[network].text.max;
+  const kept = characters.slice(0, max);
+  const cut = characters.length > max ? characters.slice(max).join('') : null;
+  if (network !== 'linkedin' || kept.length <= LINKEDIN_FOLD) return { shown: kept.join(''), folded: false, cut };
+  let at = LINKEDIN_FOLD;
+  // Fold at the last space before the mark, when one is close, so no word is split.
+  for (let back = LINKEDIN_FOLD; back > LINKEDIN_FOLD - 30; back -= 1) {
+    if (/\s/.test(kept[back] ?? '')) {
+      at = back;
+      break;
+    }
+  }
+  return { shown: kept.slice(0, at).join('').trimEnd(), folded: true, cut };
+}
+
+/** Which words the editor shows: the shared words, or one network's own. */
+export type WordsTab = 'shared' | SocialNetwork;
+
+/**
+ * Where the editor starts marking text past a limit, in the editor's own units: on a network's tab, that network's
+ * limit; on the shared words, the smallest limit of the networks that post them (the test network when none is
+ * chosen). Words no chosen network posts are not marked.
+ */
+export function markFrom(tab: WordsTab, networks: readonly PostNetwork[], draft: Words): number {
+  if (tab !== 'shared') return textCount(tab, wordsFor(tab, draft)).markFrom;
+  const sharing = networks.length === 0 ? (['test'] as PostNetwork[]) : networks.filter((network) => !isSocial(network) || typeof draft.versions[network] !== 'string');
+  if (sharing.length === 0) return Number.MAX_SAFE_INTEGER;
+  return Math.min(...sharing.map((network) => textCount(network, draft.text).markFrom));
+}
+
+/** The tabs over the words: "Shared words", then each chosen network that has words of its own. */
+export function wordsTabs(networks: readonly PostNetwork[], draft: Words): WordsTab[] {
+  return ['shared', ...networks.filter((network): network is SocialNetwork => isSocial(network) && typeof draft.versions[network] === 'string')];
+}
+
+/** Said to screen readers once when the words come back under every limit. */
+export const FIT_AGAIN = 'The words fit every network now.';
+
+/** Said to screen readers once, when the words pass a chosen network's limit; null while every network fits. */
+export function overNotice(list: readonly Counter[]): string | null {
+  const over = list.filter((counter) => counter.over > 0).map((counter) => RULES[counter.network].name);
+  if (over.length === 0) return null;
+  const names = over.length === 1 ? over[0] : `${over.slice(0, -1).join(', ')} and ${over.at(-1)}`;
+  return `The words are too long for ${names}.`;
+}
+
+/**
+ * The one quiet line under the words: how much room is left, and only the problems the words cause. On the shared
+ * words: the networks over their limit first ("12 over on Bluesky", "Too long for 2 networks"), each fixed from the
+ * left-out list ("See the fixes"); then the room left on the shortest network that posts them ("33 left · Bluesky
+ * is the shortest", or "33 left on Bluesky" when one network posts them). On a network's own tab, that network
+ * alone. With nothing chosen, a line that says how to see it.
+ */
+export interface LimitLine {
+  /** Said in the over colour, with "See the fixes" after it. */
+  over: string | null;
+  /** The room left, quiet. */
+  fit: string | null;
+  /** A plain line when nothing is counted. */
+  quiet: string | null;
+}
+
+/**
+ * Nothing chosen: every place that asks for a choice starts with the main button's words (the state itself is
+ * "Nowhere yet"). Each sentence is written whole (docs/ui-copy.md); a test keeps them starting alike.
+ */
+export const CHOOSE_WHERE = 'Choose where this posts';
+export const CHOOSE_TO_COUNT = 'Choose where this posts to see how much room is left.';
+export const CHOOSE_TO_PREVIEW = 'Choose where this posts to see how it looks there.';
+export const CHOOSE_NOTHING_SCHEDULED = 'Choose where this posts. Nothing was scheduled.';
+export const CHOOSE_NOTHING_POSTED = 'Choose where this posts. Nothing was posted.';
+
+export function limitLine(list: readonly Counter[], tab: WordsTab): LimitLine {
+  if (list.length === 0) return { over: null, fit: null, quiet: CHOOSE_TO_COUNT };
+  const mine = tab === 'shared' ? null : list.find((counter) => counter.network === tab);
+  if (mine) {
+    const name = RULES[mine.network].name;
+    return mine.over > 0 ? { over: `${number(mine.over)} over on ${name}`, fit: null, quiet: null } : { over: null, fit: `${number(mine.limit - mine.used)} left on ${name}`, quiet: null };
+  }
+  const overs = list.filter((counter) => counter.over > 0);
+  const over = overs.length === 0 ? null : overs.length === 1 ? `${number(overs[0]!.over)} over on ${RULES[overs[0]!.network].name}` : `Too long for ${overs.length} networks`;
+  const fits = list.filter((counter) => !counter.own && counter.over === 0).sort((a, b) => a.limit - a.used - (b.limit - b.used));
+  const first = fits[0];
+  const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${RULES[first.network].name} is the shortest` : ` on ${RULES[first.network].name}`}` : null;
+  return { over, fit, quiet: null };
+}
+
+/** The limit line in one sentence for screen readers: the editor's description. */
+export function limitWords(line: LimitLine): string {
+  return [line.over, line.fit, line.quiet].filter(Boolean).join('. ');
+}

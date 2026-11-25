@@ -10,6 +10,9 @@ import { listPosts, readPostCounts } from './posts-api';
 import { DUE_SOON_MS, needsWatching, POLL_MS } from './post-watch';
 import { postsSeen } from './posts-seen';
 
+/** Said over a list or a Calendar range whose last read failed: what is shown may be old. One sentence for both. */
+export const OUT_OF_DATE = "Builtiz couldn't check these posts. They may be out of date.";
+
 /**
  * The one list of Scheduled posts, of Posted posts and of Failed posts in the browser, like the drafts list
  * (drafts-store.ts): a change made here (Schedule, Change time, Move to drafts, Update post) changes the one
@@ -164,9 +167,34 @@ function knownState(id: string): PostState | undefined {
   return undefined;
 }
 
-/** Keeps the counts right after a change made here, with no request when the lists know where the post was. */
-function count(id: string, after: PostState | null, isNew: boolean): void {
+/** The draft of a post a list here holds, or undefined. */
+function draftOfKnown(id: string): string | undefined {
+  for (const view of VIEWS) {
+    const row = state[view].posts.find((post) => post.id === id);
+    if (row) return row.draftId;
+  }
+  return undefined;
+}
+
+/** True when this list holds another post of the same draft (a post on several accounts): its total counts the draft once. Only rows loaded here are seen. */
+function siblingIn(list: PostList, id: string, draftId: string | undefined): boolean {
+  return !!draftId && list.posts.some((post) => post.id !== id && post.draftId === draftId);
+}
+
+/** True when a list here holds another post of the same draft: a post on several accounts. */
+function hasSibling(id: string, draftId: string | undefined): boolean {
+  if (!draftId) return false;
+  return VIEWS.some((view) => state[view].posts.some((post) => post.draftId === draftId && post.id !== id));
+}
+
+/**
+ * Keeps the counts right after a change made here, with no request when the lists know where the post was. The
+ * counts count posts as people see them (a draft), so a change to one account of a post on several accounts is
+ * not counted here: the counts are read once more, in one light request.
+ */
+function count(id: string, after: PostState | null, isNew: boolean, draftId?: string): void {
   if (!state.counts || countsHeld) return;
+  if (hasSibling(id, draftId ?? draftOfKnown(id))) return loadCounts();
   const before = isNew ? null : knownState(id);
   // Not in any list read so far (a post beyond the first page, or changed from the Calendar): the counts are read once more.
   if (before === undefined) return loadCounts();
@@ -262,7 +290,7 @@ export function postChanged(post: Post | PostSummary, isNew = false, forAccount?
   postsSeen([rowOf(post)]);
   // The Calendar holds the same post: its row changes there too, with no request.
   calendarPostChanged(rowOf(post));
-  count(post.id, post.state, isNew);
+  count(post.id, post.state, isNew, post.draftId);
   const row = rowOf(post);
   const searching = state.search.trim() !== '';
   const wasInSome = VIEWS.some((view) => state[view].posts.some((existing) => existing.id === post.id));
@@ -270,14 +298,14 @@ export function postChanged(post: Post | PostSummary, isNew = false, forAccount?
   for (const view of VIEWS) {
     const list = state[view];
     if (belongsIn(view, post.state) || !list.posts.some((existing) => existing.id === post.id)) continue;
-    set(view, { posts: placeRow(list, view, post.id, null), total: list.total === null ? null : Math.max(0, list.total - 1) });
+    set(view, { posts: placeRow(list, view, post.id, null), total: list.total === null || siblingIn(list, post.id, post.draftId) ? list.total : Math.max(0, list.total - 1) });
   }
   for (const view of VIEWS) {
     const list = state[view];
     // A list not read yet learns of the post when it is read.
     if (!belongsIn(view, post.state) || list.status !== 'ready') continue;
     const known = list.posts.some((existing) => existing.id === post.id);
-    const counted = !known && (isNew || wasInSome) ? (list.total ?? 0) + 1 : list.total;
+    const counted = !known && (isNew || wasInSome) && !siblingIn(list, post.id, post.draftId) ? (list.total ?? 0) + 1 : list.total;
     // While searching, a post that is not in the results may not match them, so it is not added.
     if (searching && !known) {
       set(view, { total: counted });
@@ -294,8 +322,10 @@ export function postRemoved(id: string, forAccount?: string | null): void {
   count(id, null, false);
   for (const view of VIEWS) {
     const list = state[view];
-    if (!list.posts.some((post) => post.id === id)) continue;
-    set(view, { posts: placeRow(list, view, id, null), total: list.total === null ? null : Math.max(0, list.total - 1) });
+    const row = list.posts.find((post) => post.id === id);
+    if (!row) continue;
+    // The total counts drafts, as the API does: another account of the same post still in this list keeps it.
+    set(view, { posts: placeRow(list, view, id, null), total: list.total === null || siblingIn(list, id, row.draftId) ? list.total : Math.max(0, list.total - 1) });
   }
 }
 

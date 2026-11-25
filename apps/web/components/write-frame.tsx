@@ -4,11 +4,12 @@ import { Ellipsis, Plus, Search } from 'lucide-react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { say } from '../lib/toasts';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { writeListAddress, writeListOf, type WriteList } from '../lib/calendar-address';
@@ -16,11 +17,12 @@ import { searchPosts, usePostCounts } from '../lib/posts-store';
 import { deleteWithUndo } from '../lib/delete-draft';
 import { createDraft, newId, readDraft, TITLE_MAX } from '../lib/drafts-api';
 import { timeAgo } from '../lib/draft-list';
-import { ageGroup, rowAfterKey } from '../lib/draft-list';
+import { ageGroup, LIST_WORDS, listFolds, rowAfterKey } from '../lib/draft-list';
 import { loadDrafts, loadMoreDrafts, searchDrafts, useDrafts } from '../lib/drafts-store';
 import { flushOpenDraft } from '../lib/use-draft-saver';
 import { EmptyState } from './empty-state';
 import { Section } from './section';
+import { WriteFoldContext, type WriteFold } from './write-fold';
 
 // The lists of posts load when one is first opened, not with the page.
 const PostList = dynamic(() => import('./post-list').then((piece) => piece.PostList), { ssr: false, loading: () => <ListLoading /> });
@@ -38,7 +40,6 @@ function ListLoading() {
   );
 }
 
-const LIST_WORDS: Record<WriteList, string> = { drafts: 'Drafts', scheduled: 'Scheduled', posted: 'Posted', failed: 'Failed' };
 
 /**
  * The Write screen: the lists on the left, the open draft on the right. One filter at the top of the list chooses
@@ -48,8 +49,10 @@ const LIST_WORDS: Record<WriteList, string> = { drafts: 'Drafts', scheduled: 'Sc
  * Write, the draft once one is open.
  *
  * This is the pattern for any place with many items (docs/design-system.md).
- * When a later slice adds a third pane (a preview), the list folds away while
- * it is open: at 1280 pixels there is no room for menu, list, text and preview.
+ * An open draft needs room for its words and its rail: under 1600 px of window the list folds into a "Drafts 3"
+ * button at the top left of the draft (lib/draft-list.ts `listFolds`), which opens the list over the draft from
+ * the left; the draft stays open behind it, and a row pressed there opens in its place. One white work surface
+ * holds the list and the draft, a hairline between them.
  */
 export function WriteFrame({ children }: { children: ReactNode }) {
   const path = usePathname();
@@ -103,7 +106,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
         const title = original.title ? Array.from(`Copy of ${original.title}`).slice(0, TITLE_MAX).join('') : '';
         await createDraft({ id: copyId, title, text: original.text });
       } catch {
-        say("Builtiz couldn't duplicate this draft. Nothing was changed.");
+        say("Builtiz couldn't duplicate this draft. Nothing was changed.", { tone: 'failed' });
         return;
       }
       loadDrafts(true);
@@ -122,15 +125,31 @@ export function WriteFrame({ children }: { children: ReactNode }) {
     [openId, router],
   );
 
+  // The list folded into the draft's button: open over the draft, until a row opens or the window is wide again.
+  const [listOpen, setListOpen] = useState(false);
+  useEffect(() => setListOpen(false), [path]);
+  useEffect(() => {
+    if (!listOpen) return;
+    const shut = () => {
+      if (!listFolds(window.innerWidth, true)) setListOpen(false);
+    };
+    window.addEventListener('resize', shut);
+    return () => window.removeEventListener('resize', shut);
+  }, [listOpen]);
+  const fold: WriteFold = useMemo(
+    () => ({
+      countOf: (name) => (name === 'drafts' ? total : (totals?.[name] ?? null)),
+      open: (name) => {
+        if (name !== view) router.replace(writeListAddress(name, path), { scroll: false });
+        setListOpen(true);
+      },
+    }),
+    // countOf reads the counts: it changes with them.
+    [total, totals, view, path, router],
+  );
+
   const count = drafts.length;
-  return (
-    <>
-      <h1 className="sr-only">Write</h1>
-      <div className="flex min-h-0 flex-1 gap-3">
-        <Section
-          aria-label="Your drafts and posts"
-          className={`${draftOpen ? 'hidden lg:flex' : 'flex'} w-full lg:sticky lg:top-3.5 lg:max-h-pane lg:w-list lg:shrink-0 lg:self-start`}
-        >
+  const listPane = (
           <Tabs value={view} onValueChange={(next) => router.replace(writeListAddress(next as WriteList, path), { scroll: false })} className="min-h-0 flex-1 gap-0">
             <div className="flex flex-col gap-2 border-b p-2.5">
               {/* One filter for the whole list. One stop for the keyboard: arrow keys move between the lists. */}
@@ -243,7 +262,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                           className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
                         >
                           {/* A draft with no title is named by how it starts, so no two rows read the same. */}
-                          <span className="truncate font-semibold">{draft.title || draft.excerpt || 'Untitled draft'}</span>
+                          <span className={`truncate ${draft.title ? 'font-semibold' : 'text-foreground'}`}>{draft.title || draft.excerpt || 'Untitled draft'}</span>
                           {draft.title ? <span className="truncate text-ink-secondary">{draft.excerpt || 'No text yet'}</span> : null}
                           <span className="text-xs text-ink-secondary">{`Edited ${timeAgo(draft.updatedAt, now)}`}</span>
                         </Link>
@@ -285,10 +304,32 @@ export function WriteFrame({ children }: { children: ReactNode }) {
               </TabsContent>
             ))}
           </Tabs>
+  );
+  return (
+    <>
+      <h1 className="sr-only">Write</h1>
+      {/* One white work surface: the list and the open draft, a hairline between. From 768 px it is the window's
+          height, so the draft's header and bar stay put and only the words and the rail scroll. */}
+      <div className="flex min-h-0 flex-1 rounded-2xl bg-card shadow-card md:h-pane md:flex-none">
+        <Section
+          aria-label="Your drafts and posts"
+          className={`${draftOpen ? 'hidden wide:flex' : 'flex'} w-full rounded-none bg-transparent shadow-none md:min-h-0 lg:w-list lg:shrink-0 lg:border-r`}
+        >
+          {listOpen ? null : listPane}
         </Section>
 
-        <div className={`${draftOpen ? 'flex' : 'hidden lg:flex'} min-w-0 flex-1 flex-col gap-3`}>{children}</div>
+        <div
+          className={`${draftOpen ? 'flex' : 'hidden lg:flex'} min-w-0 flex-1 flex-col gap-3 md:min-h-0 [&>section]:rounded-none [&>section]:bg-transparent [&>section]:shadow-none`}
+        >
+          <WriteFoldContext.Provider value={fold}>{children}</WriteFoldContext.Provider>
+        </div>
       </div>
+      {/* Folded: the list over the open draft, from the left. Esc, a press outside or the close button put it away. */}
+      <Sheet open={listOpen} onOpenChange={setListOpen}>
+        <SheetContent side="left" title="Your drafts and posts" className="bg-card px-0 [&>div:first-child]:mx-0 [&>div:first-child]:bg-card">
+          <div className="flex min-h-0 flex-1 flex-col">{listOpen ? listPane : null}</div>
+        </SheetContent>
+      </Sheet>
     </>
   );
 }

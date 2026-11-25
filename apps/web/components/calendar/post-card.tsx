@@ -11,11 +11,16 @@ import { rowActions } from '../../lib/schedule-actions';
 import { timeWords } from '../../lib/schedule-times';
 import { needsYou, rowNote } from '../../lib/social-accounts';
 import { useUndoFor } from '../../lib/undo-offers';
-import { PostNetwork } from '../network-mark';
+import { moreName, NetworkMarks } from '../network-mark';
 import { NEEDS_YOU, StateBadge, STATE_DOT, STATE_FILL, STATE_WORDS, toneOf } from '../post-state';
 import { useCalendarActions } from './calendar-actions';
 import { firstShown } from '../../lib/focus';
 import { dragSource, type DragControl } from './drag';
+import type { PostGroup } from '../../lib/post-groups';
+
+/** The most marks a block shows before "+N": a Month chip holds 2, a card 3 (the rest are said and on hover). */
+const CHIP_MARKS = 2;
+const CARD_MARKS = 3;
 
 /** How a card takes part in its day's keyboard list: one Tab stop per day, arrow keys inside. */
 export interface Roving {
@@ -31,15 +36,19 @@ export interface Roving {
  * or touch in two steps. With a mouse, a scheduled post can also be dragged. A post on hold is peach, says what
  * it waits for, and offers Open and Move to drafts: it has no time to change until its social account is back.
  */
-export function PostCard({ post, zone, long, isToday, drag, roving }: { post: PostSummary; zone: string; long?: boolean; isToday: boolean; drag: DragControl; roving: Roving }) {
+export function PostCard({ group, zone, long, isToday, drag, roving }: { group: PostGroup<PostSummary>; zone: string; long?: boolean; isToday: boolean; drag: DragControl; roving: Roving }) {
   const actions = useCalendarActions();
+  // One block per post as people see it: its first account's row speaks for the time and the state, which the rows share.
+  const post = group.rows[0]!;
+  const rows = group.rows;
   const at = Date.parse(post.publishAt);
   // Every post can be picked up: one that cannot move says why when it is let go.
   const movable = drag.enabled;
   const failed = post.state === 'failed';
   const onHold = post.state === 'on_hold';
   // What a post that needs the person says under its words: it is news, so it is said in words.
-  const note = rowNote(post);
+  const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
+  const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
   const words = post.excerpt || post.title || 'No text yet';
   const menu = rowActions(post.state);
   const name = post.title || post.excerpt || 'Untitled post';
@@ -82,42 +91,49 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
         scroll={false}
         data-key={roving.itemKey}
         data-post-id={post.id}
+        data-post-ids={rows.map((row) => row.id).join(' ')}
         data-draft-id={post.draftId}
         tabIndex={roving.tabIndex}
         onFocus={roving.onFocus}
-        {...dragSource(drag, { kind: 'post', post }, movable)}
+        {...dragSource(drag, { kind: 'post', post, group: rows }, movable)}
         className={`flex min-w-0 flex-col gap-1 rounded-lg p-2 text-left pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''}`}
       >
         {/*
           The time line: a dot in the state's colour, the time, and at the right the network's mark, before the "…"
-          button. The card's own width decides what fits (a week column at 1280 px is under 100 px wide):
+          button. The card's own width decides what fits (a week column at 1280 px is about 110 px wide beside the drafts tray):
           - 160 px and wider: the mark sits beside room kept for "…".
           - narrower: no room is kept, and the mark gives way while "…" shows.
-          - under 112 px a long time ("12:30 PM") leaves no room for the mark at all: it sits before the words
-            instead, so it never hangs over the card's edge.
+          - under 112 px a long time ("12:30 PM") leaves no room for the mark at all: it takes a line of its own above
+            the words instead, so it never hangs over the card's edge and the words keep the card's width.
         */}
-        <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap tabular-nums text-foreground @min-[10rem]/card:pr-6 pointer-coarse:pr-10">
+        <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap text-foreground @min-[10rem]/card:pr-6 pointer-coarse:pr-10">
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[toneOf(post)]}`} />
           {timeWords(at, zone)}
-          <span className="ml-auto flex items-center text-ink-secondary @max-[7rem]/card:hidden @max-[10rem]/card:group-focus-within/card:hidden @max-[10rem]/card:group-hover/card:hidden">
-            <PostNetwork post={post} compact />
+          <span className="ml-auto flex items-center gap-0.5 text-ink-secondary @max-[7rem]/card:hidden @max-[10rem]/card:group-focus-within/card:hidden @max-[10rem]/card:group-hover/card:hidden">
+            <NetworkMarks posts={rows} max={CARD_MARKS} />
           </span>
         </span>
         {showsStateWord(post.state, isToday) ? <StateBadge state={post.state} needsYou={needsYou(post)} /> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
-        <span className="flex min-w-0 items-start gap-1 text-ink-secondary">
-          {/* The mark's place in a card too narrow to hold it on the time line. */}
-          <span className="mt-0.5 hidden items-center @max-[7rem]/card:flex">
-            <PostNetwork post={post} compact />
+        <span className="flex min-w-0 items-start gap-1 text-ink-secondary @max-[7rem]/card:flex-col @max-[7rem]/card:gap-0.5">
+          {/* The mark's place in a card too narrow to hold it on the time line: a line of its own above the words, so they keep the card's width and break between words. */}
+          <span className="mt-0.5 hidden items-center gap-0.5 @max-[7rem]/card:flex">
+            <NetworkMarks posts={rows} max={CHIP_MARKS} />
           </span>
-          <span className={`min-w-0 [overflow-wrap:anywhere] ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
+          <span className={`min-w-0 [overflow-wrap:break-word] ${long ? 'line-clamp-4' : 'line-clamp-3 text-xs'}`}>{words}</span>
         </span>
-        {note ? <span className={`text-xs [overflow-wrap:anywhere] ${failed ? 'text-not-posted-foreground' : 'text-needs-you-foreground'}`}>{note}</span> : null}
-        {post.changed && post.state === 'scheduled' ? <span className="text-xs text-needs-you-foreground">Edited · post not updated</span> : null}
+        {notes.map((note) => (
+          <span key={note} className={`text-xs [overflow-wrap:anywhere] ${failed ? 'text-not-posted-foreground' : 'text-needs-you-foreground'}`}>
+            {note}
+          </span>
+        ))}
+        {/* The part that did not post, when another part did: where the post went, as the post pane says it. */}
+        {group.partly ? <span className={`text-xs [overflow-wrap:anywhere] ${failed ? 'text-not-posted-foreground' : 'text-needs-you-foreground'}`}>{group.partly}</span> : null}
+        {changedHere ? <span className="text-xs text-needs-you-foreground">Edited · post not updated</span> : null}
       </Link>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button ref={menuButton} onKeyDown={toCard} variant="ghost" size="icon-sm" tabIndex={-1} aria-label={`More for ${name}`} className="absolute top-0.5 right-0.5 size-6 opacity-0 transition-opacity duration-150 group-hover/card:opacity-100 group-focus-within/card:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100">
+          <Button ref={menuButton} onKeyDown={toCard} variant="ghost" size="icon-sm" tabIndex={-1} aria-label={moreName(name, group)} className="absolute top-0.5 right-0.5 size-6 opacity-0 transition-opacity duration-150 group-hover/card:opacity-100 group-focus-within/card:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100">
             <Ellipsis aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
@@ -128,7 +144,7 @@ export function PostCard({ post, zone, long, isToday, drag, roving }: { post: Po
               {menu.includes('schedule_again') ? 'Schedule again' : 'Open'}
             </Link>
           </DropdownMenuItem>
-          {menu.includes('change_time') ? <DropdownMenuItem onSelect={() => actions.changeTime(post)}>Change time</DropdownMenuItem> : null}
+          {menu.includes('change_time') ? <DropdownMenuItem onSelect={() => actions.changeTime(rows)}>Change time</DropdownMenuItem> : null}
           {undo ? <DropdownMenuItem onSelect={undo}>Undo last move</DropdownMenuItem> : null}
           {menu.includes('move_to_drafts') ? <DropdownMenuItem onSelect={() => actions.moveToDrafts(post, nextItem())}>Move to drafts</DropdownMenuItem> : null}
         </DropdownMenuContent>
@@ -147,8 +163,10 @@ const CHIP_WORD: Partial<Record<PostSummary['state'], string>> = { failed: 'Fail
  * between days and opens one with Enter.
  */
 export const PostChip = memo(
-  function PostChip({ post, zone, drag }: { post: PostSummary; zone: string; drag: DragControl }) {
+  function PostChip({ group, zone, drag }: { group: PostGroup<PostSummary>; zone: string; drag: DragControl }) {
     const actions = useCalendarActions();
+    const post = group.rows[0]!;
+    const rows = group.rows;
     const movable = drag.enabled;
     const word = needsYou(post) ? NEEDS_YOU : CHIP_WORD[post.state];
     return (
@@ -157,29 +175,35 @@ export const PostChip = memo(
         scroll={false}
         tabIndex={-1}
         data-post-id={post.id}
+        data-post-ids={rows.map((row) => row.id).join(' ')}
         data-draft-id={post.draftId}
         data-dragging={drag.dragged?.kind === 'post' && drag.dragged.post.id === post.id ? '' : undefined}
-        {...dragSource(drag, { kind: 'post', post }, movable)}
+        title={group.partly ?? undefined}
+        {...dragSource(drag, { kind: 'post', post, group: rows }, movable)}
         className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-[filter,opacity] duration-150 select-none hover:brightness-95 data-dragging:opacity-50 pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''} ${STATE_FILL[toneOf(post)]}`}
       >
-        <span className="shrink-0 font-semibold tabular-nums">{timeWords(Date.parse(post.publishAt), zone)}</span>
-        <PostNetwork post={post} compact />
+        <span className="shrink-0 font-semibold">{timeWords(Date.parse(post.publishAt), zone)}</span>
+        <NetworkMarks posts={rows} max={CHIP_MARKS} />
         {word ? <span className="shrink-0 font-semibold">{word}</span> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
-        {post.changed && post.state === 'scheduled' ? (
+        {rows.some((row) => row.changed && row.state === 'scheduled') ? (
           <span title="Edited · post not updated" className="inline-flex shrink-0 items-center">
             <PencilLine aria-hidden="true" className="size-3" />
             <span className="sr-only">Edited, post not updated. </span>
           </span>
         ) : null}
         <span className="truncate">{post.excerpt || post.title || 'No text yet'}</span>
+        {/* No room for a note in a chip: where the post did go is said for screen readers, and on hover. */}
+        {group.partly ? <span className="sr-only">{` ${group.partly}`}</span> : null}
       </Link>
     );
   },
   // The drag control is new on every pointer move; a chip changes only with its post or when it is the one dragged.
   (before, after) =>
-    before.post === after.post &&
+    before.group.rows.length === after.group.rows.length &&
+    before.group.partly === after.group.partly &&
+    before.group.rows.every((row, index) => row === after.group.rows[index]) &&
     before.zone === after.zone &&
     before.drag.enabled === after.drag.enabled &&
     before.drag.press === after.drag.press &&
-    (before.drag.dragged?.kind === 'post' && before.drag.dragged.post.id === before.post.id) === (after.drag.dragged?.kind === 'post' && after.drag.dragged.post.id === after.post.id),
+    (before.drag.dragged?.kind === 'post' && before.drag.dragged.post.id === before.group.rows[0]?.id) === (after.drag.dragged?.kind === 'post' && after.drag.dragged.post.id === after.group.rows[0]?.id),
 );

@@ -1,5 +1,6 @@
 'use client';
 
+import { AtSign, CalendarDays, CheckCheck, PenLine } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useRef } from 'react';
@@ -10,10 +11,10 @@ import { tabStorage, useLastPlace } from '../lib/use-last-place';
 import { AccountMenu } from './account-menu';
 
 const ITEMS = [
-  { href: '/', label: 'Write' },
-  { href: '/approvals', label: 'Approvals' },
-  { href: '/calendar', label: 'Calendar' },
-  { href: '/social-accounts', label: 'Social accounts' },
+  { href: '/', label: 'Write', Icon: PenLine },
+  { href: '/approvals', label: 'Approvals', Icon: CheckCheck },
+  { href: '/calendar', label: 'Calendar', Icon: CalendarDays },
+  { href: '/social-accounts', label: 'Social accounts', Icon: AtSign },
 ] as const;
 
 /**
@@ -29,7 +30,7 @@ function isCurrent(path: string, href: string): boolean {
 }
 
 const link =
-  'flex h-9 items-center rounded-lg px-2.5 whitespace-nowrap text-ink-secondary hover:bg-accent hover:text-foreground';
+  'group/link flex h-9 items-center gap-2.5 rounded-lg px-2.5 whitespace-nowrap text-ink-secondary hover:bg-accent hover:text-foreground';
 
 export function SideMenu() {
   const path = usePathname();
@@ -55,7 +56,7 @@ export function SideMenu() {
       className="flex shrink-0 items-center gap-2 px-3 pt-2.5 md:sticky md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-4.5 md:overflow-visible md:px-3 md:py-4.5"
     >
       <Link href="/" className="flex items-center gap-2.25 rounded-md px-2 py-1 text-lead font-bold">
-        <span aria-hidden="true" className="flex size-6.5 items-center justify-center rounded-md bg-foreground text-body text-card">
+        <span aria-hidden="true" className="flex size-6.5 items-center justify-center rounded-md bg-foreground text-lead leading-none font-extrabold text-card">
           b
         </span>
         Builtiz
@@ -69,9 +70,10 @@ export function SideMenu() {
               aria-current={isCurrent(path, item.href) ? 'page' : undefined}
               className={`${link} transition-colors duration-150 aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-card`}
             >
+              <item.Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover/link:text-foreground group-aria-[current=page]/link:text-foreground" />
               {item.label}
               {item.href === '/' && draftCount ? (
-                <span className="ml-2 text-xs font-normal text-muted-foreground md:ml-auto">
+                <span className="text-xs font-normal text-muted-foreground md:ml-auto">
                   {draftCount}
                 </span>
               ) : null}

@@ -1,0 +1,291 @@
+import type { Post, PostSocialAccount } from '@builtiz/contracts';
+import { describe, expect, it, vi } from 'vitest';
+import { aboutToPostAll, addRow, allAlike, changeWholeTime, keptWords, refusedWords, wholeLeavingOffer, wholePane, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
+
+const NOW = Date.parse('2026-11-21T23:02:00Z');
+const LATER = Date.parse('2026-11-22T17:00:00Z');
+const OTHER = LATER + 3_600_000;
+
+const SKY: PostSocialAccount = { id: 'sky', network: 'bluesky', handle: 'me.bsky.social', name: '', state: 'connected' };
+const LINKED: PostSocialAccount = { id: 'linked', network: 'linkedin', handle: '', name: 'Sam Lee', state: 'connected' };
+const SKY2: PostSocialAccount = { id: 'sky2', network: 'bluesky', handle: 'work.bsky.social', name: '', state: 'connected' };
+
+const post = (account: PostSocialAccount, more: Partial<Post> = {}): Post => ({
+  id: `p-${account.id}`,
+  draftId: 'd1',
+  title: '',
+  text: 'Hello',
+  state: 'scheduled',
+  publishAt: new Date(LATER).toISOString(),
+  postedAt: null,
+  network: account.network,
+  socialAccount: account,
+  url: null,
+  problem: null,
+  changed: false,
+  ...more,
+});
+
+describe('the post pane, one row per account', () => {
+  it('names the network and the account, with the words of its state', () => {
+    const rows = postRows([post(SKY, { state: 'posted', url: 'https://bsky.app/p/1' }), post(LINKED)]);
+    expect(rows.map((row) => [row.network, row.name, row.state, row.line.words, row.line.link?.href ?? null, row.next])).toEqual([
+      ['bluesky', '@me.bsky.social', 'posted', 'Posted on Bluesky.', 'https://bsky.app/p/1', null],
+      ['linkedin', 'Sam Lee', 'scheduled', null, null, null],
+    ]);
+  });
+
+  it('offers "Try again on LinkedIn" on a failed post, and says the posted ones will not be posted again', () => {
+    const rows = postRows([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed', problem: 'refused' })]);
+    expect(rows[1]).toMatchObject({ next: { kind: 'try_again', label: 'Try again on LinkedIn' }, note: 'The Bluesky post will not be posted again.' });
+    expect(rows[0]?.note).toBeNull();
+  });
+
+  it('offers it on a post on hold once its account is connected again, but not while it waits for the reconnect', () => {
+    const held = post({ ...LINKED, state: 'needs_reconnecting' }, { state: 'on_hold', problem: 'needs_reconnecting' });
+    expect(postRows([held])[0]?.next).toBeNull();
+    expect(postRows([held])[0]?.line.action).toEqual({ label: 'Reconnect', accountId: 'linked' });
+    expect(postRows([{ ...held, socialAccount: { ...LINKED, state: 'connected' } }])[0]?.next).toEqual({ kind: 'try_again', label: 'Try again on LinkedIn' });
+  });
+
+  it('offers the two answers when only the person can tell', () => {
+    const rows = postRows([post(LINKED, { state: 'checking', problem: 'unclear' })]);
+    expect(rows[0]?.next).toEqual({ kind: 'settle', yes: "It's on LinkedIn", no: "It's not there" });
+  });
+
+  it('says a waiting post lacks the edits, with no button of its own: the one Update post acts for every account', () => {
+    const rows = postRows([post(SKY, { changed: true }), post(LINKED, { changed: true }), post(SKY2)]);
+    expect(rows.map((row) => [row.edited, row.next])).toEqual([
+      [true, null],
+      [true, null],
+      [false, null],
+    ]);
+    expect(postRows([post(SKY, { state: 'posted', changed: true })])[0]?.edited).toBe(false);
+  });
+
+  it('shows a time only on a waiting account whose time differs from the first waiting one (the fields show that one)', () => {
+    const rows = postRows([post(SKY, { state: 'posted' }), post(LINKED), post(SKY2, { publishAt: new Date(OTHER).toISOString() })]);
+    expect(rows.map((row) => row.ownTime)).toEqual([false, false, true]);
+  });
+
+  it('does not offer Try again on a failed post with no social account (the test network)', () => {
+    expect(postRows([post(SKY, { state: 'failed', network: 'test', socialAccount: null })])[0]?.next).toBeNull();
+  });
+
+  it('names the account in brackets in the note when two accounts share a network', () => {
+    const rows = postRows([post(SKY, { state: 'posted' }), post(SKY2, { state: 'failed', problem: 'refused' })]);
+    expect(rows[1]?.note).toBe('The Bluesky (@me.bsky.social) post will not be posted again.');
+  });
+});
+
+describe('a chosen account not in the post yet', () => {
+  it('says it posts at once when no post of the draft still waits', () => {
+    expect(addRow([post(SKY, { state: 'posted' })], 'linkedin', NOW)).toEqual({ words: 'Not posted on this account', label: 'Post now on LinkedIn', busy: 'Posting…', at: 'now' });
+    expect(addRow([], 'bluesky', NOW)).toMatchObject({ label: 'Post now on Bluesky', at: 'now' });
+  });
+  it("schedules it at the waiting post's time while one waits", () => {
+    expect(addRow([post(SKY)], 'linkedin', NOW)).toEqual({ words: 'Not scheduled on this account', label: 'Schedule on LinkedIn', busy: 'Scheduling…', at: LATER });
+  });
+});
+
+describe('the line for the whole post', () => {
+  it('says what posted and what did not, as "Partly posted"', () => {
+    expect(wholeLine([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed' })])).toEqual({ badge: 'Partly posted', words: 'Posted on Bluesky. Not posted on LinkedIn.' });
+  });
+
+  it('says nothing of its own when every account is at the same step, or none has failed yet', () => {
+    expect(wholeLine([post(SKY), post(LINKED)])).toEqual({ badge: null, words: null });
+    expect(wholeLine([post(SKY, { state: 'posted' }), post(LINKED, { state: 'posting' })])).toEqual({ badge: null, words: null });
+    expect(wholeLine([])).toEqual({ badge: null, words: null });
+  });
+
+  it('names the account in brackets when two accounts share a network, so the line never reads "Posted on Bluesky. Not posted on Bluesky."', () => {
+    expect(wholeLine([post(SKY, { state: 'posted' }), post(SKY2, { state: 'failed' }), post(LINKED, { state: 'failed' })])).toEqual({
+      badge: 'Partly posted',
+      words: 'Posted on Bluesky (@me.bsky.social). Not posted on Bluesky (@work.bsky.social) and LinkedIn.',
+    });
+  });
+});
+
+class Refused extends Error {
+  constructor(readonly sentence: string) {
+    super(sentence);
+  }
+}
+
+function deps(api: Partial<WholePostDeps['api']> = {}): WholePostDeps {
+  return {
+    api: {
+      cancelDraft: vi.fn(async () => ({ draftId: 'd1', canceled: ['p-sky'], kept: [] })),
+      updateDraft: vi.fn(async () => ({ updated: [], kept: [] })),
+      restore: vi.fn(async (id: string) => post(id === 'p-sky' ? SKY : LINKED)),
+      changeTime: vi.fn(async (id: string, at: string) => post(id === 'p-sky' ? SKY : LINKED, { publishAt: at })),
+      ...api,
+    },
+    now: () => NOW,
+    sentenceOf: (problem, otherwise) => (problem instanceof Refused ? problem.sentence : otherwise),
+  };
+}
+
+describe('Move to drafts, for the whole post', () => {
+  it('moves every account still waiting in one press, and names any that had started', async () => {
+    const moved = deps({ cancelDraft: vi.fn(async () => ({ draftId: 'd1', canceled: ['p-sky'], kept: [post(LINKED, { state: 'posting' })] })) });
+    const result = await moveWholeToDrafts(moved, 'd1');
+    expect(result).toEqual({ ok: true, value: { draftId: 'd1', canceled: ['p-sky'], kept: [post(LINKED, { state: 'posting' })] } });
+    expect(movedWholeWords(result.ok ? result.value : { draftId: 'd1', canceled: [], kept: [] })).toBe('Moved to drafts. LinkedIn was already posting, so its post was not moved.');
+    expect(movedWholeWords({ draftId: 'd1', canceled: ['a', 'b'], kept: [] })).toBe('Moved to drafts.');
+    // The same action, pressed as "Unschedule" in the open post's bar.
+    expect(unscheduledWholeWords({ draftId: 'd1', canceled: ['a', 'b'], kept: [] })).toBe('Unscheduled. Nothing was posted.');
+  });
+
+  it('says why each kept post stayed: posted, still posting, or failed (never "already posting" for a failed one)', () => {
+    const kept = [post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed' })];
+    expect(movedWholeWords({ draftId: 'd1', canceled: [], kept })).toBe('Moved to drafts. Bluesky already posted it, so its post was not moved. LinkedIn did not post, so its post stays in Failed.');
+    expect(keptWords(kept, 'words')).toBe('Bluesky already posted it, so its post keeps its words. LinkedIn did not post, so its post keeps its words.');
+  });
+
+  it('counts posts, not networks, and names each account when two share a network', () => {
+    const kept = [post(SKY, { state: 'posting' }), post(SKY2, { state: 'checking' })];
+    expect(movedWholeWords({ draftId: 'd1', canceled: [], kept })).toBe('Moved to drafts. Bluesky (@me.bsky.social) and Bluesky (@work.bsky.social) were already posting, so their posts were not moved.');
+    expect(keptWords([post(SKY, { state: 'posted' })], 'time', [post(SKY2)])).toBe('Bluesky (@me.bsky.social) already posted it, so its post keeps its time.');
+  });
+
+  it("shows the API's sentence when nothing could move", async () => {
+    const refused = deps({ cancelDraft: vi.fn(async () => Promise.reject(new Refused('This post has already started posting. Nothing was changed.'))) });
+    expect(await moveWholeToDrafts(refused, 'd1')).toEqual({ ok: false, message: 'This post has already started posting. Nothing was changed.' });
+  });
+
+  it('Undo puts back each post that moved, and says when one could not come back', async () => {
+    const some = deps({ restore: vi.fn(async (id: string) => (id === 'p-sky' ? post(SKY) : Promise.reject(new Refused('no')))) });
+    expect(await undoWholeMove(some, ['p-sky', 'p-linked'])).toEqual({ restored: [post(SKY)], problem: "Builtiz couldn't undo this for every account. Open the post to schedule the ones that are missing." });
+    expect(await undoWholeMove(deps(), ['p-sky'])).toEqual({ restored: [post(SKY)], problem: null });
+  });
+});
+
+describe('Update post, for the whole post', () => {
+  const saver = (saveState = 'saved') => ({ flush: vi.fn(async () => {}), snapshot: () => ({ id: 'd1', exists: true, saveState, revision: 7 }) as never });
+
+  it('sends what was typed first, then every post still scheduled takes its own network’s words', async () => {
+    const update = vi.fn(async () => ({ updated: [post(SKY)], kept: [post(LINKED, { state: 'posted' })] }));
+    const open = saver();
+    const result = await updateWholePost(deps({ updateDraft: update }), open, 'd1');
+    expect(open.flush).toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith('d1', 7);
+    expect(result).toEqual({ ok: true, value: { updated: [post(SKY)], kept: [post(LINKED, { state: 'posted' })] } });
+    expect(keptWords(result.ok ? result.value.kept : [], 'words')).toBe('LinkedIn already posted it, so its post keeps its words.');
+  });
+
+  it('changes nothing when the save did not land, and shows the API naming a network that no longer fits', async () => {
+    expect(await updateWholePost(deps(), saver('failed'), 'd1')).toEqual({ ok: false, message: "Builtiz couldn't save this draft, so the post was not changed. Try again." });
+    const refused = deps({ updateDraft: vi.fn(async () => Promise.reject(new Refused('Cut 4 characters to post this on Bluesky. The post was not changed.'))) });
+    expect(await updateWholePost(refused, saver(), 'd1')).toEqual({ ok: false, message: 'Cut 4 characters to post this on Bluesky. The post was not changed.' });
+  });
+});
+
+describe('Change time, for the whole post', () => {
+  it('moves every account still waiting, each only from the time the person saw, and names any that stayed', async () => {
+    const api = deps();
+    const result = await changeWholeTime(api, [post(SKY), post(LINKED, { state: 'posting' })], OTHER);
+    expect(api.api.changeTime).toHaveBeenCalledTimes(1);
+    expect(api.api.changeTime).toHaveBeenCalledWith('p-sky', new Date(OTHER).toISOString(), new Date(LATER).toISOString());
+    expect(result.moved.map((moved) => moved.post.id)).toEqual(['p-sky']);
+    expect(result.moved[0]?.from).toBe(new Date(LATER).toISOString());
+    expect(result.stayed.map((stayed) => stayed.id)).toEqual(['p-linked']);
+    expect(result.problem).toBeNull();
+    expect(keptWords(result.stayed, 'time')).toBe('LinkedIn was already posting, so its post keeps its time.');
+  });
+
+  it('refuses a time Builtiz cannot use before sending anything', async () => {
+    const api = deps();
+    expect(await changeWholeTime(api, [post(SKY)], NOW - 1)).toEqual({ moved: [], stayed: [], refused: [], problem: 'That time has passed. Choose a later time.' });
+    expect(api.api.changeTime).not.toHaveBeenCalled();
+  });
+
+  it('a post the API refuses is kept apart from those that had started, with its own sentence, never called started', async () => {
+    const api = deps({ changeTime: vi.fn(async (id: string, at: string) => (id === 'p-sky' ? post(SKY, { publishAt: at }) : Promise.reject(new Refused("This post's time changed somewhere else. Nothing was changed.")))) });
+    const posts = [post(SKY), post(LINKED)];
+    const result = await changeWholeTime(api, posts, OTHER);
+    expect(result.moved.map((moved) => moved.post.id)).toEqual(['p-sky']);
+    expect(result.stayed).toEqual([]);
+    expect(result.refused.map((one) => [one.post.id, one.sentence])).toEqual([['p-linked', "This post's time changed somewhere else. Nothing was changed."]]);
+    expect(result.problem).toBe("This post's time changed somewhere else. Nothing was changed.");
+    expect(keptWords(result.stayed, 'time')).toBeNull();
+    expect(refusedWords(result.refused, posts)).toBe("LinkedIn was not moved. This post's time changed somewhere else.");
+  });
+
+  it('a post that got no answer is named as not moved, with what to do', async () => {
+    const api = deps({ changeTime: vi.fn(async (id: string, at: string) => (id === 'p-sky' ? post(SKY, { publishAt: at }) : Promise.reject(new Error('offline')))) });
+    const posts = [post(SKY), post(SKY2)];
+    const result = await changeWholeTime(api, posts, OTHER);
+    expect(refusedWords(result.refused, posts)).toBe('Bluesky (@work.bsky.social) was not moved. Builtiz did not answer. Try again.');
+  });
+
+  it('Undo moves each one back, only while it is still at the new time', async () => {
+    const api = deps();
+    const moved = [{ post: post(SKY, { publishAt: new Date(OTHER).toISOString() }), from: new Date(LATER).toISOString() }];
+    const back = await undoWholeTime(api, moved);
+    expect(api.api.changeTime).toHaveBeenCalledWith('p-sky', new Date(LATER).toISOString(), new Date(OTHER).toISOString());
+    expect(back).toEqual({ back: [post(SKY, { publishAt: new Date(LATER).toISOString() })], problem: null });
+    const some = deps({ changeTime: vi.fn(async () => Promise.reject(new Refused('no'))) });
+    expect((await undoWholeTime(some, moved)).problem).toBe("Builtiz couldn't change the time back on every account. Open the post to check each time.");
+  });
+});
+
+describe('the pane of the whole post', () => {
+  const draft = (posts: Post[], text = 'Hello', versions = {}) => ({ text, versions, posts });
+  it('schedules what fits when nothing waits or went out', () => {
+    expect(wholePane(draft([]))).toMatchObject({ mode: 'schedule', editable: true });
+    expect(wholePane(draft([post(SKY, { state: 'failed' })]))).toMatchObject({ mode: 'schedule', editable: true });
+  });
+  it('updates while a post waits, and sees a change per network as it is typed', () => {
+    const pane = wholePane(draft([post(SKY), post(LINKED)], 'Hello', { bluesky: 'Hi' }));
+    expect(pane).toMatchObject({ mode: 'update', editable: true, changed: true, publishAt: new Date(LATER).toISOString() });
+    expect(pane.waiting.map((one) => one.id)).toEqual(['p-sky', 'p-linked']);
+    expect(wholePane(draft([post(SKY), post(LINKED)])).changed).toBe(false);
+  });
+  it('keeps the words editable when one posted and one failed: the failed one is tried again with them', () => {
+    expect(wholePane(draft([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed' })], 'New'))).toMatchObject({ mode: 'none', editable: true });
+  });
+  it('shows the words that went once every post went out, and names newer words as not posted', () => {
+    expect(wholePane(draft([post(SKY, { state: 'posted' })], 'New words'))).toMatchObject({ mode: 'none', editable: false, text: 'Hello', unposted: 'The earlier text was posted. Your changes were not.', copy: true });
+    expect(wholePane(draft([post(SKY, { state: 'posted' })]))).toMatchObject({ editable: false, unposted: null, copy: false });
+  });
+});
+
+describe('leaving the pane with something the post lacks', () => {
+  const base = { id: 'd1', revision: 4, saveState: 'saved', versions: {} };
+  it('offers the saved words for every waiting post', () => {
+    expect(wholeLeavingOffer({ ...base, text: 'New', posts: [post(SKY), post(LINKED)] }, null, NOW)).toEqual({ draftId: 'd1', revision: 4, time: null });
+  });
+  it('offers a chosen time for each waiting post, from the time it had', () => {
+    expect(wholeLeavingOffer({ ...base, text: 'Hello', posts: [post(SKY), post(LINKED, { state: 'posted' })] }, OTHER, NOW)).toEqual({
+      draftId: 'd1',
+      revision: null,
+      time: { at: OTHER, posts: [{ id: 'p-sky', from: new Date(LATER).toISOString() }] },
+    });
+  });
+  it('offers nothing when nothing waits, or nothing differs', () => {
+    expect(wholeLeavingOffer({ ...base, text: 'New', posts: [post(SKY, { state: 'posted' })] }, null, NOW)).toBeNull();
+    expect(wholeLeavingOffer({ ...base, text: 'Hello', posts: [post(SKY)] }, LATER, NOW)).toBeNull();
+  });
+});
+
+describe('the line over posts about to be posted', () => {
+  it('names every network, and offers its own stop only while no message does', () => {
+    expect(aboutToPostAll([post(SKY), post(LINKED)], false)).toEqual({ words: 'Posting on Bluesky and LinkedIn in a few seconds.', stop: true });
+    expect(aboutToPostAll([{ network: 'test', socialAccount: null }], true)).toEqual({ words: 'This will be posted in a few seconds.', stop: false });
+  });
+});
+
+describe('the rows of a post, said in one line', () => {
+  it('when every account waits at the same time with nothing to do', () => {
+    expect(allAlike(postRows([post(SKY), post(LINKED)]), 0)).toBe(true);
+  });
+  it('never for one account, an account to add, a row that needs the person, a time that differs, or posted posts with their own links', () => {
+    expect(allAlike(postRows([post(SKY)]), 0)).toBe(false);
+    expect(allAlike(postRows([post(SKY), post(LINKED)]), 1)).toBe(false);
+    expect(allAlike(postRows([post(SKY), post(LINKED, { state: 'failed', problem: 'refused' })]), 0)).toBe(false);
+    expect(allAlike(postRows([post(SKY), post(LINKED, { publishAt: new Date(LATER + 3_600_000).toISOString() })]), 0)).toBe(false);
+    expect(allAlike(postRows([post(SKY, { state: 'posted', url: 'https://bsky.app/p/1' }), post(LINKED, { state: 'posted' })]), 0)).toBe(false);
+  });
+});

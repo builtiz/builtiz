@@ -28,8 +28,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Skip to the page
         </a>
         {children}
-        {/* No shortcut (docs/design-system.md): Undo is also in the post's own "…" menu while its message shows. */}
-        <Toaster position="bottom-center" duration={10_000} hotkey={[]} containerAriaLabel="Messages" />
+        {/* No focus shortcut (docs/design-system.md): a message is reached with Tab at the end of the page, its Undo
+            also with Command or Control with Z, and a post's Undo is in its own "…" menu while the message shows. */}
+        <Toaster hotkey={[]} containerAriaLabel="Messages" />
       </body>
     </html>
   );

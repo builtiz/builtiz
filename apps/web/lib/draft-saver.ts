@@ -13,16 +13,83 @@
  * - A save refused because the draft was changed elsewhere, or a draft that is gone, stops saving until the
  *   person chooses what to do. A newer text is never replaced silently.
  * - A save that fails is tried again by itself a few times.
+ * - A network's own words (a version, in `versions`) are the person's words too: typed, kept, saved and judged
+ *   with the shared words, at the same revision. A version taken away is sent once as null.
+ * - The draft's posts are kept by id (`upsertPost`): an answer about one post never replaces another, and an
+ *   answer about an older post never replaces the newer post that took its place.
  */
 
-import type { Draft, Post } from '@builtiz/contracts';
+import type { Draft, DraftVersions, Post, SocialNetwork } from '@builtiz/contracts';
 
 /** Unsaved text kept in the browser. `revision` is the save it was typed on top of. */
 export interface KeptText {
   id: string | null;
   title: string;
   text: string;
+  /** The networks' own words. Missing in text kept before versions existed: it then says nothing about them. */
+  versions?: DraftVersions;
   revision: number | null;
+}
+
+/** What a save sends about versions: a network's new words, or null to post the shared words there again. */
+export type VersionChange = Partial<Record<SocialNetwork, string | null>>;
+
+/** True when two sets of versions hold the same words for the same networks. */
+export function sameVersions(a: DraftVersions, b: DraftVersions): boolean {
+  const keys = (v: DraftVersions) => (Object.keys(v) as SocialNetwork[]).filter((network) => typeof v[network] === 'string');
+  const left = keys(a);
+  return left.length === keys(b).length && left.every((network) => a[network] === b[network]);
+}
+
+/** The versions to send so the API goes from `saved` to `typed`, or null when they are the same. */
+export function versionChange(saved: DraftVersions, typed: DraftVersions): VersionChange | null {
+  const change: VersionChange = {};
+  for (const network of Object.keys(typed) as SocialNetwork[]) {
+    const words = typed[network];
+    if (typeof words === 'string' && words !== saved[network]) change[network] = words;
+  }
+  for (const network of Object.keys(saved) as SocialNetwork[]) {
+    if (typeof saved[network] === 'string' && typeof typed[network] !== 'string') change[network] = null;
+  }
+  return Object.keys(change).length > 0 ? change : null;
+}
+
+/** Where a post goes: its social account, or the test network. A newer post there takes the place of an older one. */
+const placeOf = (post: Pick<Post, 'socialAccount'>) => post.socialAccount?.id ?? 'test';
+
+/**
+ * The order posts were first seen in this tab. A post this tab made, or read with the ones before it, is seen after
+ * them; an older post first seen later (another tab's, read late) would count as newer, which is safe here: a post is
+ * only ever replaced on its own place, and the API keeps one live post per place.
+ */
+const postOrder = new Map<string, number>();
+let postsSeen = 0;
+function orderOf(id: string): number {
+  let order = postOrder.get(id);
+  if (order === undefined) {
+    order = ++postsSeen;
+    postOrder.set(id, order);
+  }
+  return order;
+}
+
+/**
+ * The posts with one more answer about a post: it replaces the post with its id; else the post on its place (an
+ * older one it took over from); else it is added. An answer about a post older than the one now on its place
+ * changes nothing (null): a late answer about an earlier post never shows as the post.
+ */
+export function withPost(posts: readonly Post[], post: Post): Post[] | null {
+  if (posts.some((shown) => shown.id === post.id)) return posts.map((shown) => (shown.id === post.id ? post : shown));
+  const mine = orderOf(post.id);
+  const there = posts.find((shown) => placeOf(shown) === placeOf(post));
+  if (there) return orderOf(there.id) > mine ? null : posts.map((shown) => (shown === there ? post : shown));
+  return [...posts, post];
+}
+
+/** A list of posts from the API, as this tab orders them. */
+function seen(posts: readonly Post[]): Post[] {
+  for (const post of posts) orderOf(post.id);
+  return [...posts];
 }
 
 export interface SaverDeps {
@@ -30,7 +97,8 @@ export interface SaverDeps {
     read(id: string): Promise<Draft>;
     /** `existed` is true when the API already had a draft with this id. */
     create(draft: { id: string; title: string; text: string }): Promise<{ draft: Draft; existed: boolean }>;
-    save(id: string, change: { title: string; text: string; revision: number }): Promise<Draft>;
+    /** `versions` is sent only when a version changed. */
+    save(id: string, change: { title: string; text: string; versions?: VersionChange; revision: number }): Promise<Draft>;
     delete(id: string): Promise<void>;
   };
   /** Where unsaved text is kept. The key is a draft's id, or null for a draft the API does not have yet. */
@@ -73,20 +141,24 @@ export interface Snapshot {
   id: string | null;
   title: string;
   text: string;
+  /** The networks' own words, beside the shared words in `text`. */
+  versions: DraftVersions;
   /** True once the API has the draft. */
   exists: boolean;
   /** After a failed load: unsaved text for this draft is kept in the browser. */
   keptText: boolean;
   /** When the draft was changed elsewhere: the text the API holds, so the person can compare before choosing. */
-  other: { title: string; text: string } | null;
+  other: { title: string; text: string; versions: DraftVersions } | null;
   /** When the draft was changed elsewhere: the newer text could not be read just now, so the choice did not happen. */
   settleFailed: boolean;
   /** Goes up when the text was replaced from outside the editor, so the editor starts again with it. */
   textReplacements: number;
   /** The save the API holds, which Schedule and Update post name. Null before the first save. */
   revision: number | null;
-  /** The post approved from this draft, while it is not canceled (as the API last said). */
-  post: Post | null;
+  /** The posts approved from this draft that are not canceled, one per social account, oldest first. */
+  posts: Post[];
+  /** The social accounts the API holds for this draft (`Draft.socialAccountIds`); null until the API has the draft. */
+  socialAccountIds: string[] | null;
 }
 
 export interface DraftSaver {
@@ -94,7 +166,8 @@ export interface DraftSaver {
   subscribe(listener: () => void): () => void;
   /** Opens a draft by id, or with null starts a new one (bringing back text of a first save that never finished). */
   open(id: string | null): Promise<void>;
-  change(next: { title?: string; text?: string }): void;
+  /** `versions`: all of the networks' own words, as they are now. */
+  change(next: { title?: string; text?: string; versions?: DraftVersions }): void;
   /** Sends what is not saved yet, now. */
   flush(): Promise<void>;
   /** When the draft was changed elsewhere: keep this text, or take the other one. */
@@ -103,8 +176,12 @@ export interface DraftSaver {
   saveAsNew(): Promise<void>;
   /** Deletes the draft. False when the API refused, and saving carries on. */
   delete(): Promise<boolean>;
-  /** The draft was scheduled, its post changed, or it was moved to drafts (null). */
-  setPost(post: Post | null): void;
+  /** One of the draft's posts was made or changed (`withPost`). */
+  upsertPost(post: Post): void;
+  /** Posts moved to drafts. */
+  removePosts(ids: readonly string[]): void;
+  /** Every live post of the draft, as the API answered them (after Schedule, for one). */
+  setPosts(posts: readonly Post[]): void;
 }
 
 const DEFAULT_SAVE_AFTER_MS = 800;
@@ -120,9 +197,19 @@ function remember(draft: Draft): void {
   if (opened.size > OPENED_MAX) opened.delete(opened.keys().next().value as string);
 }
 
+/**
+ * The draft's chosen social accounts were saved (PUT …/social-accounts, lib/post-targets.ts): a draft opened again
+ * from what this tab remembers starts with that set, not the one it had when it was last read.
+ */
+export function chosenAccountsSaved(draftId: string, ids: readonly string[]): void {
+  const cached = opened.get(draftId);
+  if (cached) opened.set(draftId, { ...cached, socialAccountIds: [...ids] });
+}
+
 /** For tests: forget every opened draft. */
 export function forgetOpenedDrafts(): void {
   opened.clear();
+  postOrder.clear();
 }
 
 /**
@@ -140,7 +227,8 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
   let revision: number | null = null;
   let title = '';
   let text = '';
-  let saved = { title: '', text: '' };
+  let versions: DraftVersions = {};
+  let saved: { title: string; text: string; versions: DraftVersions } = { title: '', text: '', versions: {} };
   let busy = false;
   /** Saving waits for the person: a newer save exists, the draft is gone, or it is being deleted. */
   let blocked = false;
@@ -163,7 +251,9 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
    * before (in a session that ended) and may have reached the API.
    */
   let resumedFirstSave = false;
-  let post: Post | null = null;
+  let posts: Post[] = [];
+  /** The draft's chosen social accounts as the API last answered them; null for a draft the API does not have yet. */
+  let accountIds: string[] | null = null;
 
   let shown: Snapshot = {
     phase: 'ready',
@@ -171,13 +261,15 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     id: null,
     title: '',
     text: '',
+    versions: {},
     exists: false,
     keptText: false,
     other: null,
     settleFailed: false,
     textReplacements: 0,
     revision: null,
-    post: null,
+    posts: [],
+    socialAccountIds: null,
   };
   const listeners = new Set<() => void>();
   if (startWith !== null) {
@@ -185,34 +277,47 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     const hasKept = deps.kept.read(startWith) !== null || deps.kept.read(null)?.id === startWith;
     shown =
       cached && !hasKept
-        ? { ...shown, id: startWith, exists: true, title: cached.title, text: cached.text, saveState: 'saved', revision: cached.revision, post: cached.post }
+        ? { ...shown, id: startWith, exists: true, title: cached.title, text: cached.text, versions: cached.versions, saveState: 'saved', revision: cached.revision, posts: seen(cached.posts), socialAccountIds: [...cached.socialAccountIds] }
         : { ...shown, id: startWith, exists: true, phase: 'loading' };
   }
 
   function show(change: Partial<Snapshot> = {}): void {
-    shown = { ...shown, id, title, text, exists: created, revision, post, ...change };
+    shown = { ...shown, id, title, text, versions, exists: created, revision, posts, socialAccountIds: accountIds, ...change };
     for (const listener of listeners) listener();
   }
 
   function keep(): void {
-    deps.kept.write(created ? id : null, { id, title, text, revision });
+    deps.kept.write(created ? id : null, { id, title, text, versions, revision });
   }
 
   function adopt(draft: Draft): void {
     revision = draft.revision;
-    post = draft.post;
-    saved = { title: draft.title, text: draft.text };
+    posts = seen(draft.posts);
+    accountIds = [...draft.socialAccountIds];
+    saved = { title: draft.title, text: draft.text, versions: draft.versions };
     remember(draft);
   }
 
-  /** Puts a title and text on screen from outside the editor. */
-  function replaceText(next: { title: string; text: string }, change: Partial<Snapshot> = {}): void {
+  /** The draft opened before keeps its posts as they are now, so opening it again shows them. */
+  function rememberPosts(): void {
+    const cached = id ? opened.get(id) : undefined;
+    if (cached) remember({ ...cached, posts });
+  }
+
+  /** Puts a title, text and versions on screen from outside the editor. Kept text from before versions says nothing about them: the saved ones stay. */
+  function replaceText(next: { title: string; text: string; versions?: DraftVersions }, change: Partial<Snapshot> = {}): void {
     title = next.title;
     text = next.text;
+    versions = next.versions ?? saved.versions;
     show({ textReplacements: shown.textReplacements + 1, ...change });
   }
 
-  const isSaved = () => (created ? title === saved.title && text === saved.text : title === '' && text === '');
+  const isSaved = () =>
+    created ? title === saved.title && text === saved.text && sameVersions(versions, saved.versions) : title === '' && text === '' && Object.keys(versions).length === 0;
+  const tooLong = () => deps.storedLength(text) > deps.textMax || Object.values(versions).some((words) => typeof words === 'string' && deps.storedLength(words) > deps.textMax);
+  /** Kept text differs from a draft the API holds. Kept text from before versions is judged by its words only. */
+  const keptDiffers = (kept: KeptText, draft: Pick<Draft, 'title' | 'text' | 'versions'>) =>
+    kept.title !== draft.title || kept.text !== draft.text || (kept.versions !== undefined && !sameVersions(kept.versions, draft.versions));
 
   /** Starts a save unless one is running. The one way in: it remembers the running save. */
   function save(): Promise<void> {
@@ -231,15 +336,16 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       show({ saveState: created ? 'saved' : 'idle' });
       return;
     }
-    if (deps.storedLength(text) > deps.textMax) {
+    if (tooLong()) {
       show({ saveState: 'too_long' });
       return;
     }
     busy = true;
     show({ saveState: 'saving' });
     // What was on screen when this save started, and the same text in a form the API can hold.
-    const typed = { title, text };
+    const typed = { title, text, versions };
     const sent = { title: deps.storable(typed.title), text: deps.storable(typed.text) };
+    const sentVersions: DraftVersions = Object.fromEntries(Object.entries(typed.versions).map(([network, words]) => [network, deps.storable(words as string)]));
     try {
       let answer: Draft;
       if (!created) {
@@ -253,7 +359,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         keep();
         deps.onCreated?.(id, existed);
         if (existed && (draft.title !== sent.title || draft.text !== sent.text)) {
-          saved = { title: draft.title, text: draft.text };
+          saved = { title: draft.title, text: draft.text, versions: draft.versions };
           busy = false;
           const ours =
             firstSaves.some((earlier) => earlier.title === draft.title && earlier.text === draft.text) ||
@@ -267,20 +373,23 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
           }
           // The draft has changed since it was made here. The person chooses which text stays.
           blocked = true;
-          show({ saveState: 'changed_elsewhere', other: { title: draft.title, text: draft.text } });
+          show({ saveState: 'changed_elsewhere', other: { title: draft.title, text: draft.text, versions: draft.versions } });
           return;
         }
         firstSaves = [];
         answer = draft;
       } else {
-        answer = await deps.api.save(id as string, { ...sent, revision: revision as number });
+        const change = versionChange(saved.versions, sentVersions);
+        answer = await deps.api.save(id as string, { ...sent, ...(change ? { versions: change } : {}), revision: revision as number });
         revision = answer.revision;
       }
-      post = answer.post;
+      posts = seen(answer.posts);
+      accountIds = [...answer.socialAccountIds];
       // Compared with what was typed, not with the API's answer, so a repaired character never starts a second save.
-      saved = typed;
+      // A first save makes the draft with its shared words only: its versions follow in the next save.
+      saved = { title: typed.title, text: typed.text, versions: sameVersions(answer.versions, sentVersions) ? typed.versions : answer.versions };
       edits += 1;
-      remember({ ...answer, title: typed.title, text: typed.text });
+      remember({ ...answer, title: typed.title, text: typed.text, versions: saved.versions });
       deps.onSaved?.(answer);
     } catch (problem) {
       busy = false;
@@ -299,14 +408,15 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         } catch {
           // The choice below still works without the other text.
         }
-        if (newest && newest.title === sent.title && newest.text === sent.text) {
+        if (newest && newest.title === sent.title && newest.text === sent.text && sameVersions(newest.versions, sentVersions)) {
           // The API already holds exactly this text: an earlier save of it got there first (from a screen
           // just left, or a save whose answer was lost). Nothing differs, so there is nothing to ask.
           revision = newest.revision;
-          post = newest.post;
+          posts = seen(newest.posts);
+          accountIds = [...newest.socialAccountIds];
           saved = typed;
           edits += 1;
-          remember({ ...newest, title: typed.title, text: typed.text });
+          remember({ ...newest, title: typed.title, text: typed.text, versions: typed.versions });
           blocked = false;
           if (isSaved()) {
             deps.kept.clear(id);
@@ -317,7 +427,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
           return send();
         }
         // Shown with the other text when it could be read, so the choice is not made blind.
-        show({ saveState: 'changed_elsewhere', other: newest ? { title: newest.title, text: newest.text } : null });
+        show({ saveState: 'changed_elsewhere', other: newest ? { title: newest.title, text: newest.text, versions: newest.versions } : null });
       } else if (deps.isNotFound(problem)) {
         blocked = true;
         if (id) opened.delete(id);
@@ -414,11 +524,11 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       if (edits !== editsAtStart) return;
       const kept = keptFor(draftId);
       adopt(draft);
-      if (kept && (kept.title !== draft.title || kept.text !== draft.text)) {
+      if (kept && keptDiffers(kept, draft)) {
         if (kept.revision === null) {
           // Nothing says which save this text was typed on top of, so it cannot be judged. The person chooses.
           blocked = true;
-          replaceText(kept, { phase: 'ready', saveState: 'changed_elsewhere', other: { title: draft.title, text: draft.text } });
+          replaceText(kept, { phase: 'ready', saveState: 'changed_elsewhere', other: { title: draft.title, text: draft.text, versions: draft.versions } });
           return;
         }
         // The kept text was typed on top of an earlier save. The API decides whether it is still the newest.
@@ -429,7 +539,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
         return;
       }
       deps.kept.clear(draftId);
-      if (shown.phase === 'ready' && title === draft.title && text === draft.text) {
+      if (shown.phase === 'ready' && title === draft.title && text === draft.text && sameVersions(versions, draft.versions)) {
         show({ saveState: 'saved' });
       } else {
         replaceText(draft, { phase: 'ready', saveState: 'saved' });
@@ -437,19 +547,20 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
     },
 
     change(next) {
-      if ((next.title ?? title) === title && (next.text ?? text) === text) return;
+      if ((next.title ?? title) === title && (next.text ?? text) === text && (next.versions === undefined || sameVersions(next.versions, versions))) return;
       if (next.title !== undefined) title = next.title;
       if (next.text !== undefined) text = next.text;
+      if (next.versions !== undefined) versions = { ...next.versions };
       edits += 1;
       // A new draft emptied again has nothing worth keeping.
-      if (!created && title === '' && text === '') deps.kept.clear(null);
+      if (!created && title === '' && text === '' && Object.keys(versions).length === 0) deps.kept.clear(null);
       else keep();
       if (blocked) {
         show();
         return;
       }
       retries = 0;
-      show({ saveState: deps.storedLength(text) > deps.textMax ? 'too_long' : 'unsaved' });
+      show({ saveState: tooLong() ? 'too_long' : 'unsaved' });
       clearTimeout(saveTimer);
       clearTimeout(retryTimer);
       saveTimer = setTimeout(() => void save(), saveAfterMs);
@@ -484,7 +595,7 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       id = null;
       created = false;
       revision = null;
-      saved = { title: '', text: '' };
+      saved = { title: '', text: '', versions: {} };
       firstSaves = [];
       idTries = 0;
       blocked = false;
@@ -523,10 +634,24 @@ export function createDraftSaver(deps: SaverDeps, startWith: string | null = nul
       return true;
     },
 
-    setPost(next) {
-      post = next;
-      const cached = id ? opened.get(id) : undefined;
-      if (cached) remember({ ...cached, post: next });
+    upsertPost(post) {
+      const next = withPost(posts, post);
+      if (!next) return;
+      posts = next;
+      rememberPosts();
+      show();
+    },
+
+    removePosts(ids) {
+      if (!posts.some((post) => ids.includes(post.id))) return;
+      posts = posts.filter((post) => !ids.includes(post.id));
+      rememberPosts();
+      show();
+    },
+
+    setPosts(list) {
+      posts = seen(list);
+      rememberPosts();
       show();
     },
   };

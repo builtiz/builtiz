@@ -1,0 +1,80 @@
+'use client';
+
+import type { SocialAccount } from '@builtiz/contracts';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { chooseSocialAccounts } from './drafts-api';
+import { chosenAccountsSaved, type Snapshot } from './draft-saver';
+import { browserStorage } from './kept-text';
+import { ownedBy } from './owned-work';
+import { createAccountChoice, openStep, type AccountChoice } from './post-targets';
+import { theSession } from './session-store';
+import { readLastSet, rememberLastSet } from './social-account-choice';
+import type { SocialAccountsState } from './social-accounts-store';
+
+/**
+ * The social accounts the open draft is set to post to (lib/post-targets.ts), joined to the browser: the API (one PUT
+ * after the presses stop, bound to the account the draft was opened for), the set chosen last in this browser, and
+ * the social accounts in memory. The chips only show `chosen`.
+ */
+export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phase' | 'exists' | 'id' | 'socialAccountIds'>, social: SocialAccountsState): { choice: AccountChoice; chosen: string[]; accounts: SocialAccount[] } {
+  const [choice] = useState(() =>
+    createAccountChoice({
+      send: async (draftId, ids) => {
+        const saved = await ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { send: (id: string, list: readonly string[]) => chooseSocialAccounts(id, list, owner) }).send(draftId, ids);
+        // Opened again later from what this tab remembers, the draft shows this set.
+        chosenAccountsSaved(draftId, saved.socialAccountIds);
+        // The API now holds this tab's own set: a save that answers it, or still answers an older set of this tab's
+        // (the draft's snapshot changes only with its next text save), is not another tab's change (openStep).
+        if (opened.current === draftId) {
+          if (openedWith.current) known.current.push(openedWith.current);
+          openedWith.current = saved.socialAccountIds;
+        }
+      },
+      remember: (ids) => void rememberLastSet(browserStorage(), owner, ids),
+    }),
+  );
+  const chosen = useSyncExternalStore(choice.subscribe, choice.chosen, choice.chosen);
+  /** The draft the choice was opened for: 'new' for a draft the API does not have yet. */
+  const opened = useRef<string | null>(null);
+  /** The API's set this tab opened with, to notice another tab changing it. */
+  const openedWith = useRef<readonly string[] | null>(null);
+  /** The sets this tab knew the API to hold before its latest own send, since it opened the draft. */
+  const known = useRef<(readonly string[])[]>([]);
+  const ready = social.status === 'ready';
+  const { phase, exists, id, socialAccountIds } = draft;
+  /** True when this screen began as a new post: its first save may land before the accounts are read. */
+  const startedNew = useRef<boolean | null>(null);
+  if (startedNew.current === null && phase === 'ready') startedNew.current = !exists;
+  useEffect(() => {
+    // The draft's save has caught up with this tab's own set: the older sets are no longer news, so another tab
+    // putting one of them back is seen again.
+    if (socialAccountIds && openedWith.current && socialAccountIds.length === openedWith.current.length && socialAccountIds.every((id, at) => id === openedWith.current![at])) known.current = [];
+    const step = openStep({ opened: opened.current, openedWith: openedWith.current, known: known.current, startedNew: !!startedNew.current, ready: ready && phase === 'ready', exists, id, saved: socialAccountIds, unsent: choice.unsent() });
+    if (step.kind === 'none') return;
+    const last = readLastSet(browserStorage(), owner);
+    opened.current = step.key;
+    openedWith.current = step.saved;
+    known.current = [];
+    if (step.kind === 'saved') {
+      if (step.openNewFirst) choice.open({ draftId: null, saved: null, last, accounts: social.accounts });
+      choice.saved(step.draftId, step.saved);
+      return;
+    }
+    choice.open({ draftId: step.draftId, saved: step.saved, last, accounts: social.accounts, again: step.again });
+  }, [choice, exists, id, owner, phase, ready, social.accounts, socialAccountIds]);
+  // Accounts read again: any that can no longer be chosen leave the set shown.
+  useEffect(() => {
+    if (ready) choice.accounts(social.accounts);
+  }, [choice, ready, social.accounts]);
+  // Leaving (the screen, or the page) sends the set that waits, so the next opening shows it.
+  useEffect(() => {
+    const send = () => void choice.flush();
+    window.addEventListener('pagehide', send);
+    return () => {
+      window.removeEventListener('pagehide', send);
+      send();
+    };
+  }, [choice]);
+  const accounts = chosen.flatMap((chosenId) => social.accounts.filter((account) => account.id === chosenId));
+  return { choice, chosen, accounts };
+}

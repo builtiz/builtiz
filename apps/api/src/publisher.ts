@@ -1,3 +1,4 @@
+import { publishLane } from './lane.js';
 import { inTransaction, logText, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
@@ -155,8 +156,8 @@ async function record(
           .update(posts)
           .set({ status: 'scheduled', notBefore: sql`now() + make_interval(mins => ${minutes})`, lastError: error })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
-          .returning({ notBefore: posts.notBefore, accountId: posts.accountId });
-        if (back?.notBefore) await deps.queue.schedulePublish(postId, back.accountId, back.notBefore, executor);
+          .returning({ notBefore: posts.notBefore, lane: publishLane });
+        if (back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
         return 'not_sent';
       }
       case 'rejected':
@@ -179,8 +180,8 @@ async function record(
           .update(posts)
           .set({ status: 'scheduled', notBefore: retryAt, problem: 'limited', lastError: error })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
-          .returning({ notBefore: posts.notBefore, accountId: posts.accountId });
-        if (back?.notBefore) await deps.queue.schedulePublish(postId, back.accountId, back.notBefore, executor);
+          .returning({ notBefore: posts.notBefore, lane: publishLane });
+        if (back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
         return 'limited';
       }
       case 'unknown': {
