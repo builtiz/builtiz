@@ -5,11 +5,10 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref }
 import type { Post, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { Button } from '@/components/ui/button';
-import { Calendar } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { addMonths, dateWords, dayOf, postsByDay, startOfDay, takenTimes, upcomingRange } from '../lib/calendar-dates';
+import { dateWords, dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { nextFreeTime } from '../lib/next-free-time';
@@ -19,6 +18,7 @@ import { leftOutHeading } from '../lib/network-rail';
 import { pressesMainButton } from '../lib/schedule-actions';
 import { shownName } from '../lib/shown-name';
 import { useNow } from '../lib/use-now';
+import { loadMonthPicker, MonthPicker } from './month-picker-lazy';
 import { NetworkIcon } from './network-mark';
 import { QuietLink } from './network-rail-panels';
 
@@ -47,13 +47,6 @@ const LINES = 'order-last flex w-full min-w-0 flex-col items-center text-center 
 const BUTTONS = 'flex w-full gap-2 @min-compose-split/compose:ml-auto @min-compose-split/compose:w-auto @min-compose-split/compose:flex-none';
 const BIG = 'h-11 @min-compose-split/compose:h-10';
 
-/** "2026-11-25" as a date in the browser, for the month picker (only its day matters). */
-const asDate = (date: string) => {
-  const [y, m, d] = date.split('-').map(Number);
-  return new Date(y!, m! - 1, d!);
-};
-const pad = (value: number) => String(value).padStart(2, '0');
-const fromDate = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
 /**
  * The date field: the day in words on a button, and a month to pick from in a popover. Days that already have a
@@ -76,7 +69,9 @@ function DateField({ value, today, zone, disabled, describedBy, onPick, fieldRef
             disabled={disabled}
             aria-labelledby={`${labelId} ${labelId}-value`}
             aria-describedby={describedBy}
-            className={`${BIG} w-full justify-start gap-2 px-3 font-normal tabular-nums @min-compose-split/compose:w-auto`}
+            onPointerEnter={loadMonthPicker}
+            onFocus={loadMonthPicker}
+            className={`${BIG} w-full justify-start gap-2 px-3 font-normal @min-compose-split/compose:w-auto`}
           >
             <CalendarDays aria-hidden="true" className="text-muted-foreground" />
             <span id={`${labelId}-value`}>{value ? dateWords(value, today) : ''}</span>
@@ -95,29 +90,6 @@ function DateField({ value, today, zone, disabled, describedBy, onPick, fieldRef
         </PopoverContent>
       </Popover>
     </div>
-  );
-}
-
-/** The month inside the date field's popover, with the days that already have posts. */
-function MonthPicker({ value, today, zone, onPick }: { value: string; today: string; zone: string; onPick: (date: string) => void }) {
-  const [month, setMonth] = useState(() => `${(value || today).slice(0, 7)}-01`);
-  const next = addMonths(month, 1);
-  const { from, to } = useMemo(() => ({ from: startOfDay(addDays(month, -7), zone), to: startOfDay(addDays(next, 7), zone) }), [month, next, zone]);
-  const range = useCalendarRange(from, to);
-  const marked = useMemo(() => [...postsByDay(range.posts.filter((post) => post.state === 'scheduled' || post.state === 'posted'), zone).keys()].map(asDate), [range.posts, zone]);
-  return (
-    <Calendar
-      mode="single"
-      required
-      autoFocus
-      selected={value ? asDate(value) : undefined}
-      month={asDate(month)}
-      onMonthChange={(shown) => setMonth(`${fromDate(shown).slice(0, 7)}-01`)}
-      disabled={{ before: asDate(today) }}
-      modifiers={{ marked }}
-      labels={{ labelDayButton: (date, modifiers) => `${dateWords(fromDate(date), today)}${modifiers.marked ? ', has a post' : ''}${modifiers.selected ? ', chosen' : ''}` }}
-      onSelect={(date) => date && onPick(fromDate(date))}
-    />
   );
 }
 

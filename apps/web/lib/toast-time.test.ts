@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leadOf, LONG_MS, messageMs, readsAtOnce, sentencesIn, SHORT_MS, spokenWords, toneOf } from './toast-time';
+import { leadOf, LONG_MS, messageMs, readsAtOnce, replacedIds, sentencesIn, SHORT_MS, spokenWords, toneOf } from './toast-time';
 
 describe('how long a message stays', () => {
   it('counts sentences, not the dots inside a handle or a time', () => {
@@ -58,5 +58,17 @@ describe('the bold first sentence of a notice', () => {
     expect(leadOf('Saved. Builtiz has your newest text.')).toEqual({ lead: 'Saved.', rest: ' Builtiz has your newest text.' });
     expect(leadOf("Builtiz couldn't reach @a.bsky.social. Try again.")).toEqual({ lead: "Builtiz couldn't reach @a.bsky.social.", rest: ' Try again.' });
     expect(leadOf('No end')).toEqual({ lead: 'No end', rest: '' });
+  });
+});
+
+describe('which messages a new one replaces', () => {
+  const failed = { id: 'f', ms: Number.POSITIVE_INFINITY };
+  const done = { id: 'd', ms: 6000 };
+  it('replaces a timed message but never one that stays until it is closed', () => {
+    expect(replacedIds([failed, done], 'new')).toEqual(['d']);
+  });
+  it('says a message with the same id again in its own place', () => {
+    expect(replacedIds([failed, done], 'f')).toEqual(['d']);
+    expect(replacedIds([done], 'd')).toEqual([]);
   });
 });

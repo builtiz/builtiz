@@ -18,12 +18,13 @@ type Choosable = Pick<SocialAccount, 'id' | 'state'>;
 const canChoose = (accounts: readonly Choosable[], id: string) => accounts.some((account) => account.id === id && account.state !== 'disconnected');
 
 /** The accounts a draft starts on. `saved`: the API's set for a saved draft, null for a new one; `last`: the set chosen last here. */
-export function startingChoice(input: { saved: readonly string[] | null; last: readonly string[]; accounts: readonly Choosable[] }): string[] {
-  const { saved, last, accounts } = input;
+export function startingChoice(input: { saved: readonly string[] | null; last: readonly string[]; accounts: readonly Choosable[]; again?: boolean }): string[] {
+  const { saved, last, accounts, again } = input;
   const keep = (ids: readonly string[]) => [...new Set(ids)].filter((id) => canChoose(accounts, id));
   // A saved draft keeps its own set. An empty one says nothing (a draft from before sets, or every chip unticked):
   // it starts like a new draft, as the same draft dropped on the Calendar does (`dropChoice`).
-  if (saved !== null && saved.length > 0) return keep(saved);
+  // Opened again on the same draft (another tab changed its set): the set as it now is, empty too ("None" there).
+  if (saved !== null && (saved.length > 0 || again)) return keep(saved);
   const fromLast = keep(last);
   if (fromLast.length > 0) return fromLast;
   // Nothing chosen before: every connected account, so writing once for all of them takes no press.
@@ -34,7 +35,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.l
 /** What the chips do when the open draft's state changes: nothing, open on a draft, or take the id a first save gave. */
 export type OpenStep =
   | { kind: 'none' }
-  | { kind: 'open'; key: string; draftId: string | null; saved: readonly string[] | null }
+  | { kind: 'open'; key: string; draftId: string | null; saved: readonly string[] | null; again?: true }
   | { kind: 'saved'; key: string; draftId: string; saved: readonly string[]; openNewFirst: boolean };
 
 /**
@@ -42,7 +43,9 @@ export type OpenStep =
  * - Nothing until the draft and the accounts are read.
  * - A new post that just got its id keeps the chips as they are (the set shown is sent once the API has the draft),
  *   also when its first save landed before the accounts were read: it still starts as a new post.
- * - Opened on a draft already: when another tab changed its set and nothing waits to be sent here, the API's set shows.
+ * - Opened on a draft already: when another tab changed its set and nothing waits to be sent here, the API's set shows,
+ *   an empty one too. `openedWith` is the set this tab last knew the API to hold: what it opened with, then what each
+ *   of its own sends answered, so its own change coming back in a save is never read as another tab's.
  */
 export function openStep(input: {
   opened: string | null;
@@ -59,7 +62,7 @@ export function openStep(input: {
   if (exists && (!id || saved === null)) return { kind: 'none' };
   const key = exists ? id! : 'new';
   if (opened === key) {
-    if (exists && saved && openedWith && !sameSet(openedWith, saved) && !unsent) return { kind: 'open', key, draftId: id, saved };
+    if (exists && saved && openedWith && !sameSet(openedWith, saved) && !unsent) return { kind: 'open', key, draftId: id, saved, again: true };
     return { kind: 'none' };
   }
   if ((opened === 'new' || (opened === null && startedNew)) && exists && id) return { kind: 'saved', key: id, draftId: id, saved: saved ?? [], openNewFirst: opened === null };
@@ -89,7 +92,7 @@ export interface AccountChoice {
   unsent(): boolean;
   subscribe(listener: () => void): () => void;
   /** A draft opened: its id (null for a new one), the API's set (null for a new one), the set chosen last, the accounts. */
-  open(input: { draftId: string | null; saved: readonly string[] | null; last: readonly string[]; accounts: readonly Choosable[] }): void;
+  open(input: { draftId: string | null; saved: readonly string[] | null; last: readonly string[]; accounts: readonly Choosable[]; again?: boolean }): void;
   /** The social accounts read again: any that can no longer be chosen leave the set shown. */
   accounts(list: readonly Choosable[]): void;
   toggle(id: string): void;

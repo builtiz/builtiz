@@ -181,17 +181,29 @@ function networkOn<T extends RailAccount>(chosen: readonly string[], one: RailNe
   return [...chosen, ...add];
 }
 
+/** True when an account of the network holds a post of this draft that waits or went out: the mark cannot take it off. */
+export function heldByPost<T extends RailAccount>(one: RailNetwork<T>): boolean {
+  return one.accounts.some((chip) => chip.locked);
+}
+
+/** Its chosen accounts leave the set, except those holding a post (they stay on whatever the rail does). */
 function networkOff<T extends RailAccount>(chosen: readonly string[], one: RailNetwork<T>, last: LastOn): { chosen: string[]; last: LastOn } {
-  const mine = chosenOf(one, chosen);
+  const held = one.accounts.filter((chip) => chip.locked).map((chip) => chip.account.id);
+  const mine = chosenOf(one, chosen).filter((id) => !held.includes(id));
   return { chosen: chosen.filter((id) => !mine.includes(id)), last: mine.length > 0 ? { ...last, [one.network]: mine } : last };
 }
 
-/** A press on a network's mark: off when any of its accounts is on, else on with the accounts it had last. */
-export function pressNetwork<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[], network: SocialNetwork, last: LastOn): { chosen: string[]; last: LastOn; on: boolean } {
+/**
+ * A press on a network's mark: off when any of its accounts is on, else on with the accounts it had last. A network
+ * with a post on any of its accounts changes account by account: the press changes nothing and answers `held`, so
+ * the screen opens its accounts, where each post can be taken off with Undo.
+ */
+export function pressNetwork<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[], network: SocialNetwork, last: LastOn): { chosen: string[]; last: LastOn; on: boolean; held: boolean } {
   const one = rail.find((entry) => entry.network === network);
-  if (!one) return { chosen: [...chosen], last, on: false };
-  if (one.on > 0) return { ...networkOff(chosen, one, last), on: false };
-  return { chosen: networkOn(chosen, one, last), last, on: true };
+  if (!one) return { chosen: [...chosen], last, on: false, held: false };
+  if (one.on > 0 && heldByPost(one)) return { chosen: [...chosen], last, on: true, held: true };
+  if (one.on > 0) return { ...networkOff(chosen, one, last), on: false, held: false };
+  return { chosen: networkOn(chosen, one, last), last, on: true, held: false };
 }
 
 /** Shift and a press: every network from the one pressed before to this one takes the state that one has now. */
@@ -203,7 +215,7 @@ export function pressRange<T extends RailAccount>(chosen: readonly string[], rai
   let next = { chosen: [...chosen], last };
   for (const one of rail.slice(Math.min(a, b), Math.max(a, b) + 1)) {
     if (on && one.on === 0) next = { chosen: networkOn(next.chosen, one, next.last), last: next.last };
-    if (!on && one.on > 0) next = networkOff(next.chosen, one, next.last);
+    if (!on && one.on > 0 && !heldByPost(one)) next = networkOff(next.chosen, one, next.last);
   }
   return next;
 }
@@ -224,7 +236,7 @@ export function paintNetworks<T extends RailAccount>(
   for (const one of rail) {
     if (!networks.includes(one.network)) continue;
     if (on && one.on === 0) next = { chosen: networkOn(next.chosen, one, next.last), last: next.last };
-    else if (!on && one.on > 0) next = networkOff(next.chosen, one, next.last);
+    else if (!on && one.on > 0 && !heldByPost(one)) next = networkOff(next.chosen, one, next.last);
     else continue;
     changed.push(one.network);
   }
@@ -246,11 +258,12 @@ export function chooseAll<T extends RailAccount>(chosen: readonly string[], rail
   return [...chosen, ...rail.flatMap(choosable).filter((id) => !chosen.includes(id))];
 }
 
-/** "None": nothing chosen. Accounts with a post of this draft stay pressed by their post. */
+/** "None": nothing chosen, except accounts holding a post of this draft (they stay on, and stay in the set). */
 export function chooseNone<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[], last: LastOn): { chosen: string[]; last: LastOn } {
   let next = { chosen: [...chosen], last };
   for (const one of rail) if (one.on > 0) next = networkOff(next.chosen, one, next.last);
-  return { chosen: [], last: next.last };
+  // What is left is held by its posts: it stays chosen, so the line and the message say where the post still goes.
+  return next;
 }
 
 /** "Only Bluesky": that network alone, with the accounts it has on (else the ones it had last, else all). */

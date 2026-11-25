@@ -221,6 +221,24 @@ export function undoKey(key: { key: string; metaKey: boolean; ctrlKey: boolean; 
   return key.key.toLowerCase() === 'z' && (key.metaKey || key.ctrlKey) && !key.altKey && !key.shiftKey;
 }
 
+/**
+ * True when something sits over the place the keys are in: a menu, a question, or a dialog that does not hold the
+ * focus. Command or Control with Z waits then. A dialog that holds the focus is the place itself (the post's panel
+ * over the Calendar, the phone's rail sheet), so the key works there.
+ */
+export function coveredFor(focused: Element | null, open: Iterable<{ role: string; contains: (node: Element | null) => boolean }>): boolean {
+  for (const layer of open) {
+    if (layer.role !== 'dialog') return true;
+    if (!layer.contains(focused)) return true;
+  }
+  return false;
+}
+
+/** The open dialogs, menus and questions on the page, for coveredFor. */
+export function openLayers(): { role: string; contains: (node: Element | null) => boolean }[] {
+  return [...document.querySelectorAll('[role="dialog"], [role="menu"], [role="alertdialog"]')].map((layer) => ({ role: layer.getAttribute('role') ?? '', contains: (node) => layer.contains(node) }));
+}
+
 /** True while the keys go into a field or the words: Command or Control with Z is theirs then. */
 export function typingIn(target: { tagName?: string; isContentEditable?: boolean; type?: string } | null): boolean {
   if (!target) return false;

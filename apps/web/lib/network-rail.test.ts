@@ -135,7 +135,7 @@ describe('the left-out list', () => {
 describe('choosing by network', () => {
   it('a press turns a network off, and on again with the accounts it had last', () => {
     const off = pressNetwork(['sky', 'li'], rail(['sky', 'li']), 'bluesky', {});
-    expect(off).toEqual({ chosen: ['li'], last: { bluesky: ['sky'] }, on: false });
+    expect(off).toEqual({ chosen: ['li'], last: { bluesky: ['sky'] }, on: false, held: false });
     const on = pressNetwork(off.chosen, rail(off.chosen), 'bluesky', off.last);
     expect(on.chosen).toEqual(['li', 'sky']);
     expect(on.on).toBe(true);
@@ -145,10 +145,13 @@ describe('choosing by network', () => {
     expect(pressNetwork([], rail([]), 'bluesky', {}).chosen).toEqual(['sky', 'sky2']);
   });
 
-  it('an account holding a post of this draft stays on when its network is turned off', () => {
+  it('a network with a post on one of its accounts changes nothing on a press: its accounts open instead', () => {
     const posts = [{ state: 'scheduled' as const, socialAccount: { id: 'sky' } }];
-    const marks = rail(['sky2'], 'hello', {}, posts);
-    expect(pressNetwork(['sky2'], marks, 'bluesky', {}).chosen).toEqual([]);
+    const marks = rail(['sky', 'sky2'], 'hello', {}, posts);
+    expect(pressNetwork(['sky', 'sky2'], marks, 'bluesky', {})).toEqual({ chosen: ['sky', 'sky2'], last: {}, on: true, held: true });
+    // A drag, a range or None never takes a post off either: only what is free leaves, the held account stays chosen.
+    expect(paintNetworks(['sky', 'sky2'], marks, ['bluesky'], false, {}).changed).toEqual([]);
+    expect(chooseNone(['sky', 'sky2'], marks, {}).chosen).toEqual(['sky']);
     // On again: only what can be chosen is added.
     expect(pressNetwork([], rail([], 'hello', {}, []), 'bluesky', {}).chosen).toEqual(['sky', 'sky2']);
   });

@@ -32,6 +32,15 @@ export function messageMs(message: string, tone: Tone, { button = false, asked }
   return Math.max(least, asked ?? 0);
 }
 
+/**
+ * Which messages a new one takes the place of: one shows at a time, except a message that stays until it is closed
+ * (a failure, or a choice still to make such as "Update post"). A later message shows beside it and never erases it,
+ * so a failure is not lost under a "done" that came after. The same id always takes its own place.
+ */
+export function replacedIds(shown: { id: string | number; ms: number }[], id: string | number): (string | number)[] {
+  return shown.filter((message) => message.id !== id && message.ms !== Number.POSITIVE_INFINITY).map((message) => message.id);
+}
+
 /** "Do this first" and a failure answer a press or stop the person, so a screen reader says them at once (`role="alert"`). */
 export function readsAtOnce(tone: Tone): boolean {
   return tone === 'first' || tone === 'failed';

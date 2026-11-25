@@ -274,7 +274,22 @@ describe('opening the chips on a draft', () => {
   it("shows the API's set when another tab changed it and nothing waits here; never over a press not sent yet", () => {
     const open = { ...base, opened: 'd1', openedWith: ['sky'] };
     expect(openStep(open)).toEqual({ kind: 'none' });
-    expect(openStep({ ...open, saved: ['sky', 'linked'] })).toEqual({ kind: 'open', key: 'd1', draftId: 'd1', saved: ['sky', 'linked'] });
+    expect(openStep({ ...open, saved: ['sky', 'linked'] })).toEqual({ kind: 'open', key: 'd1', draftId: 'd1', saved: ['sky', 'linked'], again: true });
     expect(openStep({ ...open, saved: ['sky', 'linked'], unsent: true })).toEqual({ kind: 'none' });
+  });
+  it("never reads this tab's own change coming back in a save as another tab's (the set this tab sent is what it knows)", () => {
+    // Bluesky turned off here: the set [] was sent, so openedWith is [] when the next text save answers [].
+    expect(openStep({ ...base, opened: 'd1', openedWith: [], saved: [] })).toEqual({ kind: 'none' });
+  });
+});
+
+describe('a draft opened again after another tab changed its set', () => {
+  const accounts = [
+    { id: 'b1', state: 'connected' as const },
+    { id: 'b2', state: 'connected' as const },
+  ];
+  it('keeps an empty set empty ("None" chosen there), instead of the set chosen last', () => {
+    expect(startingChoice({ saved: [], last: ['b1', 'b2'], accounts, again: true })).toEqual([]);
+    expect(startingChoice({ saved: [], last: ['b1', 'b2'], accounts })).toEqual(['b1', 'b2']);
   });
 });

@@ -3,7 +3,7 @@
 import { createElement } from 'react';
 import { toast } from 'sonner';
 import { MessageCard } from '../components/message-card';
-import { messageMs, readsAtOnce, spokenWords, toneOf, type Tone } from './toast-time';
+import { messageMs, readsAtOnce, replacedIds, spokenWords, toneOf, type Tone } from './toast-time';
 
 export type { Tone } from './toast-time';
 
@@ -31,6 +31,8 @@ export const POLITE_REGION = 'messages-polite';
 export const ALERT_REGION = 'messages-alert';
 
 let said = 0;
+/** How long each message on screen stays, by id: a message that stays until closed is never replaced by another. */
+const shownMs = new Map<string | number, number>();
 /** The Undo of the message showing now, for Command or Control with Z. */
 let showingUndo: { id: string | number; undo: () => void } | null = null;
 
@@ -51,19 +53,23 @@ function announce(words: string, atOnce: boolean): void {
 
 /**
  * Every message in the app (docs/design-system.md, Messages). One shows at a time: a new one takes the place of the
- * one before. Its tone sets its look, how long it stays (lib/toast-time.ts) and whether it is read at once.
+ * one before, except one that stays until it is closed (replacedIds in lib/toast-time.ts). Its tone sets its look, how long it stays (lib/toast-time.ts) and whether it is read at once.
  */
 export function say(words: string, options: SayOptions = {}): void {
   const tone = toneOf(options.tone, options.undo !== undefined);
   const stamp = ++said;
   const id = options.id ?? `message-${stamp}`;
   const ms = messageMs(words, tone, { button: options.undo !== undefined || options.action !== undefined, asked: options.duration });
-  for (const shown of toast.getToasts()) if (shown.id !== id) toast.dismiss(shown.id);
+  const onScreen = new Set(toast.getToasts().map((shown) => shown.id));
+  for (const key of shownMs.keys()) if (!onScreen.has(key)) shownMs.delete(key);
+  for (const other of replacedIds([...onScreen].map((key) => ({ id: key, ms: shownMs.get(key) ?? 0 })), id)) toast.dismiss(other);
+  shownMs.set(id, ms);
 
   // A press on Undo or the other button, or the time running out, is not a close: onDismiss is for Hide and for
   // being replaced or taken away (as sonner did before).
   let settled = false;
   const gone = () => {
+    shownMs.delete(id);
     if (showingUndo?.id === id) showingUndo = null;
   };
   const undo = options.undo

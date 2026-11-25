@@ -88,7 +88,7 @@ import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { CheckDialog, ScheduleBar, SettledBar } from './schedule-bar';
 import { Badge } from '@/components/ui/badge';
-import { CANCELED, checkPlan, choiceOnceSettled, networksOf, settledOf, settledSaid, settledWords, typingIn, undoKey, type Settled } from '../lib/schedule-bar';
+import { CANCELED, checkPlan, choiceOnceSettled, networksOf, settledOf, settledSaid, settledWords, coveredFor, openLayers, typingIn, undoKey, type Settled } from '../lib/schedule-bar';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
 import { useWriteFold } from './write-fold';
@@ -616,7 +616,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (!backOffered) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !undoKey(event) || event.repeat) return;
-      if (typingIn(event.target as HTMLElement | null) || document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"]')) return;
+      if (typingIn(event.target as HTMLElement | null) || coveredFor(document.activeElement, openLayers())) return;
       event.preventDefault();
       backKey.current();
     };
@@ -729,6 +729,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       }
       const next = pressNetwork(chosen, rail, network, lastOn.current);
       lastOn.current = next.last;
+      // A post waits or went out on one of its accounts: its accounts open, where each post comes off with Undo.
+      if (next.held) return setDock({ kind: 'network', network });
       if (next.on) {
         // The mark shows it: no message over the marks, only words for screen readers.
         targets.choice.set(next.chosen);
@@ -747,7 +749,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const next = chooseNone(targets.choice.chosen(), rail, lastOn.current);
       lastOn.current = next.last;
       setDock((open) => (open?.kind === 'left-out' ? null : open));
-      chooseWithUndo(next.chosen, GOES_NOWHERE);
+      chooseWithUndo(next.chosen, next.chosen.length === 0 ? GOES_NOWHERE : nowGoesTo(lineFor(next.chosen)));
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-rail-all]')?.focus());
     },
     onOnly: (network) => {

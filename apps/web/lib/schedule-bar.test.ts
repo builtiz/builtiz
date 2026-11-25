@@ -16,6 +16,7 @@ import {
   settledSaid,
   settledWords,
   typingIn,
+  coveredFor,
   undoKey,
 } from './schedule-bar';
 
@@ -160,5 +161,20 @@ describe('Command or Control with Z', () => {
     expect(typingIn({ tagName: 'DIV', isContentEditable: true })).toBe(true);
     expect(typingIn({ tagName: 'BUTTON' })).toBe(false);
     expect(typingIn(null)).toBe(false);
+  });
+});
+
+describe('when Command or Control with Z waits for a layer over the page', () => {
+  const inside = {} as Element;
+  const holds = (role: string) => ({ role, contains: (node: Element | null) => node === inside });
+  const lacks = (role: string) => ({ role, contains: () => false });
+  it('works in the dialog that holds the focus (the post over the Calendar, the phone sheet)', () => {
+    expect(coveredFor(inside, [holds('dialog')])).toBe(false);
+    expect(coveredFor(inside, [])).toBe(false);
+  });
+  it('waits under a dialog that does not hold the focus, a menu or a question', () => {
+    expect(coveredFor(inside, [holds('dialog'), lacks('dialog')])).toBe(true);
+    expect(coveredFor(inside, [holds('menu')])).toBe(true);
+    expect(coveredFor(inside, [holds('alertdialog')])).toBe(true);
   });
 });

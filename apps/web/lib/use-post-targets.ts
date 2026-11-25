@@ -23,6 +23,8 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
         const saved = await ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { send: (id: string, list: readonly string[]) => chooseSocialAccounts(id, list, owner) }).send(draftId, ids);
         // Opened again later from what this tab remembers, the draft shows this set.
         chosenAccountsSaved(draftId, saved.socialAccountIds);
+        // The API now holds this tab's own set: a save that answers it is not another tab's change (openStep).
+        if (opened.current === draftId) openedWith.current = saved.socialAccountIds;
       },
       remember: (ids) => void rememberLastSet(browserStorage(), owner, ids),
     }),
@@ -48,7 +50,7 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
       choice.saved(step.draftId, step.saved);
       return;
     }
-    choice.open({ draftId: step.draftId, saved: step.saved, last, accounts: social.accounts });
+    choice.open({ draftId: step.draftId, saved: step.saved, last, accounts: social.accounts, again: step.again });
   }, [choice, exists, id, owner, phase, ready, social.accounts, socialAccountIds]);
   // Accounts read again: any that can no longer be chosen leave the set shown.
   useEffect(() => {

@@ -3,7 +3,7 @@
 import { useEffect, useState, type CSSProperties } from "react"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { ALERT_REGION, POLITE_REGION, undoShowing } from "../../lib/toasts"
-import { typingIn, undoKey } from "../../lib/schedule-bar"
+import { coveredFor, openLayers, typingIn, undoKey } from "../../lib/schedule-bar"
 
 /** Where a message sits: desktop, centred in the bar at the top of the open place; a phone, just over the bar at the foot. */
 type Place = { position: "top-center" | "bottom-center"; offset: string | { top?: number; bottom?: number }; left?: number }
@@ -56,12 +56,12 @@ const Toaster = (props: ToasterProps) => {
     // otherwise a refusal would be heard twice. React leaves the attribute alone, as its own value never changes.
     document.querySelector('section[aria-label^="Messages"]')?.setAttribute("aria-live", "off")
     // Command or Control with Z presses the message's Undo: never while typing in a field or the words, nor under a
-    // dialog or a menu. Heard first, so the newest Undo wins over the settled bar's.
+    // menu or a dialog over the place the keys are in (lib/schedule-bar.ts coveredFor). Heard first, so the newest Undo wins over the settled bar's.
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || !undoKey(event)) return
       const undo = undoShowing()
       if (!undo) return
-      if (typingIn(event.target as HTMLElement | null) || document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"]')) return
+      if (typingIn(event.target as HTMLElement | null) || coveredFor(document.activeElement, openLayers())) return
       event.preventDefault()
       undo()
     }
@@ -90,8 +90,9 @@ const Toaster = (props: ToasterProps) => {
         toastOptions={{ unstyled: true, className: "w-full" }}
         {...props}
       />
-      <div id={POLITE_REGION} role="status" className="sr-only" />
-      <div id={ALERT_REGION} role="alert" className="sr-only" />
+      {/* aria-live keeps them heard while a dialog is open: Radix hides the rest of the page from screen readers but spares live regions. */}
+      <div id={POLITE_REGION} role="status" aria-live="polite" aria-atomic="true" className="sr-only" />
+      <div id={ALERT_REGION} role="alert" aria-live="assertive" aria-atomic="true" className="sr-only" />
     </>
   )
 }
