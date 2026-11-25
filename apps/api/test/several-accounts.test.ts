@@ -8,7 +8,7 @@ import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * One post to several accounts: a draft holds shared words, a version per network, the social accounts it
@@ -205,11 +205,9 @@ describe('scheduling one draft on several accounts', () => {
     for (const answer of answers) expect([200, 201]).toContain(answer.status);
     const rows = await handle.db.select().from(posts);
     expect(rows.map((row) => row.socialAccountId).sort()).toEqual([bluesky, linkedin].sort());
-    // Every job of the same post claims it once: one send on each network.
-    for (const row of rows) {
-      await publish(row.id);
-      await publishPost(deps, row.id);
-    }
+    // Two deliveries of each post's job at once, both posts together: each post is claimed once, one send on each network.
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) });
+    await Promise.all(rows.flatMap((row) => [publishPost(deps, row.id), publishPost(deps, row.id)]));
     expect(sky.creates).toBe(1);
     expect(linked.creates).toBe(1);
   });
@@ -363,5 +361,211 @@ describe('the engine with several posts per draft', () => {
     expect(sky.creates).toBe(1);
     expect(linked.creates).toBe(1);
     expect(await handle.db.select().from(publishAttempts)).toHaveLength(2);
+  });
+});
+
+/** The publish jobs queued for a post, oldest first, each with its lane (pg-boss's singleton key). */
+async function lanes(postId: string): Promise<string[]> {
+  const { rows } = await handle.pool.query(`select singleton_key from pgboss.job where name = 'publish-post' and data->>'postId' = $1 order by created_on`, [postId]);
+  return rows.map((row: { singleton_key: string }) => row.singleton_key);
+}
+const jobCount = async () => (await handle.pool.query(`select count(*)::int as n from pgboss.job where name = 'publish-post'`)).rows[0].n as number;
+const needsReconnecting = (id: string) => handle.db.update(socialAccounts).set({ status: 'needs_reconnecting', problem: 'needs_reconnecting' }).where(eq(socialAccounts.id, id));
+const reconnectBluesky = async (person: TestPerson) =>
+  expectStatus(await person.agent.post('/api/social-accounts/bluesky').send({ handle: 'maya.test', appPassword: APP_PASSWORD }), 200).body;
+const row = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
+
+describe('moving one post of a draft to another account', () => {
+  it('refuses an account the draft already posts to, in plain words, and changes nothing', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Hello');
+    const scheduled = expectStatus(await schedule(person, made, [bluesky, linkedin]), 201).body.posts;
+    const refused = expectStatus(await person.agent.patch(`/api/posts/${byNetwork(scheduled, 'linkedin').id}`).send({ socialAccountId: bluesky }), 400);
+    expect(refused.body.message).toBe('This post is already on that account. Nothing was changed.');
+    expect((await row(byNetwork(scheduled, 'linkedin').id)).socialAccountId).toBe(linkedin);
+  });
+
+  it('queues a job in the new account’s lane', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Moves');
+    const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    expectStatus(await person.agent.patch(`/api/posts/${post.id}`).send({ socialAccountId: linkedin }), 200);
+    expect(await lanes(post.id)).toEqual([bluesky, linkedin]);
+  });
+});
+
+describe('test network posts moved to a social account and back', () => {
+  it('queue a job in the lane they now go to, and leave a draft that already posts to that account alone', async () => {
+    const person = await api.person();
+    const both = await draft(person, 'On both');
+    const alone = await draft(person, 'Test network only');
+    const [onTest] = expectStatus(await person.agent.post(`/api/drafts/${both.id}/schedule`).send({ revision: both.revision, publishAt: inAnHour() }), 201).body.posts;
+    const [single] = expectStatus(await person.agent.post(`/api/drafts/${alone.id}/schedule`).send({ revision: alone.revision, publishAt: inAnHour() }), 201).body.posts;
+    const skyId = (await reconnectBluesky(person)).account.id as string;
+    expectStatus(await schedule(person, both, [skyId]), 201);
+    const moved = expectStatus(await person.agent.post(`/api/social-accounts/${skyId}/test-network-posts`), 200).body;
+    // The draft already on Bluesky keeps its test network post where it is: one live post per account.
+    expect(moved.moved).toBe(1);
+    expect((await row(onTest.id)).socialAccountId).toBeNull();
+    expect((await lanes(single.id)).at(-1)).toBe(skyId);
+    expectStatus(await person.agent.post(`/api/social-accounts/${skyId}/test-network-posts/undo`).send({ undo: moved.undo }), 200);
+    expect((await lanes(single.id)).at(-1)).toBe((await row(single.id)).accountId);
+  });
+});
+
+describe('a held post and a press on several accounts', () => {
+  it('keeps the held post at its time while its account needs reconnecting, and the reconnect posts it', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    await needsReconnecting(bluesky);
+    const made = await draft(person, 'Held, then added to');
+    const [held] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    expect(held.state).toBe('on_hold');
+    // Post now on both: LinkedIn is added; the held Bluesky post keeps its own time.
+    const added = expectStatus(await schedule(person, made, [bluesky, linkedin], { now: true, publishAt: undefined }), 201).body.posts;
+    expect(byNetwork(added, 'bluesky')).toMatchObject({ id: held.id, state: 'on_hold', publishAt: held.publishAt });
+    expect(byNetwork(added, 'linkedin').state).toBe('scheduled');
+    const back = await reconnectBluesky(person);
+    expect(back.scheduledAgain).toBe(1);
+    expect(await lanes(held.id)).toEqual([bluesky]);
+    expect(await publish(held.id)).toBe('posted');
+    expect(sky.creates).toBe(1);
+  });
+
+  it('holds only the account that needs reconnecting, and a reconnect or a disconnect touches only its own post', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    await needsReconnecting(bluesky);
+    const made = await draft(person, 'Two lanes');
+    const scheduled = expectStatus(await schedule(person, made, [linkedin, bluesky]), 201).body.posts;
+    const onSky = byNetwork(scheduled, 'bluesky').id;
+    const onLinked = byNetwork(scheduled, 'linkedin').id;
+    expect(byNetwork(scheduled, 'bluesky').state).toBe('on_hold');
+    expect(await lanes(onSky)).toEqual([]);
+    expect(await lanes(onLinked)).toEqual([linkedin]);
+    expect((await reconnectBluesky(person)).scheduledAgain).toBe(1);
+    expect(await lanes(onSky)).toEqual([bluesky]);
+    expect(await lanes(onLinked)).toEqual([linkedin]);
+    expectStatus(await person.agent.delete(`/api/social-accounts/${linkedin}`), 200);
+    expect((await row(onLinked)).status).toBe('on_hold');
+    expect((await row(onSky)).status).toBe('scheduled');
+  });
+});
+
+describe('Schedule again when one chosen place cannot be set aside yet', () => {
+  it('answers "not yet" and keeps everything as it was: no post set aside, no post or job written', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Both failed');
+    const scheduled = expectStatus(await schedule(person, made, [bluesky, linkedin]), 201).body.posts;
+    linked.next('refused');
+    await publish(byNetwork(scheduled, 'linkedin').id);
+    // Bluesky failed after a send whose reply was lost: a late "posted" could still arrive.
+    await publish(byNetwork(scheduled, 'bluesky').id);
+    await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, byNetwork(scheduled, 'bluesky').id));
+    await handle.db.update(publishAttempts).set({ outcome: 'unknown' }).where(eq(publishAttempts.postId, byNetwork(scheduled, 'bluesky').id));
+    const jobs = await jobCount();
+    const answer = expectStatus(await schedule(person, await readDraft(person, made.id), [linkedin, bluesky]), 409);
+    expect(answer.body.message).toBe('Builtiz is still making sure this post was not posted. Nothing was scheduled. Try again in 15 minutes.');
+    expect((await row(byNetwork(scheduled, 'linkedin').id)).status).toBe('failed');
+    expect(await handle.db.select().from(posts)).toHaveLength(2);
+    expect(await jobCount()).toBe(jobs);
+  });
+});
+
+describe('each way a post is queued again uses its social account’s lane', () => {
+  it('Undo of Move to drafts and Change time', async () => {
+    const { person, bluesky } = await personWithBoth();
+    const made = await draft(person, 'Lanes');
+    const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/cancel`).send({}), 200);
+    expectStatus(await person.agent.post(`/api/posts/${post.id}/restore`), 200);
+    expect(await lanes(post.id)).toEqual([bluesky, bluesky]);
+    expectStatus(await person.agent.patch(`/api/posts/${post.id}`).send({ publishAt: new Date(Date.now() + 7_200_000).toISOString() }), 200);
+    expect(await lanes(post.id)).toEqual([bluesky, bluesky, bluesky]);
+  });
+});
+
+describe('Update post while a save lands', () => {
+  it('copies the words of the revision the person saw, never words saved meanwhile', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Approved words');
+    const scheduled = expectStatus(await schedule(person, made, [bluesky, linkedin]), 201).body.posts;
+    // Another transaction holds one post's row (as a claim does for a moment), so Update post waits on it.
+    const holder = await handle.pool.connect();
+    try {
+      await holder.query('begin');
+      const pid = (await holder.query('select pg_backend_pid() as pid')).rows[0].pid as number;
+      await holder.query('select 1 from posts where id = $1 for update', [byNetwork(scheduled, 'linkedin').id]);
+      const blockedBy = async (pids: number[]) =>
+        (await handle.pool.query(`select pid from pg_stat_activity where pg_blocking_pids(pid) && $1::int[]`, [pids])).rows.map((r: { pid: number }) => r.pid as number);
+      const updating = person.agent.post(`/api/drafts/${made.id}/update`).send({ revision: made.revision }).then((answer) => answer);
+      const updater = await waitFor(async () => ((await blockedBy([pid])).length > 0 ? blockedBy([pid]) : undefined), 5_000);
+      // A save of newer words, made while Update post waits.
+      let saved = false;
+      const saving = person.agent.patch(`/api/drafts/${made.id}`).send({ text: 'Newer words', revision: made.revision }).then((answer) => ((saved = true), answer));
+      await waitFor(async () => (saved || (await blockedBy(updater)).length > 0 ? true : undefined), 5_000);
+      await holder.query('rollback');
+      const [updated, save] = await Promise.all([updating, saving]);
+      expectStatus(save, 200);
+      if (updated.status === 200) {
+        expect((await handle.db.select().from(posts)).map((post) => post.text)).toEqual(['Approved words', 'Approved words']);
+      } else {
+        expectStatus(updated, 409);
+      }
+    } finally {
+      holder.release();
+    }
+  });
+});
+
+describe('the accounts a draft goes to', () => {
+  it('come back after a disconnected one is connected again, though the list was set while it was gone', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Chosen');
+    expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [bluesky, linkedin] }), 200);
+    expectStatus(await person.agent.delete(`/api/social-accounts/${bluesky}`), 200);
+    expect((await readDraft(person, made.id)).socialAccountIds).toEqual([linkedin]);
+    expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [linkedin] }), 200);
+    await reconnectBluesky(person);
+    expect([...(await readDraft(person, made.id)).socialAccountIds].sort()).toEqual([bluesky, linkedin].sort());
+  });
+
+  it('include the accounts a caller scheduled on without choosing them first', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Scheduled by a caller');
+    expectStatus(await schedule(person, made, [bluesky, linkedin]), 201);
+    expect([...(await readDraft(person, made.id)).socialAccountIds].sort()).toEqual([bluesky, linkedin].sort());
+  });
+
+  it('a list with one account not connected is refused in words for a list', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Hello');
+    expectStatus(await person.agent.delete(`/api/social-accounts/${bluesky}`), 200);
+    expect(expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [linkedin, bluesky] }), 400).body.message).toBe(
+      'One of those social accounts is not connected. Nothing was saved.',
+    );
+    expect(expectStatus(await schedule(person, made, [linkedin, bluesky]), 400).body.message).toBe('One of those social accounts is not connected. Nothing was scheduled.');
+  });
+});
+
+describe('Move to drafts on a partly posted post', () => {
+  it('keeps the failed post when another account posted, so it stays in Failed', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Partly');
+    const scheduled = expectStatus(await schedule(person, made, [bluesky, linkedin]), 201).body.posts;
+    linked.next('refused');
+    await publish(byNetwork(scheduled, 'linkedin').id);
+    await publish(byNetwork(scheduled, 'bluesky').id);
+    expect(expectStatus(await person.agent.post(`/api/drafts/${made.id}/cancel`).send({}), 409).body.message).toBe('This post was posted. Nothing was changed.');
+    expect((await row(byNetwork(scheduled, 'linkedin').id)).status).toBe('failed');
+  });
+
+  it('moves a failed post with the rest when nothing of the draft posted, and the draft is back in Drafts', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'None posted');
+    const scheduled = expectStatus(await schedule(person, made, [bluesky, linkedin]), 201).body.posts;
+    linked.next('refused');
+    await publish(byNetwork(scheduled, 'linkedin').id);
+    const moved = expectStatus(await person.agent.post(`/api/drafts/${made.id}/cancel`).send({}), 200).body;
+    expect([...moved.canceled].sort()).toEqual(scheduled.map((post: { id: string }) => post.id).sort());
+    expect(moved.kept).toEqual([]);
   });
 });

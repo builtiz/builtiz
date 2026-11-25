@@ -28,7 +28,7 @@ const REVISION_MAX = 2_147_483_647;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 const POSTING_NOW = 'Builtiz is posting this now. Nothing was changed.';
-const TOO_LATE_EDIT = 'The earlier version was posted. Your changes were not.';
+const TOO_LATE_EDIT = 'The earlier text was posted. Your changes were not.';
 
 function postNotFound(): NotFoundException {
   return new NotFoundException("Builtiz couldn't find this post. It may have been moved to drafts.");
@@ -201,7 +201,7 @@ export class PostsController {
     if (socialAccountId === null) throw new BadRequestException(`A scheduled post can be moved to a social account, not off one. ${nothing} Send \`socialAccountId\` as the id of one of your social accounts.`);
     if (socialAccountId && input.publishAt === undefined) {
       if (!UUID.test(id)) throw postNotFound();
-      const moved = await changeSocialAccount(this.db, currentAccount(request), id, socialAccountId);
+      const moved = await changeSocialAccount(this.db, this.queue, currentAccount(request), id, socialAccountId);
       if (moved.kind === 'done') return moved.post;
       if (moved.kind === 'not_found') throw postNotFound();
       if (moved.kind === 'refused') throw new BadRequestException(`${moved.reason} ${nothing}`);
@@ -250,7 +250,8 @@ export class PostsController {
     if (result.notYet) {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
     }
-    throw tooLate(result.kept[0]!);
+    // Said for a post that started or posted, when there is one: a failed post kept beside it is not why.
+    throw tooLate(result.kept.find((post) => post.state !== 'failed' && post.state !== 'on_hold') ?? result.kept[0]!);
   }
 
   /** Update post for the whole post: every post still waiting takes the draft's words for its network at `revision`. */

@@ -1,7 +1,7 @@
 import type { Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
 import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { overLimit, RULES } from '@builtiz/connectors/rules';
-import { draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
+import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { laneOf } from './lane.js';
 import { defaultFor, readConnected, readForNewPost } from './networks/social-accounts.js';
@@ -125,6 +125,25 @@ async function wordsOf(db: Reader, draftId: string): Promise<(network: PostNetwo
   return (network) => versions.find((version) => version.network === network)?.text ?? shared?.text ?? '';
 }
 
+/** A chosen social account that cannot take a post, said for the one id sent or for a list. */
+export const notConnected = (sent: number): string => (sent > 1 ? 'One of those social accounts is not connected.' : 'That social account is not connected.');
+
+/**
+ * Locks the draft a post comes from, before the post's own row: every change to a draft's posts takes the draft
+ * first (Schedule, Move to drafts, Update post), so they take turns in one order, and a save of the draft (which
+ * updates its row) waits until this transaction has read the words it copies.
+ */
+async function lockDraftOf(tx: TxDatabase, accountId: string, postId: string): Promise<{ id: string; revision: number } | undefined> {
+  const [post] = await tx.select({ draftId: posts.draftId }).from(posts).where(ownPost(accountId, postId));
+  if (!post) return undefined;
+  const [draft] = await tx
+    .select({ id: drafts.id, revision: drafts.revision })
+    .from(drafts)
+    .where(and(eq(drafts.id, post.draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)))
+    .for('update');
+  return draft;
+}
+
 /** Thrown inside a transaction to undo everything it wrote, then answered as `result`. */
 class Undone<T> extends Error {
   constructor(readonly result: T) {
@@ -215,17 +234,20 @@ export async function schedule(
         places = [null];
       } else {
         places = [];
-        for (const id of new Set(input.socialAccountIds)) {
+        const ids = [...new Set(input.socialAccountIds)];
+        for (const id of ids) {
           const place = await readForNewPost(tx, accountId, id);
-          if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
+          if (!place) return { kind: 'refused', reason: notConnected(ids.length) };
           places.push(place);
         }
       }
       const live = await readPostsOfDraft(tx, accountId, draftId);
       const postOf = (place: (typeof places)[number]) => live.find((post) => (post.socialAccount?.id ?? null) === (place?.id ?? null));
+      // A post on hold is replaced only once its account can post again (a retry). While the account still needs
+      // reconnecting it keeps its time, and the reconnect schedules it (social-accounts.ts, `saveConnection`).
       const due = places.filter((place) => {
         const post = postOf(place);
-        return !post || post.state === 'failed' || post.state === 'on_hold';
+        return !post || post.state === 'failed' || (post.state === 'on_hold' && place?.status === 'connected');
       });
       if (due.length === 0) return { kind: 'existing', posts: live };
       if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
@@ -262,6 +284,15 @@ export async function schedule(
           .returning({ id: posts.id, publishAt: posts.publishAt });
         if (!row) throw new Error('Insert returned no row.');
         if (!waits) await queue.schedulePublish(row.id, laneOf({ socialAccountId: place?.id ?? null, accountId }), row.publishAt, executor);
+      }
+      // The draft answers the accounts it was scheduled on as chosen, also for a caller that never chose them
+      // (drafts.ts, `chooseSocialAccounts`). Added after any already chosen, in the order sent; none is removed.
+      const chosen = places.filter((place) => place !== null);
+      if (chosen.length > 0) {
+        await tx
+          .insert(draftSocialAccounts)
+          .values(chosen.map((place, index) => ({ draftId, socialAccountId: place.id, createdAt: sql`now() + make_interval(secs => ${index / 1000})` })))
+          .onConflictDoNothing();
       }
       return { kind: 'created', posts: await readPostsOfDraft(tx, accountId, draftId) };
     }),
@@ -437,6 +468,8 @@ export type UpdateResult = ChangeResult | { kind: 'changed_elsewhere' };
  */
 export async function updateText(db: Database, accountId: string, id: string, revision: number): Promise<UpdateResult> {
   return inTransaction(db, async ({ db: tx }) => {
+    const draft = await lockDraftOf(tx, accountId, id);
+    if (!draft) return { kind: 'not_found' };
     const [row] = await tx
       .select({ status: posts.status, draftId: posts.draftId, network: posts.network })
       .from(posts)
@@ -444,11 +477,6 @@ export async function updateText(db: Database, accountId: string, id: string, re
       .for('update');
     if (!row) return { kind: 'not_found' };
     if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
-    const [draft] = await tx
-      .select({ revision: drafts.revision })
-      .from(drafts)
-      .where(and(eq(drafts.id, row.draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)));
-    if (!draft) return { kind: 'not_found' };
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const network = row.network === 'fake' ? 'test' : (row.network as PostNetwork);
     const text = (await wordsOf(tx, row.draftId))(network);
@@ -462,12 +490,23 @@ export async function updateText(db: Database, accountId: string, id: string, re
 /**
  * Changes where a scheduled post goes: to one of the account's connected social accounts. Only while the
  * post is `scheduled`, under its row lock, so the claim either waits and posts to the new account or came
- * first and this is refused. The words must fit the new network.
+ * first and this is refused. The words must fit the new network, and the draft must not already post there
+ * (one live post per draft and account; the draft's row is locked first, so Schedule cannot add one meanwhile).
+ * A job is queued in the new account's lane (also for the same account: a wait the network asked for ends); the
+ * job in the old lane finds the post claimed, or posts it once.
  */
-export async function changeSocialAccount(db: Database, accountId: string, id: string, socialAccountId: string): Promise<ChangeResult> {
-  return inTransaction(db, async ({ db: tx }) => {
+export async function changeSocialAccount(
+  db: Database,
+  queue: Pick<Queue, 'schedulePublish'>,
+  accountId: string,
+  id: string,
+  socialAccountId: string,
+): Promise<ChangeResult> {
+  return inTransaction(db, async ({ db: tx, executor }) => {
+    const draft = await lockDraftOf(tx, accountId, id);
+    if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, text: posts.text })
+      .select({ status: posts.status, text: posts.text, publishAt: posts.publishAt })
       .from(posts)
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update');
@@ -477,7 +516,17 @@ export async function changeSocialAccount(db: Database, accountId: string, id: s
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
     const reason = refuseText(row.text, place.network);
     if (reason) return { kind: 'refused', reason };
-    await tx.update(posts).set({ socialAccountId: place.id, network: place.network, postKey: null, problem: null, notBefore: null }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
+    const [taken] = await tx
+      .select({ id: posts.id })
+      .from(posts)
+      .where(and(eq(posts.draftId, draft.id), eq(posts.socialAccountId, place.id), inArray(posts.status, [...LIVE_POST_STATUSES]), sql`${posts.id} <> ${id}`));
+    if (taken) return { kind: 'refused', reason: 'This post is already on that account.' };
+    const [moved] = await tx
+      .update(posts)
+      .set({ socialAccountId: place.id, network: place.network, postKey: null, problem: null, notBefore: null })
+      .where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')))
+      .returning({ id: posts.id });
+    if (moved) await queue.schedulePublish(id, laneOf({ socialAccountId: place.id, accountId }), row.publishAt, executor);
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   });
 }
@@ -581,9 +630,12 @@ export type CancelDraftResult =
   | { kind: 'nothing'; kept: Post[]; notYet: boolean };
 
 /**
- * Move to drafts for the whole post: every post of the draft that can still be stopped (scheduled; failed or on
- * hold once nothing can still turn it into "posted") is canceled in one conditional UPDATE, so the claim and
- * this never both win. Posts that are posting, checking or posted stay, and are answered.
+ * Move to drafts for the whole post: every post of the draft that can still be stopped (scheduled; on hold once
+ * nothing can still turn it into "posted") is canceled by a conditional UPDATE, so the claim and this never both
+ * win. A failed post is canceled too (by the same rule) only when nothing else of the draft is left posting,
+ * checking or posted: then the draft is back in Drafts with its words. When another account posted, the draft
+ * does not come back, so its failed post stays in Failed instead of being lost (Undo cannot bring a failed post
+ * back). Posts that stay are answered.
  */
 export async function cancelDraft(db: Database, accountId: string, draftId: string): Promise<CancelDraftResult> {
   return inTransaction(db, async ({ db: tx }) => {
@@ -600,14 +652,23 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
         and(
           eq(posts.draftId, draftId),
           eq(posts.accountId, accountId),
-          or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost)),
+          or(eq(posts.status, 'scheduled'), and(eq(posts.status, 'on_hold'), nothingCanStillPost)),
         ),
       )
       .returning({ id: posts.id });
+    // A new statement, so a claim that won against the UPDATE above is seen here as posting.
+    const started = sql`exists (select 1 from posts other where other.draft_id = ${draftId} and other.status in ('publishing', 'unconfirmed', 'posted'))`;
+    const failed = await tx
+      .update(posts)
+      .set({ status: 'canceled', canceledAt: sql`now()` })
+      .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), eq(posts.status, 'failed'), nothingCanStillPost, sql`not ${started}`))
+      .returning({ id: posts.id });
+    const canceled = [...moved, ...failed].map((row) => row.id);
     const kept = await readPostsOfDraft(tx, accountId, draftId);
-    if (moved.length > 0) return { kind: 'done', canceled: moved.map((row) => row.id), kept };
+    if (canceled.length > 0) return { kind: 'done', canceled, kept };
     if (kept.length === 0) return { kind: 'not_found' };
-    return { kind: 'nothing', kept, notYet: kept.some((post) => post.state === 'failed' || post.state === 'on_hold') };
+    const anyStarted = kept.some((post) => post.state === 'posting' || post.state === 'checking' || post.state === 'posted');
+    return { kind: 'nothing', kept, notYet: kept.some((post) => post.state === 'on_hold' || (post.state === 'failed' && !anyStarted)) };
   });
 }
 
@@ -627,10 +688,12 @@ export type UpdateDraftResult =
  */
 export async function updateDraftPosts(db: Database, accountId: string, draftId: string, revision: number): Promise<UpdateDraftResult> {
   return inTransaction(db, async ({ db: tx }) => {
+    // Locked first, as Schedule does: a save of newer words waits until the words of this revision are copied.
     const [draft] = await tx
       .select({ revision: drafts.revision })
       .from(drafts)
-      .where(and(eq(drafts.id, draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)));
+      .where(and(eq(drafts.id, draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)))
+      .for('update');
     if (!draft) return { kind: 'not_found' };
     const rows = await tx
       .select({ id: posts.id, status: posts.status, network: posts.network })

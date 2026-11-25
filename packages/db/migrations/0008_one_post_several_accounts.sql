@@ -24,4 +24,6 @@ ALTER TABLE "draft_versions" ADD CONSTRAINT "draft_versions_draft_id_drafts_id_f
 CREATE INDEX "draft_social_accounts_social_account_idx" ON "draft_social_accounts" USING btree ("social_account_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "draft_versions_draft_network_idx" ON "draft_versions" USING btree ("draft_id","network");--> statement-breakpoint
 CREATE UNIQUE INDEX "posts_draft_live_idx" ON "posts" USING btree ("draft_id",coalesce("social_account_id", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE "posts"."status" <> 'canceled';--> statement-breakpoint
-CREATE INDEX "posts_account_status_idx" ON "posts" USING btree ("account_id","status","draft_id");
+CREATE INDEX "posts_account_status_idx" ON "posts" USING btree ("account_id","status","draft_id");--> statement-breakpoint
+-- A draft scheduled on a social account before this answers that account as chosen, first posted first.
+INSERT INTO "draft_social_accounts" ("draft_id", "social_account_id", "created_at") SELECT "draft_id", "social_account_id", min("created_at") FROM "posts" WHERE "status" <> 'canceled' AND "social_account_id" IS NOT NULL GROUP BY "draft_id", "social_account_id" ON CONFLICT DO NOTHING;

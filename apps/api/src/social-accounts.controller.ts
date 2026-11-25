@@ -206,7 +206,7 @@ export class SocialAccountsController {
     const notFound = () => new NotFoundException("Builtiz couldn't find this social account, or it is not connected. Nothing was changed.");
     if (!UUID.test(id)) throw notFound();
     const accountId = currentAccount(request);
-    const result = await adoptTestPosts(this.db, accountId, id.toLowerCase());
+    const result = await adoptTestPosts(this.db, this.queue, accountId, id.toLowerCase());
     if (result.kind === 'not_found') throw notFound();
     // Undo carries the posts this move took, sealed (encrypted and bound to this account and social account), so
     // Undo can only ever put back what the move took, and only for 2 minutes.
@@ -226,7 +226,7 @@ export class SocialAccountsController {
     const accountId = currentAccount(request);
     const postIds = this.networks.keys ? openUndo(this.networks.keys, accountId, id.toLowerCase(), sealed) : undefined;
     if (!postIds) throw new ConflictException('This Undo no longer works. Nothing was changed. Open each post to choose where it goes.');
-    return { moved: await undoAdoptTestPosts(this.db, accountId, id.toLowerCase(), postIds) };
+    return { moved: await undoAdoptTestPosts(this.db, this.queue, accountId, id.toLowerCase(), postIds) };
   }
 }
 

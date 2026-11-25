@@ -499,13 +499,13 @@ describe('Update post (editing a scheduled post in place)', () => {
     expect((await postRow(post.id)).text).toBe('Fine');
   });
 
-  it('says the earlier version was posted when the edit came too late', async () => {
+  it('says the earlier text was posted when the edit came too late', async () => {
     const post = await schedulePost(me, { text: 'Original', publishAt: inMinutes(30) });
     const draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
     const saved = await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'Too late edit' }).expect(200);
     await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
     const response = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: saved.body.revision }).expect(409);
-    expect(response.body.message).toMatch(/The earlier version was posted\. Your changes were not\.|Builtiz is posting this now/);
+    expect(response.body.message).toMatch(/The earlier text was posted\. Your changes were not\.|Builtiz is posting this now/);
     expect((await postRow(post.id)).text).toBe('Original');
   });
 });

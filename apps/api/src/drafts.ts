@@ -1,7 +1,7 @@
 import type { DraftPage, DraftSummary, Draft, DraftVersions, SocialNetwork } from '@builtiz/contracts';
 import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { readForNewPost } from './networks/social-accounts.js';
-import { readPostsOfDraft } from './posts.js';
+import { notConnected, readPostsOfDraft } from './posts.js';
 import { and, asc, count, countDistinct, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 
 export type { DraftPage, DraftSummary, Draft } from '@builtiz/contracts';
@@ -286,9 +286,19 @@ export async function chooseSocialAccounts(db: Database, accountId: string, id: 
     if (!own) return { kind: 'not_found' };
     const ids = [...new Set(socialAccountIds)];
     for (const socialAccountId of ids) {
-      if (!(await readForNewPost(tx, accountId, socialAccountId))) return { kind: 'refused', reason: 'That social account is not connected.' };
+      if (!(await readForNewPost(tx, accountId, socialAccountId))) return { kind: 'refused', reason: notConnected(ids.length) };
     }
-    await tx.delete(draftSocialAccounts).where(and(eq(draftSocialAccounts.draftId, id), ids.length > 0 ? notInArray(draftSocialAccounts.socialAccountId, ids) : undefined));
+    // A disconnected account is not offered, so the list cannot name it: its row stays, and connecting it again
+    // brings the choice back (`readDraft`).
+    await tx
+      .delete(draftSocialAccounts)
+      .where(
+        and(
+          eq(draftSocialAccounts.draftId, id),
+          ids.length > 0 ? notInArray(draftSocialAccounts.socialAccountId, ids) : undefined,
+          sql`exists (select 1 from social_accounts s where s.id = draft_social_accounts.social_account_id and s.status <> 'disconnected')`,
+        ),
+      );
     if (ids.length > 0) {
       // In the order chosen, a millisecond apart, so the draft answers them in that order.
       await tx
