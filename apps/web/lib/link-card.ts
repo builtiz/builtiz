@@ -27,7 +27,8 @@ export function cardLink(network: PostNetwork, words: string): string | null {
   return firstLink(words);
 }
 
-type Read = (url: string, options: { account: string | null }) => Promise<LinkPreview | null>;
+/** Null: the page has no card. Undefined: it could not be asked now, so it is asked again next time. */
+type Read = (url: string, options: { account: string | null }) => Promise<LinkPreview | null | undefined>;
 
 /** Cards read so far, by account and address; a read on its way is shared, so an address is never asked twice. */
 export function createLinkCards(read: Read = readLinkPreview) {
@@ -42,6 +43,11 @@ export function createLinkCards(read: Read = readLinkPreview) {
       let reading = kept.get(at);
       if (!reading) {
         reading = read(url, { account }).then((card) => {
+          if (card === undefined) {
+            // Offline, busy or failing: not kept, so the next look at this link asks again.
+            kept.delete(at);
+            return null;
+          }
           known.set(at, card);
           return card;
         });

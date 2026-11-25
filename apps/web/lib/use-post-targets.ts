@@ -23,8 +23,12 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
         const saved = await ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), { send: (id: string, list: readonly string[]) => chooseSocialAccounts(id, list, owner) }).send(draftId, ids);
         // Opened again later from what this tab remembers, the draft shows this set.
         chosenAccountsSaved(draftId, saved.socialAccountIds);
-        // The API now holds this tab's own set: a save that answers it is not another tab's change (openStep).
-        if (opened.current === draftId) openedWith.current = saved.socialAccountIds;
+        // The API now holds this tab's own set: a save that answers it, or still answers an older set of this tab's
+        // (the draft's snapshot changes only with its next text save), is not another tab's change (openStep).
+        if (opened.current === draftId) {
+          if (openedWith.current) known.current.push(openedWith.current);
+          openedWith.current = saved.socialAccountIds;
+        }
       },
       remember: (ids) => void rememberLastSet(browserStorage(), owner, ids),
     }),
@@ -34,17 +38,20 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
   const opened = useRef<string | null>(null);
   /** The API's set this tab opened with, to notice another tab changing it. */
   const openedWith = useRef<readonly string[] | null>(null);
+  /** The sets this tab knew the API to hold before its latest own send, since it opened the draft. */
+  const known = useRef<(readonly string[])[]>([]);
   const ready = social.status === 'ready';
   const { phase, exists, id, socialAccountIds } = draft;
   /** True when this screen began as a new post: its first save may land before the accounts are read. */
   const startedNew = useRef<boolean | null>(null);
   if (startedNew.current === null && phase === 'ready') startedNew.current = !exists;
   useEffect(() => {
-    const step = openStep({ opened: opened.current, openedWith: openedWith.current, startedNew: !!startedNew.current, ready: ready && phase === 'ready', exists, id, saved: socialAccountIds, unsent: choice.unsent() });
+    const step = openStep({ opened: opened.current, openedWith: openedWith.current, known: known.current, startedNew: !!startedNew.current, ready: ready && phase === 'ready', exists, id, saved: socialAccountIds, unsent: choice.unsent() });
     if (step.kind === 'none') return;
     const last = readLastSet(browserStorage(), owner);
     opened.current = step.key;
     openedWith.current = step.saved;
+    known.current = [];
     if (step.kind === 'saved') {
       if (step.openNewFirst) choice.open({ draftId: null, saved: null, last, accounts: social.accounts });
       choice.saved(step.draftId, step.saved);

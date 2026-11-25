@@ -50,6 +50,8 @@ export type OpenStep =
 export function openStep(input: {
   opened: string | null;
   openedWith: readonly string[] | null;
+  /** Every set this tab knew the API to hold since it opened the draft: a save still answering one of them is old news, not another tab. */
+  known?: readonly (readonly string[])[];
   startedNew: boolean;
   ready: boolean;
   exists: boolean;
@@ -57,12 +59,12 @@ export function openStep(input: {
   saved: readonly string[] | null;
   unsent: boolean;
 }): OpenStep {
-  const { opened, openedWith, startedNew, ready, exists, id, saved, unsent } = input;
+  const { opened, openedWith, startedNew, ready, exists, id, saved, unsent, known = [] } = input;
   if (!ready) return { kind: 'none' };
   if (exists && (!id || saved === null)) return { kind: 'none' };
   const key = exists ? id! : 'new';
   if (opened === key) {
-    if (exists && saved && openedWith && !sameSet(openedWith, saved) && !unsent) return { kind: 'open', key, draftId: id, saved, again: true };
+    if (exists && saved && openedWith && !sameSet(openedWith, saved) && !known.some((set) => sameSet(set, saved)) && !unsent) return { kind: 'open', key, draftId: id, saved, again: true };
     return { kind: 'none' };
   }
   if ((opened === 'new' || (opened === null && startedNew)) && exists && id) return { kind: 'saved', key: id, draftId: id, saved: saved ?? [], openNewFirst: opened === null };

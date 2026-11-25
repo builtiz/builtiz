@@ -168,8 +168,8 @@ describe('Command or Control with Z', () => {
 
 describe('when Command or Control with Z waits for a layer over the page', () => {
   const inside = {} as Element;
-  const holds = (role: string) => ({ role, contains: (node: Element | null) => node === inside });
-  const lacks = (role: string) => ({ role, contains: () => false });
+  const holds = (role: string, place = true) => ({ role, place, contains: (node: Element | null) => node === inside });
+  const lacks = (role: string) => ({ role, place: true, contains: () => false });
   it('works in the dialog that holds the focus (the post over the Calendar, the phone sheet)', () => {
     expect(coveredFor(inside, [holds('dialog')])).toBe(false);
     expect(coveredFor(inside, [])).toBe(false);
@@ -178,20 +178,25 @@ describe('when Command or Control with Z waits for a layer over the page', () =>
     expect(coveredFor(inside, [holds('dialog'), lacks('dialog')])).toBe(true);
     expect(coveredFor(inside, [holds('menu')])).toBe(true);
     expect(coveredFor(inside, [holds('alertdialog')])).toBe(true);
+    // The check, the date's popover or a sign-in dialog holding the focus is a question, not a place.
+    expect(coveredFor(inside, [holds('dialog', false)])).toBe(true);
   });
 });
 
 describe("the accounts' rows while the bar is settled", () => {
-  const waiting = [{ state: 'scheduled' }, { state: 'scheduled' }];
+  const row = (state: string, more: object = {}) => ({ state, next: null, line: {}, ...more });
+  const waiting = [row('scheduled'), row('scheduled')];
   it('hide while they would only repeat Scheduled or Posting', () => {
     expect(rowsRepeatBar('scheduled', waiting, 0)).toBe(true);
-    expect(rowsRepeatBar('posting', [{ state: 'scheduled' }, { state: 'posting' }], 0)).toBe(true);
+    expect(rowsRepeatBar('posting', [row('scheduled'), row('posting')], 0)).toBe(true);
   });
-  it('show when a row needs the person, when something can be added, once posted, and when the bar is not settled', () => {
-    expect(rowsRepeatBar('scheduled', [{ state: 'scheduled' }, { state: 'on_hold' }], 0)).toBe(false);
-    expect(rowsRepeatBar('posting', [{ state: 'failed' }], 0)).toBe(false);
+  it('show when a row needs the person or says more, when something can be added, once posted, and when not settled', () => {
+    expect(rowsRepeatBar('scheduled', [row('scheduled'), row('on_hold')], 0)).toBe(false);
+    expect(rowsRepeatBar('posting', [row('failed')], 0)).toBe(false);
+    expect(rowsRepeatBar('scheduled', [row('scheduled'), row('scheduled', { ownTime: 'Thu 9:00 AM' })], 0)).toBe(false);
+    expect(rowsRepeatBar('scheduled', [row('scheduled', { line: { words: 'Own words' } })], 0)).toBe(false);
     expect(rowsRepeatBar('scheduled', waiting, 1)).toBe(false);
-    expect(rowsRepeatBar('posted', [{ state: 'posted' }], 0)).toBe(false);
+    expect(rowsRepeatBar('posted', [row('posted')], 0)).toBe(false);
     expect(rowsRepeatBar(null, waiting, 0)).toBe(false);
   });
 });

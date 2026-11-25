@@ -8,10 +8,16 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { panelComposer, type Panel } from '../../lib/calendar-address';
 import type { ComposerPanel } from '../composer';
 
+/** True once the composer's code is here. */
+let composerHere = false;
 /** The composer's code: fetched once the Calendar has drawn (preloadComposer), not with the Calendar's first JavaScript. */
-const loadComposer = () => import('../composer');
+const loadComposer = () =>
+  import('../composer').then((piece) => {
+    composerHere = true;
+    return piece;
+  });
 /** Called by the Calendar when it is idle, so the panel opens on code already here. */
-export const preloadComposer = () => void loadComposer();
+export const preloadComposer = () => void loadComposer().catch(() => undefined);
 
 /** While the composer's code arrives (only when the panel is opened before the Calendar was idle): its shape. */
 function ComposerLoading() {
@@ -70,7 +76,14 @@ export function PostPanel({
   );
   return (
     <Sheet open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <SheetContent title={isNew ? 'New post' : 'Post'}>
+      {/* A place, not a question: Command or Control with Z works inside it (lib/schedule-bar.ts coveredFor). */}
+      <SheetContent
+        data-place
+        title={isNew ? 'New post' : 'Post'}
+        // Opened before the composer's code arrived (a reload with the panel open): the keyboard stays on the panel,
+        // not on Close, so a key pressed meanwhile closes nothing; the composer places it once it is drawn.
+        onOpenAutoFocus={(event) => (composerHere ? undefined : event.preventDefault())}
+      >
         <Composer key={key} draftId={draftId} startAt={panel.kind === 'new' ? panel.at : undefined} panel={inPanel} />
       </SheetContent>
     </Sheet>

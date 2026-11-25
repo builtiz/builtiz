@@ -383,8 +383,10 @@ export function lineMarks(rail: readonly Pick<RailNetwork, 'network' | 'on'>[]):
 }
 
 /** The folded rail, one line over the words: "Posting to · 2 left out", then the one count. */
-export function postingLine<T extends RailAccount>(rail: readonly RailNetwork<T>[]): { top: string; leftOut: number; line: string; marks: SocialNetwork[]; more: number } {
+export function postingLine<T extends RailAccount>(rail: readonly RailNetwork<T>[], posted = false): { top: string; leftOut: number; line: string; marks: SocialNetwork[]; more: number } {
   if (rail.length === 0) return { top: 'No social account yet', leftOut: 0, line: 'Connect one to post', marks: [], more: 0 };
   const { line, leftOut } = countLine(rail);
+  // `posted`: the post went out and cannot change, so the line says where it went.
+  if (posted) return { top: 'Posted to', leftOut: 0, line, ...lineMarks(rail) };
   return { top: leftOut > 0 ? `Posting to · ${leftOutWords(leftOut, false).words}` : 'Posting to', leftOut, line, ...lineMarks(rail) };
 }

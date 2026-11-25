@@ -38,7 +38,7 @@ import {
   updateWholeShown,
   watchPost,
 } from '../lib/post-actions';
-import { wholeLeavingOffer, wholePane } from '../lib/post-rows';
+import { postRows, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
 import { chosenNetworks, counters, FIT_AGAIN, limitLine, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
@@ -602,8 +602,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (!id || backBusy) return;
       setActionProblem(null);
       setBackBusy(true);
-      void moveWholeToDraftsWithUndo(id, owner, words).then((moved) => {
-        setBackBusy(false);
+      void moveWholeToDraftsWithUndo(id, owner, words)
+        .finally(() => setBackBusy(false))
+        .then((moved) => {
         if (!moved) return;
         // The fields come back on the time it had, so scheduling it again is one press (never a time now past).
         if (keepAt !== null && keepAt > Date.now()) setAskedAt(keepAt);
@@ -622,10 +623,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     setActionProblem(null);
     setBackBusy(true);
     // The bar stays until the posts are back in drafts: a cancel that came too late leaves it saying Posted.
-    void undoAllAboutToPost(going, owner, CANCELED).then((back) => {
-      setBackBusy(false);
-      if (back) unsettle();
-    });
+    void undoAllAboutToPost(going, owner, CANCELED)
+      .finally(() => setBackBusy(false))
+      .then((back) => {
+        if (back) unsettle();
+      });
   }, [backBusy, madeHere, owner, posts, soonPosts, unsettle]);
   /** The way back the settled bar offers: Unschedule, or Cancel post while it counts down. */
   const settledBack = settled?.kind === 'scheduled' ? () => onMoveToDrafts('unschedule', settled.at) : onCancelPost;
@@ -1121,7 +1123,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   ) : null;
 
   /** A post that went out and cannot change: the rail says where it went, without the ways to choose again. */
-  const railPosted = pane.mode === 'none' && posts.some((post) => post.state === 'posted');
+  const railPosted = pane.mode === 'none' && posts.length > 0 && posts.every((post) => post.state === 'posted');
   const railHead = railPosted ? 'Posted to' : 'Posting to';
 
   /** One network: its accounts, on top of its preview. */
@@ -1182,7 +1184,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The phone layout's sheet "Where this post goes": the rail without its preview, which has its own button. */
   const sheetBody = railWaits ?? (solo ? soloHead : networkRail);
   /** The folded rail: one line over the words that opens the sheet (lib/network-rail.ts `postingLine`). */
-  const line = postingLine(rail);
+  const line = postingLine(rail, railPosted);
   /** The list this item is in, for the folded list's button. */
   const inList = firstPost ? listOf(firstPost) : 'drafts';
   const fold = writeFold && !backTo ? foldButton(inList, writeFold.countOf(inList)) : null;
@@ -1321,7 +1323,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {/* One row per account, with what each needs: post state, at the words' left edge (the rail is for choosing).
               Hidden while they would only repeat the settled bar (lib/schedule-bar.ts rowsRepeatBar). */}
           <div className="-mx-4 mb-4 empty:hidden sm:-mx-8 @min-[1100px]/compose:-mx-12">
-            {rowsRepeatBar(settledKind, posts, addable.length) ? null : <PostRowsPane
+            {rowsRepeatBar(settledKind, postRows(posts, { zone: zone.shown, now: Date.now() }), addable.length) ? null : <PostRowsPane
               wide="max-w-none! px-4! sm:px-8! @min-[1100px]/compose:px-12!"
               posts={posts}
               zone={zone.shown}
@@ -1582,6 +1584,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       {/* The phone layout's sheets from the foot, over the composer: where the post goes, and how it looks. */}
       <Sheet open={sheet === 'rail'} onOpenChange={(open) => setSheet(open ? 'rail' : null)}>
         <SheetContent
+          // A place, not a question: Command or Control with Z works inside it (lib/schedule-bar.ts coveredFor).
+          data-place
           side="bottom"
           title="Where this post goes"
           titleHidden

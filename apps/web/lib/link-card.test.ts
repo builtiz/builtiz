@@ -35,4 +35,14 @@ describe('the cards read', () => {
     cards.forget();
     expect(cards.known('acc-1', card.url)).toBeUndefined();
   });
+  it('a read that could not be asked (offline, busy) is not kept: the next look asks again', async () => {
+    let answer: typeof card | null | undefined = undefined;
+    const read = vi.fn(async () => answer);
+    const cards = createLinkCards(read);
+    expect(await cards.read('acc-1', card.url)).toBeNull();
+    expect(cards.known('acc-1', card.url)).toBeUndefined();
+    answer = card;
+    expect(await cards.read('acc-1', card.url)).toEqual(card);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
 });

@@ -353,13 +353,15 @@ export function SettledBar({
   const words = settledWords(settled, zone, now);
   const bar = useBarHeight();
   const posting = settled.kind === 'posting';
-  // "Cancel post" goes when the countdown ends: the keyboard on it moves to "Write another", not to the page.
+  // "Cancel post" goes when the countdown ends: the keyboard on it moves to the bar's line ("Posting…", then
+  // "Posted…"), not to the page, nor to "Write another", which a late Enter meant for Cancel post would press.
   const backHeld = useRef(false);
   const another = useRef<HTMLButtonElement | null>(null);
+  const lineRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (words.back || !backHeld.current) return;
     backHeld.current = false;
-    another.current?.focus();
+    requestAnimationFrame(() => lineRef.current?.focus());
   }, [words.back]);
   const mark =
     settled.kind === 'posting' ? (
@@ -392,7 +394,9 @@ export function SettledBar({
         <div className="flex w-full min-w-0 items-center gap-2.5 @min-compose-split/compose:w-auto @min-compose-split/compose:flex-1 @min-compose-split/compose:-ml-4">
           {mark}
           <span className="flex min-w-0 flex-col leading-4">
-            <span className="text-body font-semibold @min-compose-split/compose:truncate">{words.line}</span>
+            <span ref={lineRef} tabIndex={-1} className="rounded-sm text-body font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring @min-compose-split/compose:truncate">
+              {words.line}
+            </span>
             <span className="hidden min-w-0 items-center gap-2 text-xs text-muted-foreground @min-compose-split/compose:flex">
               {words.sub ? <span className="truncate">{words.sub}</span> : null}
               {retime ? (

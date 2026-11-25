@@ -289,6 +289,10 @@ describe('opening the chips on a draft', () => {
   it("never reads this tab's own change coming back in a save as another tab's (the set this tab sent is what it knows)", () => {
     // Bluesky turned off here: the set [] was sent, so openedWith is [] when the next text save answers [].
     expect(openStep({ ...base, opened: 'd1', openedWith: [], saved: [] })).toEqual({ kind: 'none' });
+    // Before the next text save the draft still says the set from before this tab's send: also not another tab's.
+    expect(openStep({ ...base, opened: 'd1', openedWith: [], known: [['sky']], saved: ['sky'] })).toEqual({ kind: 'none' });
+    // Another tab's set, never held here, still shows.
+    expect(openStep({ ...base, opened: 'd1', openedWith: [], known: [['sky']], saved: ['linked'] })).toMatchObject({ kind: 'open', saved: ['linked'], again: true });
   });
 });
 

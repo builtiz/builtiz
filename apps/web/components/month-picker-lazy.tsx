@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /** The month picker's code (react-day-picker, date-fns) loads when the date field is first pointed at or focused, not with the page: it is the heaviest piece of the foot bar and most visits never open it. */
-export const loadMonthPicker = () => void import('./month-picker');
+export const loadMonthPicker = () => void import('./month-picker').catch(() => undefined);
 
 /** While it loads: the month's shape, so the popover opens at once at its final size. */
 function MonthLoading() {

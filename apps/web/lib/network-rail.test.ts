@@ -261,3 +261,11 @@ describe('the phone layout: the rail folds to one line over the words', () => {
     expect(lineMarks(five as never)).toEqual({ marks: ['n0', 'n1', 'n2'], more: 2 });
   });
 });
+
+describe('the folded line of a post that went out', () => {
+  it('says Posted to, without a left-out count', () => {
+    const marks = rail(['sky']);
+    expect(postingLine(marks, true).top).toBe('Posted to');
+    expect(postingLine(marks).top).toBe('Posting to');
+  });
+});

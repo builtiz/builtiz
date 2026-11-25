@@ -231,3 +231,9 @@
 [data-sonner-toast][data-mounted='true'][data-removed='false'] {
   --y: translateY(0);
 }
+
+/* A message waiting behind the one shown (a failure kept until closed, lib/toasts.ts) is out of sight and out of the
+   tab order until it shows again. */
+[data-sonner-toast][data-visible='false'] {
+  visibility: hidden;
+}

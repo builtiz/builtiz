@@ -134,5 +134,6 @@ export function clearTimedMessages(): void {
 
 /** A failure (`say` with the tone `failed`): rose, read at once, and it stays until it is closed. */
 export function failureToast(words: string): void {
-  say(words, { tone: 'failed' });
+  // The same failure twice is one message, not two to close.
+  say(words, { tone: 'failed', id: `failed:${words}` });
 }

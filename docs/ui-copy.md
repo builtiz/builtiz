@@ -80,7 +80,7 @@ Every message about a post uses one of these, word for word:
 | On hold | Waiting, for a reason we always name: "On hold: X needs reconnecting" | held, blocked |
 | Paused by you, Builtiz paused posting | Always say who paused | "paused" alone |
 | Canceled | Will not post. "Cancel" is only for posts and plans | aborted |
-| Unschedule | From the open post's own bar: the waiting post back to a draft, words and accounts kept (the same action as "Move to drafts", decided 25 Nov) | deschedule, cancel schedule |
+| Unschedule | From the open post's own bar, and its "…" menu while a post waits: the waiting post back to a draft, words and accounts kept (the same action as "Move to drafts", decided 25 Nov) | deschedule, cancel schedule |
 | Try again, Edit and try again | Do it again, with or without a change | retry |
 | Reconnect | Sign in to the network again so Builtiz can post | reauthorize, refresh |
 | Posting times | Weekly times when Builtiz posts, a few minutes after the hour | slots |
@@ -151,8 +151,10 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Naming a saved choice (an inline field, 24 characters) | Name this choice (a visible label) · Type a name first. · [Save choice] · Close · the API's own refusal (a name another choice has, the limit) as it says it · Builtiz couldn't save this choice. Nothing was changed. |
 | After a saved choice, with Undo | This post now goes to 3 accounts on 2 networks. · This post now goes to 2 accounts on 2 networks, the same as your last post. · worked (green tick): Saved as Launch. One press chooses these accounts again. · Deleted the saved choice Launch. · stays until closed: Builtiz couldn't delete this choice. It is still saved. |
 | A drag across the marks, with Undo | 2 networks added. This post now goes to 3 accounts on 2 networks. · This post will not go to 2 networks. |
-| Search in the rail (6 or more accounts and saved choices; ⌘K or Ctrl K) | Find a network or an account ("Find a network, an account or a saved choice") · ⌘K / Ctrl K · Clear · Results · Bluesky · Network · 1 of 2 on / 2 accounts · @name · Bluesky · Launch · Saved choice · 3 accounts on 2 networks · Nothing matches “lin”. |
+| Search in the rail (6 or more accounts and saved choices; ⌘K or Ctrl K) | Find a network or an account ("Find a network, an account or a saved choice") · ⌘K / Ctrl K · Clear · Results · Bluesky · Network · 1 of 2 on / 2 accounts · @name · Bluesky · Launch · Saved choice · 3 accounts on 2 networks · Nothing matches “lin”. · for screen readers: 1 result / 3 results |
 | The link card in the Preview (a network that shows link cards, once typing stops) | the page's picture, its site (example.com) and its title; nothing when the page gives none |
+| The link preview API's refusals (the web shows no card) | Builtiz couldn't read this page, so there is no link preview. · Builtiz is reading many pages right now, so there is no link preview. Try again in 1 minute. |
+| The date's month, said to screen readers per day | Wed, Nov 25, today · Thu, Nov 26, has a post · Fri, Nov 27, chosen |
 | An account to reconnect (red, not left out: its post waits on hold) | Bluesky needs reconnecting, so its post will wait on hold until you reconnect. |
 | After a change in the rail, with Undo | This post will not go to Bluesky. · This post will not go to 2 networks. · This post now goes to 2 accounts on 2 networks. · This post now goes to LinkedIn only. · This post goes nowhere yet. · For screen readers only, when a network is turned on: Bluesky is on this post. Posting to 2 accounts on 2 networks. |
 | Rail, loading / did not load / nothing connected | Loading your social accounts… · Social accounts did not load · Builtiz couldn't load your social accounts. Your words are saved. Nothing was changed. [Try again] · No social account yet · Connect one so Builtiz can post there. You can write first. · Under the words meanwhile: Your words are saved as you type. · (did not load) Your words are saved as you type. Scheduling waits until your social accounts load. |

@@ -34,8 +34,8 @@ export function messageMs(message: string, tone: Tone, { button = false, asked }
 
 /**
  * Which messages a new one takes the place of: one shows at a time, except a message that stays until it is closed
- * (a failure, or a choice still to make such as "Update post"). A later message shows beside it and never erases it,
- * so a failure is not lost under a "done" that came after. The same id always takes its own place.
+ * (a failure, or a choice still to make such as "Update post"). A later message shows over it and never erases it:
+ * it comes back when that one goes, so a failure is not lost under a "done" that came after. The same id always takes its own place.
  */
 export function replacedIds(shown: { id: string | number; ms: number }[], id: string | number): (string | number)[] {
   return shown.filter((message) => message.id !== id && message.ms !== Number.POSITIVE_INFINITY).map((message) => message.id);

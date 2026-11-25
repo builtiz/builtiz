@@ -25,11 +25,13 @@ describe('a link preview', () => {
     expect(init.headers).toMatchObject({ 'x-builtiz-account': 'acc-1' });
   });
 
-  it('is null when there is no card: a page with nothing, a failed call, or a wrong shape', async () => {
+  it('is null when there is no card (a page with nothing, a wrong shape), undefined when it could not be asked now', async () => {
     answerWith(json(404, { message: "Builtiz couldn't read this page, so there is no link preview." }));
     expect(await readLinkPreview('https://example.com/', { account: 'acc-1' })).toBeNull();
     answerWith(new TypeError('offline'));
-    expect(await readLinkPreview('https://example.com/', { account: 'acc-1' })).toBeNull();
+    expect(await readLinkPreview('https://example.com/', { account: 'acc-1' })).toBeUndefined();
+    answerWith(json(429, { message: 'Builtiz is reading many pages right now, so there is no link preview. Try again in 1 minute.' }));
+    expect(await readLinkPreview('https://example.com/', { account: 'acc-1' })).toBeUndefined();
     answerWith(json(200, { ...card, image: 'https://evil.test/x.png' }));
     expect(await readLinkPreview('https://example.com/', { account: 'acc-1' })).toBeNull();
   });
