@@ -2,14 +2,14 @@
 
 import type { Post, SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { openConnectForm } from '../lib/connect-form';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { settleShown } from '../lib/post-actions';
-import { postRows, wholeLine, type AccountRow } from '../lib/post-rows';
+import { addRow, postRows, wholeLine, type AccountRow } from '../lib/post-rows';
 import { whenWithCity } from '../lib/schedule-times';
 import { needsYou } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
@@ -18,9 +18,10 @@ import { StateBadge } from './post-state';
 
 /**
  * The post pane: one row per account (its network's mark, the account's name, its state in words, the reason in the
- * row, the link once posted, and the next step), the line for the whole post when it is partly posted, and "Add to
- * this post" for a chosen account that has no post yet. What each row says and offers is plain code
- * (lib/post-rows.ts `postRows`, `wholeLine`); this only shows it.
+ * row, the link once posted, and the next step), the line for the whole post when it is partly posted, and "Post now
+ * on …" or "Schedule on …" for a chosen account that has no post yet. What each row says and offers is plain code
+ * (lib/post-rows.ts `postRows`, `wholeLine`, `addRow`); this only shows it. A waiting row with edits says so; the
+ * composer's one Update post acts for every account.
  */
 export function PostRowsPane({
   posts,
@@ -30,7 +31,6 @@ export function PostRowsPane({
   busy,
   onTryAgain,
   onAdd,
-  onUpdate,
 }: {
   posts: Post[];
   zone: string;
@@ -41,14 +41,33 @@ export function PostRowsPane({
   busy: string | null;
   onTryAgain: (post: Post) => void;
   onAdd: (account: SocialAccount) => void;
-  onUpdate: () => void;
+  /** No longer used: the rows have no Update post of their own (the composer's main button acts). */
+  onUpdate?: () => void;
 }) {
   const now = Date.now();
   const rows = postRows(posts, { zone, now });
   const whole = wholeLine(posts);
+  const sectionRef = useRef<HTMLElement>(null);
+  // After a press on an account's row ("Post now on …", "Schedule on …", "Try again") the row is replaced by the
+  // account's new post: the keyboard goes to that row, unless the person has gone elsewhere meanwhile.
+  const pressed = useRef<string | null>(null);
+  useEffect(() => {
+    if (busy !== null) {
+      pressed.current = busy;
+      return;
+    }
+    const account = pressed.current;
+    pressed.current = null;
+    if (!account) return;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return;
+      sectionRef.current?.querySelector<HTMLElement>(`[data-account-id="${CSS.escape(account)}"]`)?.focus();
+    });
+  }, [busy, posts]);
   if (rows.length === 0 && addable.length === 0) return null;
   return (
-    <section aria-label="Where this post goes" className="flex flex-col border-b">
+    <section ref={sectionRef} aria-label="Where this post goes" className="flex flex-col border-b">
       {whole.badge ? (
         <p className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-ink-secondary">
           <Badge variant="needs-you">{whole.badge}</Badge>
@@ -57,17 +76,21 @@ export function PostRowsPane({
       ) : null}
       <ul className="flex flex-col">
         {rows.map((row) => (
-          <Row key={row.id} row={row} post={posts.find((post) => post.id === row.id)!} zone={zone} now={now} owner={owner} busy={busy !== null && busy === posts.find((post) => post.id === row.id)?.socialAccount?.id} onTryAgain={onTryAgain} onUpdate={onUpdate} />
+          <Row key={row.id} row={row} post={posts.find((post) => post.id === row.id)!} zone={zone} now={now} owner={owner} busy={busy !== null && busy === posts.find((post) => post.id === row.id)?.socialAccount?.id} onTryAgain={onTryAgain} />
         ))}
-        {addable.map((account) => (
-          <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t px-4 py-2.5 text-ink-secondary first:border-t-0">
-            <AccountName network={account.network} name={shownName(account)} />
-            <Badge variant="needs-you">Not in this post yet</Badge>
-            <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={busy === account.id || undefined} onClick={() => (busy === account.id ? undefined : onAdd(account))}>
-              {busy === account.id ? 'Adding…' : 'Add to this post'}
-            </Button>
-          </li>
-        ))}
+        {addable.map((account) => {
+          const add = addRow(posts, account.network, now);
+          return (
+            <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t px-4 py-2.5 text-ink-secondary first:border-t-0">
+              <AccountName network={account.network} name={shownName(account)} />
+              <Badge variant="needs-you">{add.words}</Badge>
+              <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={busy === account.id || undefined} onClick={() => (busy === account.id ? undefined : onAdd(account))}>
+                {busy === account.id ? add.busy : add.label}
+                <span className="sr-only">{`, ${shownName(account)}`}</span>
+              </Button>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -83,7 +106,7 @@ function AccountName({ network, name }: { network: Post['network']; name: string
   );
 }
 
-function Row({ row, post, zone, now, owner, busy, onTryAgain, onUpdate }: { row: AccountRow; post: Post; zone: string; now: number; owner: string | null; busy: boolean; onTryAgain: (post: Post) => void; onUpdate: () => void }) {
+function Row({ row, post, zone, now, owner, busy, onTryAgain }: { row: AccountRow; post: Post; zone: string; now: number; owner: string | null; busy: boolean; onTryAgain: (post: Post) => void }) {
   const [settling, setSettling] = useState(false);
   const going = useLeaving() && signsInOnItsPage(post.network);
   const rowRef = useRef<HTMLLIElement>(null);
@@ -97,12 +120,17 @@ function Row({ row, post, zone, now, owner, busy, onTryAgain, onUpdate }: { row:
     });
   };
   const { line, next } = row;
+  // Said after each button's label, for screen readers: two accounts can offer the same button.
+  const whose = <span className="sr-only">{`, ${row.name}`}</span>;
   return (
-    <li ref={rowRef} tabIndex={-1} data-post-id={post.id} className="flex flex-col gap-1 border-t px-4 py-2.5 text-ink-secondary outline-none first:border-t-0 focus-visible:ring-2 focus-visible:ring-ring">
+    // Focus shows as the page's own outline (docs/design-system.md), as everywhere.
+    <li ref={rowRef} tabIndex={-1} data-post-id={post.id} data-account-id={post.socialAccount?.id} className="flex flex-col gap-1 border-t px-4 py-2.5 text-ink-secondary first:border-t-0">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <AccountName network={row.network} name={row.name} />
-        {/* The first time this screen shows the post's time, so it names the city (docs/ui-copy.md rule 9). */}
-        {post.state === 'scheduled' ? <Badge variant="scheduled">{`Scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}`}</Badge> : <StateBadge state={post.state} needsYou={needsYou(post)} />}
+        <StateBadge state={post.state} needsYou={needsYou(post)} />
+        {/* The composer's fields show the first waiting post's time; a row shows its own only when it differs. */}
+        {row.ownTime ? <span className="whitespace-nowrap">{whenWithCity(Date.parse(post.publishAt), zone, now)}</span> : null}
+        {row.edited ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
         {post.state === 'posted' ? <span>{whenWithCity(Date.parse(post.postedAt ?? post.publishAt), zone, now)}</span> : null}
         {post.state === 'on_hold' ? <span className="whitespace-nowrap">{whenWithCity(Date.parse(post.publishAt), zone, now)}</span> : null}
         {line.link ? (
@@ -119,27 +147,26 @@ function Row({ row, post, zone, now, owner, busy, onTryAgain, onUpdate }: { row:
           {line.action ? (
             <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={going || undefined} onClick={() => openConnectForm(line.action ? line.action.accountId : null)}>
               {going ? leavingWords(post.network) : line.action.label}
+              {whose}
             </Button>
           ) : null}
           {next?.kind === 'try_again' ? (
             <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={busy || undefined} onClick={() => (busy ? undefined : onTryAgain(post))}>
               {busy ? 'Posting…' : next.label}
+              {whose}
             </Button>
           ) : null}
           {next?.kind === 'settle' ? (
             <>
               <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={settling || undefined} onClick={() => settle(true)}>
                 {next.yes}
+                {whose}
               </Button>
               <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={settling || undefined} onClick={() => settle(false)}>
                 {next.no}
+                {whose}
               </Button>
             </>
-          ) : null}
-          {next?.kind === 'update' ? (
-            <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={onUpdate}>
-              {next.label}
-            </Button>
           ) : null}
         </div>
       ) : null}

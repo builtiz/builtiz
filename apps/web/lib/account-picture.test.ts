@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { forgetFailedPictures, pictureFailed, pictureKnownToFail, pictureOf, usablePicture } from './account-picture';
+import { forgetFailedPictures, pictureFailed, pictureKnownToFail, usablePicture } from './account-picture';
 
 afterEach(() => forgetFailedPictures());
 
@@ -38,25 +38,6 @@ describe('which picture address may be shown', () => {
     expect(usablePicture('https://name:secret@cdn.example.test/a.png')).toBeNull();
     expect(usablePicture('https://name@cdn.example.test/a.png')).toBeNull();
     expect(usablePicture(`https://cdn.example.test/${'a'.repeat(2100)}`)).toBeNull();
-  });
-});
-
-describe('the picture of a named social account', () => {
-  const accounts = [
-    { id: 'a', avatarUrl: 'https://cdn.example.test/a.png' },
-    { id: 'b', avatarUrl: 'http://cdn.example.test/b.png' },
-    { id: 'c', avatarUrl: null },
-  ];
-
-  it('is the usable address of that account in the list', () => {
-    expect(pictureOf(accounts, 'a')).toBe('https://cdn.example.test/a.png');
-  });
-
-  it('is nothing for an account with no usable address, one not listed, or the test network', () => {
-    expect(pictureOf(accounts, 'b')).toBeNull();
-    expect(pictureOf(accounts, 'c')).toBeNull();
-    expect(pictureOf(accounts, 'z')).toBeNull();
-    expect(pictureOf(accounts, null)).toBeNull();
   });
 });
 

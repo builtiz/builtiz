@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SocialAccount } from '@builtiz/contracts';
-import { chipStates, createAccountChoice, dropChoice, lockedChipWords, startingChoice, toggled, type ChoiceDeps } from './post-targets';
+import { chipPostWords, chipStates, createAccountChoice, dropChoice, lockedChipWords, startingChoice, takenOffWords, toggled, type ChoiceDeps } from './post-targets';
 
 const account = (id: string, more: Partial<SocialAccount> = {}): Pick<SocialAccount, 'id' | 'state'> => ({ id, state: 'connected', ...more });
 const SKY = account('sky');
 const LINKED = account('linked');
 const WAITING = account('waiting', { state: 'needs_reconnecting' });
 const GONE = account('gone', { state: 'disconnected' });
+// Needing reconnecting, so never chosen for the person: a draft opened on them starts with nothing chosen.
+const SKY_HELD = account('sky', { state: 'needs_reconnecting' });
+const LINKED_HELD = account('linked', { state: 'needs_reconnecting' });
 
 describe("where a draft starts: the accounts it is set to post on", () => {
   it("a saved draft shows its own set, oldest choice first, leaving out disconnected and unknown accounts", () => {
@@ -17,19 +20,21 @@ describe("where a draft starts: the accounts it is set to post on", () => {
     expect(startingChoice({ saved: ['waiting'], last: [], accounts: [SKY, WAITING] })).toEqual(['waiting']);
   });
 
-  it("a saved draft cleared by the person stays empty", () => {
-    expect(startingChoice({ saved: [], last: ['sky'], accounts: [SKY] })).toEqual([]);
+  it('a saved draft with no set (written before posts could go to several accounts, or every chip unticked) starts like a new one', () => {
+    expect(startingChoice({ saved: [], last: ['sky'], accounts: [SKY, LINKED] })).toEqual(['sky']);
+    expect(startingChoice({ saved: [], last: [], accounts: [SKY, LINKED] })).toEqual(['sky', 'linked']);
   });
 
   it('a new draft starts with the set chosen last, as it can still be chosen', () => {
     expect(startingChoice({ saved: null, last: ['linked', 'gone', 'sky'], accounts: [SKY, LINKED, GONE] })).toEqual(['linked', 'sky']);
   });
 
-  it('a new draft with nothing chosen before, and one connected account, is set to post on it', () => {
+  it('a new draft with nothing chosen before is set to post on every connected account: writing once for all is the usual case', () => {
     expect(startingChoice({ saved: null, last: [], accounts: [SKY, GONE] })).toEqual(['sky']);
     expect(startingChoice({ saved: null, last: ['gone'], accounts: [SKY, GONE] })).toEqual(['sky']);
-    // Two connected: the person chooses.
-    expect(startingChoice({ saved: null, last: [], accounts: [SKY, LINKED] })).toEqual([]);
+    expect(startingChoice({ saved: null, last: [], accounts: [SKY, LINKED] })).toEqual(['sky', 'linked']);
+    // One that needs reconnecting is not chosen for the person: its post would wait on hold.
+    expect(startingChoice({ saved: null, last: [], accounts: [SKY, WAITING] })).toEqual(['sky']);
     // None connected: the test network, as today.
     expect(startingChoice({ saved: null, last: [], accounts: [] })).toEqual([]);
   });
@@ -91,19 +96,20 @@ describe('choosing accounts for a saved draft', () => {
     expect(sent).toEqual([]);
   });
 
-  it('Clear empties the choice and sends it', async () => {
+  it('unticking every chip sends the empty set, but a new draft still starts where the person last chose something', async () => {
     const { choice, sent, remembered } = setUp();
     choice.open({ draftId: 'd1', saved: ['sky', 'linked'], last: [], accounts: [SKY, LINKED] });
-    choice.clear();
+    choice.toggle('sky');
+    choice.toggle('linked');
     expect(choice.chosen()).toEqual([]);
     await settle(500);
     expect(sent).toEqual([{ draftId: 'd1', ids: [] }]);
-    expect(remembered.at(-1)).toEqual([]);
+    expect(remembered.at(-1)).toEqual(['linked']);
   });
 
   it('a send that fails is tried again by itself, and the chips keep the choice', async () => {
     const { choice, sent, failNextSend } = setUp();
-    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY] });
+    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY_HELD] });
     failNextSend();
     choice.toggle('sky');
     await settle(500);
@@ -123,7 +129,7 @@ describe('choosing accounts for a saved draft', () => {
         if (calls.length === 1) await new Promise<void>((resolve) => (release = resolve));
       }),
     });
-    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY, LINKED] });
+    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY_HELD, LINKED_HELD] });
     choice.toggle('sky');
     await settle(500);
     choice.toggle('linked');
@@ -136,7 +142,7 @@ describe('choosing accounts for a saved draft', () => {
 
   it('flush sends at once what waits, so Schedule never reads an older set', async () => {
     const { choice, sent } = setUp();
-    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY] });
+    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY_HELD] });
     choice.toggle('sky');
     await choice.flush();
     expect(sent).toEqual([{ draftId: 'd1', ids: ['sky'] }]);
@@ -176,7 +182,7 @@ describe('choosing accounts for a new draft', () => {
     const { choice } = setUp();
     const heard = vi.fn();
     choice.subscribe(heard);
-    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY] });
+    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY_HELD] });
     choice.toggle('sky');
     expect(heard).toHaveBeenCalledTimes(2);
   });
@@ -214,11 +220,24 @@ describe('where a dropped draft goes', () => {
   it('its own set, else the set chosen last', () => {
     expect(dropChoice(['b'], ['a'], accounts).map((one) => one.id)).toEqual(['b']);
     expect(dropChoice([], ['a', 'c'], accounts).map((one) => one.id)).toEqual(['a']);
+    expect(dropChoice([], [], accounts).map((one) => one.id)).toEqual(['a', 'b']);
   });
 });
 
-describe('a locked chip, pressed', () => {
-  it('says why it stays and how to take it off', () => {
-    expect(lockedChipWords('LinkedIn')).toBe('LinkedIn already has this post. To take it off, move the post to drafts.');
+describe('a chip whose account already has this post', () => {
+  it('takes a waiting post off with Undo, and says what is true of one that started', () => {
+    expect(takenOffWords('LinkedIn')).toBe('This post will not go to LinkedIn.');
+    expect(lockedChipWords('LinkedIn', 'posted')).toBe('This post is already on LinkedIn.');
+    expect(lockedChipWords('LinkedIn', 'posting')).toBe('LinkedIn is posting this now.');
+    expect(chipPostWords('scheduled')).toBe('scheduled, press to take it off');
+    expect(chipPostWords('posted')).toBe('posted');
+  });
+
+  it('carries the state of its post', () => {
+    const chips = chipStates([account('a'), account('b')], ['b'], [{ state: 'scheduled', socialAccount: { id: 'a' } }]);
+    expect(chips.map((chip) => [chip.account.id, chip.pressed, chip.locked, chip.postState])).toEqual([
+      ['a', true, true, 'scheduled'],
+      ['b', true, false, null],
+    ]);
   });
 });

@@ -1,6 +1,6 @@
 import type { Draft, Post, PostSummary } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { createMoveGuard, droppedPlan, guardedMove, movePost, NO_ANSWER, readDroppedDraft, scheduleDropped, STILL_MOVING, targetsChanged, undoMove, type MoveScreen } from './calendar-moves';
+import { createMoveGuard, droppedPlan, droppedWords, guardedMove, movePost, NO_ANSWER, readDroppedDraft, scheduleDropped, STILL_MOVING, targetsChanged, undoMove, type MoveScreen } from './calendar-moves';
 import type { ActionApi, ActionDeps } from './schedule-actions';
 import { TIME_PASSED } from './schedule-times';
 
@@ -176,7 +176,24 @@ describe('a draft dropped on the Calendar', () => {
     const result = await readDroppedDraft(async () => draft({ text: 'x'.repeat(301) }), async () => undefined, 'd2', () => ({ chosen: [SKY, LINKED], connected: 2 }));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(droppedPlan(result.value)).toEqual({ targets: [LINKED], left: [{ account: SKY, reason: 'Not scheduled: 1 character over on Bluesky' }], testNetwork: false });
+    expect(droppedPlan(result.value)).toEqual({ targets: [LINKED], left: [{ account: SKY, reason: 'Bluesky is 1 character over, so this will not post there.' }], testNetwork: false, blocked: false });
+  });
+
+  it('when every chosen account is over its limit, nothing can be scheduled: the dialog says why instead of offering the press', () => {
+    const plan = droppedPlan(shown({ chosen: [SKY], connected: 1, text: 'x'.repeat(301) }));
+    expect(plan).toEqual({ targets: [], left: [{ account: SKY, reason: 'Bluesky is 1 character over, so this will not post there.' }], testNetwork: false, blocked: true });
+    expect(droppedPlan(shown()).blocked).toBe(false);
+  });
+
+  it('shows the words each network will post: the shared words, and each network that has its own', () => {
+    // The test network, or every network on the shared words: the shared words alone.
+    expect(droppedWords(shown(), [])).toEqual({ shared: 'Words', own: [] });
+    expect(droppedWords(shown({ chosen: [SKY] }), [SKY])).toEqual({ shared: 'Words', own: [] });
+    // LinkedIn has its own words: both, since Bluesky posts the shared ones.
+    const both = shown({ chosen: [SKY, LINKED], versions: { linkedin: 'Longer words' } });
+    expect(droppedWords(both, [SKY, LINKED])).toEqual({ shared: 'Words', own: [{ network: 'linkedin', text: 'Longer words' }] });
+    // Only LinkedIn, with its own words: the shared words are not posted anywhere, so they are not shown.
+    expect(droppedWords(both, [LINKED])).toEqual({ shared: null, own: [{ network: 'linkedin', text: 'Longer words' }] });
   });
 
   it('schedules the revision the dialog showed, on what fits, and shows the API sentence when it changed elsewhere', async () => {

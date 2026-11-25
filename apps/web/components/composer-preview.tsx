@@ -59,7 +59,7 @@ export function PostPreviews({ items }: { items: PreviewItem[] }) {
                 {preview.folded ? <span className="text-ink-secondary">…see more</span> : null}
                 {preview.cut ? (
                   <>
-                    <span className="sr-only">{` ${network} does not show the rest: `}</span>
+                    <span className="sr-only">{` Over the ${network} limit, not posted: `}</span>
                     <span className="rounded-xs bg-not-posted text-not-posted-foreground line-through">{preview.cut}</span>
                   </>
                 ) : null}

@@ -20,7 +20,7 @@ import { useSocialAccounts } from '../lib/social-accounts-store';
 import { aheadGroup, pastGroup, rowWords, zoneSentence } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
 import { EmptyState } from './empty-state';
-import { PostNetwork } from './network-mark';
+import { moreName, NetworkMarks } from './network-mark';
 import { Notice } from './notice';
 import { StateBadge } from './post-state';
 import { ScheduleSheet } from './schedule-sheet-lazy';
@@ -43,7 +43,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
   const ref = useRef<HTMLUListElement>(null);
   const [keyRow, setKeyRow] = useState<string | null>(null);
   const [moving, setMoving] = useState<PostSummary[] | null>(null);
-  /** The row whose "…" opened Change time: the keyboard goes back to that button when the sheet closes. */
+  /** A post of the row whose "…" opened Change time: the keyboard goes back to that row's button when the sheet closes. Its row's key holds the time, so the post finds it after a change. */
   const movedFrom = useRef<string | null>(null);
   // One row per post as people see it, with a mark per account; it splits when times or states differ (lib/post-groups.ts).
   const groups = useMemo(() => groupRows(posts), [posts]);
@@ -188,6 +188,8 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
               const before = groups[index - 1]?.rows[0];
               const startsGroup = !before || groupOf(before) !== group;
               const open = post.draftId === openDraftId;
+              // A draft split into several rows: each is highlighted, and the first is the one marked as open.
+              const current = open && groups.find((other) => other.draftId === post.draftId) === item;
               const inTabOrder = item.key === tabRow ? 0 : -1;
               const actions = rowActions(post.state);
               const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
@@ -208,7 +210,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     data-post-id={post.id}
                     data-post-ids={rows.map((row) => row.id).join(' ')}
                     tabIndex={inTabOrder}
-                    aria-current={open ? 'page' : undefined}
+                    aria-current={current ? 'page' : undefined}
                     onFocus={() => setKeyRow(item.key)}
                     className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
                   >
@@ -220,10 +222,8 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     <span className="mt-1 flex flex-wrap items-center gap-1.5">
                       <StateBadge state={post.state} needsYou={needsYou(post)} />
                       {changedHere ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
-                      {/* One mark and name per account: the post goes to each. */}
-                      {rows.map((row) => (
-                        <PostNetwork key={row.id} post={row} />
-                      ))}
+                      {/* One mark and name per account: the post goes to each. Three at most, then "+N"; all are said and on hover. */}
+                      <NetworkMarks posts={rows} max={3} named />
                     </span>
                     {notes.map((note) => (
                       <span key={note} className="text-xs text-ink-secondary">
@@ -239,7 +239,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                           size="icon"
                           tabIndex={inTabOrder}
                           data-row-menu={item.key}
-                          aria-label={`More for ${post.title || post.excerpt || 'Untitled post'}`}
+                          aria-label={moreName(post.title || post.excerpt || 'Untitled post', item)}
                           className="mt-1.5 self-start pointer-coarse:size-11"
                         >
                           <Ellipsis aria-hidden="true" />
@@ -254,7 +254,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                         ) : null}
                         {actions.includes('change_time') ? <DropdownMenuItem
                             onSelect={() => {
-                              movedFrom.current = item.key;
+                              movedFrom.current = post.id;
                               setMoving(rows);
                             }}
                           >
@@ -288,7 +288,8 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           onConfirm={confirmMove}
           onCloseAutoFocus={(event) => {
             // After a change the row may have moved: the keyboard follows it. Else back to its menu button.
-            const back = ref.current?.querySelector<HTMLElement>(`[data-row-menu="${movedFrom.current}"]`);
+            const id = movedFrom.current;
+            const back = id ? ref.current?.querySelector(`[data-post-ids~="${CSS.escape(id)}"]`)?.closest('li')?.querySelector<HTMLElement>('[data-row-menu]') : null;
             if (!back) return;
             event.preventDefault();
             back.focus();

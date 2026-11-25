@@ -217,7 +217,7 @@ export function CalendarScreen() {
     const result = await scheduleDropped(actionsFor(owner), asked.draft, asked.at);
     if (!result.ok) return say(result.message);
     if (result.value.existed) alreadyScheduledAll(result.value.posts, owner);
-    else scheduledAll(result.value.made, result.value.posts, accountZone, owner);
+    else scheduledAll(result.value.made, result.value.posts, accountZone, owner, { left: result.value.left });
     scheduledFromDrop.current = result.value.made[0]?.id ?? null;
     setDropping((open) => (open && open.at === asked.at ? null : open));
   }, [dropping, zone.account, zone.saved]);

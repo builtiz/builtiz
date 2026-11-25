@@ -15,6 +15,7 @@ import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
 import { $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, type EditorState } from 'lexical';
 import { useCallback } from 'react';
+import { $plainText } from '../lib/editor-text';
 
 /**
  * Where a post's text is written, everywhere in the product. The text is
@@ -69,8 +70,8 @@ export function PostEditor({
 }) {
   const report = useCallback(
     (state: EditorState) => {
-      // In plain text the whole post is one paragraph, so this is the text exactly as typed, new lines included.
-      state.read(() => onChange($getRoot().getTextContent()));
+      // The text exactly as typed, new lines included, also when words past a limit are marked (lib/editor-text.ts).
+      state.read(() => onChange($plainText()));
     },
     [onChange],
   );

@@ -68,3 +68,39 @@ export function PostNetwork({ post, compact }: { post: Place; compact?: boolean 
     </span>
   );
 }
+
+/** The "…" button's name of a post: a draft split into several items names the accounts of this one, so no two read the same. */
+export function moreName(name: string, item: { rows: readonly Place[]; split: boolean }): string {
+  return item.split ? `More for ${name} on ${item.rows.map(placeWords).join(' and ')}` : `More for ${name}`;
+}
+
+/**
+ * Where a post on several accounts goes, in a little room: at most `max` marks, then "+N" for the rest. Every
+ * account is said for screen readers, apart (", "), and every account is in the title on hover. `named` shows each
+ * shown mark with its account's @name, as a list row does; else marks only, as a Calendar block does.
+ */
+export function NetworkMarks({ posts, max, named }: { posts: readonly Place[]; max: number; named?: boolean }) {
+  const all = posts.map(placeWords);
+  const shown = posts.length > max ? posts.slice(0, max) : posts;
+  const more = posts.length - shown.length;
+  return (
+    <span title={all.join('\n')} className={`inline-flex min-w-0 items-center ${named ? 'gap-1.5 text-xs text-ink-secondary' : 'shrink-0 gap-0.5'}`}>
+      <span className="sr-only">{` ${all.join(', ')}. `}</span>
+      {shown.map((post, index) =>
+        named ? (
+          <span key={index} aria-hidden="true" className="inline-flex min-w-0 items-center gap-1">
+            <NetworkIcon network={post.network} />
+            <span className="truncate">{post.socialAccount ? shownName(post.socialAccount) : RULES[post.network].name}</span>
+          </span>
+        ) : (
+          <NetworkIcon key={index} network={post.network} />
+        ),
+      )}
+      {more > 0 ? (
+        <span aria-hidden="true" className="shrink-0 text-xs font-semibold tabular-nums">
+          {`+${more}`}
+        </span>
+      ) : null}
+    </span>
+  );
+}

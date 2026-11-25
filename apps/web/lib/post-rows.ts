@@ -7,14 +7,14 @@
 import type { DraftVersions, MovedToDrafts, Post, UpdatedPosts } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver } from './draft-saver';
-import { tryAgainLabel, type ActionApi, type ActionDeps, type Result } from './schedule-actions';
+import { addToPostWhen, tryAgainLabel, type ActionApi, type ActionDeps, type Result } from './schedule-actions';
 import { refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
 import { wordsFor } from './network-words';
 import { heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
 
 /** The next step a row offers, beside the state words and any Reconnect or link of its line. */
-export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | { kind: 'update'; label: 'Update post' } | null;
+export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | null;
 
 export interface AccountRow {
   /** The post's id. */
@@ -28,31 +28,66 @@ export interface AccountRow {
   next: RowNext;
   /** Under "Try again": the networks that posted already, which trying again does not post a second time. */
   note: string | null;
+  /** A waiting post whose draft has words it lacks: the row says so ("Edited · post not updated"); the composer's one Update post puts them in. */
+  edited: boolean;
+  /** A waiting post at another time than the first waiting post (whose time the fields show): the row shows its own time. */
+  ownTime: boolean;
 }
 
-/** The names of the networks of some posts, once each: "Bluesky", "Bluesky and LinkedIn". */
-function networkNames(posts: readonly Pick<Post, 'network'>[]): string {
-  const names = [...new Set(posts.map((post) => RULES[post.network].name))];
-  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+type Named = Pick<Post, 'network' | 'socialAccount'>;
+
+/** A list in words: "A", "A and B", "A, B and C". */
+function listWords(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
+
+const accountKey = (post: Named) => post.socialAccount?.id ?? `network-${post.network}`;
+
+/**
+ * Where some posts are, once each: the network's name, and the account in brackets when the post has another
+ * account on the same network (`all`: every post of the draft that is known), as `targetNames` names a press:
+ * "Bluesky", "Bluesky (@a) and Bluesky (@b)".
+ */
+function accountNames(posts: readonly Named[], all: readonly Named[] = posts): string {
+  const shared = (post: Named) => new Set([...all, ...posts].filter((other) => other.network === post.network).map(accountKey)).size > 1;
+  return listWords([...new Set(posts.map((post) => (shared(post) && post.socialAccount ? `${RULES[post.network].name} (${shownName(post.socialAccount)})` : RULES[post.network].name)))]);
+}
+
+/** How many accounts some posts are on: a sentence says "its post" for one and "their posts" for more. */
+const accountCount = (posts: readonly Named[]) => new Set(posts.map(accountKey)).size;
 
 const hasStarted = (post: Pick<Post, 'state'>) => post.state === 'posted' || post.state === 'posting' || post.state === 'checking';
 const notPosted = (post: Pick<Post, 'state'>) => post.state === 'failed' || post.state === 'on_hold';
 
-/** True when a row offers "Try again": a failed post, or one on hold whose account is connected again. */
-const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount'>) => post.state === 'failed' || heldPastItsTime(post);
+/**
+ * True when a row offers "Try again": a failed post, or one on hold whose account is connected again. Never on a
+ * post with no social account (the test network): there is no account to post it on.
+ */
+const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount'>) => post.socialAccount !== null && (post.state === 'failed' || heldPastItsTime(post));
 
 /** One row per live post of the draft, oldest first, as the API answers them. */
 export function postRows(posts: readonly Post[], when?: { zone: string; now: number }): AccountRow[] {
+  const firstTime = posts.find((post) => post.state === 'scheduled')?.publishAt ?? null;
   return posts.map((post) => {
     const line = postLine(post, when);
     let next: RowNext = null;
     if (offersTryAgain(post)) next = { kind: 'try_again', label: tryAgainLabel(post.network) };
     else if (unclear(post) && line.settle) next = { kind: 'settle', ...line.settle };
-    else if (post.state === 'scheduled' && post.changed) next = { kind: 'update', label: 'Update post' };
-    const started = next?.kind === 'try_again' ? posts.filter((other) => other.id !== post.id && other.network !== post.network && hasStarted(other)) : [];
-    const note = started.length === 0 ? null : started.length === 1 || new Set(started.map((other) => other.network)).size === 1 ? `The ${networkNames(started)} post will not be posted again.` : `The ${networkNames(started)} posts will not be posted again.`;
-    return { id: post.id, network: post.network, name: post.socialAccount ? shownName(post.socialAccount) : RULES.test.name, state: post.state, line, next, note };
+    const started = next?.kind === 'try_again' ? posts.filter((other) => other.id !== post.id && hasStarted(other)) : [];
+    const note = started.length === 0 ? null : accountCount(started) === 1 ? `The ${accountNames(started, posts)} post will not be posted again.` : `The ${accountNames(started, posts)} posts will not be posted again.`;
+    const waiting = post.state === 'scheduled';
+    return {
+      id: post.id,
+      network: post.network,
+      name: post.socialAccount ? shownName(post.socialAccount) : RULES.test.name,
+      state: post.state,
+      line,
+      next,
+      note,
+      edited: waiting && post.changed,
+      ownTime: waiting && firstTime !== null && Date.parse(post.publishAt) !== Date.parse(firstTime),
+    };
   });
 }
 
@@ -60,11 +95,21 @@ export function postRows(posts: readonly Post[], when?: { zone: string; now: num
  * The line for the whole post: "Partly posted", with the outcome sentence, when some accounts posted and some did
  * not. Nothing of its own otherwise: the rows say it.
  */
-export function wholeLine(posts: readonly Pick<Post, 'state' | 'network'>[]): { badge: 'Partly posted' | null; words: string | null } {
+export function wholeLine(posts: readonly Pick<Post, 'state' | 'network' | 'socialAccount'>[]): { badge: 'Partly posted' | null; words: string | null } {
   const posted = posts.filter((post) => post.state === 'posted');
   const missed = posts.filter(notPosted);
   if (posted.length === 0 || missed.length === 0) return { badge: null, words: null };
-  return { badge: 'Partly posted', words: `Posted on ${networkNames(posted)}. Not posted on ${networkNames(missed)}.` };
+  return { badge: 'Partly posted', words: `Posted on ${accountNames(posted, posts)}. Not posted on ${accountNames(missed, posts)}.` };
+}
+
+/**
+ * A chosen account with no post of this draft yet, as its row offers it: posted at once when no post of the draft
+ * still waits (`addToPostWhen` answers 'now'), so the button says so; else scheduled at the waiting post's time.
+ */
+export function addRow(posts: readonly Pick<Post, 'state' | 'publishAt'>[], network: PostNetwork, now: number): { words: string; label: string; busy: string; at: number | 'now' } {
+  const at = addToPostWhen(posts, now);
+  const name = RULES[network].name;
+  return at === 'now' ? { words: 'Not posted on this account', label: `Post now on ${name}`, busy: 'Posting…', at } : { words: 'Not scheduled on this account', label: `Schedule on ${name}`, busy: 'Scheduling…', at };
 }
 
 /** What acts on the whole post: the drafts calls for every account at once, and the per-post calls behind them. */
@@ -88,25 +133,52 @@ export async function moveWholeToDrafts(deps: WholePostDeps, draftId: string): P
   }
 }
 
-/** The posts that had started, so stayed as they were, named in one sentence. `what`: what they keep. */
-export function keptWords(kept: readonly Pick<Post, 'network'>[], what: 'words' | 'time'): string | null {
-  if (kept.length === 0) return null;
-  const one = kept.length === 1 || new Set(kept.map((post) => post.network)).size === 1;
-  return one ? `The ${networkNames(kept)} post had already started, so it keeps its ${what}.` : `The ${networkNames(kept)} posts had already started, so they keep their ${what}.`;
+type Stayed = Pick<Post, 'network' | 'socialAccount' | 'state'>;
+
+/** What became of the posts that stayed, by why they stayed: one phrase for one post and one for more. */
+type StayedTail = (why: 'posting' | 'posted' | 'failed' | 'other') => [one: string, many: string];
+
+/**
+ * The posts an action on the whole post left as they were, said by why, one sentence each: still posting, posted
+ * already, did not post (failed), or anything else (on hold). `all`: every post of the draft that is known, so two
+ * accounts on one network are told apart.
+ */
+function stayedWords(stayed: readonly Stayed[], all: readonly Named[], tail: StayedTail): string | null {
+  const groups = [
+    { why: 'posting' as const, posts: stayed.filter((post) => post.state === 'posting' || post.state === 'checking'), lead: (names: string, one: boolean) => `${names} ${one ? 'was' : 'were'} already posting, so` },
+    { why: 'posted' as const, posts: stayed.filter((post) => post.state === 'posted'), lead: (names: string) => `${names} already posted it, so` },
+    { why: 'failed' as const, posts: stayed.filter((post) => post.state === 'failed'), lead: (names: string) => `${names} did not post, so` },
+    { why: 'other' as const, posts: stayed.filter((post) => post.state === 'scheduled' || post.state === 'on_hold'), lead: (names: string, one: boolean) => `The ${one ? 'post' : 'posts'} on ${names}` },
+  ];
+  const sentences = groups.flatMap(({ why, posts, lead }) => {
+    if (posts.length === 0) return [];
+    const one = accountCount(posts) === 1;
+    const [single, more] = tail(why);
+    const names = accountNames(posts, [...all, ...stayed]);
+    return why === 'other' ? [`${lead(names, one)} ${one ? single : more}.`] : [`${lead(names, one)} ${one ? `its post ${single}` : `their posts ${more}`}.`];
+  });
+  return sentences.length === 0 ? null : sentences.join(' ');
 }
 
-/** The message after Move to drafts for the whole post, with Undo. */
-export function movedWholeWords(moved: MovedToDrafts): string {
-  if (moved.kept.length === 0) return 'Moved to drafts.';
-  const one = moved.kept.length === 1 || new Set(moved.kept.map((post) => post.network)).size === 1;
-  return one ? `Moved to drafts. The ${networkNames(moved.kept)} post had already started, so it stays.` : `Moved to drafts. The ${networkNames(moved.kept)} posts had already started, so they stay.`;
+/** The posts that stayed as they were, named by why. `what`: what they keep. `all`: every post of the draft that is known. */
+export function keptWords(kept: readonly Stayed[], what: 'words' | 'time', all: readonly Named[] = kept): string | null {
+  return stayedWords(kept, all, () => [`keeps its ${what}`, `keep their ${what}`]);
 }
+
+/** The message after Move to drafts for the whole post, with Undo. `all`: every post of the draft that is known. */
+export function movedWholeWords(moved: MovedToDrafts, all: readonly Named[] = moved.kept): string {
+  const rest = stayedWords(moved.kept, all, (why) => (why === 'failed' ? ['stays in Failed', 'stay in Failed'] : ['was not moved', 'were not moved']));
+  return rest ? `Moved to drafts. ${rest}` : 'Moved to drafts.';
+}
+
+/** Said when an Undo could put back only some of the accounts. */
+export const UNDO_NOT_EVERY_ACCOUNT = "Builtiz couldn't undo this for every account. Open the post to schedule the ones that are missing.";
 
 /** Undo of Move to drafts for the whole post: each post that moved comes back. */
 export async function undoWholeMove(deps: WholePostDeps, canceled: readonly string[]): Promise<{ restored: Post[]; problem: string | null }> {
   const answers = await Promise.allSettled(canceled.map((id) => deps.api.restore(id)));
   const restored = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
-  return { restored, problem: restored.length === canceled.length ? null : "Builtiz couldn't undo this on every network. Open the post and schedule it again there." };
+  return { restored, problem: restored.length === canceled.length ? null : UNDO_NOT_EVERY_ACCOUNT };
 }
 
 /** Update post for the whole post: what was typed is saved first; then every post still scheduled takes its network's words. */
@@ -129,36 +201,61 @@ export interface MovedPost {
   from: string;
 }
 
+/** A waiting post the API refused to move (or did not answer for), with the API's own sentence. */
+export interface RefusedPost<T> {
+  post: T;
+  sentence: string;
+}
+
 /**
  * Change time for the whole post (the pane, or a Calendar block dragged): every account still waiting moves, each
- * only from the time the person saw (the API refuses a post that moved meanwhile). Accounts that had started, or
- * that the API refused, stay, and are named (`keptWords`). Undo is per post (`undoWholeTime`).
+ * only from the time the person saw (the API refuses a post that moved meanwhile). Accounts that were not waiting
+ * stay, and are named by why (`keptWords`); accounts the API refused are kept apart, with its sentence
+ * (`refusedWords`). `problem`: the first refusal's sentence, for when nothing moved. Undo is per post (`undoWholeTime`).
  */
-export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'publishAt' | 'network'>>(deps: WholePostDeps, posts: readonly T[], at: number): Promise<{ moved: MovedPost[]; stayed: T[]; problem: string | null }> {
+export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'publishAt' | 'network' | 'socialAccount'>>(
+  deps: WholePostDeps,
+  posts: readonly T[],
+  at: number,
+): Promise<{ moved: MovedPost[]; stayed: T[]; refused: RefusedPost<T>[]; problem: string | null }> {
   const time = refuseTime(at, deps.now());
-  if (time) return { moved: [], stayed: [], problem: time };
+  if (time) return { moved: [], stayed: [], refused: [], problem: time };
   const waiting = posts.filter((post) => post.state === 'scheduled');
   const stayed = posts.filter((post) => post.state !== 'scheduled');
   const publishAt = new Date(at).toISOString();
   const answers = await Promise.allSettled(waiting.map((post) => deps.api.changeTime(post.id, publishAt, post.publishAt)));
   const moved: MovedPost[] = [];
-  let problem: string | null = null;
+  const refused: RefusedPost<T>[] = [];
   answers.forEach((answer, index) => {
     const before = waiting[index]!;
     if (answer.status === 'fulfilled') moved.push({ post: answer.value, from: before.publishAt });
-    else {
-      stayed.push(before);
-      problem ??= deps.sentenceOf(answer.reason, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`);
-    }
+    else refused.push({ post: before, sentence: deps.sentenceOf(answer.reason, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) });
   });
-  return { moved, stayed, problem };
+  return { moved, stayed, refused, problem: refused[0]?.sentence ?? null };
+}
+
+/**
+ * The accounts Change time could not move while others moved: "Bluesky was not moved. {the API's sentence}", one
+ * sentence per reason. The API's "Nothing was changed." is left out: the other accounts did change.
+ */
+export function refusedWords(refused: readonly RefusedPost<Named>[], all: readonly Named[]): string | null {
+  if (refused.length === 0) return null;
+  const reasons = [...new Set(refused.map((one) => one.sentence))];
+  return reasons
+    .map((sentence) => {
+      const posts = refused.filter((one) => one.sentence === sentence).map((one) => one.post);
+      const rest = sentence.replace(/\s*Nothing was changed\.\s*/, ' ').trim();
+      const head = `${accountNames(posts, [...all, ...posts])} ${accountCount(posts) === 1 ? 'was' : 'were'} not moved.`;
+      return rest ? `${head} ${rest}` : head;
+    })
+    .join(' ');
 }
 
 /** Undo of Change time for the whole post: each post moves back, only while it is still at the time it was moved to. */
 export async function undoWholeTime(deps: WholePostDeps, moved: readonly MovedPost[]): Promise<{ back: Post[]; problem: string | null }> {
   const answers = await Promise.allSettled(moved.map(({ post, from }) => deps.api.changeTime(post.id, from, post.publishAt)));
   const back = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
-  return { back, problem: back.length === moved.length ? null : "Builtiz couldn't move every network back. Check the post's time." };
+  return { back, problem: back.length === moved.length ? null : "Builtiz couldn't change the time back on every account. Open the post to check each time." };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -217,8 +314,8 @@ export function wholePane(draft: PaneDraft): WholePane {
     : posts.some((post) => post.state === 'on_hold')
       ? 'This post is on hold with its earlier text. Your changes are not in it.'
       : posts.some((post) => post.state === 'posted')
-        ? 'The earlier version was posted. Your changes were not.'
-        : 'Builtiz is posting the earlier version. Your changes were not added.';
+        ? 'The earlier text was posted. Your changes were not.'
+        : 'Builtiz is posting the earlier text. Your changes were not added.';
   return { mode: live ? 'none' : 'schedule', editable, text: first.text, unposted, copy: differs, waiting, changed, publishAt };
 }
 
@@ -246,13 +343,8 @@ export function wholeLeavingOffer(
   return revision === null && time === null ? null : { draftId: draft.id, revision, time };
 }
 
-/** The accounts named in a list of posts' networks: "Bluesky", "Bluesky and LinkedIn". */
-export function postNames(posts: readonly Pick<Post, 'network'>[]): string {
-  return networkNames(posts);
-}
-
 /** The line over posts about to be posted (their time is here, or Post now was pressed): on which networks, and whether the line offers "Don't post". */
-export function aboutToPostAll(posts: readonly Pick<Post, 'network'>[], messageShown: boolean): { words: string; stop: boolean } {
+export function aboutToPostAll(posts: readonly Named[], messageShown: boolean): { words: string; stop: boolean } {
   const social = posts.filter((post) => post.network !== 'test');
-  return { words: social.length === 0 ? 'This will be posted in a few seconds.' : `Posting on ${networkNames(social)} in a few seconds.`, stop: !messageShown };
+  return { words: social.length === 0 ? 'This will be posted in a few seconds.' : `Posting on ${accountNames(social)} in a few seconds.`, stop: !messageShown };
 }

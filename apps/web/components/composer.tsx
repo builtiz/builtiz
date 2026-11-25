@@ -3,6 +3,7 @@
 import { caretAtEnd, typedBeforeCode } from '../lib/early-text';
 import { ArrowLeft, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
+import { toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { UNDO_SECONDS, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
@@ -12,7 +13,7 @@ import { useLeaving } from '../lib/network-sign-in-go';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { offerUndo } from '../lib/delete-draft';
 import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
 import { draftDeleted } from '../lib/drafts-store';
@@ -34,13 +35,14 @@ import {
   postingSoonAll,
   postNowMessageShown,
   scheduledAll,
+  takeAccountOff,
   undoAllAboutToPost,
   updateWholeShown,
   watchPost,
 } from '../lib/post-actions';
 import { aboutToPostAll, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates } from '../lib/post-targets';
-import { chosenNetworks, counterLine, counters, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
+import { chosenNetworks, counterLines, counters, FIT_AGAIN, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, type WordsTab } from '../lib/network-words';
 import { useNow } from '../lib/use-now';
 import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
 import { addToPostOffer, addToPostWhen, mainButton, msUntilSoon, nextTimerWait, postsMade, pressesMainButton, scheduleWhatFits, whatFits, type TargetAccount } from '../lib/schedule-actions';
@@ -147,7 +149,6 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const counted = counters(onTest ? ['test'] : networks, words);
   const pane = wholePane({ text, versions, posts });
   const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts });
-  const planNow = mainButton({ chosen: pressed, connected, draft: words, now: true, posts });
   const left = whatFits(pressed, words, posts).left;
   const addable = addToPostOffer(posts, pressed).filter((account): account is SocialAccount => 'avatarUrl' in account);
   /** What the press compares with: the accounts the chips showed. */
@@ -156,7 +157,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   // The words in the editor: the shared words, or one network's own (a version) in its tab.
   const [tab, setTab] = useState<WordsTab>('shared');
+  /** Set by "Write a … version", "Use the shared words again" and its Undo: the words that show next take the keyboard. Not by a tab press. */
+  const focusWords = useRef(false);
+  /** What the status under the words said last: a limit passed, or the words fitting again. */
+  const overSaid = useRef<string | null>(null);
+  /** The Undo of "Use the shared words again" acts on this draft's saver: it goes when the draft closes. */
+  const sharedAgainToast = useId();
+  useEffect(() => () => void toast.dismiss(sharedAgainToast), [sharedAgainToast, saver]);
   const tabs = wordsTabs(networks, words);
+  const lines = counterLines(counted, tabs.includes(tab) ? tab : 'shared');
   const activeTab: WordsTab = tabs.includes(tab) ? tab : 'shared';
   const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
 
@@ -239,8 +248,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // A failed post or one on hold on an account sent again is set aside by the API for the new one.
       const replaced = before.filter((post) => !isLive(post) && !all.some((one) => one.id === post.id)).map((post) => post.id);
       if (result.value.existed || made.length === 0) alreadyScheduledAll(all, owner);
-      else if (now) postingSoonAll(made, all, owner, { writeAnother, replaced });
-      else scheduledAll(made, all, accountZone, owner, { writeAnother, replaced });
+      else if (now) postingSoonAll(made, all, owner, { writeAnother, replaced, left: result.value.left });
+      else scheduledAll(made, all, accountZone, owner, { writeAnother, replaced, left: result.value.left });
       if (!only && made[0]) afterScheduling(made[0]);
       return null;
     },
@@ -260,6 +269,25 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (!panel) requestAnimationFrame(focusMain);
     },
     [focusMain, panel, press, scheduling],
+  );
+
+  /** A pressed chip whose account's post still waits: that account comes off this post, with Undo. */
+  const onTakeOff = useCallback(
+    (account: SocialAccount) => {
+      const post = saver.snapshot().posts.find((one) => one.socialAccount?.id === account.id && (one.state === 'scheduled' || one.state === 'on_hold'));
+      if (!post) return;
+      void takeAccountOff(post, RULES[account.network].name, owner, {
+        posts: () => saver.snapshot().posts,
+        setPosts: (list) => saver.setPosts(list),
+        unchoose: () => {
+          if (targets.choice.chosen().includes(account.id)) targets.choice.toggle(account.id);
+        },
+        choose: () => {
+          if (!targets.choice.chosen().includes(account.id)) targets.choice.toggle(account.id);
+        },
+      });
+    },
+    [owner, saver, targets.choice],
   );
 
   /** "Add to this post" or "Try again on LinkedIn": that one account alone. */
@@ -339,8 +367,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (copying) return;
     setActionProblem(null);
     setCopying(true);
-    const { title: words_, text: newer } = saver.snapshot();
-    const id = await copyToNewDraft({ title: words_, text: newer }, owner);
+    const { title: words_, text: newer, versions: own } = saver.snapshot();
+    const id = await copyToNewDraft({ title: words_, text: newer, versions: own }, owner);
     setCopying(false);
     if (!id) return setActionProblem("Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again.");
     // Over the Calendar the copy opens in the same panel.
@@ -363,6 +391,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     (network: SocialNetwork) => {
       const snap = saver.snapshot();
       saver.change({ versions: writeVersion(network, snap) });
+      focusWords.current = true;
       setTab(network);
     },
     [saver],
@@ -374,20 +403,23 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const { versions: rest, removed } = withoutVersion(network, saver.snapshot().versions);
       if (removed === null) return;
       saver.change({ versions: rest });
+      focusWords.current = true;
       setTab('shared');
       // As long as every other Undo: the short default went before a person could reach the button (24 Nov).
       say(sharedAgainWords(network), {
+        id: sharedAgainToast,
         duration: UNDO_SECONDS * 1000,
         action: {
           label: 'Undo',
           onClick: () => {
             saver.change({ versions: withVersion(network, saver.snapshot().versions, removed) });
+            focusWords.current = true;
             setTab(network);
           },
         },
       });
     },
-    [saver],
+    [saver, sharedAgainToast],
   );
 
   useEffect(() => {
@@ -511,7 +543,75 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const waiting = pressed.filter((account) => account.state === 'needs_reconnecting' && !posts.some((post) => post.socialAccount?.id === account.id && isLive(post)));
   // The line under the date and time: where it appears when the button cannot name it (the test network).
   const placeWords = !ready ? '' : plan.testNetwork ? placeLine(null, social.accounts.length) : '';
-  const over = overNotice(counted);
+  // Said once when the words pass a limit, and once when they fit again; an emptied region would say nothing.
+  const overNow = overNotice(counted);
+  if (overNow) overSaid.current = overNow;
+  else if (overSaid.current) overSaid.current = FIT_AGAIN;
+  const over = overSaid.current;
+
+  /** The words of the open tab (or the post's own, once they cannot change), with their counters. */
+  const wordsField = (
+    <div className={FIELD}>
+      <span id={textId} className="sr-only">
+        {activeTab === 'shared' ? 'Text' : `${RULES[activeTab].name} text`}
+      </span>
+      {!pane.editable ? (
+        // The post's own words: what went, or was meant to go. They cannot be changed here any more.
+        <p className="min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {markedParts(pane.text).map((part, index) =>
+            part.mark ? (
+              <span key={index} className={part.mark === 'link' ? 'text-primary underline underline-offset-2' : 'text-primary'}>
+                {part.text}
+              </span>
+            ) : (
+              part.text
+            ),
+          )}
+        </p>
+      ) : inBrowser ? (
+        <Suspense fallback={earlyEditor}>
+          <PostEditor
+            key={`${activeTab} ${draft.textReplacements}`}
+            initialText={shownWords}
+            onChange={changeWords}
+            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words)}
+            placeholder="Write what you want to say."
+            labelledBy={textId}
+            describedBy={countId}
+            autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current || focusWords.current}
+          />
+        </Suspense>
+      ) : (
+        earlyEditor
+      )}
+      {/* Inside the text's own space, bottom right: one counter per chosen network, counted its own way. */}
+      {pane.editable ? (
+        <div className="mt-3 flex flex-col items-end gap-1 text-xs">
+          {/* The editor's description: the counters' words alone, never the buttons beside them. */}
+          <span id={countId} className="sr-only">
+            {lines.map((line) => line.words).join('. ')}
+          </span>
+          {lines.map((line) => (
+            <span key={line.network} className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+              {line.offer && line.network !== 'test' ? (
+                <Button variant={line.over ? 'secondary' : 'ghost'} size="sm" className="h-7 pointer-coarse:h-11" onClick={() => onWriteVersion(line.network as SocialNetwork)}>
+                  {line.offer}
+                </Button>
+              ) : null}
+              {/* No fixed-width figures: the font widens the comma in "3,000" with them. */}
+              <span aria-hidden="true" className={line.over ? 'font-semibold text-not-posted-foreground' : 'text-muted-foreground'}>
+                {line.words}
+              </span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {/* Read aloud once, at the moment the words pass a limit or come back under it. */}
+      <span role="status" className="sr-only">
+        {over}
+      </span>
+    </div>
+  );
 
   return (
     <Section aria-label="Open draft" className="flex-1">
@@ -559,11 +659,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         addable={addable}
         busy={addingTo}
         onTryAgain={(post) => {
-          const account = social.accounts.find((one) => one.id === post.socialAccount?.id);
+          const account = social.accounts.find((one) => one.id === post.socialAccount?.id && one.state !== 'disconnected');
+          // Every press answers: an account no longer here says so instead of doing nothing.
           if (account) void onOne(account, 'now');
+          else setActionProblem(PLACE_CHANGED_NOW);
         }}
         onAdd={(account) => void onOne(account, addToPostWhen(posts, Date.now()))}
-        onUpdate={() => void onUpdate(null)}
       />
       {aboutToPost ? (
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
@@ -585,13 +686,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           busy={busy}
           refused={actionProblem !== null}
           scheduleLabel={busy ? 'Scheduling…' : plan.label}
-          postNowLabel={planNow.disabled && pressed.length === 0 ? 'Post now' : planNow.label}
           unusable={ready ? (plan.disabled ? (plan.description ?? plan.label) : null) : null}
-          beside={
-            pane.mode === 'schedule' && left.length > 0 && !plan.disabled ? (
-              <LeftOutLine left={left} words={words} onWriteVersion={onWriteVersion} />
-            ) : null
-          }
+          quietWhy={plan.quiet}
+          onBlocked={() => {
+            // A press that cannot send answers by taking the keyboard to what is missing: a chip, or the words.
+            const where = pressed.length === 0 && connected > 0 ? document.querySelector<HTMLElement>('[data-account-chip]') : document.querySelector<HTMLElement>('[data-lexical-editor]');
+            where?.focus();
+          }}
+          beside={pane.mode === 'schedule' && left.length > 0 && !plan.disabled ? <LeftOutLine left={left} /> : null}
           buttonRef={mainButtonRef}
           dateRef={dateField}
           onSchedule={(at) => void scheduleAt(at)}
@@ -604,7 +706,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       {/* The words, and beside them (under them on a narrow pane) the post as each network shows it. */}
       <div className="@container/compose flex-1">
         <div
-          className="mx-auto grid w-full max-w-column grid-cols-1 gap-8 px-5 py-8 sm:px-8 sm:py-10 @min-[52rem]/compose:max-w-[64rem] @min-[52rem]/compose:grid-cols-[minmax(0,1fr)_20rem]"
+          className={`mx-auto grid w-full max-w-column grid-cols-1 gap-8 px-5 py-8 sm:px-8 sm:py-10 ${previews.length > 0 ? '@min-compose-split/compose:max-w-compose @min-compose-split/compose:grid-cols-[minmax(0,1fr)_var(--spacing-preview)]' : ''}`}
           // Command or Control with Enter, from the title or the text, presses the pane's main button (Schedule,
           // Update post), unless it is waiting or refused. Caught before the editor makes a new line.
           onKeyDownCapture={(event) => {
@@ -621,10 +723,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             {/* Where this post goes, above its words: one chip per social account. */}
             <div className="flex flex-col gap-1.5">
               {ready && chips.length > 0 ? (
-                <AccountChips chips={chips} ownWords={Object.keys(versions)} onToggle={(account) => targets.choice.toggle(account.id)} onClear={() => targets.choice.clear()} />
+                <AccountChips chips={chips} ownWords={Object.keys(versions)} onToggle={(account) => targets.choice.toggle(account.id)} onTakeOff={onTakeOff} />
               ) : ready ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  <span className="inline-flex h-7 items-center rounded-lg bg-secondary px-2.5 text-xs font-semibold text-ink-secondary">{RULES.test.name}</span>
+                  <span className="inline-flex h-8 items-center rounded-full border border-border px-3 font-semibold text-ink-secondary">{RULES.test.name}</span>
                   {/* With no social account at all. The saver sends what was typed as this pane is left, so no words are lost on the way. */}
                   {social.turnedOn ? (
                     <Link
@@ -745,86 +847,34 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               </span>
             </div>
 
-            {/* "Shared words", then each network that has words of its own. Only once one does. */}
+            {/* "Shared words", then each network that has words of its own, only once one does. The words are the open tab's panel. */}
             {pane.editable && tabs.length > 1 ? (
-              <div className="flex flex-col gap-2">
-                <Tabs value={activeTab} onValueChange={(next) => setTab(next as WordsTab)}>
-                  <TabsList aria-label="Words for">
-                    {tabs.map((name) => (
-                      <TabsTrigger key={name} value={name} className="px-3">
-                        {name === 'shared' ? 'Shared words' : RULES[name].name}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </Tabs>
+              // Arrow keys move between tabs; Enter, Space or a click opens one, so the keyboard is never pulled into the words.
+              <Tabs value={activeTab} onValueChange={(next) => setTab(next as WordsTab)} activationMode="manual" className="contents">
+                <div className="flex flex-col gap-2">
+                <TabsList aria-label="Words for" variant="line" className="pointer-coarse:h-11">
+                  {tabs.map((name) => (
+                    <TabsTrigger key={name} value={name} className="px-3">
+                      {name === 'shared' ? 'Shared words' : RULES[name].name}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
                 {activeTab !== 'shared' ? (
                   <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
-                    <span>{`${RULES[activeTab].name} has its own words. Editing the shared words does not change them.`}</span>
+                    <span>{`${RULES[activeTab].name} posts these words, not the shared words.`}</span>
                     <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={() => onUseShared(activeTab)}>
                       Use the shared words again
                     </Button>
                   </p>
                 ) : null}
-              </div>
-            ) : null}
-
-            <div className={FIELD}>
-              <span id={textId} className="sr-only">
-                {activeTab === 'shared' ? 'Text' : `${RULES[activeTab].name} text`}
-              </span>
-              {!pane.editable ? (
-                // The post's own words: what went, or was meant to go. They cannot be changed here any more.
-                <p className="min-h-48 text-lg leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  {markedParts(pane.text).map((part, index) =>
-                    part.mark ? (
-                      <span key={index} className={part.mark === 'link' ? 'text-primary underline underline-offset-2' : 'text-primary'}>
-                        {part.text}
-                      </span>
-                    ) : (
-                      part.text
-                    ),
-                  )}
-                </p>
-              ) : inBrowser ? (
-                <Suspense fallback={earlyEditor}>
-                  <PostEditor
-                    key={`${activeTab} ${draft.textReplacements}`}
-                    initialText={shownWords}
-                    onChange={changeWords}
-                    limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words)}
-                    placeholder="Write what you want to say."
-                    labelledBy={textId}
-                    describedBy={countId}
-                    autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current || activeTab !== 'shared'}
-                  />
-                </Suspense>
-              ) : (
-                earlyEditor
-              )}
-              {/* Inside the text's own space, bottom right: one counter per chosen network, counted its own way. */}
-              {pane.editable ? (
-                <div id={countId} className="mt-3 flex flex-col items-end gap-1 text-xs">
-                  {counted.map((counter) => {
-                    const line = counterLine(counter);
-                    return (
-                      <span key={counter.network} className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
-                        {line.offer && counter.network !== 'test' ? (
-                          <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={() => onWriteVersion(counter.network as SocialNetwork)}>
-                            {line.offer}
-                          </Button>
-                        ) : null}
-                        {/* No fixed-width figures: the font widens the comma in "3,000" with them. */}
-                        <span className={counter.over > 0 ? 'font-semibold text-not-posted-foreground' : 'text-muted-foreground'}>{line.words}</span>
-                      </span>
-                    );
-                  })}
                 </div>
-              ) : null}
-              {/* Read aloud once, at the moment the words pass a limit or come back under it. */}
-              <span role="status" className="sr-only">
-                {over}
-              </span>
-            </div>
+                <TabsContent value={activeTab} forceMount className="text-base">
+                  {wordsField}
+                </TabsContent>
+              </Tabs>
+            ) : (
+              wordsField
+            )}
           </div>
           <PostPreviews items={previews} />
         </div>
@@ -847,23 +897,16 @@ function WaitsLine({ account }: { account: SocialAccount }) {
 }
 
 /** Beside the button: the chosen accounts it leaves out, and why, with the one-click fix where there is one. */
-function LeftOutLine({ left, words, onWriteVersion }: { left: { account: TargetAccount; reason: string }[]; words: { text: string; versions: Partial<Record<SocialNetwork, string>> }; onWriteVersion: (network: SocialNetwork) => void }) {
+function LeftOutLine({ left }: { left: { reason: string }[] }) {
+  // Two accounts on one network are left out for one reason: said once.
+  const reasons = [...new Set(left.map((row) => row.reason))];
   return (
     <span className="flex flex-col gap-1">
-      {left.map(({ account, reason }) => {
-        const network = account.network as SocialNetwork;
-        const fix = reason.includes('over') && typeof words.versions[network] !== 'string';
-        return (
-          <span key={account.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-not-posted-foreground">
-            <span>{reason}</span>
-            {fix ? (
-              <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={() => onWriteVersion(network)}>
-                {writeVersionLabel(network)}
-              </Button>
-            ) : null}
-          </span>
-        );
-      })}
+      {reasons.map((reason) => (
+        <span key={reason} className="text-xs text-not-posted-foreground">
+          {reason}
+        </span>
+      ))}
     </span>
   );
 }
@@ -887,8 +930,9 @@ function ScheduleRow({
   busy,
   refused,
   scheduleLabel,
-  postNowLabel,
   unusable,
+  quietWhy,
+  onBlocked,
   beside,
   buttonRef,
   dateRef,
@@ -909,9 +953,12 @@ function ScheduleRow({
   refused: boolean;
   /** The blue button's words, from lib/schedule-actions.ts `mainButton`. */
   scheduleLabel: string;
-  postNowLabel: string;
   /** Why nothing can be sent (no account chosen, every chosen network over): the button is neutral and says why. */
   unusable: string | null;
+  /** True when the reason is plain on screen already (no words yet): said to screen readers only, so nothing moves. */
+  quietWhy: boolean;
+  /** A press while nothing can be sent. */
+  onBlocked: () => void;
   /** Beside the button: the accounts it leaves out. */
   beside: ReactNode;
   buttonRef: Ref<HTMLButtonElement>;
@@ -938,6 +985,7 @@ function ScheduleRow({
   const noteId = useId();
   const earliestId = useId();
   const whyId = useId();
+  const besideId = useId();
   // The next open time is worked out once, when the upcoming posts are known, and never moves under the person.
   const offered = useRef<number | null>(null);
   if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
@@ -955,7 +1003,8 @@ function ScheduleRow({
   };
 
   const press = async () => {
-    if (busy || waiting || (!post && unusable)) return;
+    if (busy || waiting) return;
+    if (!post && unusable) return onBlocked();
     const asked = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed: true, problem: null, zone, now: Date.now() });
     if (asked.refusal || asked.at === null) {
       setPressed(true);
@@ -996,7 +1045,7 @@ function ScheduleRow({
             onChange={(event) => type({ ...shown, time: event.target.value })}
           />
           {/* The earliest time Builtiz takes now, so a time too soon is never a surprise. */}
-          <span id={earliestId} className="text-xs text-muted-foreground">
+          <span id={earliestId} className="min-h-4 text-xs text-muted-foreground">
             {fields.earliest}
           </span>
         </div>
@@ -1008,26 +1057,33 @@ function ScheduleRow({
               data-main-action
               data-refused={fields.refusal || refused || blocked ? '' : undefined}
               variant={!fields.refusal && !refused && !blocked ? 'default' : 'secondary'}
-              className="h-10 max-w-full pointer-coarse:h-11"
+              // The label names where it posts: it wraps rather than cutting those names off on a phone.
+              className="h-auto min-h-10 max-w-full py-2 text-left whitespace-normal pointer-coarse:min-h-11"
               aria-disabled={busy || waiting || blocked}
-              aria-describedby={blocked ? whyId : undefined}
+              aria-describedby={[blocked ? whyId : null, beside ? besideId : null].filter(Boolean).join(' ') || undefined}
               aria-keyshortcuts="Control+Enter Meta+Enter"
               title="Ctrl+Enter, or Command+Enter on a Mac"
               onClick={() => void press()}
             >
-              <span className="truncate">{label}</span>
+              <span>{label}</span>
             </Button>
           ) : null}
-          {/* Quiet beside the blue button: posts in a few seconds, with Undo until then. */}
+          {/* Quiet beside the blue button: posts in a few seconds to the same accounts, with Undo until then. */}
           {!post ? (
-            <Button variant="secondary" className="h-10 max-w-full pointer-coarse:h-11" aria-disabled={busy || blocked} onClick={() => (busy || blocked ? undefined : onPostNow())}>
-              <span className="truncate">{postNowLabel}</span>
+            <Button
+              variant="secondary"
+              className="h-10 pointer-coarse:h-11 aria-disabled:opacity-50"
+              aria-disabled={busy || blocked}
+              aria-describedby={blocked ? whyId : undefined}
+              onClick={() => (busy ? undefined : blocked ? onBlocked() : onPostNow())}
+            >
+              Post now
             </Button>
           ) : null}
           {pending ? <span className="text-xs text-needs-you-foreground">{pending}</span> : null}
         </div>
       </div>
-      {blocked && unusable !== scheduleLabel ? (
+      {blocked && unusable !== scheduleLabel && !quietWhy ? (
         <p id={whyId} className="text-xs text-ink-secondary">
           {unusable}
         </p>
@@ -1036,7 +1092,7 @@ function ScheduleRow({
           {unusable}
         </span>
       ) : null}
-      {beside}
+      {beside ? <div id={besideId}>{beside}</div> : null}
       <p id={noteId} className="text-xs text-ink-secondary">
         {fields.note} {placeWords}
       </p>

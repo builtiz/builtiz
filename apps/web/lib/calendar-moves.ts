@@ -9,7 +9,7 @@
  *   revision the person saw. If the draft changed since, the API refuses and says so.
  */
 
-import type { Draft, DraftVersions, Post, PostSummary } from '@builtiz/contracts';
+import type { Draft, DraftVersions, Post, PostSummary, SocialNetwork } from '@builtiz/contracts';
 import type { ActionDeps, LeftOut, Result, TargetAccount } from './schedule-actions';
 import { NotThisAccount } from './owned-work';
 import { mainButton, postsMade, refuseText, whatFits } from './schedule-actions';
@@ -157,11 +157,25 @@ export async function readDroppedDraft(read: (id: string) => Promise<Draft>, flu
   }
 }
 
-/** What the dialog says about where the dropped draft goes: the accounts sent, and those left out with why. */
-export function droppedPlan(draft: DroppedDraft): { targets: TargetAccount[]; left: LeftOut[]; testNetwork: boolean } {
-  if (draft.chosen.length === 0) return { targets: [], left: [], testNetwork: draft.connected === 0 };
+/**
+ * What the dialog says about where the dropped draft goes: the accounts sent, and those left out with why.
+ * `blocked` when nothing can go (every chosen account left out): the dialog then says why, and offers the draft to open.
+ */
+export function droppedPlan(draft: DroppedDraft): { targets: TargetAccount[]; left: LeftOut[]; testNetwork: boolean; blocked: boolean } {
+  if (draft.chosen.length === 0) return { targets: [], left: [], testNetwork: draft.connected === 0, blocked: draft.connected !== 0 };
   const { targets, left } = whatFits(draft.chosen, draft);
-  return { targets, left, testNetwork: false };
+  return { targets, left, testNetwork: false, blocked: targets.length === 0 };
+}
+
+/**
+ * The words the dialog shows, since its press approves them: the shared words when a network it posts to uses them
+ * (or the test network), and each network with words of its own, once per network, in the order first chosen.
+ */
+export function droppedWords(draft: Pick<DroppedDraft, 'text' | 'versions'>, targets: readonly Pick<TargetAccount, 'network'>[]): { shared: string | null; own: { network: SocialNetwork; text: string }[] } {
+  const networks = [...new Set(targets.map((account) => account.network))];
+  const own = networks.map((network) => ({ network, text: wordsFor(network, draft) })).filter((words) => words.text !== draft.text);
+  const shared = networks.length === 0 || own.length < networks.length ? draft.text : null;
+  return { shared, own };
 }
 
 /** True when the accounts a press would send to are not the ones the dialog named (an account changed meanwhile). */
@@ -173,17 +187,17 @@ export function targetsChanged(shown: readonly Pick<TargetAccount, 'id' | 'state
  * Schedule from the dialog: the draft's revision the dialog showed, at `at`, on the accounts it named whose words fit
  * (the test network, sent as null, when none is connected). Answers every live post of the draft and those it made.
  */
-export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number): Promise<Result<{ made: Post[]; posts: Post[]; existed: boolean }>> {
+export async function scheduleDropped(deps: ActionDeps, draft: DroppedDraft, at: number): Promise<Result<{ made: Post[]; posts: Post[]; existed: boolean; left: LeftOut[] }>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
   const plan = droppedPlan(draft);
-  if (!plan.testNetwork && plan.targets.length === 0) return { ok: false, message: `Choose where to post. ${NOTHING_SCHEDULED}` };
+  if (plan.blocked) return { ok: false, message: `Choose where to post. ${NOTHING_SCHEDULED}` };
   try {
     const where = plan.testNetwork ? { socialAccountId: null } : { socialAccountIds: plan.targets.map((account) => account.id) };
     const { posts, existed } = await deps.api.schedule(draft.id, { revision: draft.revision, publishAt: new Date(at).toISOString(), ...where });
     const made = postsMade(posts, plan.targets);
     if (posts.length === 0) return { ok: false, message: `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.` };
-    return { ok: true, value: { made: made.length > 0 ? made : posts, posts, existed } };
+    return { ok: true, value: { made: made.length > 0 ? made : posts, posts, existed, left: plan.left } };
   } catch (problem) {
     deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };

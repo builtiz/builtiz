@@ -60,8 +60,8 @@ export function keptStore(account: string | null, storage: Storage | null, still
           id: typeof value.id === 'string' ? value.id : null,
           title: value.title,
           text: value.text,
-          // Kept before a network could have words of its own: it holds none.
-          versions: keptVersions(value.versions),
+          // Kept before a network could have words of its own: it says nothing about them, so the saved ones stay.
+          versions: value.versions === undefined ? undefined : keptVersions(value.versions),
           revision: typeof value.revision === 'number' ? value.revision : null,
         };
       } catch {

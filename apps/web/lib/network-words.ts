@@ -64,13 +64,28 @@ export function ownWordsMark(network: PostNetwork): string {
   return `${RULES[network].name} has its own words`;
 }
 
-/** What a counter line shows: its words, the offer to write a version, and the mark of a network with its own words. */
-export function counterLine(counter: Counter): { words: string; offer: string | null; mark: string | null } {
-  return {
-    words: counterWords(counter),
-    offer: counter.over > 0 && !counter.own && isSocial(counter.network) ? writeVersionLabel(counter.network) : null,
-    mark: counter.own ? ownWordsMark(counter.network) : null,
-  };
+/** One line under the words: what it says, whether it is over (and said in the over colour), and the offer to write a version. */
+export interface CounterLine {
+  network: PostNetwork;
+  words: string;
+  over: boolean;
+  offer: string | null;
+}
+
+/**
+ * The lines under the words. In a network's tab, only its own counter: those are the words on screen. On the shared
+ * words, a counter for each network that posts them, and for a network with its own words that mark instead (the
+ * shared words are not what it posts). "Write a Bluesky version" is offered for each network that shares the words
+ * with another network once there are words (quietly while it fits); one network alone has nobody to differ from, so the person cuts.
+ */
+export function counterLines(list: readonly Counter[], tab: WordsTab): CounterLine[] {
+  const sharing = list.filter((counter) => !counter.own).length;
+  if (tab !== 'shared') return list.filter((counter) => counter.network === tab).map((counter) => ({ network: counter.network, words: counterWords(counter), over: counter.over > 0, offer: null }));
+  return list.map((counter) =>
+    counter.own
+      ? { network: counter.network, words: ownWordsMark(counter.network), over: false, offer: null }
+      : { network: counter.network, words: counterWords(counter), over: counter.over > 0, offer: sharing > 1 && counter.used > 0 && isSocial(counter.network) ? writeVersionLabel(counter.network) : null },
+  );
 }
 
 /** "Write a Bluesky version": the versions with that network's words, a copy of the shared words. Words already written stay. */
@@ -158,10 +173,13 @@ export function wordsTabs(networks: readonly PostNetwork[], draft: Words): Words
   return ['shared', ...networks.filter((network): network is SocialNetwork => isSocial(network) && typeof draft.versions[network] === 'string')];
 }
 
+/** Said to screen readers once when the words come back under every limit. */
+export const FIT_AGAIN = 'The words fit every network now.';
+
 /** Said to screen readers once, when the words pass a chosen network's limit; null while every network fits. */
 export function overNotice(list: readonly Counter[]): string | null {
   const over = list.filter((counter) => counter.over > 0).map((counter) => RULES[counter.network].name);
   if (over.length === 0) return null;
   const names = over.length === 1 ? over[0] : `${over.slice(0, -1).join(', ')} and ${over.at(-1)}`;
-  return `The words are over the limit of ${names}.`;
+  return `The words are too long for ${names}.`;
 }

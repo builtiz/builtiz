@@ -37,7 +37,7 @@ export interface TimeFields {
   askedPassed: boolean;
   /** The line under the fields: the date in words, the real moment when the clock time does not exist, and the zone. */
   note: string;
-  /** The hint under the time field: the earliest time Builtiz takes now ("Earliest 2:05 PM"). */
+  /** The hint under the time field: the earliest time Builtiz takes now ("Earliest 2:05 PM"), only while the date shown is that time's date; else ''. */
   earliest: string;
 }
 
@@ -58,7 +58,8 @@ export function timeFields(input: TimeFieldsInput): TimeFields {
   const askedPassed = !post && askedAt !== null && refuseTime(askedAt, now) !== null;
   const start = post ? Date.parse(post.publishAt) : askedAt !== null && !askedPassed ? askedAt : offeredAt;
   const shown = typed ?? (start === null ? null : toLocal(start, zone));
-  const earliest = earliestWords(now, zone);
+  const earliestDate = toLocal(earliestTime(now), zone).date;
+  const earliest = !shown || shown.date === earliestDate ? earliestWords(now, zone) : '';
   if (!shown) return { shown: null, at: null, timeChanged: false, refusal: problem, askedPassed, note: `${timesInWords(zone)}.`, earliest };
   const read = readFields(shown, zone, now);
   const timeChanged = !!post && typed !== null && read.at !== Date.parse(post.publishAt);

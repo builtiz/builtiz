@@ -13,21 +13,13 @@
 import { POST_NOW_SECONDS, type Post } from '@builtiz/contracts';
 import { overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver, Snapshot } from './draft-saver';
-import { NotThisAccount } from './owned-work';
 import { refuseTime, whenWithCity } from './schedule-times';
-import type { SocialAccount } from '@builtiz/contracts';
+import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { wordsFor } from './network-words';
 import { shownName } from './shown-name';
-import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, PLACE_CHANGED, PLACE_CHANGED_NOW, placeFor, scheduledAgain, TEST_NETWORK_LINE } from './social-accounts';
-import type { Choices } from './social-account-choice';
+import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE } from './social-accounts';
 
 export { FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE };
-
-/** Where a new post goes: the social account its chip shows, or null for the test network (no account can be chosen). */
-export interface Place {
-  id: string;
-  network: PostNetwork;
-}
 
 /**
  * What Schedule and Post now send: the saved revision, when, and where. `socialAccountId` is always sent: the
@@ -45,13 +37,10 @@ export interface ScheduledPosts {
 export interface ActionApi {
   /** At a time (`publishAt`), or now (`now`): posted a few seconds after the press, so Undo still works. */
   schedule(draftId: string, input: ScheduleInput): Promise<ScheduledPosts>;
-  update(postId: string, revision: number): Promise<Post>;
   /** `ifPublishAt`: change only while the post is still at that time; the API refuses otherwise. */
   changeTime(postId: string, publishAt: string, ifPublishAt?: string): Promise<Post>;
   cancel(postId: string): Promise<{ draftId: string }>;
   restore(postId: string): Promise<Post>;
-  /** Changes where a scheduled post goes. The API refuses once posting started. */
-  changeSocialAccount(postId: string, socialAccountId: string): Promise<Post>;
 }
 
 export interface ActionDeps {
@@ -71,7 +60,6 @@ export type Result<T> = { ok: true; value: T } | { ok: false; message: string };
 const NOTHING_SCHEDULED = 'Nothing was scheduled.';
 const NOTHING_POSTED = 'Nothing was posted.';
 const NOTHING_CHANGED = 'Nothing was changed.';
-const POST_NOT_CHANGED = 'The post was not changed.';
 
 /**
  * Why words cannot be posted, in the API's words, or null when they can. Counted by the rules of the network the
@@ -88,110 +76,15 @@ export function refuseText(text: string, network: PostNetwork = 'test'): string 
 
 type SaverView = Pick<DraftSaver, 'flush' | 'snapshot'>;
 
-/** Sends what was typed, and answers the saved revision, or null when the API does not have the newest text. */
-async function savedRevision(saver: SaverView): Promise<{ id: string; revision: number; text: string } | null> {
-  await saver.flush();
-  const after = saver.snapshot();
-  // The id is read after the save: a new draft gets its id with its first save, which this flush may be.
-  if (after.saveState !== 'saved' || after.revision === null || !after.exists || !after.id) return null;
-  return { id: after.id, revision: after.revision, text: after.text };
-}
-
-/**
- * Schedule: the approval of the open draft at `at`. `existed` is true when the draft already had a post (another
- * tab scheduled it first): that post is answered as it is, and nothing was scheduled now.
- */
-export async function scheduleDraft(deps: ActionDeps, saver: SaverView, at: number, place: Place | null = null): Promise<Result<OnePlaceScheduled>> {
-  const before = saver.snapshot();
-  const network = place?.network ?? 'test';
-  const words = refuseText(before.text, network);
-  if (words) return { ok: false, message: `${words} ${NOTHING_SCHEDULED}` };
-  const time = refuseTime(at, deps.now());
-  if (time) return { ok: false, message: time };
-  const saved = await savedRevision(saver);
-  if (!saved) return { ok: false, message: `Builtiz couldn't save this draft, so nothing was scheduled. Try again.` };
-  // Asked again: the saved text is what is approved, and the clock moved while it saved.
-  const savedWords = refuseText(saved.text, network);
-  if (savedWords) return { ok: false, message: `${savedWords} ${NOTHING_SCHEDULED}` };
-  const late = refuseTime(at, deps.now());
-  if (late) return { ok: false, message: late };
-  try {
-    return { ok: true, value: await onPlace(deps.api.schedule(saved.id, { revision: saved.revision, publishAt: new Date(at).toISOString(), ...placed(place) }), place) };
-  } catch (problem) {
-    deps.scheduleRefused?.();
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_SCHEDULED} Try again.`) };
-  }
-}
-
-/**
- * The social account as every schedule call names it: the one the screen shows, or null when it shows the test
- * network. Never left out: a post must never go somewhere the screen did not name.
- */
-export const placed = (place: Pick<Place, 'id'> | null): { socialAccountId: string | null } => ({ socialAccountId: place ? place.id : null });
-
 /** The post on a social account (by id), or on the test network (null), among a draft's posts. */
 export function postOn<T extends Pick<Post, 'socialAccount'>>(posts: readonly T[], socialAccountId: string | null): T | null {
   return posts.find((post) => (post.socialAccount?.id ?? null) === socialAccountId) ?? null;
-}
-
-/** What one place's Schedule answers: its own post, beside every live post of the draft. */
-export type OnePlaceScheduled = ScheduledPosts & { post: Post };
-
-/** The answer for one place: its post (the first post when the API answered none there, which it does not). */
-async function onPlace(answer: Promise<ScheduledPosts>, place: Pick<Place, 'id'> | null): Promise<OnePlaceScheduled> {
-  const { posts, existed } = await answer;
-  const post = postOn(posts, place ? place.id : null) ?? posts[0];
-  if (!post) throw new Error('The schedule answer held no post.');
-  return { post, posts, existed };
-}
-
-/** What the chip showed at the press: a social account's id (and its state), or null for the test network. Null as a whole: the chip was not there yet. */
-export type ShownPlace = { id: string | null; state?: SocialAccount['state'] } | null;
-
-/**
- * Asked at the press of Schedule, Schedule again, Post now and the Calendar's "Schedule for …", with the social
- * accounts just read: the place worked out from them (`placeFor`) must be the one the screen showed. When it is
- * (`ok`), the post is sent there. When the chip was not there yet, or an account was connected, disconnected or
- * now needs reconnecting meanwhile, nothing is sent: the sentence says so, and `place` is what the screen shows next.
- */
-/** A press that came before the screen showed where the post goes. */
-export const PLACE_NOT_SHOWN = 'Builtiz was still reading your social accounts. Nothing was scheduled. Try again.';
-export const PLACE_NOT_SHOWN_NOW = 'Builtiz was still reading your social accounts. Nothing was posted. Try again.';
-
-export function placeAtPress<T extends Pick<SocialAccount, 'id' | 'state'>>(input: {
-  shown: ShownPlace;
-  post: Pick<Post, 'state' | 'socialAccount'> | null;
-  accounts: readonly T[];
-  choices: Choices;
-  draftId: string | null;
-  picked?: string | null;
-  /** True for Post now: the sentence then says "Nothing was posted." */
-  now?: boolean;
-}): { ok: true; place: T | null } | { ok: false; place: T | null; message: string } {
-  const place = placeFor(input.post, input.accounts, input.choices, input.draftId, input.picked ?? null);
-  const shown = input.shown;
-  // The same account, and in the state the screen showed: one that now needs reconnecting would put the post on hold.
-  const same = shown !== null && shown.id === (place?.id ?? null) && (shown.state === undefined || place === null || shown.state === place.state);
-  if (same) return { ok: true, place };
-  // No chip was on screen yet: nothing changed, the accounts were only still being read.
-  if (shown === null) return { ok: false, place, message: input.now ? PLACE_NOT_SHOWN_NOW : PLACE_NOT_SHOWN };
-  return { ok: false, place, message: input.now ? PLACE_CHANGED_NOW : PLACE_CHANGED };
 }
 
 /** The message after Post now, for as long as Undo works. It names the network when the post has a social account. */
 export const POSTING_SOON = `Posting in ${POST_NOW_SECONDS} seconds.`;
 export function postingSoonWords(post: Pick<Post, 'network'>): string {
   return post.network === 'test' ? POSTING_SOON : `Posting on ${RULES[post.network].name} in ${POST_NOW_SECONDS} seconds.`;
-}
-
-/**
- * The post's own line while it is about to be posted. Post now's message already counts down and offers Undo,
- * so while it shows, the line is quiet and has no button of its own. A post that reached its time by itself
- * has no message: its line keeps "Don't post".
- */
-export function aboutToPostLine(post: Pick<Post, 'network'>, messageShown: boolean): { words: string; stop: boolean } {
-  const words = post.network === 'test' ? 'This will be posted in a few seconds.' : `Posting on ${RULES[post.network].name} in a few seconds.`;
-  return { words, stop: !messageShown };
 }
 
 /** A scheduled post this close to its time is about to be posted: the pane says so and offers Undo, not a time to change. */
@@ -226,56 +119,9 @@ export function nextTimerWait(wait: number): number {
 /** The message after that Undo. */
 export const NOT_POSTED_IN_DRAFTS = 'Not posted. It is in your drafts.';
 
-/**
- * Post now: the approval of the open draft, posted a few seconds after the press. The same checks as Schedule, but
- * no time to choose: the API sets it, so the Undo in the message always comes before the post. Undo is Move to
- * drafts (`moveToDrafts`); once posting has started the API refuses it and its sentence is shown.
- */
-export async function postNow(deps: ActionDeps, saver: SaverView, place: Place | null = null): Promise<Result<OnePlaceScheduled>> {
-  const before = saver.snapshot();
-  const network = place?.network ?? 'test';
-  const words = refuseText(before.text, network);
-  if (words) return { ok: false, message: `${words} ${NOTHING_POSTED}` };
-  const saved = await savedRevision(saver);
-  if (!saved) return { ok: false, message: `Builtiz couldn't save this draft, so nothing was posted. Try again.` };
-  // Asked again: the saved text is what is approved.
-  const savedWords = refuseText(saved.text, network);
-  if (savedWords) return { ok: false, message: `${savedWords} ${NOTHING_POSTED}` };
-  try {
-    return { ok: true, value: await onPlace(deps.api.schedule(saved.id, { revision: saved.revision, now: true, ...placed(place) }), place) };
-  } catch (problem) {
-    deps.scheduleRefused?.();
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_POSTED} Try again.`) };
-  }
-}
-
 /** Command or Control with Enter, and nothing else held: it presses the pane's main button from the title or the text. */
 export function pressesMainButton(key: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
   return key.key === 'Enter' && (key.metaKey || key.ctrlKey) && !key.altKey && !key.shiftKey;
-}
-
-/** Update post: the draft's newest words become the post's, which keeps its time. */
-export async function updateFromDraft(deps: ActionDeps, saver: SaverView, postId: string, network: PostNetwork = 'test'): Promise<Result<Post>> {
-  const words = refuseText(saver.snapshot().text, network);
-  if (words) return { ok: false, message: `${words} ${POST_NOT_CHANGED}` };
-  const saved = await savedRevision(saver);
-  if (!saved) return { ok: false, message: `Builtiz couldn't save this draft, so the post was not changed. Try again.` };
-  try {
-    return { ok: true, value: await deps.api.update(postId, saved.revision) };
-  } catch (problem) {
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`) };
-  }
-}
-
-/** Change time. `from` is the time the person saw: the API changes nothing if the post moved since. */
-export async function moveToTime(deps: ActionDeps, postId: string, at: number, from?: string): Promise<Result<Post>> {
-  const time = refuseTime(at, deps.now());
-  if (time) return { ok: false, message: time };
-  try {
-    return { ok: true, value: await deps.api.changeTime(postId, new Date(at).toISOString(), from) };
-  } catch (problem) {
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) };
-  }
 }
 
 /** Move to drafts, also the Undo of Schedule. */
@@ -296,61 +142,7 @@ export async function undoMoveToDrafts(deps: ActionDeps, postId: string): Promis
   }
 }
 
-/** Changes where a scheduled post goes. The API's own sentence is shown when it refuses. */
-export async function changeAccount(deps: ActionDeps, postId: string, socialAccountId: string): Promise<Result<Post>> {
-  try {
-    return { ok: true, value: await deps.api.changeSocialAccount(postId, socialAccountId) };
-  } catch (problem) {
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`) };
-  }
-}
-
-/** How a change of a scheduled post's social account shows, and whether the person it is for is still signed in here. */
-export interface AccountScreen {
-  show(post: Post): void;
-  /** False once another account is signed in on this browser: nothing of this post is put on screen any more. */
-  stillTheirs(): boolean;
-}
-
-/**
- * A scheduled post is set to post on another social account. It shows there at once; if the API refuses, it
- * shows as it was, and the API's sentence is answered. Null when done. Nothing is put on screen, neither the
- * answer nor the put-back, once another account is signed in: one account's posts never enter another's lists.
- */
-export async function changeAccountOnScreen(deps: ActionDeps, screen: AccountScreen, post: Post, account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>): Promise<string | null> {
-  if (!screen.stillTheirs()) return deps.sentenceOf(new NotThisAccount(), `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`);
-  screen.show({ ...post, network: account.network, socialAccount: { id: account.id, network: account.network, handle: account.handle, name: account.name, state: account.state } });
-  const result = await changeAccount(deps, post.id, account.id);
-  if (!screen.stillTheirs()) return result.ok ? null : result.message;
-  if (!result.ok) {
-    screen.show(post);
-    return result.message;
-  }
-  screen.show(result.value);
-  return null;
-}
-
-/** The open draft's words and one of its posts (null: not scheduled), as the per-post rules below read them. */
-export type OnePost = Pick<Snapshot, 'text'> & { post: Post | null };
-
-export type MainAction = 'schedule' | 'schedule_again' | 'update' | 'change_time' | null;
 export type MenuAction = 'schedule_again' | 'change_time' | 'move_to_drafts';
-
-/** What the open draft's pane offers: one blue button, the "…" menu, and whether the post lacks the newest words. */
-export function paneActions(snapshot: OnePost, elsewhere = false): { main: MainAction; menu: MenuAction[]; changed: boolean } {
-  const { post } = snapshot;
-  if (!post) return { main: 'schedule', menu: [], changed: false };
-  // A failed post is scheduled again in one press, from the words on screen: no trip through Drafts first.
-  if (post.state === 'failed') return { main: 'schedule_again', menu: ['move_to_drafts'], changed: false };
-  // On hold: once its social account is connected again its time has passed, and it is scheduled again like a
-  // failed post. Until then it waits for the reconnect, and only Move to drafts is offered, unless the person
-  // set it to another connected account in the chip (`elsewhere`): then it is scheduled again for that one.
-  if (post.state === 'on_hold') return { main: scheduledAgain(post, elsewhere) ? 'schedule_again' : null, menu: ['move_to_drafts'], changed: false };
-  if (post.state !== 'scheduled') return { main: null, menu: [], changed: false };
-  // Compared with the words on screen, so the line appears as the person types, before the save.
-  const changed = post.text !== snapshot.text;
-  return changed ? { main: 'update', menu: ['change_time', 'move_to_drafts'], changed } : { main: 'change_time', menu: ['move_to_drafts'], changed };
-}
 
 /** What a row of the Scheduled list offers in its "…" menu. */
 export function rowActions(postState: Post['state']): MenuAction[] {
@@ -383,93 +175,8 @@ export function movedSentence(post: Pick<Post, 'publishAt'>, zone: string, now: 
   return `Moved to ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`;
 }
 
-/** The toast when Schedule found the draft already had a post: what is true, and that nothing was done. No Undo. */
-export function alreadyScheduledSentence(post: Pick<Post, 'state' | 'publishAt'>, zone: string, now: number): string {
-  if (post.state === 'posted' || post.state === 'posting' || post.state === 'checking') return 'This draft was already posted. Nothing was scheduled.';
-  return `This draft was already scheduled for ${whenWithCity(Date.parse(post.publishAt), zone, now)}. Nothing was changed.`;
-}
-
-export interface PostPane {
-  /** Whether the title and text can be typed in: only while there is no post, or it is still scheduled. */
-  editable: boolean;
-  /** The words the pane shows: the post's own once posting has started or failed, else the draft's. */
-  text: string;
-  /** One line when the draft holds words the post does not have, said as the outcome; null when it has none. */
-  unposted: string | null;
-  /** Whether "Copy to a new draft" is offered, so those words can still be posted. */
-  copy: boolean;
-}
-
-/**
- * What the pane shows for the open draft's post in each state. While it is scheduled the draft is edited, and
- * Update post sends the words; a failed one is edited the same way and scheduled again. Once it is posting, checking or posted, the words that went (or were meant
- * to go) are the post's, shown read-only: newer words typed in the draft are named as not posted, never shown
- * under "Posted" as if they were.
- */
-export function postPane(snapshot: OnePost, elsewhere = false): PostPane {
-  const { post, text } = snapshot;
-  // A failed post never posted: its draft is edited and scheduled again, like any draft. So is a post on hold
-  // past its time, or one the person set to another account.
-  if (!post || post.state === 'scheduled' || scheduledAgain(post, elsewhere)) return { editable: true, text, unposted: null, copy: false };
-  const differs = post.text !== text;
-  if (!differs) return { editable: false, text: post.text, unposted: null, copy: false };
-  // On hold, waiting for its social account: it will be scheduled again with the words it has.
-  if (post.state === 'on_hold') return { editable: false, text: post.text, unposted: 'This post is on hold with its earlier text. Your changes are not in it.', copy: true };
-  const unposted =
-    post.state === 'posted'
-      ? 'The earlier version was posted. Your changes were not.'
-      : 'Builtiz is posting the earlier version. Your changes were not added.';
-  return { editable: false, text: post.text, unposted, copy: true };
-}
-
 export const UNAPPLIED_ON_LEAVING = 'Your edits are saved, but this post will still be posted with the old text.';
 export const UNAPPLIED_TIME_ON_LEAVING = 'The time was not changed. This post keeps the time it had.';
-
-/** What "Update post" in the message after leaving puts into the post: the draft's words at a revision, a new time, or both. */
-export interface LeavingOffer {
-  postId: string;
-  /** The saved revision whose words go into the post; null when the words are already the post's. */
-  revision: number | null;
-  /** The new time, with the time the post had when the person chose it (`from`); null when the time was not changed. */
-  time: { at: number; from: string } | null;
-}
-
-/**
- * Leaving a scheduled post's draft with something the post does not have: words, a time chosen in the fields but
- * not applied, or both. Answers what "Update post" in the message that follows must send, or null when nothing
- * waits. Words are offered only once they are saved (else the save's own notice is on screen), by their saved
- * revision, so the press only ever applies the words the person saw. A time that cannot be used any more is not
- * offered.
- */
-export function unappliedOnLeaving(snapshot: OnePost & Pick<Snapshot, 'revision' | 'saveState'>, chosenAt: number | null = null, now = Date.now()): LeavingOffer | null {
-  const { post, text, revision, saveState } = snapshot;
-  if (!post || post.state !== 'scheduled') return null;
-  const words = post.text !== text && saveState === 'saved' && revision !== null ? revision : null;
-  const time = chosenAt !== null && chosenAt !== Date.parse(post.publishAt) && refuseTime(chosenAt, now) === null ? { at: chosenAt, from: post.publishAt } : null;
-  return words === null && time === null ? null : { postId: post.id, revision: words, time };
-}
-
-/** The sentence of that message. */
-export function leavingSentence(offer: LeavingOffer): string {
-  return offer.revision === null ? UNAPPLIED_TIME_ON_LEAVING : UNAPPLIED_ON_LEAVING;
-}
-
-/**
- * Update post from that message: the words first, then the time, and the time only while the post is still at the
- * time it had when the person chose (the API checks). Answers the post as it is after, and the first refusal.
- */
-export async function updateAfterLeaving(deps: ActionDeps, offer: LeavingOffer): Promise<{ post: Post | null; problem: string | null }> {
-  let post: Post | null = null;
-  try {
-    if (offer.revision !== null) post = await deps.api.update(offer.postId, offer.revision);
-  } catch (problem) {
-    return { post: null, problem: deps.sentenceOf(problem, `Builtiz did not answer. ${POST_NOT_CHANGED} Try again.`) };
-  }
-  if (!offer.time) return { post, problem: null };
-  const moved = await moveToTime(deps, offer.postId, offer.time.at, offer.time.from);
-  // The words may be in the post although the time was refused: the post as it is now is answered either way.
-  return moved.ok ? { post: moved.value, problem: null } : { post, problem: moved.message };
-}
 
 // ---------------------------------------------------------------------------------------------------------
 // One post to several accounts: schedule what fits
@@ -489,12 +196,16 @@ const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.st
 
 /** Why an account's words cannot be sent, as its row says it, or null when they fit. */
 function leftReason(account: TargetAccount, draft: { text: string; versions: Snapshot['versions'] }): string | null {
+  const name = RULES[account.network].name;
   const words = wordsFor(account.network, draft);
-  if (words.trim() === '') return 'Not scheduled: write something first';
+  if (words.trim() === '') return typeof draft.versions[account.network as SocialNetwork] === 'string' ? `The ${name} version is empty, so this will not post there.` : WRITE_FIRST;
   const over = overLimit(account.network, words);
   if (over <= 0) return null;
-  return over === 1 ? `Not scheduled: 1 character over on ${RULES[account.network].name}` : `Not scheduled: ${over} characters over on ${RULES[account.network].name}`;
+  return `${name} is ${over} ${over === 1 ? 'character' : 'characters'} over, so this will not post there.`;
 }
+
+/** Said when no chosen network has words yet: the empty editor already shows it, so it is said only at a press and to a screen reader. */
+export const WRITE_FIRST = 'Write something first.';
 
 /**
  * Of the chosen accounts: those whose network's words fit (`targets`, sent), those left out with the reason
@@ -537,6 +248,8 @@ export interface MainButton {
   disabled: boolean;
   /** Said with the button when it is disabled: why nothing can be sent. */
   description: string | null;
+  /** True when the reason is plain on screen already (no words yet): it is not shown as a line, so nothing moves under the pointer. */
+  quiet: boolean;
   targets: TargetAccount[];
   /** True when no social account is connected: the post goes to the test network, as before accounts existed. */
   testNetwork: boolean;
@@ -547,16 +260,19 @@ export function mainButton(input: { chosen: readonly TargetAccount[]; connected:
   const plain = input.now ? 'Post now' : 'Schedule';
   if (input.chosen.length === 0) {
     return input.connected > 0
-      ? { label: 'Choose where to post', disabled: true, description: null, targets: [], testNetwork: false }
-      : { label: plain, disabled: false, description: null, targets: [], testNetwork: true };
+      ? { label: 'Choose where to post', disabled: true, description: null, quiet: false, targets: [], testNetwork: false }
+      : { label: plain, disabled: false, description: null, quiet: false, targets: [], testNetwork: true };
   }
   const { targets, left } = whatFits(input.chosen, input.draft, input.posts);
-  if (targets.length === 0) return { label: plain, disabled: true, description: left[0]?.reason ?? null, targets, testNetwork: false };
-  return { label: `${plain} on ${targetNames(targets)}`, disabled: false, description: null, targets, testNetwork: false };
+  if (targets.length === 0 && left.length > 0 && left.every((row) => row.reason === WRITE_FIRST)) {
+    return { label: `${plain} on ${targetNames(left.map((row) => row.account))}`, disabled: true, description: WRITE_FIRST, quiet: true, targets, testNetwork: false };
+  }
+  if (targets.length === 0) return { label: plain, disabled: true, description: left[0]?.reason ?? null, quiet: false, targets, testNetwork: false };
+  return { label: `${plain} on ${targetNames(targets)}`, disabled: false, description: null, quiet: false, targets, testNetwork: false };
 }
 
 /** A press when every chosen account already has a live post: nothing is sent. */
-export const ALREADY_ON_EVERY_ACCOUNT = 'This post is already scheduled on every account you chose. Nothing was changed.';
+export const ALREADY_ON_EVERY_ACCOUNT = 'This post is already scheduled or posted on every account you chose. Nothing was changed.';
 
 /** What Schedule on several accounts answers: every live post of the draft, and the chosen accounts left out. */
 export type ScheduledWhatFits = ScheduledPosts & { targets: TargetAccount[]; left: LeftOut[] };
@@ -624,20 +340,11 @@ export async function scheduleWhatFits(
 
 /**
  * "Add to this post": once a post has live posts, each chosen account with no post of its own offers it. It is
- * Schedule with that one account (`scheduleWhatFits` with `chosen: [account]`), at `addToPostTime`.
+ * Schedule with that one account (`scheduleWhatFits` with `chosen: [account]`), at `addToPostWhen`.
  */
 export function addToPostOffer(posts: readonly Pick<Post, 'state' | 'socialAccount'>[], chosen: readonly TargetAccount[]): TargetAccount[] {
   if (!posts.some(isLive)) return [];
   return chosen.filter((account) => !posts.some((post) => post.socialAccount?.id === account.id));
-}
-
-/**
- * When "Add to this post" schedules: at the post's own time while it can still be used, so it stays one post in the
- * lists and the Calendar; else at `offered`, the first open time the composer offers today (lib/next-free-time.ts).
- */
-export function addToPostTime(posts: readonly Pick<Post, 'state' | 'publishAt'>[], offered: number, now: number): number {
-  const waiting = posts.find((post) => post.state === 'scheduled' && refuseTime(Date.parse(post.publishAt), now) === null);
-  return waiting ? Date.parse(waiting.publishAt) : offered;
 }
 
 /** The button on a failed post's row (and one on hold once its account is connected again): Schedule with that one account. */
@@ -666,7 +373,8 @@ export function scheduledAllSentence(posts: readonly SaidPost[], zone: string, n
     const social = waiting.filter((post) => post.network !== 'test');
     parts.push(social.length > 0 ? `Scheduled for ${whenWithCity(Date.parse(first.publishAt), zone, now)} on ${networksOf(social)}.` : scheduledSentence(first, zone, now));
   }
-  for (const post of held) parts.push(scheduledSentence(post, zone, now));
+  // Each held post names itself: "It" would have several posts to point at.
+  for (const post of held) parts.push(post.problem === 'account_cannot_post' ? scheduledSentence(post, zone, now) : `The ${RULES[post.network].name} post is on hold until you reconnect ${RULES[post.network].name}. It then posts on ${whenWithCity(Date.parse(post.publishAt), zone, now)}.`);
   return parts.join(' ');
 }
 
@@ -681,7 +389,7 @@ export function postingSoonAllWords(posts: readonly (Pick<Post, 'network'> & Par
   const parts: string[] = [];
   if (going.length > 0) parts.push(`Posting on ${networksOf(going)} in ${POST_NOW_SECONDS} seconds.`);
   else if (posts.some((post) => post.state !== 'on_hold')) parts.push(POSTING_SOON);
-  if (held.length > 0) parts.push(`On hold until you reconnect ${networksOf(held)}.`);
+  if (held.length > 0) parts.push(held.length === 1 ? `The ${networksOf(held)} post is on hold until you reconnect.` : `The ${networksOf(held)} posts are on hold until you reconnect.`);
   return parts.join(' ');
 }
 
@@ -703,6 +411,9 @@ export function addToPostWhen(posts: readonly Pick<Post, 'state' | 'publishAt'>[
 /** Before a press that is the approval (the Calendar's drop dialog): where the post will appear. */
 export function targetsLine(targets: readonly TargetAccount[]): string {
   const waits = targets.filter((account) => account.state === 'needs_reconnecting');
-  const line = `This will post on ${targetNames(targets)}.`;
-  return waits.length === 0 ? line : `${line} ${listWords([...new Set(waits.map((account) => RULES[account.network].name))])} waits on hold until you reconnect.`;
+  const ready = targets.filter((account) => account.state !== 'needs_reconnecting');
+  const line = ready.length > 0 ? `This will post on ${targetNames(ready)}.` : null;
+  if (waits.length === 0) return line ?? '';
+  const held = waits.length === 1 ? `${targetNames(waits)} needs reconnecting, so its post will wait on hold until you reconnect.` : `${targetNames(waits)} need reconnecting, so their posts will wait on hold until you reconnect.`;
+  return [line, held].filter(Boolean).join(' ');
 }

@@ -79,6 +79,17 @@ describe('the earliest time, said under the time field', () => {
     expect(earliestWords(at('2026-11-23', '14:04'), LA)).toBe('Earliest 2:10 PM');
   });
 
+  it('is said only for the date it is on: under another date it would read as that day\'s earliest', () => {
+    expect(timeFields({ ...base, typed: { date: '2026-11-25', time: '09:00' } }).earliest).toBe('');
+    expect(timeFields({ ...base, typed: { date: '2026-11-23', time: '11:00' } }).earliest).toBe('Earliest 10:05 AM');
+    // Near midnight the earliest falls on the next day: it is said under that day.
+    const late = at('2026-11-23', '23:58');
+    expect(timeFields({ ...base, now: late, typed: { date: '2026-11-24', time: '09:00' } }).earliest).toBe('Earliest 12:00 AM');
+    expect(timeFields({ ...base, now: late, typed: { date: '2026-11-23', time: '23:59' } }).earliest).toBe('');
+    // Before the fields are known: said.
+    expect(timeFields({ ...base, offeredAt: null }).earliest).toBe('Earliest 10:05 AM');
+  });
+
   it('the refusal of a time too soon clears as soon as the time typed can be used', () => {
     const tooSoon = timeFields({ ...base, typed: { date: '2026-11-23', time: '10:01' } });
     expect(tooSoon.refusal).toBe(TIME_TOO_SOON);

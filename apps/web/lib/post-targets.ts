@@ -3,8 +3,8 @@
  * The chips only show what this answers.
  *
  * The rules:
- * - A saved draft's set is the one the API holds (`draft.socialAccountIds`), oldest choice first. A new draft
- *   starts with the set chosen last in this browser; with none, and exactly one connected account, on that one.
+ * - A saved draft's set is the one the API holds (`draft.socialAccountIds`), oldest choice first. A new draft, or a
+ *   saved one with an empty set, starts with the set chosen last in this browser; with none, on every connected account.
  * - Disconnected or unknown accounts are never in the set shown. One that needs reconnecting can be: its post
  *   then waits on hold.
  * - A press shows at once. The set is sent (one PUT that replaces the whole set) after the presses stop, one send
@@ -21,12 +21,13 @@ const canChoose = (accounts: readonly Choosable[], id: string) => accounts.some(
 export function startingChoice(input: { saved: readonly string[] | null; last: readonly string[]; accounts: readonly Choosable[] }): string[] {
   const { saved, last, accounts } = input;
   const keep = (ids: readonly string[]) => [...new Set(ids)].filter((id) => canChoose(accounts, id));
-  // A saved draft keeps its own set, also an empty one the person cleared.
-  if (saved !== null) return keep(saved);
+  // A saved draft keeps its own set. An empty one says nothing (a draft from before sets, or every chip unticked):
+  // it starts like a new draft, as the same draft dropped on the Calendar does (`dropChoice`).
+  if (saved !== null && saved.length > 0) return keep(saved);
   const fromLast = keep(last);
   if (fromLast.length > 0) return fromLast;
-  const connected = accounts.filter((account) => account.state === 'connected');
-  return connected.length === 1 ? [connected[0]!.id] : [];
+  // Nothing chosen before: every connected account, so writing once for all of them takes no press.
+  return accounts.filter((account) => account.state === 'connected').map((account) => account.id);
 }
 
 /** The set after a chip is pressed: added at the end (the newest choice), or taken away. */
@@ -58,8 +59,6 @@ export interface AccountChoice {
   /** The social accounts read again: any that can no longer be chosen leave the set shown. */
   accounts(list: readonly Choosable[]): void;
   toggle(id: string): void;
-  /** "Clear": nothing chosen. */
-  clear(): void;
   /** The draft was saved: its id, and the set the API answered. */
   saved(draftId: string, apiIds: readonly string[]): void;
   /** Sends what waits now, so Schedule reads the set shown. */
@@ -121,7 +120,8 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
 
   function choose(next: string[]): void {
     chosen = next;
-    deps.remember(chosen);
+    // An empty set is never remembered: the next new draft starts where the person last chose something.
+    if (chosen.length > 0) deps.remember(chosen);
     retries = 0;
     tell();
     if (waiting()) later(sendAfterMs);
@@ -156,7 +156,6 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
       if (!chosen.includes(id) && !canChoose(known, id)) return;
       choose(toggled(chosen, id));
     },
-    clear: () => choose([]),
     saved(id, apiIds) {
       if (draftId !== null && draftId !== id) return;
       const first = draftId === null;
@@ -174,8 +173,10 @@ export interface ChipState<T> {
   account: T;
   /** Shown pressed: chosen, or it already has a post. */
   pressed: boolean;
-  /** It has a post that is waiting or went out: its chip cannot be taken off (Move to drafts takes the post off). */
+  /** It has a post that is waiting or went out: a press takes a waiting one off (with Undo), and cannot take back one that started. */
   locked: boolean;
+  /** The state of that post, or null. */
+  postState: string | null;
 }
 
 type ChipAccount = Pick<SocialAccount, 'id' | 'state'>;
@@ -191,8 +192,8 @@ const livePost = (post: ChipPost) => post.state !== 'failed' && post.state !== '
 export function chipStates<T extends ChipAccount>(accounts: readonly T[], chosen: readonly string[], posts: readonly ChipPost[] = []): ChipState<T>[] {
   return accounts
     .map((account) => {
-      const locked = posts.some((post) => post.socialAccount?.id === account.id && livePost(post));
-      return { account, pressed: locked || chosen.includes(account.id), locked };
+      const live = posts.find((post) => post.socialAccount?.id === account.id && livePost(post));
+      return { account, pressed: !!live || chosen.includes(account.id), locked: !!live, postState: live?.state ?? null };
     })
     .filter(({ account, locked }) => locked || account.state !== 'disconnected');
 }
@@ -202,11 +203,23 @@ export function chipStates<T extends ChipAccount>(accounts: readonly T[], chosen
  * go to several accounts, or never given one), the set chosen last. The dialog names it before the press.
  */
 export function dropChoice<T extends Choosable>(saved: readonly string[], last: readonly string[], accounts: readonly T[]): T[] {
-  const ids = startingChoice({ saved: saved.length > 0 ? saved : null, last, accounts });
+  const ids = startingChoice({ saved, last, accounts });
   return ids.flatMap((id) => accounts.filter((account) => account.id === id));
 }
 
-/** Said when a locked chip is pressed: why it stays, and the way to take the account off. */
-export function lockedChipWords(networkName: string): string {
-  return `${networkName} already has this post. To take it off, move the post to drafts.`;
+/** Said when a chip takes its account off a waiting post, with Undo. */
+export function takenOffWords(networkName: string): string {
+  return `This post will not go to ${networkName}.`;
+}
+
+/** Said when a chip is pressed whose account is posting this post or has posted it: nothing can take it back. */
+export function lockedChipWords(networkName: string, state: string): string {
+  return state === 'posted' ? `This post is already on ${networkName}.` : `${networkName} is posting this now.`;
+}
+
+/** Said to a screen reader with a chip whose account already has this post, before any press. */
+export function chipPostWords(state: string): string {
+  if (state === 'posted') return 'posted';
+  if (state === 'scheduled' || state === 'on_hold') return 'scheduled, press to take it off';
+  return 'posting now';
 }

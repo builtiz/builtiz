@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chosenNetworks, counterLine, LINKEDIN_FOLD, markFrom, overNotice, previewOf, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
+import { chosenNetworks, counterLines, LINKEDIN_FOLD, markFrom, overNotice, previewOf, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
 
 const words = (text: string, versions = {}) => ({ text, versions });
 
@@ -45,12 +45,31 @@ describe('the counter of each chosen network', () => {
 
   it('offers "Write a Bluesky version" on the line of a network that is over and has no words of its own', () => {
     const over = counters(['bluesky', 'linkedin'], words('x'.repeat(310)));
-    expect(over.map(counterLine)).toEqual([
-      { words: 'Bluesky 10 over', offer: 'Write a Bluesky version', mark: null },
-      { words: 'LinkedIn 2,690 left', offer: null, mark: null },
+    expect(counterLines(over, 'shared')).toEqual([
+      { network: 'bluesky', words: 'Bluesky 10 over', over: true, offer: 'Write a Bluesky version' },
+      { network: 'linkedin', words: 'LinkedIn 2,690 left', over: false, offer: 'Write a LinkedIn version' },
     ]);
-    const own = counters(['bluesky'], words('x'.repeat(310), { bluesky: 'y'.repeat(320) }));
-    expect(own.map(counterLine)).toEqual([{ words: 'Bluesky 20 over', offer: null, mark: 'Bluesky has its own words' }]);
+  });
+
+  it('offers no version before there are words to differ from', () => {
+    expect(counterLines(counters(['bluesky', 'linkedin'], words('')), 'shared').map((line) => line.offer)).toEqual([null, null]);
+  });
+
+  it('offers no version when one network posts the words: there is nothing to share them with, so the person cuts', () => {
+    expect(counterLines(counters(['bluesky'], words('x'.repeat(310))), 'shared')).toEqual([{ network: 'bluesky', words: 'Bluesky 10 over', over: true, offer: null }]);
+  });
+
+  it("on the shared words, a network with its own words says so instead of a count of words not shown", () => {
+    const own = counters(['bluesky', 'linkedin'], words('x'.repeat(310), { bluesky: 'y'.repeat(320) }));
+    expect(counterLines(own, 'shared')).toEqual([
+      { network: 'bluesky', words: 'Bluesky has its own words', over: false, offer: null },
+      { network: 'linkedin', words: 'LinkedIn 2,690 left', over: false, offer: null },
+    ]);
+  });
+
+  it("in a network's tab, only that network's counter shows: the words on screen are its own", () => {
+    const own = counters(['bluesky', 'linkedin'], words('x'.repeat(310), { bluesky: 'y'.repeat(320) }));
+    expect(counterLines(own, 'bluesky')).toEqual([{ network: 'bluesky', words: 'Bluesky 20 over', over: true, offer: null }]);
     expect(writeVersionLabel('linkedin')).toBe('Write a LinkedIn version');
     expect(ownWordsMark('linkedin')).toBe('LinkedIn has its own words');
   });
@@ -121,7 +140,7 @@ describe('the tabs over the words, and where the editor marks', () => {
 
 describe('what screen readers are told at the limit', () => {
   it('names the networks the words are over, once', () => {
-    expect(overNotice(counters(['bluesky', 'linkedin'], words('x'.repeat(301))))).toBe('The words are over the limit of Bluesky.');
+    expect(overNotice(counters(['bluesky', 'linkedin'], words('x'.repeat(301))))).toBe('The words are too long for Bluesky.');
     expect(overNotice(counters(['bluesky'], words('hi')))).toBeNull();
   });
 });

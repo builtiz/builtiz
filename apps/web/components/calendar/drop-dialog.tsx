@@ -1,17 +1,21 @@
 'use client';
 
+import { RULES } from '@builtiz/connectors/rules';
+import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { droppedPlan, type DroppedDraft } from '../../lib/calendar-moves';
+import { droppedPlan, droppedWords, type DroppedDraft } from '../../lib/calendar-moves';
 import { targetsLine } from '../../lib/schedule-actions';
 import { whenWords, zoneSentence } from '../../lib/schedule-times';
 import { placeLine } from '../../lib/social-accounts';
+import { useCalendarActions } from './calendar-actions';
 
 /**
- * After a draft is dropped on the Calendar: its words, and one blue button that schedules it at the time it says.
- * This press is the approval, as Schedule is in the composer.
+ * After a draft is dropped on the Calendar: its words (each network's own words too), and one blue button that
+ * schedules it at the time it says. This press is the approval, as Schedule is in the composer. When no chosen
+ * account can take it, the dialog says why, the button is not offered as ready, and the draft can be opened.
  */
 export function DropDialog({
   draft,
@@ -42,8 +46,11 @@ export function DropDialog({
   const when = whenWords(at, zone, now);
   // Where it goes, worked out with the draft: the accounts whose words fit, and those left out with why.
   const plan = draft ? droppedPlan(draft) : null;
+  const words = draft && plan ? droppedWords(draft, plan.targets) : null;
+  const blocked = plan?.blocked ?? false;
+  const actions = useCalendarActions();
   const confirm = async () => {
-    if (busy.current || !draft) return;
+    if (busy.current || !draft || blocked) return;
     busy.current = true;
     setWaiting(true);
     await onConfirm();
@@ -60,9 +67,16 @@ export function DropDialog({
         {draft ? (
           <div className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2.5">
             {draft.title ? <span className="font-semibold">{draft.title}</span> : null}
-            <p className="line-clamp-6 whitespace-pre-wrap text-ink-secondary [overflow-wrap:anywhere]">{draft.text}</p>
-            {/* Where it will appear, before the press that approves it, and what is left out. */}
-            <p className="mt-1 text-xs text-ink-secondary">{plan && plan.targets.length > 0 ? targetsLine(plan.targets) : placeLine(null, known)}</p>
+            {words?.shared != null ? <p className="line-clamp-6 whitespace-pre-wrap text-ink-secondary [overflow-wrap:anywhere]">{words.shared}</p> : null}
+            {/* A network with words of its own posts those: the press approves them too. */}
+            {words?.own.map((own) => (
+              <div key={own.network} className="mt-1 flex flex-col gap-0.5">
+                <span className="text-xs font-semibold">{`${RULES[own.network].name} posts its own words:`}</span>
+                <p className="line-clamp-6 whitespace-pre-wrap text-ink-secondary [overflow-wrap:anywhere]">{own.text}</p>
+              </div>
+            ))}
+            {/* Where it will appear, before the press that approves it, and what is left out. When nothing can go, the reasons below are the line. */}
+            {blocked ? null : <p className="mt-1 text-xs text-ink-secondary">{plan && plan.targets.length > 0 ? targetsLine(plan.targets) : placeLine(null, known)}</p>}
             {plan?.left.map((left) => (
               <p key={left.account.id} className="text-xs text-not-posted-foreground">
                 {left.reason}
@@ -83,8 +97,16 @@ export function DropDialog({
         </p>
         <div className="flex flex-col gap-2">
           {draft ? (
-            <Button size="lg" variant={problem ? 'secondary' : 'default'} className="w-full" aria-disabled={waiting} onClick={() => void confirm()}>
+            <Button size="lg" variant={problem || blocked ? 'secondary' : 'default'} className="w-full aria-disabled:opacity-60" aria-disabled={waiting || blocked || undefined} onClick={() => void confirm()}>
               {waiting ? 'Scheduling…' : `Schedule for ${when}`}
+            </Button>
+          ) : null}
+          {/* Nothing fits as it is: the draft is opened to cut its words or choose other accounts. */}
+          {draft && blocked ? (
+            <Button asChild size="lg" variant="secondary" className="w-full">
+              <Link href={actions.postHref(draft.id)} scroll={false} onClick={onClose}>
+                Open draft
+              </Link>
             </Button>
           ) : null}
           <Button size="lg" variant="secondary" className="w-full" onClick={onClose}>

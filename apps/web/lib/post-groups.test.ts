@@ -39,11 +39,28 @@ describe('rows grouped into posts as people see them', () => {
     ]);
   });
 
-  it('keeps posting and checking together, and failed with on hold, but never waiting with failed', () => {
-    expect(familyOf('posting')).toBe(familyOf('checking'));
-    expect(familyOf('failed')).toBe(familyOf('on_hold'));
-    expect(familyOf('scheduled')).not.toBe(familyOf('failed'));
-    expect(familyOf('posted')).not.toBe(familyOf('posting'));
+  it('joins only rows a block can speak for with one state: its dot, word, note colour and "…" menu come from its first row', () => {
+    // On hold offers no "Schedule again" and failed does; posting is blue and checking grey: each its own block.
+    expect(familyOf(row('f', 'A', { state: 'failed' }))).not.toBe(familyOf(row('h', 'A', { state: 'on_hold' })));
+    expect(familyOf(row('p', 'A', { state: 'posting' }))).not.toBe(familyOf(row('c', 'A', { state: 'checking' })));
+    // A post only the person can settle ("Needs you") is not joined with one Builtiz is still checking.
+    expect(familyOf(row('c', 'A', { state: 'checking', problem: 'unclear' }))).not.toBe(familyOf(row('c2', 'A', { state: 'checking' })));
+    expect(familyOf(row('s', 'A'))).not.toBe(familyOf(row('f', 'A', { state: 'failed' })));
+    const groups = groupRows([row('a1', 'A', { state: 'on_hold' }), row('a2', 'A', { network: 'linkedin', state: 'failed' })]);
+    expect(shape(groups)).toEqual([
+      ['A', ['a1'], ['bluesky']],
+      ['A', ['a2'], ['linkedin']],
+    ]);
+  });
+
+  it('says a draft split into its own items: each item of it knows, so its menu can name its accounts', () => {
+    const groups = groupRows([row('a1', 'A'), row('a2', 'A', { network: 'linkedin', state: 'failed' }), row('b1', 'B')]);
+    expect(groups.map((group) => group.split)).toEqual([true, true, false]);
+  });
+
+  it('a block of the part that did not post says where the post did go, with the words of the post pane', () => {
+    const groups = groupRows([row('a1', 'A', { state: 'posted' }), row('a2', 'A', { network: 'linkedin', state: 'failed' }), row('b1', 'B', { state: 'failed' })]);
+    expect(groups.map((group) => group.partly)).toEqual([null, 'Posted on Bluesky. Not posted on LinkedIn.', null]);
   });
 
   it('a group cut across two pages joins up when the next page arrives, also with another post between its rows', () => {

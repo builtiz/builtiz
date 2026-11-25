@@ -4,8 +4,8 @@ import { SOCIAL_ACCOUNT_PREFIX } from './browser-keys';
  * The social accounts a Builtiz account chose for its posts, kept in this browser under that account's own key:
  * the one chosen last (where a new post starts), and the one chosen for each draft (where that draft stays), for
  * the 200 drafts chosen for most recently. It holds only ids. It is read only for its own account, it stays after
- * a sign-out, and an id that can no longer be chosen is ignored by the reader (lib/social-accounts.ts
- * `chosenAccount`). Plain code with tests (social-account-choice.test.ts).
+ * a sign-out, and an id that can no longer be chosen is ignored by the reader (`readLastSet`, whose ids
+ * lib/post-targets.ts `startingChoice` checks). Plain code with tests (social-account-choice.test.ts).
  */
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
 
