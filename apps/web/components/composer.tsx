@@ -71,7 +71,7 @@ import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect
 import { addToPostOffer, addToPostWhen, mainButton, msUntilSoon, nextTimerWait, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForNetwork, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
-import { say } from '../lib/toasts';
+import { clearTimedMessages, say } from '../lib/toasts';
 import { headerState, savedAgain } from '../lib/save-state';
 import { useOnline } from '../lib/use-online';
 import { SaveStateMark } from './save-state';
@@ -478,6 +478,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const before = saver.snapshot().posts;
       const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: current, connected: readConnected });
       if (!result.ok) return result.message;
+      // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
+      // press's own message, which is kept.
+      if (!only) clearTimedMessages();
       const all = result.value.posts;
       const made = postsMade(all, result.value.targets);
       // A failed post or one on hold on an account sent again is set aside by the API for the new one.
@@ -1197,7 +1200,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       <div data-message-anchor className={`flex min-h-pane-header items-center gap-3 border-b px-4 py-2 ${panel ? 'justify-end' : 'justify-between'}`}>
         {/* Where it is: the list folded into a button ("Drafts 3", until the list stays beside it from 1600 px), then
             what is open. Opened from the Calendar, the way back to it instead. */}
-        <div className={panel ? 'hidden' : 'flex min-w-0 items-center gap-1'}>
+        <div className={panel ? 'hidden' : 'flex min-w-0 shrink-0 items-center gap-1 @min-[480px]/compose:shrink'}>
           {fold && writeFold ? (
             <>
               <Button variant="ghost" size="sm" aria-haspopup="dialog" className="-ml-2 flex-none text-ink-secondary wide:hidden pointer-coarse:h-11" onClick={() => writeFold.open(inList)}>
@@ -1217,7 +1220,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           ) : null}
           <h2 className="hidden min-w-0 truncate px-1 text-body font-medium @min-[480px]/compose:block">{title.trim() || (!exists ? 'New post' : pane.editable ? 'Untitled draft' : 'Untitled post')}</h2>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex min-w-0 items-center justify-end gap-2">
           {/* Saved, Saving…, Not saved yet, Offline, or the post's state in its own colour (lib/save-state.ts). */}
           <SaveStateMark state={headerNow} />
           {exists && posts.length === 0 ? (

@@ -124,6 +124,14 @@ export function say(words: string, options: SayOptions = {}): void {
   window.dispatchEvent(new Event('builtiz:message'));
 }
 
+/**
+ * Takes away every message that has a time (and its Undo), keeping those that stay until closed. Called when a press
+ * makes what they offer stale: after Schedule, an earlier "Unscheduled … Undo" would bring back a post now replaced.
+ */
+export function clearTimedMessages(): void {
+  for (const shown of toast.getToasts()) if ((shownMs.get(shown.id) ?? 0) !== Number.POSITIVE_INFINITY) toast.dismiss(shown.id);
+}
+
 /** A failure (`say` with the tone `failed`): rose, read at once, and it stays until it is closed. */
 export function failureToast(words: string): void {
   say(words, { tone: 'failed' });

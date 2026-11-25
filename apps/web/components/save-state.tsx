@@ -50,9 +50,10 @@ export function SaveStateMark({ state }: { state: HeaderState }) {
     case 'scheduled':
     case 'posted':
       return (
-        <Badge variant={state.kind} className="h-6 font-medium">
+        // Cut at the end on a narrow pane, so the header stays one row ("Scheduled · Wed, Nov 25, 7:3…"); the full words are its title.
+        <Badge variant={state.kind} className="h-6 min-w-0 shrink font-medium" title={state.words}>
           {state.kind === 'posted' ? <Check aria-hidden="true" /> : <CalendarClock aria-hidden="true" />}
-          {state.words}
+          <span className="truncate">{state.words}</span>
         </Badge>
       );
   }
