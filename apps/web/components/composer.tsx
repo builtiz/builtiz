@@ -1062,7 +1062,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         {limitWords(limit)}
       </span>
       {limit.over ? (
-        <p aria-hidden="true" className="tabular-nums">
+        <p aria-hidden="true">
           <span className="font-medium text-not-posted-foreground">{limit.over}</span>
           {leftOut.length > 0 && !solo ? (
             <>
@@ -1073,7 +1073,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         </p>
       ) : null}
       {limit.fit ? (
-        <p aria-hidden="true" className="text-muted-foreground tabular-nums">
+        <p aria-hidden="true" className="text-muted-foreground">
           {limit.fit}
         </p>
       ) : null}
@@ -1102,7 +1102,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 <>
                   <NetworkIcon network={name} className="size-4" />
                   {RULES[name].name}
-                  {mine && mine.over > 0 ? <span className="text-xs font-normal text-not-posted-foreground tabular-nums">{`${mine.over.toLocaleString('en-US')} over`}</span> : null}
+                  {mine && mine.over > 0 ? <span className="text-xs font-normal text-not-posted-foreground">{`${mine.over.toLocaleString('en-US')} over`}</span> : null}
                 </>
               )}
             </TabsTrigger>
@@ -1282,7 +1282,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 <Plus aria-hidden="true" className="size-3" />
               </span>
             )}
-            {line.more > 0 ? <span className="text-xs font-medium text-ink-secondary tabular-nums">{`+${line.more}`}</span> : null}
+            {line.more > 0 ? <span className="text-xs font-medium text-ink-secondary">{`+${line.more}`}</span> : null}
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="text-xs leading-4 text-muted-foreground">

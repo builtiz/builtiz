@@ -19,6 +19,7 @@ import {
   typingIn,
   rowsRepeatBar,
   networksOf,
+  checkKeys,
   coveredFor,
   undoKey,
 } from './schedule-bar';
@@ -209,5 +210,14 @@ describe("the accounts' rows while the bar is settled", () => {
 describe('the networks a post goes to, in words', () => {
   it('keep the one order networks have everywhere, whatever order the posts came in', () => {
     expect(networksOf([{ network: 'linkedin' }, { network: 'bluesky' }, { network: 'test' }])).toEqual(['bluesky', 'linkedin']);
+  });
+});
+
+describe('where the check puts the keyboard', () => {
+  it('on the blue button, and the shortcut confirms, when nothing is left out', () => {
+    expect(checkKeys({ left: [] })).toEqual({ startOn: 'go', shortcutConfirms: true });
+  });
+  it('on "See the fixes", and the shortcut never confirms, when a network is left out', () => {
+    expect(checkKeys({ left: [{ network: 'linkedin', tag: '12 over' }] })).toEqual({ startOn: 'fixes', shortcutConfirms: false });
   });
 });

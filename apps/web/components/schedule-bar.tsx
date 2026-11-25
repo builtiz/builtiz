@@ -13,7 +13,7 @@ import { useCalendarRange } from '../lib/calendar-store';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { nextFreeTime } from '../lib/next-free-time';
 import { addDays, toLocal, whenWords, type LocalTime } from '../lib/schedule-times';
-import { checkWords, dayLine, goesToWords, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, secondsLeft, settledWords, type CheckPlan, type Settled } from '../lib/schedule-bar';
+import { checkKeys, checkWords, dayLine, goesToWords, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, secondsLeft, settledWords, type CheckPlan, type Settled } from '../lib/schedule-bar';
 import { leftOutHeading } from '../lib/network-rail';
 import { pressesMainButton } from '../lib/schedule-actions';
 import { shownName } from '../lib/shown-name';
@@ -467,21 +467,31 @@ export function CheckDialog({
   const now = useNow();
   const words = checkWords(plan, at, zone, now);
   const heading = leftOutHeading(plan.left.length);
+  const keys = checkKeys(plan);
   return (
     <Dialog open={open} onOpenChange={(next) => (next || busy ? undefined : onClose())}>
       <DialogContent
         showCloseButton={false}
         className="max-h-[calc(100dvh-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[520px]! max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none"
-        // Command or Control with Enter, from anywhere in the check, presses its blue button.
+        // Command or Control with Enter, from anywhere in the check, presses its blue button; with a network left out
+        // it only moves the keyboard there (lib/schedule-bar.ts `checkKeys`).
         onKeyDown={(event) => {
           if (!pressesMainButton(event)) return;
           event.preventDefault();
-          if (!event.repeat && !busy) onConfirm();
+          if (event.repeat || busy) return;
+          if (keys.shortcutConfirms) onConfirm();
+          else document.querySelector<HTMLElement>('[data-check-go]')?.focus();
         }}
-        // The keyboard starts on the blue button: the second Command or Control with Enter, or Enter, confirms.
+        // The keyboard starts on the blue button, or on "See the fixes" when a network is left out.
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          document.querySelector<HTMLElement>('[data-check-go]')?.focus();
+          const place = () => document.querySelector<HTMLElement>(keys.startOn === 'fixes' ? '[data-check-fixes] button' : '[data-check-go]')?.focus();
+          place();
+          // Opened with Command or Control with Enter from the words, the editor takes the keyboard back as its key
+          // ends: place it again once that has passed.
+          requestAnimationFrame(() => {
+            if (!document.activeElement?.closest('[role="dialog"]')) place();
+          });
         }}
         // Where the keyboard goes after is the open post's to say: "Write another" once settled, else the button that opened it.
         onCloseAutoFocus={(event) => event.preventDefault()}
@@ -511,7 +521,7 @@ export function CheckDialog({
             <>
               <div className="mt-1 flex items-center gap-2 border-t pt-3 pb-1">
                 <p className="text-xs font-semibold text-not-posted-foreground">{heading.title}</p>
-                <span className="ml-auto text-xs">
+                <span className="ml-auto text-xs" data-check-fixes>
                   <QuietLink onClick={onSeeFixes}>See the fixes</QuietLink>
                 </span>
               </div>
@@ -520,7 +530,7 @@ export function CheckDialog({
                   <li key={one.network} className="flex h-7 min-w-0 items-center gap-2 text-xs">
                     <NetworkIcon network={one.network as SocialNetwork} className="size-4 flex-none opacity-50" />
                     <span className="truncate text-ink-secondary">{RULES[one.network].name}</span>
-                    <span className="ml-auto flex-none font-medium text-not-posted-foreground tabular-nums">{one.tag}</span>
+                    <span className="ml-auto flex-none font-medium text-not-posted-foreground">{one.tag}</span>
                   </li>
                 ))}
               </ul>
@@ -538,7 +548,7 @@ export function CheckDialog({
             className="h-11 px-4 sm:h-10 aria-disabled:opacity-70"
             aria-disabled={busy || undefined}
             aria-busy={busy || undefined}
-            aria-keyshortcuts="Control+Enter Meta+Enter"
+            aria-keyshortcuts={keys.shortcutConfirms ? 'Control+Enter Meta+Enter' : undefined}
             onClick={() => (busy ? undefined : onConfirm())}
           >
             {busy ? (at === 'now' ? 'Posting…' : 'Scheduling…') : words.button}
