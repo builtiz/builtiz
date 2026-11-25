@@ -122,6 +122,21 @@ Names: the database, the API and the contracts call a draft's chosen accounts `s
 
 Speed, measured 24 Nov 2026 on 30,000 drafts and 29,972 posts (one account: 600 drafts, 597 live posts): the counts 0.25 ms (index only, no heap fetches), a list page 0.3 ms, a draft's posts, versions and chosen accounts under 0.1 ms each.
 
+### The page and the rail (25 Nov 2026)
+
+The composer was redesigned around the network as the unit (Direction A in the Decision Register). Two pieces of data came with it; the rest is the web app (`components/network-rail.tsx`, `schedule-bar.tsx`, `message-card.tsx`, `write-fold.tsx`; the rules in `lib/network-rail.ts`, `lib/schedule-bar.ts`, `lib/saved-choices-store.ts`, `lib/link-card.ts`, `lib/save-state.ts`, `lib/toast-time.ts`).
+
+| Table | Holds |
+|---|---|
+| `saved_choices` | A name the person gave to a set of their social accounts ("Save this choice"): `id` (chosen by the caller, so a save is safe twice), `account_id`, `name` (1 to 40 characters, once per account whatever its capitals), `social_account_ids` (uuid array, each the account's own when saved; a disconnected one is left out when read and comes back if connected again), `created_at`, `updated_at`. At most 20 per account, counted under a lock on the account's row. Migration 0009 |
+
+| Route | Does |
+|---|---|
+| `GET /api/saved-choices` | The account's saved choices, oldest first (the order chips appear, so a chip never moves) |
+| `PUT /api/saved-choices/:id {name, socialAccountIds}` | Creates or replaces one; also renames; Undo of a delete is the same PUT |
+| `DELETE /api/saved-choices/:id` | 204, or 404 with a sentence |
+| `GET /api/link-previews?url=` | The card a network will show for a link: `{ url, site, title, description, image }`, the picture as a `data:` address of at most 150 KB or null. Read through the guarded client (`networks/guarded-http.ts`), never an address inside our own network; http and https only, 2,048 characters at most; kept in memory per address (500 entries: a card 10 minutes, a miss 2), and two reads of one page at once share one. A page that cannot be read answers 404 with a sentence, and the web shows no card |
+
 ### The Calendar in the browser
 
 Built 21 Nov 2026 (decided that day: built by hand with no calendar or drag library). Since 22 Nov it has Day, Week and Month; the lists of posts are Write's filter (`/?view=scheduled|posted|failed`), and an old `view=list` address opens Write. Its rules are plain code with tests in `apps/web/lib`:
