@@ -128,9 +128,6 @@
       scroll-padding-bottom: calc(var(--compose-bar, 9rem) + 1rem);
     }
   }
-  [data-slot='sheet-content'] [data-compose-bar] {
-    position: static;
-  }
   body {
     @apply bg-background text-foreground text-body leading-[1.45] antialiased;
   }
@@ -191,4 +188,10 @@
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Outside the layers, so it wins over the bar's `sm:sticky`: in the Calendar's panel the composer's bar follows the
+   words (the panel is the scroller, and the page's scroll padding does not reach it). */
+[data-slot='sheet-content'] [data-compose-bar] {
+  position: static;
 }
