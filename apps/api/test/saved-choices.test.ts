@@ -90,7 +90,7 @@ describe('saving a choice', () => {
     const a = await socialAccount(maya, 'maya.test');
     for (const name of ['', '   ', undefined, 7]) {
       const refused = expectStatus(await put(maya, randomUUID(), { name, socialAccountIds: [a] }), 400);
-      expect(refused.body.message).toMatch(/name.*Nothing was saved\.$/);
+      expect(refused.body.message).toMatch(/name.*Nothing was saved\./);
     }
     const long = expectStatus(await put(maya, randomUUID(), { name: 'x'.repeat(41), socialAccountIds: [a] }), 400);
     expect(long.body.message).toBe('A saved choice can have a name of at most 40 characters. Nothing was saved.');
@@ -122,7 +122,7 @@ describe('saving a choice', () => {
     const gone = await socialAccount(maya, 'old.test', 'disconnected');
     for (const ids of [[mine, samAccount], [gone], [randomUUID()]]) {
       const refused = expectStatus(await put(maya, randomUUID(), { name: 'Mixed', socialAccountIds: ids }), 400);
-      expect(refused.body.message).toBe("Builtiz couldn't find one of these social accounts. It may have been disconnected. Nothing was saved.");
+      expect(refused.body.message).toBe('One of those social accounts is not connected. Nothing was saved.');
     }
     // One that needs reconnecting is still the person's own, so it can be saved.
     const tired = await socialAccount(maya, 'tired.test', 'needs_reconnecting');
@@ -147,6 +147,26 @@ describe('saving a choice', () => {
     expect(answers.filter((answer) => answer.status === 409)).toHaveLength(5);
     const [row] = await handle.db.select({ count: sql<number>`count(*)::int` }).from(savedChoices).where(eq(savedChoices.accountId, maya.accountId));
     expect(row!.count).toBe(20);
+  });
+});
+
+describe('choices whose every social account is disconnected', () => {
+  it('no longer count toward the 20 or hold their name: the next save deletes them', async () => {
+    const maya = await api.person();
+    const old = await socialAccount(maya, 'old.test');
+    const kept = await socialAccount(maya, 'kept.test');
+    const mixed = randomUUID();
+    expectStatus(await put(maya, mixed, { name: 'Mixed', socialAccountIds: [old, kept] }), 200);
+    for (let index = 1; index < 20; index++) expectStatus(await put(maya, randomUUID(), { name: `Old ${index}`, socialAccountIds: [old] }), 200);
+    expectStatus(await put(maya, randomUUID(), { name: 'One more', socialAccountIds: [kept] }), 409);
+    await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, old));
+    // The composer cannot show these 19 any more, so they cannot be deleted there: they must not block a save.
+    const fresh = await socialAccount(maya, 'fresh.test');
+    expectStatus(await put(maya, randomUUID(), { name: 'Old 1', socialAccountIds: [fresh] }), 200);
+    const list = (await maya.agent.get('/api/saved-choices')).body.savedChoices;
+    expect(list.map((choice: { name: string }) => choice.name)).toEqual(['Mixed', 'Old 1']);
+    // A choice with one account still connected is kept, with that account only.
+    expect(list[0]).toMatchObject({ id: mixed, socialAccountIds: [kept] });
   });
 });
 
@@ -176,8 +196,9 @@ describe("another person's choices", () => {
     const id = randomUUID();
     expectStatus(await put(maya, id, { name: 'Mine', socialAccountIds: [a] }), 200);
     expect((await sam.agent.get('/api/saved-choices')).body).toEqual({ savedChoices: [] });
-    const taken = expectStatus(await put(sam, id, { name: 'Taken over', socialAccountIds: [s] }), 409);
-    expect(taken.body.message).toBe('Another saved choice already uses this id. Nothing was saved. Send a new id.');
+    // Another account's id answers like a missing one: nothing says it exists.
+    const taken = expectStatus(await put(sam, id, { name: 'Taken over', socialAccountIds: [s] }), 404);
+    expect(taken.body.message).toBe("Builtiz couldn't find this saved choice. It may have been deleted.");
     expectStatus(await sam.agent.delete(`/api/saved-choices/${id}`), 404);
     expect((await maya.agent.get('/api/saved-choices')).body.savedChoices).toMatchObject([{ id, name: 'Mine', socialAccountIds: [a] }]);
     // The same name in another account is fine.

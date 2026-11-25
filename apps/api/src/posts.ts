@@ -5,7 +5,7 @@ import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, 
 import type { Queue } from '@builtiz/queue';
 import { laneOf } from './lane.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 
 /**
  * Schedule and approve: the queries behind `/api/drafts/:id/schedule` and `/api/posts`.
@@ -261,7 +261,9 @@ export async function schedule(
         if (reason) return { kind: 'refused', reason };
       }
       // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
-      const publishAt =
+      // The clock is read once, by the first post written; every other account's post takes that post's time, so
+      // one press is one time (`clock_timestamp()` in each insert would differ by a few milliseconds per row).
+      let publishAt: Date | SQL<Date> =
         input.publishAt === 'now' ? sql<Date>`date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${POST_NOW_SECONDS})` : input.publishAt;
       for (const place of due) {
         const earlier = postOf(place);
@@ -283,6 +285,7 @@ export async function schedule(
           .values({ accountId, draftId, text: words(place?.network ?? 'test'), publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold })
           .returning({ id: posts.id, publishAt: posts.publishAt });
         if (!row) throw new Error('Insert returned no row.');
+        publishAt = row.publishAt;
         if (!waits) await queue.schedulePublish(row.id, laneOf({ socialAccountId: place?.id ?? null, accountId }), row.publishAt, executor);
       }
       // The draft answers the accounts it was scheduled on as chosen, also for a caller that never chose them

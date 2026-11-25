@@ -170,7 +170,7 @@ export class DraftsController {
       throw new BadRequestException("Builtiz couldn't read which social accounts you chose, so nothing was saved. Send `socialAccountIds` as a list of your social accounts' ids.");
     }
     if (!UUID.test(id)) throw notFound();
-    const result = await chooseSocialAccounts(this.db, currentAccount(request), id, (ids as string[]).map((value) => value.toLowerCase()));
+    const result = await chooseSocialAccounts(this.db, currentAccount(request), id.toLowerCase(), (ids as string[]).map((value) => value.toLowerCase()));
     if (result.kind === 'not_found') throw notFound();
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} Nothing was saved.`);
     return result.draft;

@@ -20,7 +20,7 @@ const isStorableText = (value: unknown): value is string => typeof value === 'st
 function parseChoice(body: unknown): { name: string; socialAccountIds: string[] } {
   const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
   if (!fields || !isStorableText(fields.name)) {
-    throw new BadRequestException("Builtiz couldn't read the choice's name. Send `name` as text. Nothing was saved.");
+    throw new BadRequestException("Builtiz couldn't read the choice's name. Nothing was saved. Send `name` as text.");
   }
   const name = fields.name.trim();
   if (name === '') throw new BadRequestException('Give the choice a name. Nothing was saved.');
@@ -29,7 +29,7 @@ function parseChoice(body: unknown): { name: string; socialAccountIds: string[] 
   }
   const ids = fields.socialAccountIds;
   if (!Array.isArray(ids) || ids.length > SOCIAL_ACCOUNTS_MAX || !ids.every((value) => typeof value === 'string' && UUID.test(value))) {
-    throw new BadRequestException("Builtiz couldn't read which social accounts you chose. Send `socialAccountIds` as a list of your social accounts' ids. Nothing was saved.");
+    throw new BadRequestException("Builtiz couldn't read which social accounts you chose. Nothing was saved. Send `socialAccountIds` as a list of your social accounts' ids.");
   }
   if (ids.length === 0) throw new BadRequestException('Choose at least 1 social account to save a choice. Nothing was saved.');
   return { name, socialAccountIds: [...new Set((ids as string[]).map((id) => id.toLowerCase()))] };
@@ -57,13 +57,14 @@ export class SavedChoicesController {
       case 'saved':
         return result.choice;
       case 'unknown_social_account':
-        throw new BadRequestException("Builtiz couldn't find one of these social accounts. It may have been disconnected. Nothing was saved.");
+        throw new BadRequestException('One of those social accounts is not connected. Nothing was saved.');
       case 'name_taken':
         throw new ConflictException('Another saved choice already has this name. Nothing was saved. Choose another name.');
       case 'too_many':
         throw new ConflictException(`You have ${SAVED_CHOICES_MAX} saved choices, the most Builtiz keeps. Nothing was saved. Delete one to save another.`);
       case 'id_taken':
-        throw new ConflictException('Another saved choice already uses this id. Nothing was saved. Send a new id.');
+        // Another account's choice: answered like a missing one, so nothing says it exists.
+        throw notFound();
     }
   }
 

@@ -4,9 +4,10 @@ import { HttpFailure, type Http } from '@builtiz/connectors';
 import type { DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { LinkPreviews, PREVIEW_LIMITS, TOO_MANY } from '../src/link-previews.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * Link previews for the composer: the card a network will show under a link. Pages are read only through the
@@ -142,6 +143,60 @@ describe('a link preview', () => {
     // The guarded client refused the address the redirect named, before connecting.
     expect(refusedElsewhere.some((refusal) => refusal.url.startsWith('https://169.254.169.254/'))).toBe(true);
     expect(refusedElsewhere.every((refusal) => !refusal.sent)).toBe(true);
+  });
+});
+
+describe('how much is read and kept', () => {
+  it('reads at most 30 new pages a minute for one account, in a sentence; a kept answer and another account still read', async () => {
+    const maya = await localApi.person();
+    const sam = await localApi.person();
+    expectStatus(await preview(maya, `${page}/launch?limit=kept`), 200);
+    for (let index = 1; index < 30; index++) expectStatus(await preview(maya, `${page}/no-title?limit=${index}`), 404);
+    const refused = expectStatus(await preview(maya, `${page}/launch?limit=31`), 429);
+    expect(refused.body.message).toBe('Builtiz is reading many pages right now, so there is no link preview. Try again in 1 minute.');
+    expect(hits.filter((hit) => hit === '/launch')).toHaveLength(1);
+    // Already kept: free.
+    expectStatus(await preview(maya, `${page}/launch?limit=kept`), 200);
+    expectStatus(await preview(sam, `${page}/launch?limit=31`), 200);
+  });
+
+  it('lets one account read again a minute later', async () => {
+    let now = 1_000_000;
+    const previews = new LinkPreviews(guardedHttp({ allowLocal: true }), () => now, { ...PREVIEW_LIMITS, readsPerMinute: 2 });
+    expect(await previews.preview(new URL(`${page}/no-title?minute=1`), 'maya')).toBeUndefined();
+    expect(await previews.preview(new URL(`${page}/no-title?minute=2`), 'maya')).toBeUndefined();
+    expect(await previews.preview(new URL(`${page}/no-title?minute=3`), 'maya')).toBe(TOO_MANY);
+    now += 60_001;
+    expect(await previews.preview(new URL(`${page}/no-title?minute=3`), 'maya')).toBeUndefined();
+  });
+
+  it('reads at most a set number of pages at once; asking for a page already being read joins that read', async () => {
+    const waiting: Array<(error: Error) => void> = [];
+    const stuck: Http = { request: () => new Promise((_, reject) => waiting.push(reject)) };
+    const previews = new LinkPreviews(stuck, Date.now, { ...PREVIEW_LIMITS, readsAtOnce: 2 });
+    const first = previews.preview(new URL('https://example.com/a'), 'maya');
+    const second = previews.preview(new URL('https://example.com/b'), 'sam');
+    expect(await previews.preview(new URL('https://example.com/c'), 'sam')).toBe(TOO_MANY);
+    const joined = previews.preview(new URL('https://example.com/a'), 'sam');
+    await waitFor(async () => (waiting.length === 2 ? true : undefined), 2_000, 5);
+    for (const reject of waiting) reject(new HttpFailure(false, 'stopped'));
+    await Promise.allSettled([first, second, joined]);
+    // Both reads ended, so a new page is read again.
+    const third = previews.preview(new URL('https://example.com/c'), 'sam');
+    await waitFor(async () => (waiting.length === 3 ? true : undefined), 2_000, 5);
+    waiting[2]!(new HttpFailure(false, 'stopped'));
+    await Promise.allSettled([third]);
+  });
+
+  it('keeps answers up to a size: past it, the page read longest ago goes first', async () => {
+    const previews = new LinkPreviews(guardedHttp({ allowLocal: true }), Date.now, { ...PREVIEW_LIMITS, keepChars: 300 });
+    await previews.preview(new URL(`${page}/launch?size=a`), 'maya');
+    await previews.preview(new URL(`${page}/launch?size=a`), 'maya');
+    expect(hits.filter((hit) => hit === '/launch')).toHaveLength(1);
+    // A second page does not fit beside the first, so the first is read again.
+    await previews.preview(new URL(`${page}/launch?size=b`), 'maya');
+    await previews.preview(new URL(`${page}/launch?size=a`), 'maya');
+    expect(hits.filter((hit) => hit === '/launch')).toHaveLength(3);
   });
 });
 

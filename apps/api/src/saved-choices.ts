@@ -41,18 +41,29 @@ export type SaveResult =
   | { kind: 'unknown_social_account' }
   | { kind: 'name_taken' }
   | { kind: 'too_many' }
-  /** The id is another account's choice. */
+  /** The id is another account's choice. The caller answers it like a missing one. */
   | { kind: 'id_taken' };
 
 /**
  * Creates the choice, or replaces the name and accounts of the one with this id. The caller chooses the id, so
  * sending it twice is safe. The account's row is locked for the length of the save, so saves sent at once
  * cannot pass the limit together.
+ *
+ * A choice whose every social account is disconnected or removed is deleted here first: the composer cannot show
+ * it, so the person could never delete it, yet it would count toward the limit and hold its name. One with any
+ * account still connected is kept (its disconnected accounts come back if they are connected again).
  */
 export async function saveChoice(db: Database, accountId: string, id: string, input: { name: string; socialAccountIds: string[] }): Promise<SaveResult> {
   try {
     return await inTransaction(db, async ({ db: tx }) => {
       await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, accountId)).for('update');
+      await tx.execute(sql`
+        delete from saved_choices
+        where account_id = ${accountId} and id <> ${id}
+          and not exists (
+            select 1 from social_accounts
+            where social_accounts.account_id = ${accountId} and social_accounts.status <> 'disconnected'
+              and social_accounts.id = any(saved_choices.social_account_ids))`);
       const owned = await tx
         .select({ id: socialAccounts.id })
         .from(socialAccounts)

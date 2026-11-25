@@ -22,6 +22,7 @@ let sky: BlueskyStandIn;
 let linked: LinkedInStandIn;
 let networks: Networks;
 let deps: PublisherDeps;
+let testNetwork: FakeNetwork;
 
 const APP_PASSWORD = 'cana-ryap-ppas-swrd';
 
@@ -41,7 +42,8 @@ beforeAll(async () => {
     LINKEDIN_POSTING_CLIENT_ID: linked.clientId,
     LINKEDIN_POSTING_CLIENT_SECRET: linked.clientSecret,
   });
-  deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
+  testNetwork = new FakeNetwork();
+  deps = { db: handle.db, network: networkRouter(handle.db, networks, testNetwork), queue };
   api = await testApp(handle, queue, { networks });
 });
 beforeEach(async () => {
@@ -49,6 +51,7 @@ beforeEach(async () => {
   sky.creates = 0;
   linked.posts.length = 0;
   linked.creates = 0;
+  testNetwork.published.length = 0;
   linked.signInAs('maya01');
   await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts} cascade`);
   await handle.db.execute(sql`delete from pgboss.job where name = 'publish-post'`);
@@ -392,6 +395,20 @@ describe('moving one post of a draft to another account', () => {
     expectStatus(await person.agent.patch(`/api/posts/${post.id}`).send({ socialAccountId: linkedin }), 200);
     expect(await lanes(post.id)).toEqual([bluesky, linkedin]);
   });
+
+  it('posts once, on the new account only, when the jobs of both lanes run at the same moment', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Moved, then due');
+    const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    expectStatus(await person.agent.patch(`/api/posts/${post.id}`).send({ socialAccountId: linkedin }), 200);
+    expect(await lanes(post.id)).toEqual([bluesky, linkedin]);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, post.id));
+    // The old lane's job and the new lane's job, delivered together.
+    await Promise.all([publishPost(deps, post.id), publishPost(deps, post.id)]);
+    expect(linked.creates).toBe(1);
+    expect(sky.creates).toBe(0);
+    expect((await row(post.id)).status).toBe('posted');
+  });
 });
 
 describe('test network posts moved to a social account and back', () => {
@@ -410,6 +427,32 @@ describe('test network posts moved to a social account and back', () => {
     expect((await lanes(single.id)).at(-1)).toBe(skyId);
     expectStatus(await person.agent.post(`/api/social-accounts/${skyId}/test-network-posts/undo`).send({ undo: moved.undo }), 200);
     expect((await lanes(single.id)).at(-1)).toBe((await row(single.id)).accountId);
+  });
+
+  it('posts once, on the social account only, when the jobs of both lanes run at the same moment', async () => {
+    const person = await api.person();
+    const alone = await draft(person, 'Adopted, then due');
+    const [post] = expectStatus(await person.agent.post(`/api/drafts/${alone.id}/schedule`).send({ revision: alone.revision, publishAt: inAnHour() }), 201).body.posts;
+    const skyId = (await reconnectBluesky(person)).account.id as string;
+    expect(expectStatus(await person.agent.post(`/api/social-accounts/${skyId}/test-network-posts`), 200).body.moved).toBe(1);
+    expect(await lanes(post.id)).toEqual([(await row(post.id)).accountId, skyId]);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, post.id));
+    await Promise.all([publishPost(deps, post.id), publishPost(deps, post.id)]);
+    expect(sky.creates).toBe(1);
+    expect(testNetwork.published).toHaveLength(0);
+    expect((await row(post.id)).status).toBe('posted');
+  });
+});
+
+describe('Post now on several accounts', () => {
+  it('gives every account\'s post the same time, read once from the database clock', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Now, on both');
+    const created = expectStatus(await schedule(person, made, [bluesky, linkedin], { publishAt: undefined, now: true }), 201).body.posts;
+    expect(created).toHaveLength(2);
+    const times = (await handle.db.select({ publishAt: posts.publishAt }).from(posts)).map((r) => r.publishAt.getTime());
+    expect(times).toHaveLength(2);
+    expect(times[0]).toBe(times[1]);
   });
 });
 
