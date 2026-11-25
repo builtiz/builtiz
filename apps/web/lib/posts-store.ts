@@ -173,6 +173,11 @@ function draftOfKnown(id: string): string | undefined {
   return undefined;
 }
 
+/** True when this list holds another post of the same draft (a post on several accounts): its total counts the draft once. Only rows loaded here are seen. */
+function siblingIn(list: PostList, id: string, draftId: string | undefined): boolean {
+  return !!draftId && list.posts.some((post) => post.id !== id && post.draftId === draftId);
+}
+
 /** True when a list here holds another post of the same draft: a post on several accounts. */
 function hasSibling(id: string, draftId: string | undefined): boolean {
   if (!draftId) return false;
@@ -290,14 +295,14 @@ export function postChanged(post: Post | PostSummary, isNew = false, forAccount?
   for (const view of VIEWS) {
     const list = state[view];
     if (belongsIn(view, post.state) || !list.posts.some((existing) => existing.id === post.id)) continue;
-    set(view, { posts: placeRow(list, view, post.id, null), total: list.total === null ? null : Math.max(0, list.total - 1) });
+    set(view, { posts: placeRow(list, view, post.id, null), total: list.total === null || siblingIn(list, post.id, post.draftId) ? list.total : Math.max(0, list.total - 1) });
   }
   for (const view of VIEWS) {
     const list = state[view];
     // A list not read yet learns of the post when it is read.
     if (!belongsIn(view, post.state) || list.status !== 'ready') continue;
     const known = list.posts.some((existing) => existing.id === post.id);
-    const counted = !known && (isNew || wasInSome) ? (list.total ?? 0) + 1 : list.total;
+    const counted = !known && (isNew || wasInSome) && !siblingIn(list, post.id, post.draftId) ? (list.total ?? 0) + 1 : list.total;
     // While searching, a post that is not in the results may not match them, so it is not added.
     if (searching && !known) {
       set(view, { total: counted });
@@ -317,8 +322,7 @@ export function postRemoved(id: string, forAccount?: string | null): void {
     const row = list.posts.find((post) => post.id === id);
     if (!row) continue;
     // The total counts drafts, as the API does: another account of the same post still in this list keeps it.
-    const sibling = list.posts.some((post) => post.id !== id && post.draftId === row.draftId);
-    set(view, { posts: placeRow(list, view, id, null), total: list.total === null || sibling ? list.total : Math.max(0, list.total - 1) });
+    set(view, { posts: placeRow(list, view, id, null), total: list.total === null || siblingIn(list, id, row.draftId) ? list.total : Math.max(0, list.total - 1) });
   }
 }
 

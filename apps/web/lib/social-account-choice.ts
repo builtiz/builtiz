@@ -2,26 +2,21 @@ import { SOCIAL_ACCOUNT_PREFIX } from './browser-keys';
 
 /**
  * The social accounts a Builtiz account chose last, kept in this browser under that account's own key: the set a
- * new post starts on (a draft's own set is in the API since 24 Nov). The single id kept before, and the per-draft
- * choices of that time, are read as a set of one and dropped at the next write. It holds only ids. It is read only for its own account, it stays after
+ * new post starts on (a draft's own set is in the API since 24 Nov). The single id kept before is read as a set of
+ * one; the per-draft choices of that time are not read, and go at the next write. It holds only ids. It is read only for its own account, it stays after
  * a sign-out, and an id that can no longer be chosen is ignored by the reader (`readLastSet`, whose ids
  * lib/post-targets.ts `startingChoice` checks). Plain code with tests (social-account-choice.test.ts).
  */
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
 
 export interface Choices {
-  /** The social account chosen last, in any draft. */
+  /** The social account chosen last, kept by the single chip before 24 Nov: read as a set of one. */
   last: string | null;
-  /** The social account chosen for each draft, by the draft's id; the most recent choice is the last key. */
-  drafts: Record<string, string>;
 }
-
-/** How many drafts' own choices are read (kept by the single chip before 24 Nov; never written now). */
-const KEPT_DRAFTS = 200;
 
 const ID = /^[0-9a-f-]{36}$/i;
 const keyOf = (account: string) => `${SOCIAL_ACCOUNT_PREFIX}${account}`;
-const none = (): Choices => ({ last: null, drafts: {} });
+const none = (): Choices => ({ last: null });
 
 /** What is kept for an account. Anything that is not an id is dropped; the plain id kept before 22 Nov is read as the last choice. */
 export function readChoices(storage: Store | null, account: string | null): Choices {
@@ -33,7 +28,7 @@ export function readChoices(storage: Store | null, account: string | null): Choi
     return none();
   }
   if (!kept) return none();
-  if (ID.test(kept)) return { last: kept, drafts: {} };
+  if (ID.test(kept)) return { last: kept };
   let value: unknown;
   try {
     value = JSON.parse(kept);
@@ -41,15 +36,8 @@ export function readChoices(storage: Store | null, account: string | null): Choi
     return none();
   }
   if (typeof value !== 'object' || value === null) return none();
-  const { last, drafts } = value as { last?: unknown; drafts?: unknown };
-  const choices = none();
-  if (typeof last === 'string' && ID.test(last)) choices.last = last;
-  if (typeof drafts === 'object' && drafts !== null) {
-    for (const [draftId, id] of Object.entries(drafts).slice(-KEPT_DRAFTS)) {
-      if (ID.test(draftId) && typeof id === 'string' && ID.test(id)) choices.drafts[draftId] = id;
-    }
-  }
-  return choices;
+  const { last } = value as { last?: unknown };
+  return { last: typeof last === 'string' && ID.test(last) ? last : null };
 }
 
 /** The set kept for an account, or null when none was kept as a set (the older single choice may be). */

@@ -71,7 +71,6 @@ export function toggled(chosen: readonly string[], id: string): string[] {
   return chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id];
 }
 
-
 export interface ChoiceDeps {
   /** PUT …/social-accounts: replaces the draft's whole set. */
   send(draftId: string, ids: readonly string[]): Promise<unknown>;

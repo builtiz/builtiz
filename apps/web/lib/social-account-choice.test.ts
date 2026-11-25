@@ -17,8 +17,8 @@ describe('the set of social accounts chosen last (a post can go to several)', ()
     store.setItem('builtiz:social-account:acc-1', JSON.stringify({ last: SA, drafts: { [DRAFT]: SA } }));
     expect(rememberLastSet(store, 'acc-1', [OTHER, SA])).toEqual([OTHER, SA]);
     expect(readLastSet(store, 'acc-1')).toEqual([OTHER, SA]);
-    // Per-draft choices are no longer read: a draft's set is in the API now.
-    expect(readChoices(store, 'acc-1').drafts).toEqual({});
+    // Per-draft choices are no longer kept: a draft's set is in the API now.
+    expect(JSON.parse(store.getItem('builtiz:social-account:acc-1')!)).toEqual({ last: SA, chosen: [OTHER, SA] });
     expect(readLastSet(storage(), 'acc-2')).toEqual([]);
   });
 

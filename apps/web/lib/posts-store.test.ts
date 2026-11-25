@@ -271,6 +271,10 @@ describe('the counts beside the lists', () => {
     expect(s.list.total).toBe(2);
     store.postRemoved('b');
     expect(s.list.total).toBe(1);
+    // Scheduled on two accounts: one more post as people see it.
+    store.postChanged(row('d', 180, { draftId: 'd2' }), true);
+    store.postChanged(row('e', 180, { draftId: 'd2' }), true);
+    expect(s.list.total).toBe(2);
     s.unsubscribe();
   });
 
