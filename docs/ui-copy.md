@@ -39,7 +39,7 @@ Every message about a post uses one of these, word for word:
 | Some networks posted | Posted on {posted}. Not posted on {notPosted}. |
 | Posted | Posted on {network}. (with a link to the post) |
 | Not known yet | We don't know yet. We are checking with {network}. |
-| An edit came too late | The earlier version was posted. Your changes were not. |
+| An edit came too late | The earlier text was posted. Your changes were not. |
 
 ## Tone
 
@@ -128,7 +128,7 @@ Every message about a post uses one of these, word for word:
 
 ## One post to several accounts
 
-Added 24 Nov 2026. One post can go to several social accounts. To the person it is still one post, with a row per account. The words below live in `apps/web/lib` (`network-words.ts`, `schedule-actions.ts`, `post-rows.ts`, `composer-time.ts`, `social-accounts.ts`).
+Added 24 Nov 2026. One post can go to several social accounts. To the person it is still one post, with a row per account. The words below live in `apps/web/lib` (`network-words.ts`, `schedule-actions.ts`, `post-rows.ts`, `post-targets.ts`, `composer-time.ts`, `social-accounts.ts`).
 
 | Say | Means | Never say |
 | --- | --- | --- |
@@ -137,34 +137,47 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 
 | Where | Words |
 | --- | --- |
-| Account chips | Clear |
 | Counter, one per chosen network | Bluesky 12 over · LinkedIn 2,788 left |
-| Counter line of a network that is over and has no words of its own | Write a Bluesky version |
+| Counter line of a network that shares the words with another chosen network, once there are words (a quiet button while it fits) | Write a Bluesky version |
 | Mark on a network with its own words | Bluesky has its own words |
 | "Use the shared words again" (at once, no question: Undo puts the exact words back) | Bluesky uses the shared words again. [Undo] |
-| Main button | Schedule on Bluesky and LinkedIn · Post now on LinkedIn · Bluesky (@name) when two accounts share a network |
+| Main button (it wraps on a phone rather than cut the names) | Schedule on Bluesky and LinkedIn · Bluesky (@name) when two accounts share a network. The quiet button beside it stays "Post now" |
+| Main button with no words yet (no line shows; told to screen readers, and a press takes the keyboard to the words) | Write something first. |
 | Main button, no account chosen | Choose where to post |
-| A chosen account left out | Not scheduled: 12 characters over on Bluesky · Not scheduled: write something first |
+| A chosen account left out (once per network) | Bluesky is 12 characters over, so this will not post there. · The Bluesky version is empty, so this will not post there. |
 | Press with nothing chosen | Choose where to post. Nothing was scheduled. |
-| Press when every chosen account has a post already | This post is already scheduled on every account you chose. Nothing was changed. |
-| A chosen account with no post yet | Add to this post |
+| Press when every chosen account has a post already | This post is already scheduled or posted on every account you chose. Nothing was changed. |
 | A failed row | Try again on LinkedIn, and under it: The Bluesky post will not be posted again. |
 | The whole post | Partly posted · Posted on Bluesky. Not posted on LinkedIn. |
-| After Move to drafts | Moved to drafts. The LinkedIn post had already started, so it stays. |
-| After Update post or Change time | The LinkedIn post had already started, so it keeps its words. · …so it keeps its time. |
-| An Undo that worked for some networks only | Builtiz couldn't undo this on every network. Open the post and schedule it again there. · Builtiz couldn't move every network back. Check the post's time. |
-| Under the time field | Earliest 2:05 PM |
+| After Move to drafts, for accounts that stayed (by why) | Moved to drafts. LinkedIn was already posting, so its post was not moved. · LinkedIn already posted it, so its post was not moved. · LinkedIn did not post, so its post stays in Failed. |
+| After Update post or Change time | LinkedIn was already posting, so its post keeps its words. · …keeps its time. Several: "Bluesky and LinkedIn were already posting, so their posts keep their time." Two accounts on one network: "Bluesky (@a)" |
+| Change time, an account the API refused or that got no answer | LinkedIn was not moved. {the API's sentence} · LinkedIn was not moved. Builtiz did not answer. Try again. |
+| An Undo that worked for some accounts only | Builtiz couldn't undo this for every account. Open the post to schedule the ones that are missing. · Builtiz couldn't change the time back on every account. Open the post to check each time. |
+| Under the time field, only under the date that time falls on | Earliest 2:05 PM |
+| Account chips (a group named for screen readers) | Post to |
+| Tabs over the words, once a network has its own (named "Words for") | Shared words · Bluesky |
+| Preview of a network with nothing written yet | No words yet |
+| The post pane's rows (named for screen readers) | Where this post goes |
 | Disconnect LinkedIn | Open "Permitted services" on LinkedIn (LinkedIn's own page, quoted as LinkedIn names it) |
 | While the browser goes to LinkedIn, told to screen readers too | Opening LinkedIn… |
-| Account chips, a chip whose account already has this post, pressed | LinkedIn already has this post. To take it off, move the post to drafts. |
-| Over a network's own words | Bluesky has its own words. Editing the shared words does not change them. [Use the shared words again] |
-| Told to screen readers when the words pass a limit | The words are over the limit of Bluesky. |
-| Preview, one per chosen account | Preview · …see more (LinkedIn's fold) · Bluesky does not show the rest: (for screen readers, before the words past 300) |
-| Post pane, a chosen account with no post yet | Not in this post yet [Add to this post] · Adding… |
-| After Schedule on several accounts, with Undo | Scheduled for Tue, Nov 24, 5:00 PM (Los Angeles time) on Bluesky and LinkedIn. |
-| After Post now on several accounts, with Undo | Posting on Bluesky and LinkedIn in 15 seconds. · On hold until you reconnect LinkedIn. |
+| Account chips, a chip whose account's post still waits, pressed: that account comes off at once, with Undo | This post will not go to LinkedIn. [Undo] |
+| Account chips, a chip whose account is posting or posted it, pressed | LinkedIn is posting this now. · This post is already on LinkedIn. |
+| Account chips, said to screen readers with a chip that has a post | scheduled, press to take it off · posting now · posted |
+| Over a network's own words | Bluesky posts these words, not the shared words. [Use the shared words again] |
+| Told to screen readers when the words pass a limit, and when they fit again | The words are too long for Bluesky. · The words fit every network now. |
+| Preview, one per chosen account | Preview · …see more (LinkedIn's fold) · Over the Bluesky limit, not posted: (for screen readers, before the words past 300) |
+| Post pane, a chosen account with no post yet | While a post waits: Not scheduled on this account [Schedule on LinkedIn] · Scheduling… · Otherwise (it posts at once): Not posted on this account [Post now on LinkedIn] · Posting… |
+| Post pane, a waiting account with edits not in its post | Edited · post not updated (the one Update post is the main button) |
+| After Schedule on several accounts, with Undo | Scheduled for Tue, Nov 24, 5:00 PM (Los Angeles time) on Bluesky and LinkedIn. · The LinkedIn post is on hold until you reconnect LinkedIn. It then posts on … · then each account left out, as its line said |
+| After Post now on several accounts, with Undo | Posting on Bluesky and LinkedIn in 15 seconds. · The LinkedIn post is on hold until you reconnect. |
 | Over posts about to be posted | Posting on Bluesky and LinkedIn in a few seconds. [Don't post] |
-| Drop dialog on the Calendar | This will post on Bluesky and LinkedIn. · LinkedIn waits on hold until you reconnect. |
+| Drop dialog on the Calendar | This will post on Bluesky. · LinkedIn needs reconnecting, so its post will wait on hold until you reconnect. |
+| Drop dialog, a network with its own words | LinkedIn posts its own words: (then those words) |
+| Drop dialog, no chosen account can take the draft | each left-out line, and [Open draft] (Schedule stays neutral) |
+| A Calendar block or list row on more accounts than fit | +2 (the names in the title, and for screen readers) · its "…" is named "More for {title} on Bluesky (@a) and LinkedIn" |
+| A Calendar block of the accounts that did not post, beside ones that did | Posted on Bluesky. Not posted on LinkedIn. |
+| API, moving a post to an account the post is already on | This post is already on that account. Nothing was changed. |
+| API, a list of accounts with one not connected | One of those social accounts is not connected. Nothing was saved. · …Nothing was scheduled. |
 
 ## Before you open a pull request
 
