@@ -851,15 +851,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           <PostPreviews items={previews} />
         </div>
       </div>
-      {/* When it posts, and the buttons: always in view at the foot of the pane, as the last step after the words. */}
+      {/* When it posts, and the buttons: from 640 px up in view at the foot of the window, as the last step after the words. */}
       {aboutToPost ? (
-        <div role="status" data-compose-bar className="z-10 flex flex-wrap sm:sticky sm:bottom-0 items-center gap-x-3 gap-y-1.5 rounded-b-2xl border-t bg-card px-5 py-3 text-ink-secondary sm:px-8">
-          <span>{soonLine.words}</span>
-          {soonLine.stop ? (
-            <Button variant="secondary" size="sm" onClick={() => undoAllAboutToPost(soonPosts, owner)}>
-              Don't post
-            </Button>
-          ) : null}
+        <div role="status" data-compose-bar className="z-10 rounded-b-2xl border-t bg-card text-ink-secondary sm:sticky sm:bottom-0">
+          <div className={`mx-auto flex w-full max-w-column flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-3 sm:px-8 ${wide}`}>
+            <span>{soonLine.words}</span>
+            {soonLine.stop ? (
+              <Button variant="secondary" size="sm" onClick={() => undoAllAboutToPost(soonPosts, owner)}>
+                Don't post
+              </Button>
+            ) : null}
+          </div>
         </div>
       ) : pane.mode === 'schedule' || pane.mode === 'update' ? (
         <ScheduleRow
@@ -1031,13 +1033,26 @@ function ScheduleRow({
 
   const label = post ? (busy ? 'Updating…' : 'Update post') : scheduleLabel;
   const blocked = !post && unusable !== null;
+  // The bar's height, for the page's scroll padding (app/globals.css): a refusal or a left-out line makes it taller.
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = bar.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty('--compose-bar', `${Math.ceil(element.getBoundingClientRect().height)}px`));
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--compose-bar');
+    };
+  }, []);
   // While there are no words, the buttons look ready: a press takes the keyboard to the words (the reason is told
   // to screen readers). Only a reason a person must act on (nothing fits, nothing chosen) turns them quiet.
   const quietBlock = blocked && quietWhy;
   const looksBlocked = blocked && !quietWhy;
   return (
     // At the foot of the window from 640 px up; on a phone it follows the words, so it never covers a third of the screen.
-    <div data-compose-bar className="z-10 rounded-b-2xl border-t bg-card sm:sticky sm:bottom-0">
+    <div ref={bar} data-compose-bar className="z-10 rounded-b-2xl border-t bg-card sm:sticky sm:bottom-0">
     {/* The same left edge as the words above. */}
     <div className={`mx-auto flex w-full max-w-column flex-col gap-2 px-5 py-3 sm:px-8 ${wide}`}>
       {looksBlocked && unusable !== scheduleLabel ? (

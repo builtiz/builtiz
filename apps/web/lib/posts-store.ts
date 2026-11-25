@@ -10,7 +10,6 @@ import { listPosts, readPostCounts } from './posts-api';
 import { DUE_SOON_MS, needsWatching, POLL_MS } from './post-watch';
 import { postsSeen } from './posts-seen';
 
-
 /** Said over a list or a Calendar range whose last read failed: what is shown may be old. One sentence for both. */
 export const OUT_OF_DATE = "Builtiz couldn't check these posts. They may be out of date.";
 

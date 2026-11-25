@@ -120,13 +120,16 @@
     @apply font-sans;
     -webkit-text-size-adjust: 100%;
   }
-  /* The composer's action bar stays at the foot of the window from 640 px up: the caret and the keyboard's focus are
-     scrolled into view above it, never under it (the page, and the Calendar's sheet, are the scrollers). */
+  /* The composer's action bar stays at the foot of the window from 640 px up, on a page (not in the Calendar's sheet,
+     where it follows the words): the caret and the keyboard's focus are scrolled into view above it, by the bar's own
+     measured height (`--compose-bar`, written by the bar). */
   @media (min-width: 40rem) {
-    html:has([data-compose-bar]),
-    [data-slot='sheet-content']:has([data-compose-bar]) {
-      scroll-padding-bottom: 9rem;
+    html:has(#main [data-compose-bar]) {
+      scroll-padding-bottom: calc(var(--compose-bar, 9rem) + 1rem);
     }
+  }
+  [data-slot='sheet-content'] [data-compose-bar] {
+    position: static;
   }
   body {
     @apply bg-background text-foreground text-body leading-[1.45] antialiased;
