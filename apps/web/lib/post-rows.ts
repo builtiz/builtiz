@@ -34,6 +34,16 @@ export interface AccountRow {
   ownTime: boolean;
 }
 
+/**
+ * True when the rows can be said in one line ("Scheduled" and the accounts' marks): two or more accounts, every one
+ * waiting at the same time, with nothing for the person to do or read, and no account to add. Otherwise each
+ * account keeps its own row, so what differs or needs the person is never folded away.
+ */
+export function allAlike(rows: readonly AccountRow[], addable: number): boolean {
+  if (rows.length < 2 || addable > 0) return false;
+  return rows.every((row) => row.state === 'scheduled' && !row.ownTime && !row.edited && row.next === null && !row.line.words && !row.line.action && !row.line.link);
+}
+
 type Named = Pick<Post, 'network' | 'socialAccount'>;
 
 /** A list in words: "A", "A and B", "A, B and C". */

@@ -325,9 +325,15 @@ export function CalendarScreen() {
           </div>
         )}
         {/* Read when it changes, so a person who moves by keyboard hears which days are shown. Pressed, it jumps to any date. */}
-        <h2 aria-live="polite" className="min-w-0 text-title font-bold tracking-[-0.01em]">
-          <JumpToDate title={title} date={date} onGo={(day) => go(view, day)} />
-        </h2>
+        {/* The range, and beside it the time zone its times are in. */}
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <h2 aria-live="polite" className="min-w-0 text-title font-bold tracking-[-0.01em]">
+            <JumpToDate title={title} date={date} onGo={(day) => go(view, day)} />
+          </h2>
+          <Link href="/settings" data-slot="quiet-link" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" aria-label={`${timesInWords(tz)}. Change it in Settings`}>
+            {timesInWords(tz)}
+          </Link>
+        </div>
         <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 sm:ml-auto sm:w-auto">
           <TabsList aria-label="View" className="w-full sm:w-auto">
             {(Object.keys(VIEW_WORDS) as CalendarView[]).map((name) => (
@@ -336,9 +342,6 @@ export function CalendarScreen() {
               </TabsTrigger>
             ))}
           </TabsList>
-          <Link href="/settings" data-slot="quiet-link" className="text-ink-secondary underline-offset-4 hover:text-foreground hover:underline" aria-label={`${timesInWords(tz)}. Change it in Settings`}>
-            {timesInWords(tz)}
-          </Link>
           {tray ? (
             <Button variant="secondary" className="xl:hidden" onClick={() => setDraftsOpen(true)}>
               <FileText aria-hidden="true" />

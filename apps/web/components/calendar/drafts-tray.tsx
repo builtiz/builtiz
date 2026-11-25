@@ -20,7 +20,7 @@ export function DraftsTray({ drag }: { drag: DragControl }) {
   const { total } = useDrafts();
   return (
     <Section aria-label="Drafts" className="hidden w-tray shrink-0 self-start xl:sticky xl:top-3.5 xl:flex xl:max-h-pane">
-      <SectionHeader title={total ? `Drafts (${total})` : 'Drafts'} />
+      <SectionHeader title="Drafts">{total ? <span className="text-sm text-muted-foreground tabular-nums">{total}</span> : null}</SectionHeader>
       <p className="px-4 pt-2.5 text-xs text-ink-secondary">{drag.enabled ? HINT : OPEN_HINT}</p>
       <DraftsList drag={drag} />
     </Section>
@@ -34,7 +34,9 @@ export function DraftsSheet({ open, onOpenChange }: { open: boolean; onOpenChang
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[90dvh] flex-col gap-3 overflow-hidden max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         <div className="flex flex-col gap-1.5 pr-8 pointer-coarse:pr-12">
-          <DialogTitle className="text-title font-bold">{total ? `Drafts (${total})` : 'Drafts'}</DialogTitle>
+          <DialogTitle className="text-title font-bold">
+            Drafts{total ? ' ' : null}{total ? <span className="ml-1 font-normal text-muted-foreground tabular-nums">{total}</span> : null}
+          </DialogTitle>
           <DialogDescription className="text-body text-ink-secondary">{OPEN_HINT}</DialogDescription>
         </div>
         <DraftsList drag={NO_DRAG} onOpen={() => onOpenChange(false)} />

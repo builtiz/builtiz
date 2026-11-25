@@ -9,11 +9,11 @@ import { openConnectForm } from '../lib/connect-form';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { settleShown } from '../lib/post-actions';
-import { addRow, postRows, wholeLine, type AccountRow } from '../lib/post-rows';
+import { addRow, allAlike, postRows, wholeLine, type AccountRow } from '../lib/post-rows';
 import { whenWithCity } from '../lib/schedule-times';
 import { needsYou } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
-import { NetworkIcon } from './network-mark';
+import { NetworkIcon, NetworkMarks } from './network-mark';
 import { StateBadge } from './post-state';
 
 /**
@@ -66,10 +66,22 @@ export function PostRowsPane({
     });
   }, [busy, posts]);
   if (rows.length === 0 && addable.length === 0) return null;
+  // Every account waiting alike: one line, the state and the accounts' marks (lib/post-rows.ts `allAlike`).
+  if (allAlike(rows, addable.length)) {
+    return (
+      <section ref={sectionRef} aria-label="Where this post goes" className="border-b">
+        <p className="mx-auto flex w-full max-w-column flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 sm:px-8">
+          <StateBadge state={posts[0]!.state} needsYou={needsYou(posts[0]!)} />
+          <NetworkMarks posts={posts} max={4} named />
+        </p>
+      </section>
+    );
+  }
   return (
-    <section ref={sectionRef} aria-label="Where this post goes" className="flex flex-col border-b">
+    <section ref={sectionRef} aria-label="Where this post goes" className="border-b">
+      <div className="mx-auto flex w-full max-w-column flex-col px-5 sm:px-8">
       {whole.badge ? (
-        <p className="flex flex-wrap items-center gap-2 px-4 pt-2.5 text-ink-secondary">
+        <p className="flex flex-wrap items-center gap-2 pt-2.5 text-ink-secondary">
           <Badge variant="needs-you">{whole.badge}</Badge>
           <span>{whole.words}</span>
         </p>
@@ -81,7 +93,7 @@ export function PostRowsPane({
         {addable.map((account) => {
           const add = addRow(posts, account.network, now);
           return (
-            <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t px-4 py-2.5 text-ink-secondary first:border-t-0">
+            <li key={account.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t py-2.5 text-ink-secondary first:border-t-0">
               <AccountName network={account.network} name={shownName(account)} />
               <Badge variant="needs-you">{add.words}</Badge>
               <Button variant="secondary" size="sm" className="pointer-coarse:h-11" aria-disabled={busy === account.id || undefined} onClick={() => (busy === account.id ? undefined : onAdd(account))}>
@@ -92,6 +104,7 @@ export function PostRowsPane({
           );
         })}
       </ul>
+      </div>
     </section>
   );
 }
@@ -124,7 +137,7 @@ function Row({ row, post, zone, now, owner, busy, onTryAgain }: { row: AccountRo
   const whose = <span className="sr-only">{`, ${row.name}`}</span>;
   return (
     // Focus shows as the page's own outline (docs/design-system.md), as everywhere.
-    <li ref={rowRef} tabIndex={-1} data-post-id={post.id} data-account-id={post.socialAccount?.id} className="flex flex-col gap-1 border-t px-4 py-2.5 text-ink-secondary first:border-t-0">
+    <li ref={rowRef} tabIndex={-1} data-post-id={post.id} data-account-id={post.socialAccount?.id} className="flex flex-col gap-1 border-t py-2.5 text-ink-secondary first:border-t-0">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <AccountName network={row.network} name={row.name} />
         <StateBadge state={post.state} needsYou={needsYou(post)} />

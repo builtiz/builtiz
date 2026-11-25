@@ -52,7 +52,7 @@ export function SettingsSecurity() {
 
   if (methods === null && devices === null) {
     return (
-      <Section className="mx-auto w-full max-w-column">
+      <Section className="w-full max-w-column">
         <EmptyState
           role="alert"
           title="Builtiz did not answer"
@@ -68,7 +68,7 @@ export function SettingsSecurity() {
     );
   }
   return (
-    <div className="mx-auto flex w-full max-w-column flex-col gap-3">
+    <div className="flex w-full max-w-column flex-col gap-3">
       <PasswordSection hasPassword={methods ? methods.includes('credential') : undefined} onChanged={load} />
       <DevicesSection devices={status === 'ended' && devices === null ? undefined : devices} onChanged={load} />
       <MethodsSection email={me?.user.email ?? ''} methods={methods} offered={options?.networks ?? []} />

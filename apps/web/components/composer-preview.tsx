@@ -47,15 +47,16 @@ export function PostPreviews({ items }: { items: PreviewItem[] }) {
         const preview = previewOf(item.network, item.words);
         const network = RULES[item.network].name;
         return (
-          <article key={item.key} aria-label={`${network} preview`} className="flex min-w-0 gap-2.5 rounded-xl border bg-card p-3">
+          // Shaped like a post in a feed: the face, the name over the network, then the words at reading size.
+          <article key={item.key} aria-label={`${network} preview`} className="flex min-w-0 gap-3 rounded-xl border bg-card p-4">
             <AccountPicture network={item.network} avatarUrl={item.account?.avatarUrl} size="row" />
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <p className="flex min-w-0 items-baseline gap-1.5 text-xs">
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <p className="flex min-w-0 flex-col">
                 <span className="truncate font-semibold text-foreground">{item.account ? shownName(item.account) : network}</span>
-                <span className="shrink-0 text-ink-secondary">{network}</span>
+                <span className="text-xs text-muted-foreground">{network}</span>
               </p>
-              <p className="text-body leading-[1.5] whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
-                {preview.shown ? <Marked text={preview.shown} /> : <span className="text-muted-foreground">No words yet</span>}
+              <p className="text-lead leading-[1.5] whitespace-pre-wrap text-foreground [overflow-wrap:break-word]">
+                <Marked text={preview.shown} />
                 {preview.folded ? <span className="text-ink-secondary">…see more</span> : null}
                 {preview.cut ? (
                   <>

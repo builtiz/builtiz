@@ -156,7 +156,6 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Under the time field, only under the date that time falls on | Earliest 2:05 PM |
 | Account chips (a group named for screen readers) | Post to |
 | Tabs over the words, once a network has its own (named "Words for") | Shared words · Bluesky |
-| Preview of a network with nothing written yet | No words yet |
 | The post pane's rows (named for screen readers) | Where this post goes |
 | Disconnect LinkedIn | Open "Permitted services" on LinkedIn (LinkedIn's own page, quoted as LinkedIn names it) |
 | While the browser goes to LinkedIn, told to screen readers too | Opening LinkedIn… |

@@ -100,7 +100,7 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
       >
         {/*
           The time line: a dot in the state's colour, the time, and at the right the network's mark, before the "…"
-          button. The card's own width decides what fits (a week column at 1280 px is under 100 px wide):
+          button. The card's own width decides what fits (a week column at 1280 px is about 110 px wide beside the drafts tray):
           - 160 px and wider: the mark sits beside room kept for "…".
           - narrower: no room is kept, and the mark gives way while "…" shows.
           - under 112 px a long time ("12:30 PM") leaves no room for the mark at all: it sits before the words
@@ -120,7 +120,7 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
           <span className="mt-0.5 hidden items-center gap-0.5 @max-[7rem]/card:flex">
             <NetworkMarks posts={rows} max={CHIP_MARKS} />
           </span>
-          <span className={`min-w-0 [overflow-wrap:anywhere] ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs'}`}>{words}</span>
+          <span className={`min-w-0 [overflow-wrap:break-word] ${long ? 'line-clamp-4' : 'line-clamp-3 text-xs'}`}>{words}</span>
         </span>
         {notes.map((note) => (
           <span key={note} className={`text-xs [overflow-wrap:anywhere] ${failed ? 'text-not-posted-foreground' : 'text-needs-you-foreground'}`}>

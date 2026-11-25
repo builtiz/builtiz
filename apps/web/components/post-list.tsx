@@ -17,7 +17,7 @@ import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
 import { giveNewTimesNow, useGivingNewTimes } from '../lib/social-post-actions';
 import { connectedOf, needsYou, rowNote, testNetworkNote } from '../lib/social-accounts';
 import { useSocialAccounts } from '../lib/social-accounts-store';
-import { aheadGroup, pastGroup, rowWords, zoneSentence } from '../lib/schedule-times';
+import { aheadGroup, pastGroup, rowWords, timesInWords } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
 import { EmptyState } from './empty-state';
 import { moreName, NetworkMarks } from './network-mark';
@@ -171,10 +171,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
       ) : null}
       {status === 'ready' && posts.length > 0 ? (
         <>
-          <p className="px-4 pt-2.5 text-xs text-ink-secondary">
-            {zoneSentence(zone.shown)}
-            {stale ? " Builtiz couldn't check these just now. They may be out of date." : null}
-          </p>
+          {stale ? <p className="px-4 pt-2.5 text-xs text-ink-secondary">Builtiz couldn't check these posts. They may be out of date.</p> : null}
           <ul ref={ref} data-keep-scroll={view} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
             {groups.map((item, index) => {
               const post = item.rows[0]!;
@@ -196,8 +193,10 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
               const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
               return [
                 startsGroup ? (
-                  <li key={`group-${group}`} role="presentation" className="px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
+                  <li key={`group-${group}`} role="presentation" className="flex items-baseline justify-between gap-3 px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
                     {group}
+                    {/* Which zone the times are in, once, at the end of the first heading: the Calendar's words. */}
+                    {index === 0 ? <span className="font-normal text-muted-foreground">{timesInWords(zone.shown)}</span> : null}
                   </li>
                 ) : null,
                 <li
@@ -217,10 +216,11 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     {/* When first: it is what the person scans this list for. */}
                     <span className="text-xs font-semibold text-foreground">{rowWords(at, zone.shown, now)}</span>
                     {/* A post with no title is named by how it starts, as a draft is, so no two rows read the same. */}
-                    <span className="truncate font-semibold">{post.title || post.excerpt || 'Untitled post'}</span>
+                    <span className={`truncate ${post.title ? 'font-semibold' : 'text-foreground'}`}>{post.title || post.excerpt || 'Untitled post'}</span>
                     {post.title ? <span className="truncate text-ink-secondary">{post.excerpt}</span> : null}
                     <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <StateBadge state={post.state} needsYou={needsYou(post)} />
+                      {/* The list already says its own state: a row's badge shows only when it differs (On hold in Scheduled, say). */}
+                      {post.state !== view || needsYou(post) ? <StateBadge state={post.state} needsYou={needsYou(post)} /> : null}
                       {changedHere ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
                       {/* One mark and name per account: the post goes to each. Three at most, then "+N"; all are said and on hover. */}
                       <NetworkMarks posts={rows} max={3} named />

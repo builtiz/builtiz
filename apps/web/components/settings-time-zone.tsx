@@ -61,7 +61,7 @@ export function SettingsTimeZone() {
   useEffect(() => () => clearTimeout(timer.current), []);
 
   return (
-    <Section className="mx-auto w-full max-w-column">
+    <Section className="w-full max-w-column">
       <SectionHeader title="Time zone" />
       <SectionBody>
         <div className="flex flex-col gap-1.5">

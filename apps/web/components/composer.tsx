@@ -535,10 +535,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const listOf = (post: Post) => (post.state === 'posted' ? 'posted' : post.state === 'failed' ? 'failed' : 'scheduled');
   const busy = scheduling || updating;
   // The previews: each pressed account, with the words its network posts (once posted, the words that went).
-  const previews: PreviewItem[] = pressed.map((account) => {
-    const own = posts.find((post) => post.socialAccount?.id === account.id);
-    return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words) };
-  });
+  // No previews of nothing: they show once a network has words.
+  const previews: PreviewItem[] = pressed
+    .map((account) => {
+      const own = posts.find((post) => post.socialAccount?.id === account.id);
+      return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words) };
+    })
+    .filter((item) => item.words.trim() !== '');
   // Accounts shown that need reconnecting: the post waits on hold for them, and the form opens over this post.
   const waiting = pressed.filter((account) => account.state === 'needs_reconnecting' && !posts.some((post) => post.socialAccount?.id === account.id && isLive(post)));
   // The line under the date and time: where it appears when the button cannot name it (the test network).
@@ -617,7 +620,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     <Section aria-label="Open draft" className="flex-1">
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
       <div className={`flex min-h-pane-header items-center gap-3 border-b px-4 py-2 ${panel ? 'justify-end' : 'justify-between'}`}>
-        <Button variant="ghost" size="sm" asChild className={panel ? 'hidden' : '-ml-2 lg:invisible'}>
+        {/* Wide, where the list sits beside it, the bar names what is open instead of the way back. */}
+        <h2 className={panel ? 'hidden' : 'hidden text-lead font-semibold lg:block'}>{!exists ? 'New post' : posts.length > 0 ? 'Post' : 'Draft'}</h2>
+        <Button variant="ghost" size="sm" asChild className={panel ? 'hidden' : '-ml-2 lg:hidden'}>
           <Link href={firstPost ? (backTo ?? writeListAddress(listOf(firstPost))) : '/'}>
             <ArrowLeft aria-hidden="true" />
             {firstPost ? (backTo ? 'Calendar' : firstPost.state === 'posted' ? 'Posted' : firstPost.state === 'failed' ? 'Failed' : 'Scheduled') : 'All drafts'}
@@ -666,42 +671,6 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         }}
         onAdd={(account) => void onOne(account, addToPostWhen(posts, Date.now()))}
       />
-      {aboutToPost ? (
-        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-4 py-2.5 text-ink-secondary">
-          <span>{soonLine.words}</span>
-          {soonLine.stop ? (
-            <Button variant="secondary" size="sm" onClick={() => undoAllAboutToPost(soonPosts, owner)}>
-              Don't post
-            </Button>
-          ) : null}
-        </div>
-      ) : pane.mode === 'schedule' || pane.mode === 'update' ? (
-        <ScheduleRow
-          key={firstWaiting ? `${firstWaiting.id} ${firstWaiting.publishAt}` : 'new'}
-          placeWords={placeWords}
-          zone={zone.shown}
-          askedAt={askedAt}
-          post={pane.mode === 'update' && firstWaiting ? firstWaiting : null}
-          wordsChanged={pane.changed}
-          busy={busy}
-          refused={actionProblem !== null}
-          scheduleLabel={busy ? 'Scheduling…' : plan.label}
-          unusable={ready ? (plan.disabled ? (plan.description ?? plan.label) : null) : null}
-          quietWhy={plan.quiet}
-          onBlocked={() => {
-            // A press that cannot send answers by taking the keyboard to what is missing: a chip, or the words.
-            const where = pressed.length === 0 && connected > 0 ? document.querySelector<HTMLElement>('[data-account-chip]') : document.querySelector<HTMLElement>('[data-lexical-editor]');
-            where?.focus();
-          }}
-          beside={pane.mode === 'schedule' && left.length > 0 && !plan.disabled ? <LeftOutLine left={left} /> : null}
-          buttonRef={mainButtonRef}
-          dateRef={dateField}
-          onSchedule={(at) => void scheduleAt(at)}
-          onPostNow={() => void scheduleAt('now')}
-          onUpdate={onUpdate}
-          chosen={chosenTime}
-        />
-      ) : null}
 
       {/* The words, and beside them (under them on a narrow pane) the post as each network shows it. */}
       <div className="@container/compose flex-1">
@@ -839,7 +808,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                 aria-describedby={titleId}
                 placeholder={pane.editable ? 'Untitled draft' : 'Untitled post'}
                 autoComplete="off"
-                className="w-full bg-transparent text-2xl font-bold tracking-[-0.01em] outline-none placeholder:text-muted-foreground"
+                className="w-full bg-transparent text-title font-semibold tracking-[-0.01em] outline-none placeholder:font-normal placeholder:text-muted-foreground"
                 onChange={(event) => saver.change({ title: event.target.value })}
               />
               <span id={titleId} className="sr-only">
@@ -879,6 +848,43 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           <PostPreviews items={previews} />
         </div>
       </div>
+      {/* When it posts, and the buttons: always in view at the foot of the pane, as the last step after the words. */}
+      {aboutToPost ? (
+        <div role="status" className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-b-2xl border-t bg-card px-5 py-3 text-ink-secondary sm:px-8">
+          <span>{soonLine.words}</span>
+          {soonLine.stop ? (
+            <Button variant="secondary" size="sm" onClick={() => undoAllAboutToPost(soonPosts, owner)}>
+              Don't post
+            </Button>
+          ) : null}
+        </div>
+      ) : pane.mode === 'schedule' || pane.mode === 'update' ? (
+        <ScheduleRow
+          key={firstWaiting ? `${firstWaiting.id} ${firstWaiting.publishAt}` : 'new'}
+          placeWords={placeWords}
+          zone={zone.shown}
+          askedAt={askedAt}
+          post={pane.mode === 'update' && firstWaiting ? firstWaiting : null}
+          wordsChanged={pane.changed}
+          busy={busy}
+          refused={actionProblem !== null}
+          scheduleLabel={busy ? 'Scheduling…' : plan.label}
+          unusable={ready ? (plan.disabled ? (plan.description ?? plan.label) : null) : null}
+          quietWhy={plan.quiet}
+          onBlocked={() => {
+            // A press that cannot send answers by taking the keyboard to what is missing: a chip, or the words.
+            const where = pressed.length === 0 && connected > 0 ? document.querySelector<HTMLElement>('[data-account-chip]') : document.querySelector<HTMLElement>('[data-lexical-editor]');
+            where?.focus();
+          }}
+          beside={pane.mode === 'schedule' && left.length > 0 && !plan.disabled ? <LeftOutLine left={left} /> : null}
+          buttonRef={mainButtonRef}
+          dateRef={dateField}
+          onSchedule={(at) => void scheduleAt(at)}
+          onPostNow={() => void scheduleAt('now')}
+          onUpdate={onUpdate}
+          chosen={chosenTime}
+        />
+      ) : null}
     </Section>
   );
 }
@@ -1018,9 +1024,29 @@ function ScheduleRow({
 
   const label = post ? (busy ? 'Updating…' : 'Update post') : scheduleLabel;
   const blocked = !post && unusable !== null;
+  // While there are no words, the buttons look ready: a press takes the keyboard to the words (the reason is told
+  // to screen readers). Only a reason a person must act on (nothing fits, nothing chosen) turns them quiet.
+  const quietBlock = blocked && quietWhy;
+  const looksBlocked = blocked && !quietWhy;
   return (
-    <div className="flex flex-col gap-1.5 border-b px-4 py-2.5">
-      <div className="flex flex-wrap items-start gap-2">
+    <div className="sticky bottom-0 z-10 rounded-b-2xl border-t bg-card">
+    {/* The same left edge as the words above. */}
+    <div className="mx-auto flex w-full max-w-column flex-col gap-2 px-5 py-3 sm:px-8">
+      {looksBlocked && unusable !== scheduleLabel ? (
+        <p id={whyId} className="text-xs text-ink-secondary">
+          {unusable}
+        </p>
+      ) : blocked ? (
+        <span id={whyId} className="sr-only">
+          {unusable}
+        </span>
+      ) : null}
+      {beside ? <div id={besideId}>{beside}</div> : null}
+      {/* Always there, so a refusal that appears while typing is read when the reader is free, and one after a press at once. */}
+      <p aria-live={pressed ? 'assertive' : 'polite'} className={fields.refusal ? 'text-xs font-semibold text-not-posted-foreground' : 'sr-only'}>
+        {fields.refusal}
+      </p>
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-col gap-1">
           <label htmlFor={dateId} className="text-xs font-semibold text-ink-secondary">
             Date
@@ -1044,62 +1070,52 @@ function ScheduleRow({
             aria-describedby={`${earliestId} ${noteId}`}
             onChange={(event) => type({ ...shown, time: event.target.value })}
           />
-          {/* The earliest time Builtiz takes now, so a time too soon is never a surprise. */}
-          <span id={earliestId} className="min-h-4 text-xs text-muted-foreground">
-            {fields.earliest}
-          </span>
         </div>
-        {/* One button. It refuses a second press while it waits, so the keyboard keeps its place. Neutral while a refusal shows. */}
-        <div className="flex flex-wrap items-center gap-2 self-end pb-5">
-          {!post || pending ? (
-            <Button
-              ref={buttonRef}
-              data-main-action
-              data-refused={fields.refusal || refused || blocked ? '' : undefined}
-              variant={!fields.refusal && !refused && !blocked ? 'default' : 'secondary'}
-              // The label names where it posts: it wraps rather than cutting those names off on a phone.
-              className="h-auto min-h-10 max-w-full py-2 text-left whitespace-normal pointer-coarse:min-h-11"
-              aria-disabled={busy || waiting || blocked}
-              aria-describedby={[blocked ? whyId : null, beside ? besideId : null].filter(Boolean).join(' ') || undefined}
-              aria-keyshortcuts="Control+Enter Meta+Enter"
-              title="Ctrl+Enter, or Command+Enter on a Mac"
-              onClick={() => void press()}
-            >
-              <span>{label}</span>
-            </Button>
-          ) : null}
+        {/* The quiet button first, the blue one last, at the right: where the eye ends. One press each; a second waits. */}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {pending ? <span className="text-xs text-needs-you-foreground">{pending}</span> : null}
           {/* Quiet beside the blue button: posts in a few seconds to the same accounts, with Undo until then. */}
           {!post ? (
             <Button
               variant="secondary"
               className="h-10 pointer-coarse:h-11 aria-disabled:opacity-50"
-              aria-disabled={busy || blocked}
+              aria-disabled={busy || looksBlocked}
               aria-describedby={blocked ? whyId : undefined}
               onClick={() => (busy ? undefined : blocked ? onBlocked() : onPostNow())}
             >
               Post now
             </Button>
           ) : null}
-          {pending ? <span className="text-xs text-needs-you-foreground">{pending}</span> : null}
+          {!post || pending ? (
+            <Button
+              ref={buttonRef}
+              data-main-action
+              data-refused={fields.refusal || refused || looksBlocked ? '' : undefined}
+              variant={!fields.refusal && !refused && !looksBlocked ? 'default' : 'secondary'}
+              // The label names where it posts: it wraps rather than cutting those names off on a phone.
+              className="h-auto min-h-10 max-w-full py-2 text-left whitespace-normal pointer-coarse:min-h-11"
+              aria-disabled={busy || waiting || looksBlocked}
+              aria-describedby={[blocked ? whyId : null, beside ? besideId : null].filter(Boolean).join(' ') || undefined}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              title="Ctrl+Enter, or Command+Enter on a Mac"
+              data-quiet-block={quietBlock ? '' : undefined}
+              onClick={() => void press()}
+            >
+              <span>{label}</span>
+            </Button>
+          ) : null}
         </div>
       </div>
-      {blocked && unusable !== scheduleLabel && !quietWhy ? (
-        <p id={whyId} className="text-xs text-ink-secondary">
-          {unusable}
-        </p>
-      ) : blocked ? (
-        <span id={whyId} className="sr-only">
-          {unusable}
+      <p className="text-xs text-ink-secondary">
+        <span id={noteId}>
+          {fields.note} {placeWords}
+        </span>{' '}
+        {/* The earliest time Builtiz takes now, so a time too soon is never a surprise. */}
+        <span id={earliestId} className="text-muted-foreground">
+          {fields.earliest}
         </span>
-      ) : null}
-      {beside ? <div id={besideId}>{beside}</div> : null}
-      <p id={noteId} className="text-xs text-ink-secondary">
-        {fields.note} {placeWords}
       </p>
-      {/* Always there, so a refusal that appears while typing is read when the reader is free, and one after a press at once. */}
-      <p aria-live={pressed ? 'assertive' : 'polite'} className={fields.refusal ? 'text-not-posted-foreground' : 'sr-only'}>
-        {fields.refusal}
-      </p>
+    </div>
     </div>
   );
 }

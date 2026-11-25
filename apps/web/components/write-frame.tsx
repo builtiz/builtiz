@@ -243,7 +243,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                           className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
                         >
                           {/* A draft with no title is named by how it starts, so no two rows read the same. */}
-                          <span className="truncate font-semibold">{draft.title || draft.excerpt || 'Untitled draft'}</span>
+                          <span className={`truncate ${draft.title ? 'font-semibold' : 'text-foreground'}`}>{draft.title || draft.excerpt || 'Untitled draft'}</span>
                           {draft.title ? <span className="truncate text-ink-secondary">{draft.excerpt || 'No text yet'}</span> : null}
                           <span className="text-xs text-ink-secondary">{`Edited ${timeAgo(draft.updatedAt, now)}`}</span>
                         </Link>

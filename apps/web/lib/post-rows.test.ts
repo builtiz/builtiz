@@ -1,6 +1,6 @@
 import type { Post, PostSocialAccount } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { aboutToPostAll, addRow, changeWholeTime, keptWords, refusedWords, wholeLeavingOffer, wholePane, movedWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
+import { aboutToPostAll, addRow, allAlike, changeWholeTime, keptWords, refusedWords, wholeLeavingOffer, wholePane, movedWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
 const LATER = Date.parse('2026-11-22T17:00:00Z');
@@ -272,5 +272,18 @@ describe('the line over posts about to be posted', () => {
   it('names every network, and offers its own stop only while no message does', () => {
     expect(aboutToPostAll([post(SKY), post(LINKED)], false)).toEqual({ words: 'Posting on Bluesky and LinkedIn in a few seconds.', stop: true });
     expect(aboutToPostAll([{ network: 'test', socialAccount: null }], true)).toEqual({ words: 'This will be posted in a few seconds.', stop: false });
+  });
+});
+
+describe('the rows of a post, said in one line', () => {
+  it('when every account waits at the same time with nothing to do', () => {
+    expect(allAlike(postRows([post(SKY), post(LINKED)]), 0)).toBe(true);
+  });
+  it('never for one account, an account to add, a row that needs the person, a time that differs, or posted posts with their own links', () => {
+    expect(allAlike(postRows([post(SKY)]), 0)).toBe(false);
+    expect(allAlike(postRows([post(SKY), post(LINKED)]), 1)).toBe(false);
+    expect(allAlike(postRows([post(SKY), post(LINKED, { state: 'failed', problem: 'refused' })]), 0)).toBe(false);
+    expect(allAlike(postRows([post(SKY), post(LINKED, { publishAt: new Date(LATER + 3_600_000).toISOString() })]), 0)).toBe(false);
+    expect(allAlike(postRows([post(SKY, { state: 'posted', url: 'https://bsky.app/p/1' }), post(LINKED, { state: 'posted' })]), 0)).toBe(false);
   });
 });
