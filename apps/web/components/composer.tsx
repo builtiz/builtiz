@@ -1330,6 +1330,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         }}
       >
         <div id={wordsPaneId} className="@container/words flex min-w-0 flex-1 flex-col px-4 pt-4 sm:px-8 sm:pt-6 md:min-h-0 md:overflow-y-auto @min-compose-split/compose:pt-7 @min-[1100px]/compose:px-12">
+          {/* One comfortable column of writing (680 px, decided 25 Nov), whatever the window: lines stay readable
+              on a wide screen, and the count sits right under the words. */}
+          <div className="mx-auto flex w-full max-w-column flex-1 flex-col">
           {/* One row per account, with what each needs: post state, at the words' left edge (the rail is for choosing).
               Hidden while they would only repeat the settled bar (lib/schedule-bar.ts rowsRepeatBar). */}
           <div className="-mx-4 mb-4 empty:hidden sm:-mx-8 @min-[1100px]/compose:-mx-12">
@@ -1455,7 +1458,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {/* The tab line is always there with two networks or more; the words are the open tab's panel. */}
           {showTabs ? (
             // Arrow keys move between tabs; Enter, Space or a click opens one, so the keyboard is never pulled into the words.
-            <Tabs value={activeTab} onValueChange={(next) => setTab(next as WordsTab)} activationMode="manual" className="mt-4 flex flex-1 flex-col gap-0">
+            <Tabs value={activeTab} onValueChange={(next) => setTab(next as WordsTab)} activationMode="manual" className="mt-4 flex flex-col gap-0">
               {tabLine}
               {activeTab !== 'shared' ? (
                 <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -1463,17 +1466,38 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                   <QuietLink onClick={() => onUseShared(activeTab)}>Use the shared words again</QuietLink>
                 </p>
               ) : null}
-              <TabsContent value={activeTab} forceMount className="mt-5 flex-1 text-base">
+              <TabsContent value={activeTab} forceMount className="mt-5 text-base">
                 {wordsField}
               </TabsContent>
             </Tabs>
           ) : (
-            <div className="mt-5 flex-1">
+            <div className="mt-5">
               <span className="sr-only">Words</span>
               {wordsField}
             </div>
           )}
           {limitRow}
+          {/* The room under the count is the words' too: a press there puts the cursor in them, at the end. */}
+          <div
+            aria-hidden="true"
+            className={`min-h-6 flex-1 ${pane.editable ? 'cursor-text' : ''}`}
+            onMouseDown={(event) => {
+              if (!pane.editable) return;
+              const words = document.getElementById(wordsPaneId)?.querySelector<HTMLElement>('[contenteditable="true"], textarea');
+              if (!words) return;
+              event.preventDefault();
+              words.focus();
+              if (words instanceof HTMLTextAreaElement) words.setSelectionRange(words.value.length, words.value.length);
+              else {
+                const range = document.createRange();
+                range.selectNodeContents(words);
+                range.collapse(false);
+                window.getSelection()?.removeAllRanges();
+                window.getSelection()?.addRange(range);
+              }
+            }}
+          />
+          </div>
         </div>
 
         <div className="hidden @min-compose-split/compose:flex">
