@@ -38,7 +38,7 @@ import { firstShown, focusPost } from '../../lib/focus';
 import { actionsFor, alreadyScheduledAll, changeWholeTimeWithUndo, moveOnCalendar, moveWholeToDraftsWithUndo, scheduledAll, changeTimeWithUndo } from '../../lib/post-actions';
 import { groupMove } from '../../lib/post-groups';
 import { dropChoice } from '../../lib/post-targets';
-import { failedToRead, loadPosts, usePostCounts, usePosts } from '../../lib/posts-store';
+import { failedToRead, loadPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../../lib/posts-store';
 import { timesInWords } from '../../lib/schedule-times';
 import { browserStorage } from '../../lib/kept-text';
 import { readLastSet } from '../../lib/social-account-choice';
@@ -302,7 +302,7 @@ export function CalendarScreen() {
   const status = [
     empty ? emptyWords(view, days, today) : null,
     !shown.complete ? 'These days hold more posts than Builtiz shows at once. Open a day to see all of its posts.' : null,
-    shown.stale ? "Builtiz couldn't check these just now. They may be out of date." : null,
+    shown.stale ? OUT_OF_DATE : null,
   ].filter(Boolean);
 
   return (

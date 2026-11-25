@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { rowAfterKey } from '../lib/draft-list';
 import { changeTimeWithUndo, changeWholeTimeWithUndo, moveWholeToDraftsWithUndo } from '../lib/post-actions';
 import { groupRows } from '../lib/post-groups';
-import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts } from '../lib/posts-store';
+import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../lib/posts-store';
 import { missedNotice, SCHEDULING } from '../lib/missed-posts';
 import { NO_SOCIAL_ACCOUNT, rowActions } from '../lib/schedule-actions';
 import { giveNewTimesNow, useGivingNewTimes } from '../lib/social-post-actions';
@@ -171,7 +171,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
       ) : null}
       {status === 'ready' && posts.length > 0 ? (
         <>
-          {stale ? <p className="px-4 pt-2.5 text-xs text-ink-secondary">Builtiz couldn't check these posts. They may be out of date.</p> : null}
+          {stale ? <p className="px-4 pt-2.5 text-xs text-ink-secondary">{OUT_OF_DATE}</p> : null}
           <ul ref={ref} data-keep-scroll={view} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
             {groups.map((item, index) => {
               const post = item.rows[0]!;

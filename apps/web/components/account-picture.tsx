@@ -37,7 +37,7 @@ export function AccountPicture({ network, avatarUrl, size }: { network: PostNetw
   useEffect(() => {
     const img = picture.current;
     if (!img || !img.complete) return;
-    if (img.naturalWidth === 0) onError();
+    if (img.naturalWidth === 0 && img.naturalHeight === 0) onError();
     else if (shown && loaded !== shown) setLoaded(shown);
   });
 
@@ -61,7 +61,7 @@ export function AccountPicture({ network, avatarUrl, size }: { network: PostNetw
       </span>
       {shown ? (
         <>
-          <img src={shown} alt="" width={size === 'avatar' ? 24 : 36} height={size === 'avatar' ? 24 : 36} loading="lazy" decoding="async" referrerPolicy="no-referrer" ref={picture} data-account-picture onLoad={() => setLoaded(shown)} onError={onError} className={`absolute inset-0 rounded-full object-cover ${box} ${loaded === shown ? '' : 'opacity-0'}`} />
+          <img src={shown} alt="" width={size === 'avatar' ? 24 : 36} height={size === 'avatar' ? 24 : 36} loading="lazy" decoding="async" referrerPolicy="no-referrer" ref={picture} data-account-picture onLoad={() => setLoaded(shown)} onError={onError} className={`absolute inset-0 rounded-full bg-card object-cover ${box} ${loaded === shown ? '' : 'opacity-0'}`} />
           <span className={`${loaded === shown ? 'flex' : 'hidden'} absolute -right-1 -bottom-1 items-center justify-center rounded-full bg-card ring-1 ring-border ${size === 'avatar' ? 'size-4' : 'size-[18px]'}`}>
             <NetworkIcon network={network} className={size === 'avatar' ? 'size-2.5' : 'size-3'} />
           </span>

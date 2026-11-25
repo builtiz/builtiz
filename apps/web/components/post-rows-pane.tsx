@@ -31,6 +31,7 @@ export function PostRowsPane({
   busy,
   onTryAgain,
   onAdd,
+  wide = '',
 }: {
   posts: Post[];
   zone: string;
@@ -41,6 +42,8 @@ export function PostRowsPane({
   busy: string | null;
   onTryAgain: (post: Post) => void;
   onAdd: (account: SocialAccount) => void;
+  /** Classes that widen the rows with the words when a preview sits beside them, so they keep one left edge. */
+  wide?: string;
   /** No longer used: the rows have no Update post of their own (the composer's main button acts). */
   onUpdate?: () => void;
 }) {
@@ -62,7 +65,8 @@ export function PostRowsPane({
     requestAnimationFrame(() => {
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected) return;
-      sectionRef.current?.querySelector<HTMLElement>(`[data-account-id="${CSS.escape(account)}"]`)?.focus();
+      // Its own row, or the one line the rows folded into once every account waits alike.
+      (sectionRef.current?.querySelector<HTMLElement>(`[data-account-id="${CSS.escape(account)}"]`) ?? sectionRef.current?.querySelector<HTMLElement>('[data-rows-line]'))?.focus();
     });
   }, [busy, posts]);
   if (rows.length === 0 && addable.length === 0) return null;
@@ -70,7 +74,7 @@ export function PostRowsPane({
   if (allAlike(rows, addable.length)) {
     return (
       <section ref={sectionRef} aria-label="Where this post goes" className="border-b">
-        <p className="mx-auto flex w-full max-w-column flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 sm:px-8">
+        <p tabIndex={-1} data-rows-line className={`mx-auto flex w-full max-w-column flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 sm:px-8 ${wide}`}>
           <StateBadge state={posts[0]!.state} needsYou={needsYou(posts[0]!)} />
           <NetworkMarks posts={posts} max={4} named />
         </p>
@@ -79,7 +83,7 @@ export function PostRowsPane({
   }
   return (
     <section ref={sectionRef} aria-label="Where this post goes" className="border-b">
-      <div className="mx-auto flex w-full max-w-column flex-col px-5 sm:px-8">
+      <div className={`mx-auto flex w-full max-w-column flex-col px-5 sm:px-8 ${wide}`}>
       {whole.badge ? (
         <p className="flex flex-wrap items-center gap-2 pt-2.5 text-ink-secondary">
           <Badge variant="needs-you">{whole.badge}</Badge>

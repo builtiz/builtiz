@@ -542,6 +542,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words) };
     })
     .filter((item) => item.words.trim() !== '');
+  /** With a preview beside the words the column widens; the rows and the action bar widen with it, on one left edge. */
+  const wide = previews.length > 0 ? '@min-compose-split/compose:max-w-compose' : '';
   // Accounts shown that need reconnecting: the post waits on hold for them, and the form opens over this post.
   const waiting = pressed.filter((account) => account.state === 'needs_reconnecting' && !posts.some((post) => post.socialAccount?.id === account.id && isLive(post)));
   // The line under the date and time: where it appears when the button cannot name it (the test network).
@@ -617,7 +619,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   );
 
   return (
-    <Section aria-label="Open draft" className="flex-1">
+    <Section aria-label="Open draft" className="@container/compose flex-1">
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
       <div className={`flex min-h-pane-header items-center gap-3 border-b px-4 py-2 ${panel ? 'justify-end' : 'justify-between'}`}>
         {/* Wide, where the list sits beside it, the bar names what is open instead of the way back. */}
@@ -658,6 +660,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       </div>
       {/* One row per account, with what each needs. */}
       <PostRowsPane
+        wide={wide}
         posts={posts}
         zone={zone.shown}
         owner={owner}
@@ -850,7 +853,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       </div>
       {/* When it posts, and the buttons: always in view at the foot of the pane, as the last step after the words. */}
       {aboutToPost ? (
-        <div role="status" className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-b-2xl border-t bg-card px-5 py-3 text-ink-secondary sm:px-8">
+        <div role="status" data-compose-bar className="z-10 flex flex-wrap sm:sticky sm:bottom-0 items-center gap-x-3 gap-y-1.5 rounded-b-2xl border-t bg-card px-5 py-3 text-ink-secondary sm:px-8">
           <span>{soonLine.words}</span>
           {soonLine.stop ? (
             <Button variant="secondary" size="sm" onClick={() => undoAllAboutToPost(soonPosts, owner)}>
@@ -871,6 +874,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           scheduleLabel={busy ? 'Scheduling…' : plan.label}
           unusable={ready ? (plan.disabled ? (plan.description ?? plan.label) : null) : null}
           quietWhy={plan.quiet}
+          wide={wide}
           onBlocked={() => {
             // A press that cannot send answers by taking the keyboard to what is missing: a chip, or the words.
             const where = pressed.length === 0 && connected > 0 ? document.querySelector<HTMLElement>('[data-account-chip]') : document.querySelector<HTMLElement>('[data-lexical-editor]');
@@ -938,6 +942,7 @@ function ScheduleRow({
   scheduleLabel,
   unusable,
   quietWhy,
+  wide,
   onBlocked,
   beside,
   buttonRef,
@@ -963,6 +968,8 @@ function ScheduleRow({
   unusable: string | null;
   /** True when the reason is plain on screen already (no words yet): said to screen readers only, so nothing moves. */
   quietWhy: boolean;
+  /** Classes that widen the bar with the words when a preview sits beside them. */
+  wide: string;
   /** A press while nothing can be sent. */
   onBlocked: () => void;
   /** Beside the button: the accounts it leaves out. */
@@ -1029,9 +1036,10 @@ function ScheduleRow({
   const quietBlock = blocked && quietWhy;
   const looksBlocked = blocked && !quietWhy;
   return (
-    <div className="sticky bottom-0 z-10 rounded-b-2xl border-t bg-card">
+    // At the foot of the window from 640 px up; on a phone it follows the words, so it never covers a third of the screen.
+    <div data-compose-bar className="z-10 rounded-b-2xl border-t bg-card sm:sticky sm:bottom-0">
     {/* The same left edge as the words above. */}
-    <div className="mx-auto flex w-full max-w-column flex-col gap-2 px-5 py-3 sm:px-8">
+    <div className={`mx-auto flex w-full max-w-column flex-col gap-2 px-5 py-3 sm:px-8 ${wide}`}>
       {looksBlocked && unusable !== scheduleLabel ? (
         <p id={whyId} className="text-xs text-ink-secondary">
           {unusable}

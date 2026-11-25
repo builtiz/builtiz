@@ -153,7 +153,9 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | After Update post or Change time | LinkedIn was already posting, so its post keeps its words. · …keeps its time. Several: "Bluesky and LinkedIn were already posting, so their posts keep their time." Two accounts on one network: "Bluesky (@a)" |
 | Change time, an account the API refused or that got no answer | LinkedIn was not moved. {the API's sentence} · LinkedIn was not moved. Builtiz did not answer. Try again. |
 | An Undo that worked for some accounts only | Builtiz couldn't undo this for every account. Open the post to schedule the ones that are missing. · Builtiz couldn't change the time back on every account. Open the post to check each time. |
-| Under the time field, only under the date that time falls on | Earliest 2:05 PM |
+| The line under the date and time, only for the date that time falls on | Earliest 2:05 PM |
+| The bar over the open post (wide windows) | New post · Draft · Post |
+| A list or a Calendar range whose last read failed | Builtiz couldn't check these posts. They may be out of date. |
 | Account chips (a group named for screen readers) | Post to |
 | Tabs over the words, once a network has its own (named "Words for") | Shared words · Bluesky |
 | The post pane's rows (named for screen readers) | Where this post goes |

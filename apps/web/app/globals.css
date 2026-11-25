@@ -120,6 +120,14 @@
     @apply font-sans;
     -webkit-text-size-adjust: 100%;
   }
+  /* The composer's action bar stays at the foot of the window from 640 px up: the caret and the keyboard's focus are
+     scrolled into view above it, never under it (the page, and the Calendar's sheet, are the scrollers). */
+  @media (min-width: 40rem) {
+    html:has([data-compose-bar]),
+    [data-slot='sheet-content']:has([data-compose-bar]) {
+      scroll-padding-bottom: 9rem;
+    }
+  }
   body {
     @apply bg-background text-foreground text-body leading-[1.45] antialiased;
   }
