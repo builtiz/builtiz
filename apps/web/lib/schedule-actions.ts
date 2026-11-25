@@ -15,7 +15,7 @@ import { overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, whenWithCity } from './schedule-times';
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
-import { wordsFor } from './network-words';
+import { CHOOSE_WHERE, wordsFor } from './network-words';
 import { shownName } from './shown-name';
 import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE } from './social-accounts';
 
@@ -276,7 +276,7 @@ export function mainButton(input: { chosen: readonly TargetAccount[]; connected:
   const plain = input.now ? 'Post now' : 'Schedule';
   const base = { description: null, quiet: false, testNetwork: false, connect: false };
   if (input.chosen.length === 0) {
-    if (input.connected > 0) return { ...base, label: 'Choose where to post', disabled: true, targets: [] };
+    if (input.connected > 0) return { ...base, label: CHOOSE_WHERE, disabled: true, targets: [] };
     if (input.canConnect) return { ...base, label: CONNECT_ACCOUNT, disabled: false, targets: [], connect: true };
     return { ...base, label: plain, disabled: false, targets: [], testNetwork: true };
   }
@@ -312,7 +312,7 @@ export async function scheduleWhatFits(
 ): Promise<Result<ScheduledWhatFits>> {
   const now = at === 'now';
   const nothing = now ? NOTHING_POSTED : NOTHING_SCHEDULED;
-  if (input.chosen.length === 0 && input.connected > 0) return { ok: false, message: `Choose where to post. ${nothing}` };
+  if (input.chosen.length === 0 && input.connected > 0) return { ok: false, message: `${CHOOSE_WHERE}. ${nothing}` };
   const onTest = input.chosen.length === 0;
   // Why nothing can be sent, in the API's words: the first chosen account's reason.
   const refusal = (draft: { text: string; versions: Snapshot['versions'] }, posts: readonly Post[]): string | null => {

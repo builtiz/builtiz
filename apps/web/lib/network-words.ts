@@ -200,7 +200,10 @@ export interface LimitLine {
   quiet: string | null;
 }
 
-export const CHOOSE_TO_COUNT = 'Choose where this posts to see how much room is left.';
+/** Nothing chosen: every place that asks for a choice starts with these words (the state itself is "Nowhere yet"). */
+export const CHOOSE_WHERE = 'Choose where this posts';
+export const CHOOSE_TO_COUNT = `${CHOOSE_WHERE} to see how much room is left.`;
+export const CHOOSE_TO_PREVIEW = `${CHOOSE_WHERE} to see how it looks there.`;
 
 export function limitLine(list: readonly Counter[], tab: WordsTab): LimitLine {
   if (list.length === 0) return { over: null, fit: null, quiet: CHOOSE_TO_COUNT };

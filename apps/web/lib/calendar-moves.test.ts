@@ -166,7 +166,7 @@ describe('a draft dropped on the Calendar', () => {
   it('refuses words that cannot be posted, no account chosen, and a draft already scheduled', async () => {
     const flush = async () => undefined;
     expect(await readDroppedDraft(async () => draft({ text: '  ' }), flush, 'd2')).toEqual({ ok: false, message: 'Write something first. Nothing was scheduled.' });
-    expect(await readDroppedDraft(async () => draft(), flush, 'd2', () => ({ chosen: [], connected: 1 }))).toEqual({ ok: false, message: 'Choose where to post. Nothing was scheduled.' });
+    expect(await readDroppedDraft(async () => draft(), flush, 'd2', () => ({ chosen: [], connected: 1 }))).toEqual({ ok: false, message: 'Choose where this posts. Nothing was scheduled.' });
     expect(await readDroppedDraft(async () => draft({ text: 'x'.repeat(301) }), flush, 'd2', () => ({ chosen: [SKY], connected: 1 }))).toEqual({ ok: false, message: 'Cut 1 character to post this on Bluesky. Nothing was scheduled.' });
     expect(await readDroppedDraft(async () => draft({ posts: [post()] }), flush, 'd2')).toEqual({ ok: false, message: 'This draft is already scheduled. Nothing was changed.' });
     expect(await readDroppedDraft(async () => Promise.reject(new Error('offline')), flush, 'd2')).toEqual({ ok: false, message: "Builtiz couldn't open this draft. Nothing was scheduled. Try again." });

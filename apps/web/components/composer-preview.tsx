@@ -5,7 +5,7 @@ import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { cardLink } from '../lib/link-card';
-import { previewOf } from '../lib/network-words';
+import { CHOOSE_TO_PREVIEW, previewOf } from '../lib/network-words';
 import { useLinkPreview } from '../lib/use-link-preview';
 import type { RailNetwork } from '../lib/network-rail';
 import { markedParts } from '../lib/posted-text';
@@ -108,7 +108,7 @@ function LinkPicture({ src }: { src: string }) {
 type Frame = 'phone' | 'computer';
 
 /**
- * The rail's Preview: one chosen network at a time, picked from a strip of their marks ("All 2" shows them side by
+ * The rail's Preview: one chosen network at a time, picked from a strip of their marks ("All" shows them side by
  * side), as on a phone or on a computer. A network left out says why, with its fixes, over its preview.
  * `extra(network)`: stage B's link card.
  */
@@ -142,7 +142,7 @@ export function PostPreviews({
   if (nets.length === 0) {
     return (
       <div className="flex flex-col items-center gap-3 px-6 py-12 text-center text-ink-secondary">
-        <p>{solo ? 'Choose an account above to see how this post looks there.' : 'Choose where this posts to see how it looks there.'}</p>
+        <p>{solo ? 'Choose an account above to see how this post looks there.' : CHOOSE_TO_PREVIEW}</p>
         {onChoose ? (
           <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={onChoose}>
             Choose in Posting to
@@ -177,7 +177,7 @@ export function PostPreviews({
           <div role="group" aria-label="Preview on" className="flex flex-wrap items-center gap-0.5">
             {nets.length > 1 ? (
               <Button variant="secondary" size="sm" aria-pressed={all} className="mr-1 h-7 rounded-full aria-pressed:bg-foreground aria-pressed:text-card pointer-coarse:h-11" onClick={() => onShow('all')}>
-                {`All ${nets.length}`}
+                All
               </Button>
             ) : null}
             {nets.map((one) => {
@@ -206,7 +206,7 @@ export function PostPreviews({
         )}
         {all ? null : <span className="ml-auto flex flex-none py-0.5 pl-2">{frameSwitch}</span>}
       </div>
-      <div className="bg-background">
+      <div>
         {all ? (
           <div className="flex flex-col gap-3 px-4 pt-3 pb-6">
             {nets.map((one) => (

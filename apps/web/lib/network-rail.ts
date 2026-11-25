@@ -17,7 +17,7 @@
 
 import { SOCIAL_NETWORKS, type DraftVersions, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { overLimit, RULES } from '@builtiz/connectors/rules';
-import { counters, wordsFor } from './network-words';
+import { CHOOSE_WHERE, counters, wordsFor } from './network-words';
 import type { ChipState } from './post-targets';
 import { whatFits, WRITE_FIRST, type TargetAccount } from './schedule-actions';
 import { shownName } from './shown-name';
@@ -288,9 +288,9 @@ export function allNone<T extends RailAccount>(chosen: readonly string[], rail: 
   return { all: can.some((id) => !chosen.includes(id)), none: chosen.length > 0 && rail.reduce((sum, one) => sum + one.total, 0) > 1 };
 }
 
-/** "All 2": the button names how many networks it turns on. */
+/** "All 2 networks": the button says what it turns on; with one network, its accounts. */
 export function allWords(networks: number): string {
-  return `All ${number(networks)}`;
+  return networks === 1 ? 'All accounts' : `All ${networksWords(networks)}`;
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -325,7 +325,7 @@ export function onWords(network: SocialNetwork, line: string): string {
 
 /** The hint under the marks while nothing is under the pointer. `drag`: a mouse or pen can drag across the marks. */
 export function hintWords(networks: number, chosen: number, drag = false): string {
-  const nothing = chosen === 0 ? 'Nothing chosen yet.' : '';
+  const nothing = chosen === 0 ? `${CHOOSE_WHERE}.` : '';
   const shift = networks > 3 ? (drag ? 'Drag or Shift-click for several.' : 'Shift-click for several.') : '';
   return [nothing, shift].filter(Boolean).join(' ');
 }

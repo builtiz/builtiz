@@ -80,8 +80,8 @@ describe('the main button names where it posts', () => {
     expect(button([SKY, LINKED], '  ')).toEqual({ label: 'Schedule on 2 networks', disabled: true, description: 'Write something first.', quiet: true, targets: [], testNetwork: false, connect: false });
   });
 
-  it('no account chosen: "Choose where to post" while one is connected, else the test network where none can be connected', () => {
-    expect(button([], 'Hello')).toEqual({ label: 'Choose where to post', disabled: true, description: null, quiet: false, targets: [], testNetwork: false, connect: false });
+  it('no account chosen: "Choose where this posts" while one is connected, else the test network where none can be connected', () => {
+    expect(button([], 'Hello')).toEqual({ label: 'Choose where this posts', disabled: true, description: null, quiet: false, targets: [], testNetwork: false, connect: false });
     expect(button([], 'Hello', { connected: 0 })).toEqual({ label: 'Schedule', disabled: false, description: null, quiet: false, targets: [], testNetwork: true, connect: false });
     expect(button([], 'Hello', { connected: 0, now: true })).toMatchObject({ label: 'Post now', testNetwork: true });
   });
@@ -89,7 +89,7 @@ describe('the main button names where it posts', () => {
   it('nothing connected where one can be: "Connect a social account", never the test network', () => {
     expect(button([], 'Hello', { connected: 0, canConnect: true })).toEqual({ label: 'Connect a social account', disabled: false, description: null, quiet: false, targets: [], testNetwork: false, connect: true });
     // Connected accounts win: the person chooses among them.
-    expect(button([], 'Hello', { connected: 1, canConnect: true })).toMatchObject({ label: 'Choose where to post', connect: false });
+    expect(button([], 'Hello', { connected: 1, canConnect: true })).toMatchObject({ label: 'Choose where this posts', connect: false });
   });
 });
 
@@ -162,7 +162,7 @@ describe('Schedule sends only what fits', () => {
 
   it('sends nothing when no account is chosen while one is connected', async () => {
     const { deps, calls } = setUp();
-    expect(await scheduleWhatFits(deps, saver({}), LATER, { chosen: [], connected: 1 })).toEqual({ ok: false, message: 'Choose where to post. Nothing was scheduled.' });
+    expect(await scheduleWhatFits(deps, saver({}), LATER, { chosen: [], connected: 1 })).toEqual({ ok: false, message: 'Choose where this posts. Nothing was scheduled.' });
     expect(calls).toEqual([]);
   });
 

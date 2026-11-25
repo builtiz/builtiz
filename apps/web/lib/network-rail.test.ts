@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SocialAccount } from '@builtiz/contracts';
 import {
+  allWords,
   addedWords,
   marksBetween,
   paintNetworks,
@@ -177,7 +178,7 @@ describe('choosing by network', () => {
   });
 
   it('the hint under the marks', () => {
-    expect(hintWords(2, 0)).toBe('Nothing chosen yet.');
+    expect(hintWords(2, 0)).toBe('Choose where this posts.');
     expect(hintWords(2, 1)).toBe('');
     expect(hintWords(5, 1)).toBe('Shift-click for several.');
     expect(hintWords(5, 1, true)).toBe('Drag or Shift-click for several.');
@@ -267,5 +268,13 @@ describe('the folded line of a post that went out', () => {
     const marks = rail(['sky']);
     expect(postingLine(marks, true).top).toBe('Posted to');
     expect(postingLine(marks).top).toBe('Posting to');
+  });
+});
+
+describe('the All button says what it turns on', () => {
+  it('names the networks, or the accounts when there is one network', () => {
+    expect(allWords(2)).toBe('All 2 networks');
+    expect(allWords(20)).toBe('All 20 networks');
+    expect(allWords(1)).toBe('All accounts');
   });
 });
