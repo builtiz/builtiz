@@ -275,6 +275,11 @@ describe('the counts beside the lists', () => {
     store.postChanged(row('d', 180, { draftId: 'd2' }), true);
     store.postChanged(row('e', 180, { draftId: 'd2' }), true);
     expect(s.list.total).toBe(2);
+    // One account posts while the other still waits: still one post waiting.
+    store.postChanged(row('d', 180, { draftId: 'd2', state: 'posted' }));
+    expect(s.list.total).toBe(2);
+    store.postChanged(row('e', 180, { draftId: 'd2', state: 'posted' }));
+    expect(s.list.total).toBe(1);
     s.unsubscribe();
   });
 
