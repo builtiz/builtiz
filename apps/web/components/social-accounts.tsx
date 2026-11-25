@@ -217,7 +217,7 @@ export function SocialAccountsScreen() {
           ) : null}
           {status === 'ready' && accounts.length === 0 ? (
             <EmptyState title="No social account connected yet">
-              <p>{turnedOn ? 'You can write and schedule posts first. They will not appear anywhere until you choose a social account for them.' : 'You can write and schedule posts. They will not appear anywhere.'}</p>
+              <p>{turnedOn ? 'Connect one so Builtiz can post there. You can write first.' : 'You can write and schedule posts. They will not appear anywhere.'}</p>
             </EmptyState>
           ) : null}
           {status === 'ready' && accounts.length > 0 ? (

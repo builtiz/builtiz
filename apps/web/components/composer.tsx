@@ -176,8 +176,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const connected = connectedOf(social.accounts).length;
   const words = useMemo(() => ({ text, versions }), [text, versions]);
   const networks = chosenNetworks(pressed);
-  /** No account can be chosen and none is: the post goes to the test network, as before accounts existed. */
-  const onTest = ready && pressed.length === 0 && connected === 0;
+  /**
+   * No account can be chosen and none is, where social accounts cannot be connected at all (a local or test build
+   * without network keys): the post goes to the test network, as before accounts existed. Where they can be, the
+   * rail and the button ask for a connection instead, and nothing speaks of the test network.
+   */
+  const onTest = ready && !social.turnedOn && pressed.length === 0 && connected === 0;
+  /** First use: social accounts can be connected and none is. The words are saved; nothing is counted yet. */
+  const firstUse = ready && social.turnedOn && connected === 0;
   // No account chosen while some are connected: no counter until one is (the button says to choose).
   const counted = counters(onTest ? ['test'] : networks, words);
   const pane = wholePane({ text, versions, posts });
@@ -201,7 +207,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const activeTab: WordsTab = tabs.includes(tab) ? tab : 'shared';
   const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
   /** The one quiet line under the words (lib/network-words.ts `limitLine`). */
-  const limit = ready
+  const limit = firstUse
+    ? { over: null, fit: null, quiet: 'Your words are saved as you type.' }
+    : ready
     ? limitLine(counted, activeTab)
     : { over: null, fit: null, quiet: social.status === 'failed' ? 'Your words are saved as you type. Scheduling waits until your social accounts load.' : 'Your words are saved as you type.' };
 

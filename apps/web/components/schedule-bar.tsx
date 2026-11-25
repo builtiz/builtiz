@@ -295,7 +295,7 @@ export function ScheduleBar({
             value={shown.time}
             required
             disabled={waiting}
-            className={`${BIG} w-[7.5rem] flex-none tabular-nums`}
+            className={`${BIG} w-[8.5rem] flex-none tabular-nums`}
             aria-invalid={fields.refusal ? true : undefined}
             aria-describedby={`${linesId} ${noteId}`}
             onChange={(event) => type({ ...shown, time: event.target.value })}
