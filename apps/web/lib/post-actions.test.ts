@@ -1,0 +1,631 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Post } from '@builtiz/contracts';
+import { ApiRefusal } from './posts-api';
+import { clearUndoOffers, undoFor } from './undo-offers';
+import { NO_ANSWER, STILL_MOVING } from './calendar-moves';
+import { NOT_POSTED_IN_DRAFTS } from './schedule-actions';
+import { UNDO_NOT_EVERY_ACCOUNT } from './post-rows';
+import { TIME_PASSED } from './schedule-times';
+
+/**
+ * The actions that guard a person's posts (lib/post-actions.ts), joined to a fake API, a fake sign-in and spies in
+ * place of the lists, the open draft and the messages. What each test proves is said in its name.
+ */
+const m = vi.hoisted(() => ({
+  signedIn: 'owner' as string | null,
+  openPosts: [] as unknown[],
+  order: [] as string[],
+}));
+
+const cancelPost = vi.fn();
+const restorePost = vi.fn();
+const changePostTime = vi.fn();
+const readPost = vi.fn();
+const settlePost = vi.fn();
+const cancelDraft = vi.fn();
+const updateDraftPosts = vi.fn();
+const readDraft = vi.fn();
+const postChanged = vi.fn();
+const postRemoved = vi.fn();
+const draftReturned = vi.fn();
+const draftScheduled = vi.fn();
+const loadDrafts = vi.fn();
+const setOpenDraftPost = vi.fn();
+const setOpenDraftPosts = vi.fn();
+const removeOpenDraftPosts = vi.fn();
+const flushOpenDraft = vi.fn();
+const say = vi.fn();
+const failureToast = vi.fn();
+const dismissed = vi.fn();
+const focusPost = vi.fn();
+const loadSocialAccounts = vi.fn();
+
+vi.mock('./posts-api', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  cancelPost: (...args: unknown[]) => cancelPost(...args),
+  restorePost: (...args: unknown[]) => restorePost(...args),
+  changePostTime: (...args: unknown[]) => changePostTime(...args),
+  readPost: (...args: unknown[]) => readPost(...args),
+  settlePost: (...args: unknown[]) => settlePost(...args),
+  cancelDraft: (...args: unknown[]) => cancelDraft(...args),
+  updateDraftPosts: (...args: unknown[]) => updateDraftPosts(...args),
+}));
+vi.mock('./drafts-api', async (importOriginal) => ({ ...(await importOriginal<object>()), readDraft: (...args: unknown[]) => readDraft(...args) }));
+vi.mock('./drafts-store', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  draftCreated: () => undefined,
+  draftReturned: (...args: unknown[]) => draftReturned(...args),
+  draftScheduled: (...args: unknown[]) => draftScheduled(...args),
+  loadDrafts: (...args: unknown[]) => loadDrafts(...args),
+}));
+vi.mock('./session-store', () => ({ theSession: () => ({ stillSignedInAs: (owner: string | null) => owner !== null && owner === m.signedIn }) }));
+vi.mock('./posts-store', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  postChanged: (...args: unknown[]) => postChanged(...args),
+  postRemoved: (...args: unknown[]) => postRemoved(...args),
+}));
+vi.mock('./use-draft-saver', () => ({
+  setOpenDraftPost: (...args: unknown[]) => setOpenDraftPost(...args),
+  setOpenDraftPosts: (...args: unknown[]) => setOpenDraftPosts(...args),
+  removeOpenDraftPosts: (...args: unknown[]) => removeOpenDraftPosts(...args),
+  openDraftPosts: () => m.openPosts,
+  flushOpenDraft: (...args: unknown[]) => flushOpenDraft(...args),
+}));
+vi.mock('./toasts', () => ({ say: (...args: unknown[]) => say(...args), failureToast: (...args: unknown[]) => failureToast(...args) }));
+vi.mock('sonner', () => ({ toast: { dismiss: (...args: unknown[]) => dismissed(...args) } }));
+vi.mock('./focus', () => ({ focusPost: (...args: unknown[]) => focusPost(...args) }));
+vi.mock('./social-accounts-store', () => ({ loadSocialAccounts: (...args: unknown[]) => loadSocialAccounts(...args) }));
+
+const NOW = Date.parse('2026-11-24T19:00:00Z');
+const HOUR = 3_600_000;
+const ZONE = 'UTC';
+const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
+
+// Module state (one Undo per post, one move per post) outlives a test: each test uses posts of its own.
+let made = 0;
+function postOf(more: Partial<Post> = {}): Post {
+  made += 1;
+  const network = more.network ?? 'bluesky';
+  return {
+    id: `p${made}`,
+    draftId: `d${made}`,
+    title: '',
+    text: 'Hello',
+    state: 'scheduled',
+    publishAt: new Date(NOW + HOUR).toISOString(),
+    postedAt: null,
+    network,
+    socialAccount: { id: `a${made}`, network, handle: 'me.bsky.social', name: 'Me', picture: null },
+    url: null,
+    problem: null,
+    changed: false,
+    ...more,
+  } as unknown as Post;
+}
+
+/** Lets every answer on its way arrive. */
+const answered = async () => {
+  for (let index = 0; index < 50; index += 1) await Promise.resolve();
+};
+
+/** The options of the last message said, so its Undo and its buttons can be pressed. */
+const lastSaid = () => say.mock.calls.at(-1) as [string, { undo?: () => void; action?: { label: string; onClick: () => void }; id?: string; tone?: string; onDismiss?: () => void }];
+
+/** A promise the test answers when it chooses. */
+function later<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (problem: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  // The web tests run without a browser: the code's `window.setTimeout` is the faked clock.
+  vi.stubGlobal('window', globalThis);
+  vi.setSystemTime(NOW);
+  m.signedIn = 'owner';
+  m.openPosts = [];
+  m.order = [];
+  for (const spy of [cancelPost, restorePost, changePostTime, readPost, settlePost, cancelDraft, updateDraftPosts, readDraft, postChanged, postRemoved, draftReturned, draftScheduled, loadDrafts, setOpenDraftPost, setOpenDraftPosts, removeOpenDraftPosts, flushOpenDraft, say, failureToast, dismissed, focusPost, loadSocialAccounts]) spy.mockReset();
+  flushOpenDraft.mockImplementation(async () => {
+    m.order.push('flush');
+  });
+  clearUndoOffers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('Undo of Schedule', () => {
+  it('moves the post to drafts once, even when Undo is pressed twice', async () => {
+    const { scheduled } = await import('./post-actions');
+    const post = postOf();
+    const cancel = later<{ draftId: string }>();
+    cancelPost.mockReturnValue(cancel.promise);
+    readDraft.mockResolvedValue({ id: post.draftId, title: '', text: 'Hello', updatedAt: new Date(NOW).toISOString(), posts: [] });
+    scheduled(post, ZONE, 'owner');
+    const undo = lastSaid()[1].undo!;
+    undo();
+    undo();
+    cancel.resolve({ draftId: post.draftId });
+    await answered();
+    expect(cancelPost).toHaveBeenCalledTimes(1);
+    expect(postRemoved).toHaveBeenCalledWith(post.id, 'owner');
+    // The draft is read once and put back in Drafts.
+    expect(draftReturned).toHaveBeenCalledTimes(1);
+    expect(failureToast).not.toHaveBeenCalled();
+  });
+
+  it('after another account signed in, sends nothing, changes nothing and says only that', async () => {
+    const { scheduled } = await import('./post-actions');
+    const post = postOf();
+    scheduled(post, ZONE, 'owner');
+    m.signedIn = 'someone-else';
+    lastSaid()[1].undo!();
+    await answered();
+    expect(cancelPost).not.toHaveBeenCalled();
+    expect(postRemoved).not.toHaveBeenCalled();
+    expect(failureToast).toHaveBeenCalledWith(NOT_YOURS);
+  });
+
+  it('an answer that arrives after another account signed in is not shown', async () => {
+    const { scheduled } = await import('./post-actions');
+    const post = postOf();
+    const cancel = later<{ draftId: string }>();
+    cancelPost.mockReturnValue(cancel.promise);
+    scheduled(post, ZONE, 'owner');
+    lastSaid()[1].undo!();
+    m.signedIn = 'someone-else';
+    cancel.resolve({ draftId: post.draftId });
+    await answered();
+    expect(cancelPost).toHaveBeenCalledTimes(1);
+    expect(postRemoved).not.toHaveBeenCalled();
+    expect(readDraft).not.toHaveBeenCalled();
+    expect(failureToast).toHaveBeenCalledWith(NOT_YOURS);
+  });
+
+  it('when it comes too late, shows the API sentence and leaves the post where it is', async () => {
+    const { scheduled } = await import('./post-actions');
+    const post = postOf();
+    cancelPost.mockRejectedValue(new ApiRefusal(409, 'Builtiz is posting this now. Nothing was changed.'));
+    scheduled(post, ZONE, 'owner');
+    lastSaid()[1].undo!();
+    await answered();
+    expect(failureToast).toHaveBeenCalledWith('Builtiz is posting this now. Nothing was changed.');
+    expect(postRemoved).not.toHaveBeenCalled();
+  });
+});
+
+describe('a post shown as the API answered it', () => {
+  it('takes away the "old text" message only once the post has the newest words', async () => {
+    const { changed } = await import('./post-actions');
+    const still = postOf({ changed: true });
+    changed(still, 'owner');
+    expect(dismissed).not.toHaveBeenCalled();
+    expect(postChanged).toHaveBeenCalledWith(still, false, 'owner');
+    const updated = postOf({ changed: false });
+    changed(updated, 'owner');
+    expect(dismissed).toHaveBeenCalledWith(`unapplied-${updated.id}`);
+    expect(setOpenDraftPost).toHaveBeenCalledWith(updated.draftId, updated);
+  });
+
+  it('shows nothing once another account is signed in', async () => {
+    const { changed } = await import('./post-actions');
+    m.signedIn = 'someone-else';
+    changed(postOf(), 'owner');
+    expect(dismissed).not.toHaveBeenCalled();
+    expect(postChanged).not.toHaveBeenCalled();
+    expect(setOpenDraftPost).not.toHaveBeenCalled();
+  });
+});
+
+describe('a move with Undo (Change time, a drag on the Calendar)', () => {
+  it('refused: the sheet gets the API sentence, and the post shows where it really is', async () => {
+    const { changeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    const refusal = 'This post is already posting. Nothing was changed.';
+    changePostTime.mockRejectedValue(new ApiRefusal(409, refusal));
+    readPost.mockResolvedValue({ ...post, state: 'posting' });
+    expect(await changeTimeWithUndo(post, NOW + 2 * HOUR, ZONE, 'owner')).toBe(refusal);
+    expect(postChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id: post.id, state: 'posting' }), false, 'owner');
+    expect(say).not.toHaveBeenCalled();
+    expect(undoFor(post.id)).toBeNull();
+  });
+
+  it('refused on the Calendar: a failure message, and no Undo', async () => {
+    const { moveOnCalendar } = await import('./post-actions');
+    const { rowOf } = await import('./posts-store');
+    const post = postOf();
+    changePostTime.mockRejectedValue(new ApiRefusal(409, 'This post is already posting. Nothing was changed.'));
+    readPost.mockResolvedValue(post);
+    await moveOnCalendar(rowOf(post), NOW + 2 * HOUR, ZONE, 'owner');
+    expect(failureToast).toHaveBeenCalledWith('This post is already posting. Nothing was changed.');
+    expect(say).not.toHaveBeenCalled();
+    expect(undoFor(post.id)).toBeNull();
+  });
+
+  it('done: Undo, in the message and in the post\'s menu, puts it back from where this move put it', async () => {
+    const { changeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    const movedTo = new Date(NOW + 2 * HOUR).toISOString();
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
+    expect(await changeTimeWithUndo(post, NOW + 2 * HOUR, ZONE, 'owner')).toBeNull();
+    expect(changePostTime).toHaveBeenLastCalledWith(post.id, movedTo, 'owner', post.publishAt);
+    const [, options] = lastSaid();
+    expect(options.id).toBe(`move-${post.id}`);
+    expect(undoFor(post.id)).not.toBeNull();
+    options.undo!();
+    await answered();
+    // Back to its old time, and only while it is still at the new one (the API checks).
+    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, 'owner', movedTo);
+    expect(dismissed).toHaveBeenCalledWith(`move-${post.id}`);
+    expect(lastSaid()[1].tone).toBe('worked');
+    expect(undoFor(post.id)).toBeNull();
+    expect(focusPost).toHaveBeenCalledWith(post.id);
+  });
+
+  it('an Undo pressed twice while the first is on its way is sent once', async () => {
+    const { moveOnCalendar } = await import('./post-actions');
+    const { rowOf } = await import('./posts-store');
+    const post = postOf();
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
+    await moveOnCalendar(rowOf(post), NOW + 2 * HOUR, ZONE, 'owner');
+    const back = later<Post>();
+    changePostTime.mockReturnValue(back.promise);
+    const undo = lastSaid()[1].undo!;
+    undo();
+    undo();
+    undoFor(post.id)!();
+    back.resolve(post);
+    await answered();
+    expect(changePostTime).toHaveBeenCalledTimes(2);
+  });
+
+  it('an Undo that got no answer keeps "Try again" and the Undo in the menu; trying again puts it back', async () => {
+    const { changeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
+    await changeTimeWithUndo(post, NOW + 2 * HOUR, ZONE, 'owner');
+    changePostTime.mockRejectedValueOnce(new Error('offline'));
+    readPost.mockResolvedValue({ ...post, publishAt: new Date(NOW + 2 * HOUR).toISOString() });
+    lastSaid()[1].undo!();
+    await answered();
+    const [words, options] = lastSaid();
+    expect(words).toBe(NO_ANSWER);
+    expect(options.tone).toBe('failed');
+    expect(options.id).toBe(`move-${post.id}`);
+    expect(options.action?.label).toBe('Try again');
+    expect(undoFor(post.id)).not.toBeNull();
+    options.action!.onClick();
+    await answered();
+    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, 'owner', new Date(NOW + 2 * HOUR).toISOString());
+    expect(lastSaid()[1].tone).toBe('worked');
+    expect(undoFor(post.id)).toBeNull();
+  });
+
+  it('an Undo the API refuses (the post moved again elsewhere) says why and is no longer offered', async () => {
+    const { changeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
+    await changeTimeWithUndo(post, NOW + 2 * HOUR, ZONE, 'owner');
+    changePostTime.mockRejectedValueOnce(new ApiRefusal(409, 'This post was changed in another tab. Nothing was changed.'));
+    readPost.mockResolvedValue(post);
+    lastSaid()[1].undo!();
+    await answered();
+    expect(failureToast).toHaveBeenCalledWith('This post was changed in another tab. Nothing was changed.');
+    expect(dismissed).toHaveBeenCalledWith(`move-${post.id}`);
+    expect(undoFor(post.id)).toBeNull();
+  });
+});
+
+describe('the answer to "Did it reach its network?"', () => {
+  it('"It\'s there" marks it posted and names the network', async () => {
+    const { settleShown } = await import('./post-actions');
+    const post = postOf({ state: 'checking' as Post['state'] });
+    settlePost.mockResolvedValue({ ...post, state: 'posted' });
+    await settleShown(post, true, 'LinkedIn', 'owner');
+    expect(settlePost).toHaveBeenCalledWith(post.id, true, 'owner');
+    expect(setOpenDraftPost).toHaveBeenCalledWith(post.draftId, expect.objectContaining({ state: 'posted' }));
+    expect(say).toHaveBeenCalledWith('Marked as posted on LinkedIn.', { tone: 'worked' });
+  });
+
+  it('"It\'s not there" marks it not posted, and says nothing was posted', async () => {
+    const { settleShown } = await import('./post-actions');
+    const post = postOf({ state: 'checking' as Post['state'] });
+    settlePost.mockResolvedValue({ ...post, state: 'failed' });
+    await settleShown(post, false, 'LinkedIn', 'owner');
+    expect(say).toHaveBeenCalledWith('Marked as not posted. Nothing was posted.', { tone: 'worked' });
+  });
+
+  it('an answer not saved says so, in the API words when it gave some', async () => {
+    const { settleShown } = await import('./post-actions');
+    const post = postOf({ state: 'checking' as Post['state'] });
+    settlePost.mockRejectedValueOnce(new Error('offline'));
+    await settleShown(post, true, 'LinkedIn', 'owner');
+    expect(failureToast).toHaveBeenLastCalledWith("Builtiz couldn't save your answer. Nothing was changed. Try again in 1 minute.");
+    settlePost.mockRejectedValueOnce(new ApiRefusal(409, 'This post was already marked. Nothing was changed.'));
+    await settleShown(post, true, 'LinkedIn', 'owner');
+    expect(failureToast).toHaveBeenLastCalledWith('This post was already marked. Nothing was changed.');
+    expect(say).not.toHaveBeenCalled();
+    expect(setOpenDraftPost).not.toHaveBeenCalled();
+  });
+});
+
+describe('one account taken off a post', () => {
+  const screenOf = (posts: Post[]) => {
+    let list = posts;
+    return {
+      posts: () => list,
+      setPosts: vi.fn((next: readonly Post[]) => {
+        list = [...next];
+      }),
+      unchoose: vi.fn(),
+      choose: vi.fn(),
+    };
+  };
+
+  it('refused: a failure message, and the post and the choice stay as they were', async () => {
+    const { takeAccountOff } = await import('./post-actions');
+    const post = postOf();
+    const screen = screenOf([post]);
+    cancelPost.mockRejectedValue(new ApiRefusal(409, 'Builtiz is posting this now. Nothing was changed.'));
+    expect(await takeAccountOff(post, 'Bluesky', 'owner', screen)).toBe(false);
+    expect(failureToast).toHaveBeenCalledWith('Builtiz is posting this now. Nothing was changed.');
+    expect(screen.setPosts).not.toHaveBeenCalled();
+    expect(screen.unchoose).not.toHaveBeenCalled();
+    expect(postRemoved).not.toHaveBeenCalled();
+  });
+
+  it('done: only that account comes off, with Undo that schedules it again and chooses it again', async () => {
+    const { takeAccountOff } = await import('./post-actions');
+    const post = postOf();
+    const other = postOf({ draftId: post.draftId });
+    const screen = screenOf([post, other]);
+    cancelPost.mockResolvedValue({ draftId: post.draftId });
+    expect(await takeAccountOff(post, 'Bluesky', 'owner', screen)).toBe(true);
+    expect(postRemoved).toHaveBeenCalledWith(post.id, 'owner');
+    expect(screen.posts()).toEqual([other]);
+    expect(screen.unchoose).toHaveBeenCalledTimes(1);
+    // Another account still has the post: the draft is not back in Drafts.
+    expect(readDraft).not.toHaveBeenCalled();
+    expect(lastSaid()[0]).toBe('This post will not go to Bluesky.');
+    restorePost.mockResolvedValue(post);
+    lastSaid()[1].undo!();
+    await answered();
+    expect(restorePost).toHaveBeenCalledWith(post.id, 'owner');
+    expect(postChanged).toHaveBeenCalledWith(post, true, 'owner');
+    expect(screen.posts().map((one) => one.id)).toEqual([other.id, post.id]);
+    expect(screen.choose).toHaveBeenCalledTimes(1);
+    expect(focusPost).toHaveBeenCalledWith(post.id);
+  });
+
+  it('the last account taken off: the post is a draft again, in Drafts', async () => {
+    const { takeAccountOff } = await import('./post-actions');
+    const post = postOf();
+    const screen = screenOf([post]);
+    cancelPost.mockResolvedValue({ draftId: post.draftId });
+    readDraft.mockResolvedValue({ id: post.draftId, title: '', text: 'Hello', updatedAt: new Date(NOW).toISOString(), posts: [] });
+    await takeAccountOff(post, 'Bluesky', 'owner', screen);
+    await answered();
+    expect(readDraft).toHaveBeenCalledWith(post.draftId, 'owner');
+    expect(draftReturned).toHaveBeenCalledTimes(1);
+  });
+
+  it('an Undo that fails says the post is in drafts, and chooses nothing again', async () => {
+    const { takeAccountOff } = await import('./post-actions');
+    const post = postOf();
+    const screen = screenOf([post, postOf({ draftId: post.draftId })]);
+    cancelPost.mockResolvedValue({ draftId: post.draftId });
+    await takeAccountOff(post, 'Bluesky', 'owner', screen);
+    restorePost.mockRejectedValue(new Error('offline'));
+    lastSaid()[1].undo!();
+    await answered();
+    expect(failureToast).toHaveBeenCalledWith("Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again.");
+    expect(screen.choose).not.toHaveBeenCalled();
+  });
+});
+
+describe('Move to drafts for the whole post', () => {
+  it('sends what was typed first, then moves every waiting account, with Undo that brings each back', async () => {
+    const { moveWholeToDraftsWithUndo } = await import('./post-actions');
+    const first = postOf();
+    const second = postOf({ draftId: first.draftId });
+    const posted = postOf({ draftId: first.draftId, state: 'posted', network: 'linkedin' });
+    m.openPosts = [first, second, posted];
+    cancelDraft.mockImplementation(async () => {
+      m.order.push('cancel');
+      return { draftId: first.draftId, canceled: [first.id, second.id], kept: [posted] };
+    });
+    expect(await moveWholeToDraftsWithUndo(first.draftId, 'owner')).toBe(true);
+    expect(m.order).toEqual(['flush', 'cancel']);
+    expect(postRemoved).toHaveBeenCalledWith(first.id, 'owner');
+    expect(postRemoved).toHaveBeenCalledWith(second.id, 'owner');
+    expect(removeOpenDraftPosts).toHaveBeenCalledWith(first.draftId, [first.id, second.id]);
+    // One account kept its post: the draft is not back in Drafts.
+    expect(readDraft).not.toHaveBeenCalled();
+    expect(lastSaid()[0]).toMatch(/^Moved to drafts\. .+ already posted it, so its post was not moved\.$/);
+    restorePost.mockImplementation(async (id: string) => (id === first.id ? first : second));
+    lastSaid()[1].undo!();
+    await answered();
+    expect(restorePost).toHaveBeenCalledTimes(2);
+    expect(postChanged).toHaveBeenCalledWith(first, true, 'owner');
+    expect(postChanged).toHaveBeenCalledWith(second, true, 'owner');
+    expect(focusPost).toHaveBeenCalledWith(first.id);
+    expect(failureToast).not.toHaveBeenCalled();
+  });
+
+  it('"Unschedule" says so; with nothing kept, the draft is back in Drafts', async () => {
+    const { moveWholeToDraftsWithUndo } = await import('./post-actions');
+    const post = postOf();
+    cancelDraft.mockResolvedValue({ draftId: post.draftId, canceled: [post.id], kept: [] });
+    readDraft.mockResolvedValue({ id: post.draftId, title: '', text: 'Hello', updatedAt: new Date(NOW).toISOString(), posts: [] });
+    await moveWholeToDraftsWithUndo(post.draftId, 'owner', 'unschedule');
+    await answered();
+    expect(lastSaid()[0]).toBe('Unscheduled. Nothing was posted.');
+    expect(draftReturned).toHaveBeenCalledTimes(1);
+  });
+
+  it('an Undo that brings back only some accounts says which way to go', async () => {
+    const { moveWholeToDraftsWithUndo } = await import('./post-actions');
+    const first = postOf();
+    const second = postOf({ draftId: first.draftId });
+    cancelDraft.mockResolvedValue({ draftId: first.draftId, canceled: [first.id, second.id], kept: [first] });
+    await moveWholeToDraftsWithUndo(first.draftId, 'owner');
+    restorePost.mockImplementation(async (id: string) => {
+      if (id === first.id) return first;
+      throw new Error('offline');
+    });
+    lastSaid()[1].undo!();
+    await answered();
+    expect(postChanged).toHaveBeenCalledWith(first, true, 'owner');
+    expect(failureToast).toHaveBeenCalledWith(UNDO_NOT_EVERY_ACCOUNT);
+  });
+
+  it('refused: a failure message, and nothing leaves the screen', async () => {
+    const { moveWholeToDraftsWithUndo } = await import('./post-actions');
+    cancelDraft.mockRejectedValue(new Error('offline'));
+    expect(await moveWholeToDraftsWithUndo('d-x', 'owner')).toBe(false);
+    expect(failureToast).toHaveBeenCalledWith('Builtiz did not answer. Nothing was changed. Try again.');
+    expect(postRemoved).not.toHaveBeenCalled();
+    expect(say).not.toHaveBeenCalled();
+  });
+});
+
+describe('Change time for the whole post', () => {
+  it('moves every waiting account; one the API refused is put back and named', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const moves = postOf();
+    const refused = postOf({ draftId: moves.draftId, network: 'linkedin' });
+    const at = NOW + 2 * HOUR;
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => {
+      if (id === refused.id) throw new ApiRefusal(409, 'This post is already posting. Nothing was changed.');
+      return { ...moves, publishAt };
+    });
+    expect(await changeWholeTimeWithUndo([moves, refused], at, ZONE, 'owner')).toBeNull();
+    // Shown at the new time at once, then the refused one as it was.
+    expect(postChanged).toHaveBeenCalledWith(expect.objectContaining({ id: refused.id, publishAt: new Date(at).toISOString() }), false, 'owner');
+    expect(postChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id: moves.id, publishAt: new Date(at).toISOString() }), false, 'owner');
+    expect(postChanged).toHaveBeenCalledWith(expect.objectContaining({ id: refused.id, publishAt: refused.publishAt }), false, 'owner');
+    expect(lastSaid()[0]).toContain('LinkedIn was not moved. This post is already posting.');
+    expect(undoFor(moves.id)).not.toBeNull();
+    expect(undoFor(refused.id)).toBeNull();
+  });
+
+  it('one move at a time: a second while the first is on its way is not sent', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    const answer = later<Post>();
+    changePostTime.mockReturnValue(answer.promise);
+    const first = changeWholeTimeWithUndo([post], NOW + 2 * HOUR, ZONE, 'owner');
+    expect(await changeWholeTimeWithUndo([post], NOW + 3 * HOUR, ZONE, 'owner')).toBe(STILL_MOVING);
+    answer.resolve({ ...post, publishAt: new Date(NOW + 2 * HOUR).toISOString() });
+    expect(await first).toBeNull();
+    expect(changePostTime).toHaveBeenCalledTimes(1);
+  });
+
+  it('Undo moves each post back, only from the time this move put it at', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    const movedTo = new Date(NOW + 2 * HOUR).toISOString();
+    changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
+    await changeWholeTimeWithUndo([post], NOW + 2 * HOUR, ZONE, 'owner');
+    lastSaid()[1].undo!();
+    await answered();
+    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, 'owner', movedTo);
+    expect(dismissed).toHaveBeenCalledWith(`move-${post.id}`);
+    expect(lastSaid()[1].tone).toBe('worked');
+    expect(undoFor(post.id)).toBeNull();
+  });
+
+  it('nothing moved: answers the API sentence for the fields, and offers no Undo', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    changePostTime.mockRejectedValue(new ApiRefusal(409, 'This post is already posting. Nothing was changed.'));
+    expect(await changeWholeTimeWithUndo([post], NOW + 2 * HOUR, ZONE, 'owner')).toBe('This post is already posting. Nothing was changed.');
+    expect(postChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id: post.id, publishAt: post.publishAt }), false, 'owner');
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  it('a time that has passed is refused before anything is sent, and nothing is shown at that time', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    expect(await changeWholeTimeWithUndo([post], NOW - HOUR, ZONE, 'owner')).toBe(TIME_PASSED);
+    expect(changePostTime).not.toHaveBeenCalled();
+    // The lists and the Calendar keep the post at its own time: it never moves on screen to a time that was refused.
+    expect(postChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe('"Cancel post" while posts are about to be posted', () => {
+  it('takes their message away, moves each to drafts, and answers true once all are back', async () => {
+    const { undoAllAboutToPost, postingSoonAll, postNowMessageShown } = await import('./post-actions');
+    const first = postOf({ publishAt: new Date(NOW + 15_000).toISOString() });
+    const second = postOf({ draftId: first.draftId, publishAt: new Date(NOW + 16_000).toISOString() });
+    postingSoonAll([first, second], [first, second], 'owner');
+    expect(postNowMessageShown(first.id)).toBe(true);
+    const messageId = lastSaid()[1].id;
+    cancelPost.mockImplementation(async () => ({ draftId: first.draftId }));
+    readDraft.mockResolvedValue({ id: first.draftId, title: '', text: 'Hello', updatedAt: new Date(NOW).toISOString(), posts: [] });
+    expect(await undoAllAboutToPost([first, second], 'owner', 'Canceled. Nothing was posted.')).toBe(true);
+    expect(dismissed).toHaveBeenCalledWith(messageId);
+    expect(postNowMessageShown(first.id)).toBe(false);
+    expect(cancelPost).toHaveBeenCalledTimes(2);
+    expect(draftReturned).toHaveBeenCalledTimes(1);
+    expect(say).toHaveBeenLastCalledWith('Canceled. Nothing was posted.', { tone: 'worked' });
+  });
+
+  it('pressed twice, sends each cancel once', async () => {
+    const { undoAllAboutToPost } = await import('./post-actions');
+    const post = postOf();
+    const cancel = later<{ draftId: string }>();
+    cancelPost.mockReturnValue(cancel.promise);
+    readDraft.mockResolvedValue({ id: post.draftId, title: '', text: 'Hello', updatedAt: new Date(NOW).toISOString(), posts: [] });
+    const first = undoAllAboutToPost([post], 'owner');
+    // The second press finds the post already on its way back: nothing is sent, and it does not say done.
+    expect(await undoAllAboutToPost([post], 'owner')).toBe(false);
+    cancel.resolve({ draftId: post.draftId });
+    expect(await first).toBe(true);
+    expect(cancelPost).toHaveBeenCalledTimes(1);
+    expect(say).toHaveBeenLastCalledWith(NOT_POSTED_IN_DRAFTS, { tone: 'worked' });
+  });
+
+  it('one already gone out: answers false and says not every account could be undone', async () => {
+    const { undoAllAboutToPost } = await import('./post-actions');
+    const first = postOf();
+    const second = postOf({ draftId: first.draftId });
+    cancelPost.mockImplementation(async (id: string) => {
+      if (id === second.id) throw new ApiRefusal(409, 'Builtiz is posting this now. Nothing was changed.');
+      return { draftId: first.draftId };
+    });
+    readDraft.mockResolvedValue({ id: first.draftId, title: '', text: 'Hello', updatedAt: new Date(NOW).toISOString(), posts: [second] });
+    expect(await undoAllAboutToPost([first, second], 'owner')).toBe(false);
+    expect(postRemoved).toHaveBeenCalledWith(first.id, 'owner');
+    expect(postRemoved).not.toHaveBeenCalledWith(second.id, 'owner');
+    // The draft still has a post: it is not back in Drafts.
+    expect(draftReturned).not.toHaveBeenCalled();
+    expect(failureToast).toHaveBeenCalledWith(UNDO_NOT_EVERY_ACCOUNT);
+  });
+
+  it('every one already gone out: answers false with the API sentence', async () => {
+    const { undoAllAboutToPost } = await import('./post-actions');
+    const post = postOf();
+    cancelPost.mockRejectedValue(new ApiRefusal(409, 'Builtiz is posting this now. Nothing was changed.'));
+    readDraft.mockResolvedValue({ id: post.draftId, title: '', text: 'Hello', updatedAt: new Date(NOW).toISOString(), posts: [post] });
+    expect(await undoAllAboutToPost([post], 'owner')).toBe(false);
+    expect(failureToast).toHaveBeenCalledWith('Builtiz is posting this now. Nothing was changed.');
+  });
+
+  it('after another account signed in, sends nothing and answers false', async () => {
+    const { undoAllAboutToPost } = await import('./post-actions');
+    const post = postOf();
+    m.signedIn = 'someone-else';
+    expect(await undoAllAboutToPost([post], 'owner')).toBe(false);
+    expect(cancelPost).not.toHaveBeenCalled();
+    expect(postRemoved).not.toHaveBeenCalled();
+  });
+});

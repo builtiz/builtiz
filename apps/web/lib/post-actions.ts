@@ -19,6 +19,7 @@ import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
 import { ALREADY_ON_EVERY_ACCOUNT, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, NOT_POSTED_IN_DRAFTS, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { refuseTime } from './schedule-times';
 import { theSession } from './session-store';
 import { flushOpenDraft, openDraftPosts, removeOpenDraftPosts, setOpenDraftPost, setOpenDraftPosts } from './use-draft-saver';
 
@@ -537,6 +538,9 @@ export async function updateWholeShown(saver: Pick<DraftSaver, 'flush' | 'snapsh
  */
 export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummary)[], at: number, zone: string, owner: string | null, words: 'scheduled' | 'moved' = 'scheduled'): Promise<string | null> {
   const deps = wholePostActionsFor(owner);
+  // A time Builtiz will not take is said before anything moves on screen (as one post's move does).
+  const refusedTime = refuseTime(at, deps.now());
+  if (refusedTime) return refusedTime;
   const rows = posts.map((post) => rowOf(post));
   const waiting = rows.filter((row) => row.state === 'scheduled');
   const taken = waiting.filter((row) => moves.begin(row.id));
