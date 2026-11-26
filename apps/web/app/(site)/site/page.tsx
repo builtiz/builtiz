@@ -6,7 +6,7 @@ import { NetworkIcon } from '@/components/network-mark';
 import { StateBadge } from '@/components/post-state';
 import { Demo } from '@/components/site/demo';
 import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
-import { HOSTED_NETWORKS, liveNetworkNames, networksAnswer, phaseFrom, PRODUCT_LINES, soonAnswer } from '@/lib/site-claims';
+import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, networksAnswer, phaseFrom, PRODUCT_LINES, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
@@ -27,6 +27,8 @@ const LEAD = 'text-title leading-7 text-ink-secondary';
 
 export default function SiteHome() {
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
+  // The form takes addresses only once the privacy page exists; until then the page offers none.
+  const emailList = emailListOpen();
   const live = liveNetworkNames();
   const soon = soonAnswer(
     demoNetworks()
@@ -134,7 +136,9 @@ export default function SiteHome() {
           </h2>
           <dl className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
             {prelaunch ? (
-              <Question q="Can I use Builtiz now?">Not yet. Leave your email below, and Builtiz emails you once when it opens.</Question>
+              <Question q="Can I use Builtiz now?">
+                {emailList ? 'Not yet. Leave your email below, and Builtiz emails you once when it opens.' : 'Not yet. New accounts open at launch.'}
+              </Question>
             ) : null}
             {live.length > 0 ? (
               <Question q="Which networks does Builtiz post on?">
@@ -148,7 +152,7 @@ export default function SiteHome() {
         </div>
       </section>
 
-      {prelaunch ? (
+      {prelaunch && emailList ? (
         <section id={EARLY_ACCESS_ID} aria-labelledby="launch" className="pt-8 pb-20 sm:pb-28">
           <div className="grid grid-cols-[minmax(0,1fr)] gap-8 rounded-panel bg-card px-6 py-10 shadow-lift sm:px-12 sm:py-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:items-start lg:gap-20">
             <div>

@@ -4,11 +4,13 @@
  * One web app serves two hosts on the hosted copy: the public pages on `SITE_HOST` (builtiz.com) and the app
  * everywhere else (app.builtiz.com). The public pages live under one inner address, `/site`, in `app/(site)`,
  * because the app already answers `/` (Write). On the site host every address is read inside `/site`, except the
- * app's own routes, which go to the app, and the site's own calls to the API (`SITE_API_PATHS`). On any other host `/site` does not exist, so the app's host never shows a
+ * app's own routes, which go to the app, and the site's own calls to the API (`siteApiPaths`). On any other host `/site` does not exist, so the app's host never shows a
  * public page. With `SITE_HOST` unset (a self-hosted copy) there is no site: the app alone, as before.
  */
 
 /** The inner address the public pages live under. Never reachable at this address on any host. */
+import { emailListOpen } from './site-pages';
+
 export const SITE_PREFIX = '/site';
 
 /**
@@ -36,9 +38,10 @@ const APP_ROUTE_SET: ReadonlySet<string> = new Set(APP_ROUTES);
  * The calls the site's own pages make to the API, passed on to the web app's proxy on the site host, by their exact
  * address. Every other `/api` address there gets the site's not-found: the app's calls belong to the app's host.
  */
-export const SITE_API_PATHS = ['/api/early-access'] as const;
-
-const SITE_API_SET: ReadonlySet<string> = new Set(SITE_API_PATHS);
+export function siteApiPaths(emailList: boolean = emailListOpen()): string[] {
+  // "Email me at launch" saves an address only once the privacy page exists (lib/site-pages.ts `emailListOpen`).
+  return emailList ? ['/api/early-access'] : [];
+}
 
 export interface SiteSettings {
   /** The site's host name, lower case, or `null` when this copy has no site. */
@@ -81,8 +84,8 @@ function firstSegment(pathname: string): string {
   return decoded.split('/')[0].toLowerCase();
 }
 
-export function hostPlan(input: SiteSettings & { host: string | null; pathname: string; search: string }): HostPlan {
-  const { siteHost, appUrl, host, pathname, search } = input;
+export function hostPlan(input: SiteSettings & { host: string | null; pathname: string; search: string; emailList?: boolean }): HostPlan {
+  const { siteHost, appUrl, host, pathname, search, emailList = emailListOpen() } = input;
   const first = firstSegment(pathname);
   const isSiteHost = siteHost !== null && sameHost(host, siteHost);
 
@@ -96,7 +99,7 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
     return { kind: 'next', noindex: siteHost !== null };
   }
 
-  if (SITE_API_SET.has(pathname)) return { kind: 'next', noindex: false };
+  if (siteApiPaths(emailList).includes(pathname)) return { kind: 'next', noindex: false };
   if (APP_ROUTE_SET.has(first) && appUrl) return { kind: 'redirect', url: `${appUrl}${pathname}${search}` };
   return { kind: 'rewrite', path: pathname === '/' ? SITE_PREFIX : `${SITE_PREFIX}${pathname}`, search };
 }

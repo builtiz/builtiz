@@ -3,12 +3,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SITE_PAGES } from './site-claims';
-import { APP_ROUTES, hostPlan, SITE_API_PATHS, readSiteSettings, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
+import { APP_ROUTES, hostPlan, readSiteSettings, siteApiPaths, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
 
 const SITE = { siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' };
 
-function plan(host: string | null, pathname: string, search = '', settings: { siteHost: string | null; appUrl: string | null } = SITE): HostPlan {
-  return hostPlan({ ...settings, host, pathname, search });
+function plan(host: string | null, pathname: string, search = '', settings: { siteHost: string | null; appUrl: string | null } = SITE, emailList = true): HostPlan {
+  return hostPlan({ ...settings, host, pathname, search, emailList });
 }
 
 describe('hostPlan with no site (a self-hosted copy)', () => {
@@ -46,12 +46,19 @@ describe('hostPlan on the site host', () => {
 
   it('passes on no call to the API but the site\'s own: the others get the site not-found', () => {
     expect(plan('builtiz.com', '/api/early-access')).toEqual({ kind: 'next', noindex: false });
-    expect(SITE_API_PATHS).toEqual(['/api/early-access']);
+    expect(siteApiPaths(true)).toEqual(['/api/early-access']);
     for (const path of ['/api/early-access/', '/api/early-access/x', '/API/early-access', '/api/%65arly-access', '/api/early-access%2F']) {
       expect(plan('builtiz.com', path)).toEqual({ kind: 'rewrite', path: `/site${path}`, search: '' });
     }
     expect(plan('builtiz.com', '/api/me')).toEqual({ kind: 'rewrite', path: '/site/api/me', search: '' });
     expect(plan('builtiz.com', '/api/auth/callback/google', '?code=1')).toEqual({ kind: 'rewrite', path: '/site/api/auth/callback/google', search: '?code=1' });
+  });
+
+  it('passes on no call to the API while the email list is closed (no privacy page yet)', () => {
+    expect(siteApiPaths(false)).toEqual([]);
+    expect(plan('builtiz.com', '/api/early-access', '', SITE, false)).toEqual({ kind: 'rewrite', path: '/site/api/early-access', search: '' });
+    // Today the site has no privacy page, so the list is closed by default.
+    expect(hostPlan({ ...SITE, host: 'builtiz.com', pathname: '/api/early-access', search: '' })).toEqual({ kind: 'rewrite', path: '/site/api/early-access', search: '' });
   });
 
   it('gives an unknown address the site not-found, inside the site', () => {

@@ -1,6 +1,6 @@
 import { NETWORKS } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
-import { FEATURES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
+import { emailListOpen, FEATURES, PRIVACY_HREF, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
 
 describe('phaseFrom', () => {
   it('is open only when sign-ups are open', () => {
@@ -77,5 +77,17 @@ describe('the questions about networks', () => {
     expect(soonAnswer([])).toBeNull();
     expect(soonAnswer(['LinkedIn'])).toBe('LinkedIn is built and opens soon.');
     expect(soonAnswer(['LinkedIn', 'X'])).toBe('LinkedIn and X are built and open soon.');
+  });
+});
+
+describe('the email list', () => {
+  it('opens only once the privacy page is among the site pages (decided 25 Nov)', () => {
+    expect(emailListOpen([])).toBe(false);
+    expect(emailListOpen([{ href: '/how-it-works' }])).toBe(false);
+    expect(emailListOpen([{ href: PRIVACY_HREF }])).toBe(true);
+  });
+
+  it('is closed today: the site has no privacy page yet', () => {
+    expect(emailListOpen()).toBe(false);
   });
 });

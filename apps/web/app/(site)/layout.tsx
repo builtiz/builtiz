@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { SiteBar } from '@/components/site/site-bar';
 import { SiteFooter } from '@/components/site/site-footer';
-import { phaseFrom } from '@/lib/site-claims';
+import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { readSiteSettings } from '@/lib/site-host';
 
 /**
@@ -20,13 +20,16 @@ export const metadata: Metadata = {
 /** The app's sign-in, on the app's host when it has one. */
 const signInHref = `${site.appUrl ?? ''}/sign-in`;
 
-/** Before launch the bar holds "Email me at launch", which leads to the form on the home page. */
-const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
+/**
+ * Before launch the bar holds "Email me at launch", which leads to the form on the home page: only once that form
+ * takes addresses, which is once the privacy page exists (lib/site-pages.ts `emailListOpen`).
+ */
+const launch = phaseFrom(process.env.SIGNUPS) === 'prelaunch' && emailListOpen();
 
 export default function SiteLayout({ children }: { children: ReactNode }) {
   return (
     <div data-site="" className="flex min-h-dvh flex-col">
-      <SiteBar signInHref={signInHref} launch={prelaunch} />
+      <SiteBar signInHref={signInHref} launch={launch} />
       <main id="main" className="mx-auto w-full max-w-site flex-1 px-4 sm:px-6">
         {children}
       </main>

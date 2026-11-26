@@ -140,13 +140,21 @@ describe('what the proxy passes on', () => {
     expect(forwarded('PUT', `saved-choices/${ID}`, { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
   });
 
-  it('passes on "Email me at launch" as a POST with a JSON body, from this app\'s own pages only', () => {
-    expect(planCall(call('POST', 'early-access'))).toEqual({ kind: 'forward', path: '/api/early-access', hasBody: true, search: 'none' });
-    expect(forwarded('GET', 'early-access')).toBe('refused 404');
-    expect(forwarded('POST', 'early-access/more')).toBe('refused 404');
-    expect(forwarded('POST', 'early-access', { clientHeader: null })).toBe('refused 403');
-    expect(forwarded('POST', 'early-access', { fetchSite: 'cross-site' })).toBe('refused 403');
-    expect(forwarded('POST', 'early-access', { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+  it('passes on "Email me at launch" as a POST with a JSON body, from this app\'s own pages only, once the list is open', () => {
+    const open = { emailList: true };
+    expect(planCall(call('POST', 'early-access', open))).toEqual({ kind: 'forward', path: '/api/early-access', hasBody: true, search: 'none' });
+    expect(forwarded('GET', 'early-access', open)).toBe('refused 404');
+    expect(forwarded('POST', 'early-access/more', open)).toBe('refused 404');
+    expect(forwarded('POST', 'early-access', { ...open, clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'early-access', { ...open, fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('POST', 'early-access', { ...open, contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+  });
+
+  it('passes on no "Email me at launch" while the list is closed (no privacy page yet), on either host', () => {
+    expect(forwarded('POST', 'early-access', { emailList: false })).toBe('refused 404');
+    expect(forwarded('POST', 'early-access', { emailList: false, host: 'builtiz.com', origin: 'https://builtiz.com' })).toBe('refused 404');
+    // Today the site has no privacy page, so the list is closed by default.
+    expect(forwarded('POST', 'early-access')).toBe('refused 404');
   });
 
   it('names the app as the origin of "Email me at launch" sent from the site host, and of nothing else', () => {

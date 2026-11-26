@@ -78,11 +78,9 @@ export const FEATURES = {
   repoPublic: false,
 } as const;
 
-/**
- * The public pages that exist. The bar and the footer link only to these, so no link ever leads to a missing page.
- * Each later page adds its line, at its own address on the site host, in the pull request that builds it.
- */
-export const SITE_PAGES: { href: string; label: string; group: 'builtiz' | 'legal' }[] = [];
+// The site's pages and whether the email list is open live in lib/site-pages.ts, which imports nothing, so
+// next.config.ts and the host plan can read them without the network rules.
+export { emailListOpen, PRIVACY_HREF, SITE_PAGES } from './site-pages';
 
 /**
  * What the home page says Builtiz does, each true on the hosted copy today and kept here so a page never says more.

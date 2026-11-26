@@ -416,7 +416,7 @@ Decided 25 Nov 2026: one web app, split by host. `apps/web/proxy.ts` (Next 16's 
 | `SITE_HOST` unset (a self-hosted copy, CI, local) | The app, as before. `/site` and anything under it: not found |
 | On `SITE_HOST` (builtiz.com), a public page | Read inside the inner address `/site` (`app/(site)/site/…`), so `/` is the site's home and the app's Write keeps `/` on its own host |
 | On `SITE_HOST`, an app route (`APP_ROUTES`: calendar, sign-in, drafts…) | 308 to the same path and query on `APP_URL` (app.builtiz.com). The target comes only from the setting, never from the request |
-| On `SITE_HOST`, `/api/early-access` (`SITE_API_PATHS`, by its exact address) | Passed to the web app's API proxy, as on the app's host: the site's one call ("Email me at launch") |
+| On `SITE_HOST`, `/api/early-access` (`siteApiPaths()`, by its exact address) | Passed to the web app's API proxy, as on the app's host: the site's one call ("Email me at launch"). Only once the privacy page exists (`emailListOpen()`); until then it gets the site's not-found |
 | On `SITE_HOST`, any other `/api/…` or any other address | The site's own not-found, 404. No other call reaches the API from the site host |
 | `www.` before `SITE_HOST` | 308 to the same path on `SITE_HOST`: www never serves the app, even if the platform does not redirect it |
 | Any other host while `SITE_HOST` is set (app.builtiz.com, the vercel.app address, previews) | The app, with `x-robots-tag: noindex`. `/site`: not found |
@@ -430,6 +430,8 @@ What the pages may say is one module, `lib/site-claims.ts`: the phase, each netw
 Measured 25 Nov on a production build: the rule costs about 0.24 µs a request; a page request through the proxy takes 1.3 to 1.7 ms locally (median, both hosts). The home page's first JavaScript is 188 KB gzip (Next.js and React only: no session code, and no message code since the Toaster lives in the app's frame and the sign-in screens), against 235 KB for a sign-in screen. Known limit: an unknown address on the site host answers 404 with the right title, but Next sends its bare error page and draws the site's not-found with JavaScript, so it is blank without it (a host-aware root not-found made every route dynamic, so it was not used).
 
 ### Email me at launch (26 Nov 2026)
+
+**Closed until the privacy page exists** (decided 25 Nov, held to 26 Nov when the site went live): `emailListOpen()` in `apps/web/lib/site-pages.ts` is true only once `SITE_PAGES` holds `/privacy`. Until then the home page shows no form, the bar shows no "Email me at launch", and the proxy passes on no `POST /api/early-access` on either host (`lib/proxy-rules.ts`, `lib/site-host.ts`); the API refuses calls that do not come through the proxy (its secret). The API route and its tables are built and wait. Pull request 2 opens the list by adding the privacy page.
 
 Before launch the landing page's form keeps an email address, and nothing else, for the one launch email.
 
