@@ -1,12 +1,12 @@
 # Architecture
 
-As of 22 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
+As of 25 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
 
 ## Pieces
 
 | Piece | Where | What it does |
 |---|---|---|
-| Web app | `apps/web` (Next.js) | What users see. Hosted on Vercel. The app frame; Write, which shows the list of drafts and the open draft side by side (one at a time on a narrow window); and the Calendar (`/calendar`: Day, Week and Month of the account's posts). Write's list has a filter: Drafts, Scheduled, Posted, and Failed while there are failed posts. The other menu items open a page that says it is not ready. Every screen is built from shared components on one set of tokens (`docs/design-system.md`): Tailwind 4, shadcn/ui on Radix, and Lexical for the post editor. |
+| Web app | `apps/web` (Next.js) | What users see. Hosted on Vercel. On the hosted copy it serves two hosts (see "Hosts"): the public pages on builtiz.com, the app on app.builtiz.com. The app frame; Write, which shows the list of drafts and the open draft side by side (one at a time on a narrow window); and the Calendar (`/calendar`: Day, Week and Month of the account's posts). Write's list has a filter: Drafts, Scheduled, Posted, and Failed while there are failed posts. The other menu items open a page that says it is not ready. Every screen is built from shared components on one set of tokens (`docs/design-system.md`): Tailwind 4, shadcn/ui on Radix, and Lexical for the post editor. |
 | API | `apps/api/src/main.ts` (NestJS) | HTTP API under `/api`. Signs people in; saves drafts; creates posts and schedules them. |
 | Worker | `apps/api/src/worker.ts` | Same code and image as the API, different command. Takes due jobs and publishes. |
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
@@ -382,6 +382,26 @@ The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), s
 - If the connection freezes while a post is being scheduled, the API cannot know whether it was saved, and answers with an error. Sending Schedule again is safe: a draft has one live post per social account, and the second answer is the same posts.
 - Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
 - The API's pg-boss client connects through the dedicated pooler in transaction mode and only sends jobs. Confirm on first deploy that sending works there.
+
+## Hosts
+
+Decided 25 Nov 2026: one web app, split by host. `apps/web/proxy.ts` (Next 16's name for middleware) runs before every page and call except the build's own files, and does what `lib/site-host.ts` says (tested as plain code):
+
+| Request | Answer |
+|---|---|
+| `SITE_HOST` unset (a self-hosted copy, CI, local) | The app, as before. `/site` and anything under it: not found |
+| On `SITE_HOST` (builtiz.com), a public page | Read inside the inner address `/site` (`app/(site)/site/…`), so `/` is the site's home and the app's Write keeps `/` on its own host |
+| On `SITE_HOST`, an app route (`APP_ROUTES`: calendar, sign-in, drafts…) | 308 to the same path and query on `APP_URL` (app.builtiz.com). The target comes only from the setting, never from the request |
+| On `SITE_HOST`, `/api/…` or any other address | The site's own not-found, 404. No call reaches the API from the site host |
+| Any other host while `SITE_HOST` is set (app.builtiz.com, the vercel.app address, previews) | The app, with `x-robots-tag: noindex`. `/site`: not found |
+
+`APP_ROUTES` must name every top-level route of the app: a test reads `app/(app)` and `app/(sign-in)` and fails on a route the list misses. The API proxy (`app/api/[[...path]]/route.ts`, `lib/proxy-rules.ts`) is unchanged: it answers only on the app's host.
+
+Settings of the web app for the site: `SITE_HOST` (the site's host name, no scheme), `APP_URL` (the app's address, the same value the API has; required with `SITE_HOST`), and `SIGNUPS` (the same value as the API's). With `SITE_HOST` set, `next build` asks the API at `API_URL` for `GET /api/sign-in-options` and stops if the site's phase (`open` only when `SIGNUPS=open`) and the API's answer differ, or if the API does not answer: a page can never offer a trial while the API takes no accounts. The pages are static, built with these values; changing one needs a new build.
+
+What the pages may say is one module, `lib/site-claims.ts`: the phase, each network's state on the hosted copy (`live`, `testers`, `hidden`, typed over every network in the registry), the features that exist, and the pages that exist (`SITE_PAGES`, which the bar and footer read).
+
+Measured 25 Nov on a production build: the rule costs about 0.24 µs a request; a page request through the proxy takes 1.3 to 1.7 ms locally (median, both hosts). The home page's first JavaScript is 221 KB gzip (Next.js and React, plus sonner from the root layout; no session code), against 235 KB for a sign-in screen.
 
 ## Hosting
 

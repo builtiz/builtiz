@@ -9,7 +9,7 @@ const font = Schibsted_Grotesk({ subsets: ['latin'], display: 'swap', variable: 
 
 export const metadata: Metadata = {
   title: { default: 'Builtiz', template: '%s, Builtiz' },
-  description: 'The marketing platform for solo builders.',
+  description: 'Write a post once. Builtiz shapes it for each network and posts it at your time.',
 };
 
 export const viewport: Viewport = {

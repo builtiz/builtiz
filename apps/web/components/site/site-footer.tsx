@@ -1,0 +1,66 @@
+import Link from 'next/link';
+import type { ReactNode } from 'react';
+import { CONTACT_EMAIL, FEATURES, SITE_PAGES } from '@/lib/site-claims';
+
+/**
+ * The foot of every public page: one white card with a column per group, each under its own heading. A column
+ * shows only links to pages that exist; a column with none is not drawn.
+ */
+export function SiteFooter({ signInHref }: { signInHref: string }) {
+  const builtiz = SITE_PAGES.filter((page) => page.group === 'builtiz');
+  const legal = SITE_PAGES.filter((page) => page.group === 'legal');
+  const linkClass = 'inline-flex min-h-11 items-center text-ink-secondary underline-offset-4 hover:text-foreground hover:underline sm:min-h-8';
+
+  return (
+    <footer className="mx-auto w-full max-w-site px-4 pb-10 sm:px-6">
+      <div className="rounded-2xl bg-card px-6 py-8 shadow-card sm:px-8">
+        <nav aria-label="Links" className="grid gap-8 sm:grid-cols-3">
+          {builtiz.length > 0 ? (
+            <FooterColumn title="Builtiz">
+              {builtiz.map((page) => (
+                <li key={page.href}>
+                  <Link href={page.href} className={linkClass}>
+                    {page.label}
+                  </Link>
+                </li>
+              ))}
+            </FooterColumn>
+          ) : null}
+          {legal.length > 0 ? (
+            <FooterColumn title="Legal">
+              {legal.map((page) => (
+                <li key={page.href}>
+                  <Link href={page.href} className={linkClass}>
+                    {page.label}
+                  </Link>
+                </li>
+              ))}
+            </FooterColumn>
+          ) : null}
+          <FooterColumn title="Contact">
+            <li>
+              <a href={`mailto:${CONTACT_EMAIL}`} className={linkClass}>
+                {CONTACT_EMAIL}
+              </a>
+            </li>
+            <li>
+              <a href={signInHref} className={linkClass}>
+                Sign in
+              </a>
+            </li>
+          </FooterColumn>
+        </nav>
+        {FEATURES.repoPublic ? <p className="mt-8 text-muted-foreground">Builtiz is open source under the AGPL-3.0 license.</p> : null}
+      </div>
+    </footer>
+  );
+}
+
+function FooterColumn({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h2 className="text-body font-semibold">{title}</h2>
+      <ul className="mt-2">{children}</ul>
+    </div>
+  );
+}

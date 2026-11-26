@@ -157,6 +157,35 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 - **Search looks everywhere it says.** A search field looks through the whole thing (every title and all of the text), on the API, never only through what is on screen. No result says so and offers "Clear search".
 - **No shortcut until it can be changed.** A single letter fires by accident for people who use voice or switch input, and a letter with Alt or Option is how many keyboards type a character (Option+N is ñ on a Mac). A shortcut is added only together with a setting to change it or turn it off, and it is then shown next to its action. The message area (sonner) has its own focus shortcut turned off for the same reason (its default Alt+T types a character on a Mac; F6 belongs to the browser): an Undo in a message is also in the post's own "…" menu while the message shows, and messages are reached with Tab at the end of the page. One shortcut is allowed without a setting, because it takes no typing key away: Command+Enter or Ctrl+Enter presses the composer's main button.
 
+## Public pages
+
+Decided 25 Nov 2026 (the public pages slice). builtiz.com holds the public pages, app.builtiz.com the app: one Next.js app, split by host (`apps/web/proxy.ts`, rules in `lib/site-host.ts`). The pages live in `app/(site)` at the inner address `/site`, and the site host reads every address inside it, because the app already answers `/`. A self-hosted copy has no `SITE_HOST`, so no pages. The pages are the same Airy look, built from the same tokens and components; they are static and carry no session code.
+
+What the pages say comes from `lib/site-claims.ts` only (`docs/ui-copy.md`, "Public pages"): a link, a sentence or a section whose claim is not true is not drawn.
+
+Tokens, used by the public pages only (the app never uses these sizes):
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `text-hero` | 48/56, −0.02em | The one `h1` of a public page, from 640 px |
+| `text-hero-phone` | 34/40, −0.02em | The same `h1` under 640 px |
+| `text-heading` | 28/36 | A section's `h2`, from 640 px; `text-display` (24/32) under it |
+| `text-title` | 17/28 (the app's) | Reading text on a page |
+| `max-w-site` | 1024 px | The widest a page's content goes: bar, main and footer line up on it |
+| `py-section` | 96 px | Between sections from 640 px; 64 px (`py-16`) under it |
+
+Pieces:
+
+| Piece | File | Use it for |
+| --- | --- | --- |
+| `BrandMark` | `brand-mark.tsx` | The name with its mark, the ink square with a "b" (the brand base brings a logo later). The sign-in screens and the public pages |
+| `SiteBar` | `site/site-bar.tsx` | The top of every public page (not `TopBar`, whose title is the page's `h1`): a `header` with `nav aria-label="Builtiz"`; the mark leads home; at the right the site's pages that exist (Pricing once it does) and a quiet "Sign in" to the app, a plain link since it is another host. Links are 44 px tall. No menu at any width. The trial button joins it with the page that holds its form: one blue button in view (blue only while no other blue button is in view, `outline` otherwise and without JavaScript, its width kept, a 150 ms colour fade) |
+| `SiteFooter` | `site/site-footer.tsx` | The foot of every public page: one white card, a column per group (Builtiz, Legal, Contact) under its own heading, each link only when its page exists (`SITE_PAGES`); the Contact column always: hello@builtiz.com and Sign in. The open source line once the code is public |
+| Site layout | `app/(site)/layout.tsx` | Bar, `main id="main"` (the root skip link points there), footer. No `SessionGate`. One `h1` per page, sections `h2`, items `h3` |
+| Site not-found | `app/(site)/site/not-found.tsx` | Any address on the site host that is not a page: a heading, one sentence, "Go to the home page", inside the site's bar and footer, with a 404 |
+
+Coming with the pages that use them (each added here in that pull request): `Prose` (legal headings, lists, a table that stacks under 640 px, a contents list kept in view from 1024 px) with the legal pages; `Button size="hero"` (48 px, 15 px semibold), the trial button and the one-blue rule with the landing page; `PlanCard`, `ChoiceOfTwo` (Radix `ToggleGroup`, a radio group named "Billing") and `Questions` (open, no accordion) with the pricing page; `ProductFrame` with the landing page. Pieces of the app shown on a page are inert: out of the tab order, with one sentence describing each.
+
 ## Adding a piece
 
 1. Check the tables above. Use what exists.

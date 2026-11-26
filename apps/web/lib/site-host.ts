@@ -1,0 +1,107 @@
+/**
+ * Which host answers what, as plain rules with tests. `proxy.ts` only does what these say.
+ *
+ * One web app serves two hosts on the hosted copy: the public pages on `SITE_HOST` (builtiz.com) and the app
+ * everywhere else (app.builtiz.com). The public pages live under one inner address, `/site`, in `app/(site)`,
+ * because the app already answers `/` (Write). On the site host every address is read inside `/site`, except the
+ * app's own routes, which go to the app. On any other host `/site` does not exist, so the app's host never shows a
+ * public page. With `SITE_HOST` unset (a self-hosted copy) there is no site: the app alone, as before.
+ */
+
+/** The inner address the public pages live under. Never reachable at this address on any host. */
+export const SITE_PREFIX = '/site';
+
+/**
+ * Every top-level route of the app (`app/(app)` and `app/(sign-in)`). On the site host these go to the app.
+ * A test reads the app's folders, so a new route that is not listed here fails the tests.
+ */
+export const APP_ROUTES = [
+  'approvals',
+  'calendar',
+  'check-email',
+  'create-account',
+  'drafts',
+  'forgot-password',
+  'new-password',
+  'set-up',
+  'settings',
+  'sign-in',
+  'social-accounts',
+  'week',
+] as const;
+
+const APP_ROUTE_SET: ReadonlySet<string> = new Set(APP_ROUTES);
+
+export interface SiteSettings {
+  /** The site's host name, lower case, or `null` when this copy has no site. */
+  siteHost: string | null;
+  /** The app's own address, with no path: where the site host sends the app's routes. Set whenever `siteHost` is. */
+  appUrl: string | null;
+}
+
+export type HostPlan =
+  /** Answer as usual. `noindex`: tell search engines not to list it (the app's host, while a site host exists). */
+  | { kind: 'next'; noindex: boolean }
+  /** Answer from the site's inner address. */
+  | { kind: 'rewrite'; path: string; search: string }
+  /** Send the browser to the app's host. */
+  | { kind: 'redirect'; url: string }
+  /** Answer that nothing is here. */
+  | { kind: 'not-found' };
+
+/** The host name of a `Host` header: lower case, with no port and no final dot. */
+export function hostName(host: string): string {
+  let name = host.trim().toLowerCase();
+  if (name.startsWith('[')) name = name.slice(0, name.indexOf(']') + 1);
+  else name = name.replace(/:\d*$/, '');
+  return name.replace(/\.$/, '');
+}
+
+export function sameHost(host: string | null, siteHost: string): boolean {
+  return Boolean(host) && hostName(host as string) === siteHost;
+}
+
+/** The first part of a path, decoded and in lower case, so `/%73ite` and `/SITE` are read as `site`. */
+function firstSegment(pathname: string): string {
+  const first = pathname.split('/')[1] ?? '';
+  let decoded = first;
+  try {
+    decoded = decodeURIComponent(first);
+  } catch {
+    // A part that cannot be decoded is not any name this app knows.
+  }
+  return decoded.split('/')[0].toLowerCase();
+}
+
+export function hostPlan(input: SiteSettings & { host: string | null; pathname: string; search: string }): HostPlan {
+  const { siteHost, appUrl, host, pathname, search } = input;
+  const first = firstSegment(pathname);
+  const isSiteHost = siteHost !== null && sameHost(host, siteHost);
+
+  if (!isSiteHost) {
+    if (first === SITE_PREFIX.slice(1)) return { kind: 'not-found' };
+    return { kind: 'next', noindex: siteHost !== null };
+  }
+
+  if (APP_ROUTE_SET.has(first) && appUrl) return { kind: 'redirect', url: `${appUrl}${pathname}${search}` };
+  return { kind: 'rewrite', path: pathname === '/' ? SITE_PREFIX : `${SITE_PREFIX}${pathname}`, search };
+}
+
+/** Reads `SITE_HOST` and `APP_URL`. A site host without an app address to send the app's routes to is refused. */
+export function readSiteSettings(env: Record<string, string | undefined>): SiteSettings {
+  const raw = env.SITE_HOST?.trim();
+  if (!raw) return { siteHost: null, appUrl: null };
+  if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(raw)) {
+    throw new Error('SITE_HOST must be a host name with no scheme or path, such as builtiz.com.');
+  }
+  const siteHost = hostName(raw);
+  const appUrl = env.APP_URL?.trim();
+  if (!appUrl || !/^https?:\/\/[^/]+$/.test(appUrl)) {
+    throw new Error("APP_URL must be set to the app's address with no path, such as https://app.builtiz.com, when SITE_HOST is set.");
+  }
+  const app = new URL(appUrl);
+  if (hostName(app.host) === siteHost) {
+    throw new Error('APP_URL must be another host than SITE_HOST: the site host sends the app routes to APP_URL.');
+  }
+  return { siteHost, appUrl: app.origin };
+}

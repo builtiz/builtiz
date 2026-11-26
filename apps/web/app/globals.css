@@ -104,6 +104,17 @@
   --text-title: 1.0625rem; /* 17px: a place's name, and the words of a post */
   --text-display: 1.5rem; /* 24px: the title of an open draft */
   --text-display--line-height: 2rem;
+  /* The public pages only (app/(site)); the app never uses these sizes. */
+  --text-hero: 3rem; /* 48px: the one h1 of a public page; 34px under 640px (the site layout's own rule) */
+  --text-hero--line-height: 3.5rem;
+  --text-hero--letter-spacing: -0.02em;
+  --text-hero-phone: 2.125rem; /* 34px: the hero under 640px */
+  --text-hero-phone--line-height: 2.5rem;
+  --text-hero-phone--letter-spacing: -0.02em;
+  --text-heading: 1.75rem; /* 28px: a section's h2 on a public page; text-display on a phone */
+  --text-heading--line-height: 2.25rem;
+  --container-site: 64rem; /* 1024px: the widest a public page's content goes */
+  --spacing-section: 6rem; /* 96px between a public page's sections; 64px under 640px */
   --container-column: 42.5rem; /* 680px: one comfortable column of writing */
   --container-card: 22.5rem; /* 360px: the one card of a sign-in screen */
   --spacing-menu: 13.25rem; /* 212px: the side menu */

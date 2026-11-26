@@ -1,0 +1,32 @@
+import type { Metadata } from 'next';
+import type { ReactNode } from 'react';
+import { SiteBar } from '@/components/site/site-bar';
+import { SiteFooter } from '@/components/site/site-footer';
+import { readSiteSettings } from '@/lib/site-host';
+
+/**
+ * The public pages (builtiz.com). They live at the inner address `/site` (lib/site-host.ts), because the app already
+ * answers `/`; on the site host `proxy.ts` reads every address inside it. Static, with no session code: nothing
+ * here asks who is signed in.
+ */
+const site = readSiteSettings(process.env);
+
+export const metadata: Metadata = {
+  // Links and previews name the site's own address, never the inner one.
+  metadataBase: site.siteHost ? new URL(`https://${site.siteHost}`) : undefined,
+};
+
+/** The app's sign-in, on the app's host when it has one. */
+const signInHref = `${site.appUrl ?? ''}/sign-in`;
+
+export default function SiteLayout({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <SiteBar signInHref={signInHref} />
+      <main id="main" className="mx-auto w-full max-w-site flex-1 px-4 sm:px-6">
+        {children}
+      </main>
+      <SiteFooter signInHref={signInHref} />
+    </div>
+  );
+}

@@ -1,0 +1,162 @@
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { APP_ROUTES, hostPlan, readSiteSettings, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
+
+const SITE = { siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' };
+
+function plan(host: string | null, pathname: string, search = '', settings: { siteHost: string | null; appUrl: string | null } = SITE): HostPlan {
+  return hostPlan({ ...settings, host, pathname, search });
+}
+
+describe('hostPlan with no site (a self-hosted copy)', () => {
+  const NONE = { siteHost: null, appUrl: null };
+
+  it('changes nothing for the app', () => {
+    for (const path of ['/', '/calendar', '/sign-in', '/api/me', '/drafts/new']) {
+      expect(plan('localhost:3001', path, '', NONE)).toEqual({ kind: 'next', noindex: false });
+    }
+  });
+
+  it('never answers the site pages, at their inner address or below it', () => {
+    for (const path of ['/site', '/site/', '/site/pricing', '/SITE', '/%73ite', '/site%2Fpricing']) {
+      expect(plan('localhost:3001', path, '', NONE)).toEqual({ kind: 'not-found' });
+    }
+  });
+});
+
+describe('hostPlan on the site host', () => {
+  it('answers the home page from the site', () => {
+    expect(plan('builtiz.com', '/')).toEqual({ kind: 'rewrite', path: '/site', search: '' });
+  });
+
+  it('answers a page at its own address, keeping the query', () => {
+    expect(plan('builtiz.com', '/pricing', '?billing=yearly')).toEqual({ kind: 'rewrite', path: '/site/pricing', search: '?billing=yearly' });
+  });
+
+  it('sends every known app route to the app, path and query kept', () => {
+    for (const route of APP_ROUTES) {
+      expect(plan('builtiz.com', `/${route}`, '?x=1')).toEqual({ kind: 'redirect', url: `https://app.builtiz.com/${route}?x=1` });
+    }
+    expect(plan('builtiz.com', '/drafts/1d2e')).toEqual({ kind: 'redirect', url: 'https://app.builtiz.com/drafts/1d2e' });
+    expect(plan('builtiz.com', '/sign-in/')).toEqual({ kind: 'redirect', url: 'https://app.builtiz.com/sign-in/' });
+  });
+
+  it('never passes a call on to the API: it gets the site not-found', () => {
+    expect(plan('builtiz.com', '/api/me')).toEqual({ kind: 'rewrite', path: '/site/api/me', search: '' });
+    expect(plan('builtiz.com', '/api/auth/callback/google', '?code=1')).toEqual({ kind: 'rewrite', path: '/site/api/auth/callback/google', search: '?code=1' });
+  });
+
+  it('gives an unknown address the site not-found, inside the site', () => {
+    expect(plan('builtiz.com', '/nothing-here')).toEqual({ kind: 'rewrite', path: '/site/nothing-here', search: '' });
+  });
+
+  it('does not open the inner address a second time', () => {
+    // `/site` on the site host is an unknown page there, so it lands on /site/site, which the site does not have.
+    expect(plan('builtiz.com', '/site')).toEqual({ kind: 'rewrite', path: '/site/site', search: '' });
+  });
+
+  it('matches the host whatever its case, port or final dot', () => {
+    for (const host of ['BUILTIZ.COM', 'builtiz.com:443', 'builtiz.com.', 'Builtiz.Com.:8080']) {
+      expect(plan(host, '/')).toEqual({ kind: 'rewrite', path: '/site', search: '' });
+    }
+  });
+
+  it('builds the redirect from the setting, never from the request', () => {
+    const result = plan('builtiz.com', '/calendar', '?next=https://evil.example');
+    expect(result).toEqual({ kind: 'redirect', url: 'https://app.builtiz.com/calendar?next=https://evil.example' });
+    if (result.kind === 'redirect') expect(new URL(result.url).host).toBe('app.builtiz.com');
+  });
+
+  it('keeps a path that would climb or change host inside the app', () => {
+    const result = plan('builtiz.com', '/sign-in//evil.example');
+    if (result.kind !== 'redirect') throw new Error('expected a redirect');
+    expect(new URL(result.url).host).toBe('app.builtiz.com');
+  });
+});
+
+describe('hostPlan on any other host, while a site host is set', () => {
+  it('serves the app and tells search engines not to list it', () => {
+    for (const host of ['app.builtiz.com', 'builtiz-web.vercel.app', 'www.builtiz.com', null]) {
+      expect(plan(host, '/')).toEqual({ kind: 'next', noindex: true });
+      expect(plan(host, '/api/me')).toEqual({ kind: 'next', noindex: true });
+    }
+  });
+
+  it('treats a host that only looks like the site as another host', () => {
+    for (const host of ['builtiz.com.evil.example', 'xbuiltiz.com', 'evil-builtiz.com', 'builtiz.co']) {
+      expect(plan(host, '/')).toEqual({ kind: 'next', noindex: true });
+    }
+  });
+
+  it('never answers the site pages at their inner address', () => {
+    for (const path of ['/site', '/site/pricing', '/Site/']) {
+      expect(plan('app.builtiz.com', path)).toEqual({ kind: 'not-found' });
+    }
+  });
+});
+
+describe('sameHost', () => {
+  it('compares host names only', () => {
+    expect(sameHost('builtiz.com:3001', 'builtiz.com')).toBe(true);
+    expect(sameHost('[::1]:3001', '[::1]')).toBe(true);
+    expect(sameHost(null, 'builtiz.com')).toBe(false);
+    expect(sameHost('', 'builtiz.com')).toBe(false);
+  });
+});
+
+describe('readSiteSettings', () => {
+  it('is no site when SITE_HOST is unset or empty', () => {
+    expect(readSiteSettings({})).toEqual({ siteHost: null, appUrl: null });
+    expect(readSiteSettings({ SITE_HOST: ' ', APP_URL: 'https://app.builtiz.com' })).toEqual({ siteHost: null, appUrl: null });
+  });
+
+  it('reads the host name and the app address', () => {
+    expect(readSiteSettings({ SITE_HOST: 'Builtiz.com', APP_URL: 'https://app.builtiz.com' })).toEqual({ siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' });
+  });
+
+  it('refuses a site host without the app address to send app routes to', () => {
+    expect(() => readSiteSettings({ SITE_HOST: 'builtiz.com' })).toThrow(/APP_URL/);
+    expect(() => readSiteSettings({ SITE_HOST: 'builtiz.com', APP_URL: 'https://app.builtiz.com/path' })).toThrow(/APP_URL/);
+  });
+
+  it('refuses a site host that is an address rather than a host name', () => {
+    expect(() => readSiteSettings({ SITE_HOST: 'https://builtiz.com', APP_URL: 'https://app.builtiz.com' })).toThrow(/SITE_HOST/);
+  });
+
+  it('refuses an app address on the site host itself', () => {
+    expect(() => readSiteSettings({ SITE_HOST: 'builtiz.com', APP_URL: 'https://builtiz.com' })).toThrow(/APP_URL/);
+  });
+});
+
+/** Every top-level address the app answers, read from its folders: route groups are opened, the rest are names. */
+function topLevelRoutes(dir: string): string[] {
+  const names: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const path = join(dir, entry);
+    if (!statSync(path).isDirectory()) continue;
+    if (entry.startsWith('(') && entry.endsWith(')')) names.push(...topLevelRoutes(path));
+    else if (!entry.startsWith('_')) names.push(entry);
+  }
+  return names;
+}
+
+describe('the app routes the site host sends away', () => {
+  const app = fileURLToPath(new URL('../app', import.meta.url));
+  const routes = topLevelRoutes(app).filter((name) => name !== 'api' && name !== SITE_PREFIX.slice(1));
+
+  it('name every top-level route of the app, so a new one never shows on the site host', () => {
+    expect(routes.length).toBeGreaterThan(5);
+    for (const route of routes) expect(APP_ROUTES, `add "${route}" to APP_ROUTES in lib/site-host.ts`).toContain(route);
+  });
+
+  it('name no route the app does not have', () => {
+    for (const route of APP_ROUTES) expect(routes, `"${route}" is no longer an app route`).toContain(route);
+  });
+
+  it('keep the site under one inner address that is not an app route', () => {
+    expect(topLevelRoutes(join(app, '(site)'))).toEqual([SITE_PREFIX.slice(1)]);
+    expect(APP_ROUTES).not.toContain(SITE_PREFIX.slice(1));
+  });
+});
