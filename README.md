@@ -39,6 +39,10 @@ Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. E
 
 Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.
 
+### Public pages
+
+The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_HOST`, builtiz.com), with the app on another (app.builtiz.com). Leave `SITE_HOST` unset on your copy: it is then the app alone, and the pages never answer.
+
 ## Layout
 
 - `apps/web`: web app (Next.js)

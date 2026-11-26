@@ -78,6 +78,11 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
   const first = firstSegment(pathname);
   const isSiteHost = siteHost !== null && sameHost(host, siteHost);
 
+  // `www.` before the site host is the site too: send it to the site itself, so it never serves the app.
+  if (siteHost !== null && appUrl && sameHost(host, `www.${siteHost}`)) {
+    return { kind: 'redirect', url: `${new URL(appUrl).protocol}//${siteHost}${pathname}${search}` };
+  }
+
   if (!isSiteHost) {
     if (first === SITE_PREFIX.slice(1)) return { kind: 'not-found' };
     return { kind: 'next', noindex: siteHost !== null };

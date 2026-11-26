@@ -12,9 +12,8 @@ export function SiteBar({ signInHref }: { signInHref: string }) {
   return (
     <header className="mx-auto flex h-16 w-full max-w-site items-center justify-between gap-4 px-4 sm:px-6">
       <nav aria-label="Builtiz" className="flex w-full items-center justify-between gap-4">
-        <Link href="/" className="rounded-md">
+        <Link href="/" aria-label="Builtiz, home" className="inline-flex h-11 items-center rounded-md">
           <BrandMark />
-          <span className="sr-only">, home</span>
         </Link>
         <ul className="flex items-center gap-1 text-lead">
           {pages.map((page) => (

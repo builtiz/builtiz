@@ -8,7 +8,7 @@ import { liveNetworkNames, liveNetworks, networksSentence, phaseFrom } from '@/l
  */
 export const metadata: Metadata = {
   title: { absolute: 'Builtiz' },
-  description: 'Write a post once. Builtiz shapes it for each network and posts it at your time.',
+  description: 'Write a post once. Builtiz shows how it fits each network and posts it at the time you choose.',
   alternates: { canonical: '/' },
 };
 
@@ -23,8 +23,8 @@ export default function SiteHome() {
           Write once, shaped for each network.
         </h1>
         {networks.length > 0 ? (
-          <p className="mt-5 max-w-column text-title text-ink-secondary">
-            Builtiz posts it at your time, once, on {networksSentence(liveNetworkNames())}.
+          <p className="mt-5 max-w-column text-title leading-7 text-ink-secondary">
+            Builtiz posts your words on {networksSentence(liveNetworkNames())} at the time you choose.
           </p>
         ) : null}
         {phase === 'prelaunch' ? <p className="mt-3 text-lead text-muted-foreground">Builtiz is not open to new accounts yet.</p> : null}
@@ -35,7 +35,7 @@ export default function SiteHome() {
           <h2 id="networks" className="text-display font-bold sm:text-heading">
             Where Builtiz posts
           </h2>
-          <ul className="mt-6 grid gap-3 sm:grid-cols-2">
+          <ul className={`mt-6 grid gap-3 ${networks.length > 1 ? 'sm:grid-cols-2' : 'max-w-column'}`}>
             {networks.map(({ network, name, line }) => (
               <li key={network} className="flex gap-3 rounded-2xl bg-card p-5 shadow-card">
                 <NetworkIcon network={network} className="mt-0.5 size-6 shrink-0" />
@@ -46,8 +46,8 @@ export default function SiteHome() {
               </li>
             ))}
           </ul>
-          <p className="mt-10 max-w-column text-title">
-            Builtiz never posts without your yes. It posts each post once, or marks it Failed and tells you why.
+          <p className="mt-10 max-w-column text-title leading-7">
+            Builtiz posts only what you approve. It posts each post once, never twice. If a post fails, Builtiz marks it Failed and says why.
           </p>
         </section>
       ) : null}

@@ -26,12 +26,20 @@ async function checkSite(): Promise<void> {
   const headers: Record<string, string> = {};
   if (process.env.PROXY_SECRET) headers['x-builtiz-proxy-secret'] = process.env.PROXY_SECRET;
   let signUps: unknown;
-  try {
-    const response = await fetch(new URL('/api/sign-in-options', api), { headers, signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) throw new Error(`it answered ${response.status}`);
-    signUps = ((await response.json()) as { signUps?: unknown }).signUps;
-  } catch (error) {
-    throw new Error(`The build could not ask the API at ${api} whether it takes new accounts (${(error as Error).message}). The public pages are not built without that answer.`);
+  // The API and the web app deploy together, so the API may be restarting: ask 3 times, 10 seconds apart.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(new URL('/api/sign-in-options', api), { headers, signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) throw new Error(`it answered ${response.status}`);
+      signUps = ((await response.json()) as { signUps?: unknown }).signUps;
+      break;
+    } catch (error) {
+      if (attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, 10_000));
+        continue;
+      }
+      throw new Error(`The build could not ask the API at ${api} whether it takes new accounts (${(error as Error).message}). The public pages are not built without that answer.`);
+    }
   }
   if (signUps !== 'open' && signUps !== 'set_up' && signUps !== 'closed') {
     throw new Error('The API answered sign-in-options without a known signUps value, so the public pages are not built.');

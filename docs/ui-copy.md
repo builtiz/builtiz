@@ -219,19 +219,20 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 
 The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same rules as every screen, and these:
 
-- **A page says only what is true the day it is built.** Every claim comes from `apps/web/lib/site-claims.ts`: the phase (before launch or open, from `SIGNUPS`), each network's state on the hosted copy, the features that exist, and the pages that exist. A sentence, a section or a link whose claim is not true is not drawn. Never "coming soon", never a date nobody holds to.
+- **A page says only what is true the day it is built.** Every claim comes from `apps/web/lib/site-claims.ts`: the phase (before launch or open, from `SIGNUPS`), each network's state on the hosted copy, the features that exist, and the pages that exist. A sentence, a section or a link whose claim is not true is not drawn. Never "coming soon", never a date.
 - **"Builtiz" only.** No person's name, face or "made by" line on any page.
-- **Headline:** "Write once, shaped for each network." Once AI drafting works on the hosted copy, a setting switches it to "Posts from what you shipped, in your voice."
+- **Headline:** "Write once, shaped for each network." Once AI drafting works on the hosted copy, `FEATURES.aiDrafting` switches it to "Posts from what you shipped, in your voice."
 - **Before launch** the pages say Builtiz is not open to new accounts yet ("Builtiz is not open to new accounts yet."), and offer "Email me at launch" once its form exists. At launch: "Start free trial".
-- **Words kept off every page,** because a payment partner refuses products sold with them: grow, growth, engagement, viral, boost, reach (as an audience), followers, autopilot, guaranteed, platform. The copy check refuses most of them everywhere.
-- **The networks are named from the registry,** never typed into a sentence by hand: "Builtiz posts it at your time, once, on {networks}."
+- **Words kept off every page,** because a payment partner refuses products sold with them: grow, growth, engagement, viral, boost, reach (as an audience), followers, autopilot, guaranteed, platform. The copy check refuses growth, engagement, viral, boost, followers, autopilot and guaranteed everywhere, and platform already. Grow and reach stay allowed in the app ("when you reach a limit"), so check them by eye on a page.
+- **The networks are named from the registry,** never typed into a sentence by hand: "Builtiz posts your words on {networks} at the time you choose."
 
 | Where | Words |
 | --- | --- |
-| Home page, before the landing page | Write once, shaped for each network. · Builtiz posts it at your time, once, on {networks}. · Builtiz is not open to new accounts yet. · Where Builtiz posts · Builtiz never posts without your yes. It posts each post once, or marks it Failed and tells you why. |
-| A network's line on the home page | Your Bluesky account. Builtiz counts each post the way Bluesky does. · Your personal LinkedIn profile. Builtiz shows where LinkedIn cuts a long post. |
-| The site's not-found | Builtiz has no page at this address · The address may have a typing mistake, or the page was moved. · Go to the home page |
-| Bar and footer | Sign in · Contact · hello@builtiz.com |
+| Home page (until the landing page replaces it) | Write once, shaped for each network. · Builtiz posts your words on {networks} at the time you choose. · Builtiz is not open to new accounts yet. · Where Builtiz posts · Builtiz posts only what you approve. It posts each post once, never twice. If a post fails, Builtiz marks it Failed and says why. |
+| Page description (search results, link previews) | Write a post once. Builtiz shows how it fits each network and posts it at the time you choose. |
+| A network's line on the home page | Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does. · Builtiz posts to your personal LinkedIn profile. It shows where LinkedIn cuts a long post. |
+| The site's not-found | Page not found (the tab) · Builtiz has no page here · Check the address, or start from the home page. · Home page |
+| Bar and footer | Skip to the page · Sign in · Builtiz · Legal · Contact · hello@builtiz.com · Builtiz is open source under the AGPL-3.0 license. (once the code is public) |
 
 ## Before you open a pull request
 

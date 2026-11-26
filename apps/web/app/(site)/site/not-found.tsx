@@ -9,11 +9,11 @@ export default function SiteNotFound() {
   return (
     <section aria-labelledby="not-found" className="py-16 sm:py-section">
       <h1 id="not-found" className="text-display font-bold sm:text-heading">
-        Builtiz has no page at this address
+        Builtiz has no page here
       </h1>
-      <p className="mt-3 max-w-column text-title text-ink-secondary">The address may have a typing mistake, or the page was moved.</p>
-      <Button variant="secondary" className="mt-6" asChild>
-        <Link href="/">Go to the home page</Link>
+      <p className="mt-3 max-w-column text-title leading-7 text-ink-secondary">Check the address, or start from the home page.</p>
+      <Button variant="outline" className="mt-6" asChild>
+        <Link href="/">Home page</Link>
       </Button>
     </section>
   );

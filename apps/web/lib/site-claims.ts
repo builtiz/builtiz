@@ -26,8 +26,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
 
 /** One sentence per network on the home page, said only while the network is `live`. */
 export const NETWORK_LINES: Record<Network, string> = {
-  bluesky: 'Your Bluesky account. Builtiz counts each post the way Bluesky does.',
-  linkedin: 'Your personal LinkedIn profile. Builtiz shows where LinkedIn cuts a long post.',
+  bluesky: 'Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does.',
+  linkedin: 'Builtiz posts to your personal LinkedIn profile. It shows where LinkedIn cuts a long post.',
 };
 
 /** The networks people can use on the hosted copy, each with its name and its line, in the registry's order. */

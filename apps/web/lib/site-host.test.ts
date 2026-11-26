@@ -2,6 +2,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { SITE_PAGES } from './site-claims';
 import { APP_ROUTES, hostPlan, readSiteSettings, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
 
 const SITE = { siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' };
@@ -76,9 +77,16 @@ describe('hostPlan on the site host', () => {
   });
 });
 
+describe('hostPlan on www before the site host', () => {
+  it('sends every address to the site itself, never the app', () => {
+    expect(plan('www.builtiz.com', '/', '')).toEqual({ kind: 'redirect', url: 'https://builtiz.com/' });
+    expect(plan('WWW.builtiz.com:443', '/api/me', '?a=1')).toEqual({ kind: 'redirect', url: 'https://builtiz.com/api/me?a=1' });
+  });
+});
+
 describe('hostPlan on any other host, while a site host is set', () => {
   it('serves the app and tells search engines not to list it', () => {
-    for (const host of ['app.builtiz.com', 'builtiz-web.vercel.app', 'www.builtiz.com', null]) {
+    for (const host of ['app.builtiz.com', 'builtiz-web.vercel.app', null]) {
       expect(plan(host, '/')).toEqual({ kind: 'next', noindex: true });
       expect(plan(host, '/api/me')).toEqual({ kind: 'next', noindex: true });
     }
@@ -153,6 +161,10 @@ describe('the app routes the site host sends away', () => {
 
   it('name no route the app does not have', () => {
     for (const route of APP_ROUTES) expect(routes, `"${route}" is no longer an app route`).toContain(route);
+  });
+
+  it('never share a name with a public page, which would be sent to the app', () => {
+    for (const page of SITE_PAGES) expect(APP_ROUTES).not.toContain(page.href.split('/')[1]);
   });
 
   it('keep the site under one inner address that is not an app route', () => {

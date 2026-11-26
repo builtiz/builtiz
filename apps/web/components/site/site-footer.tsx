@@ -4,28 +4,32 @@ import { CONTACT_EMAIL, FEATURES, SITE_PAGES } from '@/lib/site-claims';
 
 /**
  * The foot of every public page: one white card with a column per group, each under its own heading. A column
- * shows only links to pages that exist; a column with none is not drawn.
+ * shows only links to pages that exist; Legal is not drawn while it has none. Builtiz always holds Sign in.
  */
 export function SiteFooter({ signInHref }: { signInHref: string }) {
   const builtiz = SITE_PAGES.filter((page) => page.group === 'builtiz');
   const legal = SITE_PAGES.filter((page) => page.group === 'legal');
-  const linkClass = 'inline-flex min-h-11 items-center text-ink-secondary underline-offset-4 hover:text-foreground hover:underline sm:min-h-8';
+  const linkClass = 'inline-flex min-h-11 items-center rounded-sm text-ink-secondary underline-offset-4 hover:text-foreground hover:underline sm:min-h-8';
 
   return (
     <footer className="mx-auto w-full max-w-site px-4 pb-10 sm:px-6">
       <div className="rounded-2xl bg-card px-6 py-8 shadow-card sm:px-8">
-        <nav aria-label="Links" className="grid gap-8 sm:grid-cols-3">
-          {builtiz.length > 0 ? (
-            <FooterColumn title="Builtiz">
-              {builtiz.map((page) => (
-                <li key={page.href}>
-                  <Link href={page.href} className={linkClass}>
-                    {page.label}
-                  </Link>
-                </li>
-              ))}
-            </FooterColumn>
-          ) : null}
+        <nav aria-label="Footer" className="flex flex-col gap-8 sm:flex-row sm:gap-24">
+          <FooterColumn title="Builtiz">
+            {builtiz.map((page) => (
+              <li key={page.href}>
+                <Link href={page.href} className={linkClass}>
+                  {page.label}
+                </Link>
+              </li>
+            ))}
+            <li>
+              {/* Another host: a plain link. The bar on a phone gives its room to the trial button later, so it stays here. */}
+              <a href={signInHref} className={linkClass}>
+                Sign in
+              </a>
+            </li>
+          </FooterColumn>
           {legal.length > 0 ? (
             <FooterColumn title="Legal">
               {legal.map((page) => (
@@ -41,11 +45,6 @@ export function SiteFooter({ signInHref }: { signInHref: string }) {
             <li>
               <a href={`mailto:${CONTACT_EMAIL}`} className={linkClass}>
                 {CONTACT_EMAIL}
-              </a>
-            </li>
-            <li>
-              <a href={signInHref} className={linkClass}>
-                Sign in
               </a>
             </li>
           </FooterColumn>
