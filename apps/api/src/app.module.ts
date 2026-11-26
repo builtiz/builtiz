@@ -6,6 +6,7 @@ import type { Queue } from '@builtiz/queue';
 import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request, Response } from 'express';
 import { DraftsController } from './drafts.controller.js';
+import { EarlyAccessController } from './early-access.controller.js';
 import { HealthController } from './health.controller.js';
 import { LinkPreviewsController } from './link-previews.controller.js';
 import type { Networks } from './networks/social-accounts.js';
@@ -39,7 +40,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController],
+      controllers: [HealthController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },

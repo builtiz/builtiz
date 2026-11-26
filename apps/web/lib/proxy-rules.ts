@@ -7,6 +7,7 @@
 
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { NETWORKS, RULES, type Network } from '@builtiz/connectors/rules';
+import { emailListOpen } from './site-pages';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A network's name, or a one-time link's token: letters, digits, `-` and `_`. No dot, so a path can never climb with `..`. */
@@ -38,6 +39,8 @@ export interface Call {
   clientHeader: string | null;
   /** How the browser describes where the call came from: `same-origin`, `same-site`, `cross-site` or `none`. */
   fetchSite: string | null;
+  /** Whether "Email me at launch" takes addresses; by default, whether the privacy page exists (lib/site-pages.ts). */
+  emailList?: boolean;
 }
 
 export type Plan =
@@ -97,7 +100,7 @@ const SIGN_IN_POSTS = new Set([
 const SIGN_IN_GETS = new Set(['list-accounts', 'verify-email']);
 
 /** Which API address a call may reach, if any. */
-function route(method: string, path: string[]): Plan {
+function route(method: string, path: string[], emailList: boolean): Plan {
   const [area, ...rest] = path;
   if (area === 'drafts') {
     const [id, action, ...more] = rest;
@@ -170,6 +173,11 @@ function route(method: string, path: string[]): Plan {
   if (area === 'link-previews' && rest.length === 0) {
     return method === 'GET' ? { kind: 'forward', path: '/api/link-previews', hasBody: false, search: 'link-preview' } : NOT_FOUND;
   }
+  // "Email me at launch", from the public pages: open to anyone, and still only from this app's own pages. Passed on
+  // only once the privacy page exists, so no address is saved before people can read what is done with it.
+  if (area === 'early-access' && rest.length === 0 && emailList) {
+    return method === 'POST' ? { kind: 'forward', path: '/api/early-access', hasBody: true, search: 'none' } : NOT_FOUND;
+  }
   if (area === 'account' && rest.length === 0) {
     return method === 'PATCH' ? { kind: 'forward', path: '/api/account', hasBody: true, search: 'none' } : NOT_FOUND;
   }
@@ -195,7 +203,7 @@ function route(method: string, path: string[]): Plan {
 }
 
 export function planCall(call: Call): Plan {
-  const plan = route(call.method, call.path);
+  const plan = route(call.method, call.path, call.emailList ?? emailListOpen());
   if (plan.kind === 'refuse') return plan;
   // A page on another site may not use this proxy. A browser names the calling site in `origin`.
   if (call.origin && call.origin !== call.ownOrigin && call.origin.replace(/^https?:\/\//, '') !== call.host) return OTHER_SITE;
@@ -208,6 +216,24 @@ export function planCall(call: Call): Plan {
   // Only JSON is passed on. A form sent from another page never reaches the API.
   if (plan.hasBody && !/^application\/json\b/i.test(call.contentType ?? '')) return NOT_JSON;
   return plan;
+}
+
+/**
+ * The `origin` passed on to the API, which takes a call that changes something only from the app's own address.
+ * The site's own calls (lib/site-host.ts `siteApiPaths`) come from the site host's pages, which `planCall` has
+ * already checked are this app's own: for those, and only from the site host, the proxy names the app's address.
+ * Every other call passes on the browser's own word.
+ */
+export function originPassedOn(input: { path: string; origin: string | null; siteHost: string | null; appUrl: string | null }): string | null {
+  const { path, origin, siteHost, appUrl } = input;
+  if (!origin || !siteHost || !appUrl || path !== '/api/early-access') return origin;
+  let host: string;
+  try {
+    host = new URL(origin).hostname.toLowerCase();
+  } catch {
+    return origin;
+  }
+  return host === siteHost ? appUrl : origin;
 }
 
 /**

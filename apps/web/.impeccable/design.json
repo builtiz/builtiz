@@ -1,0 +1,481 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-26T16:48:03.612Z",
+  "title": "Design System: Builtiz public pages",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Action blue",
+        "canonical": "#2563eb",
+        "tonalRamp": [
+          "oklch(15.0% 0.026 263)",
+          "oklch(27.0% 0.067 263)",
+          "oklch(39.0% 0.141 263)",
+          "oklch(51.0% 0.215 263)",
+          "oklch(63.0% 0.204 263)",
+          "oklch(75.0% 0.113 263)",
+          "oklch(86.0% 0.053 263)",
+          "oklch(95.0% 0.026 263)"
+        ]
+      },
+      "primary-foreground": {
+        "role": "primary",
+        "displayName": "White on blue",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15.0% 0.000 0)",
+          "oklch(27.0% 0.001 0)",
+          "oklch(39.0% 0.003 90)",
+          "oklch(51.0% 0.004 90)",
+          "oklch(63.0% 0.004 90)",
+          "oklch(75.0% 0.002 90)",
+          "oklch(86.0% 0.001 0)",
+          "oklch(95.0% 0.000 0)"
+        ]
+      },
+      "background": {
+        "role": "neutral",
+        "displayName": "Canvas grey",
+        "canonical": "#f2f3f7",
+        "tonalRamp": [
+          "oklch(15.0% 0.001 0)",
+          "oklch(27.0% 0.002 0)",
+          "oklch(39.0% 0.004 275)",
+          "oklch(51.0% 0.005 275)",
+          "oklch(63.0% 0.005 275)",
+          "oklch(75.0% 0.003 275)",
+          "oklch(86.0% 0.001 0)",
+          "oklch(95.0% 0.001 0)"
+        ]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Card white",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15.0% 0.000 0)",
+          "oklch(27.0% 0.001 0)",
+          "oklch(39.0% 0.003 90)",
+          "oklch(51.0% 0.004 90)",
+          "oklch(63.0% 0.004 90)",
+          "oklch(75.0% 0.002 90)",
+          "oklch(86.0% 0.001 0)",
+          "oklch(95.0% 0.000 0)"
+        ]
+      },
+      "foreground": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1b1d22",
+        "tonalRamp": [
+          "oklch(15.0% 0.001 0)",
+          "oklch(27.0% 0.003 268)",
+          "oklch(39.0% 0.007 268)",
+          "oklch(51.0% 0.010 268)",
+          "oklch(63.0% 0.010 268)",
+          "oklch(75.0% 0.005 268)",
+          "oklch(86.0% 0.003 268)",
+          "oklch(95.0% 0.001 0)"
+        ]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Secondary ink",
+        "canonical": "#4b505c",
+        "tonalRamp": [
+          "oklch(15.0% 0.003 268)",
+          "oklch(27.0% 0.007 268)",
+          "oklch(39.0% 0.014 268)",
+          "oklch(51.0% 0.021 268)",
+          "oklch(63.0% 0.020 268)",
+          "oklch(75.0% 0.011 268)",
+          "oklch(86.0% 0.005 268)",
+          "oklch(95.0% 0.003 268)"
+        ]
+      },
+      "muted-foreground": {
+        "role": "neutral",
+        "displayName": "Quiet ink",
+        "canonical": "#676c7c",
+        "tonalRamp": [
+          "oklch(15.0% 0.003 272)",
+          "oklch(27.0% 0.008 272)",
+          "oklch(39.0% 0.017 272)",
+          "oklch(51.0% 0.026 272)",
+          "oklch(63.0% 0.024 272)",
+          "oklch(75.0% 0.014 272)",
+          "oklch(86.0% 0.006 272)",
+          "oklch(95.0% 0.003 272)"
+        ]
+      },
+      "accent": {
+        "role": "neutral",
+        "displayName": "Hover grey",
+        "canonical": "#e7e9f0",
+        "tonalRamp": [
+          "oklch(15.0% 0.001 0)",
+          "oklch(27.0% 0.003 273)",
+          "oklch(39.0% 0.006 273)",
+          "oklch(51.0% 0.010 273)",
+          "oklch(63.0% 0.009 273)",
+          "oklch(75.0% 0.005 273)",
+          "oklch(86.0% 0.002 273)",
+          "oklch(95.0% 0.001 0)"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#eef0f4",
+        "tonalRamp": [
+          "oklch(15.0% 0.001 0)",
+          "oklch(27.0% 0.002 0)",
+          "oklch(39.0% 0.004 265)",
+          "oklch(51.0% 0.006 265)",
+          "oklch(63.0% 0.005 265)",
+          "oklch(75.0% 0.003 265)",
+          "oklch(86.0% 0.001 0)",
+          "oklch(95.0% 0.001 0)"
+        ]
+      },
+      "input-edge": {
+        "role": "neutral",
+        "displayName": "Field edge",
+        "canonical": "#8b90a0",
+        "tonalRamp": [
+          "oklch(15.0% 0.003 272)",
+          "oklch(27.0% 0.008 272)",
+          "oklch(39.0% 0.016 272)",
+          "oklch(51.0% 0.024 272)",
+          "oklch(63.0% 0.023 272)",
+          "oklch(75.0% 0.013 272)",
+          "oklch(86.0% 0.006 272)",
+          "oklch(95.0% 0.003 272)"
+        ]
+      },
+      "posted": {
+        "role": "secondary",
+        "displayName": "Posted green, fill",
+        "canonical": "#e5f5ec",
+        "tonalRamp": [
+          "oklch(15.0% 0.002 161)",
+          "oklch(27.0% 0.006 161)",
+          "oklch(39.0% 0.013 161)",
+          "oklch(51.0% 0.021 161)",
+          "oklch(63.0% 0.020 161)",
+          "oklch(75.0% 0.011 161)",
+          "oklch(86.0% 0.005 161)",
+          "oklch(95.0% 0.002 161)"
+        ]
+      },
+      "posted-foreground": {
+        "role": "secondary",
+        "displayName": "Posted green, text",
+        "canonical": "#1e6b45",
+        "tonalRamp": [
+          "oklch(15.0% 0.012 157)",
+          "oklch(27.0% 0.030 157)",
+          "oklch(39.0% 0.063 157)",
+          "oklch(51.0% 0.097 157)",
+          "oklch(63.0% 0.092 157)",
+          "oklch(75.0% 0.051 157)",
+          "oklch(86.0% 0.024 157)",
+          "oklch(95.0% 0.012 157)"
+        ]
+      },
+      "scheduled": {
+        "role": "secondary",
+        "displayName": "Scheduled lilac, fill",
+        "canonical": "#edecff",
+        "tonalRamp": [
+          "oklch(15.0% 0.003 288)",
+          "oklch(27.0% 0.008 288)",
+          "oklch(39.0% 0.017 288)",
+          "oklch(51.0% 0.025 288)",
+          "oklch(63.0% 0.024 288)",
+          "oklch(75.0% 0.013 288)",
+          "oklch(86.0% 0.006 288)",
+          "oklch(95.0% 0.003 288)"
+        ]
+      },
+      "scheduled-foreground": {
+        "role": "secondary",
+        "displayName": "Scheduled lilac, text",
+        "canonical": "#4a42b0",
+        "tonalRamp": [
+          "oklch(15.0% 0.020 281)",
+          "oklch(27.0% 0.053 281)",
+          "oklch(39.0% 0.110 281)",
+          "oklch(51.0% 0.169 281)",
+          "oklch(63.0% 0.160 281)",
+          "oklch(75.0% 0.089 281)",
+          "oklch(86.0% 0.042 281)",
+          "oklch(95.0% 0.020 281)"
+        ]
+      },
+      "not-posted": {
+        "role": "secondary",
+        "displayName": "Not-posted rose, fill",
+        "canonical": "#fdecee",
+        "tonalRamp": [
+          "oklch(15.0% 0.002 9)",
+          "oklch(27.0% 0.006 9)",
+          "oklch(39.0% 0.012 9)",
+          "oklch(51.0% 0.019 9)",
+          "oklch(63.0% 0.018 9)",
+          "oklch(75.0% 0.010 9)",
+          "oklch(86.0% 0.005 9)",
+          "oklch(95.0% 0.002 9)"
+        ]
+      },
+      "not-posted-foreground": {
+        "role": "secondary",
+        "displayName": "Not-posted rose, text",
+        "canonical": "#a3222f",
+        "tonalRamp": [
+          "oklch(15.0% 0.020 21)",
+          "oklch(27.0% 0.051 21)",
+          "oklch(39.0% 0.107 21)",
+          "oklch(51.0% 0.164 21)",
+          "oklch(63.0% 0.156 21)",
+          "oklch(75.0% 0.086 21)",
+          "oklch(86.0% 0.041 21)",
+          "oklch(95.0% 0.020 21)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "landing": {
+        "displayName": "Landing",
+        "purpose": "The landing page's one h1, from 1024px."
+      },
+      "landing-phone": {
+        "displayName": "Landing, phone",
+        "purpose": "The landing page's h1 under 1024px."
+      },
+      "statement": {
+        "displayName": "Statement",
+        "purpose": "A section's h2 and a sentence set large on the canvas, from 640px."
+      },
+      "promise": {
+        "displayName": "Promise",
+        "purpose": "A sentence set large on the canvas, under 640px."
+      },
+      "display": {
+        "displayName": "Display",
+        "purpose": "A section's h2 under 640px. In the app, the title of an open draft."
+      },
+      "step": {
+        "displayName": "Step",
+        "purpose": "The heading of one step on a public page."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Reading text on a page, and the words of a post."
+      },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "Button words, bar links, field labels, the words in a network card."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "The app's default size: counts, note pills, the sample list."
+      },
+      "xs": {
+        "displayName": "Small",
+        "purpose": "Captions and marks. Nothing is smaller."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-card",
+        "value": "0 1px 2px rgba(27, 29, 34, 0.05)",
+        "purpose": "A card that rests on the canvas: the footer, the note pills."
+      },
+      {
+        "name": "shadow-lift",
+        "value": "0 1px 2px rgb(27 29 34 / 0.05), 0 20px 40px -24px rgb(27 29 34 / 0.25)",
+        "purpose": "Public pages: a card that stands off the canvas."
+      },
+      {
+        "name": "shadow-write",
+        "value": "0 1px 2px rgb(37 99 235 / 0.12), 0 30px 60px -30px rgb(37 99 235 / 0.4)",
+        "purpose": "Public pages: the demo's box to type in, and nothing else."
+      },
+      {
+        "name": "shadow-main",
+        "value": "0 1px 2px color-mix(in srgb, #2563eb 35%, transparent)",
+        "purpose": "A soft edge of its own blue under the blue main button."
+      }
+    ],
+    "motion": [
+      {
+        "name": "demo-flow",
+        "value": "stroke-dashoffset to -18, 0.5s linear, 2 times",
+        "purpose": "The demo's dashed lines move toward the networks on arrival and after each change. None with reduced motion."
+      },
+      {
+        "name": "launch-button-colour",
+        "value": "color, background-color, border-color 150ms",
+        "purpose": "The bar's button turning quiet or blue."
+      },
+      {
+        "name": "write-box-ring",
+        "value": "box-shadow 200ms",
+        "purpose": "The ring of the box to type in as its text takes the keyboard."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation and transition durations 0.01ms",
+        "purpose": "Everything stops for a person who asked for less motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Hero Button",
+      "kind": "button",
+      "refersTo": "button-hero",
+      "description": "The public pages' main button: the launch form's \"Email me at launch\".",
+      "html": "<button class=\"ds-btn-hero\">Email me at launch</button>",
+      "css": ".ds-btn-hero { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 20px; border: 1px solid transparent; border-radius: 14px; background: var(--primary); color: var(--primary-foreground); font-size: 15px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow-main); cursor: pointer; transition: background-color 150ms; } .ds-btn-hero:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); } .ds-btn-hero:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-btn-hero:active { transform: translateY(1px); }"
+    },
+    {
+      "name": "Bar Button",
+      "kind": "button",
+      "refersTo": "button-bar",
+      "description": "The bar's \"Email me at launch\" while no other main button is in view.",
+      "html": "<a class=\"ds-btn-bar\" href=\"#early-access\">Email me at launch</a>",
+      "css": ".ds-btn-bar { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px; border: 1px solid transparent; border-radius: 10px; background: var(--primary); color: var(--primary-foreground); font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap; box-shadow: var(--shadow-main); transition: color 150ms, background-color 150ms, border-color 150ms; } .ds-btn-bar:hover { background: color-mix(in oklab, var(--primary) 90%, transparent); } .ds-btn-bar:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-btn-bar:active { transform: translateY(1px); }"
+    },
+    {
+      "name": "Bar Button, quiet",
+      "kind": "button",
+      "refersTo": "button-bar-quiet",
+      "description": "The bar's button while the page's main button is in view: one blue button at a time.",
+      "html": "<a class=\"ds-btn-bar-quiet\" href=\"#early-access\">Email me at launch</a>",
+      "css": ".ds-btn-bar-quiet { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px; border: 1px solid color-mix(in oklab, var(--input-edge) 60%, transparent); border-radius: 10px; background: var(--card); color: var(--foreground); font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap; transition: color 150ms, background-color 150ms, border-color 150ms; } .ds-btn-bar-quiet:hover { background: var(--muted); } .ds-btn-bar-quiet:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-btn-bar-quiet:active { transform: translateY(1px); }"
+    },
+    {
+      "name": "Bar Link",
+      "kind": "nav",
+      "refersTo": "bar-link",
+      "description": "A link in the bar at the top of every public page.",
+      "html": "<nav class=\"ds-bar\"><a class=\"ds-bar-link\" href=\"#how-it-works\">How it works</a><a class=\"ds-bar-link\" href=\"#\">Sign in</a></nav>",
+      "css": ".ds-bar { display: flex; align-items: center; gap: 4px; background: var(--background); padding: 10px 16px; } .ds-bar-link { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; display: inline-flex; align-items: center; height: 44px; padding: 0 12px; border-radius: 10px; color: var(--ink-secondary); font-size: 15px; font-weight: 500; text-decoration: none; } .ds-bar-link:hover { background: var(--accent); color: var(--foreground); } .ds-bar-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
+    },
+    {
+      "name": "Email Field",
+      "kind": "input",
+      "refersTo": "field-email",
+      "description": "The launch form's one field, with its visible label. Focus follows the base Input.",
+      "html": "<label class=\"ds-field-label\" for=\"ds-email\">Your email</label><input id=\"ds-email\" class=\"ds-field-email\" type=\"email\" placeholder=\"you@example.com\">",
+      "css": ".ds-field-label { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; display: block; margin-bottom: 8px; color: var(--foreground); font-size: 15px; font-weight: 600; } .ds-field-email { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; width: 100%; max-width: 320px; height: 48px; padding: 0 16px; border: 1px solid var(--input-edge); border-radius: 14px; background: var(--card); color: var(--foreground); font-size: 17px; outline: none; transition: border-color 150ms, box-shadow 150ms; } .ds-field-email::placeholder { color: var(--muted-foreground); } .ds-field-email:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }"
+    },
+    {
+      "name": "Write Box",
+      "kind": "custom",
+      "refersTo": "write-box",
+      "description": "The demo's box to type a post in. The only thing with the blue shadow and ring.",
+      "html": "<div class=\"ds-write\"><label class=\"ds-write-label\" for=\"ds-write-text\">Type your own post</label><textarea id=\"ds-write-text\" class=\"ds-write-text\" rows=\"4\">Paperkite 2.4 is out. You can now export any board as a PDF.</textarea><div class=\"ds-write-foot\"><span>60 characters</span><span>Shown on 2 networks</span></div></div>",
+      "css": ".ds-write { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; max-width: 480px; padding: 24px 28px 16px; border-radius: 20px; background: var(--card); box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--primary) 55%, transparent), var(--shadow-write); transition: box-shadow 200ms; } .ds-write:has(textarea:focus) { box-shadow: 0 0 0 2px var(--primary), var(--shadow-write); } .ds-write-label { display: block; color: var(--foreground); font-size: 13px; font-weight: 600; } .ds-write-text { display: block; width: 100%; margin-top: 8px; border: 0; background: transparent; color: var(--foreground); font: inherit; font-size: 17px; line-height: 28px; resize: none; outline: none; caret-color: var(--primary); } .ds-write-foot { display: flex; justify-content: space-between; gap: 16px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 13px; }"
+    },
+    {
+      "name": "Note Pill",
+      "kind": "chip",
+      "refersTo": "note-pill",
+      "description": "What a network does to the post: a state dot plus words, on the corner of its card.",
+      "html": "<span class=\"ds-note\"><span class=\"ds-note-dot ds-note-dot-fits\"></span>Bluesky · 240 characters left</span> <span class=\"ds-note\"><span class=\"ds-note-dot ds-note-dot-folds\"></span>LinkedIn · folds after about 210 characters</span> <span class=\"ds-note\"><span class=\"ds-note-dot ds-note-dot-over\"></span>Bluesky · 3 characters over</span>",
+      "css": ".ds-note { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 12px 4px 10px; border-radius: 9999px; background: var(--card); color: var(--foreground); font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: 0 0 0 1px color-mix(in oklab, var(--input-edge) 60%, transparent), var(--shadow-card); } .ds-note-dot { width: 8px; height: 8px; border-radius: 9999px; flex-shrink: 0; } .ds-note-dot-fits { background: var(--posted-foreground); } .ds-note-dot-folds { background: var(--scheduled-foreground); } .ds-note-dot-over { background: var(--not-posted-foreground); }"
+    },
+    {
+      "name": "Network Card",
+      "kind": "card",
+      "refersTo": "network-card",
+      "description": "The app's preview of a post on one network, drawn larger on a public page.",
+      "html": "<article class=\"ds-net-card\"><span class=\"ds-net-pic\"><svg viewBox=\"0 -3.5 64 64\" width=\"18\" height=\"18\" fill=\"#1185FE\" aria-hidden=\"true\"><path d=\"M13.873 3.805C21.21 9.332 29.103 20.537 32 26.55v15.882c0-.338-.13.044-.41.867-1.512 4.456-7.418 21.847-20.923 7.944-7.111-7.32-3.819-14.64 9.125-16.85-7.405 1.264-15.73-.825-18.014-9.015C1.12 23.022 0 8.51 0 6.55 0-3.268 8.579-.182 13.873 3.805ZM50.127 3.805C42.79 9.332 34.897 20.537 32 26.55v15.882c0-.338.13.044.41.867 1.512 4.456 7.418 21.847 20.923 7.944 7.111-7.32 3.819-14.64-9.125-16.85 7.405 1.264 15.73-.825 18.014-9.015C62.88 23.022 64 8.51 64 6.55c0-9.818-8.578-6.732-13.873-2.745Z\"/></svg></span><div class=\"ds-net-body\"><p class=\"ds-net-name\">Paperkite<span class=\"ds-net-network\">Bluesky</span></p><p class=\"ds-net-words\">Paperkite 2.4 is out. You can now export any board as a PDF. <span class=\"ds-net-link\">paperkite.example/2-4</span></p></div></article>",
+      "css": ".ds-net-card { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; display: flex; gap: 14px; max-width: 520px; padding: 28px 24px 24px; border-radius: 16px; background: var(--card); color: var(--foreground); font-size: 15px; line-height: 24px; box-shadow: var(--shadow-lift); } .ds-net-pic { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 9999px; background: var(--card); box-shadow: 0 0 0 1px var(--border); } .ds-net-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; } .ds-net-name { display: flex; flex-direction: column; margin: 0; font-weight: 600; line-height: 1.25; } .ds-net-network { color: var(--muted-foreground); font-size: 12px; font-weight: 400; } .ds-net-words { margin: 0; } .ds-net-link { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }"
+    },
+    {
+      "name": "State Badge",
+      "kind": "chip",
+      "refersTo": "badge-scheduled",
+      "description": "A post's state in words, in its pastel pair. The app's own badge.",
+      "html": "<span class=\"ds-badge ds-badge-scheduled\">Scheduled</span> <span class=\"ds-badge ds-badge-checking\">Checking</span> <span class=\"ds-badge ds-badge-posted\">Posted</span> <span class=\"ds-badge ds-badge-failed\">Failed</span>",
+      "css": ".ds-badge { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 2px 8px; border-radius: 9999px; font-size: 12px; font-weight: 600; white-space: nowrap; } .ds-badge-scheduled { background: var(--scheduled); color: var(--scheduled-foreground); } .ds-badge-checking { background: var(--secondary); color: var(--ink-secondary); } .ds-badge-posted { background: var(--posted); color: var(--posted-foreground); } .ds-badge-failed { background: var(--not-posted); color: var(--not-posted-foreground); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Airy",
+    "overview": "`docs/design-system.md` is the source of truth for the whole product. This file does not replace it. It records the Airy system as the public pages use it, read from the shipped landing page on 26 Nov 2026. The token values live in `app/globals.css`. If this file and the design system disagree, the design system wins and this file is stale.\n\nAiry is a light grey canvas, white cards, one blue for the main action, and soft pastels for state. Its three words are fast, calm, honest. The public pages keep that look and raise the scale: a 64px headline, large sentences on the canvas, and 96px between sections. They show the product as itself. The first screen is a working box to type in, with the post drawn as each network shows it.\n\nThe app's tokens that the public pages do not use are not listed here. Those are the peach \"needs you\" pair, the composer's rail, the bar and message shadows, and the app's pane sizes. They are in `docs/design-system.md`.",
+    "keyCharacteristics": [
+      "One typeface, Schibsted Grotesk, from 12px captions to a 64px headline.",
+      "Text sits on the grey canvas. Only white cards lift off it.",
+      "One blue button in view at a time.",
+      "State is a pastel pair plus words, never colour alone.",
+      "Pieces of the app appear as themselves, inert, with a caption that says they are samples.",
+      "Light only. A dark look is not built."
+    ],
+    "rules": [
+      {
+        "name": "The One Blue Button Rule",
+        "body": "One blue button is in view at a time. The bar's button is blue until the form's button scrolls into view, then it turns white with a grey edge. Blue on a link, the caret or a focus ring does not count as a button.",
+        "section": "colors"
+      },
+      {
+        "name": "The Pastel Pair Rule",
+        "body": "State is a pastel fill with its own dark text, plus the state in words. A dot of colour always has words beside it.",
+        "section": "colors"
+      },
+      {
+        "name": "The Marketing Scale Rule",
+        "body": "`landing`, `statement`, `promise` and `step` belong to the public pages. The app never uses them.",
+        "section": "typography"
+      },
+      {
+        "name": "The Digits Alone Rule",
+        "body": "`tabular-nums` goes only on a span that holds digits alone, such as a step's numeral. In this typeface it also widens the comma and the colon, so \"9:05 AM\" goes without it.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Invitation Rule",
+        "body": "Only the box to type in has `shadow-write` and a blue ring at rest. It marks the one place on the page where the visitor writes.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do read `docs/design-system.md` first. Add a new piece or token there, then use it here.",
+      "Do build a page from the shared components and the tokens in `app/globals.css`.",
+      "Do keep one blue button in view. Mark a page's main button with `data-main` so the bar's button turns quiet.",
+      "Do set large sentences on the canvas with no box, and put only working things in white cards.",
+      "Do say a state in words beside its colour.",
+      "Do show the app as itself: real pieces, inert, with a caption that says \"sample\".",
+      "Do keep every control at least 44px tall on touch, and keep the 2px blue focus ring.",
+      "Do stop all movement for a person who asked for less motion."
+    ],
+    "donts": [
+      "Don't use `landing`, `statement`, `promise`, `step` or `rounded-panel` inside the app.",
+      "Don't give anything but the box to type in the blue `shadow-write`.",
+      "Don't put a window frame around a capture of the app on a public page.",
+      "Don't style for a dark setting. Airy is built light only, and a dark look is an open decision in `docs/design-system.md`.",
+      "Don't use a network's colour for anything but that network's mark.",
+      "Don't set text smaller than 12px.",
+      "Don't let colour alone carry a meaning."
+    ]
+  }
+}

@@ -2,6 +2,7 @@
 
 import type { SocialAccount } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { cn } from 'cn';
 import type { ReactNode } from 'react';
 import { previewOf } from '../../lib/network-words';
 import { markedParts } from '../../lib/posted-text';
@@ -43,11 +44,11 @@ function Marked({ text }: { text: string }) {
  * more" fold after about 210 characters, Bluesky's cut at 300 (words past it are marked, since Bluesky never shows
  * them). The rules are plain code (lib/network-words.ts `previewOf`). `extra`: stage B's link card goes here.
  */
-export function PreviewCard({ item, extra }: { item: PreviewItem; extra?: ReactNode }) {
+export function PreviewCard({ item, extra, className }: { item: PreviewItem; extra?: ReactNode; className?: string }) {
   const preview = previewOf(item.network, item.words, item.account?.textMax);
   const network = RULES[item.network].name;
   return (
-    <article aria-label={`${network} preview`} className="flex min-w-0 gap-3 rounded-[10px] border bg-card p-3">
+    <article aria-label={`${network} preview`} className={cn('flex min-w-0 gap-3 rounded-[10px] border bg-card p-3', className)}>
       <AccountPicture network={item.network} avatarUrl={item.account?.avatarUrl} size="row" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <p className="flex min-w-0 flex-col leading-tight">

@@ -416,17 +416,33 @@ Decided 25 Nov 2026: one web app, split by host. `apps/web/proxy.ts` (Next 16's 
 | `SITE_HOST` unset (a self-hosted copy, CI, local) | The app, as before. `/site` and anything under it: not found |
 | On `SITE_HOST` (builtiz.com), a public page | Read inside the inner address `/site` (`app/(site)/site/…`), so `/` is the site's home and the app's Write keeps `/` on its own host |
 | On `SITE_HOST`, an app route (`APP_ROUTES`: calendar, sign-in, drafts…) | 308 to the same path and query on `APP_URL` (app.builtiz.com). The target comes only from the setting, never from the request |
-| On `SITE_HOST`, `/api/…` or any other address | The site's own not-found, 404. No call reaches the API from the site host |
+| On `SITE_HOST`, `/api/early-access` (`siteApiPaths()`, by its exact address) | Passed to the web app's API proxy, as on the app's host: the site's one call ("Email me at launch"). Only once the privacy page exists (`emailListOpen()`); until then it gets the site's not-found |
+| On `SITE_HOST`, any other `/api/…` or any other address | The site's own not-found, 404. No other call reaches the API from the site host |
 | `www.` before `SITE_HOST` | 308 to the same path on `SITE_HOST`: www never serves the app, even if the platform does not redirect it |
 | Any other host while `SITE_HOST` is set (app.builtiz.com, the vercel.app address, previews) | The app, with `x-robots-tag: noindex`. `/site`: not found |
 
-`APP_ROUTES` must name every top-level route of the app: a test reads `app/(app)` and `app/(sign-in)` and fails on a route the list misses. The API proxy (`app/api/[[...path]]/route.ts`, `lib/proxy-rules.ts`) is unchanged: it answers only on the app's host.
+`APP_ROUTES` must name every top-level route of the app: a test reads `app/(app)` and `app/(sign-in)` and fails on a route the list misses. The API proxy (`app/api/[[...path]]/route.ts`, `lib/proxy-rules.ts`) answers on the app's host, and on the site host only for `SITE_API_PATHS`. The API takes a call that changes something only with `origin` set to `APP_URL`; for `/api/early-access` sent from a page on the site host (whose origin `planCall` has already checked is the request's own host), the proxy names `APP_URL` as the origin (`originPassedOn`), and only then.
 
 Settings of the web app for the site: `SITE_HOST` (the site's host name, no scheme), `APP_URL` (the app's address, the same value the API has; required with `SITE_HOST`), and `SIGNUPS` (the same value as the API's). With `SITE_HOST` set, `next build` asks the API at `API_URL` for `GET /api/sign-in-options` and stops if the site's phase (`open` only when `SIGNUPS=open`) and the API's answer differ, or if the API does not answer: a page can never offer a trial while the API takes no accounts. The pages are static, built with these values: set them for the build as well as at run time, and changing one needs a new build. The check asks the API 3 times, 10 seconds apart, since the API may be restarting during the same deploy. Files at the root that every host shares (the tab's icon `app/icon.svg`) skip the proxy in its matcher; a later `robots.txt` or sitemap must do the same, or it is read inside `/site`. While a site host is set the proxy adds `Vary: Host`; Next keeps it on redirects and API answers but sets its own `Vary` on pages, so a cache in front of the app must key on the host, as Vercel's does.
 
 What the pages may say is one module, `lib/site-claims.ts`: the phase, each network's state on the hosted copy (`live`, `testers`, `hidden`, typed over every network in the registry), the features that exist, and the pages that exist (`SITE_PAGES`, which the bar and footer read).
 
 Measured 25 Nov on a production build: the rule costs about 0.24 µs a request; a page request through the proxy takes 1.3 to 1.7 ms locally (median, both hosts). The home page's first JavaScript is 188 KB gzip (Next.js and React only: no session code, and no message code since the Toaster lives in the app's frame and the sign-in screens), against 235 KB for a sign-in screen. Known limit: an unknown address on the site host answers 404 with the right title, but Next sends its bare error page and draws the site's not-found with JavaScript, so it is blank without it (a host-aware root not-found made every route dynamic, so it was not used).
+
+### Email me at launch (26 Nov 2026)
+
+**Closed until the privacy page exists** (decided 25 Nov, held to 26 Nov when the site went live): `emailListOpen()` in `apps/web/lib/site-pages.ts` is true only once `SITE_PAGES` holds `/privacy`. Until then the home page shows no form, the bar shows no "Email me at launch", and the proxy passes on no `POST /api/early-access` on either host (`lib/proxy-rules.ts`, `lib/site-host.ts`); the API refuses calls that do not come through the proxy (its secret). The API route and its tables are built and wait. Pull request 2 opens the list by adding the privacy page.
+
+Before launch the landing page's form keeps an email address, and nothing else, for the one launch email.
+
+| Table | What it holds |
+|---|---|
+| `early_access_signups` | `email` (the key: trimmed, in lower case, at most 254 characters, a check says so), `created_at`, `consent_text` (the exact sentence shown beside the field when the address was given: `EARLY_ACCESS_CONSENT` in the contracts, the API's own copy, never the caller's), `notified_at` (empty until the launch email is sent, so it goes once). Row-level security on, no account: nobody has one yet |
+| `early_access_limits` | `key` (an HMAC of the caller's address keyed with the API's `BETTER_AUTH_SECRET`, so a copy of the table alone gives no address back; IPv6 counted by its /64; or `all`), `window_started_at`, `attempts`. One upsert per key counts a try or starts the hour again, so tries sent at once are counted exactly; rows older than 2 hours are deleted on every try, a refused one too |
+
+`POST /api/early-access {email}`: open (`OPEN_PATHS`), still behind the proxy's secret on the hosted copy. Every try counts toward the caller's 10 an hour, a refused one too (`x-builtiz-client-ip`, which the API trusts only from the proxy; with `TRUSTED_PROXY_HOPS` unset on the web app every visitor shares one address, so it must be 1 on the hosted copy). Only a well-formed address counts toward everyone's 1,000 an hour, so junk cannot close the list for all. Past either, 429 with a sentence and `retry-after`. An address that is not one: 400, "Check this email address. Nothing was saved." Otherwise 200 `{saved: true}`, the same whether or not the address was already on the list. The page checks the address with the same function first (`earlyAccessEmail` in the contracts). No email is sent yet: the launch email must carry `MAIL_POSTAL_ADDRESS` in its footer and is not sent while it is empty.
+
+The landing page's demo runs in the browser on the composer's rules (`lib/site-demo.ts`): nothing typed is sent or kept, and it makes no request.
 
 ## Hosting
 

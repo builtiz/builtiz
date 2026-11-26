@@ -167,11 +167,17 @@ Tokens, used by the public pages only (the app never uses these sizes):
 
 | Token | Value | Use |
 | --- | --- | --- |
+| `text-landing`, `text-landing-phone` | 64/66 800 −0.035em; 40/44 800 −0.03em under 1024 px | The landing page's `h1`: the app's type at marketing scale, bolder |
+| `text-statement` | 36/44, −0.02em | A public page's `h2`, and a sentence set large on the canvas (the landing page's promises), from 640 px |
+| `text-step`, `text-promise` | 22/32 −0.01em; 26/36 −0.015em | A step's heading on a public page; a large sentence on the canvas under 640 px |
+| `rounded-panel` | 20 px | A public page's larger panels: the demo's box, the launch form, the product picture |
+| Caret and selection | The caret in `primary`, selection `primary` at 22% | Public pages (`[data-site]`), where writing is the first thing to do |
+| `shadow-lift`, `shadow-write` | A card that stands off the canvas; the demo's box, which invites typing at rest (a blue-tinted shadow with a 1.5 px `primary` ring at 55%, full `primary` at 2 px while its text has the keyboard) | Public pages only |
 | `text-hero` | 48/56, −0.02em | The one `h1` of a public page, from 640 px |
 | `text-hero-phone` | 34/40, −0.02em | The same `h1` under 640 px |
 | `text-heading` | 28/36 | A section's `h2`, from 640 px; `text-display` (24/32) under it |
 | `text-title` | 17/28 (the app's) | Reading text on a page |
-| `max-w-site` | 1024 px | The widest a page's content goes: bar, main and footer line up on it |
+| `max-w-site` | 1200 px (1024 until the landing page) | The widest a page's content goes: bar, main and footer line up on it |
 | `py-section` | 96 px | Between sections from 640 px; 64 px (`py-16`) under it |
 
 Pieces:
@@ -179,12 +185,18 @@ Pieces:
 | Piece | File | Use it for |
 | --- | --- | --- |
 | `BrandMark` | `brand-mark.tsx` | The name with its mark, the ink square with a "b" (the brand base brings a logo later). The sign-in screens and the public pages |
-| `SiteBar` | `site/site-bar.tsx` | The top of every public page (not `TopBar`, whose title is the page's `h1`): a `header` with `nav aria-label="Builtiz"`; the mark leads home; at the right the site's pages that exist (Pricing once it does) and a quiet "Sign in" to the app, a plain link since it is another host. Links are 44 px tall. No menu at any width. The trial button joins it with the page that holds its form: one blue button in view (blue only while no other blue button is in view, `outline` otherwise and without JavaScript, its width kept, a 150 ms colour fade) |
+| `SiteBar` | `site/site-bar.tsx` | The top of every public page, staying on top as the page scrolls (not `TopBar`, whose title is the page's `h1`): a `header` with `nav aria-label="Builtiz"`; the mark leads home; at the right "How it works" (from 768 px), the site's pages that exist (Pricing once it does), a quiet "Sign in" to the app (from 640 px; always in the footer), and before launch `LaunchButton`. Links are 44 px tall. No menu at any width. `scroll-padding-top` keeps a place on the page clear of it |
+| `LaunchButton` | `site/launch-button.tsx` | Shown only while the email list is open (`emailListOpen()`, once the privacy page exists); without it the phone's bar shows "Sign in". The bar's "Email me at launch": a link to `/#early-access` that scrolls there and puts the cursor in the field. One blue button in view: blue while no `[data-main]` button is in view, `outline` while one is (an observer), a 150 ms colour change. Drawn blue by the server, so the first screen has its blue button before any code; it turns quiet only once code sees the form |
+| `Demo` | `site/demo.tsx` | The landing page's first screen: the headline's column with a plain text box (server-drawn with the sample, never filled from code, so keys typed early stay), and a `PreviewCard` per network in the registry with a note pill (state dot plus words, with the unit: "Bluesky · 3 characters over" rose, "LinkedIn · folds after about 210 characters" lilac, "… characters left" green) and "Soon in Builtiz" on a network not open yet (beside the note from 1024 px, under the card narrower). Dashed `input-edge` lines run from the box to each card from 1024 px, measured, and move for a moment after each change (none with reduced motion). Notes are read to screen readers once typing rests, only after the visitor typed. Rules in `lib/site-demo.ts` |
+| `EarlyAccessForm` | `site/early-access-form.tsx` | "Email me at launch": label, a 48 px field and the `hero` button (`data-main`), the consent sentence (`EARLY_ACCESS_CONSENT`) read with the field, then one line: a problem in rose (read at once) or the thanks with a green tick (read when free). A typo is answered on the page, before any call. Rules in `lib/early-access.ts` |
+| `PreviewCard` | `preview-card.tsx` | The app's preview of a post on one network (moved out of `composer-preview.tsx`, which re-exports it), so the public pages use it without the rail's code. `className` draws it larger on a page |
 | `SiteFooter` | `site/site-footer.tsx` | The foot of every public page: one white card, a column per group (Builtiz, Legal, Contact) under its own heading, each link only when its page exists (`SITE_PAGES`); the Builtiz column always holds Sign in, the Contact column hello@builtiz.com. The open source line once the code is public |
 | Site layout | `app/(site)/layout.tsx` | Bar, `main id="main"` (the root skip link points there), footer. No `SessionGate`. One `h1` per page, sections `h2`, items `h3` |
 | Site not-found | `app/(site)/site/not-found.tsx` | Any address on the site host that is not a page: a heading, one sentence, "Home page", inside the site's bar and footer, with a 404 |
 
-Coming with the pages that use them (each added here in that pull request): `Prose` (legal headings, lists, a table that stacks under 640 px, a contents list kept in view from 1024 px) with the legal pages; `Button size="hero"` (48 px, 15 px semibold), the trial button and the one-blue rule with the landing page; `PlanCard`, `ChoiceOfTwo` (Radix `ToggleGroup`, a radio group named "Billing") and `Questions` (open, no accordion) with the pricing page; `ProductFrame` with the landing page. Pieces of the app shown on a page are inert: out of the tab order, with one sentence describing each.
+`Button size="hero"` (48 px, 15 px semibold) came with the landing page. **A trap:** `cn` (the class merger) reads our size tokens (`text-body`, `text-lead`, `text-title`…) as colours, so a size token passed after a colour drops the colour (the blue button's white text went dark). Inside `cn`, write a size as a length: `text-(length:--text-lead)`.
+
+Coming with the pages that use them (each added here in that pull request): `Prose` (legal headings, lists, a table that stacks under 640 px, a contents list kept in view from 1024 px) with the legal pages; `PlanCard`, `ChoiceOfTwo` (Radix `ToggleGroup`, a radio group named "Billing") and `Questions` (open, no accordion) with the pricing page (the landing page draws its questions as a plain list, which `Questions` takes over). The landing page shows the app as itself: a real capture of the Calendar in a rounded card with no window frame, and the app's own state badges on sample posts. Pieces of the app shown on a page are inert: out of the tab order, with one sentence describing each.
 
 ## Adding a piece
 

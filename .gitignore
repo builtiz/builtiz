@@ -11,3 +11,7 @@ coverage/
 # Claude Code: personal settings and session worktrees stay local
 .claude/settings.local.json
 .claude/worktrees/
+
+# Browser captures and review shots, working material only
+.playwright-mcp/
+apps/web/.impeccable/review/

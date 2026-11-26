@@ -1,0 +1,55 @@
+'use client';
+
+import { cn } from 'cn';
+import { useEffect, useState, type MouseEvent } from 'react';
+import { buttonVariants } from '@/components/ui/button';
+import { EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID } from './early-access-form';
+
+/**
+ * The bar's "Email me at launch": it leads to the page's form and puts the cursor in its field. One blue button in
+ * view (docs/design-system.md, "Public pages"): it is blue while no other main button (`data-main`) is in view, and
+ * quiet (`outline`) while one is, with its width kept and a 150 ms colour change. Without its code it is a plain
+ * link to the form.
+ */
+export function LaunchButton() {
+  const [quiet, setQuiet] = useState(false);
+
+  useEffect(() => {
+    const mains = [...document.querySelectorAll('[data-main]')];
+    if (mains.length === 0) return;
+    const inView = new Set<Element>();
+    const watcher = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) inView.add(entry.target);
+        else inView.delete(entry.target);
+      }
+      setQuiet(inView.size > 0);
+    });
+    for (const main of mains) watcher.observe(main);
+    return () => watcher.disconnect();
+  }, []);
+
+  const go = (event: MouseEvent<HTMLAnchorElement>) => {
+    const field = document.getElementById(EARLY_ACCESS_FIELD_ID);
+    if (!field) return;
+    event.preventDefault();
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById(EARLY_ACCESS_ID)?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
+    field.focus({ preventScroll: true });
+    history.replaceState(null, '', `#${EARLY_ACCESS_ID}`);
+  };
+
+  return (
+    <a
+      href={`/#${EARLY_ACCESS_ID}`}
+      onClick={go}
+      className={cn(
+        buttonVariants({ variant: quiet ? 'outline' : 'default', size: 'default' }),
+        'h-10 rounded-[10px] px-3.5 text-(length:--text-lead) font-semibold transition-colors duration-150 pointer-coarse:h-11 sm:px-4',
+        quiet ? 'border-input-edge/60 bg-card text-foreground' : 'shadow-main',
+      )}
+    >
+      Email me at launch
+    </a>
+  );
+}

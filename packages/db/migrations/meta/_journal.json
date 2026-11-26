@@ -78,6 +78,13 @@
       "when": 1795669956887,
       "tag": "0010_more_networks",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795731809106,
+      "tag": "0011_early_access",
+      "breakpoints": true
     }
   ]
 }

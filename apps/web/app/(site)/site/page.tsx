@@ -1,56 +1,238 @@
+import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
+import Image from 'next/image';
+import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
-import { liveNetworkNames, liveNetworks, networksSentence, phaseFrom } from '@/lib/site-claims';
+import { StateBadge } from '@/components/post-state';
+import { Demo } from '@/components/site/demo';
+import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
+import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, networksAnswer, phaseFrom, PRODUCT_LINES, soonAnswer } from '@/lib/site-claims';
+import { demoNetworks } from '@/lib/site-demo';
+import calendarWeek from '@/public/site/calendar-week.webp';
+import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 
 /**
- * The home page of the public site, short and true until the landing page takes its place: what Builtiz is, where
- * it posts today, and whether it is open. Every claim comes from lib/site-claims.ts.
+ * The home page of the public site (builtiz.com `/`), structure B, "Type and see" (chosen 26 Nov 2026): the visitor
+ * types a post and sees it shaped for each network, then reads how Builtiz schedules and posts, and leaves an email
+ * for launch. Every claim comes from lib/site-claims.ts; the demo runs on the composer's own rules (lib/site-demo.ts).
  */
 export const metadata: Metadata = {
-  title: { absolute: 'Builtiz' },
+  title: { absolute: 'Builtiz: write once, shaped for each network' },
   description: 'Write a post once. Builtiz shows how it fits each network and posts it at the time you choose.',
   alternates: { canonical: '/' },
 };
 
+const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-statement';
+const LEAD = 'text-title leading-7 text-ink-secondary';
+
 export default function SiteHome() {
-  const phase = phaseFrom(process.env.SIGNUPS);
-  const networks = liveNetworks();
+  const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
+  // The form takes addresses only once the privacy page exists; until then the page offers none.
+  const emailList = emailListOpen();
+  const live = liveNetworkNames();
+  const soon = soonAnswer(
+    demoNetworks()
+      .filter((one) => one.soon)
+      .map((one) => one.name),
+  );
+  // "Checks before it sends again" is true only while every network people can use can be asked whether a post is there.
+  const checks = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live').every((network) => RULES[network].check === 'exact');
 
   return (
     <>
-      <section aria-labelledby="hero" className="py-16 sm:py-section">
-        <h1 id="hero" className="max-w-[16ch] text-hero-phone font-bold sm:text-hero">
-          Write once, shaped for each network.
-        </h1>
-        {networks.length > 0 ? (
-          <p className="mt-5 max-w-column text-title leading-7 text-ink-secondary">
-            Builtiz posts your words on {networksSentence(liveNetworkNames())} at the time you choose.
-          </p>
-        ) : null}
-        {phase === 'prelaunch' ? <p className="mt-3 text-lead text-muted-foreground">Builtiz is not open to new accounts yet.</p> : null}
+      <section aria-labelledby="hero" className="pt-8 pb-20 sm:pt-12 lg:pt-14 lg:pb-28">
+        <Demo
+          intro={
+            <>
+              <h1 id="hero" className="max-w-[12ch] text-landing-phone lg:text-landing">
+                Write once, shaped for each network.
+              </h1>
+              <p className={`mt-5 max-w-[34rem] sm:mt-6 ${LEAD}`}>Type a post below. See how each network shows it: what fits, where it folds, and what is too long.</p>
+            </>
+          }
+        />
       </section>
 
-      {networks.length > 0 ? (
-        <section aria-labelledby="networks" className="pb-16 sm:pb-section">
-          <h2 id="networks" className="text-display font-bold sm:text-heading">
-            Where Builtiz posts
+      <section id="how-it-works" aria-labelledby="how" className="border-t border-input-edge/30 py-16 sm:py-section">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
+          <div>
+            <h2 id="how" className={H2}>
+              How it works
+            </h2>
+            <p className={`mt-4 max-w-[30rem] ${LEAD}`}>The demo above uses the same rules as Builtiz. {PRODUCT_LINES.audience}</p>
+          </div>
+          <ol className="flex flex-col">
+            <Step number={1} title="Write it once.">
+              {PRODUCT_LINES.counts}
+            </Step>
+            <Step number={2} title="Give a network its own words.">
+              {PRODUCT_LINES.ownWords}
+            </Step>
+            <Step number={3} title="Choose a time.">
+              {PRODUCT_LINES.time}
+            </Step>
+          </ol>
+        </div>
+      </section>
+
+      <section aria-labelledby="week" className="pb-16 sm:pb-section">
+        <h2 id="week" className={H2}>
+          See your whole week.
+        </h2>
+        <p className={`mt-4 max-w-[36rem] ${LEAD}`}>{PRODUCT_LINES.week}</p>
+        <figure className="m-0 mt-10">
+          <div className="overflow-hidden rounded-panel shadow-lift ring-1 ring-input-edge/40">
+            {/* The whole week from 640px; on a phone, four days at a size that can be read. Only the one shown loads. Both are
+                WebP made for this size (scripts/site-demo-seed.sql says how), so they are served as they are. */}
+            <Image
+              src={calendarWeek}
+              alt="The Calendar in Builtiz, showing one week of Bluesky posts with their times. One post failed, and two drafts wait at the side."
+              sizes="(min-width: 1200px) 1152px, 100vw"
+              unoptimized
+              className="hidden h-auto w-full sm:block"
+            />
+            <Image
+              src={calendarWeekPhone}
+              alt="The Calendar in Builtiz, showing four days of one week: Bluesky posts with their times."
+              sizes="100vw"
+              unoptimized
+              className="block h-auto w-full sm:hidden"
+            />
+          </div>
+          <figcaption className="mt-3 text-xs text-muted-foreground">The Calendar in Builtiz, with sample posts.</figcaption>
+        </figure>
+      </section>
+
+      <section aria-labelledby="once" className="py-16 sm:py-section">
+        <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
+          <div>
+            <h2 id="once" className={H2}>
+              It posts once.
+            </h2>
+            <p className={`mt-4 max-w-[32rem] ${LEAD}`}>
+              {PRODUCT_LINES.once}
+              {checks ? ` ${PRODUCT_LINES.checks}` : null} {PRODUCT_LINES.failed}
+            </p>
+          </div>
+          <PostStates network={demoNetworks()[0]!.network} />
+        </div>
+      </section>
+
+      <section aria-labelledby="promises" className="py-16 sm:py-section">
+        <h2 id="promises" className="sr-only">
+          What Builtiz will not do
+        </h2>
+        <ul className="flex max-w-[46rem] flex-col gap-3 text-promise font-bold sm:text-statement">
+          {PRODUCT_LINES.promises.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="questions" className="py-16 sm:py-section">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
+          <h2 id="questions" className={H2}>
+            Questions
           </h2>
-          <ul className={`mt-6 grid gap-3 ${networks.length > 1 ? 'sm:grid-cols-2' : 'max-w-column'}`}>
-            {networks.map(({ network, name, line }) => (
-              <li key={network} className="flex gap-3 rounded-2xl bg-card p-5 shadow-card">
-                <NetworkIcon network={network} className="mt-0.5 size-6 shrink-0" />
-                <div>
-                  <h3 className="text-title font-semibold">{name}</h3>
-                  <p className="mt-1 text-lead text-ink-secondary">{line}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-10 max-w-column text-title leading-7">
-            Builtiz posts only what you approve. It posts each post once, never twice. If a post fails, Builtiz marks it Failed and says why.
-          </p>
+          <dl className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
+            {prelaunch ? (
+              <Question q="Can I use Builtiz now?">
+                {emailList ? 'Not yet. Leave your email below, and Builtiz emails you once when it opens.' : 'Not yet. New accounts open at launch.'}
+              </Question>
+            ) : null}
+            {live.length > 0 ? (
+              <Question q="Which networks does Builtiz post on?">
+                {networksAnswer(live)}
+                {soon ? ` ${soon}` : null}
+              </Question>
+            ) : null}
+            <Question q="Will Builtiz post without asking?">{PRODUCT_LINES.asks}</Question>
+            <Question q="Is the demo saved anywhere?">No. The demo runs in your browser. Nothing you type in it is sent to Builtiz.</Question>
+          </dl>
+        </div>
+      </section>
+
+      {prelaunch && emailList ? (
+        <section id={EARLY_ACCESS_ID} aria-labelledby="launch" className="pt-8 pb-20 sm:pb-28">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-8 rounded-panel bg-card px-6 py-10 shadow-lift sm:px-12 sm:py-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:items-start lg:gap-20">
+            <div>
+              <h2 id="launch" className={H2}>
+                Get an email when Builtiz opens.
+              </h2>
+              <p className={`mt-4 max-w-[30rem] ${LEAD}`}>Builtiz is not open to new accounts yet.</p>
+            </div>
+            <EarlyAccessForm />
+          </div>
         </section>
       ) : null}
     </>
+  );
+}
+
+function Step({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+  return (
+    <li className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-7 first:border-t-0 first:pt-0 sm:grid-cols-[3.5rem_minmax(0,1fr)] sm:py-8">
+      <span aria-hidden="true" className="text-display font-extrabold tabular-nums sm:text-statement">
+        {number}
+      </span>
+      <div>
+        <h3 className="text-step font-bold">{title}</h3>
+        <p className={`mt-2 max-w-[34rem] ${LEAD}`}>{children}</p>
+      </div>
+    </li>
+  );
+}
+
+function Question({ q, children }: { q: string; children: ReactNode }) {
+  return (
+    <div className="py-6">
+      <dt className="text-title font-semibold">{q}</dt>
+      <dd className={`mt-2 max-w-[38rem] ${LEAD}`}>{children}</dd>
+    </div>
+  );
+}
+
+/**
+ * The states a post can be in, as the app shows them: its own state badges on sample posts. Drawn out of the tab
+ * order, with one sentence for screen readers and a visible "Sample posts." under it.
+ */
+function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['network'] }) {
+  const rows = [
+    { when: 'Tomorrow, 9:05 AM', words: 'Paperkite 2.4 is out. You can now export any board as a PDF', state: 'scheduled' as const },
+    { when: 'Today, 4:30 PM', words: 'Dark mode covers every screen in Paperkite, menus too', state: 'checking' as const },
+    { when: 'Today, 9:00 AM', words: 'Big boards open twice as fast in the new version', state: 'posted' as const },
+  ];
+  const failedAt = 'Yesterday, 6:15 PM';
+  const name = RULES[network].name;
+  return (
+    <figure className="m-0">
+      <div aria-hidden="true" inert className="overflow-hidden rounded-panel bg-card text-body shadow-lift">
+        <ul className="divide-y">
+          {rows.map((row) => (
+            <li key={row.state} className="flex items-center gap-3 px-5 py-4">
+              <NetworkIcon network={network} className="size-5 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold">{row.when}</p>
+                <p className="truncate text-ink-secondary">{row.words}</p>
+              </div>
+              <StateBadge state={row.state} />
+            </li>
+          ))}
+          <li className="flex items-start gap-3 bg-not-posted/40 px-5 py-4">
+            <NetworkIcon network={network} className="mt-0.5 size-5 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">{failedAt}</p>
+              <p className="text-ink-secondary">{`${name} refused this post. Nothing was posted.`}</p>
+              <span className="mt-2.5 inline-flex h-8 cursor-default items-center rounded-lg border border-input-edge/60 bg-card px-3 font-semibold">{`Try again on ${name}`}</span>
+            </div>
+            <StateBadge state="failed" />
+          </li>
+        </ul>
+      </div>
+      <figcaption className="mt-3 text-xs text-muted-foreground">
+        <span aria-hidden="true">Sample posts.</span>
+        <span className="sr-only">Sample posts in Builtiz. One is scheduled, one is being checked, one is posted, and one failed.</span>
+      </figcaption>
+    </figure>
   );
 }

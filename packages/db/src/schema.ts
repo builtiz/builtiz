@@ -591,3 +591,35 @@ export const savedChoices = pgTable(
     index('saved_choices_account_created_idx').on(t.accountId, t.createdAt, t.id),
   ],
 ).enableRLS();
+
+/**
+ * "Email me at launch" (the public pages, before launch): one row per email address. Nothing else about the person
+ * is kept. `consent_text` is the exact sentence shown beside the field when the address was given. `notified_at`
+ * stays empty until the one launch email is sent, so that email goes once.
+ */
+export const earlyAccessSignups = pgTable(
+  'early_access_signups',
+  {
+    /** Trimmed and in lower case, so one address is on the list once. */
+    email: text('email').primaryKey(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    consentText: text('consent_text').notNull(),
+    notifiedAt: timestamp('notified_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [check('early_access_signups_email_check', sql`${t.email} = lower(${t.email}) and char_length(${t.email}) between 3 and 254`)],
+).enableRLS();
+
+/**
+ * How many emails one caller sent to the list in the last hour, so a script cannot fill it. `key` is a hash of the
+ * caller's address (never the address itself), or `all` for every caller together. A row whose hour has passed is
+ * started again, and old rows are deleted as new ones come.
+ */
+export const earlyAccessLimits = pgTable(
+  'early_access_limits',
+  {
+    key: text('key').primaryKey(),
+    windowStartedAt: timestamp('window_started_at', { withTimezone: true, precision: 3 }).notNull(),
+    attempts: integer('attempts').notNull(),
+  },
+  (t) => [index('early_access_limits_window_started_at_idx').on(t.windowStartedAt)],
+).enableRLS();

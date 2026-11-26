@@ -1,0 +1,80 @@
+/**
+ * "Email me at launch" on the public pages, as plain rules with tests (early-access.test.ts): what the form says in
+ * each state, and the one call it makes. The API keeps only the address (apps/api/src/early-access.ts).
+ */
+
+import { EARLY_ACCESS_CONSENT, earlyAccessEmail, isEarlyAccessSaved } from '@builtiz/contracts';
+import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
+
+export { EARLY_ACCESS_CONSENT };
+
+export const EARLY_ACCESS_WORDS = {
+  label: 'Your email',
+  button: 'Email me at launch',
+  sending: 'Saving…',
+  saved: "You're on the list.",
+  empty: 'Type your email address first.',
+  notAnEmail: 'Check this email address.',
+  failed: "Builtiz couldn't save your email. Try again.",
+} as const;
+
+/** What the form shows. `refused` carries the API's own sentence (a limit). */
+export type EarlyAccessState =
+  | { kind: 'ready' }
+  | { kind: 'sending' }
+  | { kind: 'saved' }
+  | { kind: 'not-an-email' }
+  | { kind: 'empty' }
+  | { kind: 'refused'; sentence: string }
+  | { kind: 'failed' };
+
+/** Checks the address on the page first, so a typo is answered at once and costs no try. */
+export function checkBeforeSending(value: string): { email: string } | { kind: 'not-an-email' } | { kind: 'empty' } {
+  if (value.trim() === '') return { kind: 'empty' };
+  const email = earlyAccessEmail(value);
+  return email ? { email } : { kind: 'not-an-email' };
+}
+
+/**
+ * Sends the address. Saved (new or already on the list: the answer is the same), refused with the API's sentence
+ * (too many tries), or failed (nothing answered, or an answer this page cannot read). A 5xx may carry a library's
+ * words, so its sentence is never shown.
+ */
+export async function sendEarlyAccess(email: string, send: typeof fetch = fetch): Promise<EarlyAccessState> {
+  let response: Response;
+  try {
+    response = await send('/api/early-access', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', [CLIENT_HEADER]: CLIENT_HEADER_VALUE },
+      body: JSON.stringify({ email }),
+      cache: 'no-store',
+    });
+  } catch {
+    return { kind: 'failed' };
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (response.ok) return isEarlyAccessSaved(body) ? { kind: 'saved' } : { kind: 'failed' };
+  if (response.status === 400) return { kind: 'not-an-email' };
+  const sentence = typeof body === 'object' && body !== null ? (body as { message?: unknown }).message : null;
+  if (response.status === 429 && typeof sentence === 'string' && sentence !== '') return { kind: 'refused', sentence };
+  return { kind: 'failed' };
+}
+
+/** The line under the field in each state, and whether it is a problem (said in the over colour, and read at once). */
+export function earlyAccessLine(state: EarlyAccessState): { words: string; problem: boolean } | null {
+  switch (state.kind) {
+    case 'ready':
+    case 'sending':
+      return null;
+    case 'saved':
+      return { words: EARLY_ACCESS_WORDS.saved, problem: false };
+    case 'not-an-email':
+      return { words: EARLY_ACCESS_WORDS.notAnEmail, problem: true };
+    case 'empty':
+      return { words: EARLY_ACCESS_WORDS.empty, problem: true };
+    case 'refused':
+      return { words: state.sentence, problem: true };
+    case 'failed':
+      return { words: EARLY_ACCESS_WORDS.failed, problem: true };
+  }
+}

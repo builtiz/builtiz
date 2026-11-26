@@ -593,3 +593,39 @@ export function isLinkPreview(value: unknown): value is LinkPreview {
     (value.image === null || (isText(value.image) && value.image.startsWith('data:image/')))
   );
 }
+
+/**
+ * "Email me at launch", before Builtiz opens: the sentence shown beside the email field. The API keeps this exact
+ * sentence with each address, so the list records what each person agreed to. A change to it is a new sentence
+ * kept with the addresses given from then on.
+ */
+export const EARLY_ACCESS_CONSENT = 'Builtiz emails you once when it opens. To leave the list, write to hello@builtiz.com.';
+
+/** The longest email address the list takes (the longest a mail server accepts). */
+export const EARLY_ACCESS_EMAIL_MAX = 254;
+
+/** An address people can receive mail at, near enough: something, an @, a domain with a dot, no spaces. */
+const EMAIL_ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * An email address as the early-access list keeps it (trimmed, in lower case), or null when it is not one. The page
+ * checks with this before sending, and the API again before saving, so both say the same.
+ */
+export function earlyAccessEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  if (email.length > EARLY_ACCESS_EMAIL_MAX || email.includes('\u0000') || /\p{Surrogate}/u.test(email)) return null;
+  return EMAIL_ADDRESS.test(email) ? email : null;
+}
+
+/**
+ * The answer to `POST /api/early-access`: the same whether the address was new or already on the list, so the
+ * answer never tells anyone whether an address is known.
+ */
+export interface EarlyAccessSaved {
+  saved: true;
+}
+
+export function isEarlyAccessSaved(value: unknown): value is EarlyAccessSaved {
+  return isRecord(value) && value.saved === true;
+}
