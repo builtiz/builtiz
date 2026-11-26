@@ -28,6 +28,20 @@ export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['
 }
 
 /**
+ * At the press the accounts are read again from the API, which knows nothing of the check's answers. Schedule keeps
+ * each account's answer, so one the check left out for this day is not sent (the API would refuse the whole post for
+ * it, though the check said the others go). Post now does not: the check asked about the bar's day, not now, and the
+ * API checks now itself.
+ */
+export function keepCheckAnswers<T extends { id: string }>(current: readonly T[], shown: ReadonlyArray<{ id: string; leftOut?: string | null }>, at: number | 'now'): Array<T & { leftOut?: string | null }> {
+  if (at === 'now') return [...current];
+  return current.map((account) => {
+    const leftOut = shown.find((one) => one.id === account.id)?.leftOut;
+    return leftOut ? { ...account, leftOut } : account;
+  });
+}
+
+/**
  * What one ask is about: the draft, the places with their words, and the minute the bar shows. A change to any asks
  * again (once typing stops); the same ask is never sent twice in a row. Null when there is nothing to ask.
  */

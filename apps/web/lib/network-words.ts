@@ -73,6 +73,9 @@ export function shortestNamed(accounts: ReadonlyArray<{ network: PostNetwork; te
   return named;
 }
 
+/** "a" or "an" before a network's name, as it is said: "an X version", "a LinkedIn version". */
+export const article = (name: string) => (/^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a');
+
 /** One counter per network, from that network's own words. `limits`: the chosen accounts' own, where they have one. */
 export function counters(networks: readonly PostNetwork[], draft: Words, limits: Limits = {}): Counter[] {
   return networks.map((network) => {
@@ -92,7 +95,7 @@ export function counterWords(counter: Counter): string {
 
 /** The button on the counter line of a network that is over and has no words of its own. */
 export function writeVersionLabel(network: PostNetwork): string {
-  return `Write a ${RULES[network].name} version`;
+  return `Write ${article(RULES[network].name)} ${RULES[network].name} version`;
 }
 
 /** The mark on a network that has words of its own. */

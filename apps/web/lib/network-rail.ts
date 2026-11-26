@@ -17,7 +17,7 @@
 
 import { SOCIAL_NETWORKS, type DraftVersions, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { overLimit, RULES } from '@builtiz/connectors/rules';
-import { counters, limitsOf, wordsFor } from './network-words';
+import { article, counters, limitsOf, wordsFor } from './network-words';
 import type { ChipState } from './post-targets';
 import { whatFits, WRITE_FIRST, type TargetAccount } from './schedule-actions';
 import { shownName } from './shown-name';
@@ -180,7 +180,7 @@ export function fixesFor<T extends RailAccount>(one: RailNetwork<T>, chosenNetwo
 /** The words of a fix's button. */
 export function fixWords(fix: Fix, network: SocialNetwork): string {
   const name = RULES[network].name;
-  if (fix === 'write') return `Write a ${name} version`;
+  if (fix === 'write') return `Write ${article(name)} ${name} version`;
   if (fix === 'edit') return `Edit the ${name} version`;
   return 'Use the shared words again';
 }

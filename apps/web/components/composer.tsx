@@ -69,7 +69,7 @@ import {
   withoutWords,
 } from '../lib/network-rail';
 import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
-import { leftOutSentence, placesToCheck, usesWords } from '../lib/schedule-checks';
+import { keepCheckAnswers, leftOutSentence, placesToCheck, usesWords } from '../lib/schedule-checks';
 import { shownName } from '../lib/shown-name';
 import { useScheduleChecks } from '../lib/use-schedule-checks';
 import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
@@ -514,7 +514,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: current, connected: readConnected });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: keepCheckAnswers(current, shown, at), connected: readConnected });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.

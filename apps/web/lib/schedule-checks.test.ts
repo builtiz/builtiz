@@ -29,3 +29,13 @@ describe('the check before Schedule', () => {
     expect(checkKey('d1', [], today)).toBeNull();
   });
 });
+
+describe('the press keeps the check', () => {
+  it('Schedule leaves out an account the check left out; Post now lets the API check now', async () => {
+    const { keepCheckAnswers } = await import('./schedule-checks');
+    const fresh = [{ id: 'maya' }, { id: 'sam' }];
+    const shown = [{ id: 'maya', leftOut: '@maya has no Mastodon posts left for that day, so this will not post there. Choose another day.' }, { id: 'sam', leftOut: null }];
+    expect(keepCheckAnswers(fresh, shown, 1_800_000_000_000)).toEqual([{ id: 'maya', leftOut: shown[0]!.leftOut }, { id: 'sam' }]);
+    expect(keepCheckAnswers(fresh, shown, 'now')).toEqual(fresh);
+  });
+});

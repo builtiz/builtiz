@@ -203,3 +203,12 @@ describe('two servers with different limits', () => {
     expect(limitLine(two, 'shared', named).fit).toBe('498 left · @sam@small.example is the shortest');
   });
 });
+
+describe('the article before a name', () => {
+  it('is said as the name sounds', async () => {
+    const { writeVersionLabel } = await import('./network-words');
+    expect(writeVersionLabel('x')).toBe('Write an X version');
+    expect(writeVersionLabel('linkedin')).toBe('Write a LinkedIn version');
+    expect(writeVersionLabel('mastodon')).toBe('Write a Mastodon version');
+  });
+});
