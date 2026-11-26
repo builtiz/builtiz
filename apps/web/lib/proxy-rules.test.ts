@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { clientAddress, isJson, PASSED_ON, planCall, SEARCH_NAMES, type Call } from './proxy-rules';
+import { clientAddress, isJson, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -138,6 +138,28 @@ describe('what the proxy passes on', () => {
     expect(forwarded('PUT', `saved-choices/${ID}`, { clientHeader: null })).toBe('refused 403');
     expect(forwarded('DELETE', `saved-choices/${ID}`, { fetchSite: 'cross-site' })).toBe('refused 403');
     expect(forwarded('PUT', `saved-choices/${ID}`, { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+  });
+
+  it('passes on "Email me at launch" as a POST with a JSON body, from this app\'s own pages only', () => {
+    expect(planCall(call('POST', 'early-access'))).toEqual({ kind: 'forward', path: '/api/early-access', hasBody: true, search: 'none' });
+    expect(forwarded('GET', 'early-access')).toBe('refused 404');
+    expect(forwarded('POST', 'early-access/more')).toBe('refused 404');
+    expect(forwarded('POST', 'early-access', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'early-access', { fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('POST', 'early-access', { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+  });
+
+  it('names the app as the origin of "Email me at launch" sent from the site host, and of nothing else', () => {
+    const site = { siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' };
+    expect(originPassedOn({ path: '/api/early-access', origin: 'https://builtiz.com', ...site })).toBe('https://app.builtiz.com');
+    expect(originPassedOn({ path: '/api/early-access', origin: 'http://builtiz.com:3570', ...site })).toBe('https://app.builtiz.com');
+    expect(originPassedOn({ path: '/api/early-access', origin: 'https://app.builtiz.com', ...site })).toBe('https://app.builtiz.com');
+    expect(originPassedOn({ path: '/api/early-access', origin: 'https://evil.test', ...site })).toBe('https://evil.test');
+    expect(originPassedOn({ path: '/api/early-access', origin: 'https://builtiz.com.evil.test', ...site })).toBe('https://builtiz.com.evil.test');
+    expect(originPassedOn({ path: '/api/drafts', origin: 'https://builtiz.com', ...site })).toBe('https://builtiz.com');
+    expect(originPassedOn({ path: '/api/early-access', origin: null, ...site })).toBeNull();
+    expect(originPassedOn({ path: '/api/early-access', origin: 'https://builtiz.com', siteHost: null, appUrl: null })).toBe('https://builtiz.com');
+    expect(originPassedOn({ path: '/api/early-access', origin: 'not a url', ...site })).toBe('not a url');
   });
 
   it('passes on a link preview as a GET with only its address', () => {

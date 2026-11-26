@@ -10,8 +10,8 @@ import type { SignIn } from './auth.js';
 /** The header in which the web app names the account a call is meant for. */
 export const ACCOUNT_HEADER = 'x-builtiz-account';
 
-/** Routes anyone may call: the host's health checks, and what the sign-in screen needs before anyone is signed in. */
-export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup']);
+/** Routes anyone may call: the host's health checks, what the sign-in screen needs before anyone is signed in, and the public pages' "Email me at launch". */
+export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup', '/api/early-access']);
 
 interface HttpRequest {
   method: string;

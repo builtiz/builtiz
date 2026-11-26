@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server';
-import { CLIENT_HEADER, clientAddress, isJson, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { CLIENT_HEADER, clientAddress, isJson, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { readSiteSettings } from '../../../lib/site-host';
 
 /**
  * The web app's proxy to the API. Browsers call the web app's own address, so
@@ -18,6 +19,9 @@ import { CLIENT_HEADER, clientAddress, isJson, PASSED_ON, planCall, SEARCH_NAMES
 export const dynamic = 'force-dynamic';
 
 const TIMEOUT_MS = 15_000;
+
+/** The site host and the app's address, when this copy has public pages. */
+const site = readSiteSettings(process.env);
 /** The largest body passed on: the API reads no more than this. */
 const BODY_MAX_BYTES = 100_000;
 
@@ -77,6 +81,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  // The site's own calls come from the site host; planCall has checked that page is this app's own.
+  const origin = originPassedOn({ path: plan.path, origin: request.headers.get('origin'), ...site });
+  if (origin) headers.set('origin', origin);
   // The caller's address, for the API's limits on guessing. Only this proxy can set it: the API takes it only with the secret.
   const address = clientAddress(request.headers.get('x-forwarded-for'), Number(process.env.TRUSTED_PROXY_HOPS ?? 0));
   if (address) headers.set('x-builtiz-client-ip', address);

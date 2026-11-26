@@ -59,6 +59,9 @@
   --shadow-main: 0 1px 2px color-mix(in srgb, var(--primary) 35%, transparent);
   /* A message (components/message-card.tsx), floating over the place it speaks about. */
   --shadow-message: 0 1px 2px rgb(27 29 34 / 0.08), 0 14px 32px -10px rgb(27 29 34 / 0.32);
+  /* The public pages: a card that stands off the canvas (the demo's network cards), and the demo's box being written in. */
+  --shadow-lift: 0 1px 2px rgb(27 29 34 / 0.05), 0 20px 40px -24px rgb(27 29 34 / 0.25);
+  --shadow-write: 0 1px 2px rgb(37 99 235 / 0.12), 0 30px 60px -30px rgb(37 99 235 / 0.4);
 }
 
 /* Builtiz is light only. The base components carry `dark:` styles, which would otherwise switch on with the
@@ -113,7 +116,18 @@
   --text-hero-phone--letter-spacing: -0.02em;
   --text-heading: 1.75rem; /* 28px: a section's h2 on a public page; text-display on a phone */
   --text-heading--line-height: 2.25rem;
-  --container-site: 64rem; /* 1024px: the widest a public page's content goes */
+  --text-landing: 4rem; /* 64px: the landing page's h1, from 1024px: the app's look, at marketing scale */
+  --text-landing--line-height: 4.125rem;
+  --text-landing--letter-spacing: -0.035em;
+  --text-landing--font-weight: 800;
+  --text-landing-phone: 2.5rem; /* 40px: the landing page's h1 under 1024px */
+  --text-landing-phone--line-height: 2.75rem;
+  --text-landing-phone--letter-spacing: -0.03em;
+  --text-landing-phone--font-weight: 800;
+  --text-statement: 2.25rem; /* 36px: a sentence set large on the canvas (the landing page's promises), from 640px */
+  --text-statement--line-height: 2.75rem;
+  --text-statement--letter-spacing: -0.02em;
+  --container-site: 75rem; /* 1200px: the widest a public page's content goes */
   --spacing-section: 6rem; /* 96px between a public page's sections; 64px under 640px */
   --container-column: 42.5rem; /* 680px: one comfortable column of writing */
   --container-card: 22.5rem; /* 360px: the one card of a sign-in screen */
@@ -134,6 +148,8 @@
   --shadow-bar: var(--shadow-bar);
   --shadow-main: var(--shadow-main);
   --shadow-message: var(--shadow-message);
+  --shadow-lift: var(--shadow-lift);
+  --shadow-write: var(--shadow-write);
 }
 
 @layer base {
@@ -251,4 +267,24 @@
    tab order until it shows again. */
 [data-sonner-toast][data-visible='false'] {
   visibility: hidden;
+}
+
+/* The landing page's demo (components/site/demo.tsx): the dashed lines from the post to each network move toward the
+   networks for a moment after each change. None for a person who asked for less motion. */
+@keyframes demo-flow {
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+.demo-lines[data-flowing] path {
+  animation: demo-flow 0.5s linear 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo-lines[data-flowing] path {
+    animation: none;
+  }
+}
+/* A page whose bar stays on top: a link to a place on the page stops under the bar, not behind it. */
+html:has([data-site-bar]) {
+  scroll-padding-top: 5rem;
 }

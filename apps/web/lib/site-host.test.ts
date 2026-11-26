@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SITE_PAGES } from './site-claims';
-import { APP_ROUTES, hostPlan, readSiteSettings, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
+import { APP_ROUTES, hostPlan, SITE_API_PATHS, readSiteSettings, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
 
 const SITE = { siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' };
 
@@ -44,7 +44,12 @@ describe('hostPlan on the site host', () => {
     expect(plan('builtiz.com', '/sign-in/')).toEqual({ kind: 'redirect', url: 'https://app.builtiz.com/sign-in/' });
   });
 
-  it('never passes a call on to the API: it gets the site not-found', () => {
+  it('passes on no call to the API but the site\'s own: the others get the site not-found', () => {
+    expect(plan('builtiz.com', '/api/early-access')).toEqual({ kind: 'next', noindex: false });
+    expect(SITE_API_PATHS).toEqual(['/api/early-access']);
+    for (const path of ['/api/early-access/', '/api/early-access/x', '/API/early-access', '/api/%65arly-access', '/api/early-access%2F']) {
+      expect(plan('builtiz.com', path)).toEqual({ kind: 'rewrite', path: `/site${path}`, search: '' });
+    }
     expect(plan('builtiz.com', '/api/me')).toEqual({ kind: 'rewrite', path: '/site/api/me', search: '' });
     expect(plan('builtiz.com', '/api/auth/callback/google', '?code=1')).toEqual({ kind: 'rewrite', path: '/site/api/auth/callback/google', search: '?code=1' });
   });

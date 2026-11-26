@@ -166,6 +166,10 @@ function route(method: string, path: string[]): Plan {
   if (area === 'link-previews' && rest.length === 0) {
     return method === 'GET' ? { kind: 'forward', path: '/api/link-previews', hasBody: false, search: 'link-preview' } : NOT_FOUND;
   }
+  // "Email me at launch", from the public pages: open to anyone, and still only from this app's own pages.
+  if (area === 'early-access' && rest.length === 0) {
+    return method === 'POST' ? { kind: 'forward', path: '/api/early-access', hasBody: true, search: 'none' } : NOT_FOUND;
+  }
   if (area === 'account' && rest.length === 0) {
     return method === 'PATCH' ? { kind: 'forward', path: '/api/account', hasBody: true, search: 'none' } : NOT_FOUND;
   }
@@ -204,6 +208,24 @@ export function planCall(call: Call): Plan {
   // Only JSON is passed on. A form sent from another page never reaches the API.
   if (plan.hasBody && !/^application\/json\b/i.test(call.contentType ?? '')) return NOT_JSON;
   return plan;
+}
+
+/**
+ * The `origin` passed on to the API, which takes a call that changes something only from the app's own address.
+ * The site's own calls (lib/site-host.ts `SITE_API_PATHS`) come from the site host's pages, which `planCall` has
+ * already checked are this app's own: for those, and only from the site host, the proxy names the app's address.
+ * Every other call passes on the browser's own word.
+ */
+export function originPassedOn(input: { path: string; origin: string | null; siteHost: string | null; appUrl: string | null }): string | null {
+  const { path, origin, siteHost, appUrl } = input;
+  if (!origin || !siteHost || !appUrl || path !== '/api/early-access') return origin;
+  let host: string;
+  try {
+    host = new URL(origin).hostname.toLowerCase();
+  } catch {
+    return origin;
+  }
+  return host === siteHost ? appUrl : origin;
 }
 
 /**

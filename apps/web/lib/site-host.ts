@@ -32,6 +32,14 @@ export const APP_ROUTES = [
 
 const APP_ROUTE_SET: ReadonlySet<string> = new Set(APP_ROUTES);
 
+/**
+ * The calls the site's own pages make to the API, passed on to the web app's proxy on the site host, by their exact
+ * address. Every other `/api` address there gets the site's not-found: the app's calls belong to the app's host.
+ */
+export const SITE_API_PATHS = ['/api/early-access'] as const;
+
+const SITE_API_SET: ReadonlySet<string> = new Set(SITE_API_PATHS);
+
 export interface SiteSettings {
   /** The site's host name, lower case, or `null` when this copy has no site. */
   siteHost: string | null;
@@ -88,6 +96,7 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
     return { kind: 'next', noindex: siteHost !== null };
   }
 
+  if (SITE_API_SET.has(pathname)) return { kind: 'next', noindex: false };
   if (APP_ROUTE_SET.has(first) && appUrl) return { kind: 'redirect', url: `${appUrl}${pathname}${search}` };
   return { kind: 'rewrite', path: pathname === '/' ? SITE_PREFIX : `${SITE_PREFIX}${pathname}`, search };
 }
