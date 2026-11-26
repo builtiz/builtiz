@@ -27,7 +27,9 @@ export function useScheduleChecks(input: { draftId: string | null; places: Reado
         (answer) => {
           if (!stale) setHeard({ scope: scope!, answers: new Map(answer.places.map((place) => [place.socialAccountId, place])) });
         },
-        () => undefined,
+        () => {
+          if (!stale) setHeard(null);
+        },
       );
     }, ASK_AFTER_MS);
     return () => {

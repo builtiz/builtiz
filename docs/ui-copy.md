@@ -227,7 +227,7 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Left out before Schedule | @maya used all its X posts with links for this month, so this will not post there. Remove the link, or schedule it for next month. · @maya has no X posts left for that day, so this will not post there. Choose another day. · An account's own text limit: @sam@small.example on Mastodon is 129 characters over, so this will not post there. · API: You used all your X posts with links for this month. Nothing was changed. Remove the link to post it on X, or schedule it for next month. |
 | An allowance, where it is spent | This is post 1 of your 25 X posts with links this month. (In the network's accounts panel, and for screen readers on its mark.) |
 | Builtiz's own account cannot post (X out of credit) | Row: Builtiz can't post on X · Pane: Builtiz can't post on X right now. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself. · Owner's email: Builtiz can't post on X (the network's own answer is in the log, never in the email) |
-| An account's own limit | Cut 200 characters to post this on Mastodon. (counted to the account's own limit, the shortest of the chosen accounts) |
+| An account's own limit | Cut 200 characters to post this on Mastodon. (counted to the account's own limit: the count under the words to the shortest chosen account, named when limits differ, "141 over for @sam@small.example") |
 
 ## Before you open a pull request
 

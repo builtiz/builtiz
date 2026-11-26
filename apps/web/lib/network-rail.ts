@@ -83,19 +83,19 @@ function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: reado
   if (first) {
     const accounts = left.map((row) => row.account.id);
     const own = typeof draft.versions[network] === 'string';
-    const by = overLimit(network, wordsFor(network, draft), limitsOf(left.map((row) => row.account))[network]);
+    // The tag is of the first account left out, the same one the first sentence is about.
+    const by = overLimit(network, wordsFor(network, draft), first.account.textMax);
+    // Each account left out for a reason of its own says it: one sentence per reason.
+    const sentence = [...new Set(left.map((row) => row.reason))].join(' ');
     // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
-    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence: first.reason, accounts };
-    return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence: first.reason, accounts };
+    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts };
+    return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence, accounts };
   }
   if (free.some((account) => account.state === 'needs_reconnecting')) {
     return { kind: 'reconnect', by: 0, leftOut: false, sentence: `${RULES[network].name} needs reconnecting, so its post will wait on hold until you reconnect.`, accounts: [] };
   }
   return null;
 }
-
-/** True when only some of a network's chosen accounts are left out: the network still gets the post. */
-export const partly = (one: { on: number; problem: NetworkProblem | null }) => !!one.problem?.leftOut && one.problem.accounts.length < one.on;
 
 const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> = {
   over: (problem) => `${number(problem.by)} over`,

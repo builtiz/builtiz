@@ -205,7 +205,7 @@ export interface PostLookup {
 
 /** Why a network leaves an account out of a post before Schedule. Each has one sentence a person sees. */
 export const SCHEDULE_PROBLEMS = [
-  /** This month's allowance of a kind of post is used (X: link posts). */
+  /** This month's allowance of a kind of post is used (X: posts with links). */
   'allowance_used',
   /** The account's posts for the day are used (X: 25 a day, 10 in its first week). */
   'daily_cap',
@@ -218,7 +218,7 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 
 /**
  * A network's answer before Schedule. `fits`, with what it uses of an allowance when it uses one ("Uses 1 of your
- * 25 link posts this month"); or `left_out`, with why, and when it fits again where that is known.
+ * 25 X posts with links this month"); or `left_out`, with why, and when it fits again where that is known.
  */
 export type ScheduleCheck =
   | { kind: 'fits'; uses?: { kind: AllowanceKind; used: number; of: number } | undefined }
@@ -272,7 +272,8 @@ export interface Connector {
   connect?(input: { handle: string; password: string }, ctx: BaseContext): Promise<Connection>;
   /**
    * The server of a person's address on the network (`signIn: 'network-page-by-address'`): `@name@server` answers
-   * `https://server`. Throws `ConnectRefused` (`address_shape`, `address_not_found`, `network_unreachable`).
+   * `https://server`, the bare origin in lower case (no path, no slash at the end): any other shape is refused as
+   * `address_not_found`. Throws `ConnectRefused` (`address_shape`, `address_not_found`, `network_unreachable`).
    */
   findServer?(address: string, ctx: BaseContext): Promise<string>;
   /**

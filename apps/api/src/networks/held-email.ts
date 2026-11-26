@@ -4,7 +4,7 @@ import type { Email, Mailer } from '../sign-in/mailer.js';
 /**
  * The email the owner of this copy of Builtiz gets, once per hold, when Builtiz's own account at a network cannot
  * post (X: out of credit, or its spending limit reached). Builtiz's problem, not a person's: the people whose posts
- * wait see "Waiting on X" and are not emailed. Words follow docs/ui-copy.md. The network's own answer is never in
+ * wait see "Builtiz can't post on X" and are not emailed. Words follow docs/ui-copy.md. The network's own answer is never in
  * the email: the engine logs it when the hold starts (network-router.ts), and the email says where to find it.
  */
 export function heldNetworkEmail(input: { to: string; network: Network; detail: string }): Email {

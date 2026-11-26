@@ -49,14 +49,27 @@ async function holdNetwork(db: Database, networks: Networks, network: SocialAcco
     .returning({ at: heldNetworks.ownerToldAt });
   if (held?.started || toTell) console.log(`[networks] ${network} is held until ${retryAt.toISOString()}. Its answer: ${detail.slice(0, 500)}`);
   if (!toTell?.at || !networks.onHeld) return;
-  // The post waits on this, so a mail server that hangs is not waited on past a few seconds: counted as not sent.
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(false), OWNER_EMAIL_WAIT_MS);
-  });
-  const sent = await Promise.race([networks.onHeld(network, detail).catch(() => false), late]);
-  clearTimeout(timer);
-  if (!sent) await db.update(heldNetworks).set({ ownerToldAt: null }).where(and(eq(heldNetworks.network, network), eq(heldNetworks.ownerToldAt, toTell.at)));
+  const onHeld = networks.onHeld;
+  const toldAt = toTell.at;
+  // Sent beside the post, never waited on: the post's outcome is recorded at once. A send that fails, or that is not
+  // done after a few seconds (a mail server that hangs), gives the claim back, so the next hold tells the owner.
+  const tell = (async () => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), OWNER_EMAIL_WAIT_MS);
+    });
+    const sent = await Promise.race([onHeld(network, detail).catch(() => false), late]);
+    clearTimeout(timer);
+    if (!sent) await db.update(heldNetworks).set({ ownerToldAt: null }).where(and(eq(heldNetworks.network, network), eq(heldNetworks.ownerToldAt, toldAt)));
+  })().catch((error: unknown) => console.error(`[networks] telling the owner about ${network} failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));
+  telling.add(tell);
+  void tell.finally(() => telling.delete(tell));
+}
+
+/** Emails to the owner still being sent: a test (or a shutdown) can wait for them with `ownerTold()`. */
+const telling = new Set<Promise<void>>();
+export async function ownerTold(): Promise<void> {
+  await Promise.all([...telling]);
 }
 
 /**
@@ -178,6 +191,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       const ready = async (key: string) => {
         // A network that builds the post first and asks Builtiz to wait (Threads) gets that wait on its own clock,
         // after the extras and before anything is armed: a crash while waiting means nothing was published.
+        // No `publishWaitSeconds` in its rules: no time to wait, so the post is not sent and is tried again later.
         if (!connector.waitUntilReady) return;
         const waited = AbortSignal.timeout(Math.min(connector.rules.publishWaitSeconds ?? 0, PUBLISH_WAIT_MAX_SECONDS) * 1000);
         const answer = await connector.waitUntilReady(ctx, result.prepared, key, signal ? AbortSignal.any([signal, waited]) : waited);

@@ -1030,7 +1030,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       onChoose={solo ? null : () => (phone ? openRailSheet(null) : setRailMode('choose'))}
       problem={previewProblem}
       solo={solo}
-      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={limitsOf(pressed)[network]} />}
+      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={limitsOf(pressed.filter((account) => !rail.find((one) => one.network === network)?.problem?.accounts.includes(account.id)))[network]} />}
     />
   );
 

@@ -72,17 +72,17 @@ export function openStep(input: {
   return { kind: 'open', key, draftId: exists ? id : null, saved: exists ? saved : null };
 }
 
-/**
- * A network that takes one account per post (X): of its accounts in `next`, only one stays, the one just chosen
- * (not in `before`), else the newest. Answers the set and each network where an account that was on is now off:
- * the one kept and the ones taken off.
- */
+/** A network where an account that was on is now off: the one kept and the ones taken off. */
 export interface Replaced {
   network: SocialNetwork;
   kept: string;
   off: string[];
 }
 
+/**
+ * A network that takes one account per post (X): of its accounts in `next`, only one stays, the one just chosen
+ * (not in `before`), else the newest. Answers the set and each network where an account was replaced.
+ */
 export function keepOnePerPost(next: readonly string[], before: readonly string[], accounts: readonly Choosable[]): { ids: string[]; replaced: Replaced[] } {
   const networkOf = (id: string) => accounts.find((account) => account.id === id)?.network;
   const replaced: Replaced[] = [];

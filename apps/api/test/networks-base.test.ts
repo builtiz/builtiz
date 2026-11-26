@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { heldNetworkEmail } from '../src/networks/held-email.js';
-import { networkRouter } from '../src/networks/network-router.js';
+import { networkRouter, ownerTold } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { readServerApp } from '../src/networks/server-apps.js';
@@ -504,6 +504,8 @@ describe('the engine, for what the three networks need', () => {
     expect(post).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
     expect(post.notBefore!.getTime()).toBeGreaterThan(Date.now() + 50 * 60_000);
     expect(fake.posts).toHaveLength(0);
+    // The owner's email goes beside the post: wait for it before looking.
+    await ownerTold();
     expect(told).toEqual([{ network: 'bluesky', detail: 'answered 402 CreditsDepleted' }]);
     const status = judge(await readSnapshot(handle.db));
     expect(status.status).toBe('failing');
@@ -560,6 +562,8 @@ describe('the engine, for what the three networks need', () => {
     expect(await publishPost(deps, id)).toBe('held');
     expect(await read(id)).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
     expect(await handle.db.select().from(heldNetworks)).toHaveLength(1);
+    // The owner's email goes beside the post: wait for it before looking.
+    await ownerTold();
     expect(told).toEqual([{ network: 'bluesky', detail: 'answered 402 CreditsDepleted' }]);
     expect(judge(await readSnapshot(handle.db)).heldNetworks).toEqual(['bluesky']);
   });
@@ -589,11 +593,17 @@ describe('the engine, for what the three networks need', () => {
     sends = false;
     fake.next('held', 'held', 'held');
     expect(await publishPost(deps, await newPost(row))).toBe('held');
+    // The owner's email goes beside the post: wait for it before looking.
+    await ownerTold();
     expect((await handle.db.select().from(heldNetworks))[0]!.ownerToldAt).toBeNull();
     sends = true;
     expect(await publishPost(deps, await newPost(row))).toBe('held');
+    // The owner's email goes beside the post: wait for it before looking.
+    await ownerTold();
     expect((await handle.db.select().from(heldNetworks))[0]!.ownerToldAt).not.toBeNull();
     expect(await publishPost(deps, await newPost(row))).toBe('held');
+    // The owner's email goes beside the post: wait for it before looking.
+    await ownerTold();
     expect(told).toHaveLength(2);
   });
 

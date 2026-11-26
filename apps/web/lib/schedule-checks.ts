@@ -1,5 +1,5 @@
 /**
- * The check before Schedule, for a network that counts an account's posts (X: link posts a month, posts a day):
+ * The check before Schedule, for a network that counts an account's posts (X: posts with links a month, posts a day):
  * which chosen accounts the API is asked about, and what the rail says of each answer. Plain code with tests
  * (schedule-checks.test.ts); the composer asks once typing has stopped (lib/use-schedule-checks.ts).
  */
