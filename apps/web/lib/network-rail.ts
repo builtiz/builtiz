@@ -366,6 +366,19 @@ export function notGoingWords(networks: readonly SocialNetwork[]): string {
   return networks.length === 1 ? `This post will not go to ${RULES[networks[0]!].name}.` : `This post will not go to ${networksWords(networks.length)}.`;
 }
 
+/**
+ * Said after "Post without it": the networks left out whole, by name; an account left out by its own limit while its
+ * network still posts, by its name.
+ */
+export function withoutWords<T extends RailAccount>(rail: readonly RailNetwork<T>[]): string {
+  const left = leftOutOf(rail);
+  const some = left.filter((one) => one.problem!.accounts.length < one.on);
+  if (some.length === 0) return notGoingWords(left.map((one) => one.network));
+  const names = left.flatMap((one) => (one.problem!.accounts.length < one.on ? one.accounts.filter((chip) => one.problem!.accounts.includes(chip.account.id)).map((chip) => shownName(chip.account)) : [RULES[one.network].name]));
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return `This post will not go to ${list}.`;
+}
+
 /** Told to screen readers when a network is turned on: no message is shown, the mark shows it. */
 export function onWords(network: SocialNetwork, line: string): string {
   return `${RULES[network].name} is on this post. Posting to ${line}.`;

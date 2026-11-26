@@ -25,6 +25,7 @@ import {
   railWidth,
   RAIL_DEFAULT,
   withoutLeftOut,
+  withoutWords,
   foldsRail,
   lineMarks,
   postingLine,
@@ -299,6 +300,7 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(leftOutHeading(1).title).toBe('Left out · 1 account');
     // "Post without it" takes off the short account only.
     expect(withoutLeftOut(['big', 'small', 'li'], marks, {}).chosen).toEqual(['big', 'li']);
+    expect(withoutWords(marks)).toBe('This post will not go to @sam@small.example.');
   });
 
   it('a network that takes one account per post: All and its mark turn on one account, and All is not offered again', () => {

@@ -182,3 +182,19 @@ describe('nothing chosen is said one way', () => {
     }
   });
 });
+
+describe('two servers with different limits', () => {
+  it('the count line names the account whose limit is counted to', async () => {
+    const { shortestNamed, limitLine, counters, limitsOf } = await import('./network-words');
+    const accounts = [
+      { network: 'mastodon' as const, textMax: 1000, handle: 'maya@big.example' },
+      { network: 'mastodon' as const, textMax: 500, handle: 'sam@small.example' },
+    ];
+    const named = shortestNamed(accounts);
+    expect(named).toEqual({ mastodon: '@sam@small.example' });
+    const list = counters(['mastodon'], { text: 'x'.repeat(641), versions: {} }, limitsOf(accounts));
+    expect(limitLine(list, 'shared', named).over).toBe('141 over for @sam@small.example');
+    // One limit for all: said of the network, as before.
+    expect(shortestNamed([accounts[0]!])).toEqual({});
+  });
+});

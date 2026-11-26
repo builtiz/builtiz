@@ -533,7 +533,7 @@ export function CheckDialog({
                   <QuietLink onClick={onSeeFixes}>See the fixes</QuietLink>
                 </span>
               </div>
-              <ul className="grid grid-cols-1 gap-x-4 pb-3 sm:grid-cols-2">
+              <ul className={`grid grid-cols-1 gap-x-4 pb-3 ${plan.left.some((one) => one.who) ? '' : 'sm:grid-cols-2'}`}>
                 {plan.left.map((one) => (
                   <li key={one.network} className="flex h-7 min-w-0 items-center gap-2 text-xs">
                     <NetworkIcon network={one.network as SocialNetwork} className="size-4 flex-none opacity-50" />

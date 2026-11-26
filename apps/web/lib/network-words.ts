@@ -12,6 +12,7 @@
 import type { DraftVersions, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { textCount } from './social-accounts';
+import { shownName } from './shown-name';
 
 type Words = { text: string; versions: DraftVersions };
 
@@ -52,6 +53,21 @@ export function limitsOf(accounts: ReadonlyArray<{ network: PostNetwork; textMax
     limits[network] = Math.min(limits[network] ?? max, max);
   }
   return limits;
+}
+
+/**
+ * Where chosen accounts of one network have different limits (two Mastodon servers), the account whose limit is
+ * counted to, by name: the count line then says it of that account, not the whole network.
+ */
+export function shortestNamed(accounts: ReadonlyArray<{ network: PostNetwork; textMax?: number | null; handle: string; name?: string }>): Partial<Record<PostNetwork, string>> {
+  const named: Partial<Record<PostNetwork, string>> = {};
+  for (const network of new Set(accounts.map((account) => account.network))) {
+    const mine = accounts.filter((account) => account.network === network);
+    const limits = mine.map((account) => account.textMax ?? RULES[network].text.max);
+    if (new Set(limits).size < 2) continue;
+    named[network] = shownName(mine[limits.indexOf(Math.min(...limits))]!);
+  }
+  return named;
 }
 
 /** One counter per network, from that network's own words. `limits`: the chosen accounts' own, where they have one. */
@@ -229,18 +245,18 @@ export const CHOOSE_TO_PREVIEW = 'Choose where this posts to see how it looks th
 export const CHOOSE_NOTHING_SCHEDULED = 'Choose where this posts. Nothing was scheduled.';
 export const CHOOSE_NOTHING_POSTED = 'Choose where this posts. Nothing was posted.';
 
-export function limitLine(list: readonly Counter[], tab: WordsTab): LimitLine {
+export function limitLine(list: readonly Counter[], tab: WordsTab, named: Partial<Record<PostNetwork, string>> = {}): LimitLine {
+  const where = (network: PostNetwork) => (named[network] ? `for ${named[network]}` : `on ${RULES[network].name}`);
   if (list.length === 0) return { over: null, fit: null, quiet: CHOOSE_TO_COUNT };
   const mine = tab === 'shared' ? null : list.find((counter) => counter.network === tab);
   if (mine) {
-    const name = RULES[mine.network].name;
-    return mine.over > 0 ? { over: `${number(mine.over)} over on ${name}`, fit: null, quiet: null } : { over: null, fit: `${number(mine.limit - mine.used)} left on ${name}`, quiet: null };
+    return mine.over > 0 ? { over: `${number(mine.over)} over ${where(mine.network)}`, fit: null, quiet: null } : { over: null, fit: `${number(mine.limit - mine.used)} left ${where(mine.network)}`, quiet: null };
   }
   const overs = list.filter((counter) => counter.over > 0);
-  const over = overs.length === 0 ? null : overs.length === 1 ? `${number(overs[0]!.over)} over on ${RULES[overs[0]!.network].name}` : `Too long for ${overs.length} networks`;
+  const over = overs.length === 0 ? null : overs.length === 1 ? `${number(overs[0]!.over)} over ${where(overs[0]!.network)}` : `Too long for ${overs.length} networks`;
   const fits = list.filter((counter) => !counter.own && counter.over === 0).sort((a, b) => a.limit - a.used - (b.limit - b.used));
   const first = fits[0];
-  const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${RULES[first.network].name} is the shortest` : ` on ${RULES[first.network].name}`}` : null;
+  const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${RULES[first.network].name} is the shortest` : ` ${where(first.network)}`}` : null;
   return { over, fit, quiet: null };
 }
 

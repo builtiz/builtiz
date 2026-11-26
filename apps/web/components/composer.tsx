@@ -39,7 +39,7 @@ import {
 } from '../lib/post-actions';
 import { postRows, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
-import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
+import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
   chooseAll,
   chooseNone,
@@ -65,6 +65,8 @@ import {
   withoutLeftOut,
   type Fix,
   type LastOn,
+  leftOutHeading,
+  withoutWords,
 } from '../lib/network-rail';
 import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
 import { leftOutSentence, placesToCheck, usesWords } from '../lib/schedule-checks';
@@ -232,7 +234,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const limit = firstUse
     ? { over: null, fit: null, quiet: 'Your words are saved as you type.' }
     : ready
-    ? limitLine(counted, activeTab)
+    ? limitLine(counted, activeTab, shortestNamed(pressed))
     : { over: null, fit: null, quiet: social.status === 'failed' ? 'Your words are saved as you type. Scheduling waits until your social accounts load.' : 'Your words are saved as you type.' };
 
   // The rail beside the words: one mark per connected network, the one count, what is left out (lib/network-rail.ts).
@@ -834,7 +836,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const next = withoutLeftOut(targets.choice.chosen(), rail, lastOn.current);
       lastOn.current = next.last;
       setDock(null);
-      chooseWithUndo(next.chosen, notGoingWords(leftOut.map((one) => one.network)));
+      chooseWithUndo(next.chosen, withoutWords(rail));
       requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"]')?.focus());
     },
     onAccount,
@@ -1223,7 +1225,34 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       </div>
     ));
   /** The phone layout's sheet "Where this post goes": the rail without its preview, which has its own button. */
-  const sheetBody = railWaits ?? (solo ? soloHead : networkRail);
+  /**
+   * One network, in the phone layout's sheet: why an account is left out, under its chips, with the fix. Beside the
+   * words the preview says it; the sheet has no preview, and the count line that opened it says "1 left out".
+   */
+  const soloLeftOut =
+    solo && rail[0]!.problem?.leftOut ? (
+      // "See the fixes" puts the keyboard here, on the reason (it has no list to land on).
+      <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs outline-none">
+        <p className="text-not-posted-foreground">{rail[0]!.problem.sentence}</p>
+        {rail[0]!.problem.accounts.length < rail[0]!.on ? (
+          <div>
+            <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={railActions.onPostWithout}>
+              {leftOutHeading(rail[0]!.problem.accounts.length).button}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    ) : null;
+  const sheetBody =
+    railWaits ??
+    (solo ? (
+      <>
+        {soloHead}
+        {soloLeftOut}
+      </>
+    ) : (
+      networkRail
+    ));
   /** The folded rail: one line over the words that opens the sheet (lib/network-rail.ts `postingLine`). */
   const line = postingLine(rail, railPosted);
   /** The list this item is in, for the folded list's button. */
