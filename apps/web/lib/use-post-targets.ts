@@ -7,6 +7,7 @@ import { chosenAccountsSaved, type Snapshot } from './draft-saver';
 import { browserStorage } from './kept-text';
 import { ownedBy } from './owned-work';
 import { createAccountChoice, onePerPostWords, openStep, type AccountChoice } from './post-targets';
+import { shownName } from './shown-name';
 import { say } from './toasts';
 import { theSession } from './session-store';
 import { readLastSet, rememberLastSet } from './social-account-choice';
@@ -18,6 +19,9 @@ import type { SocialAccountsState } from './social-accounts-store';
  * the social accounts in memory. The chips only show `chosen`.
  */
 export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phase' | 'exists' | 'id' | 'socialAccountIds'>, social: SocialAccountsState): { choice: AccountChoice; chosen: string[]; accounts: SocialAccount[] } {
+  /** The accounts as last read, for the names a message says. */
+  const named = useRef(social.accounts);
+  named.current = social.accounts;
   const [choice] = useState(() =>
     createAccountChoice({
       send: async (draftId, ids) => {
@@ -33,7 +37,13 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
       },
       remember: (ids) => void rememberLastSet(browserStorage(), owner, ids),
       // X takes one account per post: a second X account chosen replaces the first, and the screen says so.
-      replaced: (network) => say(onePerPostWords(network), { tone: 'news' }),
+      replaced: ({ network, kept, off }) => {
+        const nameOf = (id: string) => {
+          const account = named.current.find((one) => one.id === id);
+          return account ? shownName(account) : 'the other account';
+        };
+        say(onePerPostWords(network, nameOf(kept), off.map(nameOf).join(', ')), { tone: 'news' });
+      },
     }),
   );
   const chosen = useSyncExternalStore(choice.subscribe, choice.chosen, choice.chosen);

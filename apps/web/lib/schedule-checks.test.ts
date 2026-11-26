@@ -13,9 +13,9 @@ describe('the check before Schedule', () => {
   });
 
   it('says why an account is left out, with the fix, and what a post uses of the allowance', () => {
-    expect(leftOutSentence('x', { problem: 'allowance_used', until: null })).toBe("This month's X link posts are used, so this will not post there. Take the link out, or schedule it for next month.");
-    expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' })).toBe('This X account has no posts left for that day, so this will not post there. Choose another day.');
-    expect(usesWords({ kind: 'link_posts', used: 1, of: 25 })).toBe('Uses 1 of your 25 link posts this month.');
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: null }, '@maya')).toBe('@maya used all its X posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.');
+    expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' }, '@maya')).toBe('@maya has no X posts left for that day, so this will not post there. Choose another day.');
+    expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 })).toBe('This is post 1 of your 25 X posts with links this month.');
   });
 
   it('asks again when the day or time in the bar changes, and not for the same ask', () => {

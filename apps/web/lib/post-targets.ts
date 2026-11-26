@@ -74,11 +74,18 @@ export function openStep(input: {
 
 /**
  * A network that takes one account per post (X): of its accounts in `next`, only one stays, the one just chosen
- * (not in `before`), else the newest. Answers the set and each network where an account was replaced.
+ * (not in `before`), else the newest. Answers the set and each network where an account that was on is now off:
+ * the one kept and the ones taken off.
  */
-export function keepOnePerPost(next: readonly string[], before: readonly string[], accounts: readonly Choosable[]): { ids: string[]; replaced: SocialNetwork[] } {
+export interface Replaced {
+  network: SocialNetwork;
+  kept: string;
+  off: string[];
+}
+
+export function keepOnePerPost(next: readonly string[], before: readonly string[], accounts: readonly Choosable[]): { ids: string[]; replaced: Replaced[] } {
   const networkOf = (id: string) => accounts.find((account) => account.id === id)?.network;
-  const replaced: SocialNetwork[] = [];
+  const replaced: Replaced[] = [];
   let ids = [...next];
   for (const network of new Set(ids.map(networkOf))) {
     if (!network || !RULES[network].onePerPost) continue;
@@ -86,15 +93,16 @@ export function keepOnePerPost(next: readonly string[], before: readonly string[
     if (mine.length < 2) continue;
     const keep = [...mine].reverse().find((id) => !before.includes(id)) ?? mine.at(-1)!;
     ids = ids.filter((id) => networkOf(id) !== network || id === keep);
-    replaced.push(network);
+    // Said only when an account that was on is now off: two asked at once, with none on before, replace nothing.
+    const off = mine.filter((id) => id !== keep && before.includes(id));
+    if (off.length > 0) replaced.push({ network, kept: keep, off });
   }
   return { ids, replaced };
 }
 
-/** Said when a second account on such a network replaced the first. */
-export function onePerPostWords(network: SocialNetwork): string {
-  const name = RULES[network].name;
-  return `${name} takes one account per post, so the other ${name} account is off.`;
+/** Said when a second account on such a network replaced the first: which one the post goes to now, and which not. */
+export function onePerPostWords(network: SocialNetwork, kept: string, off: string): string {
+  return `${RULES[network].name} takes one account per post. This post now goes to ${kept}, not ${off}.`;
 }
 
 /** The set after a chip is pressed: added at the end (the newest choice), or taken away. */
@@ -112,7 +120,7 @@ export interface ChoiceDeps {
   /** Waits before a failed send is tried again by itself. */
   retryAfterMs?: number[];
   /** Told when a choice replaced an account on a network that takes one per post (X), so the screen says so. */
-  replaced?: (network: SocialNetwork) => void;
+  replaced?: (replaced: Replaced) => void;
 }
 
 export interface AccountChoice {
@@ -194,7 +202,7 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
   function choose(asked: string[], remember = true): void {
     const { ids: next, replaced } = keepOnePerPost(asked, chosen, known);
     chosen = next;
-    for (const network of replaced) deps.replaced?.(network);
+    for (const one of replaced) deps.replaced?.(one);
     // An empty set is never remembered: the next new draft starts where the person last chose something.
     if (remember && chosen.length > 0) deps.remember(chosen);
     retries = 0;

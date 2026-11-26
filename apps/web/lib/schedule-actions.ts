@@ -199,14 +199,19 @@ export interface LeftOut {
 /** A post that has started or waits for its time: Schedule leaves its account as it is. A failed post or one on hold is set aside and replaced. */
 const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.state !== 'on_hold';
 
-/** Why an account's words cannot be sent, as its row says it, or null when they fit. */
-function leftReason(account: TargetAccount, draft: { text: string; versions: Snapshot['versions'] }): string | null {
+/**
+ * Why an account's words cannot be sent, as its row says it, or null when they fit. `named`: another chosen account
+ * on its network has another limit, so a limit of its own (a Mastodon server's) is said of the account.
+ */
+function leftReason(account: TargetAccount, draft: { text: string; versions: Snapshot['versions'] }, named = false): string | null {
   const name = RULES[account.network].name;
   const words = wordsFor(account.network, draft);
   if (words.trim() === '') return typeof draft.versions[account.network as SocialNetwork] === 'string' ? `The ${name} version is empty, so this will not post there.` : WRITE_FIRST;
   const over = overLimit(account.network, words, account.textMax);
   if (over <= 0) return account.leftOut ?? null;
-  return `${name} is ${over} ${over === 1 ? 'character' : 'characters'} over, so this will not post there.`;
+  const characters = over === 1 ? 'character' : 'characters';
+  if (named) return `${shownName(account)} on ${name} is ${over} ${characters} over, so this will not post there.`;
+  return `${name} is ${over} ${characters} over, so this will not post there.`;
 }
 
 /** Said when no chosen network has words yet: the empty editor already shows it, so it is said only at a press and to a screen reader. */
@@ -229,7 +234,10 @@ export function whatFits(
       already.push(account);
       continue;
     }
-    const reason = leftReason(account, draft);
+    // Named when another chosen account on its network has a different limit: then the limit is the account's, not the network's.
+    const limitOf = (one: TargetAccount) => one.textMax ?? RULES[one.network].text.max;
+    const named = chosen.some((other) => other.id !== account.id && other.network === account.network && limitOf(other) !== limitOf(account));
+    const reason = leftReason(account, draft, named);
     if (reason) left.push({ account, reason });
     else targets.push(account);
   }

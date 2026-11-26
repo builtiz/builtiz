@@ -36,6 +36,11 @@ export interface NetworkProblem {
   leftOut: boolean;
   /** The whole sentence, as the main button and the left-out list say it. */
   sentence: string;
+  /**
+   * The accounts left out (ids). All of the network's chosen accounts, or only some when a limit is the account's
+   * own (a Mastodon server's text limit, X's count per account): the others still get the post.
+   */
+  accounts: string[];
 }
 
 export interface RailNetwork<T extends RailAccount = RailAccount> {
@@ -57,6 +62,8 @@ export interface RailNetwork<T extends RailAccount = RailAccount> {
   left: number;
   /** Its state in words, after its name: for screen readers and the hint line under the marks. */
   state: string;
+  /** What the post uses of an allowance there, as a sentence ("This is post 1 of your 25 X posts with links this month."). */
+  uses: string | null;
 }
 
 const number = (value: number) => value.toLocaleString('en-US');
@@ -71,26 +78,34 @@ function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: reado
   const free = pressed.filter((chip) => !chip.locked).map((chip) => chip.account);
   if (free.length === 0) return null;
   // The same answer the main button reads, so the rail and the button never disagree.
-  const left = whatFits(free, draft, posts).left.find((row) => row.reason !== WRITE_FIRST);
-  if (left) {
+  const left = whatFits(free, draft, posts).left.filter((row) => row.reason !== WRITE_FIRST);
+  const first = left[0];
+  if (first) {
+    const accounts = left.map((row) => row.account.id);
     const own = typeof draft.versions[network] === 'string';
-    const by = overLimit(network, wordsFor(network, draft), limitsOf(free)[network]);
+    const by = overLimit(network, wordsFor(network, draft), limitsOf(left.map((row) => row.account))[network]);
     // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
-    if (by <= 0 && left.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence: left.reason };
-    return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence: left.reason };
+    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence: first.reason, accounts };
+    return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence: first.reason, accounts };
   }
   if (free.some((account) => account.state === 'needs_reconnecting')) {
-    return { kind: 'reconnect', by: 0, leftOut: false, sentence: `${RULES[network].name} needs reconnecting, so its post will wait on hold until you reconnect.` };
+    return { kind: 'reconnect', by: 0, leftOut: false, sentence: `${RULES[network].name} needs reconnecting, so its post will wait on hold until you reconnect.`, accounts: [] };
   }
   return null;
 }
+
+/** True when only some of a network's chosen accounts are left out: the network still gets the post. */
+export const partly = (one: { on: number; problem: NetworkProblem | null }) => !!one.problem?.leftOut && one.problem.accounts.length < one.on;
 
 const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> = {
   over: (problem) => `${number(problem.by)} over`,
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
-  counted: () => 'None left',
+  counted: () => 'No posts left',
 };
+
+/** The few words of a problem itself ("129 over"), whoever it leaves out. */
+export const problemTag = (problem: NetworkProblem) => TAG[problem.kind](problem);
 
 /** One entry per connected network, in one fixed order, from the chips (lib/post-targets.ts `chipStates`). */
 export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>[], draft: Words, posts: readonly RailPost[] = []): RailNetwork<T>[] {
@@ -102,38 +117,44 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
     const total = accounts.length;
     const problem = on > 0 ? problemOf(network, pressed, draft, posts) : null;
     const own = typeof draft.versions[network] === 'string';
-    // Counted to the shortest limit of its pressed accounts (each Mastodon server sets its own), else the network's.
-    const [count] = counters([network], draft, limitsOf(pressed.map((chip) => chip.account)));
+    // Counted to the shortest limit of the pressed accounts that get the post (each Mastodon server sets its own), else the network's.
+    const goes = pressed.filter((chip) => !problem?.accounts.includes(chip.account.id)).map((chip) => chip.account);
+    const [count] = counters([network], draft, limitsOf(goes.length > 0 ? goes : pressed.map((chip) => chip.account)));
     const left = count!.over > 0 ? -count!.over : count!.limit - count!.used;
-    // What the post uses of an allowance there, said where it is spent (X's link posts).
-    const uses = problem ? null : (pressed.map((chip) => chip.account.uses).find(Boolean) ?? null);
-    const state = on === 0 ? `Off · ${accountsWords(total)}` : stateWords(problem, left, own) + (on < total ? ` · ${on} of ${total} accounts` : '') + (uses ? ` · ${uses}` : '');
-    return { network, accounts, on, total, checked: on === 0 ? 'false' : on < total ? 'mixed' : 'true', problem, tag: problem ? TAG[problem.kind](problem) : null, own, left, state };
+    // What the post uses of an allowance there, said where it is spent (X's posts with links).
+    const uses = goes.map((account) => account.uses).find(Boolean) ?? null;
+    const some = !!problem?.leftOut && problem.accounts.length < on;
+    const tag = !problem ? null : some ? `${number(problem.accounts.length)} left out` : TAG[problem.kind](problem);
+    const state =
+      on === 0
+        ? `Off · ${accountsWords(total)}`
+        : (some ? `${number(left)} left · ${accountsWords(problem!.accounts.length)} left out` : stateWords(problem, left, own)) + (on < total ? (RULES[network].onePerPost && on === 1 ? ` · as ${shownName(goes[0] ?? pressed[0]!.account)}` : ` · ${on} of ${total} accounts`) : '') + (uses && !problem?.leftOut ? ` · ${uses.replace(/\.$/, '')}` : '');
+    return { network, accounts, on, total, checked: on === 0 ? 'false' : on < total ? 'mixed' : 'true', problem, tag, own, left, state, uses };
   });
 }
 
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
-  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? 'none left for it' : 'needs reconnecting';
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? 'no posts left' : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
 
-/** The networks that will get the post: on, and not left out. */
-const going = <T extends RailAccount>(rail: readonly RailNetwork<T>[]) => rail.filter((one) => one.on > 0 && !one.problem?.leftOut);
+/** The accounts that will get the post: pressed, and not left out. */
+const goingAccounts = <T extends RailAccount>(one: RailNetwork<T>) => one.accounts.filter((chip) => chip.pressed && !(one.problem?.leftOut && one.problem.accounts.includes(chip.account.id))).map((chip) => chip.account);
 
-/** The chosen networks the post will not go to, with why. */
+/** The chosen networks with an account the post will not go to, with why. */
 export function leftOutOf<T extends RailAccount>(rail: readonly RailNetwork<T>[]): RailNetwork<T>[] {
   return rail.filter((one) => one.on > 0 && one.problem?.leftOut);
 }
 
 /**
  * The count, once for the whole screen: what will post. `line` is the first line ("2 accounts on 2 networks",
- * "@name on Bluesky", "Nowhere yet"); `leftOut` is how many chosen networks will not get it (the second line).
+ * "@name on Bluesky", "Nowhere yet"); `leftOut` is how many chosen accounts will not get it (the second line).
  */
 export function countLine<T extends RailAccount>(rail: readonly RailNetwork<T>[]): { line: string; leftOut: number } {
   if (rail.length === 0) return { line: 'No social account yet', leftOut: 0 };
-  const nets = going(rail);
-  const accounts = nets.flatMap((one) => one.accounts.filter((chip) => chip.pressed).map((chip) => chip.account));
-  const leftOut = leftOutOf(rail).length;
+  const nets = rail.filter((one) => goingAccounts(one).length > 0);
+  const accounts = nets.flatMap(goingAccounts);
+  const leftOut = leftOutAccounts(rail);
   if (accounts.length === 0) return { line: 'Nowhere yet', leftOut };
   if (accounts.length === 1) return { line: `${shownName(accounts[0]!)} on ${RULES[accounts[0]!.network].name}`, leftOut };
   return { line: `${accountsWords(accounts.length)} on ${nets.length === 1 ? RULES[nets[0]!.network].name : networksWords(nets.length)}`, leftOut };
@@ -167,10 +188,15 @@ export function fixWords(fix: Fix, network: SocialNetwork): string {
 /** Over the left-out list. */
 export function leftOutHeading(count: number): { title: string; line: string; button: string } {
   return {
-    title: `Left out · ${networksWords(count)}`,
-    line: count === 1 ? 'This network is chosen, but this post will not go there.' : 'These networks are chosen, but this post will not go there.',
+    title: `Left out · ${accountsWords(count)}`,
+    line: count === 1 ? 'This account is chosen, but this post will not go to it.' : 'These accounts are chosen, but this post will not go to them.',
     button: count === 1 ? 'Post without it' : 'Post without them',
   };
+}
+
+/** How many chosen accounts are left out, over the whole rail. */
+export function leftOutAccounts<T extends RailAccount>(rail: readonly RailNetwork<T>[]): number {
+  return leftOutOf(rail).reduce((sum, one) => sum + (one.problem?.accounts.length ?? 0), 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -187,6 +213,8 @@ function networkOn<T extends RailAccount>(chosen: readonly string[], one: RailNe
   const can = choosable(one);
   const back = (last[one.network] ?? []).filter((id) => can.includes(id));
   const add = (back.length > 0 ? back : can).filter((id) => !chosen.includes(id));
+  // A network that takes one account per post (X) turns on with one: the one it had last, else its first.
+  if (RULES[one.network].onePerPost) return chosenOf(one, chosen).length > 0 ? [...chosen] : [...chosen, ...add.slice(0, 1)];
   return [...chosen, ...add];
 }
 
@@ -262,9 +290,16 @@ export function marksBetween(count: number, from: number, to: number, columns: n
   return out;
 }
 
-/** "All": every account that can be chosen. */
+/** What "All" adds of a network: every account that can be chosen, or one on a network that takes one per post (X). */
+const allOf = <T extends RailAccount>(one: RailNetwork<T>, chosen: readonly string[]) => {
+  const add = choosable(one).filter((id) => !chosen.includes(id));
+  if (!RULES[one.network].onePerPost) return add;
+  return chosenOf(one, chosen).length > 0 ? [] : add.slice(0, 1);
+};
+
+/** "All": every account that can be chosen (one per post where a network takes one). */
 export function chooseAll<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[]): string[] {
-  return [...chosen, ...rail.flatMap(choosable).filter((id) => !chosen.includes(id))];
+  return [...chosen, ...rail.flatMap((one) => allOf(one, chosen))];
 }
 
 /** "None": nothing chosen, except accounts holding a post of this draft (they stay on, and stay in the set). */
@@ -287,14 +322,17 @@ export function chooseOnly<T extends RailAccount>(chosen: readonly string[], rai
 /** "Post without them": the left-out networks are no longer chosen. */
 export function withoutLeftOut<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[], last: LastOn): { chosen: string[]; last: LastOn } {
   let next = { chosen: [...chosen], last };
-  for (const one of leftOutOf(rail)) next = networkOff(next.chosen, one, next.last);
+  for (const one of leftOutOf(rail)) {
+    // Only some of its accounts are left out: those leave, and the network keeps the rest.
+    if (one.problem!.accounts.length < one.on) next = { ...next, chosen: next.chosen.filter((id) => !one.problem!.accounts.includes(id)) };
+    else next = networkOff(next.chosen, one, next.last);
+  }
   return next;
 }
 
 /** Whether "All" and "None" are offered: All while some account is not chosen; None while something is and there is more than one account. */
 export function allNone<T extends RailAccount>(chosen: readonly string[], rail: readonly RailNetwork<T>[]): { all: boolean; none: boolean } {
-  const can = rail.flatMap(choosable);
-  return { all: can.some((id) => !chosen.includes(id)), none: chosen.length > 0 && rail.reduce((sum, one) => sum + one.total, 0) > 1 };
+  return { all: rail.some((one) => allOf(one, chosen).length > 0), none: chosen.length > 0 && rail.reduce((sum, one) => sum + one.total, 0) > 1 };
 }
 
 /** "All 2 networks": the button says what it turns on (networks with an account it can choose); with one network, its accounts. */

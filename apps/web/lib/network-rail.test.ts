@@ -55,7 +55,7 @@ describe('the marks: one per connected network', () => {
 
   it('a network whose words are too long is left out, in red words under its mark, with the sentence the main button reads', () => {
     const [sky] = rail(['sky', 'li'], 'x'.repeat(312));
-    expect(sky!.problem).toEqual({ kind: 'over', by: 12, leftOut: true, sentence: 'Bluesky is 12 characters over, so this will not post there.' });
+    expect(sky!.problem).toEqual({ kind: 'over', by: 12, leftOut: true, sentence: 'Bluesky is 12 characters over, so this will not post there.', accounts: ['sky'] });
     expect(sky!.tag).toBe('12 over');
     expect(sky!.state).toBe('12 over · 1 of 2 accounts');
   });
@@ -101,7 +101,8 @@ describe('the count: what will post', () => {
 
   it('leaves out the networks that will not get it, and counts them on the second line', () => {
     const marks = rail(['sky', 'sky2', 'li'], 'x'.repeat(400));
-    expect(countLine(marks)).toEqual({ line: '@li on LinkedIn', leftOut: 1 });
+    // Counted in accounts: both Bluesky accounts are left out.
+    expect(countLine(marks)).toEqual({ line: '@li on LinkedIn', leftOut: 2 });
     expect(leftOutOf(marks).map((one) => one.network)).toEqual(['bluesky']);
     expect(leftOutWords(1, false)).toEqual({ words: '1 left out', label: '1 left out. Show why' });
     expect(leftOutWords(2, true).label).toBe('2 left out. Hide why');
@@ -120,8 +121,8 @@ describe('the left-out list', () => {
     expect(fixWords('shared', 'linkedin')).toBe('Use the shared words again');
   });
 
-  it('its heading and its one button speak of one network or several', () => {
-    expect(leftOutHeading(1)).toEqual({ title: 'Left out · 1 network', line: 'This network is chosen, but this post will not go there.', button: 'Post without it' });
+  it('its heading and its one button speak of one account or several', () => {
+    expect(leftOutHeading(1)).toEqual({ title: 'Left out · 1 account', line: 'This account is chosen, but this post will not go to it.', button: 'Post without it' });
     expect(leftOutHeading(2).button).toBe('Post without them');
   });
 
@@ -276,5 +277,36 @@ describe('the All button says what it turns on', () => {
     expect(allWords(rail([], 'hello', {}, [], [SKY, SKY2]))).toBe('All accounts');
     // A network whose only account is disconnected is not one All turns on.
     expect(allWords(rail([], 'hello', {}, [], [SKY, acc('li', 'linkedin', { state: 'disconnected' })]))).toBe('All accounts');
+  });
+});
+
+describe('a limit or a count of its own: one account left out, the network still posts', () => {
+  const BIG = { ...acc('big', 'mastodon', { handle: 'maya@big.example' }), textMax: 1000 };
+  const SMALL = { ...acc('small', 'mastodon', { handle: 'sam@small.example' }), textMax: 500 };
+  const X1 = acc('x1', 'x', { handle: 'maya_builds' });
+  const X2 = acc('x2', 'x', { handle: 'maya_two' });
+  const MANY = [BIG, SMALL, LI, X1, X2];
+
+  it('names the short account, keeps the other, and counts accounts that go', () => {
+    const marks = rail(['big', 'small', 'li'], 'x'.repeat(629), {}, [], MANY);
+    const mastodon = marks.find((one) => one.network === 'mastodon')!;
+    expect(mastodon.problem).toMatchObject({ kind: 'over', by: 129, leftOut: true, accounts: ['small'] });
+    expect(mastodon.problem!.sentence).toBe('@sam@small.example on Mastodon is 129 characters over, so this will not post there.');
+    expect(mastodon.tag).toBe('1 left out');
+    // Counted to the account that gets the post, not the shorter one left out.
+    expect(mastodon.left).toBe(371);
+    expect(countLine(marks)).toEqual({ line: '2 accounts on 2 networks', leftOut: 1 });
+    expect(leftOutHeading(1).title).toBe('Left out · 1 account');
+    // "Post without it" takes off the short account only.
+    expect(withoutLeftOut(['big', 'small', 'li'], marks, {}).chosen).toEqual(['big', 'li']);
+  });
+
+  it('a network that takes one account per post: All and its mark turn on one account, and All is not offered again', () => {
+    const marks = rail(['li'], 'hi', {}, [], MANY);
+    const all = chooseAll(['li'], marks);
+    expect(all.filter((id) => id.startsWith('x'))).toEqual(['x1']);
+    expect(allNone(all, rail(all, 'hi', {}, [], MANY)).all).toBe(false);
+    expect(pressNetwork(['li'], marks, 'x', {}).chosen).toEqual(['li', 'x1']);
+    expect(rail(['x1'], 'hi', {}, [], MANY).find((one) => one.network === 'x')!.state).toBe('278 left · as @maya_builds');
   });
 });

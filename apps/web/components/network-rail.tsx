@@ -465,6 +465,8 @@ function Mark({
   onHint: (hint: string | null) => void;
 }) {
   const name = RULES[one.network].name;
+  /** On a network that takes one account per post (X), the one account it posts as: the badge offers a change, not a choice of several. */
+  const single = RULES[one.network].onePerPost && one.on === 1 ? shownName(one.accounts.find((chip) => chip.pressed)!.account) : null;
   const on = painted ?? one.on > 0;
   const red = on && painted === undefined && !!one.problem;
   const hint = `${name} · ${one.state}`;
@@ -523,9 +525,9 @@ function Mark({
           type="button"
           tabIndex={-1}
           aria-expanded={open}
-          aria-label={`${name}: ${one.on} of ${one.total} accounts are on. Choose accounts`}
+          aria-label={single ? `${name}: posting as ${single}. Change account` : `${name}: ${one.on} of ${one.total} accounts are on. Choose accounts`}
           onClick={onCount}
-          onPointerEnter={() => onHint(`${name} · ${one.on} of ${one.total} accounts are on. Press to choose accounts.`)}
+          onPointerEnter={() => onHint(single ? `${name} takes one account per post. Press to change the account.` : `${name} · ${one.on} of ${one.total} accounts are on. Press to choose accounts.`)}
           // In the tile's corner, clear of the mark: 24 px with a mouse; on touch 32 px, reaching out no further than
           // the 8 px gap, so a tap on the mark itself still turns the network on or off and never lands on the next.
           className="absolute -top-1.5 -right-1.5 z-10 flex h-6 min-w-7 items-center justify-center outline-none pointer-coarse:after:absolute pointer-coarse:after:-top-0.5 pointer-coarse:after:-right-0.5 pointer-coarse:after:size-8 pointer-coarse:after:content-['']"

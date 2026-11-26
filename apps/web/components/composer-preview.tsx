@@ -18,8 +18,8 @@ export type { PreviewItem } from './previews';
  * The card a network shows under the first link in its words: picture, site and title, read once typing has
  * stopped and kept per address (lib/link-card.ts). Nothing while there is no card, or none yet.
  */
-export function LinkCard({ network, words }: { network: PostNetwork; words: string }) {
-  const card = useLinkPreview(cardLink(network, words));
+export function LinkCard({ network, words, textMax }: { network: PostNetwork; words: string; textMax?: number | null }) {
+  const card = useLinkPreview(cardLink(network, words, textMax));
   if (!card) return null;
   return (
     <div className="mt-1 overflow-hidden rounded-lg border bg-card" data-link-card>
@@ -78,7 +78,11 @@ export function PostPreviews({
 }) {
   const [frame, setFrame] = useState<Frame>('computer');
   const nets = rail.filter((one) => one.on > 0 && items.some((item) => item.network === one.network));
-  const first = (network: SocialNetwork) => items.find((item) => item.network === network)!;
+  // A network's preview is of an account that gets the post, when one does: one left out by its own limit is not shown.
+  const first = (network: SocialNetwork) => {
+    const out = nets.find((one) => one.network === network)?.problem?.accounts ?? [];
+    return items.find((item) => item.network === network && !out.includes(item.key)) ?? items.find((item) => item.network === network)!;
+  };
   if (nets.length === 0) {
     return (
       <div className="flex flex-col items-center gap-3 px-6 py-12 text-center text-ink-secondary">

@@ -316,15 +316,15 @@ describe('one account per post (X)', () => {
   ];
 
   it('keeps the X account just chosen and takes the other off; other networks keep every account', () => {
-    expect(keepOnePerPost(['x1', 'b1', 'x2'], ['x1', 'b1'], accounts)).toEqual({ ids: ['b1', 'x2'], replaced: ['x'] });
+    expect(keepOnePerPost(['x1', 'b1', 'x2'], ['x1', 'b1'], accounts)).toEqual({ ids: ['b1', 'x2'], replaced: [{ network: 'x', kept: 'x2', off: ['x1'] }] });
     expect(keepOnePerPost(['b1', 'b2', 'x1'], ['b1'], accounts)).toEqual({ ids: ['b1', 'b2', 'x1'], replaced: [] });
     // A whole network at once (both X accounts new): the newest stays.
-    expect(keepOnePerPost(['x1', 'x2'], [], accounts)).toEqual({ ids: ['x2'], replaced: ['x'] });
+    expect(keepOnePerPost(['x1', 'x2'], [], accounts)).toEqual({ ids: ['x2'], replaced: [] });
   });
 
   it('the choice says so once, and sends one X account', () => {
     const told: string[] = [];
-    const choice = createAccountChoice({ send: async () => undefined, remember: () => undefined, replaced: (network) => void told.push(network) });
+    const choice = createAccountChoice({ send: async () => undefined, remember: () => undefined, replaced: ({ network }) => void told.push(network) });
     choice.open({ draftId: null, saved: null, last: ['b1'], accounts });
     expect(choice.chosen()).toEqual(['b1']);
     choice.toggle('x1');
@@ -334,6 +334,6 @@ describe('one account per post (X)', () => {
     // A new draft whose starting set holds both X accounts starts on one.
     choice.open({ draftId: null, saved: null, last: ['x1', 'x2'], accounts });
     expect(choice.chosen()).toEqual(['x2']);
-    expect(onePerPostWords('x')).toBe('X takes one account per post, so the other X account is off.');
+    expect(onePerPostWords('x', '@maya_two', '@maya_builds')).toBe('X takes one account per post. This post now goes to @maya_two, not @maya_builds.');
   });
 });

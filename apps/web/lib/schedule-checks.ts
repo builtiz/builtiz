@@ -15,16 +15,16 @@ export function placesToCheck(
   return chosen.filter((account) => account.state === 'connected' && counted.includes(account.network)).map((account) => ({ socialAccountId: account.id, text: wordsOf(account.network) }));
 }
 
-/** Why an account is left out, as its row and the main button say it: the fact and the fix. */
-export function leftOutSentence(network: SocialNetwork, leftOut: NonNullable<PlaceCheck['leftOut']>): string {
+/** Why an account is left out, as its row and the main button say it: the fact, naming the account, and the fix. */
+export function leftOutSentence(network: SocialNetwork, leftOut: NonNullable<PlaceCheck['leftOut']>, account: string): string {
   const name = RULES[network].name;
-  if (leftOut.problem === 'allowance_used') return `This month's ${name} link posts are used, so this will not post there. Take the link out, or schedule it for next month.`;
-  return `This ${name} account has no posts left for that day, so this will not post there. Choose another day.`;
+  if (leftOut.problem === 'allowance_used') return `${account} used all its ${name} posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.`;
+  return `${account} has no ${name} posts left for that day, so this will not post there. Choose another day.`;
 }
 
-/** What a post uses of an allowance, shown where it is spent: "Uses 1 of your 25 link posts this month." */
-export function usesWords(uses: NonNullable<PlaceCheck['uses']>): string {
-  return `Uses ${uses.used} of your ${uses.of} link posts this month.`;
+/** What a post uses of an allowance, shown where it is spent: "This is post 1 of your 25 X posts with links this month." */
+export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['uses']>): string {
+  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links this month.`;
 }
 
 /**

@@ -186,6 +186,8 @@ export function ScheduleBar({
   chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
   const shownAt = fields.refusal ? null : fields.at;
   useEffect(() => onTimeShown?.(shownAt), [onTimeShown, shownAt]);
+  // Gone from the pane (Update post done, the post opened as posted): the check asks about the post's own time again.
+  useEffect(() => () => onTimeShown?.(null), [onTimeShown]);
   const waiting = fields.shown === null;
   const shown = fields.shown ?? { date: '', time: '' };
   const pending = unappliedWords({ words: !!post && wordsChanged, time: fields.timeChanged });
@@ -279,7 +281,8 @@ export function ScheduleBar({
           />
         </div>
         <p id={linesId} className={LINES}>
-          <span className="max-w-full truncate font-medium text-ink-secondary">{first}</span>
+          {/* A reason nothing can be sent wraps, never cut: it holds the fix. The day line stays one line. */}
+          <span className={`max-w-full font-medium text-ink-secondary ${(looksBlocked && unusable !== scheduleLabel) || fields.refusal ? '' : 'truncate'}`}>{first}</span>
           {second ? <span className="max-w-full text-ink-secondary @min-compose-split/compose:truncate">{second}</span> : null}
         </p>
         <div className={BUTTONS}>
@@ -471,7 +474,7 @@ export function CheckDialog({
 }) {
   const now = useNow();
   const words = checkWords(plan, at, zone, now);
-  const heading = leftOutHeading(plan.left.length);
+  const heading = leftOutHeading(plan.left.reduce((sum, one) => sum + one.count, 0));
   const keys = checkKeys(plan);
   return (
     <Dialog open={open} onOpenChange={(next) => (next || busy ? undefined : onClose())}>
@@ -534,7 +537,7 @@ export function CheckDialog({
                 {plan.left.map((one) => (
                   <li key={one.network} className="flex h-7 min-w-0 items-center gap-2 text-xs">
                     <NetworkIcon network={one.network as SocialNetwork} className="size-4 flex-none opacity-50" />
-                    <span className="truncate text-ink-secondary">{RULES[one.network].name}</span>
+                    <span className="truncate text-ink-secondary">{one.who ? `${RULES[one.network].name} · ${one.who}` : RULES[one.network].name}</span>
                     <span className="ml-auto flex-none font-medium text-not-posted-foreground">{one.tag}</span>
                   </li>
                 ))}

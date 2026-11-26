@@ -470,8 +470,8 @@ describe('a post waiting on Builtiz\'s own account at its network', () => {
   it('says plainly that it waits, that nothing is for the person to do, and posts once it can', () => {
     const post = { state: 'scheduled' as const, network: 'x' as const, problem: 'held_by_builtiz' as const, socialAccount: null };
     expect(waitsForNetwork(post)).toBe(true);
-    expect(rowNote(post)).toBe('Waiting on X');
-    expect(postLine({ ...post, publishAt: '2026-11-26T10:00:00Z', url: null } as never).words).toBe("Waiting on X. Builtiz can't post on X right now and is fixing it. This posts once it can.");
+    expect(rowNote(post)).toBe("Builtiz can't post on X");
+    expect(postLine({ ...post, publishAt: '2026-11-26T10:00:00Z', url: null } as never).words).toBe("Builtiz can't post on X right now. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.");
   });
 });
 

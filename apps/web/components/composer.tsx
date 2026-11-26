@@ -68,6 +68,7 @@ import {
 } from '../lib/network-rail';
 import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
 import { leftOutSentence, placesToCheck, usesWords } from '../lib/schedule-checks';
+import { shownName } from '../lib/shown-name';
 import { useScheduleChecks } from '../lib/use-schedule-checks';
 import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForReconnect } from '../lib/social-accounts';
@@ -187,7 +188,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         ? social.accounts
         : social.accounts.map((account) => {
             const check = checks.get(account.id);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut) : null, uses: check.uses ? usesWords(check.uses) : null } : account;
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account)) : null, uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
           }),
     [checks, social.accounts],
   );
@@ -249,6 +250,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const anchor = useRef<SocialNetwork | null>(null);
   /** Told to screen readers when no message is shown (a network turned on). */
   const [railSaid, setRailSaid] = useState('');
+  // A check's answer that newly leaves a chosen account out is said once to screen readers; the same answer again stays quiet.
+  const checkSaid = useRef<readonly string[]>([]);
+  useEffect(() => {
+    const now = (accounts as readonly TargetAccount[]).filter((account) => targets.chosen.includes(account.id) && account.leftOut).map((account) => account.leftOut!);
+    const fresh = now.filter((sentence) => !checkSaid.current.includes(sentence));
+    checkSaid.current = now;
+    if (fresh.length > 0) setRailSaid(fresh.join(' '));
+  }, [accounts, targets.chosen]);
   const railToast = useId();
   useEffect(() => () => void toast.dismiss(railToast), [railToast]);
   /** The count line a set of chosen ids would show. */
@@ -847,8 +856,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     setDock({ kind: 'left-out' });
     // In the phone layout the list is in the sheet: it opens with the keyboard on the list.
     if (phone) return openRailSheet('[data-left-out-close]');
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-left-out-close]')?.focus());
-  }, [openRailSheet, phone]);
+    requestAnimationFrame(() => {
+      const list = document.querySelector<HTMLElement>('[data-left-out-close]');
+      if (list) return list.focus();
+      // One network connected: there is no list, the reason shows over the words. The keyboard goes to the words.
+      document.getElementById(wordsPaneId)?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus();
+    });
+  }, [openRailSheet, phone, wordsPaneId]);
   const sheetNow = useRef(sheet);
   sheetNow.current = sheet;
 
@@ -1014,7 +1028,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       onChoose={solo ? null : () => (phone ? openRailSheet(null) : setRailMode('choose'))}
       problem={previewProblem}
       solo={solo}
-      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} />}
+      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={limitsOf(pressed)[network]} />}
     />
   );
 
@@ -1053,7 +1067,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             key={`${activeTab} ${draft.textReplacements}`}
             initialText={shownWords}
             onChange={changeWords}
-            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words)}
+            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words, limitsOf(pressed))}
             placeholder="Write what you want to say."
             labelledBy={textId}
             describedBy={countId}

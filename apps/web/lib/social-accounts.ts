@@ -346,10 +346,11 @@ export interface TextCount {
 let segmenter: Intl.Segmenter | undefined;
 
 /** The count under the text, by the network's own rules, so the count a person sees is the one that is enforced. */
-export function textCount(network: PostNetwork, text: string): TextCount {
-  const { max, count } = RULES[network].text;
+export function textCount(network: PostNetwork, text: string, textMax?: number | null): TextCount {
+  const { count } = RULES[network].text;
+  const max = textMax ?? RULES[network].text.max;
   const used = countText(network, text);
-  const over = overLimit(network, text);
+  const over = overLimit(network, text, max);
   // Plain text counts the same in every unit: the editor marks from the limit itself.
   if (used === text.length) return { used, max, over, markFrom: max };
   // Under the limit: the mark sits as many characters past the end as are left.
@@ -493,7 +494,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   }
   if (post.state === 'scheduled') {
     // Builtiz's own problem, not the person's: nothing for them to do, and nothing was posted twice.
-    if (post.problem === 'held_by_builtiz') return { ...none, words: `Waiting on ${name}. Builtiz can't post on ${name} right now and is fixing it. This posts once it can.` };
+    if (post.problem === 'held_by_builtiz') return { ...none, words: `Builtiz can't post on ${name} right now. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` };
     return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Builtiz will post this as soon as ${name} allows.` } : none;
   }
   if (unclear(post)) {
@@ -522,7 +523,7 @@ const REMOVED_ACCOUNT_LINE = "This post's social account was removed. Nothing wa
 export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAccount' | 'problem'>): string | null {
   if (post.state === 'failed') return 'Nothing was posted.';
   if (unclear(post)) return `Check ${RULES[post.network].name}`;
-  if (post.state === 'scheduled' && post.problem === 'held_by_builtiz') return `Waiting on ${RULES[post.network].name}`;
+  if (post.state === 'scheduled' && post.problem === 'held_by_builtiz') return `Builtiz can't post on ${RULES[post.network].name}`;
   if (waitsForNetwork(post)) return `Waiting for ${RULES[post.network].name}`;
   if (post.state !== 'on_hold') return null;
   const account = post.socialAccount;

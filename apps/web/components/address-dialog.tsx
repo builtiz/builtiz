@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -26,6 +26,16 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
   const [problem, setProblem] = useState<FormProblem | 'no_address' | null>(null);
   const [problemTyped, setProblemTyped] = useState('');
   const [waiting, setWaiting] = useState(false);
+  /** Each refused Continue: the problem's line is drawn again, so a screen reader says it again even when it is the same. */
+  const [refusals, setRefusals] = useState(0);
+  // Back from the server's page, a browser may show this page from its memory, as it was: the wait is over.
+  useEffect(() => {
+    const back = (event: PageTransitionEvent) => {
+      if (event.persisted) setWaiting(false);
+    };
+    window.addEventListener('pageshow', back);
+    return () => window.removeEventListener('pageshow', back);
+  }, []);
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
   const hintId = useId();
@@ -37,6 +47,7 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
     if (!address) {
       setProblem(typed.trim() === '' ? 'no_address' : 'address_shape');
       setProblemTyped(typed);
+      setRefusals((count) => count + 1);
       field.current?.focus();
       return;
     }
@@ -47,16 +58,18 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
       if ('refused' in answer) {
         setProblem(answer.refused);
         setProblemTyped(typed);
+        setRefusals((count) => count + 1);
         setWaiting(false);
         field.current?.focus();
         return;
       }
       window.location.assign(answer.address);
-      // The page is leaving; back from the server, the page is new or shown as it was, with the form closed.
+      // The page is leaving; back from the server, the page is new, or shown as it was and `pageshow` ends the wait.
       setTimeout(() => setWaiting(false), 10_000);
     } catch {
       setProblem('other');
       setProblemTyped(typed);
+      setRefusals((count) => count + 1);
       setWaiting(false);
       field.current?.focus();
     }
@@ -72,10 +85,13 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
           field.current?.focus();
         }}
         onCloseAutoFocus={(event) => {
+          // Back to the button that opened the form; when that is gone, to the pane's main button, or to the place itself.
           const opener = asked.opener?.isConnected ? asked.opener : null;
-          if (!opener) return;
+          const to = opener ?? document.querySelector<HTMLElement>('[data-main-action]') ?? document.querySelector<HTMLElement>('[data-accounts-list]') ?? document.querySelector<HTMLElement>('main h1');
+          if (!to) return;
           event.preventDefault();
-          opener.focus();
+          if (to instanceof HTMLHeadingElement) to.tabIndex = -1;
+          to.focus();
         }}
       >
         <div className="flex flex-col gap-1.5 pr-8 pointer-coarse:pr-12">
@@ -93,7 +109,7 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
                   value={typed}
                   readOnly={waiting}
                   placeholder={words.example}
-                  autoComplete="username"
+                  autoComplete="off"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -104,7 +120,7 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
                   onChange={(event) => setTyped(event.target.value)}
                 />
                 {problem ? (
-                  <p id={problemId} role="alert" className="mt-1.5 text-body text-not-posted-foreground">
+                  <p key={refusals} id={problemId} role="alert" className="mt-1.5 text-body text-not-posted-foreground">
                     {addressProblemWords(network, problem, problemTyped)}
                   </p>
                 ) : null}

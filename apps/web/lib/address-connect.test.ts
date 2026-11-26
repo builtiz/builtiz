@@ -9,15 +9,18 @@ describe('a Mastodon address', () => {
   });
 
   it('is refused when it lacks a part', () => {
-    for (const typed of ['', 'maya', '@maya', 'mastodon.social', '@maya@', '@maya@localhost', 'maya@@mastodon.social', 'https://mastodon.social/@maya']) expect(readAddress(typed)).toBeNull();
+    for (const typed of ['', 'maya', '@maya', 'mastodon.social', '@maya@', '@maya@localhost', 'maya@@mastodon.social']) expect(readAddress(typed)).toBeNull();
+    // A copied profile link is read as the address it shows.
+    expect(readAddress('https://Mastodon.Social/@maya/')).toBe('@maya@mastodon.social');
+    expect(readAddress('https://mastodon.social/@maya/123')).toBeNull();
   });
 
   it('says what to type, where it goes, and each problem in a whole sentence', () => {
-    expect(addressWords('mastodon')).toEqual({ title: 'Connect Mastodon', label: 'Your Mastodon address', example: '@name@mastodon.social', button: 'Continue', going: 'Opening your Mastodon sign-in…' });
-    expect(addressHint('mastodon')).toBe('Builtiz opens the sign-in page where your Mastodon account lives. You allow posting there and come back here.');
+    expect(addressWords('mastodon')).toEqual({ title: 'Connect Mastodon', label: 'Your Mastodon address', example: '@name@mastodon.social', button: 'Continue', going: 'Opening Mastodon…' });
+    expect(addressHint('mastodon')).toBe('It looks like @name@mastodon.social. Builtiz opens the sign-in page for your Mastodon account. You allow posting there, then return here.');
     expect(addressProblemWords('mastodon', 'no_address', '')).toBe('Enter your Mastodon address, like @name@mastodon.social.');
     expect(addressProblemWords('mastodon', 'address_shape', 'maya')).toBe('That is not a Mastodon address. Write it with both parts, like @name@mastodon.social.');
     expect(addressProblemWords('mastodon', 'address_not_found', 'nobody@one.example')).toBe("Builtiz couldn't find @nobody@one.example. Check the spelling of both parts.");
-    expect(addressProblemWords('mastodon', 'network_unreachable', '@maya@down.example')).toBe("Builtiz couldn't reach down.example. Check the part after the second @, or try again in 1 minute.");
+    expect(addressProblemWords('mastodon', 'network_unreachable', '@maya@down.example')).toBe("Builtiz couldn't reach down.example. Check the part after the last @, or try again in 1 minute.");
   });
 });

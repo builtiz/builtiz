@@ -76,7 +76,7 @@ describe('the check before Schedule and Post now', () => {
     const plan = checkPlan([SKY, SKY2], rail(['sky', 'sky2', 'li'], 'x'.repeat(310)));
     // 310 characters: over on Bluesky (300), fine on LinkedIn; here only Bluesky is sent, to show the grouping.
     expect(plan.goes.map((one) => [one.network, one.accounts.map((a) => a.id)])).toEqual([['bluesky', ['sky', 'sky2']]]);
-    expect(plan.left).toEqual([{ network: 'bluesky', tag: '10 over' }]);
+    expect(plan.left).toEqual([{ network: 'bluesky', tag: '10 over', who: null, count: 2 }]);
     expect(plan.accounts).toBe(2);
   });
 
@@ -227,7 +227,7 @@ describe('where the check puts the keyboard', () => {
     expect(checkKeys({ left: [] })).toEqual({ startOn: 'go', shortcutConfirms: true });
   });
   it('on "See the fixes", and the shortcut never confirms, when a network is left out', () => {
-    expect(checkKeys({ left: [{ network: 'linkedin', tag: '12 over' }] })).toEqual({ startOn: 'fixes', shortcutConfirms: false });
+    expect(checkKeys({ left: [{ network: 'linkedin', tag: '12 over', who: null, count: 1 }] })).toEqual({ startOn: 'fixes', shortcutConfirms: false });
   });
 });
 

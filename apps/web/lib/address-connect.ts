@@ -8,11 +8,15 @@ import type { FormProblem } from './social-accounts';
 
 /** An address as a person types it: `@name@mastodon.social`, the first @ optional. */
 const ADDRESS = /^@?([A-Za-z0-9_.-]{1,64})@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$/;
+/** A profile link, the thing most often copied: `https://mastodon.social/@name` (a slash at the end allowed). */
+const PROFILE = /^https?:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\/@([A-Za-z0-9_.-]{1,64})\/?$/;
 
 /** The address as Builtiz sends it (`@name@server`, no spaces), or null when it has not that shape. */
 export function readAddress(typed: string): string | null {
   const match = ADDRESS.exec(typed.trim());
-  return match ? `@${match[1]}@${match[2]!.toLowerCase()}` : null;
+  if (match) return `@${match[1]}@${match[2]!.toLowerCase()}`;
+  const link = PROFILE.exec(typed.trim());
+  return link ? `@${link[2]}@${link[1]!.toLowerCase()}` : null;
 }
 
 /** The dialog's words for a network: title, label, example and the button. */
@@ -23,14 +27,14 @@ export function addressWords(network: PostNetwork): { title: string; label: stri
     label: `Your ${name} address`,
     example: network === 'mastodon' ? '@name@mastodon.social' : '@name@example.social',
     button: 'Continue',
-    going: `Opening your ${name} sign-in…`,
+    going: `Opening ${name}…`,
   };
 }
 
 /** The line under the field: what happens after Continue. */
 export function addressHint(network: PostNetwork): string {
   const name = RULES[network].name;
-  return `Builtiz opens the sign-in page where your ${name} account lives. You allow posting there and come back here.`;
+  return `It looks like ${addressWords(network).example}. Builtiz opens the sign-in page for your ${name} account. You allow posting there, then return here.`;
 }
 
 /** Why the address could not be used: checked before sending, or as the API answered. */
@@ -45,12 +49,12 @@ export function addressProblemWords(network: PostNetwork, problem: FormProblem |
     case 'address_not_found':
       return `Builtiz couldn't find ${readAddress(typed) ?? typed.trim()}. Check the spelling of both parts.`;
     case 'network_unreachable':
-      return `Builtiz couldn't reach ${readAddress(typed)?.split('@')[2] ?? 'that address'}. Check the part after the second @, or try again in 1 minute.`;
+      return `Builtiz couldn't reach ${readAddress(typed)?.split('@')[2] ?? 'that address'}. Check the part after the last @, or try again in 1 minute.`;
     case 'too_many_tries':
       return 'That was too many tries. Try again in 5 minutes.';
     case 'turned_off':
       return 'Social accounts are not turned on for this copy of Builtiz. Nothing was connected.';
     default:
-      return `Builtiz couldn't open ${name}. Nothing was connected. Try again in 1 minute.`;
+      return `Builtiz couldn't reach ${name}. Nothing was connected. Try again in 1 minute.`;
   }
 }

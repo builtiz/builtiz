@@ -10,22 +10,22 @@ const ASK_AFTER_MS = 700;
 
 /**
  * Asks the API, once typing has stopped, whether each chosen account of a network that counts its posts (X) can
- * take this post (lib/schedule-checks.ts says which). Answers what it last heard, by account. A failed ask answers
- * nothing: Schedule asks again itself, and says so if one is past its limit.
+ * take this post (lib/schedule-checks.ts says which). Answers what it last heard, by account. After a change of
+ * the accounts or the day it answers nothing until the new answer, so an answer about another day never leaves an
+ * account out; while only the words change it keeps the last answer, so the rail does not flicker as one types. A failed ask answers nothing: Schedule asks again itself, and says so if one is past
+ * its limit.
  */
 export function useScheduleChecks(input: { draftId: string | null; places: ReadonlyArray<{ socialAccountId: string; text: string }>; publishAt: number; owner: string | null }): ReadonlyMap<string, PlaceCheck> {
-  const [answers, setAnswers] = useState<ReadonlyMap<string, PlaceCheck>>(new Map());
+  const [heard, setHeard] = useState<{ scope: string; answers: ReadonlyMap<string, PlaceCheck> } | null>(null);
   const key = checkKey(input.draftId, input.places, input.publishAt);
+  const scope = checkKey(input.draftId, input.places.map((place) => ({ socialAccountId: place.socialAccountId, text: '' })), input.publishAt);
   useEffect(() => {
-    if (!key || !input.draftId) {
-      setAnswers((now) => (now.size === 0 ? now : new Map()));
-      return;
-    }
+    if (!key || !input.draftId) return;
     let stale = false;
     const timer = setTimeout(() => {
       checkPlaces(input.draftId!, input.places, new Date(input.publishAt), input.owner).then(
         (answer) => {
-          if (!stale) setAnswers(new Map(answer.places.map((place) => [place.socialAccountId, place])));
+          if (!stale) setHeard({ scope: scope!, answers: new Map(answer.places.map((place) => [place.socialAccountId, place])) });
         },
         () => undefined,
       );
@@ -37,5 +37,7 @@ export function useScheduleChecks(input: { draftId: string | null; places: Reado
     // The key holds everything asked about.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  return answers;
+  return key && heard && heard.scope === scope ? heard.answers : NONE;
 }
+
+const NONE: ReadonlyMap<string, PlaceCheck> = new Map();

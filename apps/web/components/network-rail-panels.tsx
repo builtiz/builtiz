@@ -114,6 +114,8 @@ export function AccountsPanel({
           </p>
         )}
       </div>
+      {/* What Schedule spends there, in view on a phone too, not only in a hover hint. */}
+      {isOn && one.uses ? <p className="text-xs text-ink-secondary">{one.uses}</p> : null}
       {isOn ? (
         <p className="text-xs">
           <QuietLink onClick={() => actions.onSeePreview(one.network)}>{`See how it looks on ${name}`}</QuietLink>
@@ -166,7 +168,7 @@ export function LeftOutPanel({
   onFix: PanelActions['onFix'];
 }) {
   if (left.length === 0) return <p className="px-4 py-3 text-xs text-muted-foreground">Nothing is left out now.</p>;
-  const words = leftOutHeading(left.length);
+  const words = leftOutHeading(left.reduce((sum, one) => sum + (one.problem?.accounts.length ?? 0), 0));
   return (
     <div className="flex flex-col px-4 pt-2 pb-3" role="group" aria-label={words.title}>
       <div className="flex items-center gap-2">

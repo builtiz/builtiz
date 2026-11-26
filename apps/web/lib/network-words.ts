@@ -178,13 +178,13 @@ export type WordsTab = 'shared' | SocialNetwork;
 /**
  * Where the editor starts marking text past a limit, in the editor's own units: on a network's tab, that network's
  * limit; on the shared words, the smallest limit of the networks that post them (the test network when none is
- * chosen). Words no chosen network posts are not marked.
+ * chosen). Words no chosen network posts are not marked. `limits`: the chosen accounts' own limits (`limitsOf`).
  */
-export function markFrom(tab: WordsTab, networks: readonly PostNetwork[], draft: Words): number {
-  if (tab !== 'shared') return textCount(tab, wordsFor(tab, draft)).markFrom;
+export function markFrom(tab: WordsTab, networks: readonly PostNetwork[], draft: Words, limits: Limits = {}): number {
+  if (tab !== 'shared') return textCount(tab, wordsFor(tab, draft), limits[tab]).markFrom;
   const sharing = networks.length === 0 ? (['test'] as PostNetwork[]) : networks.filter((network) => !isSocial(network) || typeof draft.versions[network] !== 'string');
   if (sharing.length === 0) return Number.MAX_SAFE_INTEGER;
-  return Math.min(...sharing.map((network) => textCount(network, draft.text).markFrom));
+  return Math.min(...sharing.map((network) => textCount(network, draft.text, limits[network]).markFrom));
 }
 
 /** The tabs over the words: "Shared words", then each chosen network that has words of its own. */

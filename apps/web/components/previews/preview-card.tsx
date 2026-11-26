@@ -16,7 +16,7 @@ import { AccountPicture } from '../account-picture';
 export interface PreviewItem {
   key: string;
   network: PostNetwork;
-  account: Pick<SocialAccount, 'handle' | 'name' | 'avatarUrl'> | null;
+  account: (Pick<SocialAccount, 'handle' | 'name' | 'avatarUrl'> & { id?: string; textMax?: number | null }) | null;
   /** The words this network posts (its own, else the shared words; once posted, the words that went). */
   words: string;
 }
@@ -44,7 +44,7 @@ function Marked({ text }: { text: string }) {
  * them). The rules are plain code (lib/network-words.ts `previewOf`). `extra`: stage B's link card goes here.
  */
 export function PreviewCard({ item, extra }: { item: PreviewItem; extra?: ReactNode }) {
-  const preview = previewOf(item.network, item.words);
+  const preview = previewOf(item.network, item.words, item.account?.textMax);
   const network = RULES[item.network].name;
   return (
     <article aria-label={`${network} preview`} className="flex min-w-0 gap-3 rounded-[10px] border bg-card p-3">
