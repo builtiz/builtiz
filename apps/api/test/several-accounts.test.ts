@@ -122,7 +122,7 @@ describe('a draft for several accounts', () => {
   it('refuses a version it cannot keep, in plain words, and saves nothing', async () => {
     const person = await api.person();
     const made = await draft(person, 'Shared');
-    for (const versions of [{ x: 'no such network' }, { bluesky: 3 }, ['bluesky'], { bluesky: 'a'.repeat(10_001) }, { bluesky: 'nul\u0000' }]) {
+    for (const versions of [{ myspace: 'no such network' }, { bluesky: 3 }, ['bluesky'], { bluesky: 'a'.repeat(10_001) }, { bluesky: 'nul\u0000' }]) {
       const answer = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ versions, revision: made.revision }), 400);
       expect(answer.body.message).toMatch(/Nothing was saved\.$/);
     }

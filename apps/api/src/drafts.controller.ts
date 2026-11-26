@@ -19,6 +19,7 @@ import {
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
 import { SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
+import { refusalSentence } from './networks/schedule-checks.js';
 import { chooseSocialAccounts, countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
 import { DB } from './tokens.js';
 
@@ -172,7 +173,7 @@ export class DraftsController {
     if (!UUID.test(id)) throw notFound();
     const result = await chooseSocialAccounts(this.db, currentAccount(request), id.toLowerCase(), (ids as string[]).map((value) => value.toLowerCase()));
     if (result.kind === 'not_found') throw notFound();
-    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} Nothing was saved.`);
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was saved.'));
     return result.draft;
   }
 

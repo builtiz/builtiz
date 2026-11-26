@@ -18,7 +18,8 @@
 import { POST_NOW_SECONDS, SOCIAL_NETWORKS, type Post, type SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { daysBetween, dayWords, timeWords, toLocal, whenWords, zoneName } from './schedule-times';
-import { withoutLeftOut, type LastOn, type RailNetwork } from './network-rail';
+import { problemTag, withoutLeftOut, type LastOn, type RailNetwork } from './network-rail';
+import { shownName } from './shown-name';
 import { msUntilSoon, nextTimerWait, type TargetAccount } from './schedule-actions';
 import { targetsChanged } from './calendar-moves';
 import { waitsForNetwork } from './social-accounts';
@@ -90,6 +91,10 @@ export interface GoesTo {
 export interface LeftOutRow {
   network: SocialNetwork;
   tag: string;
+  /** The accounts left out, named, when only some of the network's chosen accounts are ("@sam@small.example"); else null. */
+  who: string | null;
+  /** How many accounts are left out there. */
+  count: number;
 }
 
 export interface CheckPlan {
@@ -100,13 +105,19 @@ export interface CheckPlan {
 }
 
 /** What the check lists: the accounts the press sends, by network, and the chosen networks left out. */
-export function checkPlan(targets: readonly TargetAccount[], rail: readonly Pick<RailNetwork, 'network' | 'on' | 'problem' | 'tag' | 'own'>[]): CheckPlan {
+export function checkPlan(targets: readonly TargetAccount[], rail: readonly Pick<RailNetwork, 'network' | 'on' | 'problem' | 'tag' | 'own' | 'accounts'>[]): CheckPlan {
   const goes = networksOf(targets).map((network) => ({
     network,
     accounts: targets.filter((account) => account.network === network),
     own: rail.find((one) => one.network === network)?.own ?? false,
   }));
-  const left = rail.filter((one) => one.on > 0 && one.problem?.leftOut).map((one) => ({ network: one.network, tag: one.tag ?? '' }));
+  const left = rail
+    .filter((one) => one.on > 0 && one.problem?.leftOut)
+    .map((one) => {
+      const ids = one.problem!.accounts;
+      const named = ids.length < one.on ? one.accounts.filter((chip) => ids.includes(chip.account.id)).map((chip) => shownName(chip.account)) : [];
+      return { network: one.network, tag: named.length > 0 ? (problemTag(one.problem!)) : (one.tag ?? ''), who: named.length > 0 ? named.join(', ') : null, count: ids.length };
+    });
   return { goes, left, accounts: targets.length };
 }
 

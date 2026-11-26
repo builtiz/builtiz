@@ -25,7 +25,7 @@ describe('kept text and versions', () => {
   });
 
   it('drops anything that is not a network’s words', () => {
-    expect(keptVersions({ bluesky: 'b', x: 'no', linkedin: 3 })).toEqual({ bluesky: 'b' });
+    expect(keptVersions({ bluesky: 'b', myspace: 'no', linkedin: 3 })).toEqual({ bluesky: 'b' });
     expect(keptVersions(['b'])).toEqual({});
     expect(keptVersions(null)).toEqual({});
   });

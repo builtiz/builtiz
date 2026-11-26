@@ -1,7 +1,7 @@
-import type { Post, PostSocialAccount } from '@builtiz/contracts';
+import { isScheduled, type Post, type PostSocialAccount } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
-import { addToPostOffer, addToPostWhen, mainButton, targetsLine, postingSoonAllWords, postsMade, scheduledAllSentence, scheduleWhatFits, targetNames, tryAgainLabel, whatFits, type ActionApi, type ActionDeps, type TargetAccount } from './schedule-actions';
+import { addToPostOffer, addToPostWhen, leftByApi, mainButton, targetsLine, postingSoonAllWords, postsMade, scheduledAllSentence, scheduleWhatFits, targetNames, tryAgainLabel, whatFits, type ActionApi, type ActionDeps, type TargetAccount } from './schedule-actions';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
 const LATER = Date.parse('2026-11-22T17:00:00Z');
@@ -53,6 +53,40 @@ describe('what fits', () => {
     expect(plan.targets).toEqual([LINKED]);
     expect(plan.already).toEqual([SKY]);
     expect(plan.left).toEqual([]);
+  });
+});
+
+describe('an account the API leaves out at the press', () => {
+  const MAYA: TargetAccount = { id: 'maya', network: 'mastodon', handle: 'maya@big.example', name: 'Maya', state: 'connected' };
+  const SAM: TargetAccount = { id: 'sam', network: 'mastodon', handle: 'sam@small.example', name: 'Sam', state: 'connected' };
+
+  it('is no longer sent, and joins the left-out list by name in the check\'s words', () => {
+    const plan = { targets: [MAYA, SAM, LINKED], left: [{ account: SKY, reason: 'Bluesky is 12 characters over, so this will not post there.' }] };
+    const after = leftByApi(plan, [{ socialAccountId: 'maya', problem: 'daily_cap', until: null, reason: 'This Mastodon account has no posts left for that day. Choose another day.' }]);
+    expect(after.targets).toEqual([SAM, LINKED]);
+    expect(after.late.map((row) => row.account)).toEqual([MAYA]);
+    expect(after.left.map((row) => row.reason)).toEqual([
+      'Bluesky is 12 characters over, so this will not post there.',
+      '@maya@big.example has no Mastodon posts left for that day, so this will not post there. Choose another day.',
+    ]);
+  });
+
+  it('after Post now speaks of today, since no day was chosen', () => {
+    const after = leftByApi({ targets: [MAYA], left: [] }, [{ socialAccountId: 'maya', problem: 'daily_cap', until: null, reason: 'x' }], true);
+    expect(after.left[0]?.reason).toBe('@maya@big.example has no Mastodon posts left today, so this did not post there. Schedule it for another day.');
+  });
+
+  it('reads an answer from an older API, with no leftOut, as none left out; refuses a malformed one', () => {
+    expect(isScheduled({ posts: [] })).toBe(true);
+    expect(isScheduled({ posts: [], leftOut: [{ socialAccountId: 'maya', problem: 'daily_cap', until: null, reason: 'x' }] })).toBe(true);
+    expect(isScheduled({ posts: [], leftOut: [{ socialAccountId: 'maya', problem: 'full', until: null, reason: 'x' }] })).toBe(false);
+    expect(isScheduled({ posts: [], leftOut: 'none' })).toBe(false);
+  });
+
+  it('changes nothing when the API left none out, or names an account the press did not send', () => {
+    const plan = { targets: [SAM], left: [] };
+    expect(leftByApi(plan)).toEqual({ ...plan, late: [] });
+    expect(leftByApi(plan, [{ socialAccountId: 'other', problem: 'daily_cap', until: null, reason: 'x' }])).toEqual({ ...plan, late: [] });
   });
 });
 

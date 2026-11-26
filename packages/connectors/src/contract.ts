@@ -30,6 +30,11 @@ export const PROBLEMS = [
   'unclear',
   /** The person looked and said a post with an unclear answer is not on the network. */
   'not_on_network',
+  /**
+   * Builtiz's own account at the network cannot post for now (X: out of credit, or its spending limit reached).
+   * Builtiz's problem, not the person's: the post waits, scheduled, and goes once it is fixed.
+   */
+  'held_by_builtiz',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -50,6 +55,10 @@ export const CONNECT_PROBLEMS = [
   'posting_not_allowed',
   /** A reconnect where the person signed in to the network as someone else. */
   'other_account',
+  /** What the person typed is not an address on the network, such as `@name@mastodon.social`. */
+  'address_shape',
+  /** The address's server answered that it has no such account. */
+  'address_not_found',
 ] as const;
 export type ConnectProblem = (typeof CONNECT_PROBLEMS)[number];
 
@@ -87,7 +96,12 @@ export type Outcome =
   /** The network refused before writing and said when to come back. */
   | { kind: 'limited'; retryAt: Date; detail: string }
   /** The request may have reached the network: never send again without a check. */
-  | { kind: 'unknown'; detail: string };
+  | { kind: 'unknown'; detail: string }
+  /**
+   * Refused before writing because of Builtiz's own account at the network, not the person's (X: no credit left).
+   * The post waits until `retryAt`, and the instance's owner is told once.
+   */
+  | { kind: 'held_by_builtiz'; retryAt: Date; detail: string };
 
 /** One HTTP answer, whatever its status. */
 export interface HttpAnswer {
@@ -156,9 +170,72 @@ export interface NetworkAccount {
   avatarUrl?: string | null;
 }
 
-export interface CallContext extends BaseContext {
+/**
+ * Builtiz's own app on one server of a network where every server registers apps itself (Mastodon). Registered
+ * the first time someone from that server connects, kept in `server_apps`, and handed to the connector by the engine.
+ */
+export interface ServerApp {
+  serverUrl: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+/** What the engine hands a connector besides the network's reach: Builtiz's app on the account's server, where there is one. */
+export interface AppContext extends BaseContext {
+  app?: ServerApp | undefined;
+}
+
+export interface CallContext extends AppContext {
   account: NetworkAccount;
   secrets: Secrets;
+}
+
+/**
+ * What a check for a lost reply knows of the post. `postKey`: the key saved before sending. `text` and `sentAfter`:
+ * for a network checked by its words (`check: 'words'`), the words sent and the post's time; nothing of ours is
+ * sent before that time, so a post with the same words from before it is never taken as ours.
+ * `sentAfter` is the database's time to the millisecond; a network whose times are coarser (whole seconds) or whose
+ * clock runs behind allows a few seconds before it, said in its own `rules.ts`, never more than a minute.
+ */
+export interface PostLookup {
+  postKey: string;
+  text: string;
+  sentAfter: Date;
+}
+
+/** Why a network leaves an account out of a post before Schedule. Each has one sentence a person sees. */
+export const SCHEDULE_PROBLEMS = [
+  /** This month's allowance of a kind of post is used (X: posts with links). */
+  'allowance_used',
+  /** The account's posts for the day are used (X: 25 a day, 10 in its first week). */
+  'daily_cap',
+] as const;
+export type ScheduleProblem = (typeof SCHEDULE_PROBLEMS)[number];
+
+/** What an allowance counts. Each has one sentence a person sees. */
+export const ALLOWANCE_KINDS = ['link_posts'] as const;
+export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
+
+/**
+ * A network's answer before Schedule. `fits`, with what it uses of an allowance when it uses one ("This is post 1
+ * of your 25 X posts with links this month."); or `left_out`, with why, and when it fits again where that is known.
+ */
+export type ScheduleCheck =
+  | { kind: 'fits'; uses?: { kind: AllowanceKind; used: number; of: number } | undefined }
+  | { kind: 'left_out'; problem: ScheduleProblem; until: Date | null };
+
+/** What a check before Schedule is given: the account, the words, and the account's posts from a time on. */
+export interface ScheduleInput {
+  account: NetworkAccount;
+  text: string;
+  /** When the post would go. */
+  publishAt: Date;
+  now: Date;
+  /**
+   * The account's live posts (scheduled, on their way, or posted) with a time from `since` on, the post being
+   * checked not among them. Read by the engine; the connector counts them its own way.
+   */
+  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
 }
 
 export interface Content {
@@ -171,6 +248,8 @@ export interface Connection {
   secrets: Secrets;
   /** When the sign-in ends unless the person signs in again. Null when Builtiz renews it (`renewal: 'builtiz'`). */
   signInEndsAt: Date | null;
+  /** The account's own text limit, where it differs from its network's (a Mastodon server's, X Premium's). */
+  textMax?: number | null;
 }
 
 /** What `prepare` built: everything `publish` needs, so the create is one call. */
@@ -182,33 +261,72 @@ export interface Connector {
   readonly network: Network;
   readonly rules: NetworkRules;
   /**
+   * True for a network whose connector is not written yet: a folder the shared base made for a network's own pull
+   * request to fill. It is never offered, whatever the environment holds.
+   */
+  readonly notBuilt?: boolean;
+  /**
    * Connect with what the person typed (`signIn: 'app-password'`): checks it and signs in. Throws
    * `ConnectRefused`. Never keeps the password.
    */
   connect?(input: { handle: string; password: string }, ctx: BaseContext): Promise<Connection>;
   /**
-   * The address of the network's own sign-in page (`signIn: 'network-page'`). `state` comes back unchanged with
-   * the person; `returnTo` is where the network sends them, and must be one the network has on its list.
+   * The server of a person's address on the network (`signIn: 'network-page-by-address'`): `@name@server` answers
+   * `https://server`, the bare origin in lower case (no path, no slash at the end): any other shape is refused as
+   * `address_not_found`. Throws `ConnectRefused` (`address_shape`, `address_not_found`, `network_unreachable`).
    */
-  signInAddress?(input: { state: string; returnTo: string }): string;
+  findServer?(address: string, ctx: BaseContext): Promise<string>;
+  /**
+   * Registers Builtiz as an app on one server (`signIn: 'network-page-by-address'`), with `returnTo` as its return
+   * address. Called once per server: the engine keeps what it answers in `server_apps`.
+   */
+  registerApp?(serverUrl: string, returnTo: string, ctx: BaseContext): Promise<{ clientId: string; clientSecret: string }>;
+  /**
+   * The address of the network's own sign-in page. `state` comes back unchanged with the person; `returnTo` is
+   * where the network sends them, and must be one the network has on its list. `codeChallenge`: the S256 challenge
+   * of a verifier the engine keeps for the return (PKCE), for a network that takes one. `app`: Builtiz's app on the
+   * person's server, and `address` what the person typed (`network-page-by-address`).
+   */
+  signInAddress?(input: { state: string; returnTo: string; codeChallenge: string; app?: ServerApp | undefined; address?: string | undefined }): string;
   /**
    * Finishes a connect when the network sent the person back with a code. Throws `ConnectRefused`. The code is
-   * used once and never kept.
+   * used once and never kept. `codeVerifier`: the verifier of the challenge sent with the person.
    */
-  finishConnect?(input: { code: string; returnTo: string }, ctx: BaseContext): Promise<Connection>;
+  finishConnect?(input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined }, ctx: BaseContext): Promise<Connection>;
   /** True when the sign-in should be renewed before it is used at `now`. */
   needsRefresh(secrets: Secrets, now: Date): boolean;
   /** Renews the sign-in. Throws `SignInEnded` when the network refuses it for good; any other error may be tried again. */
-  refresh(account: NetworkAccount, secrets: Secrets, ctx: BaseContext): Promise<Secrets>;
+  refresh(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<Secrets>;
   /** Ends the sign-in at the network, where the network allows. */
-  signOut(account: NetworkAccount, secrets: Secrets, ctx: BaseContext): Promise<void>;
+  signOut(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<void>;
+  /**
+   * Whether the account can take one more post (`checksBeforeSchedule`): an allowance or a daily cap. Asked by the
+   * rail before the press and by Schedule itself, under a lock on the account so two drafts cannot both take the
+   * last one. Never calls the network.
+   */
+  beforeSchedule?(input: ScheduleInput): Promise<ScheduleCheck>;
   /** A key for a new post, chosen before anything is sent, so the post can be found again by it. */
   newPostKey(): string;
   /**
-   * Everything before the create: marks links, builds the link preview. It can run twice and never
-   * creates a post. It answers an `Outcome` only to say the post cannot be sent.
+   * Everything before the create: marks links, builds the link preview. It can run twice and never creates a
+   * post. It answers an `Outcome` only to say the post cannot be sent. `postKey`: the network named the post
+   * itself (Threads: the container's id); the engine saves it before `publish`, in place of its own key, and it is
+   * what a check reads. `postKey` here is the key saved so far.
    */
-  prepare(ctx: CallContext, content: Content, signal?: AbortSignal): Promise<{ prepared: Prepared } | Exclude<Outcome, { kind: 'posted' }>>;
+  prepare(
+    ctx: CallContext,
+    content: Content,
+    signal?: AbortSignal,
+    postKey?: string,
+  ): Promise<{ prepared: Prepared; postKey?: string | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
+  /**
+   * A network that builds the post first and asks Builtiz to wait until it is ready (`publishWaitSeconds`, Threads'
+   * container): the wait happens here, after `prepare` and before anything is armed, on a clock of its own, so
+   * slow extras never shorten it and a long wait never lends the extras more time. `postKey` is the post's key as
+   * saved (the network's own name for it, when `prepare` gave one). Answers an `Outcome` only to say the post cannot
+   * be sent. Stops when `signal` aborts.
+   */
+  waitUntilReady?(ctx: CallContext, prepared: Prepared, postKey: string, signal: AbortSignal): Promise<void | Exclude<Outcome, { kind: 'posted' }>>;
   /** One create call. Never retries. */
   publish(ctx: CallContext, prepared: Prepared, postKey: string, signal?: AbortSignal): Promise<Outcome>;
   /**
@@ -216,6 +334,9 @@ export interface Connector {
    * network answered (LinkedIn). Used by the live check only: Builtiz does not delete a person's posts.
    */
   deletePost?(ctx: CallContext, keyOrId: string): Promise<void>;
-  /** Reads the post back by its key. Throws on a read that failed, so the check is tried again. */
-  findPost(ctx: BaseContext & { account: NetworkAccount }, postKey: string): Promise<Found | 'absent' | 'cannot_check'>;
+  /**
+   * Reads the post back: by its key (`check: 'exact'`), or by its words among the account's newest posts sent
+   * after the post's time (`check: 'words'`). Throws on a read that failed, so the check is tried again.
+   */
+  findPost(ctx: CallContext, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'>;
 }

@@ -1,6 +1,6 @@
 import { NETWORKS } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
-import { FEATURES, HOSTED_NETWORKS, liveNetworkNames, networksSentence, phaseFrom, phaseMismatch } from './site-claims';
+import { FEATURES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksSentence, phaseFrom, phaseMismatch } from './site-claims';
 
 describe('phaseFrom', () => {
   it('is open only when sign-ups are open', () => {
@@ -46,6 +46,12 @@ describe('the hosted networks', () => {
   it('name only the live ones, in the registry order', () => {
     const live = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live');
     expect(liveNetworkNames()).toHaveLength(live.length);
+  });
+
+  it('give every network that is not hidden its line for the home page', () => {
+    for (const network of NETWORKS.filter((n) => HOSTED_NETWORKS[n] !== 'hidden')) {
+      expect(NETWORK_LINES[network], `add a line for "${network}" to NETWORK_LINES`).toBeTruthy();
+    }
   });
 });
 

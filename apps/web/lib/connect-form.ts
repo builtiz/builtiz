@@ -18,6 +18,16 @@ export const SOCIAL_ACCOUNTS = '/social-accounts';
 export const connectAddress = () => `${SOCIAL_ACCOUNTS}?connect=1`;
 export const reconnectAddress = (id: string) => `${SOCIAL_ACCOUNTS}?reconnect=${encodeURIComponent(id)}`;
 
+/**
+ * The composer's link to connect: "Connect Bluesky" straight to its form when it is the one network offered and
+ * has a form here; else "Connect a social account", to the Social accounts screen, which lists every network.
+ */
+export function connectLinkOf(offered: readonly SocialNetwork[]): { href: string; words: string } {
+  const [only] = offered;
+  if (offered.length === 1 && only && RULES[only].signIn === 'app-password') return { href: connectAddress(), words: `Connect ${RULES[only].name}` };
+  return { href: SOCIAL_ACCOUNTS, words: 'Connect a social account' };
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // The banner on every screen
 // ---------------------------------------------------------------------------------------------------------
@@ -89,6 +99,8 @@ export function formAsked(
 export interface OpenForm {
   /** The social account to reconnect or connect again; null for a new one. */
   accountId: string | null;
+  /** The network whose form it is: an app password (Bluesky), or an address (Mastodon). */
+  network: SocialNetwork;
   /** What had the keyboard when the form opened: it gets it back when the form closes without a connect. */
   opener: HTMLElement | null;
   /** Counts the openings, so each one is a form of its own. */
@@ -107,12 +119,14 @@ function set(next: OpenForm | null): void {
 /**
  * Opens the connect form over the place the person is in. One form at a time: a second ask while one is open
  * does nothing. A network that signs people in on its own page (LinkedIn) has no form here: the press goes
- * straight to that page, and comes back to the place the person is in (lib/network-sign-in-go.ts).
+ * straight to that page, and comes back to the place the person is in (lib/network-sign-in-go.ts). A network
+ * connected by address (Mastodon) asks the address once; its reconnect already knows it, and goes straight there.
  * `network`: for a new account; a reconnect takes the account's own.
  */
 export function openConnectForm(accountId: string | null, network: SocialNetwork = 'bluesky'): void {
   const target = (accountId ? socialAccountsNow().accounts.find((account) => account.id === accountId)?.network : undefined) ?? network;
-  if (RULES[target].signIn === 'network-page') {
+  const signIn = RULES[target].signIn;
+  if (signIn === 'network-page' || (signIn === 'network-page-by-address' && accountId)) {
     void import('./network-sign-in-go').then(
       (module) => module.goToNetworkSignIn(target, accountId),
       () => void import('./toasts').then((toasts) => toasts.failureToast(`Builtiz couldn't open ${RULES[target].name}. Nothing changed. Try again in 1 minute.`)),
@@ -122,7 +136,7 @@ export function openConnectForm(accountId: string | null, network: SocialNetwork
   if (open) return;
   const active = typeof document === 'undefined' ? null : document.activeElement;
   turns += 1;
-  set({ accountId, opener: active && active instanceof HTMLElement && active !== document.body ? active : null, turn: turns });
+  set({ accountId, network: target, opener: active && active instanceof HTMLElement && active !== document.body ? active : null, turn: turns });
 }
 
 export function closeConnectForm(): void {

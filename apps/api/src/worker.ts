@@ -3,8 +3,9 @@ import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
-import { networkRouter } from './networks/network-router.js';
-import { createNetworks } from './networks/networks.js';
+import { emailHeldNetwork } from './networks/held-email.js';
+import { networkRouter, ownerTold } from './networks/network-router.js';
+import { loadNetworks } from './networks/networks.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
 import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.js';
@@ -45,7 +46,7 @@ async function main(): Promise<void> {
   // A post with a social account goes to that account's network. A post with none goes to Builtiz's test
   // network: in memory, or the out-of-process one the load test runs when FAKE_NETWORK_URL is set.
   const fakeNetworkUrl = process.env.FAKE_NETWORK_URL;
-  const networks = createNetworks();
+  const networks = await loadNetworks();
   // With mail settings and the web app's address, the owner is emailed once when a social account needs
   // reconnecting. Without them the app alone says so.
   const { SMTP_URL: smtpUrl, MAIL_FROM: mailFrom, APP_URL: appUrl } = process.env;
@@ -56,6 +57,9 @@ async function main(): Promise<void> {
     const mailer = smtpMailer(smtpUrl, mailFrom);
     remind = () => remindSignInsEnding(db, mailer, new URL(appUrl).origin);
     networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);
+    // The owner of this copy hears once when Builtiz's own account at a network cannot post (X out of credit).
+    const owner = process.env.OWNER_EMAIL?.trim();
+    if (owner) networks.onHeld = (held, detail) => emailHeldNetwork(mailer, { to: owner, network: held, detail });
   }
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
@@ -90,6 +94,8 @@ async function main(): Promise<void> {
     console.log(`[worker] ${signal} received, finishing posts in flight`);
     stopHeartbeat();
     await queue.stop();
+    // An email to the owner about a hold, sent beside its post: finished before the database closes, or its claim is kept and no email ever goes.
+    await ownerTold();
     await pool.end();
     process.exit(0);
   };

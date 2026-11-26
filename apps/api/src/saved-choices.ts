@@ -1,3 +1,4 @@
+import { refuseTwoOnOne } from './posts.js';
 import type { SavedChoice } from '@builtiz/contracts';
 import { accounts, inTransaction, SAVED_CHOICES_MAX, savedChoices, socialAccounts, type Database } from '@builtiz/db';
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
@@ -39,6 +40,8 @@ export async function listSavedChoices(db: Database, accountId: string): Promise
 export type SaveResult =
   | { kind: 'saved'; choice: SavedChoice }
   | { kind: 'unknown_social_account' }
+  /** Two accounts on a network that takes one per post (X). */
+  | { kind: 'two_on_one'; reason: string }
   | { kind: 'name_taken' }
   | { kind: 'too_many' }
   /** The id is another account's choice. The caller answers it like a missing one. */
@@ -65,10 +68,12 @@ export async function saveChoice(db: Database, accountId: string, id: string, in
             where social_accounts.account_id = ${accountId} and social_accounts.status <> 'disconnected'
               and social_accounts.id = any(saved_choices.social_account_ids))`);
       const owned = await tx
-        .select({ id: socialAccounts.id })
+        .select({ id: socialAccounts.id, network: socialAccounts.network })
         .from(socialAccounts)
         .where(and(eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected'), inArray(socialAccounts.id, input.socialAccountIds)));
       if (owned.length !== input.socialAccountIds.length) return { kind: 'unknown_social_account' } as const;
+      const twice = refuseTwoOnOne(owned);
+      if (twice) return { kind: 'two_on_one', ...twice } as const;
       const [existing] = await tx.select({ accountId: savedChoices.accountId }).from(savedChoices).where(eq(savedChoices.id, id));
       if (existing && existing.accountId !== accountId) return { kind: 'id_taken' } as const;
       if (!existing) {

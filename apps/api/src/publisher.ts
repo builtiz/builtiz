@@ -28,7 +28,7 @@ export interface PublisherDeps {
   paused?: () => boolean;
 }
 
-export type PublishResult = 'posted' | 'skipped' | 'paused' | 'abandoned' | 'not_sent' | 'failed' | 'unconfirmed' | 'on_hold' | 'limited';
+export type PublishResult = 'posted' | 'skipped' | 'paused' | 'abandoned' | 'not_sent' | 'failed' | 'unconfirmed' | 'on_hold' | 'limited' | 'held';
 
 export interface Claimed {
   post: Post;
@@ -183,6 +183,20 @@ async function record(
           .returning({ notBefore: posts.notBefore, lane: publishLane });
         if (back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
         return 'limited';
+      }
+      case 'held_by_builtiz': {
+        // Builtiz's own account at the network cannot post (X out of credit), answered before anything was written.
+        // Not the person's problem: the post stays scheduled, says it waits on the network, and is tried again at
+        // `retryAt`. Nothing requeues it when the hold ends: a post that goes out there ends the hold, and each
+        // waiting post goes at its own `retryAt`. The engine (network-router.ts) told the owner.
+        const retryAt = more.retryAt ?? new Date(Date.now() + 60 * 60_000);
+        const [back] = await db
+          .update(posts)
+          .set({ status: 'scheduled', notBefore: retryAt, problem: 'held_by_builtiz', lastError: error })
+          .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
+          .returning({ notBefore: posts.notBefore, lane: publishLane });
+        if (back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
+        return 'held';
       }
       case 'unknown': {
         const [moved] = await db

@@ -1,6 +1,6 @@
 /** Calls to the drafts API through the web app's proxy, with every answer checked against the shared shapes. */
 
-import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftPage, isDraft, type DraftPage, type DraftSummary, type Draft } from '@builtiz/contracts';
+import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, isDraftPage, isDraft, isScheduleCheckAnswer, type DraftPage, type DraftSummary, type Draft } from '@builtiz/contracts';
 import type { VersionChange } from './draft-saver';
 
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -86,6 +86,13 @@ export const saveDraft = async (id: string, change: { title: string; text: strin
 /** Where the draft posts: the social accounts ticked, oldest choice first. Replaces the set before it; safe to send twice. */
 export const chooseSocialAccounts = async (id: string, socialAccountIds: readonly string[], account?: string | null) =>
   readAs(await send(`/${id}/social-accounts`, { method: 'PUT', body: JSON.stringify({ socialAccountIds }) }, account), isDraft);
+/**
+ * Before Schedule: whether each chosen account of a network that counts its posts (X) can take this post, for the
+ * words shown now. Changes nothing.
+ */
+export const checkPlaces = async (id: string, places: ReadonlyArray<{ socialAccountId: string; text: string }>, publishAt: Date, account?: string | null) =>
+  readAs(await send(`/${id}/schedule-check`, { method: 'POST', body: JSON.stringify({ places, publishAt: publishAt.toISOString() }) }, account), isScheduleCheckAnswer);
+
 export const deleteDraft = async (id: string, account?: string | null): Promise<void> => void (await send(`/${id}`, { method: 'DELETE' }, account));
 /** Undoes a delete. */
 export const restoreDraft = async (id: string) => readAs(await send(`/${id}/restore`, { method: 'POST', body: '{}' }), isDraft);

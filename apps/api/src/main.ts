@@ -2,7 +2,7 @@ import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
 import { port, requireEnv } from './config.js';
-import { createNetworks } from './networks/networks.js';
+import { loadNetworks } from './networks/networks.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { readSignInConfig } from './sign-in/config.js';
@@ -13,7 +13,7 @@ async function main(): Promise<void> {
   // Read first, so a bad value stops the start before anything connects.
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
   const signInConfig = readSignInConfig(process.env);
-  const networks = createNetworks();
+  const networks = await loadNetworks();
   // A person is waiting on the API, so it gives up sooner than the worker does.
   const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api', { connectionTimeoutMs: 2_000, queryTimeoutMs: 12_000 });
   // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.

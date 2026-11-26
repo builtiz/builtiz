@@ -1,6 +1,6 @@
 import { connectors } from '@builtiz/connectors';
 import { startBlueskyStandIn, type BlueskyStandIn, type StandInAccount } from '@builtiz/connectors/testing';
-import { posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,9 @@ import { markNeedsReconnecting, reencryptAll, renewQuietSignIns, type Networks }
 import { memoryMailer } from '../src/sign-in/mailer.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+/** A check by the post's key alone: Bluesky reads a post back by its key. */
+const byKey = (postKey: string) => ({ postKey, text: '', sentAfter: new Date(0) });
 
 let handle: DbHandle;
 let queue: Queue;
@@ -43,7 +46,7 @@ beforeEach(async () => {
   stand.records.length = 0;
   stand.creates = 0;
   stand.refreshes = 0;
-  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${serverApps} cascade`);
 });
 afterAll(async () => {
   await extra?.close();
@@ -87,7 +90,7 @@ describe('connecting a Bluesky account', () => {
   it('connects with a handle and an app password, and answers the account without anything secret', async () => {
     const person = await api.person();
     const empty = await person.agent.get('/api/social-accounts').expect(200);
-    expect(empty.body).toEqual({ accounts: [], turnedOn: true, offered: ['bluesky'], onTestNetwork: 0 });
+    expect(empty.body).toEqual({ accounts: [], turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: [] });
 
     const answer = await connect(person, '@Builder.test').expect(200);
     expect(answer.body).toMatchObject({
@@ -96,7 +99,7 @@ describe('connecting a Bluesky account', () => {
       nextAt: null,
       stillOnHold: 0,
     });
-    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'onHold', 'problem', 'signInEndsAt', 'state']);
+    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'onHold', 'problem', 'signInEndsAt', 'state', 'textMax']);
     // Bluesky's sign-in is renewed by Builtiz: it has no end date.
     expect(answer.body.account.signInEndsAt).toBeNull();
     const listed = await person.agent.get('/api/social-accounts').expect(200);
@@ -241,10 +244,10 @@ describe('posting to Bluesky', () => {
     expect((await connector.publish(ctx, { record: { $type: 'app.bsky.feed.post', text: 'once' } }, key)).kind).toBe('posted');
     expect((await connector.publish(ctx, { record: { $type: 'app.bsky.feed.post', text: 'twice' } }, key)).kind).toBe('unknown');
     expect(stand.recordsOf(builder.did, key)).toBe(1);
-    expect(await connector.findPost(ctx, key)).toMatchObject({ url: `https://bsky.app/profile/${builder.did}/post/${key}` });
-    expect(await connector.findPost(ctx, connector.newPostKey())).toBe('absent');
+    expect(await connector.findPost(ctx, byKey(key))).toMatchObject({ url: `https://bsky.app/profile/${builder.did}/post/${key}` });
+    expect(await connector.findPost(ctx, byKey(connector.newPostKey()))).toBe('absent');
     stand.failReads(1);
-    await expect(connector.findPost(ctx, key)).rejects.toThrow();
+    await expect(connector.findPost(ctx, byKey(key))).rejects.toThrow();
   });
 
   it('counts the way Bluesky counts: 300 characters fit there, and 281 do not fit the test network', async () => {
@@ -595,7 +598,7 @@ describe('replacing the key that encrypts stored sign-ins', () => {
     const { body } = await connect(person).expect(200);
     const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
     const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
-    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0 });
+    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0, serverApps: { stored: 0, unreadable: 0 } });
     const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
     expect(stored!.secrets.startsWith('newer.')).toBe(true);
     // With only the new key, posting still works; with only the old one the row is counted as unreadable and left alone.
@@ -603,7 +606,7 @@ describe('replacing the key that encrypts stored sign-ins', () => {
     const scheduled = expectStatus(await schedule(person, 'after the key was replaced'), 201);
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
     expect(await publishPost({ ...deps, network: networkRouter(handle.db, onlyNew, new FakeNetwork()) }, scheduled.body.id)).toBe('posted');
-    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1 });
+    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1, serverApps: { stored: 0, unreadable: 0 } });
     expect((await handle.db.select().from(socialAccountSecrets))[0]!.secrets.startsWith('newer.')).toBe(true);
   });
 });

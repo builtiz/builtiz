@@ -10,6 +10,7 @@ import {
   isUpdatedPosts,
   type MovedToDrafts,
   type Post,
+  type ScheduleLeftOut,
   type PostCounts,
   type PostPage,
   type PostRange,
@@ -79,9 +80,10 @@ async function readAs<T>(response: Response, hasShape: (value: unknown) => value
  * the older single `socialAccountId`, null for the test network). Answers every live post of the draft after the
  * press. `existed` is true when every account named already had a live post: nothing was scheduled now.
  */
-export async function schedulePost(draftId: string, input: ScheduleInput, account?: string | null): Promise<{ posts: Post[]; existed: boolean }> {
+export async function schedulePost(draftId: string, input: ScheduleInput, account?: string | null): Promise<{ posts: Post[]; existed: boolean; leftOut: ScheduleLeftOut[] }> {
   const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
-  return { posts: (await readAs(response, isScheduled)).posts, existed: response.status === 200 };
+  const answer = await readAs(response, isScheduled);
+  return { posts: answer.posts, existed: response.status === 200, leftOut: answer.leftOut ?? [] };
 }
 
 /** Move to drafts for the whole post: every account still waiting. Those that started or posted stay, in `kept`. Undo restores each id in `canceled`. */

@@ -6,6 +6,7 @@
  */
 
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
+import { NETWORKS, RULES, type Network } from '@builtiz/connectors/rules';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A network's name, or a one-time link's token: letters, digits, `-` and `_`. No dot, so a path can never climb with `..`. */
@@ -61,12 +62,15 @@ const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz c
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
 const SAVED_CHOICE_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this saved choice. It may have been deleted." };
 const SOCIAL_ACCOUNT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this social account. Nothing was changed." };
-/** The networks a social account can be connected on with a form here. */
-const CONNECT_NETWORKS = new Set(['bluesky']);
-/** The networks that sign people in on their own page: a start, and the return the network sends the browser to. */
-const SIGN_IN_PAGE_NETWORKS = new Set(['linkedin']);
+/** The networks a social account can be connected on with a form here (an app password), from their rules. */
+const CONNECT_NETWORKS = new Set(NETWORKS.filter((network) => RULES[network].signIn === 'app-password'));
+/**
+ * The networks that sign people in on their own page, from their rules (with the person's address first, or not):
+ * a start, and the return the network sends the browser to.
+ */
+const SIGN_IN_PAGE_NETWORKS = new Set(NETWORKS.filter((network) => RULES[network].signIn === 'network-page' || RULES[network].signIn === 'network-page-by-address'));
 /** What a draft can be asked to do, and the one method each takes. All have a body. */
-const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', cancel: 'POST', update: 'POST', 'social-accounts': 'PUT' };
+const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', 'schedule-check': 'POST', cancel: 'POST', update: 'POST', 'social-accounts': 'PUT' };
 /** What a post can be asked to do, each by POST. */
 const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
@@ -139,13 +143,13 @@ function route(method: string, path: string[]): Plan {
     // A network's own sign-in page: Connect starts there (a call of this app's pages), and the network sends the
     // browser back to the return, a page load from that network's site. The return changes nothing without the
     // one-time start this person made, so it is passed on as a load from another site, like the sign-in's own.
-    if (SIGN_IN_PAGE_NETWORKS.has(first)) {
+    if (SIGN_IN_PAGE_NETWORKS.has(first as Network)) {
       if (action === 'start' && method === 'POST') return { kind: 'forward', path: `/api/social-accounts/${first}/start`, hasBody: true, search: 'none' };
       if (action === 'return' && method === 'GET') return { kind: 'forward', path: `/api/social-accounts/${first}/return`, hasBody: false, search: 'connect-return' };
       return SOCIAL_ACCOUNT_NOT_FOUND;
     }
     // Connect and Reconnect, by the network's name. Only the networks this app has a form for.
-    if (CONNECT_NETWORKS.has(first)) {
+    if (CONNECT_NETWORKS.has(first as Network)) {
       return method === 'POST' && action === undefined ? { kind: 'forward', path: `/api/social-accounts/${first}`, hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     }
     if (!UUID.test(first)) return SOCIAL_ACCOUNT_NOT_FOUND;

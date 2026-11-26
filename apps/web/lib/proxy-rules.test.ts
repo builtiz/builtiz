@@ -286,6 +286,20 @@ describe('the LinkedIn sign-in round trip', () => {
     expect(forwarded('GET', 'social-accounts/bluesky/return')).toBe('refused 404');
   });
 
+  it('passes on the same round trip for X and Threads, and for Mastodon after its address, from their rules', () => {
+    for (const network of ['x', 'threads', 'mastodon']) {
+      expect(forwarded('POST', `social-accounts/${network}/start`)).toBe(`/api/social-accounts/${network}/start`);
+      const back = planCall(call('GET', `social-accounts/${network}/return`, { origin: null, clientHeader: null, fetchSite: 'cross-site' }));
+      expect(back).toMatchObject({ kind: 'forward', path: `/api/social-accounts/${network}/return` });
+      // None of them takes an app password here.
+      expect(forwarded('POST', `social-accounts/${network}`)).toBe('refused 404');
+    }
+  });
+
+  it('passes on the check before Schedule', () => {
+    expect(forwarded('POST', `drafts/${ID}/schedule-check`)).toBe(`/api/drafts/${ID}/schedule-check`);
+  });
+
   it('passes on the answer to "did it reach the network?"', () => {
     expect(forwarded('POST', `posts/${ID}/settle`)).toBe(`/api/posts/${ID}/settle`);
     expect(forwarded('GET', `posts/${ID}/settle`)).toBe('refused 404');
