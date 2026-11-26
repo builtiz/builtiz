@@ -21,7 +21,7 @@ Thank you to everyone who sent me broken files to test with. You made this relea
 What changed and why: https://paperkite.example/notes/2-4`;
 
 /** The sample account each card shows the post from, as that network names it: Bluesky by @name, LinkedIn by name. */
-export const SAMPLE_ACCOUNTS: Record<Network, { name: string; handle: string; avatarUrl: null }> = {
+export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: string; avatarUrl: null }>> = {
   bluesky: { name: 'Paperkite', handle: 'paperkite.example', avatarUrl: null },
   linkedin: { name: 'Paperkite', handle: '', avatarUrl: null },
 };
@@ -36,9 +36,17 @@ export interface DemoNetwork {
   soon: boolean;
 }
 
-/** Every network in the registry, in its order, the ones open on the hosted copy first. */
+/**
+ * The networks built and tried but not open on the hosted copy yet: the demo shows them marked soon, and the page
+ * says they are built. A network in the registry whose connector is not built yet (X, Mastodon and Threads since
+ * 26 Nov 2026) is not shown at all, so the page never calls it built. Add a network here, with its sample account,
+ * once its pull request is merged.
+ */
+export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['linkedin']);
+
+/** The networks the demo shows, in the registry's order: the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {
-  const all = NETWORKS.map((network) => ({ network, name: RULES[network].name, soon: HOSTED_NETWORKS[network] !== 'live' }));
+  const all = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network)).map((network) => ({ network, name: RULES[network].name, soon: HOSTED_NETWORKS[network] !== 'live' }));
   return [...all.filter((one) => !one.soon), ...all.filter((one) => one.soon)];
 }
 

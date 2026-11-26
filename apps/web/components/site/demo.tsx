@@ -200,7 +200,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   </span>
                 </div>
                 <PreviewCard
-                  item={{ key: one.network, network: one.network, account: SAMPLE_ACCOUNTS[one.network], words: demoWords(one.network, text) }}
+                  item={{ key: one.network, network: one.network, account: SAMPLE_ACCOUNTS[one.network] ?? null, words: demoWords(one.network, text) }}
                   className="gap-3.5 rounded-2xl border-0 p-5 text-(length:--text-lead) leading-6 shadow-lift sm:p-6 sm:pt-7"
                 />
                 {one.soon || note.tone === 'over' ? (

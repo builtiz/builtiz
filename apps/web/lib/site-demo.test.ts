@@ -1,16 +1,26 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
-import { DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
+import { BUILT_NOT_OPEN, DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
 import { HOSTED_NETWORKS } from './site-claims';
 
 describe('demoNetworks', () => {
-  it('shows every network in the registry, the ones open on the hosted copy first, the rest marked soon', () => {
+  it('shows the networks open on the hosted copy first, then the built ones marked soon, and never one not built', () => {
     const shown = demoNetworks();
-    expect(shown.map((one) => one.network).sort()).toEqual([...NETWORKS].sort());
+    const expected = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network));
+    expect(shown.map((one) => one.network).sort()).toEqual([...expected].sort());
     for (const one of shown) expect(one.soon).toBe(HOSTED_NETWORKS[one.network] !== 'live');
     const firstSoon = shown.findIndex((one) => one.soon);
     if (firstSoon >= 0) expect(shown.slice(firstSoon).every((one) => one.soon)).toBe(true);
     expect(shown.map((one) => one.name)).toEqual(shown.map((one) => RULES[one.network].name));
+  });
+
+  it('does not say X, Mastodon or Threads is built while their connectors are not', () => {
+    const shown = demoNetworks().map((one) => one.network);
+    for (const network of ['x', 'mastodon', 'threads'] as const) expect(shown).not.toContain(network);
+  });
+
+  it('has a sample account for every network it shows', () => {
+    for (const one of demoNetworks()) expect(SAMPLE_ACCOUNTS[one.network], one.network).toBeTruthy();
   });
 });
 
