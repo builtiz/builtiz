@@ -29,9 +29,24 @@ export interface Draft {
 /** A draft's own words per network. A network missing here posts the shared words. */
 export type DraftVersions = Partial<Record<SocialNetwork, string>>;
 
-/** The answer to Schedule and Post now: every live post of the draft after the press, oldest first. */
+/** A chosen account Schedule or Post now left out because its network's count is full (X's daily cap, its allowance). */
+export interface ScheduleLeftOut {
+  socialAccountId: string;
+  /** What is full, as the check before Schedule answers it (`PlaceCheck`). */
+  problem: ScheduleProblem;
+  until: string | null;
+  /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
+  reason: string;
+}
+
+/**
+ * The answer to Schedule and Post now: every live post of the draft after the press, oldest first, and the chosen
+ * accounts left out because they were full (each stays chosen, so the draft offers it again). Empty when none was.
+ */
 export interface Scheduled {
   posts: Post[];
+  /** Missing from an API older than the web app (they deploy apart): read as none. */
+  leftOut?: ScheduleLeftOut[];
 }
 
 /** The answer to Move to drafts for a whole post: what was moved back, and what had already started or posted and so stayed. */
@@ -117,7 +132,7 @@ export interface Post {
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export type PostNetwork = SocialNetwork | 'test';
 
@@ -133,7 +148,7 @@ export interface PostSocialAccount {
 }
 
 /** Why a post failed, is on hold, or waits. Never a network's own text. */
-export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network'] as const;
+export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz'] as const;
 export type PostProblem = (typeof POST_PROBLEMS)[number];
 
 /** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */
@@ -155,6 +170,8 @@ export interface SocialAccount {
   connectedAt: string;
   /** When the network stops accepting the sign-in unless the person signs in again. Null where Builtiz renews it. */
   signInEndsAt: string | null;
+  /** The account's own text limit, where it differs from its network's (a Mastodon server's, X Premium's). Null: the network's. */
+  textMax: number | null;
   /** How many of its posts are on hold. */
   onHold: number;
 }
@@ -167,6 +184,8 @@ export interface SocialAccounts {
   offered: SocialNetwork[];
   /** How many scheduled posts go to the test network, and so will appear nowhere. */
   onTestNetwork: number;
+  /** The networks that count an account's posts before Schedule (X's allowance and daily cap): the rail asks first. */
+  counted: SocialNetwork[];
 }
 
 /** The answer to Connect and Reconnect. */
@@ -194,6 +213,8 @@ export const CONNECT_PROBLEMS = [
   'took_too_long',
   'posting_not_allowed',
   'other_account',
+  'address_shape',
+  'address_not_found',
 ] as const;
 export type ConnectProblem = (typeof CONNECT_PROBLEMS)[number];
 
@@ -204,6 +225,40 @@ export interface ConnectStart {
 
 export function isConnectStart(value: unknown): value is ConnectStart {
   return isRecord(value) && isText(value.address) && /^https?:\/\//.test(value.address);
+}
+
+/** Why a network leaves an account out of a post before Schedule (X: its allowance or its day's posts are used). */
+export const SCHEDULE_PROBLEMS = ['allowance_used', 'daily_cap'] as const;
+export type ScheduleProblem = (typeof SCHEDULE_PROBLEMS)[number];
+/** What an allowance counts. */
+export const ALLOWANCE_KINDS = ['link_posts'] as const;
+export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
+
+/** One chosen account, as a network that counts posts before Schedule sees it (`POST /api/drafts/:id/schedule-check`). */
+export interface PlaceCheck {
+  socialAccountId: string;
+  /** Null when it fits. */
+  leftOut: { problem: ScheduleProblem; until: string | null } | null;
+  /** What the post uses of an allowance, when it uses one: "Uses 1 of your 25 link posts this month". */
+  uses: { kind: AllowanceKind; used: number; of: number } | null;
+}
+
+export interface ScheduleCheckAnswer {
+  places: PlaceCheck[];
+}
+
+export function isScheduleCheckAnswer(value: unknown): value is ScheduleCheckAnswer {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.places) &&
+    value.places.every(
+      (place: unknown) =>
+        isRecord(place) &&
+        isText(place.socialAccountId) &&
+        (place.leftOut === null || (isRecord(place.leftOut) && isOneOf(SCHEDULE_PROBLEMS, place.leftOut.problem) && (place.leftOut.until === null || isText(place.leftOut.until)))) &&
+        (place.uses === null || (isRecord(place.uses) && isOneOf(ALLOWANCE_KINDS, place.uses.kind) && typeof place.uses.used === 'number' && typeof place.uses.of === 'number')),
+    )
+  );
 }
 
 /** A post as a row in a list. */
@@ -259,8 +314,17 @@ function isVersions(value: unknown): value is DraftVersions {
   return isRecord(value) && Object.entries(value).every(([network, text]) => isOneOf(SOCIAL_NETWORKS, network) && isText(text));
 }
 
+function isScheduleLeftOut(left: unknown): left is ScheduleLeftOut {
+  return isRecord(left) && typeof left.socialAccountId === 'string' && isOneOf(SCHEDULE_PROBLEMS, left.problem) && (left.until === null || isText(left.until)) && typeof left.reason === 'string';
+}
+
 export function isScheduled(value: unknown): value is Scheduled {
-  return isRecord(value) && Array.isArray(value.posts) && value.posts.every(isPost);
+  return (
+    isRecord(value) &&
+    Array.isArray(value.posts) &&
+    value.posts.every(isPost) &&
+    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut)))
+  );
 }
 
 export function isMovedToDrafts(value: unknown): value is MovedToDrafts {
@@ -299,12 +363,16 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
     (value.problem === null || value.problem === 'needs_reconnecting' || value.problem === 'account_cannot_post') &&
     isText(value.connectedAt) &&
     (value.signInEndsAt === null || isText(value.signInEndsAt)) &&
+    (value.textMax === null || (typeof value.textMax === 'number' && Number.isInteger(value.textMax) && value.textMax > 0)) &&
     typeof value.onHold === 'number'
   );
 }
 
 export function isSocialAccounts(value: unknown): value is SocialAccounts {
-  return isRecord(value) && Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number';
+  if (!isRecord(value)) return false;
+  // `counted` is newer than the rest: an API from before it answers none, read as no network counted.
+  if (value.counted === undefined) value.counted = [];
+  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n));
 }
 
 export function isConnected(value: unknown): value is Connected {

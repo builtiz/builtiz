@@ -25,10 +25,17 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   bluesky: 'live',
   // Built and tried on the real LinkedIn, but its posting keys are not on the hosted copy yet (PROGRESS, Next).
   linkedin: 'hidden',
+  // In the registry since the shared base (26 Nov 2026); each is offered only once its own connector is built.
+  x: 'hidden',
+  mastodon: 'hidden',
+  threads: 'hidden',
 };
 
-/** One sentence per network on the home page, said only while the network is `live`. */
-export const NETWORK_LINES: Record<Network, string> = {
+/**
+ * One sentence per network on the home page, said only while the network is `live`. A network gets its line when it
+ * stops being `hidden`; a test checks that none is shown without one.
+ */
+export const NETWORK_LINES: Partial<Record<Network, string>> = {
   bluesky: 'Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does.',
   linkedin: 'Builtiz posts to your personal LinkedIn profile. It shows where LinkedIn cuts a long post.',
 };
@@ -38,7 +45,7 @@ export function liveNetworks(): { network: Network; name: string; line: string }
   return NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live').map((network) => ({
     network,
     name: RULES[network].name,
-    line: NETWORK_LINES[network],
+    line: NETWORK_LINES[network] ?? '',
   }));
 }
 

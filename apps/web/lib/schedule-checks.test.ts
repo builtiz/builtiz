@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { checkKey, leftOutSentence, placesToCheck, usesWords } from './schedule-checks';
+
+describe('the check before Schedule', () => {
+  it('asks only about connected accounts on a network that counts, with the words each would post', () => {
+    const chosen = [
+      { id: 'x1', network: 'x' as const, state: 'connected' },
+      { id: 'b1', network: 'bluesky' as const, state: 'connected' },
+      { id: 'm1', network: 'mastodon' as const, state: 'needs_reconnecting' },
+    ];
+    expect(placesToCheck(chosen, ['x', 'mastodon'], (network) => `words for ${network}`)).toEqual([{ socialAccountId: 'x1', text: 'words for x' }]);
+    expect(placesToCheck(chosen, [], () => '')).toEqual([]);
+  });
+
+  it('says why an account is left out, with the fix, and what a post uses of the allowance', () => {
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: null }, '@maya')).toBe('@maya used all its X posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.');
+    expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' }, '@maya')).toBe('@maya has no X posts left for that day, so this will not post there. Choose another day.');
+    expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 })).toBe('This is post 1 of your 25 X posts with links this month.');
+  });
+
+  it('asks again when the day or time in the bar changes, and not for the same ask', () => {
+    const places = [{ socialAccountId: 'x1', text: 'hi' }];
+    const today = Date.parse('2026-11-26T09:00:00Z');
+    const tomorrow = Date.parse('2026-11-27T09:00:00Z');
+    expect(checkKey('d1', places, today)).toBe(checkKey('d1', places, today + 10_000));
+    expect(checkKey('d1', places, today)).not.toBe(checkKey('d1', places, tomorrow));
+    expect(checkKey('d1', [{ socialAccountId: 'x1', text: 'hi there' }], today)).not.toBe(checkKey('d1', places, today));
+    expect(checkKey(null, places, today)).toBeNull();
+    expect(checkKey('d1', [], today)).toBeNull();
+  });
+});
+
+describe('the press keeps the check', () => {
+  it('Schedule leaves out an account the check left out; Post now lets the API check now', async () => {
+    const { keepCheckAnswers } = await import('./schedule-checks');
+    const fresh = [{ id: 'maya' }, { id: 'sam' }];
+    const shown = [{ id: 'maya', leftOut: '@maya has no Mastodon posts left for that day, so this will not post there. Choose another day.' }, { id: 'sam', leftOut: null }];
+    const at = 1_800_000_000_000;
+    expect(keepCheckAnswers(fresh, shown, at, at)).toEqual([{ id: 'maya', leftOut: shown[0]!.leftOut }, { id: 'sam' }]);
+    expect(keepCheckAnswers(fresh, shown, 'now', at)).toEqual(fresh);
+    // Answers about other words, or another minute (Add to this post at the waiting post's time): the API decides.
+    expect(keepCheckAnswers(fresh, shown, at, null)).toEqual(fresh);
+    expect(keepCheckAnswers(fresh, shown, at + 3_600_000, at)).toEqual(fresh);
+  });
+});

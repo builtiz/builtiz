@@ -1,16 +1,23 @@
+'use client';
+
 import type { SocialAccount } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { cn } from 'cn';
 import type { ReactNode } from 'react';
-import { previewOf } from '../lib/network-words';
-import { markedParts } from '../lib/posted-text';
-import { shownName } from '../lib/shown-name';
-import { AccountPicture } from './account-picture';
+import { previewOf } from '../../lib/network-words';
+import { markedParts } from '../../lib/posted-text';
+import { shownName } from '../../lib/shown-name';
+import { AccountPicture } from '../account-picture';
+
+/**
+ * The shared preview of a post: the default for every network. A network whose feed looks different has its own
+ * file beside this one (`<network>.tsx`), and `index.ts` picks it; a network's pull request edits only its own file.
+ */
 
 export interface PreviewItem {
   key: string;
   network: PostNetwork;
-  account: Pick<SocialAccount, 'handle' | 'name' | 'avatarUrl'> | null;
+  account: (Pick<SocialAccount, 'handle' | 'name' | 'avatarUrl'> & { id?: string; textMax?: number | null }) | null;
   /** The words this network posts (its own, else the shared words; once posted, the words that went). */
   words: string;
 }
@@ -36,10 +43,9 @@ function Marked({ text }: { text: string }) {
  * The post as one network shows it in a feed: the account's name and picture, then its words: LinkedIn's "…see
  * more" fold after about 210 characters, Bluesky's cut at 300 (words past it are marked, since Bluesky never shows
  * them). The rules are plain code (lib/network-words.ts `previewOf`). `extra`: stage B's link card goes here.
- * `className`: the public pages' demo draws it larger, as a card of its own.
  */
 export function PreviewCard({ item, extra, className }: { item: PreviewItem; extra?: ReactNode; className?: string }) {
-  const preview = previewOf(item.network, item.words);
+  const preview = previewOf(item.network, item.words, item.account?.textMax);
   const network = RULES[item.network].name;
   return (
     <article aria-label={`${network} preview`} className={cn('flex min-w-0 gap-3 rounded-[10px] border bg-card p-3', className)}>

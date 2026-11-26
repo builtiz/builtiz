@@ -10,17 +10,16 @@ import { useLinkPreview } from '../lib/use-link-preview';
 import type { RailNetwork } from '../lib/network-rail';
 import { shownName } from '../lib/shown-name';
 import { NetworkIcon } from './network-mark';
-import { PreviewCard, type PreviewItem } from './preview-card';
+import { previewFor, type PreviewItem } from './previews';
 
-// The card itself lives on its own, so the public pages' demo can use it without the rail's code.
-export { PreviewCard, type PreviewItem };
+export type { PreviewItem } from './previews';
 
 /**
  * The card a network shows under the first link in its words: picture, site and title, read once typing has
  * stopped and kept per address (lib/link-card.ts). Nothing while there is no card, or none yet.
  */
-export function LinkCard({ network, words }: { network: PostNetwork; words: string }) {
-  const card = useLinkPreview(cardLink(network, words));
+export function LinkCard({ network, words, textMax }: { network: PostNetwork; words: string; textMax?: number | null }) {
+  const card = useLinkPreview(cardLink(network, words, textMax));
   if (!card) return null;
   return (
     <div className="mt-1 overflow-hidden rounded-lg border bg-card" data-link-card>
@@ -79,7 +78,11 @@ export function PostPreviews({
 }) {
   const [frame, setFrame] = useState<Frame>('computer');
   const nets = rail.filter((one) => one.on > 0 && items.some((item) => item.network === one.network));
-  const first = (network: SocialNetwork) => items.find((item) => item.network === network)!;
+  // A network's preview is of an account that gets the post, when one does: one left out by its own limit is not shown.
+  const first = (network: SocialNetwork) => {
+    const out = nets.find((one) => one.network === network)?.problem?.accounts ?? [];
+    return items.find((item) => item.network === network && !out.includes(item.key)) ?? items.find((item) => item.network === network)!;
+  };
   if (nets.length === 0) {
     return (
       <div className="flex flex-col items-center gap-3 px-6 py-12 text-center text-ink-secondary">
@@ -157,7 +160,7 @@ export function PostPreviews({
                   <span className="font-semibold text-ink-secondary">{RULES[one.network].name}</span>
                   <State one={one} />
                 </button>
-                <PreviewCard item={first(one.network)} extra={extra?.(one.network)} />
+                <Preview item={first(one.network)} extra={extra?.(one.network)} />
               </section>
             ))}
           </div>
@@ -174,7 +177,7 @@ export function PostPreviews({
             {current.problem?.leftOut ? <div className="mb-2 rounded-[10px] border border-not-posted bg-not-posted/50 px-3 py-2">{problem(current)}</div> : null}
             <div className={frame === 'phone' ? 'rounded-[30px] border-[7px] border-foreground bg-card px-1.5 pt-2 pb-3' : ''}>
               {frame === 'phone' ? <div aria-hidden="true" className="mx-auto mb-2 h-1 w-12 rounded-full bg-accent" /> : null}
-              <PreviewCard item={first(current.network)} extra={extra?.(current.network)} />
+              <Preview item={first(current.network)} extra={extra?.(current.network)} />
             </div>
             <p className="mt-4 text-xs text-muted-foreground">{`This looks close to ${RULES[current.network].name}. It is not ${RULES[current.network].name}'s own screen.`}</p>
           </div>
@@ -182,6 +185,12 @@ export function PostPreviews({
       </div>
     </div>
   );
+}
+
+/** A network's own preview where it has one, else the shared card. */
+function Preview({ item, extra }: { item: PreviewItem; extra?: ReactNode }) {
+  const Card = previewFor(item.network);
+  return <Card item={item} extra={extra} />;
 }
 
 /** "288 left", or the reason it is left out in red. */

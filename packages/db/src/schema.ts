@@ -79,6 +79,9 @@ export const posts = pgTable(
     index('posts_account_status_idx').on(t.accountId, t.status, t.draftId),
     // A social account's waiting posts: put on hold at a disconnect, scheduled again at a reconnect.
     index('posts_social_account_status_idx').on(t.socialAccountId, t.status).where(sql`${t.socialAccountId} is not null`),
+    // A social account's live posts from a time on: what a check before Schedule counts (X's link posts this month,
+    // its posts a day). Walks one account's posts by time and reads no other.
+    index('posts_social_account_publish_at_idx').on(t.socialAccountId, t.publishAt).where(sql`${t.socialAccountId} is not null and ${t.status} <> 'canceled'`),
   ],
 );
 
@@ -92,7 +95,7 @@ export const ATTEMPT_PHASES = ['preparing', 'sending', 'done', 'abandoned'] as c
 export type AttemptPhase = (typeof ATTEMPT_PHASES)[number];
 
 /** `auth`: the network refused our sign-in before writing anything. `limited`: it asked us to wait, before writing anything. */
-export const ATTEMPT_OUTCOMES = ['posted', 'not_sent', 'rejected', 'unknown', 'auth', 'limited'] as const;
+export const ATTEMPT_OUTCOMES = ['posted', 'not_sent', 'rejected', 'unknown', 'auth', 'limited', 'held_by_builtiz'] as const;
 export type AttemptOutcome = (typeof ATTEMPT_OUTCOMES)[number];
 
 export const publishAttempts = pgTable(
@@ -269,7 +272,7 @@ export const memberships = pgTable(
  * People see these as "Social accounts". The sign-in Builtiz holds for one is
  * never on this row: it is in `social_account_secrets`, encrypted.
  */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 /** Which reminder email was sent before a sign-in ends: a week before, then a day before. */
 export const SIGN_IN_REMINDERS = ['week', 'day'] as const;
@@ -308,12 +311,18 @@ export const socialAccounts = pgTable(
     signInEndsAt: timestamp('sign_in_ends_at', { withTimezone: true, precision: 3 }),
     /** The last reminder email sent about that end: `week` or `day`. Cleared when the person signs in again. */
     signInReminder: text('sign_in_reminder').$type<SignInReminder>(),
+    /**
+     * The account's own text limit, where it differs from its network's (a Mastodon server's limit, X Premium's).
+     * Read at connect. Empty: the network's limit.
+     */
+    textMax: integer('text_max'),
     disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (t) => [
     check('social_accounts_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
     check('social_accounts_status_check', sql`${t.status} in (${oneOf(SOCIAL_ACCOUNT_STATUSES)})`),
+    check('social_accounts_text_max_check', sql`${t.textMax} is null or ${t.textMax} between 1 and 100000`),
     check('social_accounts_sign_in_reminder_check', sql`${t.signInReminder} is null or ${t.signInReminder} in (${oneOf(SIGN_IN_REMINDERS)})`),
     // The worker's look for sign-ins that end soon or ended: only connected accounts with an end date.
     index('social_accounts_sign_in_ends_at_idx').on(t.signInEndsAt).where(sql`${t.status} = 'connected' and ${t.signInEndsAt} is not null`),
@@ -357,6 +366,16 @@ export const connectStarts = pgTable(
     socialAccountId: uuid('social_account_id').references(() => socialAccounts.id, { onDelete: 'cascade' }),
     /** The page of Builtiz to go back to afterwards, a path such as `/calendar`. */
     returnPath: text('return_path').notNull().default('/social-accounts'),
+    /**
+     * The person's server, for a network where each server has its own sign-in page (Mastodon): the return is
+     * finished there, with Builtiz's app on that server (`server_apps`). Empty for every other network.
+     */
+    serverUrl: text('server_url'),
+    /**
+     * The PKCE verifier of the challenge sent with the person, encrypted with `TOKEN_KEYS` and bound to this row's
+     * state hash. The return hands it to the network with the code, so a code taken on the way is of no use.
+     */
+    codeVerifier: text('code_verifier'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -364,6 +383,57 @@ export const connectStarts = pgTable(
     uniqueIndex('connect_starts_state_hash_idx').on(t.stateHash),
     index('connect_starts_created_at_idx').on(t.createdAt),
   ],
+).enableRLS();
+
+/**
+ * Builtiz's own app on one server of a network where every server registers apps itself (Mastodon). Written the
+ * first time someone from that server connects, then used for every account there. Not a person's data: one row
+ * serves everyone on the server. The app's secret is encrypted with `TOKEN_KEYS`, bound to the server's address.
+ */
+export const serverApps = pgTable(
+  'server_apps',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    network: text('network').$type<SocialNetwork>().notNull(),
+    /** The server's address, such as `https://mastodon.social`, with no path or trailing slash. */
+    serverUrl: text('server_url').notNull(),
+    /** The id the server gave Builtiz's app. */
+    clientId: text('client_id').notNull(),
+    /** The secret the server gave Builtiz's app, encrypted. */
+    clientSecret: text('client_secret').notNull(),
+    /**
+     * The return address the app was registered with: the server sends people back only there. When Builtiz's own
+     * address changes, the app is registered again with the new one.
+     */
+    returnTo: text('return_to').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('server_apps_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`),
+    // One app per server: two people from one server connecting at once register it once.
+    uniqueIndex('server_apps_network_server_url_idx').on(t.network, t.serverUrl),
+  ],
+).enableRLS();
+
+/**
+ * A network where Builtiz's own account cannot post for now (X: out of credit, or its spending limit reached):
+ * Builtiz's problem, not a person's. Posts there wait, scheduled. `/api/status` says so while a row is here, and
+ * the instance's owner is emailed once (`owner_told_at`). Removed when a post goes out there again.
+ */
+export const heldNetworks = pgTable(
+  'held_networks',
+  {
+    network: text('network').$type<SocialNetwork>().primaryKey(),
+    /** When it was first held, this time. */
+    heldAt: timestamp('held_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    /** When the waiting posts are tried again. */
+    retryAt: timestamp('retry_at', { withTimezone: true, precision: 3 }).notNull(),
+    /** The network's own words, for the owner and support. Never shown to a person. */
+    detail: text('detail').notNull().default(''),
+    /** When the owner was emailed about it. Empty: not yet. */
+    ownerToldAt: timestamp('owner_told_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [check('held_networks_network_check', sql`${t.network} in (${oneOf(SOCIAL_NETWORKS)})`)],
 ).enableRLS();
 
 /** The longest title and text a draft can hold. The API refuses longer ones in plain words; these are the backstop. */

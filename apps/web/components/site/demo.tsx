@@ -3,7 +3,7 @@
 import { cn } from 'cn';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { PreviewCard } from '@/components/preview-card';
+import { PreviewCard } from '@/components/previews/preview-card';
 import { DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */

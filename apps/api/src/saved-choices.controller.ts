@@ -2,6 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { SAVED_CHOICE_NAME_MAX, SAVED_CHOICES_MAX, type SavedChoice, type SavedChoices } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import { currentAccount } from './account.js';
+import { refusalSentence } from './networks/schedule-checks.js';
 import { deleteSavedChoice, listSavedChoices, saveChoice } from './saved-choices.js';
 import { DB } from './tokens.js';
 
@@ -58,6 +59,8 @@ export class SavedChoicesController {
         return result.choice;
       case 'unknown_social_account':
         throw new BadRequestException('One of those social accounts is not connected. Nothing was saved.');
+      case 'two_on_one':
+        throw new BadRequestException(refusalSentence(result, 'Nothing was saved.'));
       case 'name_taken':
         throw new ConflictException('Another saved choice already has this name. Nothing was saved. Choose another name.');
       case 'too_many':

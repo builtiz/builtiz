@@ -10,12 +10,13 @@
  * - Every refusal is one sentence the person can act on; the API's own sentences are shown as they are.
  */
 
-import { POST_NOW_SECONDS, type Post } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/contracts';
 import { overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, whenWithCity } from './schedule-times';
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { CHOOSE_NOTHING_POSTED, CHOOSE_NOTHING_SCHEDULED, CHOOSE_WHERE, wordsFor } from './network-words';
+import { leftOutSentence } from './schedule-checks';
 import { shownName } from './shown-name';
 import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE } from './social-accounts';
 
@@ -32,6 +33,8 @@ export type ScheduleInput = ({ revision: number; publishAt: string } | { revisio
 export interface ScheduledPosts {
   posts: Post[];
   existed: boolean;
+  /** Chosen accounts the API left out because their network's count was full at the press. */
+  leftOut?: ScheduleLeftOut[];
 }
 
 export interface ActionApi {
@@ -183,7 +186,12 @@ export const UNAPPLIED_TIME_ON_LEAVING = 'The time was not changed. This post ke
 // ---------------------------------------------------------------------------------------------------------
 
 /** A social account a post can be sent to, as much as these rules need. */
-export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>;
+/**
+ * A chosen account. `textMax`: its own text limit, where it has one (a Mastodon server's); left out, the network's.
+ * `leftOut`: why its network leaves it out before Schedule (X's allowance or daily cap), from the API's check.
+ * `uses`: what the post uses of an allowance there ("This is post 1 of your 25 X posts with links this month.").
+ */
+export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'> & { textMax?: number | null; leftOut?: string | null; uses?: string | null };
 
 /** A chosen account that is not sent, and why, in the words of its row. */
 export interface LeftOut {
@@ -194,14 +202,19 @@ export interface LeftOut {
 /** A post that has started or waits for its time: Schedule leaves its account as it is. A failed post or one on hold is set aside and replaced. */
 const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.state !== 'on_hold';
 
-/** Why an account's words cannot be sent, as its row says it, or null when they fit. */
-function leftReason(account: TargetAccount, draft: { text: string; versions: Snapshot['versions'] }): string | null {
+/**
+ * Why an account's words cannot be sent, as its row says it, or null when they fit. `named`: another chosen account
+ * on its network has another limit, so a limit of its own (a Mastodon server's) is said of the account.
+ */
+function leftReason(account: TargetAccount, draft: { text: string; versions: Snapshot['versions'] }, named = false): string | null {
   const name = RULES[account.network].name;
   const words = wordsFor(account.network, draft);
   if (words.trim() === '') return typeof draft.versions[account.network as SocialNetwork] === 'string' ? `The ${name} version is empty, so this will not post there.` : WRITE_FIRST;
-  const over = overLimit(account.network, words);
-  if (over <= 0) return null;
-  return `${name} is ${over} ${over === 1 ? 'character' : 'characters'} over, so this will not post there.`;
+  const over = overLimit(account.network, words, account.textMax);
+  if (over <= 0) return account.leftOut ?? null;
+  const characters = over === 1 ? 'character' : 'characters';
+  if (named) return `${shownName(account)} on ${name} is ${over} ${characters} over, so this will not post there.`;
+  return `${name} is ${over} ${characters} over, so this will not post there.`;
 }
 
 /** Said when no chosen network has words yet: the empty editor already shows it, so it is said only at a press and to a screen reader. */
@@ -224,7 +237,10 @@ export function whatFits(
       already.push(account);
       continue;
     }
-    const reason = leftReason(account, draft);
+    // Named when another chosen account on its network has a different limit: then the limit is the account's, not the network's.
+    const limitOf = (one: TargetAccount) => one.textMax ?? RULES[one.network].text.max;
+    const named = chosen.some((other) => other.id !== account.id && other.network === account.network && limitOf(other) !== limitOf(account));
+    const reason = leftReason(account, draft, named);
     if (reason) left.push({ account, reason });
     else targets.push(account);
   }
@@ -295,7 +311,7 @@ export const CONNECT_ACCOUNT = 'Connect a social account';
 export const ALREADY_ON_EVERY_ACCOUNT = 'This post is already scheduled or posted on every account you chose. Nothing was changed.';
 
 /** What Schedule on several accounts answers: every live post of the draft, and the chosen accounts left out. */
-export type ScheduledWhatFits = ScheduledPosts & { targets: TargetAccount[]; left: LeftOut[] };
+export type ScheduledWhatFits = ScheduledPosts & { targets: TargetAccount[]; left: LeftOut[]; late: LeftOut[] };
 
 type SaverWithPosts = SaverView & Pick<DraftSaver, 'setPosts'>;
 
@@ -324,7 +340,7 @@ export async function scheduleWhatFits(
     if (plan.targets.length > 0) return null;
     if (plan.left.length === 0) return ALREADY_ON_EVERY_ACCOUNT;
     const first = plan.left[0]?.account ?? input.chosen[0]!;
-    return `${refuseText(wordsFor(first.network, draft), first.network) ?? 'Write something first.'} ${nothing}`;
+    return `${refuseText(wordsFor(first.network, draft), first.network) ?? plan.left[0]?.reason ?? 'Write something first.'} ${nothing}`;
   };
   const before = saver.snapshot();
   const early = refusal(before, before.posts);
@@ -351,11 +367,28 @@ export async function scheduleWhatFits(
   try {
     const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
-    return { ok: true, value: { ...answer, targets: plan.targets, left: plan.left } };
+    return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now) } };
   } catch (problem) {
     deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${nothing} Try again.`) };
   }
+}
+
+/**
+ * The accounts sent, less those the API left out at the press because their network's count was full (a day that
+ * filled up since the check, a press just after typing): each joins the left-out list, named, in the check's words.
+ * `late`: those alone, which the screen had shown as going.
+ */
+export function leftByApi(
+  plan: { targets: readonly TargetAccount[]; left: readonly LeftOut[] },
+  leftOut: readonly ScheduleLeftOut[] = [],
+  now = false,
+): { targets: TargetAccount[]; left: LeftOut[]; late: LeftOut[] } {
+  const full = leftOut.flatMap((row) => {
+    const account = plan.targets.find((target) => target.id === row.socialAccountId);
+    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now) }] : [];
+  });
+  return { targets: plan.targets.filter((target) => !full.some((row) => row.account.id === target.id)), left: [...plan.left, ...full], late: full };
 }
 
 /**

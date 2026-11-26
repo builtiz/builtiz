@@ -465,6 +465,8 @@ function Mark({
   onHint: (hint: string | null) => void;
 }) {
   const name = RULES[one.network].name;
+  /** On a network that takes one account per post (X), the one account it posts as: the badge offers a change, not a choice of several. */
+  const single = RULES[one.network].onePerPost && one.on === 1 ? shownName(one.accounts.find((chip) => chip.pressed)!.account) : null;
   const on = painted ?? one.on > 0;
   const red = on && painted === undefined && !!one.problem;
   const hint = `${name} · ${one.state}`;
@@ -495,7 +497,7 @@ function Mark({
         onFocus={() => onHint(hint)}
         onBlur={() => onHint(null)}
         onClick={(event) => onPress(event.shiftKey)}
-        className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-1 ${one.tag && on ? 'gap-1' : 'gap-1.5'} outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+        className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-0.5 ${one.tag && on ? 'gap-1' : 'gap-1.5'} outline-none focus-visible:ring-2 focus-visible:ring-ring`}
       >
         <span className="relative flex">
           <NetworkIcon
@@ -512,7 +514,8 @@ function Mark({
           ) : null}
         </span>
         <span aria-hidden="true" className="flex w-full flex-col items-center">
-          <span className={`w-full truncate text-center text-xs leading-4 ${on ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{name}</span>
+          {/* Tight, with little padding: "Mastodon" in medium weight is 57 px, and a tile at 1280 px wide is 61. */}
+          <span className={`w-full truncate text-center text-xs leading-4 tracking-tight ${on ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{name}</span>
           {/* What to fix, in rose, under the name: "12 over", "No words", "Reconnect". */}
           {one.tag && on ? <span className={`w-full truncate text-center text-xs leading-4 font-medium ${red ? 'text-not-posted-foreground' : 'text-muted-foreground'}`}>{one.tag}</span> : null}
         </span>
@@ -523,9 +526,9 @@ function Mark({
           type="button"
           tabIndex={-1}
           aria-expanded={open}
-          aria-label={`${name}: ${one.on} of ${one.total} accounts are on. Choose accounts`}
+          aria-label={single ? `${name}: posting as ${single}. Change account` : `${name}: ${one.on} of ${one.total} accounts are on. Choose accounts`}
           onClick={onCount}
-          onPointerEnter={() => onHint(`${name} · ${one.on} of ${one.total} accounts are on. Press to choose accounts.`)}
+          onPointerEnter={() => onHint(single ? `${name} takes one account per post. Press to change the account.` : `${name} · ${one.on} of ${one.total} accounts are on. Press to choose accounts.`)}
           // In the tile's corner, clear of the mark: 24 px with a mouse; on touch 32 px, reaching out no further than
           // the 8 px gap, so a tap on the mark itself still turns the network on or off and never lands on the next.
           className="absolute -top-1.5 -right-1.5 z-10 flex h-6 min-w-7 items-center justify-center outline-none pointer-coarse:after:absolute pointer-coarse:after:-top-0.5 pointer-coarse:after:-right-0.5 pointer-coarse:after:size-8 pointer-coarse:after:content-['']"

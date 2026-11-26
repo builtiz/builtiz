@@ -17,6 +17,7 @@ const linkedin = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   problem: null,
   connectedAt: days(-1),
   signInEndsAt: days(59),
+  textMax: null,
   onHold: 0,
   ...more,
 });

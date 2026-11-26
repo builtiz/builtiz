@@ -14,13 +14,15 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { POST_VIEWS, RANGE_LATEST_DAYS, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { POST_VIEWS, RANGE_LATEST_DAYS, type ScheduleCheckAnswer, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
-import { cancel, cancelDraft, changeSocialAccount, changeTime, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, settle, updateDraftPosts, updateText } from './posts.js';
-import { DB, QUEUE } from './tokens.js';
+import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
+import type { Networks } from './networks/social-accounts.js';
+import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, settle, updateDraftPosts, updateText } from './posts.js';
+import { DB, NETWORKS, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REVISION_MAX = 2_147_483_647;
@@ -91,10 +93,41 @@ function tooLate(post: ApiPost, edit = false): ConflictException {
 
 @Controller()
 export class PostsController {
+  /** A network's own count before Schedule (X's allowance and daily cap). */
+  private readonly check: CheckPlace;
+
   constructor(
     @Inject(DB) private readonly db: Database,
     @Inject(QUEUE) private readonly queue: Queue,
-  ) {}
+    @Inject(NETWORKS) networks: Networks,
+  ) {
+    this.check = placeChecker(networks);
+  }
+
+  /**
+   * Before Schedule: whether each chosen account of a network that counts its posts (X) can take this one, with
+   * the words the person sees now (they may not be saved yet). Changes nothing; Schedule asks again itself.
+   */
+  @Post('drafts/:id/schedule-check')
+  @HttpCode(200)
+  async scheduleCheck(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ScheduleCheckAnswer> {
+    const nothing = 'Nothing was changed.';
+    const input = fields(body, `Builtiz couldn't read the social accounts to check. ${nothing} Send \`places\` as a list of \`socialAccountId\` and \`text\`.`);
+    const list = input.places;
+    if (!Array.isArray(list) || list.length > 20) throw new BadRequestException(`Builtiz couldn't read the social accounts to check. ${nothing} Send \`places\` as a list of at most 20.`);
+    const places = list.map((place: unknown) => {
+      const one = typeof place === 'object' && place !== null ? (place as Record<string, unknown>) : {};
+      if (typeof one.socialAccountId !== 'string' || !UUID.test(one.socialAccountId) || typeof one.text !== 'string' || one.text.length > 10_000) {
+        throw new BadRequestException(`Builtiz couldn't read one of the social accounts to check. ${nothing} Send each as \`socialAccountId\` and \`text\`.`);
+      }
+      return { socialAccountId: one.socialAccountId.toLowerCase(), text: one.text };
+    });
+    const publishAt = input.publishAt === undefined || input.publishAt === null ? new Date() : readTime(input.publishAt, nothing);
+    if (!UUID.test(id)) throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
+    const result = await checkPlaces(this.db, currentAccount(request), id.toLowerCase(), places, publishAt, this.check);
+    if (result.kind === 'not_found') throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
+    return { places: result.places };
+  }
 
   /**
    * Schedule: the approval of a draft, on the social accounts in `socialAccountIds` (or one, `socialAccountId`;
@@ -121,13 +154,13 @@ export class PostsController {
     const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
     const socialAccountIds = readSocialAccounts(input, nothing);
     if (!UUID.test(id)) throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
-    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) });
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check);
     switch (result.kind) {
       case 'created':
-        return { posts: result.posts };
+        return { posts: result.posts, leftOut: result.leftOut };
       case 'existing':
         response.status(200);
-        return { posts: result.posts };
+        return { posts: result.posts, leftOut: result.leftOut ?? [] };
       case 'not_found':
         throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
       case 'changed_elsewhere':
@@ -135,7 +168,7 @@ export class PostsController {
       case 'not_yet':
         throw new ConflictException(`Builtiz is still making sure this post was not posted. ${nothing} Try again in 15 minutes.`);
       case 'refused':
-        throw new BadRequestException(`${result.reason} ${nothing}${result.more ? ` ${result.more}` : ''}`);
+        throw new BadRequestException(refusalSentence(result, nothing));
     }
   }
 
@@ -201,20 +234,20 @@ export class PostsController {
     if (socialAccountId === null) throw new BadRequestException(`A scheduled post can be moved to a social account, not off one. ${nothing} Send \`socialAccountId\` as the id of one of your social accounts.`);
     if (socialAccountId && input.publishAt === undefined) {
       if (!UUID.test(id)) throw postNotFound();
-      const moved = await changeSocialAccount(this.db, this.queue, currentAccount(request), id, socialAccountId);
+      const moved = await changeSocialAccount(this.db, this.queue, currentAccount(request), id, socialAccountId, this.check);
       if (moved.kind === 'done') return moved.post;
       if (moved.kind === 'not_found') throw postNotFound();
-      if (moved.kind === 'refused') throw new BadRequestException(`${moved.reason} ${nothing}`);
+      if (moved.kind === 'refused') throw new BadRequestException(refusalSentence(moved, nothing));
       throw tooLate(moved.post);
     }
     if (socialAccountId) throw new BadRequestException(`Builtiz changes a post's time or its social account, one at a time. ${nothing} Send \`publishAt\` or \`socialAccountId\`, not both.`);
     const publishAt = readTime(input.publishAt, nothing);
     const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
     if (!UUID.test(id)) throw postNotFound();
-    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt);
+    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt, this.check);
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
-    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
     if (result.kind === 'changed_elsewhere') throw new ConflictException(`This post's time changed somewhere else. ${nothing}`);
     throw tooLate(result.post);
   }
@@ -226,13 +259,13 @@ export class PostsController {
     const nothing = 'The post was not changed.';
     const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
     if (!UUID.test(id)) throw postNotFound();
-    const result = await updateText(this.db, currentAccount(request), id, revision);
+    const result = await updateText(this.db, currentAccount(request), id, revision, this.check);
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }
-    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
     throw tooLate(result.post, true);
   }
 
@@ -261,13 +294,13 @@ export class PostsController {
     const nothing = 'The post was not changed.';
     const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
     if (!UUID.test(id)) throw postNotFound();
-    const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision);
+    const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, this.check);
     if (result.kind === 'done') return { updated: result.updated, kept: result.kept };
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }
-    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
     throw tooLate(result.post, true);
   }
 
@@ -306,7 +339,7 @@ export class PostsController {
   @HttpCode(200)
   async restore(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
     if (!UUID.test(id)) throw postNotFound();
-    const result = await restore(this.db, this.queue, currentAccount(request), id);
+    const result = await restore(this.db, this.queue, currentAccount(request), id, this.check);
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} The post was not scheduled again. Open its draft and schedule it.`);

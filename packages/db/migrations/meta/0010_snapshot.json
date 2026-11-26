@@ -1,5 +1,5 @@
 {
-  "id": "ce93aaba-d9f2-4d1a-b2ba-ae6247caa6fc",
+  "id": "f00a0ff1-412f-4ec1-86c6-9c13d403514d",
   "prevId": "810cd817-2df6-4e81-86cd-cdea9c24fe2e",
   "version": "7",
   "dialect": "postgresql",
@@ -508,6 +508,18 @@
           "notNull": true,
           "default": "'/social-accounts'"
         },
+        "server_url": {
+          "name": "server_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "code_verifier": {
+          "name": "code_verifier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -582,7 +594,7 @@
       "checkConstraints": {
         "connect_starts_network_check": {
           "name": "connect_starts_network_check",
-          "value": "\"connect_starts\".\"network\" in ('bluesky', 'linkedin')"
+          "value": "\"connect_starts\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads')"
         }
       },
       "isRLSEnabled": true
@@ -829,7 +841,7 @@
       "checkConstraints": {
         "draft_versions_network_check": {
           "name": "draft_versions_network_check",
-          "value": "\"draft_versions\".\"network\" in ('bluesky', 'linkedin')"
+          "value": "\"draft_versions\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads')"
         },
         "draft_versions_text_length_check": {
           "name": "draft_versions_text_length_check",
@@ -946,78 +958,38 @@
       },
       "isRLSEnabled": true
     },
-    "public.early_access_limits": {
-      "name": "early_access_limits",
+    "public.held_networks": {
+      "name": "held_networks",
       "schema": "",
       "columns": {
-        "key": {
-          "name": "key",
+        "network": {
+          "name": "network",
           "type": "text",
           "primaryKey": true,
           "notNull": true
         },
-        "window_started_at": {
-          "name": "window_started_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "early_access_limits_window_started_at_idx": {
-          "name": "early_access_limits_window_started_at_idx",
-          "columns": [
-            {
-              "expression": "window_started_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": true
-    },
-    "public.early_access_signups": {
-      "name": "early_access_signups",
-      "schema": "",
-      "columns": {
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
+        "held_at": {
+          "name": "held_at",
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
         },
-        "consent_text": {
-          "name": "consent_text",
-          "type": "text",
+        "retry_at": {
+          "name": "retry_at",
+          "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": true
         },
-        "notified_at": {
-          "name": "notified_at",
+        "detail": {
+          "name": "detail",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "owner_told_at": {
+          "name": "owner_told_at",
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
@@ -1029,9 +1001,9 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "early_access_signups_email_check": {
-          "name": "early_access_signups_email_check",
-          "value": "\"early_access_signups\".\"email\" = lower(\"early_access_signups\".\"email\") and char_length(\"early_access_signups\".\"email\") between 3 and 254"
+        "held_networks_network_check": {
+          "name": "held_networks_network_check",
+          "value": "\"held_networks\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads')"
         }
       },
       "isRLSEnabled": true
@@ -1435,6 +1407,28 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "posts_social_account_publish_at_idx": {
+          "name": "posts_social_account_publish_at_idx",
+          "columns": [
+            {
+              "expression": "social_account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "publish_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"posts\".\"social_account_id\" is not null and \"posts\".\"status\" <> 'canceled'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -1587,7 +1581,7 @@
         },
         "publish_attempts_outcome_check": {
           "name": "publish_attempts_outcome_check",
-          "value": "\"publish_attempts\".\"outcome\" is null or \"publish_attempts\".\"outcome\" in ('posted', 'not_sent', 'rejected', 'unknown', 'auth', 'limited')"
+          "value": "\"publish_attempts\".\"outcome\" is null or \"publish_attempts\".\"outcome\" in ('posted', 'not_sent', 'rejected', 'unknown', 'auth', 'limited', 'held_by_builtiz')"
         }
       },
       "isRLSEnabled": false
@@ -1707,6 +1701,90 @@
         "saved_choices_name_length_check": {
           "name": "saved_choices_name_length_check",
           "value": "char_length(\"saved_choices\".\"name\") between 1 and 40"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.server_apps": {
+      "name": "server_apps",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "network": {
+          "name": "network",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "server_url": {
+          "name": "server_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_secret": {
+          "name": "client_secret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "return_to": {
+          "name": "return_to",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "server_apps_network_server_url_idx": {
+          "name": "server_apps_network_server_url_idx",
+          "columns": [
+            {
+              "expression": "network",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "server_url",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "server_apps_network_check": {
+          "name": "server_apps_network_check",
+          "value": "\"server_apps\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads')"
         }
       },
       "isRLSEnabled": true
@@ -1844,6 +1922,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "text_max": {
+          "name": "text_max",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "disconnected_at": {
           "name": "disconnected_at",
           "type": "timestamp (3) with time zone",
@@ -1924,11 +2008,15 @@
       "checkConstraints": {
         "social_accounts_network_check": {
           "name": "social_accounts_network_check",
-          "value": "\"social_accounts\".\"network\" in ('bluesky', 'linkedin')"
+          "value": "\"social_accounts\".\"network\" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads')"
         },
         "social_accounts_status_check": {
           "name": "social_accounts_status_check",
           "value": "\"social_accounts\".\"status\" in ('connected', 'needs_reconnecting', 'disconnected')"
+        },
+        "social_accounts_text_max_check": {
+          "name": "social_accounts_text_max_check",
+          "value": "\"social_accounts\".\"text_max\" is null or \"social_accounts\".\"text_max\" between 1 and 100000"
         },
         "social_accounts_sign_in_reminder_check": {
           "name": "social_accounts_sign_in_reminder_check",

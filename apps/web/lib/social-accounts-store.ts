@@ -22,11 +22,13 @@ export interface SocialAccountsState {
   turnedOn: boolean;
   /** The networks this copy of Builtiz can connect. */
   offered: SocialNetwork[];
+  /** The networks that count an account's posts before Schedule (X): the rail asks the API first. */
+  counted: SocialNetwork[];
   /** How many scheduled posts go to the test network. */
   onTestNetwork: number;
 }
 
-const start = (): SocialAccountsState => ({ owner: null, status: 'idle', accounts: [], turnedOn: true, offered: ['bluesky'], onTestNetwork: 0 });
+const start = (): SocialAccountsState => ({ owner: null, status: 'idle', accounts: [], turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: [] });
 let state: SocialAccountsState = start();
 const SERVER_STATE = state;
 const listeners = new Set<() => void>();
@@ -79,7 +81,7 @@ export function loadSocialAccounts(quiet = false): void {
     (answer) => {
       // An answer for an account that is no longer the one signed in here is not theirs to see.
       if (mine !== asked || currentAccount() !== owner) return;
-      set({ owner, status: 'ready', accounts: answer.accounts, turnedOn: answer.turnedOn, offered: answer.offered, onTestNetwork: answer.onTestNetwork });
+      set({ owner, status: 'ready', accounts: answer.accounts, turnedOn: answer.turnedOn, offered: answer.offered, onTestNetwork: answer.onTestNetwork, counted: answer.counted });
     },
     () => {
       if (mine !== asked || currentAccount() !== owner) return;

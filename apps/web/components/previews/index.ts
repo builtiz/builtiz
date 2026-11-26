@@ -1,0 +1,26 @@
+import type { PostNetwork } from '@builtiz/connectors/rules';
+import type { ComponentType, ReactNode } from 'react';
+import { BlueskyPreview } from './bluesky';
+import { LinkedInPreview } from './linkedin';
+import { MastodonPreview } from './mastodon';
+import { PreviewCard } from './preview-card';
+import { ThreadsPreview } from './threads';
+import { XPreview } from './x';
+
+export { PreviewCard, type PreviewItem } from './preview-card';
+
+export type PreviewComponent = ComponentType<{ item: import('./preview-card').PreviewItem; extra?: ReactNode }>;
+
+/** Each network's preview, from its own file. A network's pull request changes only its own file. */
+const PREVIEWS: Record<PostNetwork, PreviewComponent> = {
+  test: PreviewCard,
+  bluesky: BlueskyPreview,
+  linkedin: LinkedInPreview,
+  x: XPreview,
+  mastodon: MastodonPreview,
+  threads: ThreadsPreview,
+};
+
+export function previewFor(network: PostNetwork): PreviewComponent {
+  return PREVIEWS[network];
+}

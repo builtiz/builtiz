@@ -1,0 +1,53 @@
+/**
+ * The check before Schedule, for a network that counts an account's posts (X: posts with links a month, posts a day):
+ * which chosen accounts the API is asked about, and what the rail says of each answer. Plain code with tests
+ * (schedule-checks.test.ts); the composer asks once typing has stopped (lib/use-schedule-checks.ts).
+ */
+import type { PlaceCheck, SocialNetwork } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
+
+/** The chosen accounts on a network that counts, each with the words it would post. */
+export function placesToCheck(
+  chosen: ReadonlyArray<{ id: string; network: SocialNetwork; state: string }>,
+  counted: readonly SocialNetwork[],
+  wordsOf: (network: SocialNetwork) => string,
+): Array<{ socialAccountId: string; text: string }> {
+  return chosen.filter((account) => account.state === 'connected' && counted.includes(account.network)).map((account) => ({ socialAccountId: account.id, text: wordsOf(account.network) }));
+}
+
+/** Why an account is left out, as its row and the main button say it: the fact, naming the account, and the fix. */
+export function leftOutSentence(network: SocialNetwork, leftOut: NonNullable<PlaceCheck['leftOut']>, account: string, now = false): string {
+  const name = RULES[network].name;
+  if (leftOut.problem === 'allowance_used') return `${account} used all its ${name} posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.`;
+  // Post now chose no day: the count is today's.
+  if (now) return `${account} has no ${name} posts left today, so this did not post there. Schedule it for another day.`;
+  return `${account} has no ${name} posts left for that day, so this will not post there. Choose another day.`;
+}
+
+/** What a post uses of an allowance, shown where it is spent: "This is post 1 of your 25 X posts with links this month." */
+export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['uses']>): string {
+  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links this month.`;
+}
+
+/**
+ * At the press the accounts are read again from the API, which knows nothing of the check's answers. Schedule keeps
+ * each account's answer, so one the check left out is not sent (the API would leave it out too, and say so as news).
+ * Only answers about exactly this press: the same words and accounts (`exactAt` is set)
+ * and the same minute. Otherwise (Post now, a time just changed, words still being asked about) the API decides.
+ */
+export function keepCheckAnswers<T extends { id: string }>(current: readonly T[], shown: ReadonlyArray<{ id: string; leftOut?: string | null }>, at: number | 'now', exactAt: number | null): Array<T & { leftOut?: string | null }> {
+  if (at === 'now' || exactAt === null || Math.floor(at / 60_000) !== Math.floor(exactAt / 60_000)) return [...current];
+  return current.map((account) => {
+    const leftOut = shown.find((one) => one.id === account.id)?.leftOut;
+    return leftOut ? { ...account, leftOut } : account;
+  });
+}
+
+/**
+ * What one ask is about: the draft, the places with their words, and the minute the bar shows. A change to any asks
+ * again (once typing stops); the same ask is never sent twice in a row. Null when there is nothing to ask.
+ */
+export function checkKey(draftId: string | null, places: ReadonlyArray<{ socialAccountId: string; text: string }>, publishAt: number): string | null {
+  if (!draftId || places.length === 0) return null;
+  return JSON.stringify([draftId, places, Math.floor(publishAt / 60_000)]);
+}
