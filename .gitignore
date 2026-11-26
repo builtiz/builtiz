@@ -7,3 +7,7 @@ coverage/
 .env.*
 !.env.example
 .DS_Store
+
+# Claude Code: personal settings and session worktrees stay local
+.claude/settings.local.json
+.claude/worktrees/
