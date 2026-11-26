@@ -402,7 +402,7 @@ Settings of the web app for the site: `SITE_HOST` (the site's host name, no sche
 
 What the pages may say is one module, `lib/site-claims.ts`: the phase, each network's state on the hosted copy (`live`, `testers`, `hidden`, typed over every network in the registry), the features that exist, and the pages that exist (`SITE_PAGES`, which the bar and footer read).
 
-Measured 25 Nov on a production build: the rule costs about 0.24 µs a request; a page request through the proxy takes 1.3 to 1.7 ms locally (median, both hosts). The home page's first JavaScript is 221 KB gzip (Next.js and React, plus sonner from the root layout; no session code), against 235 KB for a sign-in screen.
+Measured 25 Nov on a production build: the rule costs about 0.24 µs a request; a page request through the proxy takes 1.3 to 1.7 ms locally (median, both hosts). The home page's first JavaScript is 188 KB gzip (Next.js and React only: no session code, and no message code since the Toaster lives in the app's frame and the sign-in screens), against 235 KB for a sign-in screen. Known limit: an unknown address on the site host answers 404 with the right title, but Next sends its bare error page and draws the site's not-found with JavaScript, so it is blank without it (a host-aware root not-found made every route dynamic, so it was not used).
 
 ## Hosting
 
