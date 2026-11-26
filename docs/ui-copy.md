@@ -55,7 +55,7 @@ Every message about a post uses one of these, word for word:
 
 | Say | Means | Never say |
 | --- | --- | --- |
-| Network | X, LinkedIn or Bluesky | platform, provider, integration |
+| Network | X, LinkedIn, Bluesky, Mastodon or Threads. The network is always "Threads", with a capital; a chain of replies is "a thread" | platform, provider, integration |
 | X account (with @name) | A person's account on a network, connected to Builtiz. The list is "Social accounts" | channel, connection, integration |
 | Product | What the person markets | project, workspace |
 | Source | Where drafts come from, named in sentences: "your GitHub repository" | feed, input |
@@ -214,6 +214,20 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Notice, a failed save went through | Saved. Builtiz has your newest text. |
 | Copy to a new draft did not work | Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again. |
 | API, a list of accounts with one not connected | One of those social accounts is not connected. Nothing was saved. · …Nothing was scheduled. |
+
+## More networks: the shared base (25 Nov 2026)
+
+| Where | Words |
+| --- | --- |
+| Connect by address, title, field and example | Connect Mastodon · Your Mastodon address · @name@mastodon.social. Never "server" or "instance" on screen; the self-host guide may say server |
+| Under the field | Builtiz opens the sign-in page where your Mastodon account lives. You allow posting there and come back here. |
+| Before leaving, any network page | Builtiz posts only what you schedule, and reads your name and picture. (LinkedIn adds its broad-permission sentence first and the 60 days after) |
+| Address refused | Enter your Mastodon address, like @name@mastodon.social. · That is not a Mastodon address. Write it with both parts, like @name@mastodon.social. · Builtiz couldn't find @name@server. Check the spelling of both parts. · Builtiz couldn't reach server. Check the part after the second @, or try again in 1 minute. |
+| One account per post (X) | X takes one account per post, so the other X account is off. · API: X takes one account per post. Choose one X account. Nothing was scheduled. |
+| Left out before Schedule | This month's X link posts are used, so this will not post there. Take the link out, or schedule it for next month. · This X account has no posts left for that day, so this will not post there. Choose another day. |
+| An allowance, where it is spent | Uses 1 of your 25 link posts this month. |
+| Builtiz's own account cannot post (X out of credit) | Row: Waiting on X · Pane: Waiting on X. Builtiz can't post on X right now and is fixing it. This posts once it can. · Owner's email: Builtiz can't post on X |
+| An account's own limit | Cut 200 characters to post this on Mastodon. (counted to the account's own limit, the shortest of the chosen accounts) |
 
 ## Before you open a pull request
 

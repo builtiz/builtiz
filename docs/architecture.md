@@ -215,6 +215,30 @@ Rules, each with a test (`apps/api/test/connectors.test.ts`, `social-accounts.te
 
 For a local demo with no real account, `pnpm --filter @builtiz/api run bluesky-stand-in` starts a stand-in Bluesky server (port 4010, or `BLUESKY_DEV_PORT`) and `BLUESKY_DEV_URL` points the API and the worker at it. `pnpm --filter @builtiz/api run linkedin-stand-in` starts a stand-in LinkedIn (port 4011, or `LINKEDIN_DEV_PORT`) whose sign-in page waits for a real press of Allow or Cancel; `LINKEDIN_DEV_URL` points the API and the worker at it, with the two app values it prints. All of these are refused when `NODE_ENV` is `production`, which the image sets. `node loadtest/linkedin-e2e.ts` runs the API, the worker and the stand-in LinkedIn as separate processes and judges each case by the stand-in's ledger.
 
+### The shared base for more networks (25 Nov 2026)
+
+X, Mastodon and Threads are in every network list (`NETWORKS`, `SOCIAL_NETWORKS`, every network check, migration `0010_more_networks`), each a stub connector that says it is not built and is never offered. The pieces each needs are built and tested once (`docs/connectors.md`, "The shared base"); each network's pull request fills only its own folder and files.
+
+| Table or column | Holds |
+|---|---|
+| `social_accounts.text_max` | The account's own text limit where it differs from its network's (a Mastodon server's, X Premium's), read at connect. Empty: the network's |
+| `server_apps` | Builtiz's app on one server of a network where each server registers apps (Mastodon): `network`, `server_url` (unique with it), `client_id`, `client_secret` (encrypted with `TOKEN_KEYS`, bound to the network and the address). Not a person's data: one row serves everyone on the server |
+| `connect_starts.server_url`, `connect_starts.code_verifier` | The person's server, for a connect by address; the PKCE verifier of the challenge sent to every network page, encrypted, bound to the state hash |
+| `held_networks` | A network where Builtiz's own account cannot post for now (X out of credit): `network`, `held_at`, `retry_at`, `detail` (the network's words, for the owner), `owner_told_at`. Removed when a post goes out there |
+| `publish_attempts.outcome` adds `held_by_builtiz`; `posts.problem` may be `held_by_builtiz` | A try refused because of Builtiz's own account: the post stays scheduled until `retry_at` |
+| `posts_social_account_publish_at_idx` | One account's live posts by time: what a check before Schedule counts |
+
+| Route | Does |
+|---|---|
+| `POST /api/social-accounts/:network/start {address?, socialAccountId?, returnPath?}` | For every network signed in on its own page. A network connected by address takes `address` (`@name@server`): its server is found, Builtiz registers there once, and the answer is that server's sign-in page. Refused in words: `address_shape`, `address_not_found`, `network_unreachable` |
+| `POST /api/drafts/:id/schedule-check {places: [{socialAccountId, text}], publishAt?}` | Before Schedule, changes nothing: for each chosen account of a network that counts its posts, `leftOut` (`allowance_used`, `daily_cap`, until when) or `uses` (what it uses of an allowance). Another person's account is left out of the answer |
+| `GET /api/social-accounts` | Also answers `counted`: the offered networks that count posts before Schedule, so the rail asks only for those |
+| `GET /api/status` | Also fails, with a sentence, while a network is held, and answers `heldNetworks` |
+
+Rules, each with a test (`apps/api/test/networks-base.test.ts`, `connectors.test.ts`, `packages/connectors/test/networks-base.test.ts`, `apps/web/lib/*.test.ts`): a network checked by its words never takes the same words posted before the post's time; a key a network names replaces Builtiz's only for its own try and is saved before the create; a wait before publishing comes before the try is armed; Builtiz's own hold keeps the post scheduled, fails the status and tells the owner once; one account per post is refused at Schedule, in a draft's accounts, in a saved choice and when a post moves, and swapped with a sentence in the rail; an account's own limit counts at Schedule and in the rail; two drafts pressed at once cannot both take the last post of an allowance (an advisory lock per account, not the account's row, which Schedule already holds shared); the connect by address registers once per server, even for two people at once, and refuses a code that comes back with another verifier.
+
+The engine changes the publishing lane in three places, said here as the API's rules ask: the router passes a check by words and a network's own key (`network-router.ts`), allows a wait before publishing, and the publisher records `held_by_builtiz` (a post back to scheduled, like `limited`). The claim is unchanged.
+
 ## Queue
 
 `packages/queue` is the only place that imports pg-boss.

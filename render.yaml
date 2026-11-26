@@ -56,6 +56,14 @@ services:
         sync: false
       - key: LINKEDIN_POSTING_CLIENT_SECRET
         sync: false
+      - key: X_POSTING_CLIENT_ID # Builtiz's X app for posting, apart from Sign in with X. With both, and X built, X can be connected
+        sync: false
+      - key: X_POSTING_CLIENT_SECRET
+        sync: false
+      - key: THREADS_APP_ID # Builtiz's Meta app for Threads. With both, and Threads built, Threads can be connected
+        sync: false
+      - key: THREADS_APP_SECRET
+        sync: false
       - key: PORT
         value: "3000"
 
@@ -78,6 +86,16 @@ services:
       - key: LINKEDIN_POSTING_CLIENT_ID # The same values as on the API
         sync: false
       - key: LINKEDIN_POSTING_CLIENT_SECRET
+        sync: false
+      - key: X_POSTING_CLIENT_ID # The same values as on the API
+        sync: false
+      - key: X_POSTING_CLIENT_SECRET
+        sync: false
+      - key: THREADS_APP_ID # The same values as on the API
+        sync: false
+      - key: THREADS_APP_SECRET
+        sync: false
+      - key: OWNER_EMAIL # Told once when Builtiz's own account at a network cannot post (X out of credit). Needs the mail settings below
         sync: false
       # With these three, the worker emails the owner once when a social account needs reconnecting, and before a LinkedIn sign-in ends.
       - key: APP_URL # The same value as on the API
