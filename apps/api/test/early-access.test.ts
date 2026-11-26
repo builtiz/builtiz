@@ -192,6 +192,8 @@ describe('limits', () => {
     expect(limitedAddress('2001:db8::1')).toBe('2001:db8:0:0::/64');
     expect(limitedAddress('::1')).toBe('0:0:0:0::/64');
     expect(limitedAddress('203.0.113.7')).toBe('203.0.113.7');
+    expect(limitedAddress('::ffff:203.0.113.7')).toBe('203.0.113.7');
+    expect(limitedAddress('0:0:0:0:0:FFFF:198.51.100.4')).toBe('198.51.100.4');
     for (let i = 0; i < EARLY_ACCESS_LIMITS.perAddress; i += 1) await send({ email: `v6-${i}@example.com` }, `2001:db8:1:2::${i + 1}`).expect(200);
     await send({ email: 'v6-more@example.com' }, '2001:db8:1:2:ffff::9').expect(429);
     await send({ email: 'v6-other@example.com' }, '2001:db8:1:3::1').expect(200);

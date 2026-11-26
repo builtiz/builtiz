@@ -17,6 +17,9 @@ export const EARLY_ACCESS_LIMITS = { perAddress: 10, all: 1000 } as const;
  * since one home or server is handed a whole /64 and could otherwise make up new addresses at will.
  */
 export function limitedAddress(address: string): string {
+  // An IPv4 caller written in IPv6 form (how a dual-stack server names it) is that IPv4 address.
+  const mapped = /^(?:::ffff:|0:0:0:0:0:ffff:)(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address);
+  if (mapped) return mapped[1]!;
   if (isIP(address) !== 6) return address;
   const [head = '', tail = ''] = address.toLowerCase().split('::');
   const front = head === '' ? [] : head.split(':');

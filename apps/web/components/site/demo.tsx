@@ -61,7 +61,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
     svg.setAttribute('data-flowing', '');
   }, []);
 
-  // What was typed before this code loaded goes back in the box, with the cursor where the visitor left it.
+  // What was typed before this code loaded goes back in the box, with the cursor at its end if the box has focus.
   useLayoutEffect(() => {
     const typed = early.current;
     const node = box.current;
@@ -187,7 +187,13 @@ export function Demo({ intro }: { intro: ReactNode }) {
                 className="relative"
               >
                 {/* On a phone the note sits above its card and may wrap; from 640 px it hangs on the card's corner. */}
-                <div className="mb-2 flex justify-end sm:absolute sm:-top-4 sm:right-4 sm:z-10 sm:mb-0">
+                <div className="mb-2 flex items-center justify-end gap-1.5 sm:absolute sm:-top-4 sm:right-4 sm:z-10 sm:mb-0">
+                  {/* From 1024 px the soon mark sits beside the note; narrower, under the card, where the pair has room. */}
+                  {one.soon ? (
+                    <Badge variant="secondary" className="hidden h-7 rounded-full bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border lg:inline-flex">
+                      Soon in Builtiz
+                    </Badge>
+                  ) : null}
                   <span className="inline-flex min-h-8 items-center gap-2 rounded-full bg-card py-1 pr-3 pl-2.5 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 sm:whitespace-nowrap">
                     <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[note.tone])} />
                     {note.words}
@@ -198,9 +204,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   className="gap-3.5 rounded-2xl border-0 p-5 text-(length:--text-lead) leading-6 shadow-lift sm:p-6 sm:pt-7"
                 />
                 {one.soon || note.tone === 'over' ? (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary">
+                  <div className={cn('mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary', note.tone !== 'over' && 'lg:hidden')}>
                     {one.soon ? (
-                      <Badge variant="secondary" className="h-6 rounded-full bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border">
+                      <Badge variant="secondary" className="h-6 rounded-full lg:hidden bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border">
                         Soon in Builtiz
                       </Badge>
                     ) : null}
