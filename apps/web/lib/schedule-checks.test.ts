@@ -35,7 +35,11 @@ describe('the press keeps the check', () => {
     const { keepCheckAnswers } = await import('./schedule-checks');
     const fresh = [{ id: 'maya' }, { id: 'sam' }];
     const shown = [{ id: 'maya', leftOut: '@maya has no Mastodon posts left for that day, so this will not post there. Choose another day.' }, { id: 'sam', leftOut: null }];
-    expect(keepCheckAnswers(fresh, shown, 1_800_000_000_000)).toEqual([{ id: 'maya', leftOut: shown[0]!.leftOut }, { id: 'sam' }]);
-    expect(keepCheckAnswers(fresh, shown, 'now')).toEqual(fresh);
+    const at = 1_800_000_000_000;
+    expect(keepCheckAnswers(fresh, shown, at, at)).toEqual([{ id: 'maya', leftOut: shown[0]!.leftOut }, { id: 'sam' }]);
+    expect(keepCheckAnswers(fresh, shown, 'now', at)).toEqual(fresh);
+    // Answers about other words, or another minute (Add to this post at the waiting post's time): the API decides.
+    expect(keepCheckAnswers(fresh, shown, at, null)).toEqual(fresh);
+    expect(keepCheckAnswers(fresh, shown, at + 3_600_000, at)).toEqual(fresh);
   });
 });

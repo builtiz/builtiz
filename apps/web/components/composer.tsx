@@ -183,7 +183,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   );
   /** The time the bar's fields show: a check before Schedule asks about that day. */
   const [barAt, setBarAt] = useState<number | null>(null);
-  const checks = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: barAt ?? askedAt ?? Date.now(), owner });
+  const { answers: checks, exactAt: checksAt } = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: barAt ?? askedAt ?? Date.now(), owner });
   const accounts = useMemo(
     () =>
       checks.size === 0
@@ -217,6 +217,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** What the press compares with: the accounts the chips showed. */
   const shownTargets = useRef<TargetAccount[]>([]);
   shownTargets.current = pressed;
+  /** The time the check's answers are exactly about (same words, accounts and minute), or null: read at the press. */
+  const checksAtRef = useRef<number | null>(null);
+  checksAtRef.current = checksAt;
 
   // The words in the editor: the shared words, or one network's own (a version) in its tab.
   const [tab, setTab] = useState<WordsTab>('shared');
@@ -514,7 +517,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: keepCheckAnswers(current, shown, at), connected: readConnected });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checksAtRef.current), connected: readConnected });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.

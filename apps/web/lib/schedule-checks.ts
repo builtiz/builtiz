@@ -29,12 +29,12 @@ export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['
 
 /**
  * At the press the accounts are read again from the API, which knows nothing of the check's answers. Schedule keeps
- * each account's answer, so one the check left out for this day is not sent (the API would refuse the whole post for
- * it, though the check said the others go). Post now does not: the check asked about the bar's day, not now, and the
- * API checks now itself.
+ * each account's answer, so one the check left out is not sent (the API would refuse the whole post for it, though the
+ * check said the others go). Only answers about exactly this press: the same words and accounts (`exactAt` is set)
+ * and the same minute. Otherwise (Post now, a time just changed, words still being asked about) the API decides.
  */
-export function keepCheckAnswers<T extends { id: string }>(current: readonly T[], shown: ReadonlyArray<{ id: string; leftOut?: string | null }>, at: number | 'now'): Array<T & { leftOut?: string | null }> {
-  if (at === 'now') return [...current];
+export function keepCheckAnswers<T extends { id: string }>(current: readonly T[], shown: ReadonlyArray<{ id: string; leftOut?: string | null }>, at: number | 'now', exactAt: number | null): Array<T & { leftOut?: string | null }> {
+  if (at === 'now' || exactAt === null || Math.floor(at / 60_000) !== Math.floor(exactAt / 60_000)) return [...current];
   return current.map((account) => {
     const leftOut = shown.find((one) => one.id === account.id)?.leftOut;
     return leftOut ? { ...account, leftOut } : account;

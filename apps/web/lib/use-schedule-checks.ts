@@ -15,8 +15,8 @@ const ASK_AFTER_MS = 700;
  * account out; while only the words change it keeps the last answer, so the rail does not flicker as one types. A failed ask answers nothing: Schedule asks again itself, and says so if one is past
  * its limit.
  */
-export function useScheduleChecks(input: { draftId: string | null; places: ReadonlyArray<{ socialAccountId: string; text: string }>; publishAt: number; owner: string | null }): ReadonlyMap<string, PlaceCheck> {
-  const [heard, setHeard] = useState<{ scope: string; answers: ReadonlyMap<string, PlaceCheck> } | null>(null);
+export function useScheduleChecks(input: { draftId: string | null; places: ReadonlyArray<{ socialAccountId: string; text: string }>; publishAt: number; owner: string | null }): { answers: ReadonlyMap<string, PlaceCheck>; exactAt: number | null } {
+  const [heard, setHeard] = useState<{ scope: string; key: string; at: number; answers: ReadonlyMap<string, PlaceCheck> } | null>(null);
   const key = checkKey(input.draftId, input.places, input.publishAt);
   const scope = checkKey(input.draftId, input.places.map((place) => ({ socialAccountId: place.socialAccountId, text: '' })), input.publishAt);
   useEffect(() => {
@@ -25,7 +25,7 @@ export function useScheduleChecks(input: { draftId: string | null; places: Reado
     const timer = setTimeout(() => {
       checkPlaces(input.draftId!, input.places, new Date(input.publishAt), input.owner).then(
         (answer) => {
-          if (!stale) setHeard({ scope: scope!, answers: new Map(answer.places.map((place) => [place.socialAccountId, place])) });
+          if (!stale) setHeard({ scope: scope!, key, at: input.publishAt, answers: new Map(answer.places.map((place) => [place.socialAccountId, place])) });
         },
         () => {
           if (!stale) setHeard(null);
@@ -39,7 +39,9 @@ export function useScheduleChecks(input: { draftId: string | null; places: Reado
     // The key holds everything asked about.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  return key && heard && heard.scope === scope ? heard.answers : NONE;
+  if (!key || !heard || heard.scope !== scope) return { answers: NONE, exactAt: null };
+  // `exactAt`: the answers are about exactly what is on screen now (words, accounts and minute), so a press may keep them.
+  return { answers: heard.answers, exactAt: heard.key === key ? heard.at : null };
 }
 
 const NONE: ReadonlyMap<string, PlaceCheck> = new Map();

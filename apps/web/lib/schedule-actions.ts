@@ -337,7 +337,7 @@ export async function scheduleWhatFits(
     if (plan.targets.length > 0) return null;
     if (plan.left.length === 0) return ALREADY_ON_EVERY_ACCOUNT;
     const first = plan.left[0]?.account ?? input.chosen[0]!;
-    return `${refuseText(wordsFor(first.network, draft), first.network) ?? 'Write something first.'} ${nothing}`;
+    return `${refuseText(wordsFor(first.network, draft), first.network) ?? plan.left[0]?.account.leftOut ?? 'Write something first.'} ${nothing}`;
   };
   const before = saver.snapshot();
   const early = refusal(before, before.posts);
