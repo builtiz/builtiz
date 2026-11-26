@@ -190,7 +190,8 @@ export function ScheduleBar({
   useEffect(() => () => onTimeShown?.(null), [onTimeShown]);
   const waiting = fields.shown === null;
   const shown = fields.shown ?? { date: '', time: '' };
-  const pending = unappliedWords({ words: !!post && wordsChanged, time: fields.timeChanged });
+  // A refused time is not "not changed yet": the red line says why, and the line under it the time the post keeps.
+  const pending = unappliedWords({ words: !!post && wordsChanged, time: fields.timeChanged && !fields.refusal });
   const type = (next: LocalTime) => {
     setTyped(next);
     setProblem(null);
@@ -232,6 +233,8 @@ export function ScheduleBar({
     <span className="text-needs-you-foreground">
       {pending} <QuietLink onClick={onUnschedule}>Unschedule</QuietLink>
     </span>
+  ) : fields.refusal && post ? (
+    `Scheduled now for ${whenWords(Date.parse(post.publishAt), zone, now)}`
   ) : fields.refusal ? (
     fields.earliest
   ) : post ? (
@@ -473,6 +476,16 @@ export function CheckDialog({
   onSeeFixes: () => void;
 }) {
   const now = useNow();
+  // From its press until it opens again the dialog keeps what it showed: the press empties the post's plan while the
+  // dialog is still open and closing, and those frames said "Schedule on 0 networks?".
+  const last = useRef({ plan, at });
+  const wasOpen = useRef(false);
+  const pressed = useRef(false);
+  if (open && !wasOpen.current) pressed.current = false;
+  wasOpen.current = open;
+  if (busy) pressed.current = true;
+  if (open && !pressed.current) last.current = { plan, at };
+  ({ plan, at } = last.current);
   const words = checkWords(plan, at, zone, now);
   const heading = leftOutHeading(plan.left.reduce((sum, one) => sum + one.count, 0));
   const keys = checkKeys(plan);

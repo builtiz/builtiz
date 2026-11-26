@@ -497,7 +497,7 @@ function Mark({
         onFocus={() => onHint(hint)}
         onBlur={() => onHint(null)}
         onClick={(event) => onPress(event.shiftKey)}
-        className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-1 ${one.tag && on ? 'gap-1' : 'gap-1.5'} outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+        className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-0.5 ${one.tag && on ? 'gap-1' : 'gap-1.5'} outline-none focus-visible:ring-2 focus-visible:ring-ring`}
       >
         <span className="relative flex">
           <NetworkIcon
@@ -514,7 +514,8 @@ function Mark({
           ) : null}
         </span>
         <span aria-hidden="true" className="flex w-full flex-col items-center">
-          <span className={`w-full truncate text-center text-xs leading-4 ${on ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{name}</span>
+          {/* Tight, with little padding: "Mastodon" in medium weight is 57 px, and a tile at 1280 px wide is 61. */}
+          <span className={`w-full truncate text-center text-xs leading-4 tracking-tight ${on ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{name}</span>
           {/* What to fix, in rose, under the name: "12 over", "No words", "Reconnect". */}
           {one.tag && on ? <span className={`w-full truncate text-center text-xs leading-4 font-medium ${red ? 'text-not-posted-foreground' : 'text-muted-foreground'}`}>{one.tag}</span> : null}
         </span>
