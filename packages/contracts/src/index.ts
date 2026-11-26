@@ -45,7 +45,8 @@ export interface ScheduleLeftOut {
  */
 export interface Scheduled {
   posts: Post[];
-  leftOut: ScheduleLeftOut[];
+  /** Missing from an API older than the web app (they deploy apart): read as none. */
+  leftOut?: ScheduleLeftOut[];
 }
 
 /** The answer to Move to drafts for a whole post: what was moved back, and what had already started or posted and so stayed. */
@@ -313,20 +314,16 @@ function isVersions(value: unknown): value is DraftVersions {
   return isRecord(value) && Object.entries(value).every(([network, text]) => isOneOf(SOCIAL_NETWORKS, network) && isText(text));
 }
 
+function isScheduleLeftOut(left: unknown): left is ScheduleLeftOut {
+  return isRecord(left) && typeof left.socialAccountId === 'string' && isOneOf(SCHEDULE_PROBLEMS, left.problem) && (left.until === null || isText(left.until)) && typeof left.reason === 'string';
+}
+
 export function isScheduled(value: unknown): value is Scheduled {
   return (
     isRecord(value) &&
     Array.isArray(value.posts) &&
     value.posts.every(isPost) &&
-    Array.isArray(value.leftOut) &&
-    value.leftOut.every(
-      (left) =>
-        isRecord(left) &&
-        typeof left.socialAccountId === 'string' &&
-        isOneOf(SCHEDULE_PROBLEMS, left.problem) &&
-        (left.until === null || isText(left.until)) &&
-        typeof left.reason === 'string',
-    )
+    (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut)))
   );
 }
 

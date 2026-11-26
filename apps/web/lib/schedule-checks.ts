@@ -16,9 +16,11 @@ export function placesToCheck(
 }
 
 /** Why an account is left out, as its row and the main button say it: the fact, naming the account, and the fix. */
-export function leftOutSentence(network: SocialNetwork, leftOut: NonNullable<PlaceCheck['leftOut']>, account: string): string {
+export function leftOutSentence(network: SocialNetwork, leftOut: NonNullable<PlaceCheck['leftOut']>, account: string, now = false): string {
   const name = RULES[network].name;
   if (leftOut.problem === 'allowance_used') return `${account} used all its ${name} posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.`;
+  // Post now chose no day: the count is today's.
+  if (now) return `${account} has no ${name} posts left today, so this did not post there. Schedule it for another day.`;
   return `${account} has no ${name} posts left for that day, so this will not post there. Choose another day.`;
 }
 
@@ -29,8 +31,8 @@ export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['
 
 /**
  * At the press the accounts are read again from the API, which knows nothing of the check's answers. Schedule keeps
- * each account's answer, so one the check left out is not sent (the API would refuse the whole post for it, though the
- * check said the others go). Only answers about exactly this press: the same words and accounts (`exactAt` is set)
+ * each account's answer, so one the check left out is not sent (the API would leave it out too, and say so as news).
+ * Only answers about exactly this press: the same words and accounts (`exactAt` is set)
  * and the same minute. Otherwise (Post now, a time just changed, words still being asked about) the API decides.
  */
 export function keepCheckAnswers<T extends { id: string }>(current: readonly T[], shown: ReadonlyArray<{ id: string; leftOut?: string | null }>, at: number | 'now', exactAt: number | null): Array<T & { leftOut?: string | null }> {

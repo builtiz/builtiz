@@ -531,9 +531,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // The pane's own press settles the bar instead of a message (lib/schedule-bar.ts); "Add to this post" and
       // "Try again" keep theirs, since the bar does not speak of one account.
       const quiet = !only;
+      // A late left-out account is said on its own below when the bar stays quiet, so not again here.
+      const left = quiet ? result.value.left.filter((row) => !result.value.late.includes(row)) : result.value.left;
       if (result.value.existed || made.length === 0) alreadyScheduledAll(all, owner);
-      else if (now) postingSoonAll(made, all, owner, { writeAnother, replaced, left: result.value.left, quiet });
-      else scheduledAll(made, all, accountZone, owner, { writeAnother, replaced, left: result.value.left, quiet });
+      else if (now) postingSoonAll(made, all, owner, { writeAnother, replaced, left, quiet });
+      else scheduledAll(made, all, accountZone, owner, { writeAnother, replaced, left, quiet });
       // An account the screen showed as going, left out by the API at the press (its day filled up meanwhile): the
       // quiet bar does not speak of it, so it is said once, by name, with what to do.
       if (quiet && result.value.late.length > 0) say([...new Set(result.value.late.map((row) => row.reason))].join(' '), { tone: 'news' });

@@ -51,10 +51,14 @@ export interface Refusal {
 /** The refusal as one sentence: what happened, what was done (or not), what to do. */
 export const refusalSentence = (refusal: Refusal, outcome: string): string => [refusal.reason, outcome, refusal.more].filter(Boolean).join(' ');
 
-/** Why a network leaves an account out before Schedule, as the API says it: what happened, and what to do. */
-export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>): Required<Refusal> {
+/**
+ * Why a network leaves an account out before Schedule, as the API says it: what happened, and what to do. `now`:
+ * Post now, which chose no day, so the day count speaks of today.
+ */
+export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>, now = false): Required<Refusal> {
   const name = RULES[network].name;
   if (check.problem === 'allowance_used') return { reason: `You used all your ${name} posts with links for this month.`, more: `Remove the link to post it on ${name}, or schedule it for next month.` };
+  if (now) return { reason: `This ${name} account has no posts left today.`, more: 'Schedule it for another day.' };
   return { reason: `This ${name} account has no posts left for that day.`, more: 'Choose another day.' };
 }
 

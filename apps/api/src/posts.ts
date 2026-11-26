@@ -199,8 +199,11 @@ export type ScheduleResult =
    * network's count was full; nothing was written for them, and they stay chosen.
    */
   | { kind: 'created'; posts: Post[]; leftOut: ScheduleLeftOut[] }
-  /** Every chosen place already has a live post: Schedule was pressed twice, or in two tabs. */
-  | { kind: 'existing'; posts: Post[] }
+  /**
+   * Every chosen place already has a live post: Schedule was pressed twice, or in two tabs. Or the rest of them were
+   * full (`leftOut`) and at least one chosen place has its live post: a second press after one left an account out.
+   */
+  | { kind: 'existing'; posts: Post[]; leftOut?: ScheduleLeftOut[] }
   | { kind: 'not_found' }
   | { kind: 'changed_elsewhere' }
   /** A chosen place's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
@@ -304,12 +307,20 @@ export async function schedule(
           if (!row) return { kind: 'refused', reason: notConnected(1) };
           const answer = await check(tx, { place: row, text: words(place.network), publishAt: when, draftId, lock: true });
           if (answer.kind !== 'left_out') continue;
-          const refusal = leftOutReason(place.network, answer);
+          const refusal = leftOutReason(place.network, answer, input.publishAt === 'now');
           firstRefusal ??= refusal;
           leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, reason: `${refusal.reason} ${refusal.more}` });
           due.splice(due.indexOf(place), 1);
         }
-        if (due.length === 0 && firstRefusal) return { kind: 'refused', ...firstRefusal };
+        if (due.length === 0 && firstRefusal) {
+          // Pressed again (a lost answer, a second tab) after a press that left this account out: what is there
+          // stands, and the account is named again. A press that sent only full accounts is refused.
+          const stands = places.some((place) => {
+            const post = place && !leftOut.some((left) => left.socialAccountId === place.id) ? postOf(place) : undefined;
+            return post !== undefined && post.state !== 'failed';
+          });
+          return stands ? { kind: 'existing', posts: live, leftOut } : { kind: 'refused', ...firstRefusal };
+        }
       }
       // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
       // The clock is read once, by the first post written; every other account's post takes that post's time, so

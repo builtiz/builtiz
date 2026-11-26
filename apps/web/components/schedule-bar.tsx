@@ -225,7 +225,8 @@ export function ScheduleBar({
   const isNext = !post && offered.current !== null && fields.at === offered.current;
   const nextOpen = !post && offered.current !== null && !isNext && offered.current > Date.now() ? offered.current : null;
   // A waiting post whose time and words are as they were: nothing to update yet ("Keep this time" goes back).
-  const updateIdle = !!post && !pending;
+  // Judged on the time as typed, refused or not: a refused time can still be pressed again ("Try again in a moment").
+  const updateIdle = !!post && !unappliedWords({ words: wordsChanged, time: fields.timeChanged });
 
   // Two short lines, one fact each: when (or what is wrong with it), and how that time sits with the person's.
   const first: ReactNode = looksBlocked && unusable !== scheduleLabel ? <span className="text-ink-secondary">{unusable}</span> : fields.refusal ? <span className="font-semibold text-not-posted-foreground">{fields.refusal}</span> : dayLine(fields.at, zone, now);
@@ -233,12 +234,10 @@ export function ScheduleBar({
     <span className="text-needs-you-foreground">
       {pending} <QuietLink onClick={onUnschedule}>Unschedule</QuietLink>
     </span>
-  ) : fields.refusal && post ? (
+  ) : post ? (
     `Scheduled now for ${whenWords(Date.parse(post.publishAt), zone, now)}`
   ) : fields.refusal ? (
     fields.earliest
-  ) : post ? (
-    `Scheduled now for ${whenWords(Date.parse(post.publishAt), zone, now)}`
   ) : placeWords ? (
     placeWords
   ) : fields.askedPassed && typed === null ? (

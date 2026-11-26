@@ -1,4 +1,4 @@
-import type { Post, PostSocialAccount } from '@builtiz/contracts';
+import { isScheduled, type Post, type PostSocialAccount } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
 import { addToPostOffer, addToPostWhen, leftByApi, mainButton, targetsLine, postingSoonAllWords, postsMade, scheduledAllSentence, scheduleWhatFits, targetNames, tryAgainLabel, whatFits, type ActionApi, type ActionDeps, type TargetAccount } from './schedule-actions';
@@ -69,6 +69,18 @@ describe('an account the API leaves out at the press', () => {
       'Bluesky is 12 characters over, so this will not post there.',
       '@maya@big.example has no Mastodon posts left for that day, so this will not post there. Choose another day.',
     ]);
+  });
+
+  it('after Post now speaks of today, since no day was chosen', () => {
+    const after = leftByApi({ targets: [MAYA], left: [] }, [{ socialAccountId: 'maya', problem: 'daily_cap', until: null, reason: 'x' }], true);
+    expect(after.left[0]?.reason).toBe('@maya@big.example has no Mastodon posts left today, so this did not post there. Schedule it for another day.');
+  });
+
+  it('reads an answer from an older API, with no leftOut, as none left out; refuses a malformed one', () => {
+    expect(isScheduled({ posts: [] })).toBe(true);
+    expect(isScheduled({ posts: [], leftOut: [{ socialAccountId: 'maya', problem: 'daily_cap', until: null, reason: 'x' }] })).toBe(true);
+    expect(isScheduled({ posts: [], leftOut: [{ socialAccountId: 'maya', problem: 'full', until: null, reason: 'x' }] })).toBe(false);
+    expect(isScheduled({ posts: [], leftOut: 'none' })).toBe(false);
   });
 
   it('changes nothing when the API left none out, or names an account the press did not send', () => {

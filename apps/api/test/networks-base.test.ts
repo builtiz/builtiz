@@ -365,12 +365,51 @@ describe('a check before Schedule', () => {
     // Three posts already out today on the full account (posted ones count; the demo server allows 3 a day).
     for (let i = 0; i < 3; i += 1) {
       const earlier = await draft(person, `earlier ${i}`);
-      await handle.db.insert(posts).values({ accountId: person.accountId, draftId: earlier.id, text: `out ${i}`, network: 'mastodon', status: 'posted', publishAt: new Date(), socialAccountId: full.id });
+      // At the moment Post now counts (15 seconds on), so the day is the same one even near midnight.
+      await handle.db.insert(posts).values({ accountId: person.accountId, draftId: earlier.id, text: `out ${i}`, network: 'mastodon', status: 'scheduled', publishAt: new Date(Date.now() + 15_000), socialAccountId: full.id });
     }
     const made = await draft(person, 'now on both');
     const answer = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, now: true, socialAccountIds: [full.id, open.id] }), 201);
     expect(answer.body.posts.map((post: { socialAccount: { id: string } }) => post.socialAccount.id)).toEqual([open.id]);
     expect(answer.body.leftOut.map((left: { socialAccountId: string }) => left.socialAccountId)).toEqual([full.id]);
+    // Post now chose no day: the reason says today.
+    expect(answer.body.leftOut[0].reason).toBe('This Mastodon account has no posts left today. Schedule it for another day.');
+  });
+
+  it('a second press of the same choice, after the first left an account out, answers what is there and names it again', async () => {
+    const person = await api.person();
+    const full = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const open = await insertAccount(person.accountId, 'mastodon', 'sam@small.example');
+    const day = new Date(Date.now() + 2 * 86_400_000);
+    day.setUTCHours(10, 0, 0, 0);
+    for (let i = 0; i < 3; i += 1) {
+      const filler = await draft(person, `full ${i}`);
+      expectStatus(await person.agent.post(`/api/drafts/${filler.id}/schedule`).send({ revision: filler.revision, publishAt: day.toISOString(), socialAccountIds: [full.id] }), 201);
+    }
+    const made = await draft(person, 'pressed twice');
+    const press = () => person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: day.toISOString(), socialAccountIds: [full.id, open.id] });
+    expectStatus(await press(), 201);
+    const again = expectStatus(await press(), 200);
+    expect(again.body.posts.map((post: { socialAccount: { id: string } }) => post.socialAccount.id)).toEqual([open.id]);
+    expect(again.body.leftOut.map((left: { socialAccountId: string }) => left.socialAccountId)).toEqual([full.id]);
+  });
+
+  it('an account left out keeps its earlier failed post as it was', async () => {
+    const person = await api.person();
+    const full = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const open = await insertAccount(person.accountId, 'mastodon', 'sam@small.example');
+    const day = new Date(Date.now() + 2 * 86_400_000);
+    day.setUTCHours(10, 0, 0, 0);
+    const made = await draft(person, 'failed before');
+    const [failed] = await handle.db.insert(posts).values({ accountId: person.accountId, draftId: made.id, text: 'failed before', network: 'mastodon', status: 'failed', publishAt: new Date(Date.now() - 3_600_000), socialAccountId: full.id }).returning({ id: posts.id });
+    for (let i = 0; i < 3; i += 1) {
+      const filler = await draft(person, `full ${i}`);
+      expectStatus(await person.agent.post(`/api/drafts/${filler.id}/schedule`).send({ revision: filler.revision, publishAt: day.toISOString(), socialAccountIds: [full.id] }), 201);
+    }
+    const answer = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: day.toISOString(), socialAccountIds: [full.id, open.id] }), 201);
+    expect(answer.body.leftOut.map((left: { socialAccountId: string }) => left.socialAccountId)).toEqual([full.id]);
+    const [still] = await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.id, failed!.id));
+    expect(still!.status).toBe('failed');
   });
 
   it('when no chosen account fits, Schedule still refuses the whole press', async () => {

@@ -367,7 +367,7 @@ export async function scheduleWhatFits(
   try {
     const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
-    return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut) } };
+    return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now) } };
   } catch (problem) {
     deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${nothing} Try again.`) };
@@ -379,10 +379,14 @@ export async function scheduleWhatFits(
  * filled up since the check, a press just after typing): each joins the left-out list, named, in the check's words.
  * `late`: those alone, which the screen had shown as going.
  */
-export function leftByApi(plan: { targets: readonly TargetAccount[]; left: readonly LeftOut[] }, leftOut: readonly ScheduleLeftOut[] = []): { targets: TargetAccount[]; left: LeftOut[]; late: LeftOut[] } {
+export function leftByApi(
+  plan: { targets: readonly TargetAccount[]; left: readonly LeftOut[] },
+  leftOut: readonly ScheduleLeftOut[] = [],
+  now = false,
+): { targets: TargetAccount[]; left: LeftOut[]; late: LeftOut[] } {
   const full = leftOut.flatMap((row) => {
     const account = plan.targets.find((target) => target.id === row.socialAccountId);
-    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account)) }] : [];
+    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now) }] : [];
   });
   return { targets: plan.targets.filter((target) => !full.some((row) => row.account.id === target.id)), left: [...plan.left, ...full], late: full };
 }

@@ -160,7 +160,7 @@ export class PostsController {
         return { posts: result.posts, leftOut: result.leftOut };
       case 'existing':
         response.status(200);
-        return { posts: result.posts, leftOut: [] };
+        return { posts: result.posts, leftOut: result.leftOut ?? [] };
       case 'not_found':
         throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
       case 'changed_elsewhere':
