@@ -14,6 +14,8 @@ import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, social
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
+import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
+import { contextFor, reencryptServerApps } from './server-apps.js';
 
 /**
  * Social accounts: a person's account on a network, connected so Builtiz can
@@ -29,6 +31,16 @@ export interface Networks {
   base: BaseContext;
   /** Told once when a social account goes from connected to needing a reconnect, so its owner can be emailed. Never throws. */
   onNeedsReconnecting?: (socialAccountId: string) => void;
+  /**
+   * Told once per hold when Builtiz's own account at a network cannot post (X: out of credit), so the instance's
+   * owner can be emailed. `detail` is the network's own words. Answers true once the email went out; false sends it
+   * again at the next hold. Never throws.
+   */
+  onHeld?: (network: Network, detail: string) => Promise<boolean>;
+  /** Tests and local demos (a `*_DEV_URL` is set): a network's server may be a stand-in on this machine, over http. */
+  localServers?: boolean;
+  /** Tests only: how long a post's extras may take, in place of 30 seconds. */
+  prepareMs?: number;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
@@ -101,6 +113,7 @@ export async function saveConnection(
   const { keys } = networks;
   if (!keys) return { kind: 'turned_off' };
   const { account, secrets, signInEndsAt } = connection;
+  const textMax = connection.textMax ?? null;
   if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId) return { kind: 'refused', problem: 'other_account' };
   return inTransaction(db, async ({ db: tx, executor }) => {
     const values = {
@@ -113,6 +126,7 @@ export async function saveConnection(
       disconnectedAt: null,
       signInEndsAt,
       signInReminder: null,
+      textMax,
     };
     const [row] = await tx
       .insert(socialAccounts)
@@ -167,7 +181,7 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
   if (result.stored && networks.keys) {
     try {
       const secrets = JSON.parse(networks.keys.decrypt(result.stored, boundTo(id))) as Secrets;
-      await networks.connectors[result.row.network].signOut(asNetworkAccount(result.row), secrets, networks.base);
+      await networks.connectors[result.row.network].signOut(asNetworkAccount(result.row), secrets, await contextFor(db, networks, result.row));
     } catch {
       // Nothing to do: the sign-in is no longer stored here.
     }
@@ -236,6 +250,14 @@ function readStored(keys: TokenKeys, socialAccountId: string, stored: string): s
   }
 }
 
+/** The stored sign-in of a social account as it is, never renewed. Undefined when none is stored or it cannot be read. */
+export async function readStoredSecrets(db: Database, networks: Networks, socialAccountId: string): Promise<Secrets | undefined> {
+  if (!networks.keys) return undefined;
+  const [stored] = await db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, socialAccountId));
+  const readable = stored ? readStored(networks.keys, socialAccountId, stored.secrets) : undefined;
+  return readable === undefined ? undefined : (JSON.parse(readable) as Secrets);
+}
+
 /** A social account by id, whoever's it is. For the publishing engine only, which works from a post's own row. */
 export async function readForPosting(db: Database, socialAccountId: string): Promise<SocialAccountRow | undefined> {
   const [row] = await db.select().from(socialAccounts).where(eq(socialAccounts.id, socialAccountId));
@@ -262,7 +284,7 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
     if (refusedIsStale) return secrets;
     if (after === undefined && !connector.needsRefresh(secrets, networks.base.now())) return secrets;
-    const renewed = await connector.refresh(asNetworkAccount(row), secrets, networks.base);
+    const renewed = await connector.refresh(asNetworkAccount(row), secrets, await contextFor(db, networks, row));
     await tx
       .update(socialAccountSecrets)
       .set({ secrets: keys.encrypt(JSON.stringify(renewed), boundTo(row.id)), renewedAt: sql`now()` })
@@ -324,7 +346,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         const readable = readStored(keys, account.id, stored.secrets);
         if (readable === undefined) throw new SignInEnded('needs_reconnecting', 'the stored sign-in could not be read');
         const secrets = JSON.parse(readable) as Secrets;
-        const fresh = await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, networks.base);
+        const fresh = await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, await contextFor(db, networks, account));
         await tx
           .update(socialAccountSecrets)
           .set({ secrets: keys.encrypt(JSON.stringify(fresh), boundTo(account.id)), renewedAt: sql`now()` })
@@ -432,10 +454,15 @@ export async function adoptTestPosts(
   queue: Pick<Queue, 'schedulePublish'>,
   accountId: string,
   id: string,
-): Promise<{ kind: 'done'; moved: number; postIds: string[] } | { kind: 'not_found' }> {
+  /** A network's own count of an account's posts (X): the moved posts must fit it, or none moves. */
+  check?: CheckPlace,
+): Promise<{ kind: 'done'; moved: number; postIds: string[] } | { kind: 'not_found' } | ({ kind: 'refused' } & Refusal)> {
   const account = await readConnected(db, accountId, id);
   if (!account) return { kind: 'not_found' };
-  return inTransaction(db, async ({ db: tx, executor }) => {
+  const refused = new Error('over the network count');
+  let reason: Refusal = { reason: '' };
+  try {
+    return await inTransaction(db, async ({ db: tx, executor }) => {
     const moved = await tx
       .update(posts)
       .set({ socialAccountId: account.id, network: account.network })
@@ -449,13 +476,22 @@ export async function adoptTestPosts(
         ),
       )
       .returning({ id: posts.id, draftId: posts.draftId, at: sql<Date>`greatest(${posts.publishAt}, ${posts.notBefore})` });
+    const over = await overCount(tx, check, moved.map((post) => post.id));
+    if (over) {
+      reason = over;
+      throw refused;
+    }
     for (const post of moved) await queue.schedulePublish(post.id, account.id, new Date(post.at), executor);
     // Each draft moved now goes to this account, as if the person had chosen it.
     if (moved.length > 0) {
       await tx.insert(draftSocialAccounts).values(moved.map((post) => ({ draftId: post.draftId, socialAccountId: account.id }))).onConflictDoNothing();
     }
     return { kind: 'done' as const, moved: moved.length, postIds: moved.map((post) => post.id) };
-  });
+    });
+  } catch (error) {
+    if (error === refused) return { kind: 'refused', ...reason };
+    throw error;
+  }
 }
 
 /**
@@ -481,11 +517,11 @@ export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'sched
 }
 
 /**
- * Stores every sign-in again under the newest key in TOKEN_KEYS, so an older key can then be removed from
- * it. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
+ * Stores every sign-in, and Builtiz's app secret on each server, again under the newest key in TOKEN_KEYS, so an
+ * older key can then be removed from it. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
  * and left as it is. Never prints a value.
  */
-export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number }> {
+export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; serverApps: { stored: number; unreadable: number } }> {
   const rows = await db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets);
   let stored = 0;
   let unreadable = 0;
@@ -502,5 +538,6 @@ export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ sto
       stored += 1;
     });
   }
-  return { stored, unreadable };
+  // Builtiz's own app secret on each server (Mastodon) is encrypted with the same keys.
+  return { stored, unreadable, serverApps: await reencryptServerApps(db, keys) };
 }

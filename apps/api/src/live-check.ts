@@ -1,6 +1,9 @@
 import { ConnectRefused, connectors, type Outcome } from '@builtiz/connectors';
 import { guardedHttp, resolveTxt } from './networks/guarded-http.js';
 
+/** A check by the post's key alone: Bluesky reads a post back by its key. */
+const byKey = (postKey: string) => ({ postKey, text: '', sentAfter: new Date(0) });
+
 /**
  * The live check: runs the Bluesky connector against a real account, the way the worker uses it, and says
  * what the real network answers. It posts one short post, reads it back, sends the same key a second time,
@@ -56,13 +59,13 @@ try {
   if (!('prepared' in prepared)) throw new Error('prepare was refused');
   const first = await connector.publish(ctx, prepared.prepared, key);
   step('post once with a key Builtiz chose', first.kind === 'posted', said(first));
-  step('read the post back by that key', (await connector.findPost(ctx, key)) !== 'absent');
+  step('read the post back by that key', (await connector.findPost(ctx, byKey(key))) !== 'absent');
   // What a used key answers is not in the network's documentation. Whatever it is, it must not be a second post,
   // and Builtiz must not read it as "failed, send again": unclear (to be checked) or refused are both safe.
   const second = await connector.publish(ctx, prepared.prepared, key);
   step('send the same key again: no second post, and not read as posted', second.kind === 'unknown' || second.kind === 'rejected', said(second));
-  step('the post is still there, under its one key', (await connector.findPost(ctx, key)) !== 'absent');
-  step('a key that was never used reads as absent', (await connector.findPost(ctx, connector.newPostKey())) === 'absent');
+  step('the post is still there, under its one key', (await connector.findPost(ctx, byKey(key))) !== 'absent');
+  step('a key that was never used reads as absent', (await connector.findPost(ctx, byKey(connector.newPostKey()))) === 'absent');
   const renewed = await connector.refresh(account, secrets, base);
   step('renew the sign-in', Boolean(renewed.accessJwt && renewed.refreshJwt));
   ctx.secrets = renewed;
@@ -71,7 +74,7 @@ try {
 } finally {
   try {
     await connector.deletePost?.(ctx, key);
-    step('delete the test post', (await connector.findPost(ctx, key)) === 'absent');
+    step('delete the test post', (await connector.findPost(ctx, byKey(key))) === 'absent');
   } catch (error) {
     step('delete the test post', false, `${why(error)}. Delete it by hand on Bluesky if it is there`);
   }

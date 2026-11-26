@@ -16,6 +16,13 @@
     "bluesky-live-check": "node dist/live-check.js",
     "linkedin-stand-in": "node dist/dev-linkedin.js",
     "linkedin-live-check": "node --env-file-if-exists=../../.env dist/linkedin-live-check.js",
+    "x-stand-in": "node dist/dev-x.js",
+    "x-live-check": "node --env-file-if-exists=../../.env dist/x-live-check.js",
+    "mastodon-stand-in": "node dist/dev-mastodon.js",
+    "mastodon-live-check": "node --env-file-if-exists=../../.env dist/mastodon-live-check.js",
+    "threads-stand-in": "node dist/dev-threads.js",
+    "threads-live-check": "node --env-file-if-exists=../../.env dist/threads-live-check.js",
+    "address-network-stand-in": "node dist/dev-address-network.js",
     "rekey": "node --env-file-if-exists=../../.env dist/rekey.js",
     "test": "vitest run"
   },

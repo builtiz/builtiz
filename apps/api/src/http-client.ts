@@ -13,8 +13,9 @@ export type SendOutcome = 'not_sent' | 'rejected' | 'unknown';
  * Two more things a network's connector can say, both answered by the network before it wrote anything:
  * auth: it refused our sign-in, so the post goes on hold until the person reconnects.
  * limited: it asked us to wait until a time it named.
+ * held_by_builtiz: Builtiz's own account there cannot post for now (X out of credit): the post waits, scheduled.
  */
-export type NetworkOutcome = SendOutcome | 'auth' | 'limited';
+export type NetworkOutcome = SendOutcome | 'auth' | 'limited' | 'held_by_builtiz';
 
 export class SendError extends Error {
   constructor(

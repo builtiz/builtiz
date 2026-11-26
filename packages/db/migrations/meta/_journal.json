@@ -71,6 +71,13 @@
       "when": 1795628963725,
       "tag": "0009_saved_choices",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795669956887,
+      "tag": "0010_more_networks",
+      "breakpoints": true
     }
   ]
 }

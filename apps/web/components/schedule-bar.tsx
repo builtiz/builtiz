@@ -125,6 +125,7 @@ export function ScheduleBar({
   onKeepTime,
   onUnschedule,
   chosen,
+  onTimeShown,
 }: {
   zone: string;
   askedAt: number | null;
@@ -161,6 +162,8 @@ export function ScheduleBar({
   onUnschedule: () => void;
   /** Told the time the fields ask for while it differs from the post's and can be used; null otherwise. */
   chosen: { current: number | null };
+  /** Told the time the fields show whenever it changes, so a check before Schedule asks about that day. */
+  onTimeShown?: (at: number | null) => void;
 }) {
   const now = useNow();
   const today = dayOf(now, zone);
@@ -181,9 +184,14 @@ export function ScheduleBar({
 
   const fields = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed, problem, zone, now });
   chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
+  const shownAt = fields.refusal ? null : fields.at;
+  useEffect(() => onTimeShown?.(shownAt), [onTimeShown, shownAt]);
+  // Gone from the pane (Update post done, the post opened as posted): the check asks about the post's own time again.
+  useEffect(() => () => onTimeShown?.(null), [onTimeShown]);
   const waiting = fields.shown === null;
   const shown = fields.shown ?? { date: '', time: '' };
-  const pending = unappliedWords({ words: !!post && wordsChanged, time: fields.timeChanged });
+  // A refused time is not "not changed yet": the red line says why, and the line under it the time the post keeps.
+  const pending = unappliedWords({ words: !!post && wordsChanged, time: fields.timeChanged && !fields.refusal });
   const type = (next: LocalTime) => {
     setTyped(next);
     setProblem(null);
@@ -217,7 +225,8 @@ export function ScheduleBar({
   const isNext = !post && offered.current !== null && fields.at === offered.current;
   const nextOpen = !post && offered.current !== null && !isNext && offered.current > Date.now() ? offered.current : null;
   // A waiting post whose time and words are as they were: nothing to update yet ("Keep this time" goes back).
-  const updateIdle = !!post && !pending;
+  // Judged on the time as typed, refused or not: a refused time can still be pressed again ("Try again in a moment").
+  const updateIdle = !!post && !unappliedWords({ words: wordsChanged, time: fields.timeChanged });
 
   // Two short lines, one fact each: when (or what is wrong with it), and how that time sits with the person's.
   const first: ReactNode = looksBlocked && unusable !== scheduleLabel ? <span className="text-ink-secondary">{unusable}</span> : fields.refusal ? <span className="font-semibold text-not-posted-foreground">{fields.refusal}</span> : dayLine(fields.at, zone, now);
@@ -225,10 +234,10 @@ export function ScheduleBar({
     <span className="text-needs-you-foreground">
       {pending} <QuietLink onClick={onUnschedule}>Unschedule</QuietLink>
     </span>
-  ) : fields.refusal ? (
-    fields.earliest
   ) : post ? (
     `Scheduled now for ${whenWords(Date.parse(post.publishAt), zone, now)}`
+  ) : fields.refusal ? (
+    fields.earliest
   ) : placeWords ? (
     placeWords
   ) : fields.askedPassed && typed === null ? (
@@ -274,7 +283,8 @@ export function ScheduleBar({
           />
         </div>
         <p id={linesId} className={LINES}>
-          <span className="max-w-full truncate font-medium text-ink-secondary">{first}</span>
+          {/* A reason nothing can be sent wraps, never cut: it holds the fix. The day line stays one line. */}
+          <span className={`max-w-full font-medium text-ink-secondary ${(looksBlocked && unusable !== scheduleLabel) || fields.refusal ? '' : 'truncate'}`}>{first}</span>
           {second ? <span className="max-w-full text-ink-secondary @min-compose-split/compose:truncate">{second}</span> : null}
         </p>
         <div className={BUTTONS}>
@@ -465,8 +475,18 @@ export function CheckDialog({
   onSeeFixes: () => void;
 }) {
   const now = useNow();
+  // From its press until it opens again the dialog keeps what it showed: the press empties the post's plan while the
+  // dialog is still open and closing, and those frames said "Schedule on 0 networks?".
+  const last = useRef({ plan, at });
+  const wasOpen = useRef(false);
+  const pressed = useRef(false);
+  if (open && !wasOpen.current) pressed.current = false;
+  wasOpen.current = open;
+  if (busy) pressed.current = true;
+  if (open && !pressed.current) last.current = { plan, at };
+  ({ plan, at } = last.current);
   const words = checkWords(plan, at, zone, now);
-  const heading = leftOutHeading(plan.left.length);
+  const heading = leftOutHeading(plan.left.reduce((sum, one) => sum + one.count, 0));
   const keys = checkKeys(plan);
   return (
     <Dialog open={open} onOpenChange={(next) => (next || busy ? undefined : onClose())}>
@@ -525,11 +545,11 @@ export function CheckDialog({
                   <QuietLink onClick={onSeeFixes}>See the fixes</QuietLink>
                 </span>
               </div>
-              <ul className="grid grid-cols-1 gap-x-4 pb-3 sm:grid-cols-2">
+              <ul className={`grid grid-cols-1 gap-x-4 pb-3 ${plan.left.some((one) => one.who) ? '' : 'sm:grid-cols-2'}`}>
                 {plan.left.map((one) => (
                   <li key={one.network} className="flex h-7 min-w-0 items-center gap-2 text-xs">
                     <NetworkIcon network={one.network as SocialNetwork} className="size-4 flex-none opacity-50" />
-                    <span className="truncate text-ink-secondary">{RULES[one.network].name}</span>
+                    <span className="truncate text-ink-secondary">{one.who ? `${RULES[one.network].name} · ${one.who}` : RULES[one.network].name}</span>
                     <span className="ml-auto flex-none font-medium text-not-posted-foreground">{one.tag}</span>
                   </li>
                 ))}

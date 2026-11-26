@@ -6,5 +6,9 @@ describeConnector('Bluesky', blueskyHarness);
 // the contract is proven for both before such a network is built.
 describeConnector('a network with an exact check', () => fakeHarness('exact'));
 describeConnector('a network that cannot check', () => fakeHarness('none'));
+// A network read back by its words among the account's newest posts (X; Mastodon after its key's hour), and one that
+// names each post itself before publishing (Threads' container), checked exactly by that name.
+describeConnector('a network checked by its words', () => fakeHarness('words'));
+describeConnector('a network that names the post itself', () => fakeHarness('exact', { networkKey: true }));
 // LinkedIn, against a stand-in LinkedIn: signs in on its own page, cannot check, and cannot renew.
 describeConnector('LinkedIn', linkedinHarness);

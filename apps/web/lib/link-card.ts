@@ -21,9 +21,9 @@ export function firstLink(text: string): string | null {
   return markedParts(text).find((part) => part.mark === 'link')?.text ?? null;
 }
 
-/** The address a network's card is read for: null when it shows no card, or the words cannot post as they are. */
-export function cardLink(network: PostNetwork, words: string): string | null {
-  if (RULES[network].linkPreview === 'none' || overLimit(network, words) > 0) return null;
+/** The address a network's card is read for: null when it shows no card, or the words cannot post as they are (`textMax`: the account's own limit). */
+export function cardLink(network: PostNetwork, words: string, textMax?: number | null): string | null {
+  if (RULES[network].linkPreview === 'none' || overLimit(network, words, textMax) > 0) return null;
   return firstLink(words);
 }
 

@@ -12,6 +12,7 @@
 import type { DraftVersions, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { textCount } from './social-accounts';
+import { shownName } from './shown-name';
 
 type Words = { text: string; versions: DraftVersions };
 
@@ -38,11 +39,49 @@ export interface Counter {
   own: boolean;
 }
 
-/** One counter per network, from that network's own words. */
-export function counters(networks: readonly PostNetwork[], draft: Words): Counter[] {
+/** A network's limits as the chosen accounts set them: an account's own limit where it has one (a Mastodon server's). */
+export type Limits = Partial<Record<PostNetwork, number>>;
+
+/**
+ * The limit each network counts to: the shortest of its chosen accounts' own limits, else the network's. Two
+ * Mastodon accounts on two servers count to the shorter, so the words fit both.
+ */
+export function limitsOf(accounts: ReadonlyArray<{ network: PostNetwork; textMax?: number | null }>): Limits {
+  const limits: Limits = {};
+  for (const { network, textMax } of accounts) {
+    const max = textMax ?? RULES[network].text.max;
+    limits[network] = Math.min(limits[network] ?? max, max);
+  }
+  return limits;
+}
+
+/**
+ * Where chosen accounts of one network have different limits (two Mastodon servers), the account whose limit is
+ * counted to, by name: the count line then says it of that account, not the whole network.
+ */
+export function shortestNamed(accounts: ReadonlyArray<{ network: PostNetwork; textMax?: number | null; handle: string; name?: string }>): Partial<Record<PostNetwork, string>> {
+  const named: Partial<Record<PostNetwork, string>> = {};
+  for (const network of new Set(accounts.map((account) => account.network))) {
+    const mine = accounts.filter((account) => account.network === network);
+    const limits = mine.map((account) => account.textMax ?? RULES[network].text.max);
+    if (new Set(limits).size < 2) continue;
+    const shortest = Math.min(...limits);
+    // Two accounts share the shortest limit: said of the network, since both are as far over.
+    if (limits.filter((limit) => limit === shortest).length > 1) continue;
+    named[network] = shownName(mine[limits.indexOf(shortest)]!);
+  }
+  return named;
+}
+
+/** "a" or "an" before a network's name, as it is said: "an X version", "a LinkedIn version". */
+export const article = (name: string) => (/^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a');
+
+/** One counter per network, from that network's own words. `limits`: the chosen accounts' own, where they have one. */
+export function counters(networks: readonly PostNetwork[], draft: Words, limits: Limits = {}): Counter[] {
   return networks.map((network) => {
     const words = wordsFor(network, draft);
-    return { network, used: countText(network, words), limit: RULES[network].text.max, over: overLimit(network, words), own: isSocial(network) && typeof draft.versions[network] === 'string' };
+    const limit = limits[network] ?? RULES[network].text.max;
+    return { network, used: countText(network, words), limit, over: overLimit(network, words, limit), own: isSocial(network) && typeof draft.versions[network] === 'string' };
   });
 }
 
@@ -56,7 +95,7 @@ export function counterWords(counter: Counter): string {
 
 /** The button on the counter line of a network that is over and has no words of its own. */
 export function writeVersionLabel(network: PostNetwork): string {
-  return `Write a ${RULES[network].name} version`;
+  return `Write ${article(RULES[network].name)} ${RULES[network].name} version`;
 }
 
 /** The mark on a network that has words of its own. */
@@ -113,11 +152,12 @@ export function sharedAgainWords(network: SocialNetwork): string {
   return `${RULES[network].name} uses the shared words again.`;
 }
 
-/** Where LinkedIn folds a long post behind "…see more" in the feed: about 210 characters (it may fold sooner, at 3 lines). */
-export const LINKEDIN_FOLD = 210;
+/** Where LinkedIn folds a long post behind "…see more" in the feed: about 210 characters (its rules' `preview.fold`). */
+export const LINKEDIN_FOLD = RULES.linkedin.preview?.fold ?? 210;
 
 /** The characters of a text, counted the network's way: graphemes where it counts what people see, else code points. */
 function charactersOf(network: PostNetwork, text: string): string[] {
+  // A network that counts in its own way (X's weights) is shown cut by what people see.
   if (RULES[network].text.count === 'code-points') return Array.from(text);
   return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
 }
@@ -136,15 +176,16 @@ export interface Preview {
  * people see as characters, LinkedIn folds after about 210 behind "…see more" (at a space, when one is near) and
  * takes at most 3,000.
  */
-export function previewOf(network: PostNetwork, words: string): Preview {
+export function previewOf(network: PostNetwork, words: string, textMax?: number | null): Preview {
   const characters = charactersOf(network, words);
-  const max = RULES[network].text.max;
+  const max = textMax ?? RULES[network].text.max;
+  const fold = RULES[network].preview?.fold;
   const kept = characters.slice(0, max);
   const cut = characters.length > max ? characters.slice(max).join('') : null;
-  if (network !== 'linkedin' || kept.length <= LINKEDIN_FOLD) return { shown: kept.join(''), folded: false, cut };
-  let at = LINKEDIN_FOLD;
+  if (fold === undefined || kept.length <= fold) return { shown: kept.join(''), folded: false, cut };
+  let at = fold;
   // Fold at the last space before the mark, when one is close, so no word is split.
-  for (let back = LINKEDIN_FOLD; back > LINKEDIN_FOLD - 30; back -= 1) {
+  for (let back = fold; back > fold - 30; back -= 1) {
     if (/\s/.test(kept[back] ?? '')) {
       at = back;
       break;
@@ -159,13 +200,13 @@ export type WordsTab = 'shared' | SocialNetwork;
 /**
  * Where the editor starts marking text past a limit, in the editor's own units: on a network's tab, that network's
  * limit; on the shared words, the smallest limit of the networks that post them (the test network when none is
- * chosen). Words no chosen network posts are not marked.
+ * chosen). Words no chosen network posts are not marked. `limits`: the chosen accounts' own limits (`limitsOf`).
  */
-export function markFrom(tab: WordsTab, networks: readonly PostNetwork[], draft: Words): number {
-  if (tab !== 'shared') return textCount(tab, wordsFor(tab, draft)).markFrom;
+export function markFrom(tab: WordsTab, networks: readonly PostNetwork[], draft: Words, limits: Limits = {}): number {
+  if (tab !== 'shared') return textCount(tab, wordsFor(tab, draft), limits[tab]).markFrom;
   const sharing = networks.length === 0 ? (['test'] as PostNetwork[]) : networks.filter((network) => !isSocial(network) || typeof draft.versions[network] !== 'string');
   if (sharing.length === 0) return Number.MAX_SAFE_INTEGER;
-  return Math.min(...sharing.map((network) => textCount(network, draft.text).markFrom));
+  return Math.min(...sharing.map((network) => textCount(network, draft.text, limits[network]).markFrom));
 }
 
 /** The tabs over the words: "Shared words", then each chosen network that has words of its own. */
@@ -210,18 +251,18 @@ export const CHOOSE_TO_PREVIEW = 'Choose where this posts to see how it looks th
 export const CHOOSE_NOTHING_SCHEDULED = 'Choose where this posts. Nothing was scheduled.';
 export const CHOOSE_NOTHING_POSTED = 'Choose where this posts. Nothing was posted.';
 
-export function limitLine(list: readonly Counter[], tab: WordsTab): LimitLine {
+export function limitLine(list: readonly Counter[], tab: WordsTab, named: Partial<Record<PostNetwork, string>> = {}): LimitLine {
+  const where = (network: PostNetwork) => (named[network] ? `for ${named[network]}` : `on ${RULES[network].name}`);
   if (list.length === 0) return { over: null, fit: null, quiet: CHOOSE_TO_COUNT };
   const mine = tab === 'shared' ? null : list.find((counter) => counter.network === tab);
   if (mine) {
-    const name = RULES[mine.network].name;
-    return mine.over > 0 ? { over: `${number(mine.over)} over on ${name}`, fit: null, quiet: null } : { over: null, fit: `${number(mine.limit - mine.used)} left on ${name}`, quiet: null };
+    return mine.over > 0 ? { over: `${number(mine.over)} over ${where(mine.network)}`, fit: null, quiet: null } : { over: null, fit: `${number(mine.limit - mine.used)} left ${where(mine.network)}`, quiet: null };
   }
   const overs = list.filter((counter) => counter.over > 0);
-  const over = overs.length === 0 ? null : overs.length === 1 ? `${number(overs[0]!.over)} over on ${RULES[overs[0]!.network].name}` : `Too long for ${overs.length} networks`;
+  const over = overs.length === 0 ? null : overs.length === 1 ? `${number(overs[0]!.over)} over ${where(overs[0]!.network)}` : `Too long for ${overs.length} networks`;
   const fits = list.filter((counter) => !counter.own && counter.over === 0).sort((a, b) => a.limit - a.used - (b.limit - b.used));
   const first = fits[0];
-  const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${RULES[first.network].name} is the shortest` : ` on ${RULES[first.network].name}`}` : null;
+  const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${named[first.network] ?? RULES[first.network].name} is the shortest` : ` ${where(first.network)}`}` : null;
   return { over, fit, quiet: null };
 }
 

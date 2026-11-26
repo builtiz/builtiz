@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { UNDO_SECONDS, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
-import { RULES } from '@builtiz/connectors/rules';
+import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { Button } from '@/components/ui/button';
@@ -39,7 +39,7 @@ import {
 } from '../lib/post-actions';
 import { postRows, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
-import { chosenNetworks, counters, FIT_AGAIN, limitLine, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
+import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
   chooseAll,
   chooseNone,
@@ -65,8 +65,13 @@ import {
   withoutLeftOut,
   type Fix,
   type LastOn,
+  leftOutHeading,
+  withoutWords,
 } from '../lib/network-rail';
-import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
+import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
+import { keepCheckAnswers, leftOutSentence, placesToCheck, usesWords } from '../lib/schedule-checks';
+import { shownName } from '../lib/shown-name';
+import { useScheduleChecks } from '../lib/use-schedule-checks';
 import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
@@ -170,7 +175,26 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const social = useSocialAccounts();
   const ready = social.status === 'ready';
   const targets = usePostTargets(owner, draft, social);
-  const chips = useMemo(() => chipStates(social.accounts, targets.chosen, posts), [social.accounts, targets.chosen, posts]);
+  // A network that counts an account's posts before Schedule (X): the API is asked once typing stops, and an account
+  // past its allowance or its day's posts is left out with the reason; one within it says what the post uses.
+  const toCheck = useMemo(
+    () => placesToCheck(social.accounts.filter((account) => targets.chosen.includes(account.id)), social.counted, (network) => wordsFor(network, { text, versions })),
+    [social.accounts, social.counted, targets.chosen, text, versions],
+  );
+  /** The time the bar's fields show: a check before Schedule asks about that day. */
+  const [barAt, setBarAt] = useState<number | null>(null);
+  const { answers: checks, exactAt: checksAt } = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: barAt ?? askedAt ?? Date.now(), owner });
+  const accounts = useMemo(
+    () =>
+      checks.size === 0
+        ? social.accounts
+        : social.accounts.map((account) => {
+            const check = checks.get(account.id);
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account)) : null, uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
+          }),
+    [checks, social.accounts],
+  );
+  const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
   const connected = connectedOf(social.accounts).length;
@@ -185,7 +209,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** First use: social accounts can be connected and none is. The words are saved; nothing is counted yet. */
   const firstUse = ready && social.turnedOn && connected === 0;
   // No account chosen while some are connected: no counter until one is (the button says to choose).
-  const counted = counters(onTest ? ['test'] : networks, words);
+  const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed));
   const pane = wholePane({ text, versions, posts });
   // Nothing connected where one can be: the button connects one (`canConnect`); a local build keeps the test network.
   const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts, canConnect: social.turnedOn });
@@ -193,6 +217,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** What the press compares with: the accounts the chips showed. */
   const shownTargets = useRef<TargetAccount[]>([]);
   shownTargets.current = pressed;
+  /** The time the check's answers are exactly about (same words, accounts and minute), or null: read at the press. */
+  const checksAtRef = useRef<number | null>(null);
+  checksAtRef.current = checksAt;
 
   // The words in the editor: the shared words, or one network's own (a version) in its tab.
   const [tab, setTab] = useState<WordsTab>('shared');
@@ -210,7 +237,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const limit = firstUse
     ? { over: null, fit: null, quiet: 'Your words are saved as you type.' }
     : ready
-    ? limitLine(counted, activeTab)
+    ? limitLine(counted, activeTab, shortestNamed(pressed))
     : { over: null, fit: null, quiet: social.status === 'failed' ? 'Your words are saved as you type. Scheduling waits until your social accounts load.' : 'Your words are saved as you type.' };
 
   // The rail beside the words: one mark per connected network, the one count, what is left out (lib/network-rail.ts).
@@ -228,6 +255,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const anchor = useRef<SocialNetwork | null>(null);
   /** Told to screen readers when no message is shown (a network turned on). */
   const [railSaid, setRailSaid] = useState('');
+  // A check's answer that newly leaves a chosen account out is said once to screen readers; the same answer again stays quiet.
+  const checkSaid = useRef<readonly string[]>([]);
+  useEffect(() => {
+    const now = (accounts as readonly TargetAccount[]).filter((account) => targets.chosen.includes(account.id) && account.leftOut).map((account) => account.leftOut!);
+    const fresh = now.filter((sentence) => !checkSaid.current.includes(sentence));
+    checkSaid.current = now;
+    if (fresh.length > 0) setRailSaid(fresh.join(' '));
+  }, [accounts, targets.chosen]);
   const railToast = useId();
   useEffect(() => () => void toast.dismiss(railToast), [railToast]);
   /** The count line a set of chosen ids would show. */
@@ -476,13 +511,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       }
       await targets.choice.flush();
       const shown = only ? [only] : shownTargets.current;
+      // Read with `shown`, before any wait: an answer arriving during the press must not pair old answers with a new time.
+      const checkedAt = checksAtRef.current;
       const read = await socialAccountsRead();
       if (!read) return now ? ACCOUNTS_NOT_READ_NOW : ACCOUNTS_NOT_READ;
       const readConnected = connectedOf(read.accounts).length;
       const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: current, connected: readConnected });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -494,9 +531,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // The pane's own press settles the bar instead of a message (lib/schedule-bar.ts); "Add to this post" and
       // "Try again" keep theirs, since the bar does not speak of one account.
       const quiet = !only;
+      // A late left-out account is said on its own below when the bar stays quiet, so not again here.
+      const left = quiet ? result.value.left.filter((row) => !result.value.late.includes(row)) : result.value.left;
       if (result.value.existed || made.length === 0) alreadyScheduledAll(all, owner);
-      else if (now) postingSoonAll(made, all, owner, { writeAnother, replaced, left: result.value.left, quiet });
-      else scheduledAll(made, all, accountZone, owner, { writeAnother, replaced, left: result.value.left, quiet });
+      else if (now) postingSoonAll(made, all, owner, { writeAnother, replaced, left, quiet });
+      else scheduledAll(made, all, accountZone, owner, { writeAnother, replaced, left, quiet });
+      // An account the screen showed as going, left out by the API at the press (its day filled up meanwhile): the
+      // quiet bar does not speak of it, so it is said once, by name, with what to do.
+      if (quiet && result.value.late.length > 0) say([...new Set(result.value.late.map((row) => row.reason))].join(' '), { tone: 'news' });
       if (!only && made.length > 0 && !result.value.existed) settle(made, at, accountZone);
       if (!only && made[0]) afterScheduling(made[0]);
       return null;
@@ -804,8 +846,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const next = withoutLeftOut(targets.choice.chosen(), rail, lastOn.current);
       lastOn.current = next.last;
       setDock(null);
-      chooseWithUndo(next.chosen, notGoingWords(leftOut.map((one) => one.network)));
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"]')?.focus());
+      chooseWithUndo(next.chosen, withoutWords(rail));
+      // To the marks; with one network there are none: to its first account.
+      requestAnimationFrame(() => (document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"]') ?? document.querySelector<HTMLElement>('[role="group"][aria-label="Post to"] button'))?.focus());
     },
     onAccount,
     // In the phone layout a fix works on the words: the sheet shuts so they show, with the keyboard in them.
@@ -826,8 +869,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     setDock({ kind: 'left-out' });
     // In the phone layout the list is in the sheet: it opens with the keyboard on the list.
     if (phone) return openRailSheet('[data-left-out-close]');
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-left-out-close]')?.focus());
-  }, [openRailSheet, phone]);
+    requestAnimationFrame(() => {
+      const list = document.querySelector<HTMLElement>('[data-left-out-close]');
+      if (list) return list.focus();
+      // One network connected: there is no list, the reason shows over the words. The keyboard goes to the words.
+      document.getElementById(wordsPaneId)?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus();
+    });
+  }, [openRailSheet, phone, wordsPaneId]);
   const sheetNow = useRef(sheet);
   sheetNow.current = sheet;
 
@@ -963,11 +1011,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const sharing = networks.filter((network) => !tabs.includes(network));
   const connectLink = social.turnedOn ? (
     <Link
-      href={social.offered.length === 1 && social.offered[0] === 'bluesky' ? connectAddress() : SOCIAL_ACCOUNTS}
+      href={connectLinkOf(social.offered).href}
       data-slot="quiet-link"
       className="rounded-sm text-xs text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
     >
-      {social.offered.length === 1 && social.offered[0] === 'bluesky' ? 'Connect Bluesky' : 'Connect a social account'}
+      {connectLinkOf(social.offered).words}
     </Link>
   ) : null;
   const waitsLines =
@@ -982,8 +1030,23 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const previewProblem = (one: (typeof rail)[number]) => (
     <div className="flex flex-col gap-1.5 text-xs">
       <p className="text-not-posted-foreground">{one.problem?.sentence}</p>
+      {/* Some of its accounts are left out, the others still post: the same one-press fix as the left-out list. */}
+      {one.problem && one.problem.accounts.length < one.on ? (
+        <div>
+          <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={railActions.onPostWithout}>
+            {leftOutHeading(one.problem.accounts.length).button}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
+  /** The link card's limit: the accounts of the network that get the post, else (all left out) every one pressed, as the rail counts. */
+  const cardLimit = (network: PostNetwork) => {
+    const out = rail.find((one) => one.network === network)?.problem?.accounts ?? [];
+    const mine = pressed.filter((account) => account.network === network);
+    const goes = mine.filter((account) => !out.includes(account.id));
+    return limitsOf(goes.length > 0 ? goes : mine)[network];
+  };
   const previewPane = (
     <PostPreviews
       items={previews}
@@ -993,7 +1056,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       onChoose={solo ? null : () => (phone ? openRailSheet(null) : setRailMode('choose'))}
       problem={previewProblem}
       solo={solo}
-      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} />}
+      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={cardLimit(network)} />}
     />
   );
 
@@ -1032,7 +1095,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             key={`${activeTab} ${draft.textReplacements}`}
             initialText={shownWords}
             onChange={changeWords}
-            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words)}
+            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words, limitsOf(pressed))}
             placeholder="Write what you want to say."
             labelledBy={textId}
             describedBy={countId}
@@ -1188,7 +1251,34 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       </div>
     ));
   /** The phone layout's sheet "Where this post goes": the rail without its preview, which has its own button. */
-  const sheetBody = railWaits ?? (solo ? soloHead : networkRail);
+  /**
+   * One network, in the phone layout's sheet: why an account is left out, under its chips, with the fix. Beside the
+   * words the preview says it; the sheet has no preview, and the count line that opened it says "1 left out".
+   */
+  const soloLeftOut =
+    solo && rail[0]!.problem?.leftOut ? (
+      // "See the fixes" puts the keyboard here, on the reason (it has no list to land on).
+      <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs outline-none">
+        <p className="text-not-posted-foreground">{rail[0]!.problem.sentence}</p>
+        {rail[0]!.problem.accounts.length < rail[0]!.on ? (
+          <div>
+            <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={railActions.onPostWithout}>
+              {leftOutHeading(rail[0]!.problem.accounts.length).button}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    ) : null;
+  const sheetBody =
+    railWaits ??
+    (solo ? (
+      <>
+        {soloHead}
+        {soloLeftOut}
+      </>
+    ) : (
+      networkRail
+    ));
   /** The folded rail: one line over the words that opens the sheet (lib/network-rail.ts `postingLine`). */
   const line = postingLine(rail, railPosted);
   /** The list this item is in, for the folded list's button. */
@@ -1594,6 +1684,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             setRetiming(false);
           }}
           onUnschedule={() => onMoveToDrafts('unschedule')}
+          onTimeShown={setBarAt}
           chosen={chosenTime}
         />
       ) : null}

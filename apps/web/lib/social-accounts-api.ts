@@ -142,6 +142,17 @@ const isMoved = (value: unknown): value is { moved: number } => typeof value ===
 export const startNetworkSignIn = async (network: SocialNetwork, socialAccountId: string | null, returnPath: string, account?: string | null): Promise<ConnectStart> =>
   readAs(await send(`/${network}/start`, { method: 'POST', body: { socialAccountId, returnPath } }, account), isConnectStart);
 
+/**
+ * Starts a connect on a network a person connects by their address (Mastodon): the address names their server.
+ * Answers the address of their server's sign-in page, or why the address could not be used, as the form's own case.
+ */
+export async function startAddressSignIn(network: SocialNetwork, address: string, returnPath: string, account?: string | null): Promise<ConnectStart | { refused: FormProblem }> {
+  const response = await send(`/${network}/start`, { method: 'POST', body: { address, returnPath } }, account);
+  if (response.ok) return readAs(response, isConnectStart);
+  const answer: unknown = await response.json().catch(() => null);
+  return { refused: refusalOf(response.status, answer) };
+}
+
 export const disconnectSocialAccount = async (id: string, account?: string | null) => readAs(await send(`/${id}`, { method: 'DELETE' }, account), isOnHold);
 
 /** What the move answers: how many posts moved, and the value its Undo sends back (null: nothing to undo, or too many posts for an Undo). */

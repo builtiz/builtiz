@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { ConnectRefused, type Connection, type Network } from '@builtiz/connectors';
+import { ConnectRefused, type Connection, type Network, type ServerApp } from '@builtiz/connectors';
 import { connectStarts, socialAccounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, lt, sql } from 'drizzle-orm';
+import { onThisMachine } from './networks.js';
+import { readServerApp, serverAppFor } from './server-apps.js';
 import { saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
 /**
@@ -19,6 +21,10 @@ export const CONNECT_START_MINUTES = 10;
 const DEFAULT_RETURN = '/social-accounts';
 
 const hash = (state: string) => createHash('sha256').update(state).digest('hex');
+/** The PKCE verifier is kept encrypted, bound to its start's state hash. */
+const verifierBinding = (stateHash: string) => `connect_starts:${stateHash}:code_verifier`;
+/** The S256 challenge of a PKCE verifier. */
+const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
 
 /**
  * The page of Builtiz to go back to: a path on this site only, such as `/calendar?post=…`. Anything else (another
@@ -30,37 +36,99 @@ export function safeReturnPath(value: unknown): string {
   return value;
 }
 
-export type StartResult = { kind: 'started'; address: string } | { kind: 'turned_off' } | { kind: 'not_offered' } | { kind: 'not_found' };
+/**
+ * A server address the browser may be sent to: `https://host` and nothing more (no path, no name or password, no
+ * query). A connector reads it from the person's server (WebFinger), so it is checked before it is used. Tests and
+ * local demos (`localServers`) may also use a stand-in on this machine, over http and with a path.
+ */
+export function usableServer(value: string, localServers: boolean): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password || url.search || url.hash) return false;
+  if (url.protocol === 'https:' && value === url.origin) return true;
+  return localServers && onThisMachine(value);
+}
+
+export type StartResult =
+  | { kind: 'started'; address: string }
+  | { kind: 'turned_off' }
+  | { kind: 'not_offered' }
+  | { kind: 'not_found' }
+  /** A network signed in by address: the address could not be used (`address_shape`, `address_not_found`, `network_unreachable`). */
+  | { kind: 'refused'; problem: ConnectRefused['problem'] };
 
 export async function startConnect(
   db: Database,
   networks: Networks,
   accountId: string,
   network: Network,
-  input: { socialAccountId?: string | null; returnPath?: unknown },
+  /** `address`: what the person typed, for a network signed in by address (`@name@server`). A reconnect needs none. */
+  input: { socialAccountId?: string | null; returnPath?: unknown; address?: string | null },
   returnTo: string,
 ): Promise<StartResult> {
-  if (!networks.keys) return { kind: 'turned_off' };
+  const keys = networks.keys;
+  if (!keys) return { kind: 'turned_off' };
   const connector = networks.connectors[network];
   if (!connector.signInAddress || !networks.offered.includes(network)) return { kind: 'not_offered' };
+  let serverUrl: string | null = null;
+  let typed = typeof input.address === 'string' ? input.address : undefined;
   if (input.socialAccountId) {
     const [row] = await db
-      .select({ id: socialAccounts.id })
+      .select({ id: socialAccounts.id, serverUrl: socialAccounts.serverUrl, handle: socialAccounts.handle })
       .from(socialAccounts)
       .where(and(eq(socialAccounts.id, input.socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network)));
     if (!row) return { kind: 'not_found' };
+    serverUrl = row.serverUrl;
+    // A reconnect by address signs in as the account asked about: its own address (`name@server`) goes to the
+    // server's page, which then asks for that person, not whoever is signed in there.
+    if (!typed?.trim() && connector.rules.signIn === 'network-page-by-address') typed = row.handle.startsWith('@') ? row.handle : `@${row.handle}`;
+  }
+  // A network signed in by address: the person's server says whose sign-in page it is, and Builtiz's app there
+  // (registered the first time someone from that server connects) is the one that asks.
+  let app: ServerApp | undefined;
+  if (connector.rules.signIn === 'network-page-by-address') {
+    if (!connector.findServer || !connector.registerApp) return { kind: 'not_offered' };
+    try {
+      if (!serverUrl) {
+        if (typeof input.address !== 'string' || input.address.trim() === '' || input.address.length > 300) return { kind: 'refused', problem: 'address_shape' };
+        serverUrl = await connector.findServer(input.address, networks.base);
+        if (!usableServer(serverUrl, networks.localServers === true)) {
+          console.log(`[social-accounts] ${network} address refused: the server's address is not a plain https address`);
+          return { kind: 'refused', problem: 'address_not_found' };
+        }
+      }
+      app = await serverAppFor(db, networks, network, serverUrl, returnTo);
+    } catch (error) {
+      if (error instanceof ConnectRefused) {
+        console.log(`[social-accounts] ${network} address refused: ${error.problem} (${error.message.slice(0, 200)})`);
+        return { kind: 'refused', problem: error.problem };
+      }
+      console.error(`[social-accounts] ${network} server could not be reached: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+      return { kind: 'refused', problem: 'network_unreachable' };
+    }
+  } else {
+    serverUrl = null;
   }
   const state = randomBytes(32).toString('base64url');
+  const stateHash = hash(state);
+  // PKCE for every network page: a network that takes no challenge ignores it.
+  const verifier = randomBytes(32).toString('base64url');
   // Starts nobody came back from are removed as new ones are made, so the table stays small.
   await db.delete(connectStarts).where(lt(connectStarts.createdAt, sql`now() - make_interval(mins => ${CONNECT_START_MINUTES * 6})`));
   await db.insert(connectStarts).values({
     accountId,
     network,
-    stateHash: hash(state),
+    stateHash,
     socialAccountId: input.socialAccountId ?? null,
     returnPath: safeReturnPath(input.returnPath),
+    serverUrl,
+    codeVerifier: keys.encrypt(verifier, verifierBinding(stateHash)),
   });
-  return { kind: 'started', address: connector.signInAddress({ state, returnTo }) };
+  return { kind: 'started', address: connector.signInAddress({ state, returnTo, codeChallenge: challengeOf(verifier), app, address: typed }) };
 }
 
 /** What the network sent back. LinkedIn: `code` and `state`, or `error` and `state` when the person did not allow it. */
@@ -93,6 +161,9 @@ export async function finishConnect(
     .returning({
       socialAccountId: connectStarts.socialAccountId,
       returnPath: connectStarts.returnPath,
+      stateHash: connectStarts.stateHash,
+      serverUrl: connectStarts.serverUrl,
+      codeVerifier: connectStarts.codeVerifier,
       fresh: sql<boolean>`${connectStarts.createdAt} > now() - make_interval(mins => ${CONNECT_START_MINUTES})`,
     });
   if (!start) return refused('took_too_long');
@@ -105,9 +176,17 @@ export async function finishConnect(
   if (typeof query.code !== 'string' || query.code === '' || query.code.length > 2000) return refused('took_too_long', back);
   const connector = networks.connectors[network];
   if (!connector.finishConnect) return refused('network_unreachable', back);
+  let codeVerifier = '';
+  try {
+    codeVerifier = start.codeVerifier ? networks.keys.decrypt(start.codeVerifier, verifierBinding(start.stateHash)) : '';
+  } catch {
+    return refused('took_too_long', back);
+  }
+  const app = start.serverUrl ? await readServerApp(db, networks, network, start.serverUrl) : undefined;
+  if (start.serverUrl && !app) return refused('network_unreachable', back);
   let connection: Connection;
   try {
-    connection = await connector.finishConnect({ code: query.code, returnTo }, networks.base);
+    connection = await connector.finishConnect({ code: query.code, returnTo, codeVerifier, app }, networks.base);
   } catch (error) {
     if (error instanceof ConnectRefused) {
       console.log(`[social-accounts] ${network} connect refused: ${error.problem} (${error.message})`);
@@ -115,6 +194,8 @@ export async function finishConnect(
     }
     throw error;
   }
+  // The server is the one the connect started with, never the connector's own echo of it.
+  if (start.serverUrl) connection = { ...connection, account: { ...connection.account, serverUrl: start.serverUrl } };
   let reconnecting;
   if (start.socialAccountId) {
     [reconnecting] = await db.select().from(socialAccounts).where(and(eq(socialAccounts.id, start.socialAccountId), eq(socialAccounts.accountId, accountId)));

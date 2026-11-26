@@ -1,6 +1,6 @@
 # Connectors: how Builtiz posts to a network
 
-As of 23 Nov 2026. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built. X is researched below and not built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks"; this page holds the research, the contract and how to add a network.
+As of 25 Nov 2026. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built. The shared base for X, Mastodon and Threads is built (below, "The shared base"); each of the three is a stub until its own pull request. What is true of the code is in `docs/architecture.md`, "Social accounts and networks"; this page holds the research, the contract and how to add a network.
 
 ## What it does
 
@@ -8,9 +8,9 @@ A person connects a social account once. A post scheduled to it is posted there 
 
 **Adding a network is four things, and no engine change:**
 
-1. A folder in `packages/connectors/src/<network>/` with a connector that fills the contract (`contract.ts`).
-2. Its rules as data in `packages/connectors/src/rules.ts` (length, how characters are counted, who builds the link preview, whether a lost reply can be checked). The composer and the poster read the same rules.
-3. One line in the registry (`connectors()` in `packages/connectors/src/index.ts`) and the network's name in `SOCIAL_NETWORKS` (the database's check and the shared shapes).
+1. A folder in `packages/connectors/src/<network>/` with a connector that fills the contract (`contract.ts`), and an `index.ts` that `../index.ts` re-exports.
+2. Its rules as data in its own `packages/connectors/src/<network>/rules.ts` (length, how characters are counted, who builds the link preview, whether a lost reply can be checked); `rules.ts` only collects them. The composer and the poster read the same rules.
+3. One line in the registry (`connectors()` in `packages/connectors/src/index.ts`) and the network's name in `SOCIAL_NETWORKS` (the database's check and the shared shapes). For X, Mastodon and Threads these are already there, from the shared base.
 4. It passes the shared suite (`describeConnector` in `apps/api/test/connector-suite.ts`) against a stand-in for the network, and gets a table of "what each answer means" with a test per row.
 
 A network that signs people in on its own page (LinkedIn, and X next) uses the sign-in round trip, built with LinkedIn: its connector fills `signInAddress` and `finishConnect` instead of `connect`, its rules say `signIn: 'network-page'`, and the start route, the return route and the `connect_starts` row (`apps/api/src/networks/connect-starts.ts`) need no change. Its name goes in `SIGN_IN_PAGE_NETWORKS` in the web proxy (`apps/web/lib/proxy-rules.ts`). A network that gives no way to renew a sign-in says `renewal: 'person'`, and its connect answers the date the sign-in ends: the engine ends it on time and the worker reminds the person.
@@ -69,6 +69,44 @@ Bluesky's documentation and published server code were read again on 22 Nov 2026
 5. **A limit is answered before anything is written,** with the time to come back, so the post waits for that time instead of failing.
 
 X needs a decision before it is built; what was found about its rules for apps is recorded with the decisions, not here. X's public price list bills every post to the app ($0.015, or $0.20 with a link; read 22 Nov).
+
+## The shared base for X, Mastodon and Threads (25 Nov 2026)
+
+Decided 25 Nov (Register, "More networks, five choices"): X, then Mastodon, then Threads, built in parallel after one shared base. Hosted X posts go through Builtiz's own X app, with an allowance of link posts and a daily cap; one X account per post; Threads in tester mode until a verified business exists; Mastodon on any server. The research behind it, read on 25 Nov 2026 from each network's official pages:
+
+| | X | Mastodon | Threads |
+|---|---|---|---|
+| Sign-in | OAuth 2.0 + PKCE on X's page, Builtiz's own posting app | OAuth on the person's own server, after Builtiz registers there once; PKCE from 4.3 | OAuth on Threads' page; testers only until Meta's review |
+| Renewal | Access 2 h, refresh about 6 months, single use: Builtiz renews | Tokens do not end | 60 days, renewable after 24 h: Builtiz renews quietly. A private profile's ends at 90 days |
+| Text | 280 weighted (a link 23, emoji and CJK 2); longer with Premium | Per server (500 on most), a link 23, a mention only its `@name` | 500; emoji counted by bytes (to confirm live) |
+| Lost reply | No key: read the account's newest posts and match the words ($0.005 a post read) | `Idempotency-Key` for 1 hour, then the newest posts by words | Exact: the container's own status |
+| Cost | $0.015 a post, $0.20 with a link | Free | Free |
+| Publish | One call | One call | A container, about 30 s, then publish |
+
+What the base added, each proven in the shared tests against the fake connector or a made-up network that signs in by address:
+
+- **F1, a check by words** (`check: 'words'`). `findPost(ctx, { postKey, text, sentAfter })`: the account's newest posts with the same words, sent from the post's time on. Nothing of Builtiz's is sent before a post's time, so the same words posted by hand earlier are never taken as Builtiz's (test). The same words posted by hand after the time would be: said here, accepted.
+- **F2, a key the network names.** `prepare` may answer `postKey` (Threads' container id); the engine saves it before `publish`, in place of its own key, only for this try (a check of the earlier key said absent first).
+- **F3, a count per network**, in the network's own `rules.ts`: `text.count` is `seen`, `code-points` or a function. The X, Mastodon and Threads rows are stubs (code points or what people see, the documented limit); each network's pull request writes its real count there.
+- **F4, an account's own limit:** `social_accounts.text_max` (empty: the network's), read at connect (`Connection.textMax`). `overLimit(network, text, textMax)`; the count under the words counts to the shortest chosen account and names it when limits differ ("141 over for @sam@small.example"); the rail, the preview and the link card count to the accounts that get the post, and an account over its own limit is left out by name while the network still posts to the others. The API refuses by the account's own.
+- **F5, connect by address** (`signIn: 'network-page-by-address'`). `findServer(address)`, `registerApp(serverUrl, returnTo)` per server and return address (`server_apps`, the secret encrypted, `return_to` kept so a new address registers again). The call to the server runs outside any transaction; two connects at once may both register, and the row saved first is the one every connect uses (a spare app on the server is harmless), then `signInAddress({ state, returnTo, codeChallenge, app, address })`. Every network page now gets a PKCE challenge; the verifier waits encrypted on `connect_starts`, with the server. A reconnect sends the account's own address, so the server's page asks for the right person. `findServer` answers a bare lower-case `https` origin; anything else is refused as `address_not_found`.
+- **F6, a check before Schedule** (`beforeSchedule`, `checksBeforeSchedule`). The engine hands the connector the account's posts from a time on (`postsSince`, one index walk: 0.40 ms for a month on 60,000 posts); the connector counts its own way and answers `fits` (with what it uses of an allowance) or `left_out` (`allowance_used`, `daily_cap`). Asked by the rail (`POST /api/drafts/:id/schedule-check`) and by Schedule itself under a lock per account, so two drafts at once cannot both take the last one (test). At the press a full account is left out and the others still post (`leftOut` in the answer); only a press where nothing fits is refused.
+- **F7, Builtiz's own account cannot post** (`held_by_builtiz`, X's 402). The post stays scheduled until `retryAt` with the problem `held_by_builtiz` ("Builtiz can't post on X" on its row), `held_networks` holds the network, `/api/status` fails with a sentence, and `OWNER_EMAIL` is emailed once per hold. Each waiting post is tried again at its `retryAt`; nothing requeues posts when the hold ends. The next post that goes out there ends the hold.
+- **F8, one account per post** (`onePerPost`, X). The rail swaps the first for the second and says so; the API refuses two at Schedule, in a draft's accounts, in a saved choice and when a post moves.
+- **F9, a wait before publishing** (`publishWaitSeconds`, Threads). After `prepare` (whose extras keep their own 30 s), the engine calls the connector's `waitUntilReady` on a clock of its own of that many seconds (at most 120 s, inside the job's 5 minutes), before the try is armed: a crash while waiting sends nothing.
+- **Stubs:** a connector that is not built says so (`notBuilt`) and is never offered, whatever the environment holds. `networks.ts` reads every network's values already; `ADDRESS_NETWORK_DEMO_URL` puts the made-up address network in Mastodon's place for a local demo.
+
+### X
+
+Not built. Its pull request writes `packages/connectors/src/x/` (connector, `rules.ts` with the weighted count), `testing/x-stand-in.ts`, `apps/api/src/x-live-check.ts`, `apps/api/src/dev-x.ts`, `apps/web/components/previews/x.tsx`, and this section.
+
+### Mastodon
+
+Not built. Its pull request writes `packages/connectors/src/mastodon/`, `testing/mastodon-stand-in.ts`, `apps/api/src/mastodon-live-check.ts`, `apps/api/src/dev-mastodon.ts`, `apps/web/components/previews/mastodon.tsx`, and this section.
+
+### Threads
+
+Not built. Its pull request writes `packages/connectors/src/threads/`, `testing/threads-stand-in.ts`, `apps/api/src/threads-live-check.ts`, `apps/api/src/dev-threads.ts`, `apps/web/components/previews/threads.tsx`, and this section.
 
 ## The contract
 

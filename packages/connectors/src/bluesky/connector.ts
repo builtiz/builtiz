@@ -271,7 +271,7 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
       if (answer.status !== 200) throw new Error(`delete ${detail(answer)}`);
     },
 
-    async findPost(ctx, postKey): Promise<Found | 'absent'> {
+    async findPost(ctx, { postKey }): Promise<Found | 'absent'> {
       const url = new URL(xrpc(ctx.account, 'com.atproto.repo.getRecord'));
       url.searchParams.set('repo', ctx.account.networkAccountId);
       url.searchParams.set('collection', COLLECTION);

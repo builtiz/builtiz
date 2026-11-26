@@ -11,6 +11,7 @@ const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   state: 'connected',
   problem: null,
   signInEndsAt: null,
+  textMax: null,
   connectedAt: '2026-11-20T10:00:00Z',
   onHold: 0,
   ...more,

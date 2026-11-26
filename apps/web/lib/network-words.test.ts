@@ -182,3 +182,33 @@ describe('nothing chosen is said one way', () => {
     }
   });
 });
+
+describe('two servers with different limits', () => {
+  it('the count line names the account whose limit is counted to', async () => {
+    const { shortestNamed, limitLine, counters, limitsOf } = await import('./network-words');
+    const accounts = [
+      { network: 'mastodon' as const, textMax: 1000, handle: 'maya@big.example' },
+      { network: 'mastodon' as const, textMax: 500, handle: 'sam@small.example' },
+    ];
+    const named = shortestNamed(accounts);
+    expect(named).toEqual({ mastodon: '@sam@small.example' });
+    const list = counters(['mastodon'], { text: 'x'.repeat(641), versions: {} }, limitsOf(accounts));
+    expect(limitLine(list, 'shared', named).over).toBe('141 over for @sam@small.example');
+    // One limit for all: said of the network, as before.
+    expect(shortestNamed([accounts[0]!])).toEqual({});
+    // Two accounts share the shortest limit: said of the network.
+    expect(shortestNamed([...accounts, { network: 'mastodon' as const, textMax: 500, handle: 'lee@small.example' }])).toEqual({});
+    // With another network chosen, "is the shortest" names the account too.
+    const two = counters(['mastodon', 'linkedin'], { text: 'hi', versions: {} }, limitsOf(accounts));
+    expect(limitLine(two, 'shared', named).fit).toBe('498 left · @sam@small.example is the shortest');
+  });
+});
+
+describe('the article before a name', () => {
+  it('is said as the name sounds', async () => {
+    const { writeVersionLabel } = await import('./network-words');
+    expect(writeVersionLabel('x')).toBe('Write an X version');
+    expect(writeVersionLabel('linkedin')).toBe('Write a LinkedIn version');
+    expect(writeVersionLabel('mastodon')).toBe('Write a Mastodon version');
+  });
+});
