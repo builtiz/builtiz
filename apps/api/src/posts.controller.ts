@@ -157,10 +157,10 @@ export class PostsController {
     const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check);
     switch (result.kind) {
       case 'created':
-        return { posts: result.posts };
+        return { posts: result.posts, leftOut: result.leftOut };
       case 'existing':
         response.status(200);
-        return { posts: result.posts };
+        return { posts: result.posts, leftOut: [] };
       case 'not_found':
         throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
       case 'changed_elsewhere':

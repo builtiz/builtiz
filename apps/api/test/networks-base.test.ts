@@ -1,6 +1,6 @@
 import { connectors as realConnectors, RULES } from '@builtiz/connectors';
 import { addressNetworkConnector, FakeConnector, startAddressNetwork, type AddressNetworkStandIn } from '@builtiz/connectors/testing';
-import { accounts, connectStarts, heldNetworks, posts, publishAttempts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, connectStarts, draftSocialAccounts, heldNetworks, posts, publishAttempts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -335,6 +335,56 @@ describe('a check before Schedule', () => {
     const [count] = await handle.db.select({ n: sql<number>`count(*)::int` }).from(posts).where(eq(posts.socialAccountId, account.id));
     expect(count!.n).toBe(3);
     await racing.close();
+  });
+
+  it('Schedule on several accounts leaves out the one that is full and schedules the rest', async () => {
+    const person = await api.person();
+    const full = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const open = await insertAccount(person.accountId, 'mastodon', 'sam@small.example');
+    const day = new Date(Date.now() + 2 * 86_400_000);
+    day.setUTCHours(10, 0, 0, 0);
+    for (let i = 0; i < 3; i += 1) {
+      const filler = await draft(person, `full ${i}`);
+      expectStatus(await person.agent.post(`/api/drafts/${filler.id}/schedule`).send({ revision: filler.revision, publishAt: new Date(day.getTime() + i * 60_000).toISOString(), socialAccountIds: [full.id] }), 201);
+    }
+    const made = await draft(person, 'to both');
+    const answer = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: day.toISOString(), socialAccountIds: [full.id, open.id] }), 201);
+    expect(answer.body.posts.map((post: { socialAccount: { id: string } }) => post.socialAccount.id)).toEqual([open.id]);
+    expect(answer.body.leftOut).toEqual([{ socialAccountId: full.id, problem: 'daily_cap', until: expect.any(String), reason: 'This Mastodon account has no posts left for that day. Choose another day.' }]);
+    // The full account stays chosen, so the draft offers it again ("Not scheduled on this account").
+    const chosen = await handle.db.select({ id: draftSocialAccounts.socialAccountId }).from(draftSocialAccounts).where(eq(draftSocialAccounts.draftId, made.id));
+    expect(chosen.map((row) => row.id).sort()).toEqual([full.id, open.id].sort());
+    const [count] = await handle.db.select({ n: sql<number>`count(*)::int` }).from(posts).where(eq(posts.socialAccountId, full.id));
+    expect(count!.n).toBe(3);
+  });
+
+  it('Post now leaves out an account with no posts left today and posts on the rest', async () => {
+    const person = await api.person();
+    const full = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const open = await insertAccount(person.accountId, 'mastodon', 'sam@small.example');
+    // Three posts already out today on the full account (posted ones count; the demo server allows 3 a day).
+    for (let i = 0; i < 3; i += 1) {
+      const earlier = await draft(person, `earlier ${i}`);
+      await handle.db.insert(posts).values({ accountId: person.accountId, draftId: earlier.id, text: `out ${i}`, network: 'mastodon', status: 'posted', publishAt: new Date(), socialAccountId: full.id });
+    }
+    const made = await draft(person, 'now on both');
+    const answer = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, now: true, socialAccountIds: [full.id, open.id] }), 201);
+    expect(answer.body.posts.map((post: { socialAccount: { id: string } }) => post.socialAccount.id)).toEqual([open.id]);
+    expect(answer.body.leftOut.map((left: { socialAccountId: string }) => left.socialAccountId)).toEqual([full.id]);
+  });
+
+  it('when no chosen account fits, Schedule still refuses the whole press', async () => {
+    const person = await api.person();
+    const full = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const day = new Date(Date.now() + 2 * 86_400_000);
+    day.setUTCHours(10, 0, 0, 0);
+    for (let i = 0; i < 3; i += 1) {
+      const filler = await draft(person, `full ${i}`);
+      expectStatus(await person.agent.post(`/api/drafts/${filler.id}/schedule`).send({ revision: filler.revision, publishAt: day.toISOString(), socialAccountIds: [full.id] }), 201);
+    }
+    const made = await draft(person, 'one more');
+    const refused = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: day.toISOString(), socialAccountIds: [full.id] }), 400);
+    expect(refused.body.message).toBe('This Mastodon account has no posts left for that day. Nothing was scheduled. Choose another day.');
   });
 
   it('a post another person schedules on their own account never counts against this one', async () => {

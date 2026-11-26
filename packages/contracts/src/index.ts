@@ -29,9 +29,23 @@ export interface Draft {
 /** A draft's own words per network. A network missing here posts the shared words. */
 export type DraftVersions = Partial<Record<SocialNetwork, string>>;
 
-/** The answer to Schedule and Post now: every live post of the draft after the press, oldest first. */
+/** A chosen account Schedule or Post now left out because its network's count is full (X's daily cap, its allowance). */
+export interface ScheduleLeftOut {
+  socialAccountId: string;
+  /** What is full, as the check before Schedule answers it (`PlaceCheck`). */
+  problem: ScheduleProblem;
+  until: string | null;
+  /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
+  reason: string;
+}
+
+/**
+ * The answer to Schedule and Post now: every live post of the draft after the press, oldest first, and the chosen
+ * accounts left out because they were full (each stays chosen, so the draft offers it again). Empty when none was.
+ */
 export interface Scheduled {
   posts: Post[];
+  leftOut: ScheduleLeftOut[];
 }
 
 /** The answer to Move to drafts for a whole post: what was moved back, and what had already started or posted and so stayed. */
@@ -300,7 +314,20 @@ function isVersions(value: unknown): value is DraftVersions {
 }
 
 export function isScheduled(value: unknown): value is Scheduled {
-  return isRecord(value) && Array.isArray(value.posts) && value.posts.every(isPost);
+  return (
+    isRecord(value) &&
+    Array.isArray(value.posts) &&
+    value.posts.every(isPost) &&
+    Array.isArray(value.leftOut) &&
+    value.leftOut.every(
+      (left) =>
+        isRecord(left) &&
+        typeof left.socialAccountId === 'string' &&
+        isOneOf(SCHEDULE_PROBLEMS, left.problem) &&
+        (left.until === null || isText(left.until)) &&
+        typeof left.reason === 'string',
+    )
+  );
 }
 
 export function isMovedToDrafts(value: unknown): value is MovedToDrafts {

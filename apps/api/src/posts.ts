@@ -1,4 +1,4 @@
-import type { PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
+import type { PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
 import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { overLimit, RULES } from '@builtiz/connectors/rules';
 import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
@@ -194,8 +194,11 @@ export function refuseTwoOnOne(places: ReadonlyArray<{ id: string; network: Soci
 }
 
 export type ScheduleResult =
-  /** At least one new post was written. `posts`: every live post of the draft. */
-  | { kind: 'created'; posts: Post[] }
+  /**
+   * At least one new post was written. `posts`: every live post of the draft. `leftOut`: chosen accounts whose
+   * network's count was full; nothing was written for them, and they stay chosen.
+   */
+  | { kind: 'created'; posts: Post[]; leftOut: ScheduleLeftOut[] }
   /** Every chosen place already has a live post: Schedule was pressed twice, or in two tabs. */
   | { kind: 'existing'; posts: Post[] }
   | { kind: 'not_found' }
@@ -287,16 +290,26 @@ export async function schedule(
         if (reason) return { kind: 'refused', reason };
       }
       // A network that counts an account's posts (X's allowance and daily cap) says whether this one fits, under a
-      // lock on the account, so two drafts pressed at once cannot both take the last one.
+      // lock on the account, so two drafts pressed at once cannot both take the last one. A full account is left
+      // out and the others still go, as the check before the press shows it; only a press where nothing fits is
+      // refused. Left out here too: an account the screen showed as fitting a moment before (a press just after
+      // typing, a Calendar drop, Post now on a day that filled up).
+      const leftOut: ScheduleLeftOut[] = [];
+      let firstRefusal: Refusal | null = null;
       if (check) {
         const when = input.publishAt === 'now' ? new Date(Date.now() + POST_NOW_SECONDS * 1000) : input.publishAt;
-        for (const place of due) {
+        for (const place of [...due]) {
           if (!place) continue;
           const row = await readForNewPost(tx, accountId, place.id);
           if (!row) return { kind: 'refused', reason: notConnected(1) };
           const answer = await check(tx, { place: row, text: words(place.network), publishAt: when, draftId, lock: true });
-          if (answer.kind === 'left_out') return { kind: 'refused', ...leftOutReason(place.network, answer) };
+          if (answer.kind !== 'left_out') continue;
+          const refusal = leftOutReason(place.network, answer);
+          firstRefusal ??= refusal;
+          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, reason: `${refusal.reason} ${refusal.more}` });
+          due.splice(due.indexOf(place), 1);
         }
+        if (due.length === 0 && firstRefusal) return { kind: 'refused', ...firstRefusal };
       }
       // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
       // The clock is read once, by the first post written; every other account's post takes that post's time, so
@@ -335,7 +348,7 @@ export async function schedule(
           .values(chosen.map((place, index) => ({ draftId, socialAccountId: place.id, createdAt: sql`now() + make_interval(secs => ${index / 1000})` })))
           .onConflictDoNothing();
       }
-      return { kind: 'created', posts: await readPostsOfDraft(tx, accountId, draftId) };
+      return { kind: 'created', posts: await readPostsOfDraft(tx, accountId, draftId), leftOut };
     }),
   );
 }

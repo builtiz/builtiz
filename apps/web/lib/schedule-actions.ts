@@ -10,12 +10,13 @@
  * - Every refusal is one sentence the person can act on; the API's own sentences are shown as they are.
  */
 
-import { POST_NOW_SECONDS, type Post } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/contracts';
 import { overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, whenWithCity } from './schedule-times';
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { CHOOSE_NOTHING_POSTED, CHOOSE_NOTHING_SCHEDULED, CHOOSE_WHERE, wordsFor } from './network-words';
+import { leftOutSentence } from './schedule-checks';
 import { shownName } from './shown-name';
 import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE } from './social-accounts';
 
@@ -32,6 +33,8 @@ export type ScheduleInput = ({ revision: number; publishAt: string } | { revisio
 export interface ScheduledPosts {
   posts: Post[];
   existed: boolean;
+  /** Chosen accounts the API left out because their network's count was full at the press. */
+  leftOut?: ScheduleLeftOut[];
 }
 
 export interface ActionApi {
@@ -308,7 +311,7 @@ export const CONNECT_ACCOUNT = 'Connect a social account';
 export const ALREADY_ON_EVERY_ACCOUNT = 'This post is already scheduled or posted on every account you chose. Nothing was changed.';
 
 /** What Schedule on several accounts answers: every live post of the draft, and the chosen accounts left out. */
-export type ScheduledWhatFits = ScheduledPosts & { targets: TargetAccount[]; left: LeftOut[] };
+export type ScheduledWhatFits = ScheduledPosts & { targets: TargetAccount[]; left: LeftOut[]; late: LeftOut[] };
 
 type SaverWithPosts = SaverView & Pick<DraftSaver, 'setPosts'>;
 
@@ -364,11 +367,24 @@ export async function scheduleWhatFits(
   try {
     const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
-    return { ok: true, value: { ...answer, targets: plan.targets, left: plan.left } };
+    return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut) } };
   } catch (problem) {
     deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${nothing} Try again.`) };
   }
+}
+
+/**
+ * The accounts sent, less those the API left out at the press because their network's count was full (a day that
+ * filled up since the check, a press just after typing): each joins the left-out list, named, in the check's words.
+ * `late`: those alone, which the screen had shown as going.
+ */
+export function leftByApi(plan: { targets: readonly TargetAccount[]; left: readonly LeftOut[] }, leftOut: readonly ScheduleLeftOut[] = []): { targets: TargetAccount[]; left: LeftOut[]; late: LeftOut[] } {
+  const full = leftOut.flatMap((row) => {
+    const account = plan.targets.find((target) => target.id === row.socialAccountId);
+    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account)) }] : [];
+  });
+  return { targets: plan.targets.filter((target) => !full.some((row) => row.account.id === target.id)), left: [...plan.left, ...full], late: full };
 }
 
 /**

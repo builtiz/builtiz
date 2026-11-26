@@ -534,6 +534,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (result.value.existed || made.length === 0) alreadyScheduledAll(all, owner);
       else if (now) postingSoonAll(made, all, owner, { writeAnother, replaced, left: result.value.left, quiet });
       else scheduledAll(made, all, accountZone, owner, { writeAnother, replaced, left: result.value.left, quiet });
+      // An account the screen showed as going, left out by the API at the press (its day filled up meanwhile): the
+      // quiet bar does not speak of it, so it is said once, by name, with what to do.
+      if (quiet && result.value.late.length > 0) say([...new Set(result.value.late.map((row) => row.reason))].join(' '), { tone: 'news' });
       if (!only && made.length > 0 && !result.value.existed) settle(made, at, accountZone);
       if (!only && made[0]) afterScheduling(made[0]);
       return null;
