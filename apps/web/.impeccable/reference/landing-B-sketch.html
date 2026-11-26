@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;height:900px;overflow:hidden;background:#F2F3F7;font-family:'Schibsted Grotesk',sans-serif;color:#1B1D22;position:relative}
+.bar{height:72px;display:flex;align-items:center;justify-content:space-between;padding:0 72px}
+.mark{display:flex;gap:10px;align-items:center;font-weight:800;font-size:20px;letter-spacing:-.02em}
+.mark i{width:28px;height:28px;border-radius:8px;background:#1B1D22;position:relative}
+.mark i:after{content:"";position:absolute;inset:8px;border-radius:3px;background:#2563EB}
+.bar nav{display:flex;gap:28px;font-size:15px;color:#4B505C;font-weight:500;align-items:center}
+.bar nav b{background:#2563EB;color:#fff;padding:10px 16px;border-radius:10px;font-weight:600}
+h1{position:absolute;left:72px;top:110px;font-size:64px;line-height:1;letter-spacing:-.035em;font-weight:800;width:640px}
+.lede{position:absolute;left:72px;top:262px;width:520px;font-size:17px;line-height:27px;color:#4B505C}
+.write{position:absolute;left:72px;top:380px;width:520px;background:#fff;border-radius:20px;padding:28px 32px;box-shadow:0 0 0 2px #2563EB,0 30px 60px -30px rgba(37,99,235,.35)}
+.write small{font-size:13px;font-weight:600;color:#2563EB;display:block;margin-bottom:12px}
+.write p{font-size:20px;line-height:32px}
+.caret{display:inline-block;width:2px;height:24px;background:#2563EB;vertical-align:-5px}
+.write .ln{margin-top:18px;font-size:13px;color:#676C7C;display:flex;justify-content:space-between}
+.try{position:absolute;left:72px;top:720px;font-size:13px;color:#676C7C;width:520px}
+.net{position:absolute;background:#fff;border-radius:16px;box-shadow:0 1px 2px rgba(27,29,34,.05),0 20px 40px -24px rgba(27,29,34,.25);padding:18px 20px;width:400px}
+.net header{display:flex;gap:10px;align-items:center;font-size:13px;margin-bottom:10px}
+.net header i{width:32px;height:32px;border-radius:50%;background:#DCE6FF}
+.net header b{font-weight:600}.net header em{font-style:normal;color:#676C7C}
+.net header .lg{margin-left:auto;width:20px;height:20px;border-radius:5px}
+.net p{font-size:14px;line-height:21px}
+.more{color:#676C7C;font-weight:600}
+.over{background:#FDECEE;color:#A3222F;border-radius:3px}
+.lc{margin-top:10px;border:1px solid #E7E9F0;border-radius:10px;overflow:hidden;font-size:12px;color:#676C7C}
+.lc div{height:64px;background:#E7E9F0}.lc p{padding:7px 12px;font-size:12px}
+.tag{position:absolute;font-size:13px;font-weight:600;color:#1B1D22;background:#fff;border-radius:999px;padding:7px 12px 7px 10px;box-shadow:0 0 0 1px #C9CCD6;display:flex;gap:6px;align-items:center;white-space:nowrap}
+.tag i{width:8px;height:8px;border-radius:50%;background:#2563EB}
+svg.lines{position:absolute;inset:0;pointer-events:none}
+.sample{position:absolute;right:72px;top:860px;font-size:12px;color:#676C7C}
+</style></head><body>
+<div class="bar"><div class="mark"><i></i>Builtiz</div><nav><span>How it works</span><span>Pricing</span><span>Sign in</span><b>Email me at launch</b></nav></div>
+<h1>Write once, shaped for each network.</h1>
+<p class="lede">Type a post below. Builtiz shows how it reads on each network, what gets cut and where the link card lands, before anything goes out.</p>
+<div class="write"><small>Try it: your post</small>
+ <p>We just shipped dark mode for Tidepool. Every screen, every chart, tuned by hand over three weeks. Huge thanks to the 40 people who tested it early and kept sending screenshots.<span class="caret"></span> tidepool.app/dark</p>
+ <div class="ln"><span>212 characters · 1 link</span><span>Shaping for 3 networks</span></div></div>
+<p class="try">No account needed. Nothing you type here is kept.</p>
+
+<svg class="lines" viewBox="0 0 1440 900"><g fill="none" stroke="#8B90A0" stroke-width="1.5" stroke-dasharray="4 5">
+<path d="M592 470 C 680 470, 700 205, 790 205"/><path d="M592 520 C 700 520, 700 470, 790 470"/><path d="M592 570 C 680 570, 700 720, 790 720"/></g></svg>
+
+<div class="net" style="left:790px;top:110px"><header><i></i><div><b>Tidepool</b> <em>@tidepool.app</em></div><span class="lg" style="background:#1185FE"></span></header>
+ <p>We just shipped dark mode for Tidepool. Every screen, every chart, tuned by hand over three weeks. Huge thanks to the 40 people who tested it early and kept sending screenshots.</p>
+ <div class="lc"><div></div><p>tidepool.app · Dark mode is here</p></div></div>
+<div class="tag" style="left:1210px;top:96px"><i></i>Bluesky · fits, 88 left</div>
+
+<div class="net" style="left:790px;top:400px"><header><i></i><div><b>Tidepool</b> <em>Company · 1d</em></div><span class="lg" style="background:#0A66C2"></span></header>
+ <p>We just shipped dark mode for Tidepool. Every screen, every chart, tuned by hand over three weeks. Huge thanks to the 40 people who tested… <span class="more">see more</span></p></div>
+<div class="tag" style="left:1186px;top:386px"><i></i>LinkedIn · folds after 210</div>
+
+<div class="net" style="left:790px;top:620px"><header><i></i><div><b>Tidepool</b> <em>@tidepool · soon</em></div><span class="lg" style="background:#1B1D22"></span></header>
+ <p>We just shipped dark mode for Tidepool. Every screen, every chart, tuned by hand over three weeks. Huge thanks to the 40 people who tested it early and kept sending <span class="over">screenshots.</span></p></div>
+<div class="tag" style="left:1176px;top:606px"><i style="background:#A3222F"></i>X · 9 over · own words?</div>
+<p class="sample">Tidepool is a sample product.</p>
+</body></html>
