@@ -33,6 +33,8 @@ export interface Harness {
   refreshes(): number;
   /** How many records the network holds for this post: by its key where the network takes one, else by its words. */
   records(post: { postKey: string | null; text: string }): number;
+  /** The network names each post itself before it is published (Threads' container): a new try may get a new key. */
+  networkKey?: boolean;
   close(): Promise<void>;
 }
 
@@ -67,9 +69,9 @@ export async function linkedinHarness(): Promise<Harness> {
     connector,
     async signIn() {
       // The sign-in page answers at once with a code, as when the person presses Allow.
-      const page = await fetch(connector.signInAddress!({ state: 'suite-state-0123456789', returnTo }), { redirect: 'manual' });
+      const page = await fetch(connector.signInAddress!({ state: 'suite-state-0123456789', returnTo, codeChallenge: 'suite-challenge' }), { redirect: 'manual' });
       const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
-      return connector.finishConnect!({ code, returnTo }, base);
+      return connector.finishConnect!({ code, returnTo, codeVerifier: 'suite-verifier' }, base);
     },
     next: (...steps) => stand.next(...steps.map((step) => (step === 'unknown_unsent' ? 'error_unsent' : step === 'takedown' ? 'forbidden' : step))),
     // LinkedIn has no pass that ends early and can be renewed: its sign-in lasts until its date.
@@ -82,10 +84,11 @@ export async function linkedinHarness(): Promise<Harness> {
   };
 }
 
-export async function fakeHarness(check: 'exact' | 'none'): Promise<Harness> {
-  const fake = new FakeConnector(check);
+export async function fakeHarness(check: 'exact' | 'words' | 'none', options: { networkKey?: boolean } = {}): Promise<Harness> {
+  const fake = new FakeConnector(check, options);
   return {
     network: 'bluesky',
+    ...(options.networkKey ? { networkKey: true } : {}),
     connector: fake,
     signIn: () => fake.connect({ handle: 'fake.test' }),
     next: (...steps) => void fake.next(...steps),
@@ -96,7 +99,8 @@ export async function fakeHarness(check: 'exact' | 'none'): Promise<Harness> {
     },
     creates: () => fake.creates,
     refreshes: () => fake.refreshes,
-    records: ({ postKey }) => fake.stored.filter((key) => key === postKey).length,
+    // By the key where Builtiz's key is the network's; by the words where the network is read by them.
+    records: ({ postKey, text }) => (check === 'words' ? fake.posts.filter((post) => post.text === text).length : fake.stored.filter((key) => key === postKey).length),
     close: async () => undefined,
   };
 }
@@ -150,7 +154,8 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       (await seedPost(handle, { text: `hello from the suite ${(texts += 1)}`, publishAt, accountId: social.accountId, socialAccountId: social.id, network: social.network })).id;
     const row = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
     const social = async (id: string) => (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!;
-    const exact = () => harness.connector.rules.check === 'exact';
+    /** The network can say whether a post is there: exactly by its key, or by its words. */
+    const exact = () => harness.connector.rules.check !== 'none';
     const renewsQuietly = () => harness.connector.rules.renewal === 'builtiz';
 
     it('lets one of ten racing deliveries post, once', async () => {
@@ -467,7 +472,10 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const first = (await row(id)).postKey;
       await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
       expect(await publishPost(deps, id)).toBe('posted');
-      expect((await row(id)).postKey).toBe(first);
+      // A network that names each post itself gives the second try a key of its own, once it said the first is
+      // not there; every other network keeps Builtiz's one key.
+      if (harness.networkKey) expect((await row(id)).postKey).not.toBe(first);
+      else expect((await row(id)).postKey).toBe(first);
       expect(harness.records(await row(id))).toBe(1);
     });
   });

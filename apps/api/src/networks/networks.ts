@@ -1,4 +1,5 @@
-import { connectors, type Http, type Network } from '@builtiz/connectors';
+import { addressNetworkConnector } from '@builtiz/connectors/testing';
+import { connectors, NETWORKS, RULES, type Http, type Network } from '@builtiz/connectors';
 import { guardedHttp, resolveTxt } from './guarded-http.js';
 import { readTokenKeys } from './secrets.js';
 import type { Networks } from './social-accounts.js';
@@ -10,8 +11,15 @@ import type { Networks } from './social-accounts.js';
  * LINKEDIN_POSTING_CLIENT_ID, LINKEDIN_POSTING_CLIENT_SECRET: Builtiz's LinkedIn app for posting (its own app,
  * apart from the one for signing in to Builtiz: LinkedIn ends a person's earlier sign-ins when one app asks for
  * a different set of permissions). Both set: LinkedIn is offered.
- * BLUESKY_DEV_URL, LINKEDIN_DEV_URL: tests and local demos only. A stand-in server to call in place of the
- * network; either also lets calls reach this machine. Refused in production.
+ * X_POSTING_CLIENT_ID, X_POSTING_CLIENT_SECRET: Builtiz's X app for posting, apart from "Sign in with X" (X keeps
+ * one live grant per person per app). Both set, and X built: X is offered.
+ * THREADS_APP_ID, THREADS_APP_SECRET: Builtiz's Meta app for Threads. Both set, and Threads built: offered.
+ * Mastodon needs no values of ours: Builtiz registers itself on each server. Offered once it is built.
+ * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL: tests and local demos only. A
+ * stand-in server to call in place of the network; any also lets calls reach this machine. Refused in production.
+ * ADDRESS_NETWORK_DEMO_URL: local demos only. A made-up network that signs in by address takes Mastodon's place,
+ * so the connect by address can be tried by hand before Mastodon is built (`pnpm --filter @builtiz/api run
+ * address-network-stand-in`). Refused in production.
  */
 /** A stand-in's address must be on this machine: a real sign-in is never sent anywhere else by mistake. */
 export function onThisMachine(url: string): boolean {
@@ -23,22 +31,44 @@ export function onThisMachine(url: string): boolean {
   }
 }
 
+const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
+
 export function createNetworks(env: Record<string, string | undefined> = process.env, http?: Http): Networks {
-  const blueskyDev = env.BLUESKY_DEV_URL;
-  const linkedinDev = env.LINKEDIN_DEV_URL;
-  if ((blueskyDev || linkedinDev) && env.NODE_ENV === 'production') throw new Error('BLUESKY_DEV_URL and LINKEDIN_DEV_URL are for tests and local demos. Remove them in production.');
-  if (linkedinDev && !onThisMachine(linkedinDev)) throw new Error('LINKEDIN_DEV_URL must be an address on this machine, such as http://127.0.0.1:4011.');
-  const clientId = env.LINKEDIN_POSTING_CLIENT_ID?.trim();
-  const clientSecret = env.LINKEDIN_POSTING_CLIENT_SECRET?.trim();
-  const offered: Network[] = ['bluesky'];
-  if (clientId && clientSecret) offered.push('linkedin');
+  const dev = Object.fromEntries(DEV_NAMES.map((name) => [name, env[name]?.trim() || undefined])) as Record<(typeof DEV_NAMES)[number], string | undefined>;
+  const anyDev = DEV_NAMES.some((name) => dev[name]);
+  if (anyDev && env.NODE_ENV === 'production') throw new Error(`${DEV_NAMES.join(', ')} are for tests and local demos. Remove them in production.`);
+  // Bluesky's stand-in takes any address: Bluesky looks a handle up on the open internet, and its test points that
+  // lookup at the stand-in. Every other stand-in signs people in, so it must be on this machine.
+  for (const name of DEV_NAMES) {
+    const value = dev[name];
+    if (name !== 'BLUESKY_DEV_URL' && value && !onThisMachine(value)) throw new Error(`${name} must be an address on this machine, such as http://127.0.0.1:4011.`);
+  }
+  const value = (name: string) => env[name]?.trim() ?? '';
+  const linkedin = { clientId: value('LINKEDIN_POSTING_CLIENT_ID'), clientSecret: value('LINKEDIN_POSTING_CLIENT_SECRET') };
+  const x = { clientId: value('X_POSTING_CLIENT_ID'), clientSecret: value('X_POSTING_CLIENT_SECRET') };
+  const threads = { appId: value('THREADS_APP_ID'), appSecret: value('THREADS_APP_SECRET') };
+  const all = connectors({
+    ...(dev.BLUESKY_DEV_URL ? { bluesky: { handleLookupUrl: dev.BLUESKY_DEV_URL, plcUrl: `${dev.BLUESKY_DEV_URL}/plc` } } : {}),
+    linkedin: { ...linkedin, ...(dev.LINKEDIN_DEV_URL ? { authUrl: dev.LINKEDIN_DEV_URL, apiUrl: dev.LINKEDIN_DEV_URL } : {}) },
+    x: { ...x, ...(dev.X_DEV_URL ? { authUrl: dev.X_DEV_URL, apiUrl: dev.X_DEV_URL } : {}) },
+    mastodon: dev.MASTODON_DEV_URL ? { standInUrl: dev.MASTODON_DEV_URL } : {},
+    threads: { ...threads, ...(dev.THREADS_DEV_URL ? { authUrl: dev.THREADS_DEV_URL, apiUrl: dev.THREADS_DEV_URL } : {}) },
+  });
+  if (dev.ADDRESS_NETWORK_DEMO_URL) all.mastodon = addressNetworkConnector({ url: dev.ADDRESS_NETWORK_DEMO_URL, network: 'mastodon', rules: RULES.mastodon, perDay: 3 });
+  // The app values each network needs before it can be offered. A network not listed needs none.
+  const configured: Record<Network, boolean> = {
+    bluesky: true,
+    linkedin: Boolean(linkedin.clientId && linkedin.clientSecret),
+    x: Boolean(x.clientId && x.clientSecret),
+    mastodon: true,
+    threads: Boolean(threads.appId && threads.appSecret),
+  };
+  // A network whose connector is not built yet is never offered, whatever the environment holds.
+  const offered = NETWORKS.filter((network) => configured[network] && !all[network].notBuilt);
   return {
     keys: readTokenKeys(env.TOKEN_KEYS),
     offered,
-    connectors: connectors({
-      ...(blueskyDev ? { bluesky: { handleLookupUrl: blueskyDev, plcUrl: `${blueskyDev}/plc` } } : {}),
-      linkedin: { clientId: clientId ?? '', clientSecret: clientSecret ?? '', ...(linkedinDev ? { authUrl: linkedinDev, apiUrl: linkedinDev } : {}) },
-    }),
-    base: { http: http ?? guardedHttp({ allowLocal: Boolean(blueskyDev || linkedinDev) }), resolveTxt, now: () => new Date() },
+    connectors: all,
+    base: { http: http ?? guardedHttp({ allowLocal: anyDev }), resolveTxt, now: () => new Date() },
   };
 }

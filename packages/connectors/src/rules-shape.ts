@@ -1,0 +1,73 @@
+/**
+ * The shape of a network's rules. Kept apart from `rules.ts` so each network's own `rules.ts` can name it
+ * without importing the list that imports it.
+ */
+
+/**
+ * How a network counts the characters of a text. `seen`: as a person sees them (an emoji is 1). `code-points`: as
+ * the database counts them. A function: the network's own way (X weighs a link as 23 and an emoji as 2), written in
+ * the network's folder.
+ */
+export type TextCount = 'seen' | 'code-points' | ((text: string) => number);
+
+export interface NetworkRules {
+  /** The name people see. */
+  name: string;
+  text: {
+    /** The most characters, counted the network's way. An account may have its own (`social_accounts.text_max`). */
+    max: number;
+    /** The most bytes, where the network also limits those. */
+    maxBytes?: number;
+    count: TextCount;
+  };
+  /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */
+  linkPreview: 'network' | 'builtiz' | 'none';
+  /**
+   * Whether a lost reply can be settled. `exact`: the post is read back by its key. `words`: the account's newest
+   * posts are read and one with the same words, sent after the post's time, is taken as it. `none`: the network
+   * cannot be asked, so only the person can say.
+   */
+  check: 'exact' | 'words' | 'none';
+  /**
+   * How the person signs in to connect. `app-password`: they type a handle and an app password into Builtiz.
+   * `network-page`: Builtiz sends them to the network's own sign-in page, and the network sends them back.
+   * `network-page-by-address`: the same, after they type their address on the network (`@name@server`), which says
+   * whose sign-in page it is.
+   */
+  signIn: 'app-password' | 'network-page' | 'network-page-by-address' | 'none';
+  /**
+   * Who keeps the sign-in alive. `builtiz`: Builtiz renews it quietly, so it never ends only because time passed.
+   * `person`: the network gives no way to renew it, so it ends on a known date and the person signs in again.
+   */
+  renewal: 'builtiz' | 'person';
+  /** Where the signed-in person sees their own recent posts, for a network Builtiz cannot ask (`check: 'none'`). */
+  ownPosts?: string;
+  /**
+   * The network takes one account per post: choosing a second account on it replaces the first (X bars the same
+   * words on several accounts).
+   */
+  onePerPost?: boolean;
+  /**
+   * The connector says, before Schedule, whether an account can take one more post (an allowance or a daily cap);
+   * the rail asks for every chosen account of such a network.
+   */
+  checksBeforeSchedule?: boolean;
+  /**
+   * Seconds the network may take between Builtiz handing it a post and the post being ready to publish (Threads
+   * builds a container first). The engine allows this much more before the create, inside the job's time.
+   */
+  publishWaitSeconds?: number;
+  /** How the network shows a post in a feed, for the Preview. `fold`: characters before "…see more". */
+  preview?: { fold?: number };
+  /** The network's own page where a person removes Builtiz's access, shown on Disconnect. */
+  removeAccessAt?: string;
+  /**
+   * Said before the person leaves for the network's sign-in page, when the network words its permission more
+   * broadly than what Builtiz does with it (LinkedIn). Plain words, from `docs/ui-copy.md`.
+   */
+  beforeLeaving?: string;
+  /** The mark's colour, from the network's brand page. Null: the mark is drawn in ink, so it shows in a dark look too. */
+  color: string | null;
+  /** When the rules were read from the network's own documentation. */
+  readOn: string;
+}

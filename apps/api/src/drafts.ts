@@ -1,7 +1,7 @@
 import type { DraftPage, DraftSummary, Draft, DraftVersions, SocialNetwork } from '@builtiz/contracts';
 import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { readForNewPost } from './networks/social-accounts.js';
-import { notConnected, readPostsOfDraft } from './posts.js';
+import { notConnected, readPostsOfDraft, refuseTwoOnOne } from './posts.js';
 import { and, asc, count, countDistinct, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 
 export type { DraftPage, DraftSummary, Draft } from '@builtiz/contracts';
@@ -285,9 +285,15 @@ export async function chooseSocialAccounts(db: Database, accountId: string, id: 
     const [own] = await tx.select({ id: drafts.id }).from(drafts).where(ownDraft(accountId, id)).for('update');
     if (!own) return { kind: 'not_found' };
     const ids = [...new Set(socialAccountIds)];
+    const chosen = [];
     for (const socialAccountId of ids) {
-      if (!(await readForNewPost(tx, accountId, socialAccountId))) return { kind: 'refused', reason: notConnected(ids.length) };
+      const row = await readForNewPost(tx, accountId, socialAccountId);
+      if (!row) return { kind: 'refused', reason: notConnected(ids.length) };
+      chosen.push(row);
     }
+    // A network that takes one account per post (X): the screen swaps the first for the second; a caller that sends two is told.
+    const twice = refuseTwoOnOne(chosen);
+    if (twice) return { kind: 'refused', reason: twice };
     // A disconnected account is not offered, so the list cannot name it: its row stays, and connecting it again
     // brings the choice back (`readDraft`).
     await tx

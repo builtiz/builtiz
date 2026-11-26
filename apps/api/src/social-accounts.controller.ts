@@ -28,7 +28,13 @@ const REFUSALS: Record<ConnectProblem, string> = {
   took_too_long: `That sign-in stopped after 10 minutes, or was already used. ${NOTHING} Try again.`,
   posting_not_allowed: `The network didn't allow Builtiz to post. ${NOTHING} Try again and allow posting.`,
   other_account: `You signed in as someone else, not the account you asked to reconnect. ${NOTHING} Sign out of the network, then try again.`,
+  // These two come back only from a network a person connects by their address (Mastodon).
+  address_shape: `That is not an address on this network. ${NOTHING} Send \`address\` as your full address, like @name@mastodon.social.`,
+  address_not_found: `Builtiz couldn't find that address. ${NOTHING} Check the spelling of the name and the part after the second @.`,
 };
+
+/** True for a network whose Connect sends the person to its own sign-in page (with or without their address first). */
+const signsInOnItsPage = (network: SocialNetwork) => RULES[network].signIn === 'network-page' || RULES[network].signIn === 'network-page-by-address';
 
 function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
   return {
@@ -41,6 +47,7 @@ function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
     problem: row.status === 'needs_reconnecting' ? (row.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting') : null,
     connectedAt: row.connectedAt.toISOString(),
     signInEndsAt: row.signInEndsAt?.toISOString() ?? null,
+    textMax: row.textMax,
     onHold,
   };
 }
@@ -127,7 +134,7 @@ export class SocialAccountsController {
   @Post(':network/start')
   @HttpCode(200)
   async start(@Req() request: object, @Param('network') network: string, @Body() body: unknown): Promise<ConnectStart> {
-    if (!(SOCIAL_NETWORKS as readonly string[]).includes(network) || RULES[network as SocialNetwork].signIn !== 'network-page') {
+    if (!(SOCIAL_NETWORKS as readonly string[]).includes(network) || !signsInOnItsPage(network as SocialNetwork)) {
       throw new NotFoundException(`Builtiz can't connect that network this way. ${NOTHING}`);
     }
     const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
@@ -135,11 +142,21 @@ export class SocialAccountsController {
     if (socialAccountId !== undefined && socialAccountId !== null && (typeof socialAccountId !== 'string' || !UUID.test(socialAccountId))) {
       throw new NotFoundException(`Builtiz couldn't find this social account. ${NOTHING}`);
     }
+    const address = input.address;
+    if (address !== undefined && address !== null && (typeof address !== 'string' || address.length > 300)) throw new BadRequestException({ message: REFUSALS.address_shape, problem: 'address_shape' });
     const name = RULES[network as SocialNetwork].name;
     const accountId = currentAccount(request);
     this.countTry(accountId);
-    const result = await startConnect(this.db, this.networks, accountId, network as SocialNetwork, { socialAccountId: socialAccountId?.toLowerCase() ?? null, returnPath: input.returnPath }, this.returnTo(network as SocialNetwork));
+    const result = await startConnect(
+      this.db,
+      this.networks,
+      accountId,
+      network as SocialNetwork,
+      { socialAccountId: socialAccountId?.toLowerCase() ?? null, returnPath: input.returnPath, address: address ?? null },
+      this.returnTo(network as SocialNetwork),
+    );
     if (result.kind === 'started') return { address: result.address };
+    if (result.kind === 'refused') throw new BadRequestException({ message: REFUSALS[result.problem], problem: result.problem });
     if (result.kind === 'turned_off') throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     if (result.kind === 'not_offered') throw new HttpException({ message: `${name} is not set up on this copy of Builtiz. ${NOTHING}` }, 503);
     throw new NotFoundException(`Builtiz couldn't find this social account. ${NOTHING}`);
@@ -163,7 +180,7 @@ export class SocialAccountsController {
       for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
       return { url: url.toString(), statusCode: 303 };
     };
-    if (!(SOCIAL_NETWORKS as readonly string[]).includes(network) || RULES[network as SocialNetwork].signIn !== 'network-page') return back('/social-accounts', {});
+    if (!(SOCIAL_NETWORKS as readonly string[]).includes(network) || !signsInOnItsPage(network as SocialNetwork)) return back('/social-accounts', {});
     const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
     let finished: Awaited<ReturnType<typeof finishConnect>>;
     try {

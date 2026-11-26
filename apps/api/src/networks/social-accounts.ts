@@ -14,6 +14,7 @@ import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, social
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
+import { contextFor } from './server-apps.js';
 
 /**
  * Social accounts: a person's account on a network, connected so Builtiz can
@@ -29,6 +30,13 @@ export interface Networks {
   base: BaseContext;
   /** Told once when a social account goes from connected to needing a reconnect, so its owner can be emailed. Never throws. */
   onNeedsReconnecting?: (socialAccountId: string) => void;
+  /**
+   * Told once when Builtiz's own account at a network cannot post (X: out of credit), so the instance's owner can
+   * be emailed. `detail` is the network's own words. Never throws.
+   */
+  onHeld?: (network: Network, detail: string) => void;
+  /** Tests only: how long a post's extras may take, in place of 30 seconds. */
+  prepareMs?: number;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
@@ -101,6 +109,7 @@ export async function saveConnection(
   const { keys } = networks;
   if (!keys) return { kind: 'turned_off' };
   const { account, secrets, signInEndsAt } = connection;
+  const textMax = connection.textMax ?? null;
   if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId) return { kind: 'refused', problem: 'other_account' };
   return inTransaction(db, async ({ db: tx, executor }) => {
     const values = {
@@ -113,6 +122,7 @@ export async function saveConnection(
       disconnectedAt: null,
       signInEndsAt,
       signInReminder: null,
+      textMax,
     };
     const [row] = await tx
       .insert(socialAccounts)
@@ -167,7 +177,7 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
   if (result.stored && networks.keys) {
     try {
       const secrets = JSON.parse(networks.keys.decrypt(result.stored, boundTo(id))) as Secrets;
-      await networks.connectors[result.row.network].signOut(asNetworkAccount(result.row), secrets, networks.base);
+      await networks.connectors[result.row.network].signOut(asNetworkAccount(result.row), secrets, await contextFor(db, networks, result.row));
     } catch {
       // Nothing to do: the sign-in is no longer stored here.
     }
@@ -236,6 +246,14 @@ function readStored(keys: TokenKeys, socialAccountId: string, stored: string): s
   }
 }
 
+/** The stored sign-in of a social account as it is, never renewed. Undefined when none is stored or it cannot be read. */
+export async function readStoredSecrets(db: Database, networks: Networks, socialAccountId: string): Promise<Secrets | undefined> {
+  if (!networks.keys) return undefined;
+  const [stored] = await db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, socialAccountId));
+  const readable = stored ? readStored(networks.keys, socialAccountId, stored.secrets) : undefined;
+  return readable === undefined ? undefined : (JSON.parse(readable) as Secrets);
+}
+
 /** A social account by id, whoever's it is. For the publishing engine only, which works from a post's own row. */
 export async function readForPosting(db: Database, socialAccountId: string): Promise<SocialAccountRow | undefined> {
   const [row] = await db.select().from(socialAccounts).where(eq(socialAccounts.id, socialAccountId));
@@ -262,7 +280,7 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
     if (refusedIsStale) return secrets;
     if (after === undefined && !connector.needsRefresh(secrets, networks.base.now())) return secrets;
-    const renewed = await connector.refresh(asNetworkAccount(row), secrets, networks.base);
+    const renewed = await connector.refresh(asNetworkAccount(row), secrets, await contextFor(db, networks, row));
     await tx
       .update(socialAccountSecrets)
       .set({ secrets: keys.encrypt(JSON.stringify(renewed), boundTo(row.id)), renewedAt: sql`now()` })
@@ -324,7 +342,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         const readable = readStored(keys, account.id, stored.secrets);
         if (readable === undefined) throw new SignInEnded('needs_reconnecting', 'the stored sign-in could not be read');
         const secrets = JSON.parse(readable) as Secrets;
-        const fresh = await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, networks.base);
+        const fresh = await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, await contextFor(db, networks, account));
         await tx
           .update(socialAccountSecrets)
           .set({ secrets: keys.encrypt(JSON.stringify(fresh), boundTo(account.id)), renewedAt: sql`now()` })

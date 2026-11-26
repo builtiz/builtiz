@@ -42,7 +42,7 @@ describe('LinkedIn sign-in', () => {
   const connector = linkedinConnector({ clientId: 'app-id', clientSecret: 'app-secret', ...LINKEDIN_DEFAULTS });
 
   it('sends the person to LinkedIn with the same three scopes every time, and never the secret', () => {
-    const url = new URL(connector.signInAddress!({ state: 'abc', returnTo: 'https://app.test/api/social-accounts/linkedin/return' }));
+    const url = new URL(connector.signInAddress!({ state: 'abc', returnTo: 'https://app.test/api/social-accounts/linkedin/return', codeChallenge: 'challenge' }));
     expect(url.origin + url.pathname).toBe('https://www.linkedin.com/oauth/v2/authorization');
     expect(Object.fromEntries(url.searchParams)).toEqual({
       response_type: 'code',
@@ -60,7 +60,7 @@ describe('LinkedIn sign-in', () => {
   });
 
   it('cannot check a post', async () => {
-    expect(await connector.findPost({ http: { request: async () => answer(200) }, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' } }, 'key')).toBe('cannot_check');
+    expect(await connector.findPost({ http: { request: async () => answer(200) }, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: {} }, { postKey: 'key', text: 'hello', sentAfter: now })).toBe('cannot_check');
   });
 
   it('is in the registry', () => {

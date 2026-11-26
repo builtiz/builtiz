@@ -58,6 +58,8 @@ export class SavedChoicesController {
         return result.choice;
       case 'unknown_social_account':
         throw new BadRequestException('One of those social accounts is not connected. Nothing was saved.');
+      case 'two_on_one':
+        throw new BadRequestException(`${result.reason} Nothing was saved.`);
       case 'name_taken':
         throw new ConflictException('Another saved choice already has this name. Nothing was saved. Choose another name.');
       case 'too_many':

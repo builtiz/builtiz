@@ -1,11 +1,13 @@
-import type { Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
+import type { PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView } from '@builtiz/contracts';
 import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { overLimit, RULES } from '@builtiz/connectors/rules';
+import type { ScheduleCheck } from '@builtiz/connectors';
 import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { laneOf } from './lane.js';
+import type { CheckPlace } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 
 /**
  * Schedule and approve: the queries behind `/api/drafts/:id/schedule` and `/api/posts`.
@@ -166,13 +168,37 @@ export function refuseTime(publishAt: Date, now = Date.now()): string | undefine
   return undefined;
 }
 
-/** Why words cannot be posted on a network, as a sentence, or undefined when they can. The count is the network's own (packages/connectors, rules). */
-export function refuseText(text: string, network: PostNetwork = 'test'): string | undefined {
+/**
+ * Why words cannot be posted on a network, as a sentence, or undefined when they can. The count is the network's own
+ * (packages/connectors, rules); `textMax` is the account's own limit where it has one (a Mastodon server's).
+ */
+export function refuseText(text: string, network: PostNetwork = 'test', textMax?: number | null): string | undefined {
   if (text.trim() === '') return 'Write something first.';
-  const over = overLimit(network, text);
+  const over = overLimit(network, text, textMax);
   if (over > 0 && network === 'test') return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
   if (over > 0) return over === 1 ? `Cut 1 character to post this on ${RULES[network].name}.` : `Cut ${over} characters to post this on ${RULES[network].name}.`;
   return undefined;
+}
+
+/**
+ * A network that takes one account per post (X bars the same words on several accounts): two of its accounts for one
+ * draft are refused, as a sentence. Undefined when every network has at most one, or takes several.
+ */
+export function refuseTwoOnOne(places: ReadonlyArray<{ id: string; network: SocialNetwork }>): string | undefined {
+  for (const network of new Set(places.map((place) => place.network))) {
+    if (!RULES[network].onePerPost) continue;
+    if (new Set(places.filter((place) => place.network === network).map((place) => place.id)).size > 1) {
+      return `${RULES[network].name} takes one account per post. Choose one ${RULES[network].name} account.`;
+    }
+  }
+  return undefined;
+}
+
+/** Why a network leaves an account out before Schedule, as the API says it: what happened, and what to do. */
+export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>): { reason: string; more: string } {
+  const name = RULES[network].name;
+  if (check.problem === 'allowance_used') return { reason: `This month's ${name} link posts are used.`, more: `Take the link out to post it on ${name}, or schedule it for next month.` };
+  return { reason: `This ${name} account has no posts left for that day.`, more: 'Choose another day.' };
 }
 
 export type ScheduleResult =
@@ -216,6 +242,8 @@ export async function schedule(
   draftId: string,
   /** `publishAt: 'now'` is Post now: the post waits `POST_NOW_SECONDS`, so the person can still undo it. */
   input: { revision: number; publishAt: Date | 'now'; socialAccountIds?: string[] | null },
+  /** A network's own check before Schedule (an allowance, a daily cap). Left out: no network checks. */
+  check?: CheckPlace,
 ): Promise<ScheduleResult> {
   return undoneAs(() =>
     inTransaction(db, async ({ db: tx, executor }): Promise<ScheduleResult> => {
@@ -226,7 +254,7 @@ export async function schedule(
         .for('update', { of: drafts });
       if (!draft) return { kind: 'not_found' };
       // The places, each a social account, or null for the test network.
-      let places: Array<{ id: string; network: SocialNetwork; status: SocialAccountStatus; problem: string | null } | null>;
+      let places: Array<{ id: string; network: SocialNetwork; status: SocialAccountStatus; problem: string | null; textMax: number | null } | null>;
       if (input.socialAccountIds === undefined) {
         places = [(await defaultFor(tx, accountId)) ?? null];
       } else if (input.socialAccountIds === null) {
@@ -251,14 +279,32 @@ export async function schedule(
       });
       if (due.length === 0) return { kind: 'existing', posts: live };
       if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
+      // One account per post on a network that asks for it (X), counting the accounts that already have a post.
+      const twice = refuseTwoOnOne([
+        ...places.filter((place) => place !== null),
+        ...live.flatMap((post) => (post.socialAccount && post.state !== 'failed' ? [{ id: post.socialAccount.id, network: post.socialAccount.network }] : [])),
+      ]);
+      if (twice) return { kind: 'refused', reason: twice };
       const words = await wordsOf(tx, draftId);
       for (const place of due) {
-        const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test');
+        const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test', place?.textMax);
         if (reason) return { kind: 'refused', reason };
       }
       if (input.publishAt !== 'now') {
         const reason = refuseTime(input.publishAt);
         if (reason) return { kind: 'refused', reason };
+      }
+      // A network that counts an account's posts (X's allowance and daily cap) says whether this one fits, under a
+      // lock on the account, so two drafts pressed at once cannot both take the last one.
+      if (check) {
+        const when = input.publishAt === 'now' ? new Date(Date.now() + POST_NOW_SECONDS * 1000) : input.publishAt;
+        for (const place of due) {
+          if (!place) continue;
+          const row = await readForNewPost(tx, accountId, place.id);
+          if (!row) return { kind: 'refused', reason: notConnected(1) };
+          const answer = await check(tx, { place: row, text: words(place.network), publishAt: when, draftId, lock: true });
+          if (answer.kind === 'left_out') return { kind: 'refused', ...leftOutReason(place.network, answer) };
+        }
       }
       // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
       // The clock is read once, by the first post written; every other account's post takes that post's time, so
@@ -300,6 +346,36 @@ export async function schedule(
       return { kind: 'created', posts: await readPostsOfDraft(tx, accountId, draftId) };
     }),
   );
+}
+
+/**
+ * Before Schedule, without changing anything: what a network that counts an account's posts (X) says of each chosen
+ * account, for the words given. An account that is not the person's, or is disconnected, is left out of the answer.
+ */
+export async function checkPlaces(
+  db: Database,
+  accountId: string,
+  draftId: string,
+  places: Array<{ socialAccountId: string; text: string }>,
+  publishAt: Date,
+  check: CheckPlace,
+): Promise<{ kind: 'done'; places: PlaceCheck[] } | { kind: 'not_found' }> {
+  return inTransaction(db, async ({ db: tx }) => {
+    const [draft] = await tx.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.id, draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)));
+    if (!draft) return { kind: 'not_found' };
+    const answers: PlaceCheck[] = [];
+    for (const { socialAccountId, text } of places) {
+      const place = await readForNewPost(tx, accountId, socialAccountId);
+      if (!place) continue;
+      const answer = await check(tx, { place, text, publishAt, draftId, lock: false });
+      answers.push({
+        socialAccountId,
+        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null } : null,
+        uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
+      });
+    }
+    return { kind: 'done', places: answers };
+  });
 }
 
 export type ChangeResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late'; post: Post } | { kind: 'refused'; reason: string };
@@ -474,16 +550,17 @@ export async function updateText(db: Database, accountId: string, id: string, re
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, draftId: posts.draftId, network: posts.network })
+      .select({ status: posts.status, draftId: posts.draftId, network: posts.network, textMax: socialAccounts.textMax })
       .from(posts)
+      .leftJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
-      .for('update');
+      .for('update', { of: posts });
     if (!row) return { kind: 'not_found' };
     if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const network = row.network === 'fake' ? 'test' : (row.network as PostNetwork);
     const text = (await wordsOf(tx, row.draftId))(network);
-    const reason = refuseText(text, network);
+    const reason = refuseText(text, network, row.textMax);
     if (reason) return { kind: 'refused', reason };
     await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
@@ -504,6 +581,8 @@ export async function changeSocialAccount(
   accountId: string,
   id: string,
   socialAccountId: string,
+  /** A network's own check before Schedule (an allowance, a daily cap). */
+  check?: CheckPlace,
 ): Promise<ChangeResult> {
   return inTransaction(db, async ({ db: tx, executor }) => {
     const draft = await lockDraftOf(tx, accountId, id);
@@ -517,8 +596,23 @@ export async function changeSocialAccount(
     if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
     const place = await readConnected(tx, accountId, socialAccountId);
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
-    const reason = refuseText(row.text, place.network);
+    const reason = refuseText(row.text, place.network, place.textMax);
     if (reason) return { kind: 'refused', reason };
+    // One account per post on a network that asks for it (X): the draft's other live posts count.
+    const others = await tx
+      .select({ id: socialAccounts.id, network: socialAccounts.network })
+      .from(posts)
+      .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
+      .where(and(eq(posts.draftId, draft.id), inArray(posts.status, [...LIVE_POST_STATUSES]), sql`${posts.id} <> ${id}`, ne(posts.status, 'failed')));
+    const twice = refuseTwoOnOne([...others, { id: place.id, network: place.network }]);
+    if (twice) return { kind: 'refused', reason: twice };
+    if (check && place.id !== row.socialAccountId) {
+      const answer = await check(tx, { place, text: row.text, publishAt: row.publishAt, draftId: draft.id, lock: true });
+      if (answer.kind === 'left_out') {
+        const { reason: why, more } = leftOutReason(place.network, answer);
+        return { kind: 'refused', reason: `${why} ${more}` };
+      }
+    }
     const [taken] = await tx
       .select({ id: posts.id })
       .from(posts)

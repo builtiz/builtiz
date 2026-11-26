@@ -1,33 +1,42 @@
-import { blueskyConnector } from './bluesky/connector.js';
-import { BLUESKY_DEFAULTS, type BlueskyConfig } from './bluesky/identity.js';
+import { blueskyConnector, BLUESKY_DEFAULTS, type BlueskyConfig } from './bluesky/index.js';
 import type { Connector } from './contract.js';
-import { LINKEDIN_DEFAULTS, linkedinConnector, type LinkedInConfig } from './linkedin/connector.js';
+import { LINKEDIN_DEFAULTS, linkedinConnector, type LinkedInConfig } from './linkedin/index.js';
+import { MASTODON_DEFAULTS, mastodonConnector, type MastodonConfig } from './mastodon/index.js';
 import type { Network } from './rules.js';
+import { THREADS_DEFAULTS, threadsConnector, type ThreadsConfig } from './threads/index.js';
+import { X_DEFAULTS, xConnector, type XConfig } from './x/index.js';
 
 export * from './contract.js';
 export * from './rules.js';
-export { blueskyConnector, classifyCreate, pictureAddress } from './bluesky/connector.js';
-export { isHandle, readHandle, type BlueskyConfig } from './bluesky/identity.js';
-export { findMarks } from './bluesky/text.js';
-export { newTid, isTid } from './bluesky/tid.js';
+export * from './bluesky/index.js';
+export * from './linkedin/index.js';
+export * from './x/index.js';
+export * from './mastodon/index.js';
+export * from './threads/index.js';
 export { buildLinkPreview, readPage } from './link-preview.js';
-export { classifyLinkedInCreate, LINKEDIN_DEFAULTS, LINKEDIN_SCOPES, linkedinConnector, postAddress, type LinkedInConfig } from './linkedin/connector.js';
-export { toLittleText } from './linkedin/text.js';
+export { notBuiltConnector } from './not-built.js';
 
 export interface ConnectorsConfig {
   bluesky?: Partial<BlueskyConfig>;
   /** LinkedIn's app id and secret come from the environment; without them LinkedIn is not offered. */
   linkedin?: Partial<LinkedInConfig>;
+  /** Builtiz's X app for posting; without it X is not offered. */
+  x?: Partial<XConfig>;
+  mastodon?: Partial<MastodonConfig>;
+  /** Builtiz's Meta app for Threads; without it Threads is not offered. */
+  threads?: Partial<ThreadsConfig>;
 }
 
 /**
- * Every network Builtiz can post to, by name. A new network is one folder
- * here, one line in this list and its rules in `rules.ts`; the engine reads
- * this list and names no network itself.
+ * Every network Builtiz can post to, by name. Each network is one folder here, with its connector, its rules and
+ * an `index.ts`; this list and `rules.ts` only collect them, and the engine names no network itself.
  */
 export function connectors(config: ConnectorsConfig = {}): Record<Network, Connector> {
   return {
     bluesky: blueskyConnector({ ...BLUESKY_DEFAULTS, ...config.bluesky }),
     linkedin: linkedinConnector({ clientId: '', clientSecret: '', ...LINKEDIN_DEFAULTS, ...config.linkedin }),
+    x: xConnector({ clientId: '', clientSecret: '', ...X_DEFAULTS, ...config.x }),
+    mastodon: mastodonConnector({ ...MASTODON_DEFAULTS, ...config.mastodon }),
+    threads: threadsConnector({ appId: '', appSecret: '', ...THREADS_DEFAULTS, ...config.threads }),
   };
 }

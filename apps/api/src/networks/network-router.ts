@@ -1,15 +1,18 @@
-import { SignInEnded, type Connector, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
-import { posts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
-import { eq, sql } from 'drizzle-orm';
+import { SignInEnded, type AppContext, type Connector, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
+import { heldNetworks, posts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
+import { and, eq, sql } from 'drizzle-orm';
 import { SendError } from '../http-client.js';
 import type { NetworkAdapter } from '../publisher.js';
-import { asNetworkAccount, freshSecrets, markNeedsReconnecting, readForPosting, type Networks } from './social-accounts.js';
+import { contextFor } from './server-apps.js';
+import { asNetworkAccount, freshSecrets, markNeedsReconnecting, readForPosting, readStoredSecrets, type Networks } from './social-accounts.js';
 
 /** What `prepare` hands to `publish` for one post. */
 interface Ready {
   account: SocialAccountRow;
   connector: Connector;
   secrets: Secrets;
+  /** The network's reach, with Builtiz's app on the account's server where the network has one. */
+  base: AppContext;
   prepared: Prepared;
   postKey: string;
   /** Set when an earlier try already reached the network: the post is there, so nothing is sent. */
@@ -17,7 +20,29 @@ interface Ready {
 }
 
 /** How long the extras of a post (mentions looked up, a link preview) may take before it is sent without them. */
-const PREPARE_MS = 30_000;
+export const PREPARE_MS = 30_000;
+/**
+ * The longest a network may ask Builtiz to wait before a post is ready (`publishWaitSeconds`). The job has 5 minutes
+ * in all, and the sweeper takes back a try still preparing after its own time, so the wait stays well inside both.
+ */
+export const PUBLISH_WAIT_MAX_SECONDS = 120;
+
+/**
+ * Builtiz's own account at a network cannot post (X: out of credit): the network is held until `retryAt`, and the
+ * instance's owner is told once per hold (`onHeld`, which never throws). A post going out there again ends the hold.
+ */
+async function holdNetwork(db: Database, networks: Networks, network: SocialAccountRow['network'], retryAt: Date, detail: string): Promise<void> {
+  await db
+    .insert(heldNetworks)
+    .values({ network, retryAt, detail: detail.slice(0, 500) })
+    .onConflictDoUpdate({ target: heldNetworks.network, set: { retryAt, detail: detail.slice(0, 500) } });
+  const [toTell] = await db
+    .update(heldNetworks)
+    .set({ ownerToldAt: sql`now()` })
+    .where(and(eq(heldNetworks.network, network), sql`${heldNetworks.ownerToldAt} is null`))
+    .returning({ network: heldNetworks.network });
+  if (toTell) networks.onHeld?.(network, detail);
+}
 
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -42,6 +67,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         return new SendError('auth', outcome.detail, undefined, { problem: outcome.problem });
       case 'limited':
         return new SendError('limited', outcome.detail, undefined, { problem: 'limited', retryAt: outcome.retryAt });
+      case 'held_by_builtiz':
+        return new SendError('held_by_builtiz', outcome.detail, undefined, { problem: 'held_by_builtiz', retryAt: outcome.retryAt });
     }
   };
 
@@ -88,14 +115,16 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         .returning({ postKey: posts.postKey });
       const postKey = keyed?.postKey;
       if (!postKey) throw new SendError('not_sent', 'the post is gone');
-      const ctx = { ...networks.base, account: asNetworkAccount(account), secrets };
-      const ready: Ready = { account, connector, secrets, prepared: {}, postKey };
+      const base = await contextFor(db, networks, account);
+      const ctx = { ...base, account: asNetworkAccount(account), secrets };
+      const ready: Ready = { account, connector, secrets, base, prepared: {}, postKey };
       // An earlier try may have reached the network (a send that was put back after a limit, a run that was
-      // lost). Where the network can say exactly, ask before sending: a post that is already there is never sent again.
-      if (post.attempts > 1 && connector.rules.check === 'exact') {
+      // lost). Where the network can say, by the key or by the words, ask before sending: a post that is already
+      // there is never sent again.
+      if (post.attempts > 1 && connector.rules.check !== 'none') {
         let found;
         try {
-          found = await connector.findPost(ctx, postKey);
+          found = await connector.findPost(ctx, { postKey, text: post.text, sentAfter: post.publishAt });
         } catch (error) {
           throw new SendError('not_sent', `could not check for an earlier send: ${text(error)}`);
         }
@@ -103,10 +132,25 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       }
       // Preparing reads other sites (a mentioned handle, a linked page). They get 30 seconds between them. After
       // that the connector stops asking and the post is sent without what was not found in time: a mention
-      // stays plain text, a link has no preview. A slow site never holds a post back.
-      const deadline = AbortSignal.timeout(PREPARE_MS);
-      const result = await connector.prepare(ctx, { text: post.text }, signal ? AbortSignal.any([signal, deadline]) : deadline);
+      // stays plain text, a link has no preview. A slow site never holds a post back. A network that builds the
+      // post first and asks Builtiz to wait (Threads) gets its own wait on top, before anything is armed: a crash
+      // while waiting means nothing was published.
+      const wait = Math.min(connector.rules.publishWaitSeconds ?? 0, PUBLISH_WAIT_MAX_SECONDS) * 1000;
+      const deadline = AbortSignal.timeout((networks.prepareMs ?? PREPARE_MS) + wait);
+      const result = await connector.prepare(ctx, { text: post.text }, signal ? AbortSignal.any([signal, deadline]) : deadline, postKey);
       if ('kind' in result) throw fail(result);
+      // The network named the post itself (Threads' container): that name is its key from now on, saved before
+      // the create, so a lost reply is checked by it. Only this try's own key is replaced: the check above found
+      // no earlier send under the key saved before.
+      if (result.postKey && result.postKey !== postKey) {
+        const [saved] = await db
+          .update(posts)
+          .set({ postKey: result.postKey })
+          .where(and(eq(posts.id, post.id), eq(posts.postKey, postKey), eq(posts.status, 'publishing')))
+          .returning({ postKey: posts.postKey });
+        if (!saved) throw new SendError('not_sent', 'the post changed while it was being prepared');
+        return { ...ready, postKey: result.postKey, prepared: result.prepared } satisfies Ready;
+      }
       return { ...ready, prepared: result.prepared } satisfies Ready;
     },
 
@@ -114,7 +158,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (!post.socialAccountId) return fallback.publish(post, signal, prepared);
       const ready = prepared as Ready;
       if (ready.already) return ready.already;
-      const ctx = { ...networks.base, account: asNetworkAccount(ready.account), secrets: ready.secrets };
+      const ctx = { ...ready.base, account: asNetworkAccount(ready.account), secrets: ready.secrets };
       let used = ready.secrets;
       let outcome = await ready.connector.publish(ctx, ready.prepared, ready.postKey, signal);
       // The pass ended between the renewal check and the send. The network says so before it writes anything,
@@ -124,7 +168,12 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         outcome = await ready.connector.publish({ ...ctx, secrets: used }, ready.prepared, ready.postKey, signal);
         if (outcome.kind === 'auth' && outcome.expired) outcome = { ...outcome, expired: false };
       }
-      if (outcome.kind === 'posted') return { externalId: outcome.externalId, url: outcome.url };
+      if (outcome.kind === 'posted') {
+        // A post went out: whatever held the network is fixed.
+        await db.delete(heldNetworks).where(eq(heldNetworks.network, ready.account.network)).catch(() => undefined);
+        return { externalId: outcome.externalId, url: outcome.url };
+      }
+      if (outcome.kind === 'held_by_builtiz') await holdNetwork(db, networks, ready.account.network, outcome.retryAt, outcome.detail);
       if (outcome.kind === 'auth') {
         // Only while the refused sign-in is still the stored one. If the person reconnected meanwhile, nothing
         // is marked and the post is tried again with the new sign-in: the refusal came before any write.
@@ -142,7 +191,11 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (!post.postKey) return 'absent';
       const account = await readForPosting(db, post.socialAccountId);
       if (!account) return 'cannot_check';
-      return networks.connectors[account.network].findPost({ ...networks.base, account: asNetworkAccount(account) }, post.postKey);
+      // The stored sign-in as it is, never renewed here: a check works even for an account that needs reconnecting
+      // where the network can be read without it (Bluesky), and a network that needs it (X) is read with it.
+      const secrets = (await readStoredSecrets(db, networks, account.id)) ?? {};
+      const base = await contextFor(db, networks, account);
+      return networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets }, { postKey: post.postKey, text: post.text, sentAfter: post.publishAt });
     },
   };
 }

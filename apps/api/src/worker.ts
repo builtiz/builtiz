@@ -3,6 +3,7 @@ import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
+import { emailHeldNetwork } from './networks/held-email.js';
 import { networkRouter } from './networks/network-router.js';
 import { createNetworks } from './networks/networks.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
@@ -56,6 +57,9 @@ async function main(): Promise<void> {
     const mailer = smtpMailer(smtpUrl, mailFrom);
     remind = () => remindSignInsEnding(db, mailer, new URL(appUrl).origin);
     networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);
+    // The owner of this copy hears once when Builtiz's own account at a network cannot post (X out of credit).
+    const owner = process.env.OWNER_EMAIL?.trim();
+    if (owner) networks.onHeld = (held, detail) => void emailHeldNetwork(mailer, { to: owner, network: held, detail });
   }
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
