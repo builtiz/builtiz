@@ -169,6 +169,8 @@ export interface SocialAccounts {
   offered: SocialNetwork[];
   /** How many scheduled posts go to the test network, and so will appear nowhere. */
   onTestNetwork: number;
+  /** The networks that count an account's posts before Schedule (X's allowance and daily cap): the rail asks first. */
+  counted: SocialNetwork[];
 }
 
 /** The answer to Connect and Reconnect. */
@@ -343,7 +345,7 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
 }
 
 export function isSocialAccounts(value: unknown): value is SocialAccounts {
-  return isRecord(value) && Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number';
+  return isRecord(value) && Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n));
 }
 
 export function isConnected(value: unknown): value is Connected {

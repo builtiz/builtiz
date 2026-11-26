@@ -46,6 +46,7 @@ const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   state: 'connected',
   problem: null,
   signInEndsAt: null,
+  textMax: null,
   connectedAt: '2026-11-20T10:00:00Z',
   onHold: 0,
   ...more,
@@ -461,5 +462,14 @@ describe('after the person said a post is not on LinkedIn', () => {
     const post = { state: 'failed' as const, network: 'linkedin' as const, socialAccount: null, problem: 'not_on_network' as const, url: null, publishAt: new Date(sent).toISOString() };
     expect(postLine(post, { zone: 'America/Los_Angeles', now: sent + 60_000 }).words).toBe("You said this post isn't on LinkedIn. Nothing was posted. You can schedule it again from 10:15 PM.");
     expect(postLine(post, { zone: 'America/Los_Angeles', now: sent + 16 * 60_000 }).words).toBe("You said this post isn't on LinkedIn. Nothing was posted. Pick a time and schedule it again.");
+  });
+});
+
+describe('a post waiting on Builtiz\'s own account at its network', () => {
+  it('says plainly that it waits, that nothing is for the person to do, and posts once it can', () => {
+    const post = { state: 'scheduled' as const, network: 'x' as const, problem: 'held_by_builtiz' as const, socialAccount: null };
+    expect(waitsForNetwork(post)).toBe(true);
+    expect(rowNote(post)).toBe('Waiting on X');
+    expect(postLine({ ...post, publishAt: '2026-11-26T10:00:00Z', url: null } as never).words).toBe("Waiting on X. Builtiz can't post on X right now and is fixing it. This posts once it can.");
   });
 });

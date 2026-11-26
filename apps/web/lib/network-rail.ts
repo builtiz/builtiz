@@ -17,7 +17,7 @@
 
 import { SOCIAL_NETWORKS, type DraftVersions, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { overLimit, RULES } from '@builtiz/connectors/rules';
-import { counters, wordsFor } from './network-words';
+import { counters, limitsOf, wordsFor } from './network-words';
 import type { ChipState } from './post-targets';
 import { whatFits, WRITE_FIRST, type TargetAccount } from './schedule-actions';
 import { shownName } from './shown-name';
@@ -28,7 +28,8 @@ type RailPost = Pick<Post, 'state' | 'socialAccount'>;
 
 /** Why a chosen network will not take the post as it is: `over` and `empty` leave it out; `reconnect` waits on hold. */
 export interface NetworkProblem {
-  kind: 'over' | 'empty' | 'reconnect';
+  /** `counted`: the network's own count of the account's posts leaves it out (X's allowance or daily cap). */
+  kind: 'over' | 'empty' | 'reconnect' | 'counted';
   /** Characters over, for `over`. */
   by: number;
   /** True when the post will not go there (the count leaves it out). */
@@ -73,7 +74,9 @@ function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: reado
   const left = whatFits(free, draft, posts).left.find((row) => row.reason !== WRITE_FIRST);
   if (left) {
     const own = typeof draft.versions[network] === 'string';
-    const by = overLimit(network, wordsFor(network, draft));
+    const by = overLimit(network, wordsFor(network, draft), limitsOf(free)[network]);
+    // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
+    if (by <= 0 && left.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence: left.reason };
     return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence: left.reason };
   }
   if (free.some((account) => account.state === 'needs_reconnecting')) {
@@ -86,6 +89,7 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   over: (problem) => `${number(problem.by)} over`,
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
+  counted: () => 'None left',
 };
 
 /** One entry per connected network, in one fixed order, from the chips (lib/post-targets.ts `chipStates`). */
@@ -98,15 +102,18 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
     const total = accounts.length;
     const problem = on > 0 ? problemOf(network, pressed, draft, posts) : null;
     const own = typeof draft.versions[network] === 'string';
-    const [count] = counters([network], draft);
+    // Counted to the shortest limit of its pressed accounts (each Mastodon server sets its own), else the network's.
+    const [count] = counters([network], draft, limitsOf(pressed.map((chip) => chip.account)));
     const left = count!.over > 0 ? -count!.over : count!.limit - count!.used;
-    const state = on === 0 ? `Off · ${accountsWords(total)}` : stateWords(problem, left, own) + (on < total ? ` · ${on} of ${total} accounts` : '');
+    // What the post uses of an allowance there, said where it is spent (X's link posts).
+    const uses = problem ? null : (pressed.map((chip) => chip.account.uses).find(Boolean) ?? null);
+    const state = on === 0 ? `Off · ${accountsWords(total)}` : stateWords(problem, left, own) + (on < total ? ` · ${on} of ${total} accounts` : '') + (uses ? ` · ${uses}` : '');
     return { network, accounts, on, total, checked: on === 0 ? 'false' : on < total ? 'mixed' : 'true', problem, tag: problem ? TAG[problem.kind](problem) : null, own, left, state };
   });
 }
 
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
-  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : 'needs reconnecting';
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? 'none left for it' : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
 
@@ -142,6 +149,8 @@ export type Fix = 'write' | 'edit' | 'shared';
 
 export function fixesFor<T extends RailAccount>(one: RailNetwork<T>, chosenNetworks: number): Fix[] {
   if (!one.problem?.leftOut) return [];
+  // The fix is in the sentence (another day, the link out): no button changes the words for it.
+  if (one.problem.kind === 'counted') return [];
   if (one.problem.kind === 'empty') return ['shared'];
   if (one.own) return ['edit'];
   return chosenNetworks > 1 ? ['write'] : [];

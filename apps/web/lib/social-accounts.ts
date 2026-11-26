@@ -18,8 +18,6 @@ export { shownName };
 
 /** Where a person makes an app password. Quoted in the form as Bluesky labels it. */
 export const APP_PASSWORDS_ADDRESS = 'https://bsky.app/settings/app-passwords';
-/** LinkedIn's own page of the apps a person allowed, where Builtiz can be removed on LinkedIn too. */
-export const PERMITTED_SERVICES_ADDRESS = 'https://www.linkedin.com/mypreferences/d/permitted-services';
 
 /** The fixed explanation of an app password (docs/ui-copy.md, "Where a technical word may appear"). */
 export const APP_PASSWORD_EXPLAINED = 'An app password is a separate password you make in Bluesky, under "App passwords" in its settings. Never enter your main Bluesky password here.';
@@ -285,7 +283,9 @@ export function disconnectQuestion(
           : scheduled === 1
             ? 'Its 1 scheduled post will be on hold, not deleted. Connect it again to schedule it.'
             : `Its ${scheduled} scheduled posts will be on hold, not deleted. Connect it again to schedule them.`;
-  const ownPage = account.network === 'linkedin' ? { label: `Open "Permitted services" on ${name}`, href: PERMITTED_SERVICES_ADDRESS } : null;
+  // The network's own page where Builtiz can be removed too, where its rules name one (LinkedIn's "Permitted services").
+  const removeAt = RULES[account.network].removeAccessAt;
+  const ownPage = removeAt ? { label: account.network === 'linkedin' ? `Open "Permitted services" on ${name}` : `Remove Builtiz on ${name}`, href: removeAt } : null;
   return {
     title: `Disconnect ${shownName(account)} on ${name}?`,
     body,
@@ -442,9 +442,12 @@ export function unclear(post: Partial<Pick<Post, 'state' | 'problem'>>): boolean
   return post.state === 'checking' && post.problem === 'unclear';
 }
 
-/** A scheduled post its network asked Builtiz to wait with: it posts by itself, later than "in a few seconds". */
+/**
+ * A scheduled post that waits on its network: the network asked Builtiz to wait, or Builtiz's own account there
+ * cannot post for now (X out of credit). It posts by itself, later than "in a few seconds".
+ */
 export function waitsForNetwork(post: Pick<Post, 'state' | 'problem'> | null): boolean {
-  return post?.state === 'scheduled' && post.problem === 'limited';
+  return post?.state === 'scheduled' && (post.problem === 'limited' || post.problem === 'held_by_builtiz');
 }
 
 /**
@@ -478,6 +481,8 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     return { ...none, words: FAILED_LINE };
   }
   if (post.state === 'scheduled') {
+    // Builtiz's own problem, not the person's: nothing for them to do, and nothing was posted twice.
+    if (post.problem === 'held_by_builtiz') return { ...none, words: `Waiting on ${name}. Builtiz can't post on ${name} right now and is fixing it. This posts once it can.` };
     return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Builtiz will post this as soon as ${name} allows.` } : none;
   }
   if (unclear(post)) {
@@ -506,6 +511,7 @@ const REMOVED_ACCOUNT_LINE = "This post's social account was removed. Nothing wa
 export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAccount' | 'problem'>): string | null {
   if (post.state === 'failed') return 'Nothing was posted.';
   if (unclear(post)) return `Check ${RULES[post.network].name}`;
+  if (post.state === 'scheduled' && post.problem === 'held_by_builtiz') return `Waiting on ${RULES[post.network].name}`;
   if (waitsForNetwork(post)) return `Waiting for ${RULES[post.network].name}`;
   if (post.state !== 'on_hold') return null;
   const account = post.socialAccount;

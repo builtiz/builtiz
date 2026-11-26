@@ -13,17 +13,22 @@ import { shownName } from './shown-name';
 export const ENDS_SOON_DAYS = 7;
 const DAY_MS = 86_400_000;
 
-/** True for a network whose Connect sends the person to its own sign-in page. */
+/**
+ * True for a network whose sign-in is on its own page: LinkedIn's and X's for every connect, Mastodon's once the
+ * person's address is known (its Connect asks the address first; its Reconnect goes straight there).
+ */
 export function signsInOnItsPage(network: PostNetwork): boolean {
-  return RULES[network].signIn === 'network-page';
+  const signIn = RULES[network].signIn;
+  return signIn === 'network-page' || signIn === 'network-page-by-address';
 }
 
-/** One line beside Connect, before the person leaves Builtiz: what Builtiz may do, and the 60 days. */
+/** One line beside Connect, before the person leaves Builtiz: what Builtiz may do, and when they sign in again. */
 export function beforeLeaving(network: PostNetwork): string {
-  const name = RULES[network].name;
-  // LinkedIn words its one posting permission broadly for every app: say so before the person sees that page.
-  const broad = network === 'linkedin' ? `${name}'s page lists creating, changing and deleting posts, which is how ${name} words this permission for every app. ` : '';
-  return `${broad}Builtiz posts only what you schedule, and reads your name and picture. ${name} asks you to sign in again every 60 days.`;
+  const { name, beforeLeaving: broad, renewal } = RULES[network];
+  // A network that words its posting permission broadly for every app (LinkedIn) says so before its page does.
+  const first = broad ? `${broad} ` : '';
+  const again = renewal === 'person' ? ` ${name} asks you to sign in again every 60 days.` : '';
+  return `${first}Builtiz posts only what you schedule, and reads your name and picture.${again}`;
 }
 
 /** The line beside Connect for a network with a form here (Bluesky). */

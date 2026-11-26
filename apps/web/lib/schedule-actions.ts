@@ -183,7 +183,12 @@ export const UNAPPLIED_TIME_ON_LEAVING = 'The time was not changed. This post ke
 // ---------------------------------------------------------------------------------------------------------
 
 /** A social account a post can be sent to, as much as these rules need. */
-export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'>;
+/**
+ * A chosen account. `textMax`: its own text limit, where it has one (a Mastodon server's); left out, the network's.
+ * `leftOut`: why its network leaves it out before Schedule (X's allowance or daily cap), from the API's check.
+ * `uses`: what the post uses of an allowance there ("Uses 1 of your 25 link posts this month.").
+ */
+export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'> & { textMax?: number | null; leftOut?: string | null; uses?: string | null };
 
 /** A chosen account that is not sent, and why, in the words of its row. */
 export interface LeftOut {
@@ -199,8 +204,8 @@ function leftReason(account: TargetAccount, draft: { text: string; versions: Sna
   const name = RULES[account.network].name;
   const words = wordsFor(account.network, draft);
   if (words.trim() === '') return typeof draft.versions[account.network as SocialNetwork] === 'string' ? `The ${name} version is empty, so this will not post there.` : WRITE_FIRST;
-  const over = overLimit(account.network, words);
-  if (over <= 0) return null;
+  const over = overLimit(account.network, words, account.textMax);
+  if (over <= 0) return account.leftOut ?? null;
   return `${name} is ${over} ${over === 1 ? 'character' : 'characters'} over, so this will not post there.`;
 }
 

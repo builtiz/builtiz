@@ -39,7 +39,7 @@ import {
 } from '../lib/post-actions';
 import { postRows, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
-import { chosenNetworks, counters, FIT_AGAIN, limitLine, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
+import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
   chooseAll,
   chooseNone,
@@ -66,7 +66,9 @@ import {
   type Fix,
   type LastOn,
 } from '../lib/network-rail';
-import { connectAddress, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
+import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
+import { leftOutSentence, placesToCheck, usesWords } from '../lib/schedule-checks';
+import { useScheduleChecks } from '../lib/use-schedule-checks';
 import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
@@ -170,7 +172,24 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const social = useSocialAccounts();
   const ready = social.status === 'ready';
   const targets = usePostTargets(owner, draft, social);
-  const chips = useMemo(() => chipStates(social.accounts, targets.chosen, posts), [social.accounts, targets.chosen, posts]);
+  // A network that counts an account's posts before Schedule (X): the API is asked once typing stops, and an account
+  // past its allowance or its day's posts is left out with the reason; one within it says what the post uses.
+  const toCheck = useMemo(
+    () => placesToCheck(social.accounts.filter((account) => targets.chosen.includes(account.id)), social.counted, (network) => wordsFor(network, { text, versions })),
+    [social.accounts, social.counted, targets.chosen, text, versions],
+  );
+  const checks = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: askedAt ?? Date.now(), owner });
+  const accounts = useMemo(
+    () =>
+      checks.size === 0
+        ? social.accounts
+        : social.accounts.map((account) => {
+            const check = checks.get(account.id);
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut) : null, uses: check.uses ? usesWords(check.uses) : null } : account;
+          }),
+    [checks, social.accounts],
+  );
+  const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
   const connected = connectedOf(social.accounts).length;
@@ -185,7 +204,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** First use: social accounts can be connected and none is. The words are saved; nothing is counted yet. */
   const firstUse = ready && social.turnedOn && connected === 0;
   // No account chosen while some are connected: no counter until one is (the button says to choose).
-  const counted = counters(onTest ? ['test'] : networks, words);
+  const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed));
   const pane = wholePane({ text, versions, posts });
   // Nothing connected where one can be: the button connects one (`canConnect`); a local build keeps the test network.
   const plan = mainButton({ chosen: pressed, connected, draft: words, now: false, posts, canConnect: social.turnedOn });
@@ -963,11 +982,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const sharing = networks.filter((network) => !tabs.includes(network));
   const connectLink = social.turnedOn ? (
     <Link
-      href={social.offered.length === 1 && social.offered[0] === 'bluesky' ? connectAddress() : SOCIAL_ACCOUNTS}
+      href={connectLinkOf(social.offered).href}
       data-slot="quiet-link"
       className="rounded-sm text-xs text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
     >
-      {social.offered.length === 1 && social.offered[0] === 'bluesky' ? 'Connect Bluesky' : 'Connect a social account'}
+      {connectLinkOf(social.offered).words}
     </Link>
   ) : null;
   const waitsLines =

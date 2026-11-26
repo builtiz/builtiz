@@ -38,11 +38,28 @@ export interface Counter {
   own: boolean;
 }
 
-/** One counter per network, from that network's own words. */
-export function counters(networks: readonly PostNetwork[], draft: Words): Counter[] {
+/** A network's limits as the chosen accounts set them: an account's own limit where it has one (a Mastodon server's). */
+export type Limits = Partial<Record<PostNetwork, number>>;
+
+/**
+ * The limit each network counts to: the shortest of its chosen accounts' own limits, else the network's. Two
+ * Mastodon accounts on two servers count to the shorter, so the words fit both.
+ */
+export function limitsOf(accounts: ReadonlyArray<{ network: PostNetwork; textMax?: number | null }>): Limits {
+  const limits: Limits = {};
+  for (const { network, textMax } of accounts) {
+    const max = textMax ?? RULES[network].text.max;
+    limits[network] = Math.min(limits[network] ?? max, max);
+  }
+  return limits;
+}
+
+/** One counter per network, from that network's own words. `limits`: the chosen accounts' own, where they have one. */
+export function counters(networks: readonly PostNetwork[], draft: Words, limits: Limits = {}): Counter[] {
   return networks.map((network) => {
     const words = wordsFor(network, draft);
-    return { network, used: countText(network, words), limit: RULES[network].text.max, over: overLimit(network, words), own: isSocial(network) && typeof draft.versions[network] === 'string' };
+    const limit = limits[network] ?? RULES[network].text.max;
+    return { network, used: countText(network, words), limit, over: overLimit(network, words, limit), own: isSocial(network) && typeof draft.versions[network] === 'string' };
   });
 }
 
@@ -113,11 +130,12 @@ export function sharedAgainWords(network: SocialNetwork): string {
   return `${RULES[network].name} uses the shared words again.`;
 }
 
-/** Where LinkedIn folds a long post behind "…see more" in the feed: about 210 characters (it may fold sooner, at 3 lines). */
-export const LINKEDIN_FOLD = 210;
+/** Where LinkedIn folds a long post behind "…see more" in the feed: about 210 characters (its rules' `preview.fold`). */
+export const LINKEDIN_FOLD = RULES.linkedin.preview?.fold ?? 210;
 
 /** The characters of a text, counted the network's way: graphemes where it counts what people see, else code points. */
 function charactersOf(network: PostNetwork, text: string): string[] {
+  // A network that counts in its own way (X's weights) is shown cut by what people see.
   if (RULES[network].text.count === 'code-points') return Array.from(text);
   return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
 }
@@ -136,15 +154,16 @@ export interface Preview {
  * people see as characters, LinkedIn folds after about 210 behind "…see more" (at a space, when one is near) and
  * takes at most 3,000.
  */
-export function previewOf(network: PostNetwork, words: string): Preview {
+export function previewOf(network: PostNetwork, words: string, textMax?: number | null): Preview {
   const characters = charactersOf(network, words);
-  const max = RULES[network].text.max;
+  const max = textMax ?? RULES[network].text.max;
+  const fold = RULES[network].preview?.fold;
   const kept = characters.slice(0, max);
   const cut = characters.length > max ? characters.slice(max).join('') : null;
-  if (network !== 'linkedin' || kept.length <= LINKEDIN_FOLD) return { shown: kept.join(''), folded: false, cut };
-  let at = LINKEDIN_FOLD;
+  if (fold === undefined || kept.length <= fold) return { shown: kept.join(''), folded: false, cut };
+  let at = fold;
   // Fold at the last space before the mark, when one is close, so no word is split.
-  for (let back = LINKEDIN_FOLD; back > LINKEDIN_FOLD - 30; back -= 1) {
+  for (let back = fold; back > fold - 30; back -= 1) {
     if (/\s/.test(kept[back] ?? '')) {
       at = back;
       break;

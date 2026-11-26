@@ -6,7 +6,8 @@ import { chooseSocialAccounts } from './drafts-api';
 import { chosenAccountsSaved, type Snapshot } from './draft-saver';
 import { browserStorage } from './kept-text';
 import { ownedBy } from './owned-work';
-import { createAccountChoice, openStep, type AccountChoice } from './post-targets';
+import { createAccountChoice, onePerPostWords, openStep, type AccountChoice } from './post-targets';
+import { say } from './toasts';
 import { theSession } from './session-store';
 import { readLastSet, rememberLastSet } from './social-account-choice';
 import type { SocialAccountsState } from './social-accounts-store';
@@ -31,6 +32,8 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
         }
       },
       remember: (ids) => void rememberLastSet(browserStorage(), owner, ids),
+      // X takes one account per post: a second X account chosen replaces the first, and the screen says so.
+      replaced: (network) => say(onePerPostWords(network), { tone: 'news' }),
     }),
   );
   const chosen = useSyncExternalStore(choice.subscribe, choice.chosen, choice.chosen);

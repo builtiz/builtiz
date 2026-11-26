@@ -7,12 +7,15 @@
  * documentation, with the date they were read and a test per rule. Each network
  * keeps its row and its count in its own folder (`<network>/rules.ts`); this file
  * only collects them, so a network's pull request never edits it.
+ *
+ * The imports name `.ts` files: the web app reads this file as source (Next.js does not take `.js` for `.ts`), and
+ * `rewriteRelativeImportExtensions` writes them as `.js` in the build. Type imports keep `.js`: they leave no import.
  */
-import { BLUESKY_RULES } from './bluesky/rules.js';
-import { LINKEDIN_RULES } from './linkedin/rules.js';
-import { MASTODON_RULES } from './mastodon/rules.js';
-import { THREADS_RULES } from './threads/rules.js';
-import { X_RULES } from './x/rules.js';
+import { BLUESKY_RULES } from './bluesky/rules.ts';
+import { LINKEDIN_RULES } from './linkedin/rules.ts';
+import { MASTODON_RULES } from './mastodon/rules.ts';
+import { THREADS_RULES } from './threads/rules.ts';
+import { X_RULES } from './x/rules.ts';
 import type { NetworkRules } from './rules-shape.js';
 
 export type { NetworkRules, TextCount } from './rules-shape.js';

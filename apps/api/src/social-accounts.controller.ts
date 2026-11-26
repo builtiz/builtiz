@@ -94,6 +94,7 @@ export class SocialAccountsController {
       turnedOn: this.networks.keys !== undefined,
       offered: this.networks.offered,
       onTestNetwork,
+      counted: this.networks.offered.filter((network) => this.networks.connectors[network].beforeSchedule !== undefined),
     };
   }
 
