@@ -1,6 +1,6 @@
 import { NETWORKS } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
-import { FEATURES, HOSTED_NETWORKS, liveNetworkNames, networksSentence, phaseFrom, phaseMismatch } from './site-claims';
+import { FEATURES, HOSTED_NETWORKS, liveNetworkNames, networksSentence, phaseFrom, phaseMismatch, networksAnswer, soonAnswer } from './site-claims';
 
 describe('phaseFrom', () => {
   it('is open only when sign-ups are open', () => {
@@ -61,5 +61,15 @@ describe('networksSentence', () => {
 describe('FEATURES', () => {
   it('claim nothing that is not built yet', () => {
     expect(FEATURES).toEqual({ aiDrafting: false, billing: false, export: false, foundingOpen: false, inAppDelete: false, repoPublic: false });
+  });
+});
+
+describe('the questions about networks', () => {
+  it('says each answer as whole sentences, for one network or several', () => {
+    expect(networksAnswer(['Bluesky'])).toBe('Builtiz posts your words on Bluesky at the time you choose.');
+    expect(networksAnswer(['Bluesky', 'LinkedIn'])).toBe('Builtiz posts your words on Bluesky and LinkedIn at the time you choose.');
+    expect(soonAnswer([])).toBeNull();
+    expect(soonAnswer(['LinkedIn'])).toBe('LinkedIn is built and opens soon.');
+    expect(soonAnswer(['LinkedIn', 'X'])).toBe('LinkedIn and X are built and open soon.');
   });
 });

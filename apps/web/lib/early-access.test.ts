@@ -8,7 +8,8 @@ function answering(status: number, body: unknown): typeof fetch {
 describe('checkBeforeSending', () => {
   it('takes an address trimmed and in lower case, and answers a typo at once', () => {
     expect(checkBeforeSending('  Maya@Example.com ')).toEqual({ email: 'maya@example.com' });
-    for (const typo of ['', 'maya', 'maya@example', 'maya @example.com', '@example.com']) expect(checkBeforeSending(typo)).toEqual({ kind: 'not-an-email' });
+    expect(checkBeforeSending('   ')).toEqual({ kind: 'empty' });
+    for (const typo of ['maya', 'maya@example', 'maya @example.com', '@example.com']) expect(checkBeforeSending(typo)).toEqual({ kind: 'not-an-email' });
   });
 });
 
@@ -47,6 +48,7 @@ describe('earlyAccessLine', () => {
     expect(earlyAccessLine({ kind: 'ready' })).toBeNull();
     expect(earlyAccessLine({ kind: 'sending' })).toBeNull();
     expect(earlyAccessLine({ kind: 'saved' })).toEqual({ words: EARLY_ACCESS_WORDS.saved, problem: false });
+    expect(earlyAccessLine({ kind: 'empty' })).toEqual({ words: 'Type your email address first.', problem: true });
     expect(earlyAccessLine({ kind: 'not-an-email' })).toEqual({ words: 'Check this email address.', problem: true });
     expect(earlyAccessLine({ kind: 'failed' })).toEqual({ words: "Builtiz couldn't save your email. Try again.", problem: true });
     expect(earlyAccessLine({ kind: 'refused', sentence: 'Wait.' })).toEqual({ words: 'Wait.', problem: true });

@@ -25,7 +25,7 @@ const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
 
 export default function SiteLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div data-site="" className="flex min-h-dvh flex-col">
       <SiteBar signInHref={signInHref} launch={prelaunch} />
       <main id="main" className="mx-auto w-full max-w-site flex-1 px-4 sm:px-6">
         {children}

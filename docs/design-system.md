@@ -169,7 +169,10 @@ Tokens, used by the public pages only (the app never uses these sizes):
 | --- | --- | --- |
 | `text-landing`, `text-landing-phone` | 64/66 800 −0.035em; 40/44 800 −0.03em under 1024 px | The landing page's `h1`: the app's type at marketing scale, bolder |
 | `text-statement` | 36/44, −0.02em | A public page's `h2`, and a sentence set large on the canvas (the landing page's promises), from 640 px |
-| `shadow-lift`, `shadow-write` | A card that stands off the canvas; the demo's box while it is written in (a blue-tinted shadow with a 2 px `primary` ring) | Public pages only |
+| `text-step`, `text-promise` | 22/32 −0.01em; 26/36 −0.015em | A step's heading on a public page; a large sentence on the canvas under 640 px |
+| `rounded-panel` | 20 px | A public page's larger panels: the demo's box, the launch form, the product picture |
+| Caret and selection | The caret in `primary`, selection `primary` at 22% | Public pages (`[data-site]`), where writing is the first thing to do |
+| `shadow-lift`, `shadow-write` | A card that stands off the canvas; the demo's box, which invites typing at rest (a blue-tinted shadow with a 1.5 px `primary` ring at 55%, full `primary` at 2 px while its text has the keyboard) | Public pages only |
 | `text-hero` | 48/56, −0.02em | The one `h1` of a public page, from 640 px |
 | `text-hero-phone` | 34/40, −0.02em | The same `h1` under 640 px |
 | `text-heading` | 28/36 | A section's `h2`, from 640 px; `text-display` (24/32) under it |

@@ -4,7 +4,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { EARLY_ACCESS_LIMITS } from '../src/early-access.js';
+import { EARLY_ACCESS_LIMITS, limitedAddress } from '../src/early-access.js';
 import { freshDb, testApp, testDatabaseUrl, type TestApp } from './helpers.js';
 
 /**
@@ -137,7 +137,7 @@ describe('limits', () => {
     for (let i = 0; i < EARLY_ACCESS_LIMITS.perAddress; i += 1) await send({ email: `p${i}@example.com` }).expect(200);
     const refused = await send({ email: 'one-more@example.com' });
     expect(refused.status).toBe(429);
-    expect(refused.body.message).toBe('Too many emails were sent from here. Yours was not saved. Try again in 1 hour.');
+    expect(refused.body.message).toBe('Builtiz got too many email addresses from here. Yours was not saved. Try again in 1 hour.');
     expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
     expect(Number(refused.headers['retry-after'])).toBeLessThanOrEqual(3600);
     expect((await rows()).map((row) => row.email)).not.toContain('one-more@example.com');
@@ -160,11 +160,44 @@ describe('limits', () => {
     await handle.db.insert(earlyAccessLimits).values({ key: 'all', windowStartedAt: new Date(), attempts: EARLY_ACCESS_LIMITS.all });
     const refused = await send({ email: 'maya@example.com' });
     expect(refused.status).toBe(429);
-    expect(refused.body.message).toBe('Builtiz is taking many emails right now. Yours was not saved. Try again in 1 hour.');
+    expect(refused.body.message).toBe('Builtiz is getting too many email addresses right now. Yours was not saved. Try again in 1 hour.');
     expect(await rows()).toHaveLength(0);
   });
 
-  it('keeps no caller address in the table, only a hash of it', async () => {
+  it('counts only well-formed addresses toward everyone\'s limit, so junk cannot close the list for all', async () => {
+    await handle.db.insert(earlyAccessLimits).values({ key: 'all', windowStartedAt: new Date(), attempts: EARLY_ACCESS_LIMITS.all - 1 });
+    for (let i = 0; i < 5; i += 1) await send({ email: 'not an email' }, `198.51.100.${i + 1}`).expect(400);
+    await send({ email: 'still-room@example.com' }, '198.51.100.99').expect(200);
+    await send({ email: 'now-full@example.com' }, '198.51.100.98').expect(429);
+  });
+
+  it('starts everyone\'s count again once its hour has passed', async () => {
+    await handle.db.insert(earlyAccessLimits).values({ key: 'all', windowStartedAt: new Date(Date.now() - 61 * 60_000), attempts: EARLY_ACCESS_LIMITS.all + 5 });
+    await send({ email: 'maya@example.com' }).expect(200);
+  });
+
+  it('deletes rows whose hour has long passed on every try, a refused one too', async () => {
+    await handle.db.insert(earlyAccessLimits).values({ key: 'address:old', windowStartedAt: new Date(Date.now() - 3 * 60 * 60_000), attempts: 3 });
+    for (let i = 0; i < EARLY_ACCESS_LIMITS.perAddress; i += 1) await send({ email: 'x' }, '192.0.2.77').expect(400);
+    await handle.db.execute(sql`update ${earlyAccessLimits} set window_started_at = now() - interval '3 hours' where key = 'all'`);
+    await handle.db.insert(earlyAccessLimits).values({ key: 'address:old', windowStartedAt: new Date(Date.now() - 3 * 60 * 60_000), attempts: 3 });
+    await send({ email: 'x' }, '192.0.2.77').expect(429);
+    const keys = (await handle.db.select().from(earlyAccessLimits)).map((row) => row.key);
+    expect(keys).not.toContain('address:old');
+  });
+
+  it('counts an IPv6 caller by its /64, so made-up addresses in one network share one limit', async () => {
+    expect(limitedAddress('2001:db8:1:2:aaaa::1')).toBe('2001:db8:1:2::/64');
+    expect(limitedAddress('2001:0db8:0001:0002:ffff:0:0:9')).toBe('2001:db8:1:2::/64');
+    expect(limitedAddress('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(limitedAddress('::1')).toBe('0:0:0:0::/64');
+    expect(limitedAddress('203.0.113.7')).toBe('203.0.113.7');
+    for (let i = 0; i < EARLY_ACCESS_LIMITS.perAddress; i += 1) await send({ email: `v6-${i}@example.com` }, `2001:db8:1:2::${i + 1}`).expect(200);
+    await send({ email: 'v6-more@example.com' }, '2001:db8:1:2:ffff::9').expect(429);
+    await send({ email: 'v6-other@example.com' }, '2001:db8:1:3::1').expect(200);
+  });
+
+  it('keeps no caller address in the table, only a keyed hash of it', async () => {
     await send({ email: 'maya@example.com' }, '203.0.113.99').expect(200);
     const keys = (await handle.db.select().from(earlyAccessLimits)).map((row) => row.key);
     expect(keys).toContain('all');

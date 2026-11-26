@@ -24,3 +24,11 @@ FIRST VIEWPORT (1440x900): bar with mark, How it works, Pricing (when it exists)
 FORM: chosen structure 2 of the dealt three (B, "Type and see"), ranked 5th of 7 grounded structures; seed:50a28913d47705eb.
 
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
+
+## Built 26 Nov 2026: where the build differs from the contract, and why
+
+- Headline in three lines, not two: at 64 px "Write once, shaped for" is about 700 px wide, wider than the 480 px writing column the box needs beside the cards.
+- Two network cards, not three: the network registry holds Bluesky and LinkedIn only. X has no rules until its pull request, and a page never draws a network's limits by hand. A fifth network joins the same column; at five the cards stay full width on a phone and the column scrolls with the page.
+- No link card in the demo: the link-preview call needs a signed-in person, and the demo makes no request.
+- Notes say their unit ("3 characters over") for a visitor who has not met the app.
+- LinkedIn is marked "Soon in Builtiz" under its card, not on its corner, so the pair never runs off a 320 px screen.

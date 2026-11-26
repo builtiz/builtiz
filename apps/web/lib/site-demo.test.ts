@@ -1,6 +1,6 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
-import { demoCountLine, demoNetworks, demoNote, demoSummary, overAdvice, SAMPLE_POST } from './site-demo';
+import { DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
 import { HOSTED_NETWORKS } from './site-claims';
 
 describe('demoNetworks', () => {
@@ -16,27 +16,27 @@ describe('demoNetworks', () => {
 
 describe('the sample post', () => {
   it('shows each kind of note: Bluesky cuts it, LinkedIn folds it', () => {
-    expect(demoNote('bluesky', SAMPLE_POST)).toEqual({ words: 'Bluesky · 3 over', tone: 'over' });
-    expect(demoNote('linkedin', SAMPLE_POST)).toEqual({ words: 'LinkedIn · folds after about 210', tone: 'folds' });
+    expect(demoNote('bluesky', SAMPLE_POST)).toEqual({ words: 'Bluesky · 3 characters over', tone: 'over' });
+    expect(demoNote('linkedin', SAMPLE_POST)).toEqual({ words: 'LinkedIn · folds after about 210 characters', tone: 'folds' });
     expect(demoCountLine(SAMPLE_POST)).toBe('303 characters · 1 link');
   });
 });
 
 describe('demoNote', () => {
   it('says how much room is left while the words fit and do not fold', () => {
-    expect(demoNote('bluesky', '')).toEqual({ words: 'Bluesky · 300 left', tone: 'fits' });
-    expect(demoNote('bluesky', 'Shipped.')).toEqual({ words: 'Bluesky · 292 left', tone: 'fits' });
-    expect(demoNote('linkedin', 'Shipped.')).toEqual({ words: 'LinkedIn · 2,992 left', tone: 'fits' });
+    expect(demoNote('bluesky', '')).toEqual({ words: 'Bluesky · 300 characters left', tone: 'fits' });
+    expect(demoNote('bluesky', 'Shipped.')).toEqual({ words: 'Bluesky · 292 characters left', tone: 'fits' });
+    expect(demoNote('linkedin', 'Shipped.')).toEqual({ words: 'LinkedIn · 2,992 characters left', tone: 'fits' });
   });
 
   it('counts each network its own way: an emoji is 1 on Bluesky and 3 on LinkedIn', () => {
-    expect(demoNote('bluesky', '👩‍💻')).toEqual({ words: 'Bluesky · 299 left', tone: 'fits' });
-    expect(demoNote('linkedin', '👩‍💻')).toEqual({ words: 'LinkedIn · 2,997 left', tone: 'fits' });
+    expect(demoNote('bluesky', '👩‍💻')).toEqual({ words: 'Bluesky · 299 characters left', tone: 'fits' });
+    expect(demoNote('linkedin', '👩‍💻')).toEqual({ words: 'LinkedIn · 2,997 characters left', tone: 'fits' });
   });
 
   it('says how much is over, before it says anything about a fold', () => {
-    expect(demoNote('linkedin', 'a '.repeat(1510))).toEqual({ words: 'LinkedIn · 20 over', tone: 'over' });
-    expect(demoNote('bluesky', 'a'.repeat(1301))).toEqual({ words: 'Bluesky · 1,001 over', tone: 'over' });
+    expect(demoNote('linkedin', 'a '.repeat(1510))).toEqual({ words: 'LinkedIn · 20 characters over', tone: 'over' });
+    expect(demoNote('bluesky', 'a'.repeat(1301))).toEqual({ words: 'Bluesky · 1,001 characters over', tone: 'over' });
   });
 });
 
@@ -57,6 +57,36 @@ describe('words', () => {
         .map((one) => demoNote(one.network, SAMPLE_POST).words.replace(' · ', ': '))
         .join('. ') + '.',
     );
-    expect(demoSummary(SAMPLE_POST)).toContain('Bluesky: 3 over');
+    expect(demoSummary(SAMPLE_POST)).toContain('Bluesky: 3 characters over');
+  });
+});
+
+describe('demoWords', () => {
+  it('draws every word while near the limit, and stops a little past it with "…"', () => {
+    expect(demoWords('bluesky', SAMPLE_POST)).toBe(SAMPLE_POST);
+    const long = 'a'.repeat(300 + SHOWN_PAST_LIMIT + 50);
+    expect(demoWords('bluesky', long)).toBe(`${'a'.repeat(300 + SHOWN_PAST_LIMIT)}…`);
+    expect(demoWords('linkedin', long)).toBe(long);
+  });
+
+  it('never splits what people see as one character', () => {
+    const shown = demoWords('bluesky', '👩‍💻'.repeat(500));
+    expect(shown.endsWith('👩‍💻…')).toBe(true);
+  });
+});
+
+describe('typedEarly', () => {
+  it('keeps what the visitor typed before the code loaded, and nothing else', () => {
+    expect(typedEarly('Hello', SAMPLE_POST)).toBe('Hello');
+    expect(typedEarly('', SAMPLE_POST)).toBe('');
+    expect(typedEarly(SAMPLE_POST, SAMPLE_POST)).toBeNull();
+    expect(typedEarly(null, SAMPLE_POST)).toBeNull();
+    expect(typedEarly(undefined, SAMPLE_POST)).toBeNull();
+  });
+});
+
+describe('demoCountLine at the limit', () => {
+  it('says why typing stops', () => {
+    expect(demoCountLine('a'.repeat(DEMO_TEXT_MAX))).toBe('3,500 characters, the most this demo takes');
   });
 });

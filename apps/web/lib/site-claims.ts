@@ -77,5 +77,37 @@ export const FEATURES = {
  */
 export const SITE_PAGES: { href: string; label: string; group: 'builtiz' | 'legal' }[] = [];
 
+/**
+ * What the home page says Builtiz does, each true on the hosted copy today and kept here so a page never says more.
+ * The source of each: the composer's counters and previews (lib/network-words.ts), own words per network (25 Nov),
+ * the schedule bar's next open time and Post now, the Calendar's drag, and the publishing engine's tests and load
+ * test (each post once; a post Builtiz cannot confirm is checked before any second send).
+ */
+export const PRODUCT_LINES = {
+  audience: 'Builtiz is for one person who ships a product and posts about it.',
+  counts: 'Builtiz counts the length of your post the way each network does. It shows the post close to how it will look there, before anything is posted.',
+  ownWords: 'When a post is too long for one network, write a shorter version for that network. The other networks keep the shared words.',
+  time: 'Builtiz suggests your next open time. Schedule the post, or post it now.',
+  week: 'Every post is on a calendar. Drag a post to change its time.',
+  once: 'Builtiz posts each post once, or marks it Failed.',
+  /** Said only while every live network can be asked whether a post is there (`check: 'exact'`). */
+  checks: 'When a network does not answer, Builtiz first checks whether the post is there. It sends the post again only when the post is not there.',
+  failed: 'If a post fails, Builtiz says why, and you can try again.',
+  promises: ['Builtiz never posts without your yes.', 'It never sends private messages for you.', "It never replies as you in other people's conversations."],
+  asks: 'No. Builtiz posts only after you schedule a post or press Post now. You can unschedule a post until it posts.',
+} as const;
+
+/** The networks Builtiz posts on, as the questions say it: one whole sentence. */
+export function networksAnswer(live: string[]): string {
+  return `Builtiz posts your words on ${networksSentence(live)} at the time you choose.`;
+}
+
+/** The networks built but not open yet, as one whole sentence, or null when there are none. */
+export function soonAnswer(soon: string[]): string | null {
+  if (soon.length === 0) return null;
+  if (soon.length === 1) return `${soon[0]} is built and opens soon.`;
+  return `${networksSentence(soon)} are built and open soon.`;
+}
+
 /** Where people write to Builtiz. Said only on the hosted copy's public pages. */
 export const CONTACT_EMAIL = 'hello@builtiz.com';

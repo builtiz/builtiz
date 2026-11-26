@@ -22,7 +22,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         <a
           href="#main"
-          className="absolute -top-12 left-3 z-10 rounded-lg bg-foreground px-3 py-2 text-card focus:top-3"
+          className="absolute -top-12 left-3 z-50 rounded-lg bg-foreground px-3 py-2 text-card focus:top-3"
         >
           Skip to the page
         </a>

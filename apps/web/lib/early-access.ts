@@ -12,7 +12,8 @@ export const EARLY_ACCESS_WORDS = {
   label: 'Your email',
   button: 'Email me at launch',
   sending: 'Saving…',
-  saved: "You're on the list. Builtiz emails you once when it opens.",
+  saved: "You're on the list.",
+  empty: 'Type your email address first.',
   notAnEmail: 'Check this email address.',
   failed: "Builtiz couldn't save your email. Try again.",
 } as const;
@@ -23,11 +24,13 @@ export type EarlyAccessState =
   | { kind: 'sending' }
   | { kind: 'saved' }
   | { kind: 'not-an-email' }
+  | { kind: 'empty' }
   | { kind: 'refused'; sentence: string }
   | { kind: 'failed' };
 
 /** Checks the address on the page first, so a typo is answered at once and costs no try. */
-export function checkBeforeSending(value: string): { email: string } | { kind: 'not-an-email' } {
+export function checkBeforeSending(value: string): { email: string } | { kind: 'not-an-email' } | { kind: 'empty' } {
+  if (value.trim() === '') return { kind: 'empty' };
   const email = earlyAccessEmail(value);
   return email ? { email } : { kind: 'not-an-email' };
 }
@@ -67,6 +70,8 @@ export function earlyAccessLine(state: EarlyAccessState): { words: string; probl
       return { words: EARLY_ACCESS_WORDS.saved, problem: false };
     case 'not-an-email':
       return { words: EARLY_ACCESS_WORDS.notAnEmail, problem: true };
+    case 'empty':
+      return { words: EARLY_ACCESS_WORDS.empty, problem: true };
     case 'refused':
       return { words: state.sentence, problem: true };
     case 'failed':
