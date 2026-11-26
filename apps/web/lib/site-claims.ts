@@ -2,6 +2,9 @@
  * What the public pages may say, from one place. A page says only what is true the day it is built: a sentence,
  * a section or a link whose claim is false here is not drawn, and nothing says "coming soon" instead.
  *
+ * One exception, decided 26 Nov 2026 with the landing page's structure: the demo shows every network Builtiz has
+ * rules for, and marks one that is not `live` here with "Soon in Builtiz" (lib/site-demo.ts). Nothing else says soon.
+ *
  * Every later public page reads this module. To make a claim true, change its line here in the same pull request
  * that makes it true.
  */

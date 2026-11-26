@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Image from 'next/image';
 import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { StateBadge } from '@/components/post-state';
@@ -6,6 +7,8 @@ import { Demo } from '@/components/site/demo';
 import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
 import { liveNetworkNames, networksSentence, phaseFrom } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
+import calendarWeek from '@/public/site/calendar-week.webp';
+import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 
 /**
  * The home page of the public site (builtiz.com `/`), structure B, "Type and see" (chosen 26 Nov 2026): the visitor
@@ -62,10 +65,40 @@ export default function SiteHome() {
               When a post is too long for one network, write a shorter version for that network. The others keep the shared words.
             </Step>
             <Step number={3} title="Choose a time.">
-              Builtiz suggests your next open time. Every post sits on a calendar, and you can drag a post to another day.
+              Builtiz suggests your next open time. Schedule the post, or post it now.
             </Step>
           </ol>
         </div>
+      </section>
+
+      <section aria-labelledby="week" className="pb-16 sm:pb-section">
+        <h2 id="week" className={H2}>
+          See your whole week.
+        </h2>
+        <p className="mt-4 max-w-[36rem] text-title leading-7 text-ink-secondary">
+          Every post sits on a calendar. Drag a post to move it. Builtiz suggests your next open time.
+        </p>
+        <figure className="m-0 mt-10">
+          <div className="overflow-hidden rounded-[20px] shadow-lift ring-1 ring-input-edge/40">
+            {/* The whole week from 640px; on a phone, four days at a size that can be read. Only the one shown loads. Both are
+                WebP made for this size (scripts/site-demo-seed.sql says how), so they are served as they are. */}
+            <Image
+              src={calendarWeek}
+              alt="The Calendar in Builtiz, showing one week of posts with their times and networks. One post failed, and two drafts wait at the side."
+              sizes="(min-width: 1200px) 1152px, 100vw"
+              unoptimized
+              className="hidden h-auto w-full sm:block"
+            />
+            <Image
+              src={calendarWeekPhone}
+              alt="The Calendar in Builtiz, showing four days of one week: posts with their times and network marks."
+              sizes="100vw"
+              unoptimized
+              className="block h-auto w-full sm:hidden"
+            />
+          </div>
+          <figcaption className="mt-3 text-xs text-muted-foreground">The Calendar in Builtiz, with sample posts.</figcaption>
+        </figure>
       </section>
 
       <section aria-labelledby="once" className="py-16 sm:py-section">
@@ -89,7 +122,7 @@ export default function SiteHome() {
         <ul className="flex max-w-[46rem] flex-col gap-3 text-[1.625rem] leading-9 font-bold tracking-[-0.015em] sm:text-statement sm:leading-[2.75rem]">
           <li>Builtiz never posts without your yes.</li>
           <li className="text-ink-secondary">It never sends messages for you.</li>
-          <li className="text-muted-foreground">It never replies as you in other people&rsquo;s conversations.</li>
+          <li className="text-muted-foreground">{`It never replies as you in other people's conversations.`}</li>
         </ul>
       </section>
 
@@ -164,9 +197,10 @@ function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['n
     { when: 'Today, 4:30 PM', words: 'Dark mode covers every screen in Paperkite, menus too', state: 'checking' as const },
     { when: 'Today, 9:00 AM', words: 'Big boards open twice as fast in the new version', state: 'posted' as const },
   ];
+  const failedAt = 'Yesterday, 6:15 PM';
   return (
     <figure className="m-0">
-      <figcaption className="sr-only">Sample posts in Builtiz: one scheduled, one being checked, one posted, and one that failed with a button to try again.</figcaption>
+      <figcaption className="sr-only">Sample posts in Builtiz. One is scheduled, one is being checked, one is posted, and one failed.</figcaption>
       <div aria-hidden="true" inert className="overflow-hidden rounded-[20px] bg-card text-body shadow-lift">
         <ul className="divide-y">
           {rows.map((row) => (
@@ -182,7 +216,7 @@ function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['n
           <li className="flex items-start gap-3 bg-not-posted/40 px-5 py-4">
             <NetworkIcon network={network} className="mt-0.5 size-5 shrink-0" />
             <div className="min-w-0 flex-1">
-              <p className="font-semibold">Yesterday, 6:15 PM</p>
+              <p className="font-semibold">{failedAt}</p>
               <p className="text-ink-secondary">The network did not answer, and the post is not there. Nothing was posted.</p>
               <span className="mt-2.5 inline-flex h-8 items-center rounded-lg border border-input-edge/60 bg-card px-3 font-semibold">Try again</span>
             </div>

@@ -153,7 +153,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                 <div className="absolute -top-4 right-3 z-10 flex items-center gap-1.5 sm:right-4">
                   {one.soon ? (
                     <Badge variant="secondary" className="h-7 rounded-full bg-card px-2.5 text-(length:--text-body) text-ink-secondary ring-1 ring-border">
-                      {`${one.name} soon`}
+                      Soon in Builtiz
                     </Badge>
                   ) : null}
                   <span className="inline-flex h-8 items-center gap-2 rounded-full bg-card pr-3 pl-2.5 text-body font-semibold whitespace-nowrap text-foreground shadow-card ring-1 ring-input-edge/60">
