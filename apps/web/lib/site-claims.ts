@@ -23,8 +23,8 @@ export type HostedState = 'live' | 'testers' | 'hidden';
 export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   // Connected and posting on the hosted copy since 23 Nov 2026.
   bluesky: 'live',
-  // Built and tried on the real LinkedIn, but its posting keys are not on the hosted copy yet (PROGRESS, Next).
-  linkedin: 'hidden',
+  // Posting keys on the hosted copy and the live check passed on the real LinkedIn, 26 Nov 2026.
+  linkedin: 'live',
   // In the registry since the shared base (26 Nov 2026); each is offered only once its own connector is built.
   x: 'hidden',
   mastodon: 'hidden',
