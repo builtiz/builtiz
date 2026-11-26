@@ -5,7 +5,7 @@ import type { Database, SocialAccountRow } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
-import { placeChecker } from './networks/schedule-checks.js';
+import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { adoptTestPosts, connect, disconnect, list, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
@@ -14,15 +14,18 @@ import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG } from './tokens.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOTHING = 'Nothing was connected.';
 
-/** Why a connect did not work, as the API says it. The web app shows its own sentence beside the field. */
-const REFUSALS: Record<ConnectProblem, string> = {
+/**
+ * Why a connect did not work, as the API says it, naming the network asked about. The web app shows its own
+ * sentence beside the field.
+ */
+const refusals = (name: string): Record<ConnectProblem, string> => ({
   handle_shape: `That is not a Bluesky handle. ${NOTHING} Send \`handle\` as a name like name.bsky.social.`,
   handle_not_found: `Builtiz couldn't find that Bluesky account. ${NOTHING} Check the spelling of the handle.`,
   main_password: `That does not look like an app password. ${NOTHING} An app password has 4 groups of 4 characters. Make one under "App passwords" in Bluesky's settings and send it as \`appPassword\`. Never send a main Bluesky password.`,
   app_password_refused: `Bluesky refused this app password. ${NOTHING} Make a new one under "App passwords" in Bluesky's settings.`,
   account_cannot_post: `Bluesky says this account can't post right now. ${NOTHING} Check your account on Bluesky.`,
-  limited: `Bluesky asked us to wait. ${NOTHING} Try again in 5 minutes.`,
-  network_unreachable: `Builtiz could not reach Bluesky. ${NOTHING} Try again in 1 minute.`,
+  limited: `${name} asked Builtiz to wait. ${NOTHING} Try again in 5 minutes.`,
+  network_unreachable: `Builtiz couldn't reach ${name}. ${NOTHING} Try again in 1 minute.`,
   too_many_tries: `That was too many tries. ${NOTHING} Try again in 5 minutes.`,
   // These four come back only from a network's own sign-in page (LinkedIn); the web app says them by the network's name.
   canceled: `You canceled on the network's sign-in page. ${NOTHING}`,
@@ -30,9 +33,10 @@ const REFUSALS: Record<ConnectProblem, string> = {
   posting_not_allowed: `The network didn't allow Builtiz to post. ${NOTHING} Try again and allow posting.`,
   other_account: `You signed in as someone else, not the account you asked to reconnect. ${NOTHING} Sign out of the network, then try again.`,
   // These two come back only from a network a person connects by their address (Mastodon).
-  address_shape: `That is not an address on this network. ${NOTHING} Send \`address\` as your full address, like @name@mastodon.social.`,
-  address_not_found: `Builtiz couldn't find that address. ${NOTHING} Check the spelling of the name and the part after the second @.`,
-};
+  address_shape: `That is not a ${name} address. ${NOTHING} Send \`address\` as your full address, like @name@mastodon.social.`,
+  address_not_found: `Builtiz couldn't find that address. ${NOTHING} Check the spelling of the name and the part after the last @.`,
+});
+const refusal = (problem: ConnectProblem, network: SocialNetwork) => refusals(RULES[network].name)[problem];
 
 /** True for a network whose Connect sends the person to its own sign-in page (with or without their address first). */
 const signsInOnItsPage = (network: SocialNetwork) => RULES[network].signIn === 'network-page' || RULES[network].signIn === 'network-page-by-address';
@@ -75,7 +79,7 @@ export class SocialAccountsController {
   private countTry(accountId: string): void {
     const now = Date.now();
     const recent = (this.tries.get(accountId) ?? []).filter((at) => at > now - WINDOW_MS);
-    if (recent.length >= TRIES) throw new HttpException({ message: REFUSALS.too_many_tries, problem: 'too_many_tries' }, 429);
+    if (recent.length >= TRIES) throw new HttpException({ message: refusal('too_many_tries', 'bluesky'), problem: 'too_many_tries' }, 429);
     this.tries.set(accountId, [...recent, now]);
     // Accounts whose tries are all older than the window are forgotten, so the list never grows without end.
     if (this.tries.size > 1000) for (const [key, times] of this.tries) if (times.every((at) => at <= now - WINDOW_MS)) this.tries.delete(key);
@@ -109,9 +113,9 @@ export class SocialAccountsController {
     if (!(SOCIAL_NETWORKS as readonly string[]).includes(network)) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
     const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
     const { handle, appPassword } = input;
-    if (typeof handle !== 'string' || handle.trim() === '' || handle.length > 300) throw new BadRequestException({ message: REFUSALS.handle_shape, problem: 'handle_shape' });
+    if (typeof handle !== 'string' || handle.trim() === '' || handle.length > 300) throw new BadRequestException({ message: refusal('handle_shape', 'bluesky'), problem: 'handle_shape' });
     if (typeof appPassword !== 'string' || appPassword.trim() === '' || appPassword.length > 300) {
-      throw new BadRequestException({ message: REFUSALS.main_password, problem: 'main_password' });
+      throw new BadRequestException({ message: refusal('main_password', 'bluesky'), problem: 'main_password' });
     }
     const accountId = currentAccount(request);
     this.countTry(accountId);
@@ -120,7 +124,7 @@ export class SocialAccountsController {
     if (result.kind === 'turned_off') {
       throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     }
-    if (result.kind === 'refused') throw new BadRequestException({ message: REFUSALS[result.problem], problem: result.problem });
+    if (result.kind === 'refused') throw new BadRequestException({ message: refusal(result.problem, network as SocialNetwork), problem: result.problem });
     return {
       account: toSocialAccount(result.row, result.stillOnHold),
       scheduledAgain: result.scheduledAgain,
@@ -145,7 +149,7 @@ export class SocialAccountsController {
       throw new NotFoundException(`Builtiz couldn't find this social account. ${NOTHING}`);
     }
     const address = input.address;
-    if (address !== undefined && address !== null && (typeof address !== 'string' || address.length > 300)) throw new BadRequestException({ message: REFUSALS.address_shape, problem: 'address_shape' });
+    if (address !== undefined && address !== null && (typeof address !== 'string' || address.length > 300)) throw new BadRequestException({ message: refusal('address_shape', network as SocialNetwork), problem: 'address_shape' });
     const name = RULES[network as SocialNetwork].name;
     const accountId = currentAccount(request);
     this.countTry(accountId);
@@ -158,7 +162,7 @@ export class SocialAccountsController {
       this.returnTo(network as SocialNetwork),
     );
     if (result.kind === 'started') return { address: result.address };
-    if (result.kind === 'refused') throw new BadRequestException({ message: REFUSALS[result.problem], problem: result.problem });
+    if (result.kind === 'refused') throw new BadRequestException({ message: refusal(result.problem, network as SocialNetwork), problem: result.problem });
     if (result.kind === 'turned_off') throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     if (result.kind === 'not_offered') throw new HttpException({ message: `${name} is not set up on this copy of Builtiz. ${NOTHING}` }, 503);
     throw new NotFoundException(`Builtiz couldn't find this social account. ${NOTHING}`);
@@ -227,7 +231,7 @@ export class SocialAccountsController {
     const accountId = currentAccount(request);
     const result = await adoptTestPosts(this.db, this.queue, accountId, id.toLowerCase(), placeChecker(this.networks));
     if (result.kind === 'not_found') throw notFound();
-    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} Nothing was moved.`);
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was moved.'));
     // Undo carries the posts this move took, sealed (encrypted and bound to this account and social account), so
     // Undo can only ever put back what the move took, and only for 2 minutes.
     const keys = this.networks.keys;

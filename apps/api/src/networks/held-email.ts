@@ -4,8 +4,8 @@ import type { Email, Mailer } from '../sign-in/mailer.js';
 /**
  * The email the owner of this copy of Builtiz gets, once per hold, when Builtiz's own account at a network cannot
  * post (X: out of credit, or its spending limit reached). Builtiz's problem, not a person's: the people whose posts
- * wait see "Waiting on X" and are not emailed. Words follow docs/ui-copy.md. The network's own words are given last,
- * for the owner to look up, since this email goes to the person who runs Builtiz and not to someone posting.
+ * wait see "Waiting on X" and are not emailed. Words follow docs/ui-copy.md. The network's own answer is never in
+ * the email: the engine logs it when the hold starts (network-router.ts), and the email says where to find it.
  */
 export function heldNetworkEmail(input: { to: string; network: Network; detail: string }): Email {
   const name = RULES[input.network].name;
@@ -14,8 +14,8 @@ export function heldNetworkEmail(input: { to: string; network: Network; detail: 
     subject: `Builtiz can't post on ${name}`,
     text:
       `Builtiz's own ${name} account can't post right now, so posts to ${name} wait. Nothing was posted twice, and every waiting post stays scheduled.\n\n` +
-      `Check the account's credit and spending limit at ${name}. Waiting posts are tried again on their own, and post once ${name} takes them. Builtiz's status check (/api/status) shows the hold until then.\n\n` +
-      `What ${name} answered: ${input.detail.slice(0, 300)}`,
+      `Check the account's credit and spending limit at ${name}. Builtiz tries the waiting posts again by itself. They post when ${name} accepts them. Builtiz's status check (/api/status) lists ${name} until then.\n\n` +
+      `The full answer from ${name} is in Builtiz's log.`,
   };
 }
 

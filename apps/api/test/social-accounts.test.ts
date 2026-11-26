@@ -1,6 +1,6 @@
 import { connectors } from '@builtiz/connectors';
 import { startBlueskyStandIn, type BlueskyStandIn, type StandInAccount } from '@builtiz/connectors/testing';
-import { posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,7 +46,7 @@ beforeEach(async () => {
   stand.records.length = 0;
   stand.creates = 0;
   stand.refreshes = 0;
-  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${serverApps} cascade`);
 });
 afterAll(async () => {
   await extra?.close();
@@ -598,7 +598,7 @@ describe('replacing the key that encrypts stored sign-ins', () => {
     const { body } = await connect(person).expect(200);
     const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
     const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
-    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0 });
+    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 1, unreadable: 0, serverApps: { stored: 0, unreadable: 0 } });
     const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, body.account.id));
     expect(stored!.secrets.startsWith('newer.')).toBe(true);
     // With only the new key, posting still works; with only the old one the row is counted as unreadable and left alone.
@@ -606,7 +606,7 @@ describe('replacing the key that encrypts stored sign-ins', () => {
     const scheduled = expectStatus(await schedule(person, 'after the key was replaced'), 201);
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, scheduled.body.id));
     expect(await publishPost({ ...deps, network: networkRouter(handle.db, onlyNew, new FakeNetwork()) }, scheduled.body.id)).toBe('posted');
-    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1 });
+    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 1, serverApps: { stored: 0, unreadable: 0 } });
     expect((await handle.db.select().from(socialAccountSecrets))[0]!.secrets.startsWith('newer.')).toBe(true);
   });
 });

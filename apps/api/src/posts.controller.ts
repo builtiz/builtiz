@@ -19,7 +19,7 @@ import { accounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
-import { placeChecker, type CheckPlace } from './networks/schedule-checks.js';
+import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
 import type { Networks } from './networks/social-accounts.js';
 import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, settle, updateDraftPosts, updateText } from './posts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
@@ -112,13 +112,13 @@ export class PostsController {
   @HttpCode(200)
   async scheduleCheck(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ScheduleCheckAnswer> {
     const nothing = 'Nothing was changed.';
-    const input = fields(body, `The request had no places in it. ${nothing} Send \`places\` as a list of \`socialAccountId\` and \`text\`.`);
+    const input = fields(body, `Builtiz couldn't read the social accounts to check. ${nothing} Send \`places\` as a list of \`socialAccountId\` and \`text\`.`);
     const list = input.places;
-    if (!Array.isArray(list) || list.length > 20) throw new BadRequestException(`Builtiz couldn't read the places. ${nothing} Send \`places\` as a list of at most 20.`);
+    if (!Array.isArray(list) || list.length > 20) throw new BadRequestException(`Builtiz couldn't read the social accounts to check. ${nothing} Send \`places\` as a list of at most 20.`);
     const places = list.map((place: unknown) => {
       const one = typeof place === 'object' && place !== null ? (place as Record<string, unknown>) : {};
       if (typeof one.socialAccountId !== 'string' || !UUID.test(one.socialAccountId) || typeof one.text !== 'string' || one.text.length > 10_000) {
-        throw new BadRequestException(`Builtiz couldn't read a place. ${nothing} Send each as \`socialAccountId\` and \`text\`.`);
+        throw new BadRequestException(`Builtiz couldn't read one of the social accounts to check. ${nothing} Send each as \`socialAccountId\` and \`text\`.`);
       }
       return { socialAccountId: one.socialAccountId.toLowerCase(), text: one.text };
     });
@@ -168,7 +168,7 @@ export class PostsController {
       case 'not_yet':
         throw new ConflictException(`Builtiz is still making sure this post was not posted. ${nothing} Try again in 15 minutes.`);
       case 'refused':
-        throw new BadRequestException(`${result.reason} ${nothing}${result.more ? ` ${result.more}` : ''}`);
+        throw new BadRequestException(refusalSentence(result, nothing));
     }
   }
 
@@ -237,7 +237,7 @@ export class PostsController {
       const moved = await changeSocialAccount(this.db, this.queue, currentAccount(request), id, socialAccountId, this.check);
       if (moved.kind === 'done') return moved.post;
       if (moved.kind === 'not_found') throw postNotFound();
-      if (moved.kind === 'refused') throw new BadRequestException(`${moved.reason} ${nothing}`);
+      if (moved.kind === 'refused') throw new BadRequestException(refusalSentence(moved, nothing));
       throw tooLate(moved.post);
     }
     if (socialAccountId) throw new BadRequestException(`Builtiz changes a post's time or its social account, one at a time. ${nothing} Send \`publishAt\` or \`socialAccountId\`, not both.`);
@@ -247,7 +247,7 @@ export class PostsController {
     const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt, this.check);
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
-    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
     if (result.kind === 'changed_elsewhere') throw new ConflictException(`This post's time changed somewhere else. ${nothing}`);
     throw tooLate(result.post);
   }
@@ -265,7 +265,7 @@ export class PostsController {
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }
-    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
     throw tooLate(result.post, true);
   }
 
@@ -300,7 +300,7 @@ export class PostsController {
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }
-    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
     throw tooLate(result.post, true);
   }
 

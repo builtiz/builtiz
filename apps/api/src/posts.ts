@@ -4,7 +4,7 @@ import { overLimit, RULES } from '@builtiz/connectors/rules';
 import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { laneOf } from './lane.js';
-import { leftOutReason, overCount, type CheckPlace } from './networks/schedule-checks.js';
+import { leftOutReason, overCount, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 
@@ -181,13 +181,13 @@ export function refuseText(text: string, network: PostNetwork = 'test', textMax?
 
 /**
  * A network that takes one account per post (X bars the same words on several accounts): two of its accounts for one
- * draft are refused, as a sentence. Undefined when every network has at most one, or takes several.
+ * draft are refused. Undefined when every network has at most one, or takes several.
  */
-export function refuseTwoOnOne(places: ReadonlyArray<{ id: string; network: SocialNetwork }>): string | undefined {
+export function refuseTwoOnOne(places: ReadonlyArray<{ id: string; network: SocialNetwork }>): Required<Refusal> | undefined {
   for (const network of new Set(places.map((place) => place.network))) {
     if (!RULES[network].onePerPost) continue;
     if (new Set(places.filter((place) => place.network === network).map((place) => place.id)).size > 1) {
-      return `${RULES[network].name} takes one account per post. Choose one ${RULES[network].name} account.`;
+      return { reason: `${RULES[network].name} takes one account per post.`, more: `Choose one ${RULES[network].name} account.` };
     }
   }
   return undefined;
@@ -276,7 +276,7 @@ export async function schedule(
         ...places.filter((place) => place !== null),
         ...live.flatMap((post) => (post.socialAccount && post.state !== 'failed' ? [{ id: post.socialAccount.id, network: post.socialAccount.network }] : [])),
       ]);
-      if (twice) return { kind: 'refused', reason: twice };
+      if (twice) return { kind: 'refused', ...twice };
       const words = await wordsOf(tx, draftId);
       for (const place of due) {
         const reason = refuseText(words(place?.network ?? 'test'), place?.network ?? 'test', place?.textMax);
@@ -370,7 +370,7 @@ export async function checkPlaces(
   });
 }
 
-export type ChangeResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late'; post: Post } | { kind: 'refused'; reason: string };
+export type ChangeResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late'; post: Post } | ({ kind: 'refused' } & Refusal);
 export type TimeChangeResult = ChangeResult | { kind: 'changed_elsewhere'; post: Post };
 
 /** Answers why a post that is not `scheduled` (or not the account's) could not be changed. */
@@ -413,7 +413,7 @@ export async function changeTime(
       return { kind: 'too_late', post };
     }
     const over = await overCount(tx, check, [id]);
-    if (over) throw new Undone<TimeChangeResult>({ kind: 'refused', reason: over });
+    if (over) throw new Undone<TimeChangeResult>({ kind: 'refused', ...over });
     const post = (await readPost(tx, accountId, id))!;
     await queue.schedulePublish(id, laneOf({ socialAccountId: post.socialAccount?.id ?? null, accountId }), publishAt, executor);
     return { kind: 'done', post };
@@ -489,7 +489,7 @@ export async function settle(db: Database, accountId: string, id: string, posted
   return { kind: 'not_unclear', post };
 }
 
-export type RestoreResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late' } | { kind: 'refused'; reason: string };
+export type RestoreResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'too_late' } | ({ kind: 'refused' } & Refusal);
 
 /**
  * Undo of Move to drafts, within a short time of it: the post is scheduled again at its time, with a
@@ -531,7 +531,7 @@ export async function restore(
       .set({ status: waits ? 'on_hold' : 'scheduled', problem: waits ? held : null, canceledAt: null })
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')));
     const over = await overCount(tx, check, [id]);
-    if (over) throw new Undone<RestoreResult>({ kind: 'refused', reason: over });
+    if (over) throw new Undone<RestoreResult>({ kind: 'refused', ...over });
     if (!waits) await queue.schedulePublish(id, laneOf({ socialAccountId: canceled.socialAccountId, accountId }), canceled.publishAt, executor);
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   }));
@@ -565,7 +565,7 @@ export async function updateText(db: Database, accountId: string, id: string, re
     await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
     // New words may spend an allowance the old ones did not (a link added on X).
     const over = await overCount(tx, check, [id]);
-    if (over) throw new Undone<UpdateResult>({ kind: 'refused', reason: over });
+    if (over) throw new Undone<UpdateResult>({ kind: 'refused', ...over });
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   }));
 }
@@ -608,13 +608,10 @@ export async function changeSocialAccount(
       .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(and(eq(posts.draftId, draft.id), inArray(posts.status, [...LIVE_POST_STATUSES]), sql`${posts.id} <> ${id}`, ne(posts.status, 'failed')));
     const twice = refuseTwoOnOne([...others, { id: place.id, network: place.network }]);
-    if (twice) return { kind: 'refused', reason: twice };
+    if (twice) return { kind: 'refused', ...twice };
     if (check && place.id !== row.socialAccountId) {
       const answer = await check(tx, { place, text: row.text, publishAt: row.publishAt, draftId: draft.id, lock: true });
-      if (answer.kind === 'left_out') {
-        const { reason: why, more } = leftOutReason(place.network, answer);
-        return { kind: 'refused', reason: `${why} ${more}` };
-      }
+      if (answer.kind === 'left_out') return { kind: 'refused', ...leftOutReason(place.network, answer) };
     }
     const [taken] = await tx
       .select({ id: posts.id })
@@ -781,7 +778,7 @@ export type UpdateDraftResult =
   | { kind: 'done'; updated: Post[]; kept: Post[] }
   | { kind: 'not_found' }
   | { kind: 'changed_elsewhere' }
-  | { kind: 'refused'; reason: string }
+  | ({ kind: 'refused' } & Refusal)
   /** No post was still waiting: every one had started or posted. */
   | { kind: 'too_late'; post: Post };
 
@@ -823,7 +820,7 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
       await tx.update(posts).set({ text: words(networkOf(row)), approvedAt: sql`now()` }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
     }
     const over = await overCount(tx, check, waiting.map((row) => row.id));
-    if (over) throw new Undone<UpdateDraftResult>({ kind: 'refused', reason: over });
+    if (over) throw new Undone<UpdateDraftResult>({ kind: 'refused', ...over });
     const all = await readPostsOfDraft(tx, accountId, draftId);
     const ids = new Set(waiting.map((row) => row.id));
     return { kind: 'done', updated: all.filter((post) => ids.has(post.id)), kept: all.filter((post) => !ids.has(post.id)) };

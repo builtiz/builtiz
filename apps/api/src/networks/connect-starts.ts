@@ -3,6 +3,7 @@ import { ConnectRefused, type Connection, type Network, type ServerApp } from '@
 import { connectStarts, socialAccounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, lt, sql } from 'drizzle-orm';
+import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
 import { saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
@@ -35,6 +36,23 @@ export function safeReturnPath(value: unknown): string {
   return value;
 }
 
+/**
+ * A server address the browser may be sent to: `https://host` and nothing more (no path, no name or password, no
+ * query). A connector reads it from the person's server (WebFinger), so it is checked before it is used. Tests and
+ * local demos (`localServers`) may also use a stand-in on this machine, over http and with a path.
+ */
+export function usableServer(value: string, localServers: boolean): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password || url.search || url.hash) return false;
+  if (url.protocol === 'https:' && value === url.origin) return true;
+  return localServers && onThisMachine(value);
+}
+
 export type StartResult =
   | { kind: 'started'; address: string }
   | { kind: 'turned_off' }
@@ -57,13 +75,17 @@ export async function startConnect(
   const connector = networks.connectors[network];
   if (!connector.signInAddress || !networks.offered.includes(network)) return { kind: 'not_offered' };
   let serverUrl: string | null = null;
+  let typed = typeof input.address === 'string' ? input.address : undefined;
   if (input.socialAccountId) {
     const [row] = await db
-      .select({ id: socialAccounts.id, serverUrl: socialAccounts.serverUrl })
+      .select({ id: socialAccounts.id, serverUrl: socialAccounts.serverUrl, handle: socialAccounts.handle })
       .from(socialAccounts)
       .where(and(eq(socialAccounts.id, input.socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network)));
     if (!row) return { kind: 'not_found' };
     serverUrl = row.serverUrl;
+    // A reconnect by address signs in as the account asked about: its own address (`name@server`) goes to the
+    // server's page, which then asks for that person, not whoever is signed in there.
+    if (!typed?.trim() && connector.rules.signIn === 'network-page-by-address') typed = row.handle.startsWith('@') ? row.handle : `@${row.handle}`;
   }
   // A network signed in by address: the person's server says whose sign-in page it is, and Builtiz's app there
   // (registered the first time someone from that server connects) is the one that asks.
@@ -74,6 +96,10 @@ export async function startConnect(
       if (!serverUrl) {
         if (typeof input.address !== 'string' || input.address.trim() === '' || input.address.length > 300) return { kind: 'refused', problem: 'address_shape' };
         serverUrl = await connector.findServer(input.address, networks.base);
+        if (!usableServer(serverUrl, networks.localServers === true)) {
+          console.log(`[social-accounts] ${network} address refused: the server's address is not a plain https address`);
+          return { kind: 'refused', problem: 'address_not_found' };
+        }
       }
       app = await serverAppFor(db, networks, network, serverUrl, returnTo);
     } catch (error) {
@@ -102,7 +128,6 @@ export async function startConnect(
     serverUrl,
     codeVerifier: keys.encrypt(verifier, verifierBinding(stateHash)),
   });
-  const typed = typeof input.address === 'string' ? input.address : undefined;
   return { kind: 'started', address: connector.signInAddress({ state, returnTo, codeChallenge: challengeOf(verifier), app, address: typed }) };
 }
 
@@ -169,6 +194,8 @@ export async function finishConnect(
     }
     throw error;
   }
+  // The server is the one the connect started with, never the connector's own echo of it.
+  if (start.serverUrl) connection = { ...connection, account: { ...connection.account, serverUrl: start.serverUrl } };
   let reconnecting;
   if (start.socialAccountId) {
     [reconnecting] = await db.select().from(socialAccounts).where(and(eq(socialAccounts.id, start.socialAccountId), eq(socialAccounts.accountId, accountId)));

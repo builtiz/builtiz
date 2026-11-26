@@ -186,8 +186,9 @@ async function record(
       }
       case 'held_by_builtiz': {
         // Builtiz's own account at the network cannot post (X out of credit), answered before anything was written.
-        // Not the person's problem: the post stays scheduled, says it waits on the network, and goes at `retryAt`
-        // or once the hold ends. The engine (network-router.ts) told the owner.
+        // Not the person's problem: the post stays scheduled, says it waits on the network, and is tried again at
+        // `retryAt`. Nothing requeues it when the hold ends: a post that goes out there ends the hold, and each
+        // waiting post goes at its own `retryAt`. The engine (network-router.ts) told the owner.
         const retryAt = more.retryAt ?? new Date(Date.now() + 60 * 60_000);
         const [back] = await db
           .update(posts)

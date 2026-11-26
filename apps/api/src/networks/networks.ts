@@ -1,4 +1,4 @@
-import { addressNetworkConnector } from '@builtiz/connectors/testing';
+import type { addressNetworkConnector } from '@builtiz/connectors/testing';
 import { connectors, NETWORKS, RULES, type Http, type Network } from '@builtiz/connectors';
 import { guardedHttp, resolveTxt } from './guarded-http.js';
 import { readTokenKeys } from './secrets.js';
@@ -33,7 +33,17 @@ export function onThisMachine(url: string): boolean {
 
 const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
 
-export function createNetworks(env: Record<string, string | undefined> = process.env, http?: Http): Networks {
+/**
+ * `createNetworks` for the API and the worker. The made-up address network lives with the test stand-ins, so it is
+ * loaded only when ADDRESS_NETWORK_DEMO_URL is set: a copy run for real never loads the testing code.
+ */
+export async function loadNetworks(env: Record<string, string | undefined> = process.env): Promise<Networks> {
+  const demo = env.ADDRESS_NETWORK_DEMO_URL?.trim() ? (await import('@builtiz/connectors/testing')).addressNetworkConnector : undefined;
+  return createNetworks(env, undefined, demo);
+}
+
+/** `addressNetwork`: the made-up address network's connector, needed when ADDRESS_NETWORK_DEMO_URL is set. */
+export function createNetworks(env: Record<string, string | undefined> = process.env, http?: Http, addressNetwork?: typeof addressNetworkConnector): Networks {
   const dev = Object.fromEntries(DEV_NAMES.map((name) => [name, env[name]?.trim() || undefined])) as Record<(typeof DEV_NAMES)[number], string | undefined>;
   const anyDev = DEV_NAMES.some((name) => dev[name]);
   if (anyDev && env.NODE_ENV === 'production') throw new Error(`${DEV_NAMES.join(', ')} are for tests and local demos. Remove them in production.`);
@@ -54,7 +64,10 @@ export function createNetworks(env: Record<string, string | undefined> = process
     mastodon: dev.MASTODON_DEV_URL ? { standInUrl: dev.MASTODON_DEV_URL } : {},
     threads: { ...threads, ...(dev.THREADS_DEV_URL ? { authUrl: dev.THREADS_DEV_URL, apiUrl: dev.THREADS_DEV_URL } : {}) },
   });
-  if (dev.ADDRESS_NETWORK_DEMO_URL) all.mastodon = addressNetworkConnector({ url: dev.ADDRESS_NETWORK_DEMO_URL, network: 'mastodon', rules: RULES.mastodon, perDay: 3 });
+  if (dev.ADDRESS_NETWORK_DEMO_URL) {
+    if (!addressNetwork) throw new Error('ADDRESS_NETWORK_DEMO_URL is set, but the address network was not loaded. Start with loadNetworks().');
+    all.mastodon = addressNetwork({ url: dev.ADDRESS_NETWORK_DEMO_URL, network: 'mastodon', rules: RULES.mastodon, perDay: 3 });
+  }
   // The app values each network needs before it can be offered. A network not listed needs none.
   const configured: Record<Network, boolean> = {
     bluesky: true,
@@ -70,5 +83,6 @@ export function createNetworks(env: Record<string, string | undefined> = process
     offered,
     connectors: all,
     base: { http: http ?? guardedHttp({ allowLocal: anyDev }), resolveTxt, now: () => new Date() },
+    localServers: anyDev,
   };
 }

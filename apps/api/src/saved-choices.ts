@@ -73,7 +73,7 @@ export async function saveChoice(db: Database, accountId: string, id: string, in
         .where(and(eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected'), inArray(socialAccounts.id, input.socialAccountIds)));
       if (owned.length !== input.socialAccountIds.length) return { kind: 'unknown_social_account' } as const;
       const twice = refuseTwoOnOne(owned);
-      if (twice) return { kind: 'two_on_one', reason: twice } as const;
+      if (twice) return { kind: 'two_on_one', ...twice } as const;
       const [existing] = await tx.select({ accountId: savedChoices.accountId }).from(savedChoices).where(eq(savedChoices.id, id));
       if (existing && existing.accountId !== accountId) return { kind: 'id_taken' } as const;
       if (!existing) {

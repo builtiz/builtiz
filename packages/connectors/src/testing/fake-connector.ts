@@ -7,6 +7,8 @@ export type FakeCreate = 'ok' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | '
 export interface FakeOptions {
   /** The network names each post itself in `prepare` (Threads' container id), and that name is the post's key. */
   networkKey?: boolean;
+  /** How long `prepare` takes over the post's extras (mentions looked up, a link preview). */
+  extrasMs?: number;
   /** How long `prepare` waits before the post is ready, as Threads does between its container and the publish. */
   prepareWaitMs?: number;
   /** Seconds the rules allow for that wait (`publishWaitSeconds`). */
@@ -36,6 +38,8 @@ export class FakeConnector implements Connector {
   /** Each connect gives a new pass, as a real network does. */
   connects = 0;
   private readonly script: FakeCreate[] = [];
+  /** What the next `prepare` answers instead of a prepared post: `held`, Builtiz's own account cannot post. */
+  private readonly prepareScript: Array<'held'> = [];
   private keys = 0;
   private readonly options: FakeOptions;
 
@@ -58,6 +62,12 @@ export class FakeConnector implements Connector {
 
   next(...steps: FakeCreate[]): this {
     this.script.push(...steps);
+    return this;
+  }
+
+  /** The next `prepare` calls answer these instead of a prepared post. */
+  nextPrepare(...steps: Array<'held'>): this {
+    this.prepareScript.push(...steps);
     return this;
   }
 
@@ -96,19 +106,15 @@ export class FakeConnector implements Connector {
     return used >= perDay ? { kind: 'left_out', problem: 'daily_cap', until: next } : { kind: 'fits', uses: { kind: 'link_posts', used: used + 1, of: perDay } };
   }
 
-  async prepare(_ctx: unknown, content: { text: string }, signal?: AbortSignal) {
+  async prepare(_ctx: unknown, content: { text: string }, signal?: AbortSignal): Promise<{ prepared: Record<string, unknown>; postKey?: string } | Exclude<Outcome, { kind: 'posted' }>> {
     this.prepares += 1;
-    const wait = this.options.prepareWaitMs ?? 0;
-    if (wait > 0) {
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, wait);
-        signal?.addEventListener('abort', () => {
-          clearTimeout(timer);
-          reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
-        });
-      });
-    }
+    if (this.prepareScript.shift() === 'held') return { kind: 'held_by_builtiz', retryAt: new Date(Date.now() + 3_600_000), detail: 'answered 402 CreditsDepleted' };
+    await sleep(this.options.extrasMs ?? 0, signal);
     return { prepared: { text: content.text }, ...(this.options.networkKey ? { postKey: `container-${this.prepares}` } : {}) };
+  }
+
+  async waitUntilReady(_ctx: unknown, _prepared: Record<string, unknown>, _postKey: string, signal: AbortSignal): Promise<void> {
+    await sleep(this.options.prepareWaitMs ?? 0, signal);
   }
 
   async publish(_ctx: unknown, prepared: Record<string, unknown>, postKey: string): Promise<Outcome> {
@@ -150,4 +156,17 @@ export class FakeConnector implements Connector {
     }
     return this.stored.includes(lookup.postKey) ? { externalId: `fake:${lookup.postKey}`, url: `https://fake.example/${lookup.postKey}` } : 'absent';
   }
+}
+
+/** Waits `ms`, or rejects when `signal` aborts first. */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
+    });
+  });
 }

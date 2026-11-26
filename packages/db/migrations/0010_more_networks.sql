@@ -14,6 +14,7 @@ CREATE TABLE "server_apps" (
 	"server_url" text NOT NULL,
 	"client_id" text NOT NULL,
 	"client_secret" text NOT NULL,
+	"return_to" text NOT NULL,
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "server_apps_network_check" CHECK ("server_apps"."network" in ('bluesky', 'linkedin', 'x', 'mastodon', 'threads'))
 );

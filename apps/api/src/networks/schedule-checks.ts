@@ -39,19 +39,31 @@ export function placeChecker(networks: Networks): CheckPlace {
   };
 }
 
+/**
+ * A refusal in two parts, so every caller says them in the same order: what happened (`reason`), then its own
+ * outcome ("Nothing was scheduled."), then what to do (`more`), when there is something to say.
+ */
+export interface Refusal {
+  reason: string;
+  more?: string | undefined;
+}
+
+/** The refusal as one sentence: what happened, what was done (or not), what to do. */
+export const refusalSentence = (refusal: Refusal, outcome: string): string => [refusal.reason, outcome, refusal.more].filter(Boolean).join(' ');
+
 /** Why a network leaves an account out before Schedule, as the API says it: what happened, and what to do. */
-export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>): { reason: string; more: string } {
+export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>): Required<Refusal> {
   const name = RULES[network].name;
-  if (check.problem === 'allowance_used') return { reason: `This month's ${name} link posts are used.`, more: `Take the link out to post it on ${name}, or schedule it for next month.` };
+  if (check.problem === 'allowance_used') return { reason: `You used all your ${name} posts with links for this month.`, more: `Remove the link to post it on ${name}, or schedule it for next month.` };
   return { reason: `This ${name} account has no posts left for that day.`, more: 'Choose another day.' };
 }
 
 /**
  * After a change to waiting posts (a new time, new words, a post brought back, test posts moved onto an account):
  * each is asked again, in the same transaction, on an account whose network counts its posts (X). Answers the
- * sentence for the first that no longer fits, so the caller undoes the whole change; undefined when all fit.
+ * refusal for the first that no longer fits, so the caller undoes the whole change; undefined when all fit.
  */
-export async function overCount(tx: TxDatabase, check: CheckPlace | undefined, postIds: readonly string[]): Promise<string | undefined> {
+export async function overCount(tx: TxDatabase, check: CheckPlace | undefined, postIds: readonly string[]): Promise<Refusal | undefined> {
   if (!check) return undefined;
   for (const id of postIds) {
     const [row] = await tx
@@ -61,10 +73,7 @@ export async function overCount(tx: TxDatabase, check: CheckPlace | undefined, p
       .where(eq(posts.id, id));
     if (!row) continue;
     const answer = await check(tx, { place: row.place, text: row.text, publishAt: row.publishAt, draftId: row.draftId, lock: true });
-    if (answer.kind === 'left_out') {
-      const { reason, more } = leftOutReason(row.place.network, answer);
-      return `${reason} ${more}`;
-    }
+    if (answer.kind === 'left_out') return leftOutReason(row.place.network, answer);
   }
   return undefined;
 }

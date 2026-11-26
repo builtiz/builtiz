@@ -1,5 +1,5 @@
 {
-  "id": "cf18fe69-d929-4771-84b0-be5c55353bb2",
+  "id": "f00a0ff1-412f-4ec1-86c6-9c13d403514d",
   "prevId": "810cd817-2df6-4e81-86cd-cdea9c24fe2e",
   "version": "7",
   "dialect": "postgresql",
@@ -1736,6 +1736,12 @@
         },
         "client_secret": {
           "name": "client_secret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "return_to": {
+          "name": "return_to",
           "type": "text",
           "primaryKey": false,
           "notNull": true

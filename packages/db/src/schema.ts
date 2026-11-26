@@ -401,6 +401,11 @@ export const serverApps = pgTable(
     clientId: text('client_id').notNull(),
     /** The secret the server gave Builtiz's app, encrypted. */
     clientSecret: text('client_secret').notNull(),
+    /**
+     * The return address the app was registered with: the server sends people back only there. When Builtiz's own
+     * address changes, the app is registered again with the new one.
+     */
+    returnTo: text('return_to').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
   (t) => [

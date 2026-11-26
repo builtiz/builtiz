@@ -345,7 +345,10 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
 }
 
 export function isSocialAccounts(value: unknown): value is SocialAccounts {
-  return isRecord(value) && Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n));
+  if (!isRecord(value)) return false;
+  // `counted` is newer than the rest: an API from before it answers none, read as no network counted.
+  if (value.counted === undefined) value.counted = [];
+  return Array.isArray(value.accounts) && value.accounts.every(isSocialAccount) && typeof value.turnedOn === 'boolean' && Array.isArray(value.offered) && value.offered.every((n) => isOneOf(SOCIAL_NETWORKS, n)) && typeof value.onTestNetwork === 'number' && Array.isArray(value.counted) && value.counted.every((n) => isOneOf(SOCIAL_NETWORKS, n));
 }
 
 export function isConnected(value: unknown): value is Connected {

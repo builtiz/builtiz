@@ -318,6 +318,14 @@ export interface Connector {
     signal?: AbortSignal,
     postKey?: string,
   ): Promise<{ prepared: Prepared; postKey?: string | undefined } | Exclude<Outcome, { kind: 'posted' }>>;
+  /**
+   * A network that builds the post first and asks Builtiz to wait until it is ready (`publishWaitSeconds`, Threads'
+   * container): the wait happens here, after `prepare` and before anything is armed, on a clock of its own, so
+   * slow extras never shorten it and a long wait never lends the extras more time. `postKey` is the post's key as
+   * saved (the network's own name for it, when `prepare` gave one). Answers an `Outcome` only to say the post cannot
+   * be sent. Stops when `signal` aborts.
+   */
+  waitUntilReady?(ctx: CallContext, prepared: Prepared, postKey: string, signal: AbortSignal): Promise<void | Exclude<Outcome, { kind: 'posted' }>>;
   /** One create call. Never retries. */
   publish(ctx: CallContext, prepared: Prepared, postKey: string, signal?: AbortSignal): Promise<Outcome>;
   /**

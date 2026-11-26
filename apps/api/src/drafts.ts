@@ -1,5 +1,6 @@
 import type { DraftPage, DraftSummary, Draft, DraftVersions, SocialNetwork } from '@builtiz/contracts';
 import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
+import type { Refusal } from './networks/schedule-checks.js';
 import { readForNewPost } from './networks/social-accounts.js';
 import { notConnected, readPostsOfDraft, refuseTwoOnOne } from './posts.js';
 import { and, asc, count, countDistinct, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
@@ -273,7 +274,7 @@ export async function restoreDraft(db: Database, accountId: string, id: string):
   return rows.length > 0 ? readDraft(db, accountId, id) : undefined;
 }
 
-export type ChooseResult = { kind: 'done'; draft: Draft } | { kind: 'not_found' } | { kind: 'refused'; reason: string };
+export type ChooseResult = { kind: 'done'; draft: Draft } | { kind: 'not_found' } | ({ kind: 'refused' } & Refusal);
 
 /**
  * Sets the social accounts a draft goes to: the chips ticked in the composer. The list replaces the one before,
@@ -293,7 +294,7 @@ export async function chooseSocialAccounts(db: Database, accountId: string, id: 
     }
     // A network that takes one account per post (X): the screen swaps the first for the second; a caller that sends two is told.
     const twice = refuseTwoOnOne(chosen);
-    if (twice) return { kind: 'refused', reason: twice };
+    if (twice) return { kind: 'refused', ...twice };
     // A disconnected account is not offered, so the list cannot name it: its row stays, and connecting it again
     // brings the choice back (`readDraft`).
     await tx

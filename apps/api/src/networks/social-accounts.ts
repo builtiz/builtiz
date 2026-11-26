@@ -14,8 +14,8 @@ import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, social
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
-import { overCount, type CheckPlace } from './schedule-checks.js';
-import { contextFor } from './server-apps.js';
+import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
+import { contextFor, reencryptServerApps } from './server-apps.js';
 
 /**
  * Social accounts: a person's account on a network, connected so Builtiz can
@@ -32,10 +32,13 @@ export interface Networks {
   /** Told once when a social account goes from connected to needing a reconnect, so its owner can be emailed. Never throws. */
   onNeedsReconnecting?: (socialAccountId: string) => void;
   /**
-   * Told once when Builtiz's own account at a network cannot post (X: out of credit), so the instance's owner can
-   * be emailed. `detail` is the network's own words. Never throws.
+   * Told once per hold when Builtiz's own account at a network cannot post (X: out of credit), so the instance's
+   * owner can be emailed. `detail` is the network's own words. Answers true once the email went out; false sends it
+   * again at the next hold. Never throws.
    */
-  onHeld?: (network: Network, detail: string) => void;
+  onHeld?: (network: Network, detail: string) => Promise<boolean>;
+  /** Tests and local demos (a `*_DEV_URL` is set): a network's server may be a stand-in on this machine, over http. */
+  localServers?: boolean;
   /** Tests only: how long a post's extras may take, in place of 30 seconds. */
   prepareMs?: number;
 }
@@ -453,11 +456,11 @@ export async function adoptTestPosts(
   id: string,
   /** A network's own count of an account's posts (X): the moved posts must fit it, or none moves. */
   check?: CheckPlace,
-): Promise<{ kind: 'done'; moved: number; postIds: string[] } | { kind: 'not_found' } | { kind: 'refused'; reason: string }> {
+): Promise<{ kind: 'done'; moved: number; postIds: string[] } | { kind: 'not_found' } | ({ kind: 'refused' } & Refusal)> {
   const account = await readConnected(db, accountId, id);
   if (!account) return { kind: 'not_found' };
   const refused = new Error('over the network count');
-  let reason = '';
+  let reason: Refusal = { reason: '' };
   try {
     return await inTransaction(db, async ({ db: tx, executor }) => {
     const moved = await tx
@@ -486,7 +489,7 @@ export async function adoptTestPosts(
     return { kind: 'done' as const, moved: moved.length, postIds: moved.map((post) => post.id) };
     });
   } catch (error) {
-    if (error === refused) return { kind: 'refused', reason };
+    if (error === refused) return { kind: 'refused', ...reason };
     throw error;
   }
 }
@@ -514,11 +517,11 @@ export async function undoAdoptTestPosts(db: Database, queue: Pick<Queue, 'sched
 }
 
 /**
- * Stores every sign-in again under the newest key in TOKEN_KEYS, so an older key can then be removed from
- * it. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
+ * Stores every sign-in, and Builtiz's app secret on each server, again under the newest key in TOKEN_KEYS, so an
+ * older key can then be removed from it. One row at a time, each under its lock. A row that cannot be read (its key is already gone) is counted
  * and left as it is. Never prints a value.
  */
-export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number }> {
+export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number; serverApps: { stored: number; unreadable: number } }> {
   const rows = await db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets);
   let stored = 0;
   let unreadable = 0;
@@ -535,5 +538,6 @@ export async function reencryptAll(db: Database, keys: TokenKeys): Promise<{ sto
       stored += 1;
     });
   }
-  return { stored, unreadable };
+  // Builtiz's own app secret on each server (Mastodon) is encrypted with the same keys.
+  return { stored, unreadable, serverApps: await reencryptServerApps(db, keys) };
 }

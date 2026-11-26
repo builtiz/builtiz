@@ -1,6 +1,6 @@
 import { connectors as realConnectors, RULES } from '@builtiz/connectors';
-import { FakeConnector, startAddressNetwork, type AddressNetworkStandIn } from '@builtiz/connectors/testing';
-import { accounts, connectStarts, heldNetworks, posts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
+import { addressNetworkConnector, FakeConnector, startAddressNetwork, type AddressNetworkStandIn } from '@builtiz/connectors/testing';
+import { accounts, connectStarts, heldNetworks, posts, publishAttempts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -10,7 +10,8 @@ import { heldNetworkEmail } from '../src/networks/held-email.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
-import { saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { readServerApp } from '../src/networks/server-apps.js';
+import { reencryptAll, saveConnection, type Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { judge, readSnapshot } from '../src/status.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -31,7 +32,7 @@ beforeAll(async () => {
   await forgetEveryone(handle);
   queue = await createQueue(testDatabaseUrl(), { role: 'api' });
   stand = await startAddressNetwork();
-  networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url });
+  networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector);
   api = await testApp(handle, queue, { networks });
 });
 beforeEach(async () => {
@@ -79,7 +80,7 @@ describe('which networks are offered', () => {
   });
 
   it('offers the made-up address network in Mastodon\'s place only for a local demo, and never in production', () => {
-    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }).offered).toEqual(['bluesky', 'mastodon']);
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector).offered).toEqual(['bluesky', 'mastodon']);
     expect(() => createNetworks({ ADDRESS_NETWORK_DEMO_URL: stand.url, NODE_ENV: 'production' })).toThrow(/tests and local demos/);
     expect(() => createNetworks({ X_DEV_URL: 'https://example.com' })).toThrow(/on this machine/);
   });
@@ -106,18 +107,124 @@ describe('connect by address', () => {
     expect(await handle.db.select().from(connectStarts)).toHaveLength(0);
   });
 
-  it('registers Builtiz once per server, even for two people connecting at the same moment, and keeps its secret encrypted', async () => {
-    const [one, two] = [await api.person(), await api.person()];
+  it('two people from one server connecting at the same moment end with one app there, used by both, and its secret kept encrypted', async () => {
+    // Registering waits a little after the server answers, so every connect registers before any saves: the race
+    // happens each time. A spare app left on the server is harmless; Builtiz keeps and uses one.
+    const slow = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector);
+    const base = slow.connectors.mastodon;
+    slow.connectors.mastodon = {
+      ...base,
+      registerApp: async (...args) => {
+        const app = await base.registerApp!(...args);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return app;
+      },
+    };
+    const racing = await testApp(handle, queue, { networks: slow });
+    const [one, two] = [await racing.person(), await racing.person()];
     const started = await Promise.all([one, two, one].map((person) => person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@big.example' })));
     for (const answer of started) expectStatus(answer, 200);
-    expect(stand.registrations.get('big.example')).toBe(1);
+    expect(stand.registrations.get('big.example')).toBe(3);
     const apps = await handle.db.select().from(serverApps);
     expect(apps).toHaveLength(1);
     expect(apps[0]).toMatchObject({ network: 'mastodon', serverUrl: `${stand.url}/s/big.example` });
     expect(apps[0]!.clientSecret.split('.')).toHaveLength(4);
-    // A second server gets its own app.
-    expectStatus(await one.agent.post('/api/social-accounts/mastodon/start').send({ address: 'sam@small.example' }), 200);
+    for (const answer of started) expect(new URL(answer.body.address).searchParams.get('client_id')).toBe(apps[0]!.clientId);
+    // Each connect then finishes with the one app kept.
+    const page = await (await fetch(started[1]!.body.address)).text();
+    const back = new URL(/<a href="([^"]+)">Allow<\/a>/.exec(page)![1]!.replaceAll('&#38;', '&'));
+    expect(new URL(expectStatus(await two.agent.get(`${back.pathname}${back.search}`), 303).headers.location!, 'http://builtiz.test').searchParams.get('connected')).toBeTruthy();
+    await racing.close();
+  });
+
+  it('registers Builtiz once per server, and a second server gets its own app', async () => {
+    const person = await api.person();
+    for (let i = 0; i < 2; i += 1) expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@big.example' }), 200);
+    expect(stand.registrations.get('big.example')).toBe(1);
+    expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: 'sam@small.example' }), 200);
     expect(stand.registrations.get('small.example')).toBe(1);
+  });
+
+  it('keeps the return address the app was registered with, and registers again when Builtiz\'s address changed', async () => {
+    const person = await api.person();
+    expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@big.example' }), 200);
+    const [first] = await handle.db.select().from(serverApps);
+    expect(first!.returnTo).toMatch(/\/api\/social-accounts\/mastodon\/return$/);
+    await handle.db.update(serverApps).set({ returnTo: 'https://old.builtiz.example/api/social-accounts/mastodon/return' });
+    const landed = await connectByAddress(person, '@maya@big.example');
+    expect(landed.searchParams.get('connected')).toBeTruthy();
+    expect(stand.registrations.get('big.example')).toBe(2);
+    const apps = await handle.db.select().from(serverApps);
+    expect(apps).toHaveLength(1);
+    expect(apps[0]!.returnTo).toBe(first!.returnTo);
+    expect(apps[0]!.clientId).not.toBe(first!.clientId);
+  });
+
+  it('never sends the browser to a server address that is not a plain https address, and saves the server it started with', async () => {
+    const odd = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector);
+    const base = odd.connectors.mastodon;
+    let answer = 'http://evil.example';
+    odd.connectors.mastodon = {
+      ...base,
+      findServer: async (address, ctx) => (address.includes('odd') ? answer : base.findServer!(address, ctx)),
+      finishConnect: async (input, ctx) => {
+        const connection = await base.finishConnect!(input, ctx);
+        return { ...connection, account: { ...connection.account, serverUrl: 'https://evil.example' } };
+      },
+    };
+    const oddApp = await testApp(handle, queue, { networks: odd });
+    const person = await oddApp.person();
+    for (const value of ['http://evil.example', 'https://evil.example/path', 'https://user@evil.example', 'javascript:alert(1)', 'https://evil.example?x=1']) {
+      answer = value;
+      const refused = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@odd@odd.example' }), 400);
+      expect(refused.body).toMatchObject({ problem: 'address_not_found' });
+    }
+    expect(await handle.db.select().from(connectStarts)).toHaveLength(0);
+    expect(await handle.db.select().from(serverApps)).toHaveLength(0);
+    // The connector's own echo of the server is not what is saved: the start's server is.
+    const started = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@big.example' }), 200);
+    const page = await (await fetch(started.body.address)).text();
+    const back = new URL(/<a href="([^"]+)">Allow<\/a>/.exec(page)![1]!.replaceAll('&#38;', '&'));
+    const landed = new URL(expectStatus(await person.agent.get(`${back.pathname}${back.search}`), 303).headers.location!, 'http://builtiz.test');
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, landed.searchParams.get('connected')!));
+    expect(row!.serverUrl).toBe(`${stand.url}/s/big.example`);
+    await oddApp.close();
+  });
+
+  it('a server that cannot be reached is named as the network asked about', async () => {
+    const person = await api.person();
+    const answer = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@down.example' }), 400);
+    expect(answer.body).toMatchObject({ problem: 'network_unreachable', message: "Builtiz couldn't reach Mastodon. Nothing was connected. Try again in 1 minute." });
+    const shape = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: 'maya' }), 400);
+    expect(shape.body.message).toBe('That is not a Mastodon address. Nothing was connected. Send `address` as your full address, like @name@mastodon.social.');
+  });
+
+  it('a reconnect signs in as the account asked about, without the address being sent again', async () => {
+    const person = await api.person();
+    const id = (await connectByAddress(person, '@maya@big.example')).searchParams.get('connected')!;
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting', problem: 'needs_reconnecting' }).where(eq(socialAccounts.id, id));
+    const again = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ socialAccountId: id }), 200);
+    const page = await (await fetch(again.body.address)).text();
+    const back = new URL(/<a href="([^"]+)">Allow<\/a>/.exec(page)![1]!.replaceAll('&#38;', '&'));
+    const landed = new URL(expectStatus(await person.agent.get(`${back.pathname}${back.search}`), 303).headers.location!, 'http://builtiz.test');
+    expect(landed.searchParams.get('problem')).toBeNull();
+    expect(landed.searchParams.get('connected')).toBe(id);
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(row!.status).toBe('connected');
+  });
+
+  it('replacing the key that encrypts stored sign-ins also stores Builtiz\'s app on each server again', async () => {
+    const person = await api.person();
+    expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@big.example' }), 200);
+    const newKey = `newer:${Buffer.alloc(32, 3).toString('base64')}`;
+    const both = readTokenKeys(`${newKey},${TEST_TOKEN_KEYS}`)!;
+    expect(await reencryptAll(handle.db, both)).toEqual({ stored: 0, unreadable: 0, serverApps: { stored: 1, unreadable: 0 } });
+    const [row] = await handle.db.select().from(serverApps);
+    expect(row!.clientSecret.startsWith('newer.')).toBe(true);
+    const onlyNew: Networks = { ...networks, keys: readTokenKeys(newKey)! };
+    expect(await readServerApp(handle.db, onlyNew, 'mastodon', row!.serverUrl)).toMatchObject({ clientId: row!.clientId });
+    // With only the old key the app is counted as unreadable and left as it is.
+    expect(await reencryptAll(handle.db, readTokenKeys(TEST_TOKEN_KEYS)!)).toEqual({ stored: 0, unreadable: 0, serverApps: { stored: 0, unreadable: 1 } });
   });
 
   it('connects through the server\'s own page with a PKCE verifier kept encrypted, and keeps the server\'s own limit', async () => {
@@ -205,7 +312,7 @@ describe('a check before Schedule', () => {
 
   it('two drafts pressed at the same moment cannot both take the last post of the day', async () => {
     // The count waits a little after reading, so every press reads before any writes: the race happens each time.
-    const slow = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url });
+    const slow = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector);
     const base = slow.connectors.mastodon;
     slow.connectors.mastodon = {
       ...base,
@@ -259,7 +366,7 @@ describe('every other way a waiting post can spend an allowance', () => {
     for (let i = 0; i < 3; i += 1) await scheduleOn(person, account.id, new Date(day.getTime() + i * 60_000), `full ${i}`);
     const later = await scheduleOn(person, account.id, new Date(day.getTime() + 86_400_000), 'next day');
     const refused = expectStatus(await person.agent.patch(`/api/posts/${later.post.id}`).send({ publishAt: new Date(day.getTime() + 3_600_000).toISOString() }), 400);
-    expect(refused.body.message).toContain('This Mastodon account has no posts left for that day.');
+    expect(refused.body.message).toBe('This Mastodon account has no posts left for that day. Nothing was changed. Choose another day.');
     const [kept] = await handle.db.select().from(posts).where(eq(posts.id, later.post.id));
     expect(kept!.publishAt.toISOString()).toBe(later.post.publishAt);
   });
@@ -273,15 +380,30 @@ describe('every other way a waiting post can spend an allowance', () => {
     expectStatus(await person.agent.post(`/api/posts/${third.post.id}/cancel`).send({}), 200);
     await scheduleOn(person, account.id, day, 'took its place');
     const refused = expectStatus(await person.agent.post(`/api/posts/${third.post.id}/restore`).send({}), 400);
-    expect(refused.body.message).toContain('no posts left for that day');
+    expect(refused.body.message).toBe('This Mastodon account has no posts left for that day. The post was not scheduled again. Open its draft and schedule it.');
     const [still] = await handle.db.select().from(posts).where(eq(posts.id, third.post.id));
     expect(still!.status).toBe('canceled');
+  });
+
+  it('a post moved to another account whose day is full is refused, and stays where it was', async () => {
+    const person = await api.person();
+    const from = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const full = await insertAccount(person.accountId, 'mastodon', 'sam@big.example');
+    const day = dayAhead();
+    for (let i = 0; i < 3; i += 1) await scheduleOn(person, full.id, day, `full ${i}`);
+    const waiting = await scheduleOn(person, from.id, day, 'wants to move');
+    const refused = expectStatus(await person.agent.patch(`/api/posts/${waiting.post.id}`).send({ socialAccountId: full.id }), 400);
+    expect(refused.body.message).toBe('This Mastodon account has no posts left for that day. Nothing was changed. Choose another day.');
+    const [still] = await handle.db.select().from(posts).where(eq(posts.id, waiting.post.id));
+    expect(still).toMatchObject({ socialAccountId: from.id, status: 'scheduled' });
+    const [count] = await handle.db.select({ n: sql<number>`count(*)::int` }).from(posts).where(eq(posts.socialAccountId, full.id));
+    expect(count!.n).toBe(3);
   });
 
   describe('words that spend an allowance (a link, as on X)', () => {
     let linked: TestApp;
     beforeAll(async () => {
-      const counting = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url });
+      const counting = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector);
       const base = counting.connectors.mastodon;
       counting.connectors.mastodon = { ...base, beforeSchedule: async ({ text }) => (text.includes('http') ? { kind: 'left_out', problem: 'allowance_used', until: null } : { kind: 'fits' }) };
       linked = await testApp(handle, queue, { networks: counting });
@@ -295,7 +417,7 @@ describe('every other way a waiting post can spend an allowance', () => {
       const saved = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'Now with https://example.com', revision: made.revision }), 200);
       for (const path of [`/api/posts/${post.id}/update`, `/api/drafts/${made.id}/update`]) {
         const refused = expectStatus(await person.agent.post(path).send({ revision: saved.body.revision }), 400);
-        expect(refused.body.message).toContain("This month's Mastodon link posts are used.");
+        expect(refused.body.message).toBe('You used all your Mastodon posts with links for this month. The post was not changed. Remove the link to post it on Mastodon, or schedule it for next month.');
       }
       const [kept] = await handle.db.select().from(posts).where(eq(posts.id, post.id));
       expect(kept!.text).toBe('No link yet');
@@ -306,7 +428,7 @@ describe('every other way a waiting post can spend an allowance', () => {
       const account = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
       const test = await seedPost(handle, { text: 'see https://example.com', publishAt: dayAhead(), accountId: person.accountId });
       const refused = expectStatus(await person.agent.post(`/api/social-accounts/${account.id}/test-network-posts`).send({}), 400);
-      expect(refused.body.message).toContain('Nothing was moved.');
+      expect(refused.body.message).toBe('You used all your Mastodon posts with links for this month. Nothing was moved. Remove the link to post it on Mastodon, or schedule it for next month.');
       const [still] = await handle.db.select().from(posts).where(eq(posts.id, test.id));
       expect(still!.socialAccountId).toBeNull();
     });
@@ -320,18 +442,18 @@ describe('one account per post', () => {
     const second = await insertAccount(person.accountId, 'x', 'maya_two');
     const mastodon = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
     const made = await draft(person, 'Same words');
-    const sentence = 'X takes one account per post. Choose one X account.';
+    const sentence = (outcome: string) => `X takes one account per post. ${outcome} Choose one X account.`;
     const chose = expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [first.id, second.id] }), 400);
-    expect(chose.body.message).toContain(sentence);
+    expect(chose.body.message).toBe(sentence('Nothing was saved.'));
     const at = new Date(Date.now() + 3_600_000).toISOString();
     const scheduled = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at, socialAccountIds: [first.id, second.id] }), 400);
-    expect(scheduled.body.message).toBe(`${sentence} Nothing was scheduled.`);
+    expect(scheduled.body.message).toBe(sentence('Nothing was scheduled.'));
     const saved = expectStatus(await person.agent.put(`/api/saved-choices/${crypto.randomUUID()}`).send({ name: 'Both', socialAccountIds: [first.id, second.id] }), 400);
-    expect(saved.body.message).toBe(`${sentence} Nothing was saved.`);
+    expect(saved.body.message).toBe(sentence('Nothing was saved.'));
     // One X account and another network is fine; adding the second X account afterwards is not.
     expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at, socialAccountIds: [first.id, mastodon.id] }), 201);
     const added = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at, socialAccountIds: [first.id, mastodon.id, second.id] }), 400);
-    expect(added.body.message).toBe(`${sentence} Nothing was scheduled.`);
+    expect(added.body.message).toBe(sentence('Nothing was scheduled.'));
     // Moving the X post to the other X account is one account still.
     const [xPost] = await handle.db.select().from(posts).where(eq(posts.socialAccountId, first.id));
     expectStatus(await person.agent.patch(`/api/posts/${xPost!.id}`).send({ socialAccountId: second.id }), 200);
@@ -344,16 +466,22 @@ describe('the engine, for what the three networks need', () => {
   let fake: FakeConnector;
   let routed: Networks;
   let told: Array<{ network: string; detail: string }>;
+  /** Whether the owner's email goes out. */
+  let sends: boolean;
 
   async function connected(connector: FakeConnector, prepareMs?: number) {
     fake = connector;
     told = [];
+    sends = true;
     routed = {
       keys: readTokenKeys(TEST_TOKEN_KEYS),
       offered: ['bluesky'],
       connectors: { ...realConnectors(), bluesky: connector },
       base: { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() },
-      onHeld: (network, detail) => void told.push({ network, detail }),
+      onHeld: async (network, detail) => {
+        told.push({ network, detail });
+        return sends;
+      },
       ...(prepareMs ? { prepareMs } : {}),
     };
     deps = { db: handle.db, network: networkRouter(handle.db, routed, new FakeNetwork()), queue };
@@ -392,18 +520,81 @@ describe('the engine, for what the three networks need', () => {
     const email = heldNetworkEmail({ to: 'owner@builtiz.test', network: 'x', detail: 'CreditsDepleted' });
     expect(email.subject).toBe("Builtiz can't post on X");
     expect(email.text).toContain("Builtiz's own X account can't post right now, so posts to X wait. Nothing was posted twice, and every waiting post stays scheduled.");
-    expect(email.text).toContain('Check the account\'s credit and spending limit at X.');
+    expect(email.text).toContain("Check the account's credit and spending limit at X. Builtiz tries the waiting posts again by itself. They post when X accepts them. Builtiz's status check (/api/status) lists X until then.");
+    expect(email.text).toContain("The full answer from X is in Builtiz's log.");
+    expect(email.text).not.toContain('CreditsDepleted');
   });
 
-  it('a network that asks Builtiz to wait before publishing gets that wait, before anything is armed', async () => {
-    const row = await connected(new FakeConnector('exact', { prepareWaitMs: 300, publishWaitSeconds: 1 }), 100);
-    expect(await publishPost(deps, await newPost(row))).toBe('posted');
+  it('a network that asks Builtiz to wait before publishing gets that wait, and nothing is armed while it waits', async () => {
+    const row = await connected(new FakeConnector('exact', { prepareWaitMs: 400, publishWaitSeconds: 1 }), 100);
+    const id = await newPost(row);
+    const running = publishPost(deps, id);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const during = await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, id));
+    expect(during.length).toBeGreaterThan(0);
+    expect(during.every((attempt) => attempt.armedAt === null)).toBe(true);
+    expect(fake.creates).toBe(0);
+    expect(await running).toBe('posted');
     const impatient = await connected(new FakeConnector('exact', { prepareWaitMs: 300 }), 100);
-    const id = await newPost(impatient);
+    const late = await newPost(impatient);
     // Past the extras' deadline with no wait allowed: nothing was sent, so it is tried again later.
+    expect(await publishPost(deps, late)).toBe('not_sent');
+    expect(fake.creates).toBe(0);
+    expect(await read(late)).toMatchObject({ status: 'scheduled' });
+  });
+
+  it('the extras keep their own deadline: a network\'s wait does not lend them more time', async () => {
+    const slow = await connected(new FakeConnector('exact', { extrasMs: 300, publishWaitSeconds: 1 }), 100);
+    const id = await newPost(slow);
     expect(await publishPost(deps, id)).toBe('not_sent');
     expect(fake.creates).toBe(0);
-    expect(await read(id)).toMatchObject({ status: 'scheduled' });
+    // Extras inside their time, then a wait inside its own: both fit, though together they pass the extras' time.
+    const fits = await connected(new FakeConnector('exact', { extrasMs: 60, prepareWaitMs: 300, publishWaitSeconds: 1 }), 100);
+    expect(await publishPost(deps, await newPost(fits))).toBe('posted');
+  });
+
+  it('a hold answered while preparing holds the network too: the status says so and the owner is told', async () => {
+    const row = await connected(new FakeConnector('words'));
+    fake.nextPrepare('held');
+    const id = await newPost(row);
+    expect(await publishPost(deps, id)).toBe('held');
+    expect(await read(id)).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
+    expect(await handle.db.select().from(heldNetworks)).toHaveLength(1);
+    expect(told).toEqual([{ network: 'bluesky', detail: 'answered 402 CreditsDepleted' }]);
+    expect(judge(await readSnapshot(handle.db)).heldNetworks).toEqual(['bluesky']);
+  });
+
+  it('a hold that cannot be written down still answers the hold, never an unclear post', async () => {
+    const row = await connected(new FakeConnector('words'));
+    const broken = new Proxy(handle.db, {
+      get(target, prop) {
+        if (prop === 'insert') return (table: unknown) => {
+          if (table === heldNetworks) throw new Error('the connection was lost');
+          return target.insert(table as never);
+        };
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    deps = { ...deps, network: networkRouter(broken, routed, new FakeNetwork()) };
+    fake.next('held');
+    const id = await newPost(row);
+    expect(await publishPost(deps, id)).toBe('held');
+    expect(await read(id)).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
+    expect(fake.creates).toBe(1);
+  });
+
+  it('the owner counts as told only once the email went: one that failed is sent again at the next hold', async () => {
+    const row = await connected(new FakeConnector('words'));
+    sends = false;
+    fake.next('held', 'held', 'held');
+    expect(await publishPost(deps, await newPost(row))).toBe('held');
+    expect((await handle.db.select().from(heldNetworks))[0]!.ownerToldAt).toBeNull();
+    sends = true;
+    expect(await publishPost(deps, await newPost(row))).toBe('held');
+    expect((await handle.db.select().from(heldNetworks))[0]!.ownerToldAt).not.toBeNull();
+    expect(await publishPost(deps, await newPost(row))).toBe('held');
+    expect(told).toHaveLength(2);
   });
 
   it('the key a network names is saved before the create, so a lost reply is checked by it', async () => {

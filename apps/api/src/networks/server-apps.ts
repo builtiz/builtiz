@@ -1,6 +1,7 @@
 import type { AppContext, Network, ServerApp } from '@builtiz/connectors';
 import { inTransaction, serverApps, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, sql } from 'drizzle-orm';
+import type { TokenKeys } from './secrets.js';
 import type { Networks } from './social-accounts.js';
 
 /**
@@ -25,26 +26,56 @@ export async function readServerApp(db: Database, networks: Networks, network: N
 }
 
 /**
- * Builtiz's app on a server, registered there first when it has none. Once per server: two people from one server
- * connecting at once take turns on a lock held for that server, and the second finds the first one's app.
+ * Builtiz's app on a server, registered there first when it has none, or when it was registered with another return
+ * address (Builtiz's own address changed: the server would send people back only to the old one). The server is
+ * called outside any transaction, so no database connection waits on it. Two people from one server connecting at
+ * once may both register; the first app saved is the one kept and used by both, and the spare one on the server is
+ * never used.
  */
 export async function serverAppFor(db: Database, networks: Networks, network: Network, serverUrl: string, returnTo: string): Promise<ServerApp> {
   const keys = networks.keys;
   const connector = networks.connectors[network];
   if (!keys || !connector.registerApp) throw new Error(`${network} registers no app per server`);
-  const known = await readServerApp(db, networks, network, serverUrl);
-  if (known) return known;
-  return inTransaction(db, async ({ db: tx }) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`server_apps:${network}:${serverUrl}`}))`);
-    const [row] = await tx
-      .select()
-      .from(serverApps)
-      .where(and(eq(serverApps.network, network), eq(serverApps.serverUrl, serverUrl)));
-    if (row) return { serverUrl, clientId: row.clientId, clientSecret: keys.decrypt(row.clientSecret, boundTo(network, serverUrl)) };
-    const app = await connector.registerApp!(serverUrl, returnTo, networks.base);
-    await tx.insert(serverApps).values({ network, serverUrl, clientId: app.clientId, clientSecret: keys.encrypt(app.clientSecret, boundTo(network, serverUrl)) });
-    return { serverUrl, ...app };
-  });
+  const mine = and(eq(serverApps.network, network), eq(serverApps.serverUrl, serverUrl));
+  const [known] = await db.select().from(serverApps).where(mine);
+  if (known && known.returnTo === returnTo) return { serverUrl, clientId: known.clientId, clientSecret: keys.decrypt(known.clientSecret, boundTo(network, serverUrl)) };
+  const app = await connector.registerApp(serverUrl, returnTo, networks.base);
+  const clientSecret = keys.encrypt(app.clientSecret, boundTo(network, serverUrl));
+  await db
+    .insert(serverApps)
+    .values({ network, serverUrl, clientId: app.clientId, clientSecret, returnTo })
+    // An app another connect saved first with this return address is kept; one with an older address is replaced.
+    .onConflictDoUpdate({ target: [serverApps.network, serverApps.serverUrl], set: { clientId: app.clientId, clientSecret, returnTo }, setWhere: sql`${serverApps.returnTo} <> ${returnTo}` });
+  const [kept] = await db.select().from(serverApps).where(mine);
+  if (!kept) throw new Error(`Builtiz's app on ${serverUrl} could not be saved`);
+  return { serverUrl, clientId: kept.clientId, clientSecret: keys.decrypt(kept.clientSecret, boundTo(network, serverUrl)) };
+}
+
+/**
+ * Stores Builtiz's app secret on every server again under the newest key in TOKEN_KEYS (`pnpm --filter @builtiz/api
+ * run rekey`, with the sign-ins). One row at a time, each under its lock. A row that cannot be read is counted and
+ * left as it is. Never prints a value.
+ */
+export async function reencryptServerApps(db: Database, keys: TokenKeys): Promise<{ stored: number; unreadable: number }> {
+  const rows = await db.select({ id: serverApps.id }).from(serverApps);
+  let stored = 0;
+  let unreadable = 0;
+  for (const { id } of rows) {
+    await inTransaction(db, async ({ db: tx }) => {
+      const [row] = await tx.select().from(serverApps).where(eq(serverApps.id, id)).for('update');
+      if (!row) return;
+      let secret: string;
+      try {
+        secret = keys.decrypt(row.clientSecret, boundTo(row.network, row.serverUrl));
+      } catch {
+        unreadable += 1;
+        return;
+      }
+      await tx.update(serverApps).set({ clientSecret: keys.encrypt(secret, boundTo(row.network, row.serverUrl)) }).where(eq(serverApps.id, id));
+      stored += 1;
+    });
+  }
+  return { stored, unreadable };
 }
 
 /**
