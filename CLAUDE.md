@@ -75,6 +75,7 @@ This repo goes public at launch with its full history. The full rules are in `do
 - **Public posts** each wait for Chintan's approval of that post.
 - **Decisions** are brought to Chintan one at a time and recorded in the register before anything is built on them.
 - **Questions for Chintan** are batched up to five, numbered, after research done that day: the question and why it needs him; what the research found, with sources; every real option with pros, cons and cost; one recommendation with the reason and what would change it; a confidence percentage. Ask once.
+- **Fable advises and reviews:** the advisor is Fable in every session here, parallel ones included (`advisorModel` in `.claude/settings.json`; do not change it). Every advice, audit and review agent is started with model `fable`. Added 25 Nov.
 - **Blocked by a rule:** do not work around it and do not quietly settle for less. Write an exception request (what is blocked, by which rule, what you would do instead, what it gains, what it risks) and carry on with other work.
 
 ## How to talk to Chintan
