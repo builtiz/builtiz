@@ -204,7 +204,19 @@ describe('a check before Schedule', () => {
   });
 
   it('two drafts pressed at the same moment cannot both take the last post of the day', async () => {
-    const person = await api.person();
+    // The count waits a little after reading, so every press reads before any writes: the race happens each time.
+    const slow = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url });
+    const base = slow.connectors.mastodon;
+    slow.connectors.mastodon = {
+      ...base,
+      beforeSchedule: async (input) => {
+        const answer = await base.beforeSchedule!(input);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return answer;
+      },
+    };
+    const racing = await testApp(handle, queue, { networks: slow });
+    const person = await racing.person();
     const account = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
     const day = new Date(Date.now() + 2 * 86_400_000);
     day.setUTCHours(10, 0, 0, 0);
@@ -215,6 +227,7 @@ describe('a check before Schedule', () => {
     expect(answers.filter((answer) => answer.status === 400)).toHaveLength(5);
     const [count] = await handle.db.select({ n: sql<number>`count(*)::int` }).from(posts).where(eq(posts.socialAccountId, account.id));
     expect(count!.n).toBe(3);
+    await racing.close();
   });
 
   it('a post another person schedules on their own account never counts against this one', async () => {
@@ -223,6 +236,80 @@ describe('a check before Schedule', () => {
     const theirs = await insertAccount(two.accountId, 'mastodon', 'sam@big.example');
     const answer = expectStatus(await one.agent.post(`/api/drafts/${(await draft(one, 'x')).id}/schedule-check`).send({ places: [{ socialAccountId: theirs.id, text: 'x' }, { socialAccountId: mine.id, text: 'x' }] }), 200);
     expect(answer.body.places.map((place: { socialAccountId: string }) => place.socialAccountId)).toEqual([mine.id]);
+  });
+});
+
+describe('every other way a waiting post can spend an allowance', () => {
+  /** A day two days ahead at 10:00 UTC, and the next. */
+  const dayAhead = () => {
+    const day = new Date(Date.now() + 2 * 86_400_000);
+    day.setUTCHours(10, 0, 0, 0);
+    return day;
+  };
+  const scheduleOn = async (person: TestPerson, socialAccountId: string, at: Date, text: string) => {
+    const made = await draft(person, text);
+    const answer = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at.toISOString(), socialAccountIds: [socialAccountId] }), 201);
+    return { draft: made, post: answer.body.posts[0] as { id: string; publishAt: string } };
+  };
+
+  it('a new time on a full day is refused, and the post keeps its time', async () => {
+    const person = await api.person();
+    const account = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const day = dayAhead();
+    for (let i = 0; i < 3; i += 1) await scheduleOn(person, account.id, new Date(day.getTime() + i * 60_000), `full ${i}`);
+    const later = await scheduleOn(person, account.id, new Date(day.getTime() + 86_400_000), 'next day');
+    const refused = expectStatus(await person.agent.patch(`/api/posts/${later.post.id}`).send({ publishAt: new Date(day.getTime() + 3_600_000).toISOString() }), 400);
+    expect(refused.body.message).toContain('This Mastodon account has no posts left for that day.');
+    const [kept] = await handle.db.select().from(posts).where(eq(posts.id, later.post.id));
+    expect(kept!.publishAt.toISOString()).toBe(later.post.publishAt);
+  });
+
+  it('a post brought back onto a day that filled meanwhile is refused, and stays moved to drafts', async () => {
+    const person = await api.person();
+    const account = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const day = dayAhead();
+    for (let i = 0; i < 2; i += 1) await scheduleOn(person, account.id, day, `two ${i}`);
+    const third = await scheduleOn(person, account.id, day, 'third');
+    expectStatus(await person.agent.post(`/api/posts/${third.post.id}/cancel`).send({}), 200);
+    await scheduleOn(person, account.id, day, 'took its place');
+    const refused = expectStatus(await person.agent.post(`/api/posts/${third.post.id}/restore`).send({}), 400);
+    expect(refused.body.message).toContain('no posts left for that day');
+    const [still] = await handle.db.select().from(posts).where(eq(posts.id, third.post.id));
+    expect(still!.status).toBe('canceled');
+  });
+
+  describe('words that spend an allowance (a link, as on X)', () => {
+    let linked: TestApp;
+    beforeAll(async () => {
+      const counting = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url });
+      const base = counting.connectors.mastodon;
+      counting.connectors.mastodon = { ...base, beforeSchedule: async ({ text }) => (text.includes('http') ? { kind: 'left_out', problem: 'allowance_used', until: null } : { kind: 'fits' }) };
+      linked = await testApp(handle, queue, { networks: counting });
+    });
+    afterAll(async () => linked.close());
+
+    it('new words on a waiting post that would spend it are refused, and the post keeps its words', async () => {
+      const person = await linked.person();
+      const account = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+      const { draft: made, post } = await scheduleOn(person, account.id, dayAhead(), 'No link yet');
+      const saved = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'Now with https://example.com', revision: made.revision }), 200);
+      for (const path of [`/api/posts/${post.id}/update`, `/api/drafts/${made.id}/update`]) {
+        const refused = expectStatus(await person.agent.post(path).send({ revision: saved.body.revision }), 400);
+        expect(refused.body.message).toContain("This month's Mastodon link posts are used.");
+      }
+      const [kept] = await handle.db.select().from(posts).where(eq(posts.id, post.id));
+      expect(kept!.text).toBe('No link yet');
+    });
+
+    it('posts moved off the test network that would spend it are refused, and none moves', async () => {
+      const person = await linked.person();
+      const account = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+      const test = await seedPost(handle, { text: 'see https://example.com', publishAt: dayAhead(), accountId: person.accountId });
+      const refused = expectStatus(await person.agent.post(`/api/social-accounts/${account.id}/test-network-posts`).send({}), 400);
+      expect(refused.body.message).toContain('Nothing was moved.');
+      const [still] = await handle.db.select().from(posts).where(eq(posts.id, test.id));
+      expect(still!.socialAccountId).toBeNull();
+    });
   });
 });
 
@@ -338,6 +425,29 @@ describe('the engine, for what the three networks need', () => {
     expect(await publishPost(deps, id)).toBe('unconfirmed');
     expect(await checkPost(deps, id)).toBe('failed');
     expect(await read(id)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+  });
+
+  it('a try after one that never reached the network sends at once, without reading the network first', async () => {
+    const row = await connected(new FakeConnector('words'));
+    let reads = 0;
+    const find = fake.findPost.bind(fake);
+    fake.findPost = async (...args) => {
+      reads += 1;
+      return find(...args);
+    };
+    fake.next('limited');
+    const id = await newPost(row, 'Read nothing first');
+    expect(await publishPost(deps, id)).toBe('limited');
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
+    // The first try was refused before anything was written, but it was armed: the network is read once.
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(reads).toBe(1);
+    // A try that stopped before sending (nothing armed) is followed by none.
+    fake.next('ok');
+    const fresh = await newPost(row, 'Never armed');
+    await handle.db.update(posts).set({ attempts: 1 }).where(eq(posts.id, fresh));
+    expect(await publishPost(deps, fresh)).toBe('posted');
+    expect(reads).toBe(1);
   });
 
   it('a second try after a lost reply on a words network finds the first and sends nothing', async () => {

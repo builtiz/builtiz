@@ -178,7 +178,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     () => placesToCheck(social.accounts.filter((account) => targets.chosen.includes(account.id)), social.counted, (network) => wordsFor(network, { text, versions })),
     [social.accounts, social.counted, targets.chosen, text, versions],
   );
-  const checks = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: askedAt ?? Date.now(), owner });
+  /** The time the bar's fields show: a check before Schedule asks about that day. */
+  const [barAt, setBarAt] = useState<number | null>(null);
+  const checks = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: barAt ?? askedAt ?? Date.now(), owner });
   const accounts = useMemo(
     () =>
       checks.size === 0
@@ -1613,6 +1615,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             setRetiming(false);
           }}
           onUnschedule={() => onMoveToDrafts('unschedule')}
+          onTimeShown={setBarAt}
           chosen={chosenTime}
         />
       ) : null}

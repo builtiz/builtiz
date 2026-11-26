@@ -71,6 +71,17 @@ export function emptiesPassword(problem: FormProblem): boolean {
   return problem === 'main_password' || problem === 'password_shape' || problem === 'app_password_refused';
 }
 
+/**
+ * Under Disconnect: where Builtiz can be removed on the network too. LinkedIn names its own settings page; a network
+ * with an app password says Reconnect is enough for a new one; any other says to look for the apps it allowed.
+ */
+export function disconnectTip(network: PostNetwork): string {
+  const name = RULES[network].name;
+  if (network === 'linkedin') return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".`;
+  if (RULES[network].signIn === 'app-password') return 'If you only need a new app password, use Reconnect.';
+  return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, look for the apps you allowed in ${name}'s settings.`;
+}
+
 /** The one sentence pair for a social account its network blocks, the same on every screen. */
 export function cannotPostWords(network: PostNetwork): { what: string; next: string } {
   const name = RULES[network].name;
@@ -289,7 +300,7 @@ export function disconnectQuestion(
   return {
     title: `Disconnect ${shownName(account)} on ${name}?`,
     body,
-    tip: RULES[account.network].signIn === 'network-page' ? `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".` : 'If you only need a new app password, use Reconnect.',
+    tip: disconnectTip(account.network),
     link: ownPage,
     confirm: 'Disconnect',
     keep: account.state === 'needs_reconnecting' ? 'Keep it' : 'Keep connected',

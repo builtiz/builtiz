@@ -125,6 +125,7 @@ export function ScheduleBar({
   onKeepTime,
   onUnschedule,
   chosen,
+  onTimeShown,
 }: {
   zone: string;
   askedAt: number | null;
@@ -161,6 +162,8 @@ export function ScheduleBar({
   onUnschedule: () => void;
   /** Told the time the fields ask for while it differs from the post's and can be used; null otherwise. */
   chosen: { current: number | null };
+  /** Told the time the fields show whenever it changes, so a check before Schedule asks about that day. */
+  onTimeShown?: (at: number | null) => void;
 }) {
   const now = useNow();
   const today = dayOf(now, zone);
@@ -181,6 +184,8 @@ export function ScheduleBar({
 
   const fields = timeFields({ post, askedAt, offeredAt: offered.current, typed, pressed, problem, zone, now });
   chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
+  const shownAt = fields.refusal ? null : fields.at;
+  useEffect(() => onTimeShown?.(shownAt), [onTimeShown, shownAt]);
   const waiting = fields.shown === null;
   const shown = fields.shown ?? { date: '', time: '' };
   const pending = unappliedWords({ words: !!post && wordsChanged, time: fields.timeChanged });

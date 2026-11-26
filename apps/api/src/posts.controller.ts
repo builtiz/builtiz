@@ -244,7 +244,7 @@ export class PostsController {
     const publishAt = readTime(input.publishAt, nothing);
     const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
     if (!UUID.test(id)) throw postNotFound();
-    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt);
+    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt, this.check);
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} ${nothing}`);
@@ -259,7 +259,7 @@ export class PostsController {
     const nothing = 'The post was not changed.';
     const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
     if (!UUID.test(id)) throw postNotFound();
-    const result = await updateText(this.db, currentAccount(request), id, revision);
+    const result = await updateText(this.db, currentAccount(request), id, revision, this.check);
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
@@ -294,7 +294,7 @@ export class PostsController {
     const nothing = 'The post was not changed.';
     const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
     if (!UUID.test(id)) throw postNotFound();
-    const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision);
+    const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, this.check);
     if (result.kind === 'done') return { updated: result.updated, kept: result.kept };
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'changed_elsewhere') {
@@ -339,7 +339,7 @@ export class PostsController {
   @HttpCode(200)
   async restore(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
     if (!UUID.test(id)) throw postNotFound();
-    const result = await restore(this.db, this.queue, currentAccount(request), id);
+    const result = await restore(this.db, this.queue, currentAccount(request), id, this.check);
     if (result.kind === 'done') return result.post;
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} The post was not scheduled again. Open its draft and schedule it.`);

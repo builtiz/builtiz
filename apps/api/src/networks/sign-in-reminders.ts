@@ -29,6 +29,7 @@ export function signInEndsEmail(input: {
   const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.endsAt, zone) ? {} : { year: 'numeric' }), timeZone: zone }).format(input.endsAt);
   const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.endsAt);
   const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
+  const days = RULES[input.network].signInDays ?? 60;
   const who = input.handle ? `@${input.handle}` : (nameForEmail(input.name) ?? `your ${network} account`);
   const waiting =
     input.after === 0
@@ -38,9 +39,9 @@ export function signInEndsEmail(input: {
     to: input.to,
     subject: `Reconnect ${network} by ${day}`,
     text:
-      `${network} asks you to sign in again every 60 days. Builtiz can post as ${who} until ${day}, ${time} (${city}).\n\n` +
+      `${network} asks you to sign in again every ${days} days. Builtiz can post as ${who} until ${day}, ${time} (${city}).\n\n` +
       waiting +
-      `Reconnect now and the 60 days start again. It takes about 1 minute:\n\n${input.link}`,
+      `Reconnect now and the ${days} days start again. It takes about 1 minute:\n\n${input.link}`,
   };
 }
 

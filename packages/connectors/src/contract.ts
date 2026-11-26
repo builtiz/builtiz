@@ -194,6 +194,8 @@ export interface CallContext extends AppContext {
  * What a check for a lost reply knows of the post. `postKey`: the key saved before sending. `text` and `sentAfter`:
  * for a network checked by its words (`check: 'words'`), the words sent and the post's time; nothing of ours is
  * sent before that time, so a post with the same words from before it is never taken as ours.
+ * `sentAfter` is the database's time to the millisecond; a network whose times are coarser (whole seconds) or whose
+ * clock runs behind allows a few seconds before it, said in its own `rules.ts`, never more than a minute.
  */
 export interface PostLookup {
   postKey: string;

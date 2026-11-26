@@ -5,6 +5,7 @@ import type { Database, SocialAccountRow } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
+import { placeChecker } from './networks/schedule-checks.js';
 import { adoptTestPosts, connect, disconnect, list, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
@@ -224,8 +225,9 @@ export class SocialAccountsController {
     const notFound = () => new NotFoundException("Builtiz couldn't find this social account, or it is not connected. Nothing was changed.");
     if (!UUID.test(id)) throw notFound();
     const accountId = currentAccount(request);
-    const result = await adoptTestPosts(this.db, this.queue, accountId, id.toLowerCase());
+    const result = await adoptTestPosts(this.db, this.queue, accountId, id.toLowerCase(), placeChecker(this.networks));
     if (result.kind === 'not_found') throw notFound();
+    if (result.kind === 'refused') throw new BadRequestException(`${result.reason} Nothing was moved.`);
     // Undo carries the posts this move took, sealed (encrypted and bound to this account and social account), so
     // Undo can only ever put back what the move took, and only for 2 minutes.
     const keys = this.networks.keys;

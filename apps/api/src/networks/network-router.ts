@@ -1,6 +1,6 @@
 import { SignInEnded, type AppContext, type Connector, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
-import { heldNetworks, posts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { heldNetworks, posts, publishAttempts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { SendError } from '../http-client.js';
 import type { NetworkAdapter } from '../publisher.js';
 import { contextFor } from './server-apps.js';
@@ -121,7 +121,13 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // An earlier try may have reached the network (a send that was put back after a limit, a run that was
       // lost). Where the network can say, by the key or by the words, ask before sending: a post that is already
       // there is never sent again.
-      if (post.attempts > 1 && connector.rules.check !== 'none') {
+      // Only a try that was armed can have reached the network: one that stopped before sending sent nothing, so a
+      // read (paid on X) would learn nothing.
+      const armedBefore =
+        post.attempts > 1 && connector.rules.check !== 'none'
+          ? (await db.select({ id: publishAttempts.id }).from(publishAttempts).where(and(eq(publishAttempts.postId, post.id), isNotNull(publishAttempts.armedAt))).limit(1)).length > 0
+          : false;
+      if (armedBefore) {
         let found;
         try {
           found = await connector.findPost(ctx, { postKey, text: post.text, sentAfter: post.publishAt });

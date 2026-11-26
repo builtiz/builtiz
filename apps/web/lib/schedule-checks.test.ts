@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leftOutSentence, placesToCheck, usesWords } from './schedule-checks';
+import { checkKey, leftOutSentence, placesToCheck, usesWords } from './schedule-checks';
 
 describe('the check before Schedule', () => {
   it('asks only about connected accounts on a network that counts, with the words each would post', () => {
@@ -16,5 +16,16 @@ describe('the check before Schedule', () => {
     expect(leftOutSentence('x', { problem: 'allowance_used', until: null })).toBe("This month's X link posts are used, so this will not post there. Take the link out, or schedule it for next month.");
     expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' })).toBe('This X account has no posts left for that day, so this will not post there. Choose another day.');
     expect(usesWords({ kind: 'link_posts', used: 1, of: 25 })).toBe('Uses 1 of your 25 link posts this month.');
+  });
+
+  it('asks again when the day or time in the bar changes, and not for the same ask', () => {
+    const places = [{ socialAccountId: 'x1', text: 'hi' }];
+    const today = Date.parse('2026-11-26T09:00:00Z');
+    const tomorrow = Date.parse('2026-11-27T09:00:00Z');
+    expect(checkKey('d1', places, today)).toBe(checkKey('d1', places, today + 10_000));
+    expect(checkKey('d1', places, today)).not.toBe(checkKey('d1', places, tomorrow));
+    expect(checkKey('d1', [{ socialAccountId: 'x1', text: 'hi there' }], today)).not.toBe(checkKey('d1', places, today));
+    expect(checkKey(null, places, today)).toBeNull();
+    expect(checkKey('d1', [], today)).toBeNull();
   });
 });

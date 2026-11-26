@@ -40,6 +40,8 @@ export interface NetworkRules {
    * `person`: the network gives no way to renew it, so it ends on a known date and the person signs in again.
    */
   renewal: 'builtiz' | 'person';
+  /** For `renewal: 'person'`: how many days a sign-in lasts before the person signs in again (LinkedIn's 60). */
+  signInDays?: number;
   /** Where the signed-in person sees their own recent posts, for a network Builtiz cannot ask (`check: 'none'`). */
   ownPosts?: string;
   /**

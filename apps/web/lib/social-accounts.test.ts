@@ -22,6 +22,7 @@ import {
   postsAtDisconnect,
   problemWords,
   rowNote,
+  disconnectTip,
   rowWords,
   scheduledFor,
   shownHandle,
@@ -471,5 +472,14 @@ describe('a post waiting on Builtiz\'s own account at its network', () => {
     expect(waitsForNetwork(post)).toBe(true);
     expect(rowNote(post)).toBe('Waiting on X');
     expect(postLine({ ...post, publishAt: '2026-11-26T10:00:00Z', url: null } as never).words).toBe("Waiting on X. Builtiz can't post on X right now and is fixing it. This posts once it can.");
+  });
+});
+
+describe('where Builtiz can be removed on a network too', () => {
+  it('names LinkedIn\'s own page, says Reconnect for an app password, and points to the allowed apps elsewhere', () => {
+    expect(disconnectTip('linkedin')).toContain('"Permitted services"');
+    expect(disconnectTip('bluesky')).toBe('If you only need a new app password, use Reconnect.');
+    expect(disconnectTip('x')).toBe("Builtiz deletes its sign-in here. To remove Builtiz on X too, look for the apps you allowed in X's settings.");
+    expect(disconnectTip('mastodon')).toBe("Builtiz deletes its sign-in here. To remove Builtiz on Mastodon too, look for the apps you allowed in Mastodon's settings.");
   });
 });

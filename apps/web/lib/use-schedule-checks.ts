@@ -3,6 +3,7 @@
 import type { PlaceCheck } from '@builtiz/contracts';
 import { useEffect, useState } from 'react';
 import { checkPlaces } from './drafts-api';
+import { checkKey } from './schedule-checks';
 
 /** How long typing must stop before the API is asked again. */
 const ASK_AFTER_MS = 700;
@@ -14,9 +15,7 @@ const ASK_AFTER_MS = 700;
  */
 export function useScheduleChecks(input: { draftId: string | null; places: ReadonlyArray<{ socialAccountId: string; text: string }>; publishAt: number; owner: string | null }): ReadonlyMap<string, PlaceCheck> {
   const [answers, setAnswers] = useState<ReadonlyMap<string, PlaceCheck>>(new Map());
-  // One key per ask: the same places, words and day are never asked twice in a row.
-  const day = Math.floor(input.publishAt / 86_400_000);
-  const key = input.draftId && input.places.length > 0 ? JSON.stringify([input.draftId, input.places, day]) : null;
+  const key = checkKey(input.draftId, input.places, input.publishAt);
   useEffect(() => {
     if (!key || !input.draftId) {
       setAnswers((now) => (now.size === 0 ? now : new Map()));

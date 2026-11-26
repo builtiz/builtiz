@@ -14,6 +14,7 @@ import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, social
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
+import { overCount, type CheckPlace } from './schedule-checks.js';
 import { contextFor } from './server-apps.js';
 
 /**
@@ -450,10 +451,15 @@ export async function adoptTestPosts(
   queue: Pick<Queue, 'schedulePublish'>,
   accountId: string,
   id: string,
-): Promise<{ kind: 'done'; moved: number; postIds: string[] } | { kind: 'not_found' }> {
+  /** A network's own count of an account's posts (X): the moved posts must fit it, or none moves. */
+  check?: CheckPlace,
+): Promise<{ kind: 'done'; moved: number; postIds: string[] } | { kind: 'not_found' } | { kind: 'refused'; reason: string }> {
   const account = await readConnected(db, accountId, id);
   if (!account) return { kind: 'not_found' };
-  return inTransaction(db, async ({ db: tx, executor }) => {
+  const refused = new Error('over the network count');
+  let reason = '';
+  try {
+    return await inTransaction(db, async ({ db: tx, executor }) => {
     const moved = await tx
       .update(posts)
       .set({ socialAccountId: account.id, network: account.network })
@@ -467,13 +473,22 @@ export async function adoptTestPosts(
         ),
       )
       .returning({ id: posts.id, draftId: posts.draftId, at: sql<Date>`greatest(${posts.publishAt}, ${posts.notBefore})` });
+    const over = await overCount(tx, check, moved.map((post) => post.id));
+    if (over) {
+      reason = over;
+      throw refused;
+    }
     for (const post of moved) await queue.schedulePublish(post.id, account.id, new Date(post.at), executor);
     // Each draft moved now goes to this account, as if the person had chosen it.
     if (moved.length > 0) {
       await tx.insert(draftSocialAccounts).values(moved.map((post) => ({ draftId: post.draftId, socialAccountId: account.id }))).onConflictDoNothing();
     }
     return { kind: 'done' as const, moved: moved.length, postIds: moved.map((post) => post.id) };
-  });
+    });
+  } catch (error) {
+    if (error === refused) return { kind: 'refused', reason };
+    throw error;
+  }
 }
 
 /**

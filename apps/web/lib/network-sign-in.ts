@@ -24,10 +24,10 @@ export function signsInOnItsPage(network: PostNetwork): boolean {
 
 /** One line beside Connect, before the person leaves Builtiz: what Builtiz may do, and when they sign in again. */
 export function beforeLeaving(network: PostNetwork): string {
-  const { name, beforeLeaving: broad, renewal } = RULES[network];
+  const { name, beforeLeaving: broad, renewal, signInDays } = RULES[network];
   // A network that words its posting permission broadly for every app (LinkedIn) says so before its page does.
   const first = broad ? `${broad} ` : '';
-  const again = renewal === 'person' ? ` ${name} asks you to sign in again every 60 days.` : '';
+  const again = renewal === 'person' ? ` ${name} asks you to sign in again every ${signInDays ?? 60} days.` : '';
   return `${first}Builtiz posts only what you schedule, and reads your name and picture.${again}`;
 }
 

@@ -26,3 +26,12 @@ export function leftOutSentence(network: SocialNetwork, leftOut: NonNullable<Pla
 export function usesWords(uses: NonNullable<PlaceCheck['uses']>): string {
   return `Uses ${uses.used} of your ${uses.of} link posts this month.`;
 }
+
+/**
+ * What one ask is about: the draft, the places with their words, and the minute the bar shows. A change to any asks
+ * again (once typing stops); the same ask is never sent twice in a row. Null when there is nothing to ask.
+ */
+export function checkKey(draftId: string | null, places: ReadonlyArray<{ socialAccountId: string; text: string }>, publishAt: number): string | null {
+  if (!draftId || places.length === 0) return null;
+  return JSON.stringify([draftId, places, Math.floor(publishAt / 60_000)]);
+}

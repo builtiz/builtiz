@@ -1,5 +1,5 @@
-import type { ScheduleCheck } from '@builtiz/connectors';
-import { posts, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
+import { RULES, type ScheduleCheck } from '@builtiz/connectors';
+import { posts, socialAccounts, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import { and, asc, eq, gte, isNotNull, ne, notInArray, sql } from 'drizzle-orm';
 import { asNetworkAccount, type Networks } from './social-accounts.js';
 
@@ -37,4 +37,34 @@ export function placeChecker(networks: Networks): CheckPlace {
           .limit(READ_MAX),
     });
   };
+}
+
+/** Why a network leaves an account out before Schedule, as the API says it: what happened, and what to do. */
+export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>): { reason: string; more: string } {
+  const name = RULES[network].name;
+  if (check.problem === 'allowance_used') return { reason: `This month's ${name} link posts are used.`, more: `Take the link out to post it on ${name}, or schedule it for next month.` };
+  return { reason: `This ${name} account has no posts left for that day.`, more: 'Choose another day.' };
+}
+
+/**
+ * After a change to waiting posts (a new time, new words, a post brought back, test posts moved onto an account):
+ * each is asked again, in the same transaction, on an account whose network counts its posts (X). Answers the
+ * sentence for the first that no longer fits, so the caller undoes the whole change; undefined when all fit.
+ */
+export async function overCount(tx: TxDatabase, check: CheckPlace | undefined, postIds: readonly string[]): Promise<string | undefined> {
+  if (!check) return undefined;
+  for (const id of postIds) {
+    const [row] = await tx
+      .select({ place: socialAccounts, text: posts.text, publishAt: posts.publishAt, draftId: posts.draftId })
+      .from(posts)
+      .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
+      .where(eq(posts.id, id));
+    if (!row) continue;
+    const answer = await check(tx, { place: row.place, text: row.text, publishAt: row.publishAt, draftId: row.draftId, lock: true });
+    if (answer.kind === 'left_out') {
+      const { reason, more } = leftOutReason(row.place.network, answer);
+      return `${reason} ${more}`;
+    }
+  }
+  return undefined;
 }
