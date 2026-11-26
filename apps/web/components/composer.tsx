@@ -511,13 +511,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       }
       await targets.choice.flush();
       const shown = only ? [only] : shownTargets.current;
+      // Read with `shown`, before any wait: an answer arriving during the press must not pair old answers with a new time.
+      const checkedAt = checksAtRef.current;
       const read = await socialAccountsRead();
       if (!read) return now ? ACCOUNTS_NOT_READ_NOW : ACCOUNTS_NOT_READ;
       const readConnected = connectedOf(read.accounts).length;
       const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checksAtRef.current), connected: readConnected });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
