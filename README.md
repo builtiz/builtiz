@@ -45,6 +45,10 @@ X, Mastodon and Threads are on their way: each is offered once its connector is 
 - **Mastodon** needs nothing: Builtiz registers itself on each person's server the first time someone from it connects.
 - **Threads** will need a Meta app of your own with Threads added (`THREADS_APP_ID`, `THREADS_APP_SECRET`). Until Meta reviews it, only the people you add as its testers can connect, which is enough to post for yourself.
 
+### Public pages
+
+The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_HOST`, builtiz.com), with the app on another (app.builtiz.com). Leave `SITE_HOST` unset on your copy: it is then the app alone, and the pages never answer.
+
 ## Layout
 
 - `apps/web`: web app (Next.js)

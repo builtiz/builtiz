@@ -5,6 +5,7 @@ import { NetworkReturn } from '@/components/network-return';
 import { ReconnectBanner } from '@/components/reconnect-banner';
 import { SessionGate } from '@/components/session-gate';
 import { SideMenu } from '@/components/side-menu';
+import { AppToaster } from '@/components/app-toaster';
 
 /** The frame of every place in the app: the menu, and the place beside it. The sign-in screens have no menu. */
 export default function AppLayout({ children }: { children: ReactNode }) {
@@ -27,6 +28,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         {/* The one connect form: it opens over the place the person is in, and loads its code only then. */}
         <ConnectDialogHost />
         <LeavingAnnouncer />
+        <AppToaster />
       </div>
     </SessionGate>
   );

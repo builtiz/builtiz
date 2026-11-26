@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Schibsted_Grotesk } from 'next/font/google';
 import type { ReactNode } from 'react';
-import { Toaster } from '../components/ui/sonner';
 import './globals.css';
 
 // Served from the app's own address, so no browser calls a font service.
@@ -9,7 +8,7 @@ const font = Schibsted_Grotesk({ subsets: ['latin'], display: 'swap', variable: 
 
 export const metadata: Metadata = {
   title: { default: 'Builtiz', template: '%s, Builtiz' },
-  description: 'The marketing platform for solo builders.',
+  description: 'Write a post once. Builtiz shows how it fits each network and posts it at the time you choose.',
 };
 
 export const viewport: Viewport = {
@@ -28,9 +27,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Skip to the page
         </a>
         {children}
-        {/* No focus shortcut (docs/design-system.md): a message is reached with Tab at the end of the page, its Undo
-            also with Command or Control with Z, and a post's Undo is in its own "…" menu while the message shows. */}
-        <Toaster hotkey={[]} containerAriaLabel="Messages" />
       </body>
     </html>
   );

@@ -1,4 +1,7 @@
 import type { NextConfig } from 'next';
+import { PHASE_PRODUCTION_BUILD } from 'next/constants';
+import { phaseFrom, phaseMismatch } from './lib/site-phase';
+import { readSiteSettings } from './lib/site-host';
 
 const config: NextConfig = {
   reactStrictMode: true,
@@ -8,4 +11,44 @@ const config: NextConfig = {
   transpilePackages: ['@builtiz/contracts', '@builtiz/connectors'],
 };
 
-export default config;
+/**
+ * Before a build of a copy with public pages (`SITE_HOST` set), checks what the pages will say: the site's phase
+ * comes from `SIGNUPS`, and the API must agree, so a page can never offer a trial while the API takes no accounts.
+ * A copy without `SITE_HOST` (a self-hosted copy, CI) has no pages and skips the check.
+ */
+async function checkSite(): Promise<void> {
+  const site = readSiteSettings(process.env);
+  if (!site.siteHost) return;
+  const phase = phaseFrom(process.env.SIGNUPS);
+
+  const api = process.env.API_URL;
+  if (!api) throw new Error('API_URL must be set when SITE_HOST is set: the build asks the API whether it takes new accounts.');
+  const headers: Record<string, string> = {};
+  if (process.env.PROXY_SECRET) headers['x-builtiz-proxy-secret'] = process.env.PROXY_SECRET;
+  let signUps: unknown;
+  // The API and the web app deploy together, so the API may be restarting: ask 3 times, 10 seconds apart.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(new URL('/api/sign-in-options', api), { headers, signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) throw new Error(`it answered ${response.status}`);
+      signUps = ((await response.json()) as { signUps?: unknown }).signUps;
+      break;
+    } catch (error) {
+      if (attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, 10_000));
+        continue;
+      }
+      throw new Error(`The build could not ask the API at ${api} whether it takes new accounts (${(error as Error).message}). The public pages are not built without that answer.`);
+    }
+  }
+  if (signUps !== 'open' && signUps !== 'set_up' && signUps !== 'closed') {
+    throw new Error('The API answered sign-in-options without a known signUps value, so the public pages are not built.');
+  }
+  const mismatch = phaseMismatch(phase, signUps);
+  if (mismatch) throw mismatch;
+}
+
+export default async function nextConfig(phase: string): Promise<NextConfig> {
+  if (phase === PHASE_PRODUCTION_BUILD) await checkSite();
+  return config;
+}
