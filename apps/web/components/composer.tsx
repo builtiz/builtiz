@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { UNDO_SECONDS, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
-import { RULES } from '@builtiz/connectors/rules';
+import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { Button } from '@/components/ui/button';
@@ -837,7 +837,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       lastOn.current = next.last;
       setDock(null);
       chooseWithUndo(next.chosen, withoutWords(rail));
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"]')?.focus());
+      // To the marks; with one network there are none: to its first account.
+      requestAnimationFrame(() => (document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"]') ?? document.querySelector<HTMLElement>('[role="group"][aria-label="Post to"] button'))?.focus());
     },
     onAccount,
     // In the phone layout a fix works on the words: the sheet shuts so they show, with the keyboard in them.
@@ -1019,8 +1020,23 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const previewProblem = (one: (typeof rail)[number]) => (
     <div className="flex flex-col gap-1.5 text-xs">
       <p className="text-not-posted-foreground">{one.problem?.sentence}</p>
+      {/* Some of its accounts are left out, the others still post: the same one-press fix as the left-out list. */}
+      {one.problem && one.problem.accounts.length < one.on ? (
+        <div>
+          <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={railActions.onPostWithout}>
+            {leftOutHeading(one.problem.accounts.length).button}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
+  /** The link card's limit: the accounts of the network that get the post, else (all left out) every one pressed, as the rail counts. */
+  const cardLimit = (network: PostNetwork) => {
+    const out = rail.find((one) => one.network === network)?.problem?.accounts ?? [];
+    const mine = pressed.filter((account) => account.network === network);
+    const goes = mine.filter((account) => !out.includes(account.id));
+    return limitsOf(goes.length > 0 ? goes : mine)[network];
+  };
   const previewPane = (
     <PostPreviews
       items={previews}
@@ -1030,7 +1046,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       onChoose={solo ? null : () => (phone ? openRailSheet(null) : setRailMode('choose'))}
       problem={previewProblem}
       solo={solo}
-      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={limitsOf(pressed.filter((account) => !rail.find((one) => one.network === network)?.problem?.accounts.includes(account.id)))[network]} />}
+      extra={(network) => <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={cardLimit(network)} />}
     />
   );
 

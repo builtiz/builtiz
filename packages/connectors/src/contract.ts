@@ -217,8 +217,8 @@ export const ALLOWANCE_KINDS = ['link_posts'] as const;
 export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 
 /**
- * A network's answer before Schedule. `fits`, with what it uses of an allowance when it uses one ("Uses 1 of your
- * 25 X posts with links this month"); or `left_out`, with why, and when it fits again where that is known.
+ * A network's answer before Schedule. `fits`, with what it uses of an allowance when it uses one ("This is post 1
+ * of your 25 X posts with links this month."); or `left_out`, with why, and when it fits again where that is known.
  */
 export type ScheduleCheck =
   | { kind: 'fits'; uses?: { kind: AllowanceKind; used: number; of: number } | undefined }

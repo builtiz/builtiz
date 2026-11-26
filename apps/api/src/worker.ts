@@ -4,7 +4,7 @@ import { requireEnv } from './config.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
-import { networkRouter } from './networks/network-router.js';
+import { networkRouter, ownerTold } from './networks/network-router.js';
 import { loadNetworks } from './networks/networks.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
@@ -94,6 +94,8 @@ async function main(): Promise<void> {
     console.log(`[worker] ${signal} received, finishing posts in flight`);
     stopHeartbeat();
     await queue.stop();
+    // An email to the owner about a hold, sent beside its post: finished before the database closes, or its claim is kept and no email ever goes.
+    await ownerTold();
     await pool.end();
     process.exit(0);
   };

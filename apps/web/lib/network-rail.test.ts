@@ -303,6 +303,16 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(withoutWords(marks)).toBe('This post will not go to @sam@small.example.');
   });
 
+  it('two accounts left out for reasons of their own: each says its own, and the tag is of the first', () => {
+    const LATE = { ...acc('late', 'mastodon', { handle: 'lee@big.example' }), textMax: 1000, leftOut: '@lee@big.example has no Mastodon posts left for that day, so this will not post there. Choose another day.' };
+    const marks = rail(['small', 'late', 'big'], 'x'.repeat(629), {}, [], [BIG, SMALL, LATE, LI]);
+    const mastodon = marks.find((one) => one.network === 'mastodon')!;
+    expect(mastodon.problem!.accounts).toEqual(['small', 'late']);
+    expect(mastodon.problem!.sentence).toBe('@sam@small.example on Mastodon is 129 characters over, so this will not post there. @lee@big.example has no Mastodon posts left for that day, so this will not post there. Choose another day.');
+    expect(mastodon.problem!.by).toBe(129);
+    expect(countLine(marks)).toEqual({ line: '@maya@big.example on Mastodon', leftOut: 2 });
+  });
+
   it('a network that takes one account per post: All and its mark turn on one account, and All is not offered again', () => {
     const marks = rail(['li'], 'hi', {}, [], MANY);
     const all = chooseAll(['li'], marks);

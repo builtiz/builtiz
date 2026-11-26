@@ -65,7 +65,10 @@ export function shortestNamed(accounts: ReadonlyArray<{ network: PostNetwork; te
     const mine = accounts.filter((account) => account.network === network);
     const limits = mine.map((account) => account.textMax ?? RULES[network].text.max);
     if (new Set(limits).size < 2) continue;
-    named[network] = shownName(mine[limits.indexOf(Math.min(...limits))]!);
+    const shortest = Math.min(...limits);
+    // Two accounts share the shortest limit: said of the network, since both are as far over.
+    if (limits.filter((limit) => limit === shortest).length > 1) continue;
+    named[network] = shownName(mine[limits.indexOf(shortest)]!);
   }
   return named;
 }
@@ -256,7 +259,7 @@ export function limitLine(list: readonly Counter[], tab: WordsTab, named: Partia
   const over = overs.length === 0 ? null : overs.length === 1 ? `${number(overs[0]!.over)} over ${where(overs[0]!.network)}` : `Too long for ${overs.length} networks`;
   const fits = list.filter((counter) => !counter.own && counter.over === 0).sort((a, b) => a.limit - a.used - (b.limit - b.used));
   const first = fits[0];
-  const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${RULES[first.network].name} is the shortest` : ` ${where(first.network)}`}` : null;
+  const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${named[first.network] ?? RULES[first.network].name} is the shortest` : ` ${where(first.network)}`}` : null;
   return { over, fit, quiet: null };
 }
 

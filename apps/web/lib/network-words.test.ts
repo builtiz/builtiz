@@ -196,5 +196,10 @@ describe('two servers with different limits', () => {
     expect(limitLine(list, 'shared', named).over).toBe('141 over for @sam@small.example');
     // One limit for all: said of the network, as before.
     expect(shortestNamed([accounts[0]!])).toEqual({});
+    // Two accounts share the shortest limit: said of the network.
+    expect(shortestNamed([...accounts, { network: 'mastodon' as const, textMax: 500, handle: 'lee@small.example' }])).toEqual({});
+    // With another network chosen, "is the shortest" names the account too.
+    const two = counters(['mastodon', 'linkedin'], { text: 'hi', versions: {} }, limitsOf(accounts));
+    expect(limitLine(two, 'shared', named).fit).toBe('498 left · @sam@small.example is the shortest');
   });
 });

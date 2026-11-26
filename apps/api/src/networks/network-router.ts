@@ -58,7 +58,7 @@ async function holdNetwork(db: Database, networks: Networks, network: SocialAcco
     const late = new Promise<boolean>((resolve) => {
       timer = setTimeout(() => resolve(false), OWNER_EMAIL_WAIT_MS);
     });
-    const sent = await Promise.race([onHeld(network, detail).catch(() => false), late]);
+    const sent = await Promise.race([Promise.resolve().then(() => onHeld(network, detail)).catch(() => false), late]);
     clearTimeout(timer);
     if (!sent) await db.update(heldNetworks).set({ ownerToldAt: null }).where(and(eq(heldNetworks.network, network), eq(heldNetworks.ownerToldAt, toldAt)));
   })().catch((error: unknown) => console.error(`[networks] telling the owner about ${network} failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));
