@@ -54,11 +54,11 @@ describe('hostPlan on the site host', () => {
     expect(plan('builtiz.com', '/api/auth/callback/google', '?code=1')).toEqual({ kind: 'rewrite', path: '/site/api/auth/callback/google', search: '?code=1' });
   });
 
-  it('passes on no call to the API while the email list is closed (no privacy page yet)', () => {
+  it('passes on no call to the API while the email list is closed (no privacy page)', () => {
     expect(siteApiPaths(false)).toEqual([]);
     expect(plan('builtiz.com', '/api/early-access', '', SITE, false)).toEqual({ kind: 'rewrite', path: '/site/api/early-access', search: '' });
-    // Today the site has no privacy page, so the list is closed by default.
-    expect(hostPlan({ ...SITE, host: 'builtiz.com', pathname: '/api/early-access', search: '' })).toEqual({ kind: 'rewrite', path: '/site/api/early-access', search: '' });
+    // The privacy page exists (26 Nov 2026), so by default the site passes on its one call.
+    expect(hostPlan({ ...SITE, host: 'builtiz.com', pathname: '/api/early-access', search: '' })).toEqual({ kind: 'next', noindex: false });
   });
 
   it('gives an unknown address the site not-found, inside the site', () => {

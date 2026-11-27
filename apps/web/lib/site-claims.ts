@@ -116,3 +116,12 @@ export function soonAnswer(soon: string[]): string | null {
 
 /** Where people write to Builtiz. Said only on the hosted copy's public pages. */
 export const CONTACT_EMAIL = 'hello@builtiz.com';
+
+/** Where people write about their data: the privacy policy, deletion requests and their rights. */
+export const PRIVACY_EMAIL = 'privacy@builtiz.com';
+
+/**
+ * The ways to sign in on the hosted copy besides email and password, as the privacy policy names them. Read from
+ * the hosted API's sign-in options (26 Nov 2026: Google and GitHub). A way added there is added here too.
+ */
+export const HOSTED_SIGN_IN = ['Google', 'GitHub'] as const;

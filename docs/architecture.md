@@ -416,7 +416,7 @@ Decided 25 Nov 2026: one web app, split by host. `apps/web/proxy.ts` (Next 16's 
 | `SITE_HOST` unset (a self-hosted copy, CI, local) | The app, as before. `/site` and anything under it: not found |
 | On `SITE_HOST` (builtiz.com), a public page | Read inside the inner address `/site` (`app/(site)/site/…`), so `/` is the site's home and the app's Write keeps `/` on its own host |
 | On `SITE_HOST`, an app route (`APP_ROUTES`: calendar, sign-in, drafts…) | 308 to the same path and query on `APP_URL` (app.builtiz.com). The target comes only from the setting, never from the request |
-| On `SITE_HOST`, `/api/early-access` (`siteApiPaths()`, by its exact address) | Passed to the web app's API proxy, as on the app's host: the site's one call ("Email me at launch"). Only once the privacy page exists (`emailListOpen()`); until then it gets the site's not-found |
+| On `SITE_HOST`, `/api/early-access` (`siteApiPaths()`, by its exact address) | Passed to the web app's API proxy, as on the app's host: the site's one call ("Email me at launch"). Only while the privacy page exists (`emailListOpen()`, open since 26 Nov); without it, the site's not-found |
 | On `SITE_HOST`, any other `/api/…` or any other address | The site's own not-found, 404. No other call reaches the API from the site host |
 | `www.` before `SITE_HOST` | 308 to the same path on `SITE_HOST`: www never serves the app, even if the platform does not redirect it |
 | Any other host while `SITE_HOST` is set (app.builtiz.com, the vercel.app address, previews) | The app, with `x-robots-tag: noindex`. `/site`: not found |
@@ -434,7 +434,7 @@ Measured 25 Nov on a production build: the rule costs about 0.24 µs a request; 
 
 ### Email me at launch (26 Nov 2026)
 
-**Closed until the privacy page exists** (decided 25 Nov, held to 26 Nov when the site went live): `emailListOpen()` in `apps/web/lib/site-pages.ts` is true only once `SITE_PAGES` holds `/privacy`. Until then the home page shows no form, the bar shows no "Email me at launch", and the proxy passes on no `POST /api/early-access` on either host (`lib/proxy-rules.ts`, `lib/site-host.ts`); the API refuses calls that do not come through the proxy (its secret). The API route and its tables are built and wait. Pull request 2 opens the list by adding the privacy page.
+**Open since the privacy page (26 Nov 2026).** `emailListOpen()` in `apps/web/lib/site-pages.ts` is true only while `SITE_PAGES` holds `/privacy` (decided 25 Nov: no address is kept before people can read what is done with it). Pull request 2 added the page, so the home page shows the form, the bar shows "Email me at launch", and the proxy passes on `POST /api/early-access` on the site host (`lib/proxy-rules.ts`, `lib/site-host.ts`). Taking the privacy page out of `SITE_PAGES` closes all three again. The consent sentence beside the field links the privacy page.
 
 Before launch the landing page's form keeps an email address, and nothing else, for the one launch email.
 
@@ -444,6 +444,18 @@ Before launch the landing page's form keeps an email address, and nothing else, 
 | `early_access_limits` | `key` (an HMAC of the caller's address keyed with the API's `BETTER_AUTH_SECRET`, so a copy of the table alone gives no address back; IPv6 counted by its /64; or `all`), `window_started_at`, `attempts`. One upsert per key counts a try or starts the hour again, so tries sent at once are counted exactly; rows older than 2 hours are deleted on every try, a refused one too |
 
 `POST /api/early-access {email}`: open (`OPEN_PATHS`), still behind the proxy's secret on the hosted copy. Every try counts toward the caller's 10 an hour, a refused one too (`x-builtiz-client-ip`, which the API trusts only from the proxy; with `TRUSTED_PROXY_HOPS` unset on the web app every visitor shares one address, so it must be 1 on the hosted copy). Only a well-formed address counts toward everyone's 1,000 an hour, so junk cannot close the list for all. Past either, 429 with a sentence and `retry-after`. An address that is not one: 400, "Check this email address. Nothing was saved." Otherwise 200 `{saved: true}`, the same whether or not the address was already on the list. The page checks the address with the same function first (`earlyAccessEmail` in the contracts). No email is sent yet: the launch email must carry `MAIL_POSTAL_ADDRESS` in its footer and is not sent while it is empty.
+
+### The legal pages (26 Nov 2026)
+
+`/privacy`, `/data-deletion`, `/terms` and `/refunds` on the site host (`app/(site)/site/<page>`), static, built from `LegalPage` (`components/site/legal-page.tsx`). Each sentence says what is true on the hosted copy today: a network's lines show only while it is `live` in `HOSTED_NETWORKS`, the ways to sign in come from `HOSTED_SIGN_IN`, and Paddle's lines only once `FEATURES.billing` is on (all in `lib/site-claims.ts`). The governing-law section of the terms is the one place the country is named. The create-account screen links the terms and the privacy policy on the site host when `SITE_HOST` is set (none on a self-hosted copy). `pnpm check:copy` reads these pages with the key `site.legal.page`, where the names of the services Builtiz runs on are allowed.
+
+### Deleting an account (26 Nov 2026)
+
+`apps/api/src/delete-account.ts`, run by hand as `delete-account` until in-app delete exists (runbook: `docs/account-deletion.md`). One transaction locks the account's posts (`for update`), refuses while one is `publishing` (a claim the worker has made waits for, or is waited on by, the lock, so a post is never deleted under a send and nothing posts after), reads the stored network sign-ins, deletes the account (the cascade takes drafts, posts, social accounts and their sign-ins, saved choices, sign-in starts and memberships), its people (devices, sign-in methods, and reset links, which keep the person's id as their value), and the address on `early_access_signups`, then logs the account. After the commit each network is asked to end its sign-in (`signOutAtNetwork`, shared with Disconnect). Without `--confirm` the same transaction runs and rolls back. `--again` deletes every logged account a restore brought back. Queued jobs for a deleted post are left; they hold only its id and find nothing to claim.
+
+| Table | What it holds |
+|---|---|
+| `deleted_accounts` | `account_id` (the key; no link to `accounts`, since that row is gone), `deleted_at`. Nothing else about the person. Row-level security on. Read by `delete-account --again` after a restore |
 
 The landing page's demo runs in the browser on the composer's rules (`lib/site-demo.ts`): nothing typed is sent or kept, and it makes no request.
 

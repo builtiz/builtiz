@@ -116,7 +116,13 @@ export function SignInScreen() {
   );
 }
 
-export function CreateAccountScreen() {
+/** Where the public legal pages are, on a copy that has them (the hosted copy's site host); none on a self-hosted copy. */
+export interface LegalLinks {
+  terms: string;
+  privacy: string;
+}
+
+export function CreateAccountScreen({ legal = null }: { legal?: LegalLinks | null }) {
   const router = useRouter();
   const options = useSignInOptions();
   const [problem, setProblem] = useState<string | null>(null);
@@ -188,6 +194,19 @@ export function CreateAccountScreen() {
           Create account
         </MainButton>
       </form>
+      {legal ? (
+        <p className="text-center text-body text-ink-secondary">
+          By creating an account, you agree to the{' '}
+          <a href={legal.terms} className={quietLink} data-slot="quiet-link">
+            Terms of service
+          </a>{' '}
+          and the{' '}
+          <a href={legal.privacy} className={quietLink} data-slot="quiet-link">
+            Privacy policy
+          </a>
+          .
+        </p>
+      ) : null}
       {options.signUps === 'open' ? (
         <p className="text-center text-body text-ink-secondary">
           Have an account?{' '}

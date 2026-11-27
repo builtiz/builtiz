@@ -1,0 +1,163 @@
+import type { Metadata } from 'next';
+import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
+import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
+
+/**
+ * The terms of service (builtiz.com/terms), drafted 26 Nov 2026 under the 25 Nov decisions: no personal name, Indian
+ * law (the governing-law section is the only place the country is named), and Paddle's reseller lines only once
+ * plans can be paid for (`FEATURES.billing`). If Paddle's review asks for the legal name, it comes from a server
+ * setting, never from the repo.
+ */
+export const metadata: Metadata = {
+  title: 'Terms of service',
+  description: 'The agreement between you and Builtiz: your account, your posts, the networks, payment, and ending it.',
+  alternates: { canonical: '/terms' },
+};
+
+export default function TermsPage() {
+  const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
+
+  const sections: LegalSection[] = [
+    {
+      id: 'agreement',
+      title: 'This agreement',
+      body: (
+        <>
+          <P>These terms are the agreement between you and Builtiz, for builtiz.com and app.builtiz.com. When you create an account, you agree to them.</P>
+          <P>
+            The <A href="/privacy">privacy policy</A> says what Builtiz does with your data. The <A href="/refunds">refund policy</A> says when you get your
+            money back.
+          </P>
+        </>
+      ),
+    },
+    {
+      id: 'account',
+      title: 'Your account',
+      body: (
+        <List>
+          <li>You must be 18 or over.</li>
+          <li>An account is for one person. Keep your password and sign-ins to yourself.</li>
+          <li>Give a real email address, so Builtiz can reach you about your account and your posts.</li>
+          <li>You are responsible for what is done with your account. Tell Builtiz at once if someone else uses it.</li>
+        </List>
+      ),
+    },
+    {
+      id: 'posts',
+      title: 'Your posts',
+      body: (
+        <>
+          <P>Your words are yours. Builtiz does not own what you write.</P>
+          <P>
+            You let Builtiz store your words, show them to you, and send them to the networks you choose. Builtiz does this only to run the service for you.
+          </P>
+          <P>Builtiz posts only what you schedule, or what you post with Post now. You are responsible for what you post.</P>
+        </>
+      ),
+    },
+    {
+      id: 'networks',
+      title: 'The networks',
+      body: (
+        <>
+          <P>Each network has its own rules. When Builtiz posts for you, you must follow that network's rules too.</P>
+          <P>
+            A network can refuse a post, limit how often you post, or end a sign-in. Builtiz does not control the networks, and is not part of any of them.
+          </P>
+        </>
+      ),
+    },
+    {
+      id: 'not-allowed',
+      title: 'What you may not do',
+      body: (
+        <List>
+          <li>Post spam, or post the same thing again and again to many people.</li>
+          <li>Post anything against the law, or that harms, threatens or deceives other people.</li>
+          <li>Pretend to be someone else.</li>
+          <li>Break a network's rules through Builtiz.</li>
+          <li>Try to reach another person's account or data.</li>
+          <li>Attack Builtiz, slow it down on purpose, or copy it with scripts.</li>
+          <li>Sell or share your access to Builtiz.</li>
+        </List>
+      ),
+    },
+    {
+      id: 'paying',
+      title: 'Paying for Builtiz',
+      body: FEATURES.billing ? (
+        <>
+          <P>Our order process is conducted by our online reseller Paddle.com. Paddle.com is the Merchant of Record for all our orders.</P>
+          <P>A plan is a subscription. It renews each month or each year, at the price shown before you pay, until you cancel.</P>
+          <P>
+            You can cancel at any time. You keep the plan until the end of the time you paid for. The <A href="/refunds">refund policy</A> says when you get
+            your money back.
+          </P>
+        </>
+      ) : (
+        <P>Builtiz has no paid plans yet. Before any plan costs money, these terms will say its price and how payment works.</P>
+      ),
+    },
+    {
+      id: 'ending',
+      title: 'Ending your account',
+      body: (
+        <>
+          <P>
+            You can delete your account at any time. <A href="/data-deletion">Delete your Builtiz data</A> says how.
+          </P>
+          <P>
+            Builtiz may pause or close an account that breaks these terms. It tells you why, unless the law does not allow it. If Builtiz closes for good, it
+            emails you at least 30 days before.
+          </P>
+        </>
+      ),
+    },
+    {
+      id: 'service',
+      title: 'What Builtiz promises',
+      body: (
+        <>
+          <P>
+            Builtiz tries to post every post once, at its time. Networks and the internet can fail, so Builtiz cannot promise that every post is posted on
+            time.
+          </P>
+          <P>Builtiz is offered as it is. It makes no promise that it fits every purpose, or that it never stops.</P>
+          <P>
+            Builtiz is not responsible for losses it could not foresee, such as lost profit or a lost chance. Builtiz's total liability is at most what you
+            paid it in the 12 months before the problem.
+          </P>
+          <P>Nothing here takes away a right the law gives you that cannot be taken away.</P>
+        </>
+      ),
+    },
+    {
+      id: 'changes',
+      title: 'Changes to these terms',
+      body: (
+        <P>
+          When these terms change, the date at the top changes. Before a change that matters to you, Builtiz emails you at least 30 days ahead. If you do
+          not agree, you can delete your account before the change starts.
+        </P>
+      ),
+    },
+    {
+      id: 'law',
+      title: 'Which law applies',
+      body: (
+        <P>
+          These terms are under the laws of India. The courts of India decide any dispute. If you are a consumer, you also keep the right to go to the courts
+          where you are.
+        </P>
+      ),
+    },
+    {
+      id: 'contact',
+      title: 'Contact',
+      body: <P>Write to {hello}.</P>,
+    },
+  ];
+
+  return <LegalPage title="Terms of service" effective="Effective November 26, 2026." sections={sections} />;
+}
