@@ -23,6 +23,7 @@ As of 28 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 2026-11-27 | (draft) Connect X and post to it, checked against a stand-in X: X's own count under the words (a link 23, Chinese, Japanese, Korean and emoji 2), the link-post allowance and the daily cap before Schedule, a lost reply found again by its words. Not offered until Builtiz's X app is set up. | (draft) |
 | 2026-11-28 | See Mastodon listed as live on the landing page: the live check passed on mastodon.social with the brand account (one direct post, the same key answered with the same post, read back by its words, deleted). | #49 |
 | 2026-11-28 | Connect a Mastodon account on any server by typing its address, and post to it once. The privacy policy and the deletion page cover Mastodon (what Builtiz keeps and reads, and how to remove Builtiz there). Built and checked against a stand-in; reviewed (a post that mentions someone on its own server is now found after a lost reply; the line before leaving says why Builtiz reads posts). The check against a real server passed the same day (#49). | #45 |
 | 2026-11-27 | Nothing new to use: the worker refuses to start when its `DATABASE_URL` is the transaction pooler (port 6543), with a sentence that says to give it the direct connection, never printing the address. On 20 Nov the hosted worker and API were found with each other's addresses. | #28 |

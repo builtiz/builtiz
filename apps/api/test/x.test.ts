@@ -1,0 +1,255 @@
+import { connectors as realConnectors } from '@builtiz/connectors';
+import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
+import { connectStarts, drafts, heldNetworks, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { guardedHttp } from '../src/networks/guarded-http.js';
+import { networkRouter, ownerTold } from '../src/networks/network-router.js';
+import { createNetworks } from '../src/networks/networks.js';
+import type { Networks } from '../src/networks/social-accounts.js';
+import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { describeConnector, type Harness } from './connector-suite.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+/** X, against a stand-in X: the person allows Builtiz on its page (PKCE), and a lost reply is found by its words. */
+async function xHarness(): Promise<Harness> {
+  const stand = await startXStandIn();
+  stand.addPerson('4242', 'builder', 'A builder');
+  const connector = realConnectors({ x: { clientId: stand.clientId, clientSecret: stand.clientSecret, authUrl: stand.url, apiUrl: stand.url } }).x;
+  const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() };
+  const returnTo = 'http://127.0.0.1:3551/api/social-accounts/x/return';
+  const { createHash } = await import('node:crypto');
+  return {
+    network: 'x',
+    connector,
+    async signIn() {
+      const verifier = 'suite-verifier-0123456789-0123456789-0123456789';
+      const page = await fetch(connector.signInAddress!({ state: 'suite-state-0123456789', returnTo, codeChallenge: createHash('sha256').update(verifier).digest('base64url') }), { redirect: 'manual' });
+      const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+      return connector.finishConnect!({ code, returnTo, codeVerifier: verifier }, base);
+    },
+    next: (...steps) => stand.next(...steps.map((step) => (step === 'unknown_unsent' ? 'error_unsent' : step === 'takedown' ? 'suspended' : step))),
+    expirePass: () => stand.expirePasses(),
+    endSignIn: () => stand.revokeAll(),
+    creates: () => stand.creates,
+    refreshes: () => stand.refreshes,
+    records: ({ text }) => stand.postsOf('4242', text),
+    close: () => stand.close(),
+  };
+}
+
+describeConnector('X', xHarness);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Through the API and the worker
+// ---------------------------------------------------------------------------------------------------------------
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let stand: XStandIn;
+let networks: Networks;
+let deps: PublisherDeps;
+
+describe('X through the API', () => {
+  beforeAll(async () => {
+    handle = await freshDb();
+    await forgetEveryone(handle);
+    queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+    stand = await startXStandIn();
+    stand.addPerson('1001', 'maya_builds', 'Maya Chen');
+    stand.addPerson('1002', 'sam_ships', 'Sam Lee');
+    networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, X_DEV_URL: stand.url, X_POSTING_CLIENT_ID: stand.clientId, X_POSTING_CLIENT_SECRET: stand.clientSecret });
+    deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
+    api = await testApp(handle, queue, { networks });
+  });
+  beforeEach(async () => {
+    stand.posts.length = 0;
+    stand.creates = 0;
+    stand.refreshes = 0;
+    stand.autoAllow = true;
+    stand.signInAs('1001');
+    await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts}, ${heldNetworks} cascade`);
+    await handle.db.execute(sql`delete from pgboss.job where name in ('publish-post', 'check-post')`);
+  });
+  afterAll(async () => {
+    await api.close();
+    await stand.close();
+    await queue.stop();
+    await handle.pool.end();
+  });
+
+  function expectStatus<T extends { status: number; body: any }>(answer: T, status: number): T {
+    expect(answer.status, JSON.stringify(answer.body)).toBe(status);
+    return answer;
+  }
+
+  /** Presses Connect X, and answers where X sends the browser back (the path and query on Builtiz). */
+  async function startAndAllow(person: TestPerson, body: Record<string, unknown> = {}) {
+    const started = expectStatus(await person.agent.post('/api/social-accounts/x/start').send(body), 200);
+    const page = await fetch(started.body.address, { redirect: 'manual' });
+    const back = new URL(page.headers.get('location')!);
+    return { address: new URL(started.body.address), back: `${back.pathname}${back.search}` };
+  }
+  async function comeBack(person: TestPerson, path: string) {
+    return new URL(expectStatus(await person.agent.get(path), 303).headers.location!);
+  }
+  async function connectX(person: TestPerson) {
+    const { back } = await startAndAllow(person);
+    const landed = await comeBack(person, back);
+    expect(landed.searchParams.get('connected')).toBeTruthy();
+    return landed.searchParams.get('connected')!;
+  }
+  async function draft(person: TestPerson, text: string) {
+    return expectStatus(await person.agent.post('/api/drafts').send({ title: '', text }), 201).body as { id: string; revision: number };
+  }
+
+  it('is offered only with its app values set', async () => {
+    const person = await api.person();
+    expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).toContain('x');
+    const without = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }) });
+    try {
+      const other = await without.person();
+      expect((await other.agent.get('/api/social-accounts')).body.offered).not.toContain('x');
+    } finally {
+      await without.close();
+    }
+  });
+
+  it("sends the person to X's page with PKCE, and connects them on the way back; no sign-in in an answer or a log", async () => {
+    const logs = vi.spyOn(console, 'log');
+    const errors = vi.spyOn(console, 'error');
+    const person = await api.person();
+    const { address, back } = await startAndAllow(person);
+    expect(address.searchParams.get('redirect_uri')).toBe(`${api.config.appUrl}/api/social-accounts/x/return`);
+    expect(address.searchParams.get('scope')).toBe('tweet.read tweet.write users.read offline.access media.write');
+    expect(address.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(address.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const landed = await comeBack(person, back);
+    expect(landed.pathname).toBe('/social-accounts');
+    const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200).body;
+    expect(listed.accounts).toHaveLength(1);
+    expect(listed.accounts[0]).toMatchObject({ network: 'x', handle: 'maya_builds', name: 'Maya Chen', state: 'connected', signInEndsAt: null });
+    const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, listed.accounts[0].id));
+    const secrets = JSON.parse(networks.keys!.decrypt(stored!.secrets, `social_account_secrets:${listed.accounts[0].id}:secrets`)) as Record<string, string>;
+    expect(Object.keys(secrets).sort()).toEqual(['accessToken', 'expiresAt', 'refreshToken']);
+    for (const value of [secrets.accessToken!, secrets.refreshToken!, stand.clientSecret]) {
+      expect(stored!.secrets).not.toContain(value);
+      expect(JSON.stringify(listed)).not.toContain(value);
+      for (const call of [...logs.mock.calls, ...errors.mock.calls]) expect(JSON.stringify(call)).not.toContain(value);
+    }
+    logs.mockRestore();
+    errors.mockRestore();
+  });
+
+  it('Cancel on X\'s page, or posting not allowed, connects nothing and says why', async () => {
+    const person = await api.person();
+    stand.denyPostingOnce();
+    const { back } = await startAndAllow(person);
+    expect((await comeBack(person, back)).searchParams.get('problem')).toBe('posting_not_allowed');
+    stand.autoAllow = false;
+    const started = expectStatus(await person.agent.post('/api/social-accounts/x/start').send({}), 200);
+    const page = await (await fetch(started.body.address)).text();
+    expect(page).toContain('Authorize app');
+    const state = new URL(started.body.address).searchParams.get('state')!;
+    const canceled = await comeBack(person, `/api/social-accounts/x/return?error=access_denied&state=${encodeURIComponent(state)}`);
+    expect(canceled.searchParams.get('problem')).toBe('canceled');
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(0);
+  });
+
+  it('posts once, renews a sign-in that ran out on the way, and saves the new single-use refresh token before using it', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const made = await draft(person, 'Shipped the X connector today');
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at, socialAccountIds: [id] }), 201);
+    const [post] = await handle.db.select().from(posts).where(eq(posts.socialAccountId, id));
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, post!.id));
+    stand.expirePasses();
+    expect(await publishPost(deps, post!.id)).toBe('posted');
+    const [done] = await handle.db.select().from(posts).where(eq(posts.id, post!.id));
+    expect(done).toMatchObject({ status: 'posted', url: `https://x.com/maya_builds/status/${stand.posts[0]!.id}` });
+    expect(stand.postsOf('1001', 'Shipped the X connector today')).toBe(1);
+    expect(stand.refreshes).toBe(1);
+    // The refresh token X answered is the one stored: the old one no longer works, and the next renewal uses the new.
+    stand.expirePasses();
+    const second = await draft(person, 'A second post');
+    expectStatus(await person.agent.post(`/api/drafts/${second.id}/schedule`).send({ revision: second.revision, publishAt: at, socialAccountIds: [id] }), 201);
+    const [next] = await handle.db.select().from(posts).where(eq(posts.draftId, second.id));
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, next!.id));
+    expect(await publishPost(deps, next!.id)).toBe('posted');
+    expect(stand.refreshes).toBe(2);
+  });
+
+  it('two posts due at once renew the sign-in once: the row lock keeps the single-use refresh token from being spent twice', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const ids: string[] = [];
+    for (const words of ['first of two', 'second of two']) {
+      const made = await draft(person, words);
+      expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+      const [row] = await handle.db.select().from(posts).where(eq(posts.draftId, made.id));
+      ids.push(row!.id);
+    }
+    await handle.db.execute(sql`update ${posts} set publish_at = now() - interval '1 second'`);
+    stand.expirePasses();
+    expect(await Promise.all(ids.map((one) => publishPost(deps, one)))).toEqual(['posted', 'posted']);
+    expect(stand.refreshes).toBe(1);
+    expect(stand.posts).toHaveLength(2);
+  });
+
+  it("X's 402 holds the post, scheduled, and holds X: Builtiz's own problem, never the person's", async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const made = await draft(person, 'Waiting on credit');
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+    const [post] = await handle.db.select().from(posts).where(eq(posts.socialAccountId, id));
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, post!.id));
+    stand.next('credits');
+    expect(await publishPost(deps, post!.id)).toBe('held');
+    await ownerTold();
+    const [after] = await handle.db.select().from(posts).where(eq(posts.id, post!.id));
+    expect(after).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
+    expect(stand.posts).toHaveLength(0);
+    const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(account!.status).toBe('connected');
+  });
+
+  it('a lost reply is settled by the words: found once X lists it, never sent again', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const made = await draft(person, 'Lost reply, kept post https://builtiz.com');
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+    const [post] = await handle.db.select().from(posts).where(eq(posts.socialAccountId, id));
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '5 seconds'` }).where(eq(posts.id, post!.id));
+    stand.next('lost_reply');
+    expect(await publishPost(deps, post!.id)).toBe('unconfirmed');
+    expect(await checkPost(deps, post!.id)).toBe('posted');
+    const [after] = await handle.db.select().from(posts).where(eq(posts.id, post!.id));
+    expect(after!.url).toBe(`https://x.com/maya_builds/status/${stand.posts[0]!.id}`);
+    expect(stand.postsOf('1001')).toBe(1);
+    expect(stand.creates).toBe(1);
+  });
+
+  it('before Schedule: a post with a link says which of the 25 it uses, and the 26th is left out by name', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const at = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 10, 12));
+    const made = await draft(person, 'see builtiz.com');
+    const fits = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule-check`).send({ places: [{ socialAccountId: id, text: 'see builtiz.com' }], publishAt: at.toISOString() }), 200);
+    expect(fits.body.places).toEqual([{ socialAccountId: id, leftOut: null, uses: { kind: 'link_posts', used: 1, of: 25 } }]);
+    // 25 posts with a link that month, spread over days so the day's cap is not what stops it.
+    for (let i = 0; i < 25; i += 1) {
+      // Each its own draft: a draft has one live post per account, and the check leaves out the draft's own.
+      const [other] = await handle.db.insert(drafts).values({ accountId: person.accountId }).returning();
+      await handle.db.insert(posts).values({ accountId: person.accountId, draftId: other!.id, text: `link ${i} https://builtiz.com`, publishAt: new Date(at.getTime() - (i + 1) * 3_600_000 * 7), socialAccountId: id, network: 'x', status: 'posted' });
+    }
+    const full = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule-check`).send({ places: [{ socialAccountId: id, text: 'see builtiz.com' }], publishAt: at.toISOString() }), 200);
+    expect(full.body.places[0].leftOut).toMatchObject({ problem: 'allowance_used' });
+    // A post without a link still fits.
+    const plain = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule-check`).send({ places: [{ socialAccountId: id, text: 'no link today' }], publishAt: at.toISOString() }), 200);
+    expect(plain.body.places[0]).toMatchObject({ leftOut: null, uses: null });
+  });
+});

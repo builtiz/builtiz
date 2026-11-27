@@ -1,0 +1,316 @@
+import { createHash } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { classifyXCreate, comparableWords, connectors, countText, overLimit, RULES, SignInEnded, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
+import { startXStandIn } from '../src/testing/index.js';
+
+/**
+ * X's count, written by hand from X's published rules (docs.x.com "Counting characters" and twitter-text's
+ * config v3, read 25 Nov 2026): 280, most scripts 1, everything else 2, an emoji 2, any link 23, after NFC.
+ */
+describe("X's weighted count", () => {
+  it('counts Latin, Cyrillic, Arabic and Devanagari 1 a character, and 280 fits', () => {
+    expect(xWeightedLength('hello')).toBe(5);
+    expect(xWeightedLength('привет')).toBe(6);
+    expect(xWeightedLength('مرحبا')).toBe(5);
+    expect(xWeightedLength('नमस्ते')).toBe(6);
+    expect(RULES.x.text.max).toBe(280);
+    expect(overLimit('x', 'a'.repeat(280))).toBe(0);
+    expect(overLimit('x', 'a'.repeat(281))).toBe(1);
+    expect(countText('x', 'hello')).toBe(5);
+  });
+
+  it('counts Chinese, Japanese and Korean 2 a character: 140 of them fill a post', () => {
+    expect(xWeightedLength('こんにちは')).toBe(10);
+    expect(xWeightedLength('你好')).toBe(4);
+    expect(xWeightedLength('안녕')).toBe(4);
+    expect(overLimit('x', '你'.repeat(140))).toBe(0);
+    expect(overLimit('x', '你'.repeat(141))).toBe(2);
+  });
+
+  it('counts any emoji 2, however many code points it joins', () => {
+    expect(xWeightedLength('😀')).toBe(2);
+    expect(xWeightedLength('👨‍👩‍👧‍👦')).toBe(2);
+    expect(xWeightedLength('👍🏽')).toBe(2);
+    expect(xWeightedLength('🇫🇷')).toBe(2);
+    expect(xWeightedLength('1️⃣')).toBe(2);
+    expect(xWeightedLength('❤️')).toBe(2);
+    expect(xWeightedLength('Ship it 🚀')).toBe(10);
+  });
+
+  it('counts the typographic marks X weighs 1 as 1, and the rest 2', () => {
+    // Em dash and curly quotes are in X's 8208–8223 range; the ellipsis is not.
+    expect(xWeightedLength('—')).toBe(1);
+    expect(xWeightedLength('“quoted”')).toBe(8);
+    expect(xWeightedLength('…')).toBe(2);
+    expect(xWeightedLength('′')).toBe(1);
+  });
+
+  it('counts after NFC: a letter and its accent typed apart count as one', () => {
+    expect(xWeightedLength('é')).toBe(1);
+    expect(xWeightedLength('café')).toBe(4);
+  });
+
+  it('counts any link 23, long or short, with or without https', () => {
+    expect(xWeightedLength('https://example.com/a/very/long/path/that/goes/on?query=1&more=2')).toBe(23);
+    expect(xWeightedLength('https://x.co')).toBe(23);
+    expect(xWeightedLength('see example.com')).toBe(27);
+    expect(xWeightedLength('Read https://builtiz.com.')).toBe(29);
+    expect(xWeightedLength('two: builtiz.dev and http://a.io/x')).toBe(5 + 23 + 5 + 23);
+    expect(xWeightedLength('www.builtiz.com/pricing')).toBe(23);
+    expect(xWeightedLength('docs.x.ai')).toBe(23);
+  });
+
+  it('leaves words that only look like links: no known ending, an email, a mention', () => {
+    expect(xWeightedLength('node.js')).toBe(7);
+    expect(xWeightedLength('e.g. this')).toBe(9);
+    expect(xWeightedLength('v1.2.3')).toBe(6);
+    expect(xWeightedLength('@builtiz #ship')).toBe(14);
+    expect(xLinks('mail me at maya@example.com')).toEqual([]);
+  });
+
+  it('finds the links a post holds, the same way it counts them (for the allowance)', () => {
+    expect(xLinks('no link here')).toEqual([]);
+    expect(xLinks('see example.com, then https://builtiz.dev/x.')).toEqual(['example.com', 'https://builtiz.dev/x']);
+    expect(xLinks('(https://builtiz.com)')).toEqual(['https://builtiz.com']);
+  });
+
+  it('never counts fewer than the characters a person sees, outside links', () => {
+    for (const text of ['hello world', 'こんにちは', '👨‍👩‍👧‍👦 and 🇫🇷', 'نص عربي', 'Ünïcödé —']) {
+      expect(xWeightedLength(text)).toBeGreaterThanOrEqual(countText('bluesky', text));
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The connector
+// ---------------------------------------------------------------------------------------------------------------
+
+const answer = (status: number, json: unknown = {}, headers: Record<string, string> = {}): HttpAnswer => ({ status, headers, body: Buffer.from(JSON.stringify(json)) });
+const now = new Date('2026-11-25T15:30:00Z');
+
+/** A plain HTTP client for the stand-in: the API's guarded one lives in apps/api. */
+const fetchHttp: Http = {
+  async request(request) {
+    const response = await fetch(request.url, {
+      method: request.method,
+      headers: { ...(request.json !== undefined ? { 'content-type': 'application/json' } : {}), ...request.headers },
+      ...(request.json !== undefined ? { body: JSON.stringify(request.json) } : request.bytes ? { body: request.bytes } : {}),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(request.timeoutMs),
+    });
+    return { status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) };
+  },
+};
+
+describe("what each of X's answers to a create means", () => {
+  const sent = (status: number, json: unknown = {}, headers: Record<string, string> = {}) => classifyXCreate(answer(status, json, headers), now, 'maya');
+
+  it('201 is posted, with the address under the account name; 201 without an id is unknown', () => {
+    expect(sent(201, { data: { id: '1860000000000000001', text: 'hi' } })).toEqual({ kind: 'posted', externalId: '1860000000000000001', url: 'https://x.com/maya/status/1860000000000000001' });
+    expect(classifyXCreate(answer(201, { data: { id: '5' } }), now)).toMatchObject({ url: 'https://x.com/i/web/status/5' });
+    expect(sent(201, {}).kind).toBe('unknown');
+  });
+
+  it("402 (no credit, or the spending limit) is Builtiz's own: held, never the person's", () => {
+    expect(sent(402, { title: 'CreditsDepleted', detail: 'no credits', type: '' })).toMatchObject({ kind: 'held_by_builtiz', retryAt: new Date(now.getTime() + 3_600_000) });
+  });
+
+  it("429 waits until X's reset time; the app's own cap is held", () => {
+    const reset = Math.floor(now.getTime() / 1000) + 600;
+    expect(sent(429, { type: 'https://api.x.com/2/problems/rate-limit-exceeded' }, { 'x-rate-limit-reset': String(reset) })).toMatchObject({ kind: 'limited', retryAt: new Date(reset * 1000 + 1000) });
+    expect(sent(429, {})).toMatchObject({ kind: 'limited', retryAt: new Date(now.getTime() + 15 * 60_000) });
+    expect(sent(429, { title: 'UsageCapExceeded', type: 'https://api.x.com/2/problems/usage-capped' }).kind).toBe('held_by_builtiz');
+  });
+
+  it('401 renews the sign-in once; a suspended account cannot post', () => {
+    expect(sent(401, { title: 'Unauthorized' })).toMatchObject({ kind: 'auth', expired: true, problem: 'needs_reconnecting' });
+    expect(sent(403, { detail: 'Your account is suspended and is not permitted to access this feature.' })).toMatchObject({ kind: 'auth', expired: false, problem: 'account_cannot_post' });
+  });
+
+  it('a duplicate is looked for, never refused outright: it may be an earlier try of ours', () => {
+    expect(sent(403, { detail: 'You are not allowed to create a Tweet with duplicate content.' }).kind).toBe('unknown');
+  });
+
+  it("anti-spam waits an hour; an @mention is refused; any other 403 is refused and never the account's sign-in", () => {
+    expect(sent(403, { detail: 'You are not permitted to perform this action.' })).toMatchObject({ kind: 'limited', retryAt: new Date(now.getTime() + 3_600_000) });
+    expect(sent(403, { detail: 'Creating posts with @mentions is not allowed for your access package.' })).toMatchObject({ kind: 'rejected', problem: 'refused' });
+    expect(sent(403, { detail: 'Something new' })).toMatchObject({ kind: 'rejected', problem: 'refused' });
+    expect(sent(403, { type: 'https://api.x.com/2/problems/client-forbidden' }).kind).toBe('held_by_builtiz');
+  });
+
+  it('a server error or a timeout may come after the write: unknown; a 400 or 404 is refused', () => {
+    for (const status of [500, 502, 503, 504, 408, 409]) expect(sent(status).kind).toBe('unknown');
+    for (const status of [400, 404, 422]) expect(sent(status)).toMatchObject({ kind: 'rejected', problem: 'refused' });
+  });
+
+  it("never shows X's own words: they go in `detail` only", () => {
+    expect(sent(400, { title: 'Invalid Request', detail: 'One or more parameters to your request was invalid.' })).toMatchObject({ detail: 'answered 400 Invalid Request One or more parameters to your request was invalid.' });
+  });
+});
+
+describe('X sign-in', () => {
+  const connector = connectors({ x: { clientId: 'cid', clientSecret: 'secret' } }).x;
+  const ctx = (respond: (url: string) => HttpAnswer) => ({ http: { request: async ({ url }: { url: string }) => respond(url) }, resolveTxt: async () => [], now: () => now });
+
+  it("sends the person to X's page with its five scopes and a PKCE challenge", () => {
+    const address = new URL(connector.signInAddress!({ state: 's'.repeat(43), returnTo: 'http://127.0.0.1:3551/api/social-accounts/x/return', codeChallenge: 'challenge' }));
+    expect(address.origin + address.pathname).toBe('https://x.com/i/oauth2/authorize');
+    expect(Object.fromEntries(address.searchParams)).toEqual({
+      response_type: 'code',
+      client_id: 'cid',
+      redirect_uri: 'http://127.0.0.1:3551/api/social-accounts/x/return',
+      scope: 'tweet.read tweet.write users.read offline.access media.write',
+      state: 's'.repeat(43),
+      code_challenge: 'challenge',
+      code_challenge_method: 'S256',
+    });
+    expect(RULES.x).toMatchObject({ signIn: 'network-page', renewal: 'builtiz', check: 'words', onePerPost: true, checksBeforeSchedule: true });
+  });
+
+  it('renews before the 2 hours run out, and only a refresh token X no longer takes ends the sign-in', async () => {
+    expect(connector.needsRefresh({ expiresAt: new Date(now.getTime() + 60 * 60_000).toISOString() }, now)).toBe(false);
+    expect(connector.needsRefresh({ expiresAt: new Date(now.getTime() + 4 * 60_000).toISOString() }, now)).toBe(true);
+    expect(connector.needsRefresh({}, now)).toBe(true);
+    const account = { networkAccountId: '1', handle: 'maya', name: '', serverUrl: '' };
+    await expect(connector.refresh(account, { refreshToken: 'r' }, ctx(() => answer(400, { error: 'invalid_grant' })))).rejects.toBeInstanceOf(SignInEnded);
+    // A wrong app secret, a limit or a server error never marks the person's account: tried again later.
+    for (const [status, json] of [[401, { error: 'invalid_client' }], [400, { error: 'invalid_client' }], [429, {}], [503, {}]] as const) {
+      const refused = connector.refresh(account, { refreshToken: 'r' }, ctx(() => answer(status, json)));
+      await expect(refused).rejects.toThrow();
+      await expect(refused).rejects.not.toBeInstanceOf(SignInEnded);
+    }
+    const renewed = await connector.refresh(account, { refreshToken: 'r' }, ctx(() => answer(200, { access_token: 'a2', refresh_token: 'r2', expires_in: 7200 })));
+    expect(renewed).toEqual({ accessToken: 'a2', refreshToken: 'r2', expiresAt: new Date(now.getTime() + 7_200_000).toISOString() });
+  });
+});
+
+describe('a lost reply, looked for by its words', () => {
+  it("matches X's own text for ours: t.co links, escaped marks, spacing", () => {
+    expect(comparableWords('Ship &amp; tell https://t.co/abc12 &lt;3')).toBe(comparableWords('Ship & tell https://builtiz.com/launch <3'));
+    expect(comparableWords('a  b\n')).toBe('a b');
+    expect(comparableWords('Ship & tell')).not.toBe(comparableWords('Ship & yell'));
+  });
+
+  async function standIn() {
+    const stand = await startXStandIn();
+    stand.addPerson('42', 'maya', 'Maya');
+    const connector = connectors({ x: { clientId: stand.clientId, clientSecret: stand.clientSecret, authUrl: stand.url, apiUrl: stand.url } }).x;
+    const base = { http: fetchHttp, resolveTxt: async () => [], now: () => new Date() };
+    const page = await fetch(connector.signInAddress!({ state: 'state', returnTo: 'http://127.0.0.1:3551/return', codeChallenge: createHash('sha256').update('verifier').digest('base64url') }), { redirect: 'manual' });
+    const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+    const connection = await connector.finishConnect!({ code, returnTo: 'http://127.0.0.1:3551/return', codeVerifier: 'verifier' }, base);
+    const ctx = { ...base, account: connection.account, secrets: connection.secrets };
+    return { stand, connector, connection, ctx };
+  }
+
+  it('connects through the stand-in: the account, its @name and a renewable sign-in', async () => {
+    const { stand, connection } = await standIn();
+    expect(connection.account).toMatchObject({ networkAccountId: '42', handle: 'maya', name: 'Maya' });
+    expect(Object.keys(connection.secrets).sort()).toEqual(['accessToken', 'expiresAt', 'refreshToken']);
+    expect(connection.signInEndsAt).toBeNull();
+    await stand.close();
+  });
+
+  it('finds our post among the newest by its words, with its link written as t.co', async () => {
+    const { stand, connector, ctx } = await standIn();
+    const at = new Date(Date.now() - 5_000);
+    stand.postByHand('42', 'Launch day & more https://builtiz.com/launch', new Date(at.getTime() + 1000));
+    const found = await connector.findPost(ctx, { postKey: 'k', text: 'Launch day & more https://builtiz.com/launch', sentAfter: at });
+    expect(found).toEqual({ externalId: stand.posts[0]!.id, url: `https://x.com/maya/status/${stand.posts[0]!.id}` });
+    await stand.close();
+  });
+
+  it('never takes the same words posted by hand before the post\'s time', async () => {
+    const { stand, connector, ctx } = await standIn();
+    const at = new Date();
+    stand.postByHand('42', 'Same words', new Date(at.getTime() - 60_000));
+    expect(await connector.findPost(ctx, { postKey: 'k', text: 'Same words', sentAfter: at })).toBe('absent');
+    await stand.close();
+  });
+
+  it('reads every post since the time before saying absent, and past its budget says it cannot tell', async () => {
+    const { stand, connector, ctx } = await standIn();
+    const at = new Date(Date.now() - 600_000);
+    for (let i = 0; i < 25; i += 1) stand.postByHand('42', `post ${i}`, new Date(at.getTime() + 1000 + i));
+    stand.postByHand('42', 'the oldest one', new Date(at.getTime() + 500));
+    // 26 posts: ours is the oldest, on the third page.
+    expect(await connector.findPost(ctx, { postKey: 'k', text: 'the oldest one', sentAfter: at })).toMatchObject({ externalId: expect.any(String) });
+    expect(await connector.findPost(ctx, { postKey: 'k', text: 'not there', sentAfter: at })).toBe('absent');
+    for (let i = 0; i < 10; i += 1) stand.postByHand('42', `more ${i}`, new Date(at.getTime() + 2000 + i));
+    // 36 posts: more than three pages of 10, so not reading them all cannot prove it absent.
+    expect(await connector.findPost(ctx, { postKey: 'k', text: 'not there', sentAfter: at })).toBe('cannot_check');
+    await stand.close();
+  });
+
+  it('a read that fails throws, so the check is tried again', async () => {
+    const { stand, connector, ctx } = await standIn();
+    stand.revokeAll();
+    await expect(connector.findPost(ctx, { postKey: 'k', text: 'x', sentAfter: new Date() })).rejects.toThrow();
+    await stand.close();
+  });
+
+  it('a post that is not in the list yet reads as absent: the check runs a minute after the send', async () => {
+    const { stand, connector, ctx } = await standIn();
+    stand.listLagMs = 60_000;
+    const at = new Date(Date.now() - 2_000);
+    stand.postByHand('42', 'just now', new Date(at.getTime() + 10));
+    expect(await connector.findPost(ctx, { postKey: 'k', text: 'just now', sentAfter: at })).toBe('absent');
+    stand.listLagMs = 0;
+    expect(await connector.findPost(ctx, { postKey: 'k', text: 'just now', sentAfter: at })).not.toBe('absent');
+    await stand.close();
+  });
+
+  it('bills X\'s prices: $0.015 a post, $0.20 with a link, $0.005 a post read', async () => {
+    const { stand, connector, ctx } = await standIn();
+    const prepared = await connector.prepare(ctx, { text: 'plain' });
+    expect(await connector.publish(ctx, (prepared as { prepared: Record<string, unknown> }).prepared, 'k')).toMatchObject({ kind: 'posted' });
+    const linked = await connector.prepare(ctx, { text: 'see builtiz.com' });
+    expect(await connector.publish(ctx, (linked as { prepared: Record<string, unknown> }).prepared, 'k2')).toMatchObject({ kind: 'posted' });
+    expect(stand.billed()).toBe(0.215);
+    await connector.findPost(ctx, { postKey: 'k', text: 'nothing', sentAfter: new Date(Date.now() - 60_000) });
+    expect(stand.billed()).toBe(0.225);
+    await stand.close();
+  });
+});
+
+describe('X before Schedule: the link allowance and the daily cap', () => {
+  const limits = { linkPostsPerMonth: 25, postsPerDay: 25, postsPerDayFirstWeek: 10 };
+  const account = { networkAccountId: '42', handle: 'maya', name: '', serverUrl: '' };
+  const check = (text: string, publishAt: Date, posts: Array<{ text: string; publishAt: Date }>, connectedAt?: Date) =>
+    xScheduleCheck(limits, { account, text, publishAt, now, postsSince: async (since) => posts.filter((post) => post.publishAt >= since), ...(connectedAt ? { connectedAt } : {}) });
+  const many = (count: number, text: string, at: Date) => Array.from({ length: count }, (_, i) => ({ text: `${text} ${i}`, publishAt: new Date(at.getTime() + i * 60_000) }));
+
+  it('a post without a link uses nothing; one with a link says which of the 25 it is', async () => {
+    expect(await check('plain words', now, [])).toEqual({ kind: 'fits' });
+    expect(await check('see builtiz.com', now, many(3, 'with builtiz.dev', new Date('2026-11-02T10:00:00Z')))).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 4, of: 25 } });
+  });
+
+  it('the 26th post with a link in a month is left out until the next month; one without a link still fits', async () => {
+    const used = many(25, 'link https://builtiz.com', new Date('2026-11-01T00:00:00Z'));
+    expect(await check('again https://builtiz.com', new Date('2026-11-30T23:59:00Z'), used)).toEqual({ kind: 'left_out', problem: 'allowance_used', until: new Date('2026-12-01T00:00:00Z') });
+    // A minute later is December's first.
+    expect(await check('again https://builtiz.com', new Date('2026-12-01T00:00:00Z'), used)).toMatchObject({ kind: 'fits', uses: { used: 1 } });
+    expect(await check('no link', new Date('2026-11-30T23:59:00Z'), used.slice(0, 0))).toEqual({ kind: 'fits' });
+  });
+
+  it('the 26th post of a day is left out until the next day; just before midnight UTC is still that day', async () => {
+    const day = many(25, 'post', new Date('2026-11-25T00:00:00Z'));
+    expect(await check('one more', new Date('2026-11-25T23:59:00Z'), day)).toEqual({ kind: 'left_out', problem: 'daily_cap', until: new Date('2026-11-26T00:00:00Z') });
+    expect(await check('one more', new Date('2026-11-26T00:00:00Z'), day)).toEqual({ kind: 'fits' });
+    expect(await check('one more', new Date('2026-11-25T23:59:00Z'), day.slice(1))).toEqual({ kind: 'fits' });
+  });
+
+  it("in the account's first week the day takes 10", async () => {
+    const day = many(10, 'post', new Date('2026-11-25T08:00:00Z'));
+    const connected = new Date('2026-11-24T12:00:00Z');
+    expect(await check('one more', new Date('2026-11-25T20:00:00Z'), day, connected)).toMatchObject({ kind: 'left_out', problem: 'daily_cap' });
+    // Eight days after connecting, the day takes 25 again.
+    const later = many(10, 'post', new Date('2026-12-02T08:00:00Z'));
+    expect(await check('one more', new Date('2026-12-02T20:00:00Z'), later, connected)).toEqual({ kind: 'fits' });
+  });
+
+  it('the connector answers the same through beforeSchedule, with the decided numbers by default', async () => {
+    const connector = connectors().x;
+    expect(await connector.beforeSchedule!({ account, text: 'see builtiz.com', publishAt: now, now, postsSince: async () => [] })).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 1, of: 25 } });
+  });
+});

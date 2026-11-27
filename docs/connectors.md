@@ -13,7 +13,7 @@ A person connects a social account once. A post scheduled to it is posted there 
 3. One line in the registry (`connectors()` in `packages/connectors/src/index.ts`) and the network's name in `SOCIAL_NETWORKS` (the database's check and the shared shapes). For X, Mastodon and Threads these are already there, from the shared base.
 4. It passes the shared suite (`describeConnector` in `apps/api/test/connector-suite.ts`) against a stand-in for the network, and gets a table of "what each answer means" with a test per row.
 
-A network that signs people in on its own page (LinkedIn; X and Threads when built) uses the sign-in round trip, built with LinkedIn: its connector fills `signInAddress` and `finishConnect` instead of `connect`, its rules say `signIn: 'network-page'`, and the start route, the return route and the `connect_starts` row (`apps/api/src/networks/connect-starts.ts`) need no change. Its name goes in `SIGN_IN_PAGE_NETWORKS` in the web proxy (`apps/web/lib/proxy-rules.ts`). A network that gives no way to renew a sign-in says `renewal: 'person'`, and its connect answers the date the sign-in ends: the engine ends it on time and the worker reminds the person.
+A network that signs people in on its own page (LinkedIn, X; Threads when built) uses the sign-in round trip, built with LinkedIn: its connector fills `signInAddress` and `finishConnect` instead of `connect`, its rules say `signIn: 'network-page'`, and the start route, the return route and the `connect_starts` row (`apps/api/src/networks/connect-starts.ts`) need no change. Its name goes in `SIGN_IN_PAGE_NETWORKS` in the web proxy (`apps/web/lib/proxy-rules.ts`). A network that gives no way to renew a sign-in says `renewal: 'person'`, and its connect answers the date the sign-in ends: the engine ends it on time and the worker reminds the person.
 
 ## The shared base for X, Mastodon and Threads (25 Nov 2026)
 
@@ -34,7 +34,31 @@ What the base added, each proven in the shared tests against the fake connector 
 
 ### X
 
-Not built. Its pull request writes `packages/connectors/src/x/` (connector, `rules.ts` with the weighted count), `testing/x-stand-in.ts`, `apps/api/src/x-live-check.ts`, `apps/api/src/dev-x.ts`, `apps/web/components/previews/x.tsx`, and this section.
+Built 27 Nov 2026 (`packages/connectors/src/x/`), against a stand-in; not yet run against real X (it needs Builtiz's X developer app). Read from docs.x.com on 25 Nov 2026.
+
+- **Sign-in:** OAuth 2.0 with PKCE (S256) on Builtiz's own X app for posting, apart from Sign in with X (X keeps one live grant per person per app). Scopes `tweet.read tweet.write users.read offline.access media.write`; a sign-in without the first four is refused as "posting not allowed". The access token lasts 2 hours and is renewed 5 minutes before; the refresh token is single-use, so the engine's row lock and save-before-use matter (a test: two posts due at once renew once). Only a refresh X refuses with `invalid_grant` (or `invalid_request`) ends the sign-in; a refused app secret, a limit or a server error is tried again, so a wrong secret never marks every account. Disconnect revokes the refresh token.
+- **Count** (`count.ts`, hand-written, decided 25 Nov): after NFC, code points in X's ranges (0–4351, 8192–8205, 8208–8223, 8242–8247) count 1, others 2, an emoji 2 however many code points it joins, any link 23. Links without `https://` are found by a list of endings (common generic ones and every country's); a rarer ending is counted as its characters. Where it cannot match X it counts more, never fewer. The same finder decides what is a post with a link for the allowance.
+- **Before Schedule** (`xScheduleCheck`): 25 posts with a link a month (Builder's, until plans are built), 25 posts a day, 10 a day in the account's first week (once the engine passes the date it was connected). Counted by the post's own time, in UTC.
+- **A lost reply** (`check: 'words'`): the account's posts from 5 seconds before the post's time (X writes whole seconds), newest first, 10 a page, at most 3 pages ($0.005 a post read). Matched by words with links compared by place (X answers every link as t.co) and `&`, `<`, `>` unescaped. "Absent" only once every post since then was read; past three pages the person is asked. A post X has not listed yet reads as absent: the engine checks a minute after the send.
+
+What each answer to a create means (`classifyXCreate`, a test per row):
+
+| X answers | Builtiz does |
+|---|---|
+| 201 with an id | Posted, at `https://x.com/<name>/status/<id>` |
+| 201 without an id, 5xx, 408, 409, a timeout | Unknown: looked for by its words before any second try |
+| 403 duplicate content | Unknown: the same words are there, maybe an earlier try of ours |
+| 402 `CreditsDepleted` (no credit, or the spending limit) | Held by Builtiz for an hour, X held, the owner told; never the person's problem |
+| 429 `usage-capped`, 403 `client-forbidden` | Held by Builtiz (the app's own cap or access) |
+| 429 | Waits until `x-rate-limit-reset`, else 15 minutes |
+| 401 | Renews the sign-in once and sends once more |
+| 403 suspended or locked | The account cannot post |
+| 403 "not permitted to perform this action" (anti-spam) | Waits an hour (X says retrying while it holds does not help) |
+| 403 anything else (an @mention X refuses), 400, 404 | Refused, nothing written |
+
+**To confirm against real X** (card 20, `pnpm --filter @builtiz/api run x-live-check -- --post --duplicate`): the 402 body; the duplicate 403's words; whether an @mention in a new post is refused; how a reused refresh token is refused (`invalid_grant` or `invalid_request`); whether Premium accounts may post past 280 through the API (every account counts to 280 until then). The live check posts one public post without a link, finds it again by its paid read, and deletes it (about $0.03).
+
+Tests: `packages/connectors/test/x.test.ts` (the count, the answer map, the sign-in address, renewal, the check by words against the stand-in with t.co links, a listing lag and the read budget, billing, the counts at month and day edges), `apps/api/test/x.test.ts` (the shared suite against the stand-in, the round trip through the API with PKCE, Cancel and posting not allowed, renewal with a single-use token, two posts at once, the 402 hold, a lost reply settled by words, the allowance through `schedule-check`). The stand-in (`testing/x-stand-in.ts`, `pnpm --filter @builtiz/api run x-stand-in`, port 4640) answers in X's shapes, including t.co links, escaping, a listing lag and a billing ledger.
 
 ### Mastodon
 

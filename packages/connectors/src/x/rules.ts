@@ -1,9 +1,9 @@
 import type { NetworkRules } from '../rules-shape.js';
+import { xWeightedLength } from './count.ts';
 
 /**
- * X's rules. A stub from the shared base (25 Nov 2026): the decided parts are here, and the pull request that
- * connects X writes the rest in this file only (its weighted count: most scripts 1, emoji and Chinese, Japanese,
- * Korean 2, any link 23, hand-written from X's published ranges, with tests).
+ * X's rules, read from docs.x.com on 25 Nov 2026. The count is X's weighted one, hand-written from X's published
+ * ranges with tests (`count.ts`; decided 25 Nov: no twitter-text package).
  *
  * Decided 25 Nov 2026: one X account per post (X bars the same words on several accounts); hosted X posts are
  * counted against an allowance and a daily cap before Schedule; a lost reply is settled by reading the account's
@@ -11,8 +11,8 @@ import type { NetworkRules } from '../rules-shape.js';
  */
 export const X_RULES: NetworkRules = {
   name: 'X',
-  // Until X's own count is written: code points, never fewer than X's weighted count for plain text.
-  text: { max: 280, count: 'code-points' },
+  // X's own weighted count (count.ts): most scripts 1, Chinese, Japanese, Korean and emoji 2, any link 23.
+  text: { max: 280, count: xWeightedLength },
   linkPreview: 'network',
   check: 'words',
   signIn: 'network-page',
