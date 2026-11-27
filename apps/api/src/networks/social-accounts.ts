@@ -177,16 +177,24 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
     return { row, stored: stored?.secrets, onHold: held };
   });
   if (!result) return { kind: 'not_found' };
-  // After our own copy is gone: ask the network to end the sign-in. Its answer changes nothing here.
-  if (result.stored && networks.keys) {
-    try {
-      const secrets = JSON.parse(networks.keys.decrypt(result.stored, boundTo(id))) as Secrets;
-      await networks.connectors[result.row.network].signOut(asNetworkAccount(result.row), secrets, await contextFor(db, networks, result.row));
-    } catch {
-      // Nothing to do: the sign-in is no longer stored here.
-    }
-  }
+  if (result.stored) await signOutAtNetwork(db, networks, result.row, result.stored);
   return { kind: 'done', onHold: result.onHold };
+}
+
+/**
+ * Asks the network to end a sign-in whose stored copy Builtiz has already deleted (Disconnect, and deleting an
+ * account). Answers whether the network was asked. Its answer changes nothing here, and a failure is not one:
+ * the sign-in is no longer stored at Builtiz either way.
+ */
+export async function signOutAtNetwork(db: Database, networks: Networks, row: SocialAccountRow, stored: string): Promise<boolean> {
+  if (!networks.keys) return false;
+  try {
+    const secrets = JSON.parse(networks.keys.decrypt(stored, boundTo(row.id))) as Secrets;
+    await networks.connectors[row.network].signOut(asNetworkAccount(row), secrets, await contextFor(db, networks, row));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Puts a social account's scheduled posts on hold. A post the worker has already claimed is left to the worker. */

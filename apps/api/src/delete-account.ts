@@ -1,0 +1,183 @@
+import { inTransaction, socialAccounts, socialAccountSecrets, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
+import { eq, sql } from 'drizzle-orm';
+import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
+
+/**
+ * Deleting a whole account on a person's request (the 19 Nov hard delete; the clocks decided 25 Nov: what came
+ * from a network within 24 hours, the rest within 7 days). Until in-app delete exists, `pnpm delete-account` runs
+ * this by hand on each emailed request (docs/account-deletion.md).
+ *
+ * One transaction, in this order:
+ * 1. The account's posts are locked. A post the worker is sending (`publishing`) stops it: nothing is deleted and
+ *    the command says to run it again, so a post is never deleted under a send. A claim the worker starts later
+ *    waits on the lock, then finds no row, so nothing posts after the command says it is done.
+ * 2. The stored network sign-ins are read, then every row is deleted: the account and what hangs on it (drafts,
+ *    posts, social accounts and their sign-ins, saved choices, sign-in starts), its people with their devices,
+ *    sign-in methods and waiting links, and the address on the launch list.
+ * 3. The account's id and the time go in `deleted_accounts`, so a restore from an older backup deletes it again.
+ * After the commit each network is asked to end its sign-in, as Disconnect does. Its answer changes nothing.
+ *
+ * Without `confirm` the same transaction runs, counts, and is rolled back: the dry run cannot differ from the
+ * real one. The report counts rows by table and never names the person.
+ */
+
+/** Rows removed, by table. */
+export type Removed = Record<string, number>;
+
+export type DeletionReport =
+  /** Deleted. `signedOut`: how many networks were asked to end a sign-in. */
+  | { kind: 'deleted'; accountId: string | null; removed: Removed; signedOut: number }
+  /** The dry run: what `confirm` would remove. Nothing changed. */
+  | { kind: 'would_delete'; accountId: string | null; removed: Removed; signIns: number }
+  /** No person signs in with this address. `removed` holds the launch list's row when there was one. */
+  | { kind: 'no_account'; removed: Removed }
+  /** A post of this account is being sent right now. Nothing was deleted. */
+  | { kind: 'busy'; accountId: string };
+
+/** The address as the sign-in library and the launch list store it. */
+export function storedEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+class DryRun extends Error {
+  constructor(readonly report: DeletionReport) {
+    super('dry run');
+  }
+}
+
+/** Deletes the account a person signs in with by this address, or, with `confirm: false`, says what it would delete. */
+export async function deleteAccount(db: Database, networks: Networks, email: string, options: { confirm: boolean }): Promise<DeletionReport> {
+  const address = storedEmail(email);
+  return run(db, networks, options.confirm, async (tx) => {
+    const people = await tx.execute<{ id: string; account_id: string | null }>(
+      sql`select u.id, m.account_id from auth_users u left join memberships m on m.user_id = u.id where u.email = ${address} for update of u`,
+    );
+    const person = people.rows[0];
+    if (!person) {
+      const removed: Removed = {};
+      count(removed, 'early_access_signups', await tx.execute(sql`delete from early_access_signups where email = ${address}`));
+      return { kind: 'no_account', removed };
+    }
+    return deleteRows(tx, person.account_id, [person.id], address);
+  });
+}
+
+/**
+ * After a restore: deletes again every account in `deleted_accounts` that the backup brought back, with its people.
+ * Safe to run any number of times.
+ */
+export async function deleteAgain(db: Database, networks: Networks, options: { confirm: boolean }): Promise<{ found: number; deleted: number; busy: number }> {
+  const back = await db.execute<{ account_id: string }>(sql`select d.account_id from deleted_accounts d join accounts a on a.id = d.account_id order by d.deleted_at`);
+  const tally = { found: back.rows.length, deleted: 0, busy: 0 };
+  for (const { account_id: accountId } of back.rows) {
+    const report = await run(db, networks, options.confirm, async (tx) => {
+      const members = await tx.execute<{ user_id: string; email: string }>(
+        sql`select m.user_id, u.email from memberships m join auth_users u on u.id = m.user_id where m.account_id = ${accountId}`,
+      );
+      return deleteRows(
+        tx,
+        accountId,
+        members.rows.map((row) => row.user_id),
+        members.rows.map((row) => row.email),
+      );
+    });
+    if (report.kind === 'deleted') tally.deleted += 1;
+    if (report.kind === 'busy') tally.busy += 1;
+  }
+  return tally;
+}
+
+interface Plan {
+  report: DeletionReport;
+  /** Sign-ins to end at their networks once the deletion is committed. */
+  signIns: { row: SocialAccountRow; stored: string }[];
+}
+
+async function run(db: Database, networks: Networks, confirm: boolean, body: (tx: TxDatabase) => Promise<DeletionReport | Plan>): Promise<DeletionReport> {
+  let plan: Plan;
+  try {
+    plan = await inTransaction(db, async ({ db: tx }) => {
+      const result = await body(tx);
+      const planned = 'report' in result ? result : { report: result, signIns: [] };
+      if (!confirm) {
+        const { report } = planned;
+        throw new DryRun(report.kind === 'deleted' ? { kind: 'would_delete', accountId: report.accountId, removed: report.removed, signIns: planned.signIns.length } : report);
+      }
+      return planned;
+    });
+  } catch (error) {
+    if (error instanceof DryRun) return error.report;
+    throw error;
+  }
+  let signedOut = 0;
+  for (const { row, stored } of plan.signIns) if (await signOutAtNetwork(db, networks, row, stored)) signedOut += 1;
+  return plan.report.kind === 'deleted' ? { ...plan.report, signedOut } : plan.report;
+}
+
+/** Every row of one account (when there is one), its people and their addresses, in the transaction `tx`. */
+async function deleteRows(tx: TxDatabase, accountId: string | null, userIds: string[], emails: string | string[]): Promise<DeletionReport | Plan> {
+  const addresses = Array.isArray(emails) ? emails : [emails];
+  const removed: Removed = {};
+  let signIns: Plan['signIns'] = [];
+
+  if (accountId) {
+    // 1. Lock the account's posts. A claim the worker has made but not committed holds its post's row, so this
+    // waits for it and then reads the post as the claim left it.
+    const locked = await tx.execute<{ status: string }>(sql`select status from posts where account_id = ${accountId} for update`);
+    if (locked.rows.some((row) => row.status === 'publishing')) return { kind: 'busy', accountId };
+
+    // 2. The stored sign-ins, to end at each network after the commit.
+    const stored = await tx
+      .select({ row: socialAccounts, stored: socialAccountSecrets.secrets })
+      .from(socialAccounts)
+      .innerJoin(socialAccountSecrets, eq(socialAccountSecrets.socialAccountId, socialAccounts.id))
+      .where(eq(socialAccounts.accountId, accountId));
+    signIns = stored;
+
+    // Counted before the cascade removes them, so the report says what went.
+    const counts = await tx.execute<Record<string, string>>(sql`
+      select
+        (select count(*) from drafts where account_id = ${accountId}) as drafts,
+        (select count(*) from draft_texts t join drafts d on d.id = t.draft_id where d.account_id = ${accountId}) as draft_texts,
+        (select count(*) from draft_versions v join drafts d on d.id = v.draft_id where d.account_id = ${accountId}) as draft_versions,
+        (select count(*) from draft_social_accounts x join drafts d on d.id = x.draft_id where d.account_id = ${accountId}) as draft_social_accounts,
+        (select count(*) from posts where account_id = ${accountId}) as posts,
+        (select count(*) from publish_attempts a join posts p on p.id = a.post_id where p.account_id = ${accountId}) as publish_attempts,
+        (select count(*) from social_accounts where account_id = ${accountId}) as social_accounts,
+        (select count(*) from social_account_secrets s join social_accounts a on a.id = s.social_account_id where a.account_id = ${accountId}) as social_account_secrets,
+        (select count(*) from connect_starts where account_id = ${accountId}) as connect_starts,
+        (select count(*) from saved_choices where account_id = ${accountId}) as saved_choices,
+        (select count(*) from memberships where account_id = ${accountId}) as memberships`);
+    for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
+  }
+
+  if (userIds.length > 0) {
+    const ids = sql.join(
+      userIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    );
+    const counts = await tx.execute<Record<string, string>>(sql`
+      select
+        (select count(*) from auth_sessions where user_id in (${ids})) as auth_sessions,
+        (select count(*) from auth_sign_in_methods where user_id in (${ids})) as auth_sign_in_methods`);
+    for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
+    // A waiting password-reset link keeps whose it is as the person's id (its purpose is stored hashed).
+    count(removed, 'auth_one_time_codes', await tx.execute(sql`delete from auth_one_time_codes where value in (${sql.join(userIds.map((id) => sql`${id}`), sql`, `)})`));
+    if (!accountId) count(removed, 'memberships', await tx.execute(sql`delete from memberships where user_id in (${ids})`));
+    count(removed, 'auth_users', await tx.execute(sql`delete from auth_users where id in (${ids})`));
+  }
+
+  if (accountId) {
+    // The cascade takes everything that hangs on the account.
+    count(removed, 'accounts', await tx.execute(sql`delete from accounts where id = ${accountId}`));
+    await tx.execute(sql`insert into deleted_accounts (account_id) values (${accountId}) on conflict (account_id) do nothing`);
+  }
+  for (const address of addresses) count(removed, 'early_access_signups', await tx.execute(sql`delete from early_access_signups where email = ${storedEmail(address)}`));
+
+  return { report: { kind: 'deleted', accountId, removed, signedOut: 0 }, signIns };
+}
+
+function count(removed: Removed, table: string, result: { rowCount: number | null }): void {
+  const n = result.rowCount ?? 0;
+  if (n > 0) removed[table] = (removed[table] ?? 0) + n;
+}

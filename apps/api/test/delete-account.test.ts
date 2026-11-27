@@ -1,0 +1,284 @@
+import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
+import { accounts, authUsers, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteAccount, deleteAgain } from '../src/delete-account.js';
+import { createNetworks } from '../src/networks/networks.js';
+import type { Networks } from '../src/networks/social-accounts.js';
+import { forgetEveryone, freshDb, schedulePost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+/**
+ * How each table in the database holds a person's rows, as one count for an account ($1), its people ($2, their
+ * ids as text) and the address they sign in with ($3). `null`: the table holds nothing of one person (Builtiz's own
+ * bookkeeping). A new table fails the first test until it is added here, so nobody adds a table that the
+ * delete command forgets.
+ */
+const TABLES: Record<string, string | null> = {
+  accounts: 'select count(*) from accounts where id = $1',
+  memberships: 'select count(*) from memberships where account_id = $1 or user_id::text = any($2)',
+  auth_users: 'select count(*) from auth_users where id::text = any($2) or email = $3',
+  auth_sessions: 'select count(*) from auth_sessions where user_id::text = any($2)',
+  auth_sign_in_methods: 'select count(*) from auth_sign_in_methods where user_id::text = any($2)',
+  // A password-reset link keeps whose it is as the person's id, its purpose hashed.
+  auth_one_time_codes: 'select count(*) from auth_one_time_codes where value = any($2)',
+  drafts: 'select count(*) from drafts where account_id = $1',
+  draft_texts: 'select count(*) from draft_texts t join drafts d on d.id = t.draft_id where d.account_id = $1',
+  draft_versions: 'select count(*) from draft_versions v join drafts d on d.id = v.draft_id where d.account_id = $1',
+  draft_social_accounts: 'select count(*) from draft_social_accounts x join drafts d on d.id = x.draft_id where d.account_id = $1',
+  posts: 'select count(*) from posts where account_id = $1',
+  publish_attempts: 'select count(*) from publish_attempts a join posts p on p.id = a.post_id where p.account_id = $1',
+  social_accounts: 'select count(*) from social_accounts where account_id = $1',
+  social_account_secrets: 'select count(*) from social_account_secrets s join social_accounts a on a.id = s.social_account_id where a.account_id = $1',
+  connect_starts: 'select count(*) from connect_starts where account_id = $1',
+  saved_choices: 'select count(*) from saved_choices where account_id = $1',
+  early_access_signups: 'select count(*) from early_access_signups where email = $3',
+  // Counted apart: the log of deletions holds the deleted account's id on purpose.
+  deleted_accounts: null,
+  // A caller's tries, keyed by a hash of a network address, and expiring within hours. No account, no email.
+  auth_rate_limits: null,
+  early_access_limits: null,
+  // Builtiz's own: when its background jobs ran, its app at each Mastodon server, and servers it holds posts for.
+  job_runs: null,
+  server_apps: null,
+  held_networks: null,
+};
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let stand: BlueskyStandIn;
+let networks: Networks;
+let adaDid: string;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  stand = await startBlueskyStandIn();
+  adaDid = stand.addAccount('ada.test', 'adaa-pass-word-aone', 'Ada').did;
+  stand.addAccount('bo.test', 'boob-pass-word-btwo', 'Bo');
+  networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BLUESKY_DEV_URL: stand.url });
+  api = await testApp(handle, queue, { networks });
+});
+beforeEach(async () => {
+  await forgetEveryone(handle);
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${serverApps}, ${earlyAccessSignups}, ${deletedAccounts} cascade`);
+  vi.restoreAllMocks();
+});
+afterAll(async () => {
+  await api.close();
+  await stand.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+interface Owner {
+  accountId: string;
+  userIds: string[];
+  email: string;
+}
+const ownerOf = (person: TestPerson): Owner => ({ accountId: person.accountId, userIds: [person.userId], email: person.email });
+
+/** Every table's count of one owner's rows. */
+async function rowsOf(owner: Owner): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const [table, query] of Object.entries(TABLES)) {
+    if (!query) continue;
+    // Each query reads only the values it needs; Postgres wants every one of the three used, so a prefix names them.
+    const result = await handle.pool.query(`with owner as (select $1::uuid, $2::text[], $3::text) ${query}`, [owner.accountId, owner.userIds, owner.email]);
+    counts[table] = Number(result.rows[0].count);
+  }
+  return counts;
+}
+
+/** A person with something in every table that can hold their rows: what a real account has after a few weeks. */
+async function busyPerson(blueskyHandle: string, appPassword: string): Promise<TestPerson> {
+  const person = await api.person();
+  // A second signed-in device.
+  await api.browser().post('/api/auth/sign-in/email').send({ email: person.email, password: 'correct horse battery' }).expect(200);
+  // A password-reset link waiting.
+  await api.browser().post('/api/auth/request-password-reset').send({ email: person.email }).expect(200);
+  // A connected Bluesky account, a post scheduled to it, and a saved choice naming it.
+  const connected = await person.agent.post('/api/social-accounts/bluesky').send({ handle: blueskyHandle, appPassword }).expect(200);
+  const socialAccountId: string = connected.body.account.id;
+  const draft = await person.agent.post('/api/drafts').send({ title: 'Launch', text: 'Shipped today.' }).expect(201);
+  await person.agent.put(`/api/drafts/${draft.body.id}/social-accounts`).send({ socialAccountIds: [socialAccountId] }).expect(200);
+  // Bluesky's own, shorter words.
+  const saved = await person.agent.patch(`/api/drafts/${draft.body.id}`).send({ revision: draft.body.revision, versions: { bluesky: 'Shipped.' } }).expect(200);
+  await person.agent
+    .post(`/api/drafts/${draft.body.id}/schedule`)
+    .send({ revision: saved.body.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString() })
+    .expect(201);
+  // A post on the test network, with an attempt, as a posted one has.
+  await schedulePost(person, { text: 'Second post.', publishAt: new Date(Date.now() + 7_200_000) });
+  const [post] = await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.accountId, person.accountId)).limit(1);
+  await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome) values ($1, 'done', 'posted')`, [post!.id]);
+  await handle.db.insert(savedChoices).values({ id: randomUUID(), accountId: person.accountId, name: 'Everywhere', socialAccountIds: [socialAccountId] });
+  await handle.db.insert(connectStarts).values({ accountId: person.accountId, network: 'linkedin', stateHash: randomUUID() });
+  // On the launch list too, before the account was made.
+  await handle.db.insert(earlyAccessSignups).values({ email: person.email, consentText: 'Builtiz emails you once when it opens.' });
+  return person;
+}
+
+describe('delete-account', () => {
+  it('knows how every table holds a person, so a new table cannot be forgotten', async () => {
+    const result = await handle.pool.query(`select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`);
+    const inDatabase = result.rows.map((row: { table_name: string }) => row.table_name).sort();
+    expect(inDatabase).toEqual(Object.keys(TABLES).sort());
+  });
+
+  it("deletes every row of one account and never one of another's", async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const bo = await busyPerson('bo.test', 'boob-pass-word-btwo');
+    const adaBefore = await rowsOf(ownerOf(ada));
+    const boBefore = await rowsOf(ownerOf(bo));
+    // Every table that can hold Ada's rows holds some, so the test proves something for each one.
+    for (const [table, count] of Object.entries(adaBefore)) expect(count, table).toBeGreaterThan(0);
+    const signOut = vi.spyOn(networks.connectors.bluesky, 'signOut');
+
+    const report = await deleteAccount(handle.db, networks, ada.email, { confirm: true });
+
+    expect(report.kind).toBe('deleted');
+    if (report.kind !== 'deleted') return;
+    expect(report.accountId).toBe(ada.accountId);
+    // The report counts what went, table by table, and names nothing else.
+    for (const [table, count] of Object.entries(adaBefore)) expect(report.removed[table] ?? 0, table).toBe(count);
+    expect(JSON.stringify(report)).not.toContain(ada.email);
+    expect(report.signedOut).toBe(1);
+
+    const adaAfter = await rowsOf(ownerOf(ada));
+    for (const [table, count] of Object.entries(adaAfter)) expect(count, table).toBe(0);
+    expect(await rowsOf(ownerOf(bo))).toEqual(boBefore);
+
+    // The network was asked to end Ada's sign-in only.
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(signOut.mock.calls[0]![0].networkAccountId).toBe(adaDid);
+
+    // The log holds the account's id and when, nothing else.
+    const log = await handle.pool.query('select * from deleted_accounts');
+    expect(log.rows).toHaveLength(1);
+    expect(Object.keys(log.rows[0]).sort()).toEqual(['account_id', 'deleted_at']);
+    expect(log.rows[0].account_id).toBe(ada.accountId);
+
+    // Ada's browser is signed out; Bo's still works, with Bo's post.
+    await ada.agent.get('/api/me').expect(401);
+    const boPosts = await bo.agent.get('/api/posts?view=scheduled').expect(200);
+    expect(boPosts.body.posts.map((post: { socialAccount: { handle: string } }) => post.socialAccount.handle)).toEqual(['bo.test', 'bo.test']);
+  });
+
+  it('changes nothing without --confirm, and says what it would remove', async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const before = await rowsOf(ownerOf(ada));
+    const signOut = vi.spyOn(networks.connectors.bluesky, 'signOut');
+
+    const report = await deleteAccount(handle.db, networks, ada.email, { confirm: false });
+
+    expect(report.kind).toBe('would_delete');
+    if (report.kind !== 'would_delete') return;
+    for (const [table, count] of Object.entries(before)) expect(report.removed[table] ?? 0, table).toBe(count);
+    expect(await rowsOf(ownerOf(ada))).toEqual(before);
+    expect(signOut).not.toHaveBeenCalled();
+    expect(await handle.db.select().from(deletedAccounts)).toHaveLength(0);
+  });
+
+  it('finds the account whatever the capitals and spaces of the address', async () => {
+    const ada = await api.person();
+    const report = await deleteAccount(handle.db, networks, `  ${ada.email.toUpperCase()} `, { confirm: true });
+    expect(report.kind).toBe('deleted');
+    expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(0);
+  });
+
+  it('deletes nothing while a post of the account is being sent, and says to run it again', async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const before = await rowsOf(ownerOf(ada));
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.accountId, ada.accountId));
+
+    const report = await deleteAccount(handle.db, networks, ada.email, { confirm: true });
+
+    expect(report.kind).toBe('busy');
+    expect(await rowsOf(ownerOf(ada))).toEqual(before);
+  });
+
+  it('waits for a claim the worker is making, then refuses instead of deleting under it', async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const [post] = await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.accountId, ada.accountId)).limit(1);
+    // The worker's claim, caught between its update and its commit.
+    const worker = await handle.pool.connect();
+    await worker.query('begin');
+    await worker.query(`update posts set status = 'publishing' where id = $1`, [post!.id]);
+    const deleting = deleteAccount(handle.db, networks, ada.email, { confirm: true });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await worker.query('commit');
+    worker.release();
+
+    expect((await deleting).kind).toBe('busy');
+    expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
+  });
+
+  it('leaves the worker nothing to claim once the account is deleted', async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const [post] = await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.accountId, ada.accountId)).limit(1);
+    await deleteAccount(handle.db, networks, ada.email, { confirm: true });
+    // The claim the worker makes for a due post: a conditional update that now finds no row.
+    const claimed = await handle.pool.query(`update posts set status = 'publishing' where id = $1 and status = 'scheduled' returning id`, [post!.id]);
+    expect(claimed.rowCount).toBe(0);
+  });
+
+  it('is safe to run twice: the second time finds no account and changes nothing', async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const bo = await busyPerson('bo.test', 'boob-pass-word-btwo');
+    const boBefore = await rowsOf(ownerOf(bo));
+    await deleteAccount(handle.db, networks, ada.email, { confirm: true });
+
+    const again = await deleteAccount(handle.db, networks, ada.email, { confirm: true });
+
+    expect(again.kind).toBe('no_account');
+    expect(await handle.db.select().from(deletedAccounts)).toHaveLength(1);
+    expect(await rowsOf(ownerOf(bo))).toEqual(boBefore);
+  });
+
+  it('removes an address that is only on the launch list, and logs no account', async () => {
+    await handle.db.insert(earlyAccessSignups).values({ email: 'list-only@builtiz.test', consentText: 'Builtiz emails you once when it opens.' });
+    await handle.db.insert(earlyAccessSignups).values({ email: 'someone-else@builtiz.test', consentText: 'Builtiz emails you once when it opens.' });
+
+    const report = await deleteAccount(handle.db, networks, 'List-Only@builtiz.test', { confirm: true });
+
+    expect(report).toEqual({ kind: 'no_account', removed: { early_access_signups: 1 } });
+    const left = await handle.db.select({ email: earlyAccessSignups.email }).from(earlyAccessSignups);
+    expect(left).toEqual([{ email: 'someone-else@builtiz.test' }]);
+    expect(await handle.db.select().from(deletedAccounts)).toHaveLength(0);
+  });
+
+  it('deletes a person who signed up but has no account yet', async () => {
+    const [user] = await handle.db.insert(authUsers).values({ email: 'half@builtiz.test', name: '' }).returning();
+    const report = await deleteAccount(handle.db, networks, 'half@builtiz.test', { confirm: true });
+    expect(report.kind).toBe('deleted');
+    expect(await handle.db.select().from(authUsers).where(eq(authUsers.id, user!.id))).toHaveLength(0);
+  });
+
+  it('after a restore, deletes again every logged account the backup brought back, and only those', async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const bo = await busyPerson('bo.test', 'boob-pass-word-btwo');
+    // A copy of Ada's account as a backup holds it, put back after her deletion.
+    const backup = await handle.pool.query(`select * from auth_users where id = $1`, [ada.userId]);
+    await deleteAccount(handle.db, networks, ada.email, { confirm: true });
+    await handle.db.insert(accounts).values({ id: ada.accountId });
+    await handle.pool.query(`insert into auth_users (id, name, email) values ($1, $2, $3)`, [ada.userId, backup.rows[0].name, backup.rows[0].email]);
+    await handle.db.insert(memberships).values({ userId: ada.userId, accountId: ada.accountId });
+    const boBefore = await rowsOf(ownerOf(bo));
+
+    const dry = await deleteAgain(handle.db, networks, { confirm: false });
+    expect(dry).toEqual({ found: 1, deleted: 0, busy: 0 });
+    expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
+
+    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 1, deleted: 1, busy: 0 });
+    for (const [table, count] of Object.entries(await rowsOf(ownerOf(ada)))) expect(count, table).toBe(0);
+    expect(await rowsOf(ownerOf(bo))).toEqual(boBefore);
+    // Still one line in the log: the deletion is the same one.
+    expect(await handle.db.select().from(deletedAccounts)).toHaveLength(1);
+
+    // With nothing brought back, it finds nothing.
+    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 0, deleted: 0, busy: 0 });
+  });
+});
