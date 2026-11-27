@@ -110,7 +110,7 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
   const script: XCreateStep[] = [];
   let current: string | undefined;
   let denyPosting = false;
-  let idCounter = 1_860_000_000_000_000_000n;
+  let idCounter = 1_990_000_000_000_000_000n;
   let cost = 0;
 
   const stand: XStandIn = {
