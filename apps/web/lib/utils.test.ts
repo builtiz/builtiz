@@ -1,8 +1,7 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { compileToSource, mergeConfigs } from 'cn/compiler';
-import { defaultConfig } from 'cn/config';
 import { describe, expect, it } from 'vitest';
+import { TABLES_FILE, tablesSource } from '../scripts/cn-tables.mjs';
 import { CN_EXTENSION, TEXT_SIZES } from './cn-config';
 import { cn } from './utils';
 
@@ -35,12 +34,8 @@ describe('cn and the named text sizes', () => {
     expect([...new Set(named)].sort()).toEqual([...TEXT_SIZES].sort());
   });
 
-  it('ships tables compiled from cn-config.ts (CN_TABLES_WRITE=1 writes them)', () => {
-    const file = join(webRoot, 'lib/cn-tables.generated.ts');
-    const banner = '// Generated from lib/cn-config.ts by `pnpm --filter @builtiz/web cn-tables`. Do not edit.\n// @ts-nocheck';
-    const source = compileToSource(mergeConfigs(defaultConfig(), CN_EXTENSION), { lang: 'ts', banner });
-    if (process.env.CN_TABLES_WRITE) writeFileSync(file, source);
-    expect(readFileSync(file, 'utf8')).toBe(source);
+  it('ships tables compiled from cn-config.ts (pnpm --filter @builtiz/web cn-tables)', () => {
+    expect(readFileSync(TABLES_FILE, 'utf8')).toBe(tablesSource(CN_EXTENSION));
   });
 
   it('is the only cn the app imports', () => {

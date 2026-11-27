@@ -10,7 +10,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "cn-tables": "CN_TABLES_WRITE=1 vitest run lib/utils.test.ts"
+    "cn-tables": "node --experimental-strip-types scripts/cn-tables.mjs"
   },
   "dependencies": {
     "@builtiz/connectors": "workspace:*",

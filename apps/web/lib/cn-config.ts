@@ -6,8 +6,8 @@
 
 /**
  * The text sizes named in `app/globals.css` (`--text-<name>`). Unknown to `cn`, it read `text-body` as a colour: a
- * button's `text-primary-foreground` dropped its 13 px, and `text-body` and `text-lead` were both kept. A test checks
- * this list against the stylesheet.
+ * button's `text-primary-foreground` dropped its 13 px, and `text-body` beside `text-xs` kept both. A test checks this
+ * list against the stylesheet.
  */
 export const TEXT_SIZES = ['body', 'lead', 'title', 'display', 'hero', 'hero-phone', 'heading', 'landing', 'landing-phone', 'step', 'promise', 'statement'];
 
