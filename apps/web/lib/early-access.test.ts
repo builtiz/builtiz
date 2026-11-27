@@ -1,9 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { checkBeforeSending, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess } from './early-access';
+import { CONTACT_EMAIL } from './site-claims';
+import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess } from './early-access';
 
 function answering(status: number, body: unknown): typeof fetch {
   return (async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })) as typeof fetch;
 }
+
+describe('the consent sentence', () => {
+  it('holds the address to write to and the words that link to the privacy page, once each, in that order', () => {
+    // The form splits the sentence on both to draw them as links; kept with each address as one sentence.
+    const email = EARLY_ACCESS_CONSENT.indexOf(CONTACT_EMAIL);
+    const privacy = EARLY_ACCESS_CONSENT.indexOf(CONSENT_PRIVACY_WORDS);
+    expect(email).toBeGreaterThan(0);
+    expect(privacy).toBeGreaterThan(email);
+    expect(EARLY_ACCESS_CONSENT.split(CONTACT_EMAIL)).toHaveLength(2);
+    expect(EARLY_ACCESS_CONSENT.split(CONSENT_PRIVACY_WORDS)).toHaveLength(2);
+  });
+});
 
 describe('checkBeforeSending', () => {
   it('takes an address trimmed and in lower case, and answers a typo at once', () => {

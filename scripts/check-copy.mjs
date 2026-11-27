@@ -7,12 +7,15 @@
 // API errors and holds it to the same rules. Once the catalogue exists, that text must
 // move into it, and text written in code fails.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { createRequire } from 'node:module';
 
 const root = process.cwd();
 const CATALOGUE = 'packages/messages/locales/en'; // the localization design sets this
 const JSX_DIRS = ['apps/web/app', 'apps/web/components'];
+// The public legal pages and their pieces: their text is read with the key `site.legal.page`, where the names of
+// the services Builtiz runs on are allowed (the list of processors). Every other rule still applies.
+const LEGAL_FILES = /^apps\/web\/(app\/\(site\)\/site\/(privacy|data-deletion|terms|refunds)\/|components\/site\/legal-)/;
 const API_DIRS = ['apps/api/src'];
 // Sentences people see that live in plain code: the web app's rules and words (lib/), and the API's emails and
 // refusals. A string counts as a sentence when it has 3 words or more, starts with a capital letter or a
@@ -197,20 +200,22 @@ if (ts) {
   // 3. Text in components: in the catalogue once it exists, and plain words until then.
   for (const file of JSX_DIRS.flatMap((d) => walk(join(root, d), '.tsx'))) {
     const src = parse(file, ts.ScriptKind.TSX);
+    // The legal pages name the services Builtiz runs on, as a privacy policy must (docs/ui-copy.md, rule 10).
+    const jsxKey = LEGAL_FILES.test(relative(root, file).split(sep).join('/')) ? 'site.legal.page' : 'web';
     const visit = (n) => {
       const where = () => `${relative(root, file)}:${lineOf(src, n)}`;
       if (ts.isJsxText(n)) {
         const t = n.getText().replace(/\s+/g, ' ').trim();
         if (/\p{L}{2,}/u.test(t) && !t.split(' ').every((w) => PROPER_NOUNS.has(w))) {
           if (hasCatalogue) fail(where(), `text "${t.slice(0, 40)}" is written in the component; move it to the catalogue`);
-          else checkText(where(), 'web', t);
+          else checkText(where(), jsxKey, t);
         }
       }
       if (ts.isJsxAttribute(n) && /^(aria-label|title|placeholder|alt|label)$/.test(n.name.getText())) {
         const init = n.initializer;
         if (init && ts.isStringLiteral(init) && /\p{L}{2,}/u.test(init.text)) {
           if (hasCatalogue) fail(where(), `${n.name.getText()}="${init.text.slice(0, 40)}" is written in the component; move it to the catalogue`);
-          else checkText(where(), 'web', init.text);
+          else checkText(where(), jsxKey, init.text);
         }
       }
       ts.forEachChild(n, visit);

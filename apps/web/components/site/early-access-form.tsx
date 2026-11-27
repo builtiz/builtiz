@@ -1,26 +1,33 @@
 'use client';
 
 import { CircleCheck } from 'lucide-react';
+import Link from 'next/link';
 import { cn } from 'cn';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { checkBeforeSending, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
-import { CONTACT_EMAIL } from '@/lib/site-claims';
+import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
+import { CONTACT_EMAIL, PRIVACY_HREF } from '@/lib/site-claims';
 
 /** The id the bar's "Email me at launch" leads to, and the field it puts the cursor in. */
 export const EARLY_ACCESS_ID = 'early-access';
 export const EARLY_ACCESS_FIELD_ID = 'early-access-email';
 
-/** The consent sentence as one sentence, its email address a link. */
+/** The consent sentence as one sentence, its email address and "privacy policy" links. */
 function Consent() {
-  const [before, after = ''] = EARLY_ACCESS_CONSENT.split(CONTACT_EMAIL);
+  const [before, rest = ''] = EARLY_ACCESS_CONSENT.split(CONTACT_EMAIL);
+  const [middle, after = ''] = rest.split(CONSENT_PRIVACY_WORDS);
+  const link = 'underline underline-offset-2 hover:text-foreground';
   return (
     <p id="early-access-consent" className="mt-3 text-body text-ink-secondary">
       {before}
-      <a href={`mailto:${CONTACT_EMAIL}`} className="underline underline-offset-2 hover:text-foreground">
+      <a href={`mailto:${CONTACT_EMAIL}`} className={link}>
         {CONTACT_EMAIL}
       </a>
+      {middle}
+      <Link href={PRIVACY_HREF} className={link}>
+        {CONSENT_PRIVACY_WORDS}
+      </Link>
       {after}
     </p>
   );

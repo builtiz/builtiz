@@ -623,3 +623,14 @@ export const earlyAccessLimits = pgTable(
   },
   (t) => [index('early_access_limits_window_started_at_idx').on(t.windowStartedAt)],
 ).enableRLS();
+
+/**
+ * Every account deleted on a person's request: its id and when, and nothing else about it, so no address or name
+ * outlives the deletion. A restore from a backup made before the deletion brings the account back; the
+ * `delete-account` command reads this log and deletes it again (docs/account-deletion.md). No link to `accounts`,
+ * since the row it names is gone.
+ */
+export const deletedAccounts = pgTable('deleted_accounts', {
+  accountId: uuid('account_id').primaryKey(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+}).enableRLS();

@@ -8,6 +8,9 @@ import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 
 export { EARLY_ACCESS_CONSENT };
 
+/** The words of the consent sentence that link to the privacy page (the form draws them as the link). */
+export const CONSENT_PRIVACY_WORDS = 'privacy policy';
+
 export const EARLY_ACCESS_WORDS = {
   label: 'Your email',
   button: 'Email me at launch',

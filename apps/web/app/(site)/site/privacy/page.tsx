@@ -1,0 +1,294 @@
+import type { Metadata } from 'next';
+import { A, H3, LegalPage, LegalTable, List, P, type LegalSection } from '@/components/site/legal-page';
+import { CONTACT_EMAIL, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
+
+/**
+ * The privacy policy (builtiz.com/privacy), drafted 26 Nov 2026 and checked line by line against the lists of Meta,
+ * Google, X, LinkedIn, Paddle, GDPR Article 13 and the other privacy laws on the study's list (the 25 Nov decision: no
+ * personal name). Every sentence says what Builtiz does today: a network's block shows only while it is live on the hosted
+ * copy (lib/site-claims.ts). Paddle's lines (the reseller that handles payment details as its own controller, and
+ * the billing records it keeps by law) join it in the pull request that turns `FEATURES.billing` on. Its text is read by the copy
+ * check with the legal key, where the names of the services Builtiz runs on are allowed.
+ */
+export const metadata: Metadata = {
+  title: 'Privacy policy',
+  description: 'What Builtiz keeps about you, why, who else sees it, how long it stays, and how to delete it.',
+  alternates: { canonical: '/privacy' },
+};
+
+const signInWith = HOSTED_SIGN_IN.join(' or ');
+
+export default function PrivacyPage() {
+  const bluesky = HOSTED_NETWORKS.bluesky === 'live';
+  const linkedin = HOSTED_NETWORKS.linkedin === 'live';
+  const mail = <A href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</A>;
+  const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
+
+  const sections: LegalSection[] = [
+    {
+      id: 'who',
+      title: 'Who runs Builtiz',
+      body: (
+        <>
+          <P>
+            Builtiz schedules and posts what you write, for people who build a product. It runs at builtiz.com and app.builtiz.com. This policy says what Builtiz does
+            with your data there.
+          </P>
+          <P>
+            Builtiz decides what happens to the data this policy names. In privacy law, that makes Builtiz the data controller. For anything about your data, write
+            to {mail}. Builtiz answers every message.
+          </P>
+          <P>Builtiz has not named a data protection officer, or a representative in the EU or the UK. Write to the same address instead.</P>
+        </>
+      ),
+    },
+    {
+      id: 'what',
+      title: 'What Builtiz keeps',
+      body: (
+        <>
+          <H3>Your account</H3>
+          <List>
+            <li>Your email address. You need one to have an account.</li>
+            <li>Your password, stored only as a one-way code. Builtiz cannot read your password.</li>
+            <li>
+              If you sign in with {signInWith}: your name, email address and picture there, and an ID that links the two accounts. Also the
+              sign-in that service gives Builtiz, stored encrypted. Builtiz uses these only to sign you in.
+            </li>
+            <li>Each device you sign in on: its browser, its IP address, and when you signed in. You can sign out of each one.</li>
+            <li>Your time zone, so each post is posted at the time you chose.</li>
+          </List>
+
+          <H3>What you write</H3>
+          <P>Your drafts, the words you give each network, your posts and their times. Also the lists of social accounts you save.</P>
+          <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
+
+          {bluesky || linkedin ? (
+            <>
+              <H3>The networks you connect</H3>
+              <List>
+                {bluesky ? (
+                  <li>
+                    Bluesky: your handle, display name, picture and account ID, and the sign-in Bluesky gives Builtiz for your app password. Builtiz does
+                    not keep the app password itself. You can delete the app password on Bluesky at any time.
+                  </li>
+                ) : null}
+                {linkedin ? (
+                  <li>
+                    LinkedIn: your name, picture and member ID, and the sign-in LinkedIn gives Builtiz when you allow it there. That sign-in lets
+                    Builtiz read those details and post on your personal profile, and nothing more.
+                  </li>
+                ) : null}
+                <li>For each post: its link on the network, and whether it was posted.</li>
+              </List>
+              <P>
+                Builtiz stores each network sign-in encrypted. It reads nothing else from your networks. It never reads your feed, your messages, or who
+                reads your posts.
+              </P>
+            </>
+          ) : null}
+
+          <H3>The launch email list</H3>
+          <P>If you join the launch list, Builtiz keeps your email address and the time you joined. It also keeps the sentence you agreed to.</P>
+
+          <H3>Emails you send</H3>
+          <P>When you write to Builtiz, it keeps your message and its answer. That way it can help you, and remember what you asked.</P>
+
+          <H3>Logs</H3>
+          <P>
+            The services that run Builtiz keep logs of each request: its IP address, time and page. They help keep Builtiz working and safe. To
+            limit sign-in tries, Builtiz keeps your IP address and the time of your last try. A later try clears it. The launch
+            list keeps your IP address only in a scrambled form, for about 2 hours.
+          </P>
+
+          <H3>Cookies and your browser</H3>
+          <P>
+            The app sets cookies only to sign you in. One keeps you signed in. Another lasts the few minutes a sign-in with {signInWith} takes. The
+            public pages at builtiz.com set no cookies. Builtiz uses no analytics, tracking or advertising cookies.
+          </P>
+          <P>The app keeps text it has not saved yet in your browser, so you do not lose it. It also keeps a few choices there, such as the social accounts you chose. These stay on your device, and unsaved text is removed after 30 days.</P>
+        </>
+      ),
+    },
+    {
+      id: 'why',
+      title: 'Why Builtiz uses it',
+      body: (
+        <>
+          <P>Builtiz uses your data only for these reasons. Each one names the reason privacy law allows it.</P>
+          <List>
+            <li>
+              To give you the service you asked for: your account, your drafts, and posting at your times. The law calls this a contract with you.
+            </li>
+            <li>To email you about your account: confirming your address, resetting your password, and a network you need to reconnect. This is also part of the contract.</li>
+            <li>
+              To keep Builtiz and your account safe: limits on sign-in tries, logs, and checks against misuse. The law calls this a legitimate interest. You can object
+              to it at any time.
+            </li>
+            <li>To send the one launch email. You gave your consent for it, and you can take it back at any time.</li>
+            <li>To follow the law, when it asks Builtiz to keep or share something.</li>
+          </List>
+          <P>
+            Where the law asks for your consent, Builtiz asks first. Taking consent back is as simple as giving it. Write to {mail}, or to {hello}.
+          </P>
+          <P>Builtiz never sells your data, never shows ads, and never uses your posts to train AI.</P>
+          <P>No decision about you is made by a computer alone.</P>
+        </>
+      ),
+    },
+    {
+      id: 'posting',
+      title: 'Posting for you',
+      body: (
+        <>
+          <P>Builtiz posts only what you schedule, or what you post with Post now. Connecting a network does not by itself let Builtiz post anything.</P>
+          <P>Builtiz never sends private messages for you, and never replies as you in other people's conversations.</P>
+          <P>Once a network has your post, that network keeps it under its own privacy policy.</P>
+        </>
+      ),
+    },
+    {
+      id: 'who-else',
+      title: 'Who else sees your data',
+      body: (
+        <>
+          <P>Builtiz uses these services to run. Each one handles your data only for the work it does for Builtiz.</P>
+          <LegalTable
+            caption="The services that handle your data for Builtiz"
+            columns={['Service', 'What it does for Builtiz', 'Where']}
+            rows={[
+              ['Vercel', 'Shows the public pages and the app in your browser', 'United States, and a location near you'],
+              ['Render', 'Runs the code that saves your work and posts for you', 'United States (Oregon)'],
+              ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
+              ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
+              ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
+            ]}
+          />
+          <P>
+            The networks you connect get your posts. {signInWith} get only the fact that you signed in to Builtiz with them. Each follows its own
+            privacy policy.
+          </P>
+          <P>Builtiz shares data with the police or a court only when the law requires it.</P>
+          <H3>Data sent outside the EU and the UK</H3>
+          <P>
+            Your account and your work are stored in the United States. Builtiz uses each service under its data terms. These include the standard contractual clauses of
+            the EU and the UK for data sent there.
+          </P>
+        </>
+      ),
+    },
+    {
+      id: 'how-long',
+      title: 'How long Builtiz keeps it',
+      body: (
+        <List>
+          <li>Your account and your work: until you delete your account.</li>
+          <li>
+            A network you disconnect: Builtiz deletes its sign-in at once. Its name, handle, picture and account ID stay with your posts until you
+            delete your account.
+          </li>
+          <li>
+            After you ask Builtiz to delete your account: it deletes what came from your networks within 24 hours. It deletes the rest within 7 days.
+          </li>
+          <li>Backups: Builtiz keeps daily backups for 7 days. After a deletion, the last backup that holds your data is gone within 7 more days.</li>
+          <li>The launch email list: until you ask to leave it. Either address works.</li>
+          <li>Emails you write to Builtiz: 12 months. Emails about a deletion: 12 months, as the record that it was done.</li>
+          <li>The note that an account was deleted, and when: for good, so a restored backup deletes the account again. It holds no name, address or post.</li>
+          <li>Logs: up to 30 days.</li>
+        </List>
+      ),
+    },
+    {
+      id: 'delete',
+      title: 'Delete your data',
+      body: (
+        <>
+          <P>
+            Write to {mail} from the address you sign in with. The steps, the times and what stays are on <A href="/data-deletion">Delete your Builtiz data</A>.
+          </P>
+          <P>
+            Deleting removes your account, your work, your list of signed-in devices and your network sign-ins. It does not remove posts already on a network. Delete those on
+            the network.
+          </P>
+        </>
+      ),
+    },
+    {
+      id: 'rights',
+      title: 'Your rights',
+      body: (
+        <>
+          <P>Wherever you are, you can ask Builtiz to do these things.</P>
+          <List>
+            <li>Show you the data it keeps about you, and send you a copy in a file you can use elsewhere.</li>
+            <li>Correct data that is wrong.</li>
+            <li>Delete your data.</li>
+            <li>Stop using your data for a while, or use it for fewer things.</li>
+          </List>
+          <P>
+            <strong className="font-semibold">You can also object</strong> to Builtiz using your data to keep the service safe. Builtiz then stops, unless it
+            has a strong reason the law accepts.
+          </P>
+          <P>
+            Write to {mail}. Builtiz answers within 30 days. If you write from another address, Builtiz first writes to the address you sign in with.
+          </P>
+          <P>If you are not happy with the answer, you can complain to the data protection authority where you are.</P>
+        </>
+      ),
+    },
+    {
+      id: 'safety',
+      title: 'How Builtiz keeps it safe',
+      body: (
+        <List>
+          <li>Every page and every call uses an encrypted connection.</li>
+          <li>Network sign-ins are encrypted, with a key kept apart from the data.</li>
+          <li>Passwords are stored only as one-way codes.</li>
+          <li>At Builtiz, only the person who runs it can open the stored data. That person does so only to run Builtiz or to answer you.</li>
+        </List>
+      ),
+    },
+    {
+      id: 'children',
+      title: 'Children',
+      body: <P>Builtiz is for people aged 18 or over. It does not knowingly keep data about anyone younger. If Builtiz learns it keeps such data, Builtiz deletes that data.</P>,
+    },
+    {
+      id: 'changes',
+      title: 'Changes to this policy',
+      body: (
+        <>
+          <P>When this policy changes, the date at the top changes. Builtiz keeps earlier versions and sends them to anyone who asks.</P>
+          <P>Before a change that affects your data, Builtiz emails everyone with an account at least 30 days ahead.</P>
+        </>
+      ),
+    },
+    {
+      id: 'contact',
+      title: 'Contact',
+      body: (
+        <P>
+          About your data: {mail}. About anything else: {hello}.
+        </P>
+      ),
+    },
+  ];
+
+  return (
+    <LegalPage
+      title="Privacy policy"
+      effective="2026-11-26"
+      summary={{
+        title: 'In short',
+        body: (
+          <List>
+          <li>Builtiz keeps what it needs to schedule and post for you, and nothing more.</li>
+          <li>It never sells your data, never shows ads, and posts only what you schedule or post now.</li>
+          <li>Delete everything at any time: write to {mail}.</li>
+          </List>
+        ),
+      }}
+      sections={sections}
+    />
+  );
+}

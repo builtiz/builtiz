@@ -150,11 +150,11 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', 'early-access', { ...open, contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
   });
 
-  it('passes on no "Email me at launch" while the list is closed (no privacy page yet), on either host', () => {
+  it('passes on no "Email me at launch" while the list is closed (no privacy page), on either host', () => {
     expect(forwarded('POST', 'early-access', { emailList: false })).toBe('refused 404');
     expect(forwarded('POST', 'early-access', { emailList: false, host: 'builtiz.com', origin: 'https://builtiz.com' })).toBe('refused 404');
-    // Today the site has no privacy page, so the list is closed by default.
-    expect(forwarded('POST', 'early-access')).toBe('refused 404');
+    // The privacy page exists (26 Nov 2026), so the list is open by default.
+    expect(forwarded('POST', 'early-access', { host: 'builtiz.com', origin: 'https://builtiz.com' })).not.toMatch(/^refused/);
   });
 
   it('names the app as the origin of "Email me at launch" sent from the site host, and of nothing else', () => {

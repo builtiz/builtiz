@@ -1,6 +1,6 @@
 import { NETWORKS } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
-import { emailListOpen, FEATURES, PRIVACY_HREF, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
+import { emailListOpen, FEATURES, PRIVACY_HREF, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
 
 describe('phaseFrom', () => {
   it('is open only when sign-ups are open', () => {
@@ -87,7 +87,12 @@ describe('the email list', () => {
     expect(emailListOpen([{ href: PRIVACY_HREF }])).toBe(true);
   });
 
-  it('is closed today: the site has no privacy page yet', () => {
-    expect(emailListOpen()).toBe(false);
+  it('is open: the privacy page exists (26 Nov 2026)', () => {
+    expect(emailListOpen()).toBe(true);
+  });
+
+  it('names every legal page a reviewer looks for, each at its own address', () => {
+    const legal = SITE_PAGES.filter((page) => page.group === 'legal').map((page) => page.href);
+    expect(legal).toEqual(['/privacy', '/data-deletion', '/terms', '/refunds']);
   });
 });

@@ -24,6 +24,7 @@
     "threads-live-check": "node --env-file-if-exists=../../.env dist/threads-live-check.js",
     "address-network-stand-in": "node dist/dev-address-network.js",
     "rekey": "node --env-file-if-exists=../../.env dist/rekey.js",
+    "delete-account": "node --env-file-if-exists=../../.env dist/delete-account-command.js",
     "test": "vitest run"
   },
   "dependencies": {

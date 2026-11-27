@@ -122,3 +122,13 @@ export function readSiteSettings(env: Record<string, string | undefined>): SiteS
   }
   return { siteHost, appUrl: app.origin };
 }
+
+/**
+ * The public site's own address (`https://builtiz.com`), with the app's scheme and any port, or `null` when this
+ * copy has no site. The app links its legal pages here: create account, sign in, and the account menu.
+ */
+export function siteAddress(env: Record<string, string | undefined>): string | null {
+  const { siteHost, appUrl } = readSiteSettings(env);
+  if (!siteHost || !appUrl) return null;
+  return `${new URL(appUrl).protocol}//${(env.SITE_HOST ?? '').trim().toLowerCase().replace(/\.$/, '')}`;
+}

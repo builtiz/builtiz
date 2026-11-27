@@ -1,0 +1,167 @@
+import type { ReactNode } from 'react';
+
+/**
+ * `Prose`, for the legal pages (privacy, data deletion, terms, refunds): one `h1`, the date it took effect, a short
+ * summary, a numbered contents list, then the sections. Reading width 680 px, body 17/28. From 1024 px the contents
+ * sit at the left and stay in view while the page scrolls; narrower, they come after the summary. Plain HTML, so
+ * every part works without JavaScript, and each section is a link (`#id`) for reviewers.
+ */
+export interface LegalSection {
+  /** The section's address on the page, `#id`. Kept once published: other sites link to it. */
+  id: string;
+  /** At most 6 words. */
+  title: string;
+  body: ReactNode;
+}
+
+export function LegalPage({
+  title,
+  effective,
+  summary,
+  sections,
+}: {
+  title: string;
+  /** The day it took effect, as `YYYY-MM-DD`; shown as "Effective November 26, 2026." */
+  effective: string;
+  /** A short summary in a white card, under its own heading (`summary.title`), so it is found by heading too. */
+  summary?: { title: string; body: ReactNode; action?: ReactNode };
+  sections: LegalSection[];
+}) {
+  return (
+    <article className="grid grid-cols-[minmax(0,1fr)] pt-8 pb-20 sm:pt-12 lg:grid-cols-[13rem_minmax(0,42.5rem)] lg:gap-x-16 lg:pb-28">
+      <header className="lg:col-start-2">
+        <h1 className="text-hero-phone font-extrabold sm:text-hero">{title}</h1>
+        <p className="mt-3 text-body text-muted-foreground">
+          Effective <time dateTime={effective}>{longDate(effective)}</time>.
+        </p>
+        {summary ? (
+          <section aria-labelledby="summary" className="mt-8 rounded-panel bg-card px-6 py-6 text-title leading-7 shadow-card sm:px-8">
+            <h2 id="summary" className="text-step font-bold">
+              {summary.title}
+            </h2>
+            <div className="mt-3">{summary.body}</div>
+            {summary.action ? <div className="mt-5">{summary.action}</div> : null}
+          </section>
+        ) : null}
+      </header>
+
+      <nav id="contents" aria-labelledby="contents-title" className="mt-10 lg:sticky lg:top-24 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto lg:pt-3">
+        <h2 id="contents-title" className="text-body font-semibold">
+          On this page
+        </h2>
+        <ol className="mt-2 flex list-decimal flex-col pl-5 text-body text-ink-secondary marker:text-muted-foreground">
+          {sections.map((section) => (
+            <li key={section.id} className="pl-1">
+              <a href={`#${section.id}`} className="inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline lg:min-h-8">
+                {section.title}
+              </a>
+            </li>
+          ))}
+        </ol>
+      </nav>
+
+      <div className="lg:col-start-2">
+        {sections.map((section, index) => (
+          <section key={section.id} id={section.id} className="mt-12 sm:mt-14">
+            <h2 className="text-display font-extrabold tracking-[-0.01em] sm:text-heading">
+              <span className="text-muted-foreground tabular-nums">{index + 1}. </span>
+              {section.title}
+            </h2>
+            <div className="mt-4 text-title leading-7">{section.body}</div>
+          </section>
+        ))}
+        {/* The contents are in view only from 1024 px; narrower, a way back to them from the end. */}
+        <p className="mt-12 lg:hidden">
+          <a href="#contents" className="inline-flex min-h-11 items-center rounded-sm text-body font-medium underline underline-offset-4">
+            Back to the contents
+          </a>
+        </p>
+      </div>
+    </article>
+  );
+}
+
+/** A paragraph of a legal page. */
+export function P({ children }: { children: ReactNode }) {
+  return <p className="mt-4 first:mt-0">{children}</p>;
+}
+
+/** A heading inside a section. */
+export function H3({ children }: { children: ReactNode }) {
+  return <h3 className="mt-8 text-step font-bold first:mt-0">{children}</h3>;
+}
+
+/** A list of a legal page. `numbered` for steps. */
+export function List({ children, numbered = false }: { children: ReactNode; numbered?: boolean }) {
+  const Tag = numbered ? 'ol' : 'ul';
+  return <Tag className={`mt-4 flex flex-col gap-2 pl-6 first:mt-0 ${numbered ? 'list-decimal' : 'list-disc'} marker:text-muted-foreground`}>{children}</Tag>;
+}
+
+/** A link inside legal text: underlined, so it is seen without colour. */
+export function A({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} className="font-medium text-foreground underline underline-offset-2 hover:text-primary">
+      {children}
+    </a>
+  );
+}
+
+/**
+ * A table of a legal page: a real table from 640 px; under it, one block per row with each value under its column's
+ * name, so nothing scrolls sideways on a phone. Both are plain HTML; only one is shown at a width.
+ */
+export function LegalTable({ caption, columns, rows }: { caption: string; columns: string[]; rows: ReactNode[][] }) {
+  return (
+    <div className="mt-6">
+      <table className="hidden w-full border-collapse text-left text-body sm:table">
+        <caption className="sr-only">{caption}</caption>
+        <thead>
+          <tr className="border-b border-input-edge/60">
+            {columns.map((column) => (
+              <th key={column} scope="col" className="py-2 pr-4 align-bottom font-semibold">
+                {column}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, r) => (
+            <tr key={r} className="border-b border-input-edge/30 align-top">
+              {row.map((cell, c) =>
+                c === 0 ? (
+                  <th key={c} scope="row" className="py-3 pr-4 font-semibold">
+                    {cell}
+                  </th>
+                ) : (
+                  <td key={c} className="py-3 pr-4 text-ink-secondary">
+                    {cell}
+                  </td>
+                ),
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <ul aria-label={caption} className="flex flex-col gap-3 sm:hidden">
+        {rows.map((row, r) => (
+          <li key={r} className="rounded-xl bg-card px-5 py-4 text-body shadow-card">
+            <p className="leading-[1.5rem] font-semibold">{row[0]}</p>
+            <dl className="mt-2 flex flex-col gap-2">
+              {row.slice(1).map((cell, c) => (
+                <div key={c}>
+                  <dt className="text-xs font-semibold text-muted-foreground">{columns[c + 1]}</dt>
+                  <dd className="leading-[1.5rem] text-ink-secondary">{cell}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** `2026-11-26` as "November 26, 2026", the same on every server. */
+function longDate(day: string): string {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}

@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { legalLinks, type LegalLinks } from '@/lib/legal-links';
 import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, requestReset, saveNewPassword, sendConfirmation, signIn } from '@/lib/sign-in-api';
@@ -83,6 +84,8 @@ export function SignInScreen() {
       {note ? <CardMessage tone="note">{note}</CardMessage> : null}
       {options === null ? <CardMessage tone="problem">{UNREACHABLE}</CardMessage> : null}
       {options ? <NetworkButtons networks={options.networks} comeBackTo={next} onProblem={setProblem} /> : null}
+      {/* A first sign-in with a network makes an account while sign-ups are open: the same line as Create account. */}
+      {options?.signUps === 'open' && options.networks.length > 0 ? <LegalLine /> : null}
       {/* Until it is known what this copy offers, grey shapes stand where the form will be. */}
       {options === undefined ? <CardLoading /> : null}
       <form className={options === undefined ? 'hidden' : 'flex flex-col gap-3.5'} noValidate onSubmit={(event) => void submit(event)}>
@@ -188,6 +191,7 @@ export function CreateAccountScreen() {
           Create account
         </MainButton>
       </form>
+      <LegalLine />
       {options.signUps === 'open' ? (
         <p className="text-center text-body text-ink-secondary">
           Have an account?{' '}
@@ -393,5 +397,26 @@ export function SetUpScreen() {
         </MainButton>
       </form>
     </SignInCard>
+  );
+}
+
+/**
+ * The terms and the privacy policy, linked before an account is made (X's and LinkedIn's rules), on a copy with
+ * public pages. Each opens in a new tab, so a half-filled form stays as it is.
+ */
+function LegalLine({ legal = legalLinks() }: { legal?: LegalLinks | null }) {
+  if (!legal) return null;
+  return (
+    <p className="text-center text-body text-ink-secondary">
+      By creating an account, you agree to the{' '}
+      <a href={legal.terms} target="_blank" rel="noopener" className={`${quietLink} underline underline-offset-2`} data-slot="quiet-link">
+        Terms of service
+      </a>
+      . The{' '}
+      <a href={legal.privacy} target="_blank" rel="noopener" className={`${quietLink} underline underline-offset-2`} data-slot="quiet-link">
+        Privacy policy
+      </a>{' '}
+      says what Builtiz does with your data.
+    </p>
   );
 }

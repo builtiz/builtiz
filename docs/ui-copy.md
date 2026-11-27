@@ -222,7 +222,7 @@ The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same 
 - **A page says only what is true the day it is built.** Every claim comes from `apps/web/lib/site-claims.ts`: the phase (before launch or open, from `SIGNUPS`), each network's state on the hosted copy, the features that exist, and the pages that exist. A sentence, a section or a link whose claim is not true is not drawn. Never "coming soon", never a date. One exception (26 Nov 2026): the landing page's demo marks a network Builtiz has rules for but that is not open on the hosted copy with "Soon in Builtiz", and the questions say it "is built and opens soon".
 - **"Builtiz" only.** No person's name, face or "made by" line on any page.
 - **Headline:** "Write once, shaped for each network." Once AI drafting works on the hosted copy, `FEATURES.aiDrafting` switches it to "Posts from what you shipped, in your voice."
-- **Before launch** the pages say Builtiz is not open to new accounts yet ("Builtiz is not open to new accounts yet."), and offer "Email me at launch": the bar's button leads to the form on the home page. The form and the button show only once the privacy page exists; until then the question "Can I use Builtiz now?" answers "Not yet. New accounts open at launch." At launch: "Start free trial".
+- **Before launch** the pages say Builtiz is not open to new accounts yet ("Builtiz is not open to new accounts yet."), and offer "Email me at launch": the bar's button leads to the form on the home page. The form and the button show only while the privacy page exists (since 26 Nov); without it the question "Can I use Builtiz now?" answers "Not yet. New accounts open at launch." At launch: "Start free trial".
 - **Sample content** is named as a sample where it shows: Paperkite is a sample product, at a reserved address (`paperkite.example`), never a real company's name.
 - **Words kept off every page,** because a payment partner refuses products sold with them: grow, growth, engagement, viral, boost, reach (as an audience), followers, autopilot, guaranteed, platform. The copy check refuses growth, engagement, viral, boost, followers, autopilot and guaranteed everywhere, and platform already. Grow and reach stay allowed in the app ("when you reach a limit"), so check them by eye on a page.
 - **The networks are named from the registry,** never typed into a sentence by hand: "Builtiz posts your words on {networks} at the time you choose."
@@ -231,9 +231,12 @@ The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same 
 | --- | --- |
 | Home page | Write once, shaped for each network. · Type a post below. See how each network shows it: what fits, where it folds, and what is too long. · Type your own post · Write a post… · {n} characters · {n} link · {n} characters, the most this demo takes · Shown on {n} networks · Put the sample back · Put my words back · No account needed. Nothing you type here is sent or kept. · Bluesky · 88 characters left · Bluesky · 3 characters over · LinkedIn · folds after about 210 characters · Soon in Builtiz · In Builtiz you can give Bluesky its own, shorter words. · Paperkite is a sample product. These cards look close to each network. They are not the networks' own screens. |
 | Home page, below the demo | The sentences about what Builtiz does are in `apps/web/lib/site-claims.ts` (`PRODUCT_LINES`, `networksAnswer`, `soonAnswer`). Headings: How it works · Write it once. · Give a network its own words. · Choose a time. · See your whole week. · It posts once. · Questions (Can I use Builtiz now? · Which networks does Builtiz post on? · Will Builtiz post without asking? · Is the demo saved anywhere?) · Get an email when Builtiz opens. · The demo above uses the same rules as Builtiz. · The Calendar in Builtiz, with sample posts. · Sample posts. · {network} refused this post. Nothing was posted. · Try again on {network} |
-| Email me at launch | Your email · Email me at launch · Saving… · Builtiz emails you once when it opens. To leave the list, write to hello@builtiz.com. (kept with each address) · This form needs JavaScript. You can also write to hello@builtiz.com to join the list. · You're on the list. · Type your email address first. · Check this email address. · Builtiz couldn't save your email. Try again. · Builtiz got too many email addresses from here. Yours was not saved. Try again in 1 hour. · Builtiz is getting too many email addresses right now. Yours was not saved. Try again in 1 hour. |
+| Email me at launch | Your email · Email me at launch · Saving… · Builtiz uses your email address only to email you once when it opens. To leave the list, write to hello@builtiz.com. Read the privacy policy. (kept with each address; "privacy policy" links to the page) · This form needs JavaScript. You can also write to hello@builtiz.com to join the list. · You're on the list. · Type your email address first. · Check this email address. · Builtiz couldn't save your email. Try again. · Builtiz got too many email addresses from here. Yours was not saved. Try again in 1 hour. · Builtiz is getting too many email addresses right now. Yours was not saved. Try again in 1 hour. |
+| Legal pages | The words are in `apps/web/app/(site)/site/{privacy,data-deletion,terms,refunds}/page.tsx`, checked with the key `site.legal.page`, where Vercel, Render and Supabase may be named (rule 10). Titles: Privacy policy · Delete your Builtiz data · Terms of service · Refund policy · Effective {date}. · On this page. Every other rule applies: 20 words a sentence, plain words, no "go live". Contact for data: privacy@builtiz.com; for the rest: hello@builtiz.com |
+| Create account, and Sign in while sign-ups are open | By creating an account, you agree to the Terms of service. The Privacy policy says what Builtiz does with your data. (on a copy with public pages; on Sign in, because a first sign-in with Google or GitHub makes an account) |
+| Account menu | Privacy policy (on a copy with public pages; opens the site's page in a new tab) |
 | The site's not-found | Page not found (the tab) · Builtiz has no page here · Check the address, or start from the home page. · Home page |
-| Bar and footer | Skip to the page · Sign in · Builtiz · Legal · Contact · hello@builtiz.com · Builtiz is open source under the AGPL-3.0 license. (once the code is public) |
+| Bar and footer | Skip to the page · Sign in · Builtiz · Legal (Privacy policy · Delete your data · Terms of service · Refund policy) · Contact · hello@builtiz.com · Builtiz is open source under the AGPL-3.0 license. (once the code is public) |
 
 ## More networks: the shared base (25 Nov 2026)
 
@@ -336,9 +339,9 @@ rate limit* | limit
 error code* | Reference | help.report.
 request ID* | Reference | help.report.
 Ref | Reference
-Render | never shown | settings.privacy.
-Vercel | never shown | settings.privacy.
-Supabase | never shown | settings.privacy.
+Render | never shown | settings.privacy., site.legal.
+Vercel | never shown | settings.privacy., site.legal.
+Supabase | never shown | settings.privacy., site.legal.
 pg-boss | never shown
 Claude | the assistant's name, from a placeholder | settings.assistants., consent.
 model* | Builtiz | settings.privacy.
