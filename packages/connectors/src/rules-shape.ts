@@ -6,7 +6,8 @@
 /**
  * How a network counts the characters of a text. `seen`: as a person sees them (an emoji is 1). `code-points`: as
  * the database counts them. A function: the network's own way (X weighs a link as 23 and an emoji as 2), written in
- * the network's folder.
+ * the network's folder. A function must only add across a space (the words after a space never lower the count of
+ * the words before it): the editor finds where to mark by that.
  */
 export type TextCount = 'seen' | 'code-points' | ((text: string) => number);
 

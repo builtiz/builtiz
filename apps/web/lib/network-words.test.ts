@@ -264,6 +264,35 @@ describe('a network that counts with a function of its own: the mark and the cut
     expect(over.slice(0, textCount('test', over).markFrom).startsWith(fits)).toBe(true);
   });
 
+  it('never cuts inside a link: a link that takes the words past the limit is cut whole', () => {
+    use(weighted, 280);
+    const text = `${'a'.repeat(270)} https://builtiz.com/${'x'.repeat(30)}`;
+    expect(textCount('test', text)).toMatchObject({ used: 294, markFrom: 271 });
+    expect(previewOf('test', text)).toMatchObject({ shown: `${'a'.repeat(270)} `, cut: `https://builtiz.com/${'x'.repeat(30)}` });
+    // A long word that is not a link is cut where the count passes the limit, as the network does.
+    expect(textCount('test', 'a'.repeat(300)).markFrom).toBe(280);
+  });
+
+  it('stays quick on long words: a few hundred counts, not one per character', () => {
+    use(weighted, 280);
+    let calls = 0;
+    const counted = (text: string) => {
+      calls += 1;
+      return weighted(text);
+    };
+    use(counted, 280);
+    textCount('test', `${'你好 '.repeat(2000)}`);
+    expect(calls).toBeLessThan(120);
+    calls = 0;
+    // A run with no space is walked only up to the limit and a little past it.
+    textCount('test', 'a'.repeat(6000));
+    expect(calls).toBeLessThan(280 + 512 + 20);
+    calls = 0;
+    use(counted, 25_000);
+    textCount('test', 'word '.repeat(5200));
+    expect(calls).toBeLessThan(120);
+  });
+
   it('counts never fall as words are added only where a link appears, so a walk is used, not halving', () => {
     use(weighted, 280);
     const growing = 'https://builtiz';

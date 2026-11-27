@@ -1,5 +1,7 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
+// The connectors' own source, read in the test only: the page itself never loads them.
+import { connectors } from '../../../packages/connectors/src/index.ts';
 import { BUILT_NOT_OPEN, DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
 import { HOSTED_NETWORKS } from './site-claims';
 
@@ -12,6 +14,15 @@ describe('demoNetworks', () => {
     const firstSoon = shown.findIndex((one) => one.soon);
     if (firstSoon >= 0) expect(shown.slice(firstSoon).every((one) => one.soon)).toBe(true);
     expect(shown.map((one) => one.name)).toEqual(shown.map((one) => RULES[one.network].name));
+  });
+
+  it('never shows a network whose connector is not built, whether it is claimed live or listed as built', () => {
+    // The connectors themselves say which are stubs: the page can never call one built, whatever the claims say.
+    const all = connectors();
+    for (const network of NETWORKS) {
+      if (HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network)) expect(all[network].notBuilt, network).toBeUndefined();
+    }
+    for (const one of demoNetworks()) expect(all[one.network].notBuilt, one.network).toBeUndefined();
   });
 
   it('never shows a network that is neither live nor built, so the page never calls a stub built', () => {

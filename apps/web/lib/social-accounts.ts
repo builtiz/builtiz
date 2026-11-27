@@ -346,27 +346,49 @@ export interface TextCount {
 
 let segmenter: Intl.Segmenter | undefined;
 
-/** The count under the text, by the network's own rules, so the count a person sees is the one that is enforced. */
-/** The most characters after the last start that fit, before the walk gives up on a long run with no space. */
-const FIT_WALK_PAST = 4096;
+/** Characters walked in one run past the limit before the walk gives up (a very long run with no space). */
+const FIT_WALK_PAST = 512;
 
 /**
  * For a network that counts with a function of its own (X's weights): the length, in the editor's units, of the
- * longest start of `text`, ending between characters as people see them, whose count fits `max`. A count can fall
- * as words are added (a run of letters becomes a link that counts 23), so every start is tried, up to the first
- * space after the count has passed the limit: from there on, more words only add.
+ * longest start of `text`, ending between characters as people see them, whose count fits `max`. Across a space a
+ * count only adds, so the run where the limit falls is found by halving; inside that run a count can fall (a run of
+ * letters becomes a link that counts 23), so it is walked. A run that counts less whole than in pieces (a link) is
+ * never cut: the fit ends before it.
  */
 export function fittingLength(text: string, max: number, count: (text: string) => number): number {
   segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-  let best = 0;
-  for (const { index, segment } of segmenter.segment(text)) {
-    const at = index + segment.length;
-    if (count(text.slice(0, at)) <= max) best = at;
-    else if (/\s/u.test(segment) || at - best > FIT_WALK_PAST) break;
+  const parts = Array.from(segmenter.segment(text));
+  const starts = [0];
+  for (const { index, segment } of parts) if (/\s/u.test(segment)) starts.push(index + segment.length);
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (count(text.slice(0, starts[middle])) <= max) low = middle;
+    else high = middle - 1;
+  }
+  const start = starts[low]!;
+  const end = low + 1 < starts.length ? starts[low + 1]! : text.length;
+  let best = start;
+  let walked = 0;
+  for (const { index, segment } of parts) {
+    if (index < start) continue;
+    if (index >= end || walked > max + FIT_WALK_PAST) break;
+    walked += 1;
+    if (count(text.slice(0, index + segment.length)) <= max) best = index + segment.length;
+  }
+  if (best > start && best < end) {
+    const rest = parts.filter(({ index }) => index >= best && index < end).length;
+    if (count(text.slice(0, end)) < count(text.slice(0, best)) + rest) return start;
   }
   return best;
 }
 
+/**
+ * The count under the text, by the network's own rules, so the count a person sees is the one that is enforced. A
+ * network with a count of its own marks from the longest start that fits (`fittingLength`).
+ */
 export function textCount(network: PostNetwork, text: string, textMax?: number | null): TextCount {
   const { count } = RULES[network].text;
   const max = textMax ?? RULES[network].text.max;
