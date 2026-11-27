@@ -6,7 +6,7 @@
  */
 
 import type { Connected, ConnectProblem, Post, PostSummary, SocialAccount } from '@builtiz/contracts';
-import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { countText, overLimit, RULES, type CountFunction, type PostNetwork } from '@builtiz/connectors/rules';
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import { shownName } from './shown-name';
 import { timeWords } from './schedule-times';
@@ -346,43 +346,28 @@ export interface TextCount {
 
 let segmenter: Intl.Segmenter | undefined;
 
-/** Characters walked in one run past the limit before the walk gives up (a very long run with no space). */
-const FIT_WALK_PAST = 512;
-
 /**
  * For a network that counts with a function of its own (X's weights): the length, in the editor's units, of the
- * longest start of `text`, ending between characters as people see them, whose count fits `max`. Across a space a
- * count only adds, so the run where the limit falls is found by halving; inside that run a count can fall (a run of
- * letters becomes a link that counts 23), so it is walked. A run that counts less whole than in pieces (a link) is
- * never cut: the fit ends before it.
+ * longest start of `text` whose count fits `max`. It ends between characters as people see them, never inside a
+ * link the count names. Outside links a count only grows as words are added, so the place is found by halving: a
+ * few dozen counts, however long the text or the limit.
  */
-export function fittingLength(text: string, max: number, count: (text: string) => number): number {
+export function fittingLength(text: string, max: number, count: CountFunction): number {
   segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-  const parts = Array.from(segmenter.segment(text));
-  const starts = [0];
-  for (const { index, segment } of parts) if (/\s/u.test(segment)) starts.push(index + segment.length);
+  const links = count.links?.(text) ?? [];
+  const ends = [0];
+  for (const { index, segment } of segmenter.segment(text)) {
+    const at = index + segment.length;
+    if (!links.some((link) => at > link.start && at < link.end)) ends.push(at);
+  }
   let low = 0;
-  let high = starts.length - 1;
+  let high = ends.length - 1;
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (count(text.slice(0, starts[middle])) <= max) low = middle;
+    if (count(text.slice(0, ends[middle])) <= max) low = middle;
     else high = middle - 1;
   }
-  const start = starts[low]!;
-  const end = low + 1 < starts.length ? starts[low + 1]! : text.length;
-  let best = start;
-  let walked = 0;
-  for (const { index, segment } of parts) {
-    if (index < start) continue;
-    if (index >= end || walked > max + FIT_WALK_PAST) break;
-    walked += 1;
-    if (count(text.slice(0, index + segment.length)) <= max) best = index + segment.length;
-  }
-  if (best > start && best < end) {
-    const rest = parts.filter(({ index }) => index >= best && index < end).length;
-    if (count(text.slice(0, end)) < count(text.slice(0, best)) + rest) return start;
-  }
-  return best;
+  return ends[low]!;
 }
 
 /**

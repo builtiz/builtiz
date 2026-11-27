@@ -4,12 +4,20 @@
  */
 
 /**
- * How a network counts the characters of a text. `seen`: as a person sees them (an emoji is 1). `code-points`: as
- * the database counts them. A function: the network's own way (X weighs a link as 23 and an emoji as 2), written in
- * the network's folder. A function must only add across a space (the words after a space never lower the count of
- * the words before it): the editor finds where to mark by that.
+ * A network's own count (X weighs a link as 23 and an emoji as 2), written in the network's folder. Adding words
+ * never lowers the count of a text, except where they complete a link: a count that weighs links says where its
+ * links are (`links`, start and end in UTF-16), so the editor never marks or cuts inside one.
  */
-export type TextCount = 'seen' | 'code-points' | ((text: string) => number);
+export interface CountFunction {
+  (text: string): number;
+  links?: (text: string) => Array<{ start: number; end: number }>;
+}
+
+/**
+ * How a network counts the characters of a text. `seen`: as a person sees them (an emoji is 1). `code-points`: as
+ * the database counts them. A function: the network's own way (`CountFunction`).
+ */
+export type TextCount = 'seen' | 'code-points' | CountFunction;
 
 export interface NetworkRules {
   /** The name people see. */

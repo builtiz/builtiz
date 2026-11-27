@@ -1,6 +1,6 @@
 import { RULES } from '@builtiz/connectors/rules';
 import { afterEach, describe, expect, it } from 'vitest';
-import { textCount } from './social-accounts';
+import { fittingLength, textCount } from './social-accounts';
 import { CHOOSE_TO_COUNT, chosenNetworks, counterLines, limitLine, limitWords, LINKEDIN_FOLD, markFrom, overNotice, previewOf, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
 
 const words = (text: string, versions = {}) => ({ text, versions });
@@ -220,16 +220,20 @@ describe('a network that counts with a function of its own: the mark and the cut
   const original = { ...RULES.test.text };
   afterEach(() => void (RULES.test.text = { ...original }));
   const segments = (text: string) => Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
-  /** Like X: Chinese, Japanese and Korean 2, an emoji 2, a link with a dot 23, the rest 1. */
-  const weighted = (text: string) => {
-    let total = 0;
-    const rest = text.replace(/https?:\/\/\S+\.\S+/g, () => {
-      total += 23;
-      return '';
-    });
-    for (const char of segments(rest)) total += /[　-鿿가-힯]|\p{Extended_Pictographic}/u.test(char) ? 2 : 1;
-    return total;
-  };
+  /** Like X: Chinese, Japanese and Korean 2, an emoji 2, a link with a dot 23, the rest 1. It says where its links are. */
+  const LINK = /https?:\/\/[^\s()]+\.[^\s()]+/g;
+  const weighted = Object.assign(
+    (text: string) => {
+      let total = 0;
+      const rest = text.replace(LINK, () => {
+        total += 23;
+        return '';
+      });
+      for (const char of segments(rest)) total += /[　-鿿가-힯]|\p{Extended_Pictographic}/u.test(char) ? 2 : 1;
+      return total;
+    },
+    { links: (text: string) => Array.from(text.matchAll(LINK), (match) => ({ start: match.index, end: match.index + match[0].length })) },
+  );
   /** Like Threads: what people see, an emoji 2. */
   const emojiTwo = (text: string) => segments(text).reduce((sum, char) => sum + (/\p{Extended_Pictographic}/u.test(char) ? 2 : 1), 0);
   const use = (count: (text: string) => number, max: number) => void (RULES.test.text = { max, count });
@@ -273,27 +277,53 @@ describe('a network that counts with a function of its own: the mark and the cut
     expect(textCount('test', 'a'.repeat(300)).markFrom).toBe(280);
   });
 
-  it('stays quick on long words: a few hundred counts, not one per character', () => {
+  it('a link later in the same word, or a short link, is never cut, and the words before it still show', () => {
     use(weighted, 280);
-    let calls = 0;
-    const counted = (text: string) => {
-      calls += 1;
-      return weighted(text);
-    };
-    use(counted, 280);
-    textCount('test', `${'你好 '.repeat(2000)}`);
-    expect(calls).toBeLessThan(120);
-    calls = 0;
-    // A run with no space is walked only up to the limit and a little past it.
-    textCount('test', 'a'.repeat(6000));
-    expect(calls).toBeLessThan(280 + 512 + 20);
-    calls = 0;
-    use(counted, 25_000);
-    textCount('test', 'word '.repeat(5200));
-    expect(calls).toBeLessThan(120);
+    expect(textCount('test', `${'a'.repeat(270)}(https://builtiz.com/abc)`).markFrom).toBe(271);
+    expect(previewOf('test', `${'こ'.repeat(141)}https://builtiz.com/${'x'.repeat(40)}`).shown).toBe('こ'.repeat(140));
+    expect(textCount('test', `${'a'.repeat(275)} https://builtiz.com`).markFrom).toBe(276);
   });
 
-  it('counts never fall as words are added only where a link appears, so a walk is used, not halving', () => {
+  it('stays quick on long words and long limits: a few dozen counts, not one per character', () => {
+    let calls = 0;
+    const counted = Object.assign(
+      (text: string) => {
+        calls += 1;
+        return weighted(text);
+      },
+      { links: weighted.links },
+    );
+    use(counted, 280);
+    textCount('test', `${'你好 '.repeat(2000)}`);
+    expect(calls).toBeLessThan(40);
+    calls = 0;
+    textCount('test', 'a'.repeat(6000));
+    expect(calls).toBeLessThan(40);
+    calls = 0;
+    use(counted, 25_000);
+    textCount('test', 'a'.repeat(30_000));
+    expect(calls).toBeLessThan(40);
+    calls = 0;
+    textCount('test', 'word '.repeat(5200));
+    expect(calls).toBeLessThan(40);
+  });
+
+  it('finds the same place as trying every start, on 2,000 random posts', () => {
+    const pieces = ['a', 'bb ', ' ', 'こ', '😀', 'https://builtiz.com/x', '(https://b.io)', 'word.', 'https://nodot'];
+    let seed = 7;
+    const random = () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
+    for (let run = 0; run < 2000; run += 1) {
+      const max = 5 + Math.floor(random() * 60);
+      let text = '';
+      while (text.length < max * 2) text += pieces[Math.floor(random() * pieces.length)];
+      const links = weighted.links(text);
+      const ends = [0, ...Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.index + part.segment.length)].filter((at) => !links.some((link) => at > link.start && at < link.end));
+      const brute = Math.max(...ends.filter((at) => weighted(text.slice(0, at)) <= max));
+      expect(fittingLength(text, max, weighted), JSON.stringify({ text, max })).toBe(brute);
+    }
+  });
+
+  it('a count falls only where a link appears, which is why the fit never stops inside one', () => {
     use(weighted, 280);
     const growing = 'https://builtiz';
     expect(weighted(growing)).toBe(15);
