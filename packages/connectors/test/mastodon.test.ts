@@ -223,6 +223,7 @@ describe('what each answer to a post means', () => {
     ['502, may have been stored', answer(502, {}), { kind: 'unknown' }],
     ['503, may have been stored', answer(503, {}), { kind: 'unknown' }],
     ['200 that is not a post', answer(200, { nothing: true }), { kind: 'unknown' }],
+    ['200 whose link is not https: kept as no link', answer(200, { id: '2', url: 'javascript:alert(1)', uri: 'http://m.example/2' }), { kind: 'posted', externalId: '2', url: '' }],
   ])('%s', (_name, given, expected) => {
     expect(mastodonOutcome(given, now)).toMatchObject(expected);
   });

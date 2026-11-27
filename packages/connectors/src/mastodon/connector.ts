@@ -108,6 +108,16 @@ export function plainWords(content: string): string {
       return ENTITIES[name.toLowerCase()] ?? whole;
     });
 }
+/** A link a server named, shown to the person as "View on Mastodon": https only, anything else kept as nothing. */
+function safeLink(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : '';
+  } catch {
+    return '';
+  }
+}
 /** Words with every run of space as one. */
 const spaced = (text: string) => text.normalize('NFC').replace(/\s+/gu, ' ').trim();
 /** Only the letters and digits, in order. */
@@ -357,7 +367,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       }
       // Never "absent" without having read back to the post's time: a false "absent" fails a post that is up.
       if (!reachedTime) throw new Error(`more than ${CHECK_PAGES * 40} posts since the post's time: could not read back far enough`);
-      const found = (status: Record<string, unknown>) => ({ externalId: String(status.id), url: String(status.url ?? status.uri ?? '') });
+      const found = (status: Record<string, unknown>) => ({ externalId: String(status.id), url: safeLink(status.url) || safeLink(status.uri) });
       // First by the letters and digits of the words as the server shows them (HTML: a mention without its server,
       // a link split in parts), loose enough that the server's formatting never hides the post.
       const wanted = letters(withoutServers(text));
@@ -394,7 +404,7 @@ export function mastodonOutcome(answer: HttpAnswer, now: Date): Outcome {
   const detail = said(answer);
   const values = body(answer);
   if (answer.status === 200 && typeof values.id === 'string') {
-    const url = typeof values.url === 'string' && values.url.startsWith('https://') ? values.url : typeof values.uri === 'string' ? values.uri : '';
+    const url = safeLink(values.url) || safeLink(values.uri);
     return { kind: 'posted', externalId: values.id, url };
   }
   // The sign-in is not accepted. Checked once with `verify_credentials` (the engine's renewal) before the account is
