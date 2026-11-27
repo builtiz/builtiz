@@ -97,8 +97,8 @@ export default function PrivacyPage() {
           <H3>Logs</H3>
           <P>
             The services that run Builtiz keep logs of each request: its IP address, time and page. They help keep Builtiz working and safe. To
-            limit sign-in tries and tries on the launch list, Builtiz keeps your IP address for a short time. The launch list keeps it
-            only in a scrambled form.
+            limit sign-in tries, Builtiz keeps your IP address and the time of your last try. A later try clears it. The launch
+            list keeps your IP address only in a scrambled form, for about 2 hours.
           </P>
 
           <H3>Cookies and your browser</H3>
@@ -171,7 +171,7 @@ export default function PrivacyPage() {
           <P>Builtiz shares data with the police or a court only when the law requires it.</P>
           <H3>Data sent outside the EU and the UK</H3>
           <P>
-            Your data is stored in the United States. Builtiz uses each service under its data terms. These include the standard contractual clauses of
+            Your account and your work are stored in the United States. Builtiz uses each service under its data terms. These include the standard contractual clauses of
             the EU and the UK for data sent there.
           </P>
         </>

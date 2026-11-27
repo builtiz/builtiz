@@ -36,8 +36,9 @@ const TABLES: Record<string, string | null> = {
   early_access_signups: 'select count(*) from early_access_signups where email = $3',
   // Counted apart: the log of deletions holds the deleted account's id on purpose.
   deleted_accounts: null,
-  // A caller's tries: `auth_rate_limits` keyed by the raw IP address and the sign-in page (the sign-in library's,
-  // deleted once its minute has passed), `early_access_limits` by an HMAC of the IP. Neither names an account or email.
+  // A caller's tries: `auth_rate_limits` keyed by the raw IP address and the sign-in page (the sign-in library's; it
+  // resets a row on that caller's next try, with no fixed lifetime), `early_access_limits` by an HMAC of the IP.
+  // Neither names an account or email, so a deletion cannot find one person's rows there.
   auth_rate_limits: null,
   early_access_limits: null,
   // Builtiz's own: when its background jobs ran, its app at each Mastodon server, and servers it holds posts for.
@@ -366,6 +367,15 @@ describe('delete-account', () => {
     expect(await rowsOf(ownerOf(bo))).toEqual(boBefore);
     // Still one line in the log: the deletion is the same one.
     expect(await handle.db.select().from(deletedAccounts)).toHaveLength(1);
+
+    // Without TOKEN_KEYS a restored account with a network sign-in is refused, and stays as it is.
+    await handle.db.insert(accounts).values({ id: ada.accountId }).onConflictDoNothing();
+    await handle.db.insert(socialAccounts).values({ accountId: ada.accountId, network: 'bluesky', networkAccountId: 'did:plc:back', handle: 'ada.test' }).returning().then(async ([row]) => {
+      await handle.pool.query(`insert into social_account_secrets (social_account_id, secrets) values ($1, 'sealed')`, [row!.id]);
+    });
+    expect(await deleteAgain(handle.db, { ...networks, keys: undefined }, { confirm: true })).toEqual({ found: 1, deleted: 0, busy: 0, refused: 1, failed: 0 });
+    expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
+    await handle.db.delete(accounts).where(eq(accounts.id, ada.accountId));
 
     // With nothing brought back, it finds nothing.
     expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 0, deleted: 0, busy: 0, refused: 0, failed: 0 });

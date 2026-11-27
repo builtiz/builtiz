@@ -39,7 +39,7 @@ try {
   if (again) {
     const tally = await deleteAgain(db, networks, { confirm });
     console.log(
-      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (TOKEN_KEYS or a shared account): ${tally.refused}. Failed: ${tally.failed}.`,
+      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.refused}. Failed: ${tally.failed}.`,
     );
     if (!confirm && tally.found > 0) console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete them.');
     if (tally.refused > 0 || tally.failed > 0) process.exitCode = 1;

@@ -13,8 +13,9 @@ import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
  * 1. The account's posts are locked. A post the worker is sending (`publishing`) stops it: nothing is deleted and
  *    the command says to run it again, so a post is never deleted under a send. A claim the worker starts later
  *    waits on the lock, then finds no row, so nothing posts after the command says it is done.
- * 2. The stored network sign-ins are read and locked (a refresh in progress is waited for). Without `TOKEN_KEYS`
- *    they could not be ended at the network, so the command refuses, in the dry run too. Then every row is deleted: the account and what hangs on it (drafts,
+ * 2. The stored network sign-ins are read and locked (a refresh in progress is waited for). Without
+ *    `TOKEN_KEYS` they could not be ended at the network, so the command refuses, in the dry run too. Then every
+ *    row is deleted: the account and what hangs on it (drafts,
  *    posts, social accounts and their sign-ins, saved choices, sign-in starts), its people with their devices,
  *    sign-in methods and waiting links, and the address on the launch list.
  * 3. The account's id and the time go in `deleted_accounts`, so a restore from an older backup deletes it again.

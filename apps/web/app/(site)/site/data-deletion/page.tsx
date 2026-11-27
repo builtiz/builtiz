@@ -61,7 +61,7 @@ export default function DataDeletionPage() {
       body: (
         <>
           <List>
-            <li>Within 24 hours: everything that came from your networks. That is each network sign-in, and your name, handle and picture on each network.</li>
+            <li>Within 24 hours: everything that came from your networks. That is each network sign-in, and your name, handle, picture and account ID on each network.</li>
             <li>Within 7 days: the rest of your account. That is your drafts, posts, times, saved lists, list of signed-in devices, and your email address.</li>
             <li>Within 7 days: your email address on the launch email list, if it is there.</li>
           </List>
