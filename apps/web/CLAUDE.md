@@ -2,7 +2,7 @@
 
 This file loads when you work in `apps/web`. The order of a whole slice is in `docs/slice-recipe.md`; how screens look and behave is in `docs/design-system.md`.
 
-Each rule here is a mistake already made once on slice 1. `docs/slice-recipe.md` says when each one is done; say in the pull request what was done for each.
+Each rule here is a mistake already made once. `docs/slice-recipe.md` says when each one is done; say in the pull request what was done for each.
 
 1. **Study before you design.** Look at 10 or more screens of the best products for the same job. Write down the patterns they share and build from those. Say plainly what you studied; never call one quick search research. Choosing libraries is not design.
 2. **Look ahead.** List what later slices add to this screen, and check that all of it fits at 1280 pixels wide and at 375. Decide now where it will go.
@@ -27,7 +27,8 @@ Each rule here is a mistake already made once on slice 1. `docs/slice-recipe.md`
 - **A drag fired from a script proves nothing.** The browser's own drag and drop started a drag but never delivered the drop, and scripted events hid it. Dragging here is built on pointer events (`lib/pointer-drag.ts`); check it with a real pointer drag, and check every path the way a person uses it.
 - **Adding the styling pipeline or a new package while `next dev` runs** can loop reloads; restart the dev server.
 - **`pnpm dlx shadcn@latest add …` can wait for an answer;** run it with `</dev/null`.
-- **No request per keystroke, and no reading a whole list again after one change.** Wait for typing to stop; change the one row in the browser's list.
+- **In `proxy.ts`, Next 16 has already taken off its own `rsc` and prefetch headers.** To tell a whole page load from the app's own requests, read `sec-fetch-dest: document` (and `accept: text/html` where a browser sends no fetch headers), as `lib/signed-out.ts` does.
+- **Time a page in a clean headless browser on a production build, never in a background tab.** A hidden tab puts off painting: one read 2 s for a page that takes 0.3 s.
 
 ## Commands here
 

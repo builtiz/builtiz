@@ -24,7 +24,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 
 ## Capabilities and Constraints
 
-- Networks live today: Bluesky (others follow one pull request each: X, Mastodon, Threads; LinkedIn is built). A page names only networks that are live, through `lib/site-claims.ts`.
+- Networks live today: Bluesky and LinkedIn (X, Mastodon and Threads follow, one pull request each). A page names only networks that are live, through `lib/site-claims.ts`.
 - Before launch, sign-ups are closed; the site offers "Email me at launch" and keeps only the email address.
 - Plans start at $29 a month, shown only once billing is live.
 - AI drafting is not built. The second headline ("Posts from what you shipped, in your voice.") switches on by a setting once it is.
@@ -40,7 +40,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 ## Evidence on Hand
 
 - The real app: composer, network rail, preview per network, schedule bar, Calendar. Product screens on the site are built from these components with sample posts marked as samples.
-- A live demo is wanted: a visitor types a post and sees it shaped for each network before any sign-up.
+- The landing page's live demo: a visitor types a post and sees it shaped for each network before any sign-up (`lib/site-demo.ts`).
 - No customers, testimonials, logos, usage numbers or press. None may be invented.
 
 ## Product Principles

@@ -2,6 +2,8 @@
 
 As of 19 Nov 2026. The brief for the first slice of the v1 publishing pipeline, built before the full queue load test (decided 19 Nov: build the queue part of the publishing core first, then test it). The design is the v1 architecture's Publishing pipeline section (approved 19 Nov); this slice builds it on today's `posts` table, one network per post. The claim moves to post targets when sign-in and connected accounts exist.
 
+> A dated record. What is true now is in `docs/architecture.md`; what is still open is in its "Known gaps" and on the Task Board.
+
 ## What it does
 
 A post goes out once, or ends failed with nothing sent, or ends "checking" until a check settles it. Nothing a crash, a restart or a deploy does can make it go out twice, and nothing leaves it stuck.

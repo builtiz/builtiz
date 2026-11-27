@@ -70,7 +70,7 @@ function detail(answer: HttpAnswer): string {
   return `answered ${parts.join(' ')}`.slice(0, 500);
 }
 
-/** LinkedIn's limits reset at 00:00 UTC; it names no time to come back. */
+/** LinkedIn's limits reset at 00:00 UTC and it names no time to come back, so Builtiz waits until 00:01 UTC. */
 function nextUtcMidnight(now: Date): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 1));
 }

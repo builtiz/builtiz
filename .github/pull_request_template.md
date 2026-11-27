@@ -24,6 +24,10 @@ Fill every section and delete these comments. Rules: docs/public-repo.md.
 
 <!-- Add any manual check with the exact command or steps, and what you saw. -->
 
+## Live at merge
+
+<!-- A merge into dev deploys to builtiz.com and app.builtiz.com within minutes. What changes there the minute this merges, and what must already be live first (a page, a network, a privacy page covering new data)? Or "Nothing public". -->
+
 ## Risks and follow-ups
 
 <!-- What could go wrong and what is left for later. "None" is fine. -->

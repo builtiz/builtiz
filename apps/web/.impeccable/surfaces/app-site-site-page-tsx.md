@@ -28,7 +28,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 ## Built 26 Nov 2026: where the build differs from the contract, and why
 
 - Headline in three lines, not two: at 64 px "Write once, shaped for" is about 700 px wide, wider than the 480 px writing column the box needs beside the cards.
-- Two network cards, not three: the network registry holds Bluesky and LinkedIn only. X has no rules until its pull request, and a page never draws a network's limits by hand. A fifth network joins the same column; at five the cards stay full width on a phone and the column scrolls with the page.
+- One card per network that is live or in `BUILT_NOT_OPEN` (`lib/site-demo.ts`): Bluesky and LinkedIn as of 26 Nov. The registry holds five networks; X, Mastodon and Threads join when built, and a page never draws a network's limits by hand. A fifth network joins the same column; at five the cards stay full width on a phone and the column scrolls with the page.
 - No link card in the demo: the link-preview call needs a signed-in person, and the demo makes no request.
 - Notes say their unit ("3 characters over") for a visitor who has not met the app.
-- LinkedIn is marked "Soon in Builtiz" under its card, not on its corner, so the pair never runs off a 320 px screen.
+- A network in `BUILT_NOT_OPEN` is marked "Soon in Builtiz" under its card, not on its corner, so the pair never runs off a 320 px screen (none since LinkedIn went live, 26 Nov).

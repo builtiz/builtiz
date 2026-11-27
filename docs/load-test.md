@@ -2,6 +2,8 @@
 
 As of 19 Nov 2026. The brief for the one-day load test of the posting queue, owed under the 18 Nov stack decision (the queue lives in Postgres, through pg-boss) before the first real network connector. Results are at the end, with the date and build they came from.
 
+> A dated record. What is true now is in `docs/architecture.md`; what is still open is in its "Known gaps" and on the Task Board.
+
 ## The question
 
 Does the posting queue post every post once, or mark it failed, and never post it twice, at the load and under the failures v1 will meet? A second question rides along: is pg-boss inside Postgres fast and steady enough, or does the stack choice need another look?
