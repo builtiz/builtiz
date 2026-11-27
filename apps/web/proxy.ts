@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { signInRedirect } from './lib/signed-out';
 import { hostPlan, readSiteSettings, type HostPlan } from './lib/site-host';
 
 /**
@@ -44,6 +45,21 @@ function answer(request: NextRequest, plan: HostPlan): NextResponse {
       return response;
     }
     case 'next': {
+      // A signed-out page load of the app goes to sign-in from here, before the app's code is sent (lib/signed-out.ts).
+      const signIn = signInRedirect({
+        method: request.method,
+        pathname: request.nextUrl.pathname,
+        search: request.nextUrl.search,
+        headers: request.headers,
+        cookieNames: request.cookies.getAll().map((cookie) => cookie.name),
+      });
+      if (signIn) {
+        // 307, never cached: once the person signs in, the same address must open the app, not this redirect.
+        const redirect = NextResponse.redirect(new URL(signIn, request.url), 307);
+        redirect.headers.set('cache-control', 'no-store');
+        if (plan.noindex) redirect.headers.set('x-robots-tag', 'noindex');
+        return redirect;
+      }
       const response = NextResponse.next();
       if (plan.noindex) response.headers.set('x-robots-tag', 'noindex');
       return response;

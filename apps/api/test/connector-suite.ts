@@ -327,13 +327,15 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       expect(await publishPost(deps, id)).toBe('limited');
       const post = await row(id);
       expect(post).toMatchObject({ status: 'scheduled', problem: 'limited' });
-      expect(post.notBefore!.getTime()).toBeGreaterThan(Date.now() + 5 * 60_000);
+      // Never sooner than a minute: Bluesky names its own time (10 minutes in the stand-in), LinkedIn names none and
+      // its limit resets at 00:01 UTC, which near midnight is only a minute or two away (a run at 23:56 UTC failed on 5).
+      expect(post.notBefore!.getTime()).toBeGreaterThan(Date.now() + 60_000);
       // The claim refuses it until then: no second create.
       expect(await publishPost(deps, id)).toBe('skipped');
       expect(harness.creates()).toBe(1);
       expect(harness.records(post)).toBe(0);
       const jobs = await queuedJobs(handle, PUBLISH_QUEUE, id);
-      expect(jobs.at(-1)!.startAfter.getTime()).toBeGreaterThan(Date.now() + 5 * 60_000);
+      expect(jobs.at(-1)!.startAfter.getTime()).toBeGreaterThan(Date.now() + 60_000);
       // In the social account's own lane.
       expect(jobs.at(-1)!.lane).toBe(account.id);
     });
