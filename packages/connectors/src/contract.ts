@@ -245,6 +245,23 @@ export interface Content {
 }
 
 /** What a connect answers: the account, the sign-in to store, and when the network will stop accepting it. */
+/**
+ * A renewal that also tells when the sign-in now ends, where a network renewed by Builtiz still has an end it does
+ * not move (a private Threads profile's 90 days). `signInEndsAt` is written to the account, as at a connect, so the
+ * person is reminded a week before; null: no end. A renewal that answers bare secrets leaves the date as it was.
+ */
+export interface Renewal {
+  secrets: Secrets;
+  signInEndsAt: Date | null;
+}
+
+/** What a `refresh` answered, read one way. Secrets hold only strings, so an object under `secrets` is a `Renewal`. */
+export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signInEndsAt?: Date | null } {
+  const renewal = answer as Partial<Renewal>;
+  if (typeof renewal.secrets === 'object' && renewal.secrets !== null) return { secrets: renewal.secrets, signInEndsAt: renewal.signInEndsAt ?? null };
+  return { secrets: answer as Secrets };
+}
+
 export interface Connection {
   account: NetworkAccount;
   secrets: Secrets;
@@ -297,8 +314,11 @@ export interface Connector {
   finishConnect?(input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined }, ctx: BaseContext): Promise<Connection>;
   /** True when the sign-in should be renewed before it is used at `now`. */
   needsRefresh(secrets: Secrets, now: Date): boolean;
-  /** Renews the sign-in. Throws `SignInEnded` when the network refuses it for good; any other error may be tried again. */
-  refresh(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<Secrets>;
+  /**
+   * Renews the sign-in. Throws `SignInEnded` when the network refuses it for good; any other error may be tried again.
+   * Answers the new secrets, or a `Renewal` when the renewal also tells when the sign-in now ends.
+   */
+  refresh(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<Secrets | Renewal>;
   /** Ends the sign-in at the network, where the network allows. */
   signOut(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<void>;
   /**

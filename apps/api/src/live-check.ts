@@ -1,4 +1,4 @@
-import { ConnectRefused, connectors, type Outcome } from '@builtiz/connectors';
+import { ConnectRefused, connectors, renewalOf, type Outcome } from '@builtiz/connectors';
 import { guardedHttp, resolveTxt } from './networks/guarded-http.js';
 
 /** A check by the post's key alone: Bluesky reads a post back by its key. */
@@ -66,7 +66,7 @@ try {
   step('send the same key again: no second post, and not read as posted', second.kind === 'unknown' || second.kind === 'rejected', said(second));
   step('the post is still there, under its one key', (await connector.findPost(ctx, byKey(key))) !== 'absent');
   step('a key that was never used reads as absent', (await connector.findPost(ctx, byKey(connector.newPostKey()))) === 'absent');
-  const renewed = await connector.refresh(account, secrets, base);
+  const { secrets: renewed } = renewalOf(await connector.refresh(account, secrets, base));
   step('renew the sign-in', Boolean(renewed.accessJwt && renewed.refreshJwt));
   ctx.secrets = renewed;
 } catch (error) {
