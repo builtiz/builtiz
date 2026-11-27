@@ -195,7 +195,7 @@ Pieces:
 | Site layout | `app/(site)/layout.tsx` | Bar, `main id="main"` (the root skip link points there), footer. No `SessionGate`. One `h1` per page, sections `h2`, items `h3` |
 | Site not-found | `app/(site)/site/not-found.tsx` | Any address on the site host that is not a page: a heading, one sentence, "Home page", inside the site's bar and footer, with a 404 |
 
-`Button size="hero"` (48 px, 15 px semibold) came with the landing page. **A trap:** `cn` (the class merger) reads our size tokens (`text-body`, `text-lead`, `text-title`…) as colours, so a size token passed after a colour drops the colour (the blue button's white text went dark). Inside `cn`, write a size as a length: `text-(length:--text-lead)`.
+`Button size="hero"` (48 px, 15 px semibold) came with the landing page. `cn` comes from `lib/utils.ts`, which knows our named sizes (`text-body`, `text-lead`…); imported from the `cn` package directly it reads them as colours and drops a button's size or text colour. A new size in `globals.css` goes into `lib/cn-config.ts`, then `pnpm --filter @builtiz/web cn-tables`; a test fails until both are done.
 
 Coming with the pages that use them (each added here in that pull request): `PlanCard`, `ChoiceOfTwo` (Radix `ToggleGroup`, a radio group named "Billing") and `Questions` (open, no accordion) with the pricing page (the landing page draws its questions as a plain list, which `Questions` takes over). The landing page shows the app as itself: a real capture of the Calendar in a rounded card with no window frame, and the app's own state badges on sample posts. Pieces of the app shown on a page are inert: out of the tab order, with one sentence describing each.
 

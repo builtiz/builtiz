@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { ChevronDown } from 'lucide-react';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 
 /**
  * The browser's own list, dressed as a field: the same edge, radius and focus ring as `Input`. The browser draws the

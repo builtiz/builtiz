@@ -105,9 +105,7 @@ export default function DataDeletionPage() {
           </List>
         ),
         action: (
-          // `text-foreground`: `cn` reads the base `text-body` as a colour and drops it only for another colour, so
-          // without one the outline button keeps 13 px instead of the hero's 15 px.
-          <Button asChild variant="outline" size="hero" className="text-foreground">
+          <Button asChild variant="outline" size="hero">
             <a href={request}>{`Email ${PRIVACY_EMAIL}`}</a>
           </Button>
         ),

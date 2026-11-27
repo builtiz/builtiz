@@ -22,6 +22,7 @@ As of 27 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 2026-11-27 | Buttons and dialogs show the text size their code asks for: every button's words are 13 px (small ones were 12 or 13 by variant), dialog descriptions match the 13 px hints under their fields, and the post sheet's Done is 15 px. `cn` now knows the app's named sizes, from tables compiled ahead of time | #42 |
 | 2026-11-27 | The legal pages read cleanly: the contents list shows 10, 11 and 12 whole, section numbers sit in the heading's own ink, links in the text are blue and underlined, numbered steps and table rows are tighter, and the deletion button matches the landing page's. Checked against 21 legal pages on Mobbin | #41 |
 | 2026-11-26 | Read the privacy policy, terms and refund policy, and ask for their data to be deleted, on builtiz.com; "Email me at launch" is open. A deletion is carried out by hand with the tested `delete-account` command. | #39 |
 | 2026-11-26 | See LinkedIn listed as live on the landing page (the hosted copy posts to it, checked on the real network). | #37 |
