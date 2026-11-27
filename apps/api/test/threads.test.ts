@@ -253,6 +253,25 @@ describe('keeping a Threads sign-in alive', () => {
     expect(Number(fresh.expiresAt) - Date.now()).toBeGreaterThan(59 * DAY);
   });
 
+  it('a token with under 7 days left is renewed once before the container, and the post goes out with the new one', async () => {
+    stand.tokenAgeMs = 55 * DAY;
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const old = await storedSecrets(id);
+    // Connected 55 days ago: 5 days left.
+    const aged = { ...old, issuedAt: String(Date.now() - 55 * DAY), expiresAt: String(Date.now() + 5 * DAY) };
+    await handle.db.update(socialAccountSecrets).set({ secrets: networks.keys!.encrypt(JSON.stringify(aged), `social_account_secrets:${id}:secrets`) });
+    const postId = await schedule(person, id, 'renewed first');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    const refreshes = stand.refreshes;
+    expect(await publishPost(deps, postId)).toBe('posted');
+    expect(stand.refreshes).toBe(refreshes + 1);
+    const fresh = await storedSecrets(id);
+    expect(fresh.accessToken).not.toBe(old.accessToken);
+    expect(Number(fresh.expiresAt) - Date.now()).toBeGreaterThan(59 * DAY);
+    expect(stand.postsOf(MAYA, { text: 'renewed first' })).toBe(1);
+  });
+
   it('a private profile whose 90 days have passed needs reconnecting, and its posts wait', async () => {
     stand.signInAs(SAM);
     stand.tokenAgeMs = 31 * DAY;

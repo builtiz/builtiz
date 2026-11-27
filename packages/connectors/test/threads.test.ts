@@ -271,6 +271,22 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(await connector.findPost(ctx, { postKey: connector.newPostKey(), text: 'x', sentAfter })).toBe('absent');
   });
 
+  it('a container Threads no longer has, or an answer that says nothing, is tried again later, never called absent', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const sentAfter = new Date(Date.now() - 1_000);
+    // Subcode 33: no such object. Gone, so Threads cannot say whether it was published.
+    await expect(connector.findPost(ctx, { postKey: '99999999999', text: 'x', sentAfter })).rejects.toThrow(/no longer at Threads/);
+    // A bare 100 ("invalid parameter") says nothing about the container.
+    const bare = { ...ctx, http: { request: async (): Promise<HttpAnswer> => answer(400, { error: { message: 'Invalid parameter', type: 'OAuthException', code: 100 } }) } };
+    await expect(connector.findPost(bare, { postKey: '18000000000000001', text: 'x', sentAfter })).rejects.toThrow();
+    expect(await connector.prepare(bare, { text: 'x' }, undefined, '18000000000000001')).toMatchObject({ kind: 'not_sent' });
+    // A container that is gone gets a new one on the next try.
+    const fresh = await connector.prepare(ctx, { text: 'after a gone container' }, undefined, '99999999999');
+    expect(fresh).toMatchObject({ postKey: expect.stringMatching(/^\d+$/) });
+    expect(fresh).not.toMatchObject({ postKey: '99999999999' });
+  });
+
   it('a published container whose post is not listed yet is tried again later, never called absent', async () => {
     const connection = await connect();
     const ctx = ctxOf(connection);
