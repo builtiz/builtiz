@@ -43,7 +43,7 @@ Run once Supabase has made its first daily backup (the day after the project is 
 
 ## A real restore
 
-1. **Stop posting.** Set `PUBLISHING_PAUSED=true` on the worker. Until that switch is built, suspend the worker on the host instead.
+1. **Stop posting.** Set `PUBLISHING_PAUSED=true` on the worker (`apps/api/src/publisher.ts`).
 2. **Save what the backup lacks.** If the damaged database still answers, export `deleted_accounts` rows newer than the backup.
 3. **Restore.** Either in place (**Database**, **Backups**, pick a backup, **Restore**; the project is unreachable while it runs) or to a new project, then point `DATABASE_URL` and `DIRECT_DATABASE_URL` on the API and the worker at it.
 4. **Re-apply deletions** from step 2, and from the restored `deleted_accounts` log.
@@ -55,6 +55,6 @@ Run once Supabase has made its first daily backup (the day after the project is 
 
 | Gap | Effect | When it closes |
 | --- | --- | --- |
-| `PUBLISHING_PAUSED`, the settle step (5) and the release job are not built | Today a restore means suspending the worker and settling posts by hand with SQL. Fine while only the founder's data exists | With the v1 publishing core, before the first real network connector |
+| The settle step (5) and the release job are not built (`PUBLISHING_PAUSED` is, checked 26 Nov) | A restore means settling posts by hand with SQL. Bluesky and LinkedIn are live, so this gate, set for "before the first real network connector", has passed unmet | Before sign-ups open; on the Task Board with the first hosted restore drill |
 | `deleted_accounts` lives in the same database it protects | An in-place restore loses deletions made after the backup unless they are exported first (step 2), and losing the database loses them for good | Proposed with account deletion: also append each deletion (account ID and time only) to a log outside the database, such as the backup storage |
 | Supabase's backups cannot be downloaded and live inside Supabase | Losing the project or the organization loses every backup | The nightly dump outside Supabase, a launch gate |

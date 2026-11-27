@@ -1,6 +1,12 @@
 # Architecture
 
-As of 25 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code.
+As of 26 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
+
+- **Pieces, posting, the engine:** Pieces · How a post goes out · Queue · Connections · Status check · Load test
+- **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks)
+- **Sign-in and safety:** Sign-in · Access · Request bodies · Speed
+- **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch) · Hosting
+- **Known gaps**
 
 ## Pieces
 
@@ -12,7 +18,7 @@ As of 25 Nov 2026. The decision and costs are in the Decision Register and Bluep
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
 | Database | `packages/db` (Drizzle, Postgres) | Schema, client, migrations. |
 | Shared shapes | `packages/contracts` | The shapes and limits the API answers in and the web app reads, written once, with checks the web app runs on every answer. |
-| Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky is the first. Never touches the database or the queue (`docs/connectors.md`). |
+| Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky and LinkedIn are live; X, Mastodon and Threads have rules and stubs. Never touches the database or the queue (`docs/connectors.md`). |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
 
 ## How a post goes out
@@ -71,7 +77,7 @@ Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov:
 
 | Route | Does |
 |---|---|
-| `POST /api/drafts/:id/schedule {revision, publishAt}` | Locks the draft, checks the revision the person saw, the words (1 to 280 characters, the short family's limit) and the time (at least 1 minute and at most a year ahead, by the API's clock), then writes the post and its job in one transaction. 201 with the post; 200 with the same post when the draft is already scheduled. With `now: true` in place of `publishAt` it is Post now: the post waits 15 seconds (`POST_NOW_SECONDS`), so Undo (Move to drafts) can still stop it, and is then claimed like any other. When the draft's post failed, the same call is Schedule again: it sets the failed post aside and writes the new one, or answers 409 while a late "posted" could still arrive |
+| `POST /api/drafts/:id/schedule {revision, publishAt}` | Locks the draft, checks the revision the person saw, the words (within each chosen network's limit, from its rules: "Social accounts and networks") and the time (at least 1 minute and at most a year ahead, by the API's clock), then writes the post and its job in one transaction. 201 with the post; 200 with the same post when the draft is already scheduled. With `now: true` in place of `publishAt` it is Post now: the post waits 15 seconds (`POST_NOW_SECONDS`), so Undo (Move to drafts) can still stop it, and is then claimed like any other. When the draft's post failed, the same call is Schedule again: it sets the failed post aside and writes the new one, or answers 409 while a late "posted" could still arrive |
 | `GET /api/posts?view=scheduled\|posted\|failed&after=&q=` | Failed: every failed post, newest first, any date. Scheduled: every post still on its way (Scheduled, Posting now, Checking), soonest first; failed posts are only in Failed. Posted: newest first. 50 to a page; `total` counts the view. `q` keeps only posts whose words or title hold it (at most 100 characters; `%` and `_` are plain); `total` still counts the whole list |
 | `GET /api/posts/counts` | How many posts each of Write's lists holds (`scheduled`, `posted`, `failed`), from one walk of `posts_account_status_idx` |
 | `GET /api/posts?from=&to=` | The Calendar: every live post (any state but canceled) from `from` (included) to `to` (left out), soonest first, at most 62 days and 1,000 posts (`complete` is false when there were more) |
@@ -191,7 +197,7 @@ Built 22 Nov 2026 (the Connect Bluesky slice), and LinkedIn on 23 Nov (the Conne
 | `POST /api/drafts/:id/schedule` | Also takes `socialAccountId`. An id: that social account; one that needs reconnecting takes the post on hold, with no job, and a reconnect schedules it. `null`: the test network, refused once a social account could take the post (the web app always names the place, so a screen that still says "test network" never sends a post elsewhere). Left out: the oldest connected social account, else the oldest that needs reconnecting, else the test network. A post on hold is scheduled again like a failed one, and may name another social account |
 | `PATCH /api/posts/:id {socialAccountId}` | Changes where a scheduled post goes, under the draft's and the post's locks, and queues it in the new account's lane. Refused in words when the draft already has a live post on that account ("This post is already on that account. Nothing was changed.") |
 
-A post answers `network` (`bluesky`, or `test`), `socialAccount` (`id`, `network`, `handle`, `state`), `url` and `problem`; its `state` may be `on_hold`. On hold posts are in the Scheduled list and its count.
+A post answers `network` (a network in the registry, or `test`), `socialAccount` (`id`, `network`, `handle`, `state`), `url` and `problem`; its `state` may be `on_hold`. On hold posts are in the Scheduled list and its count.
 
 Rules, each with a test (`apps/api/test/connectors.test.ts`, `social-accounts.test.ts`, `guarded-http.test.ts`, `packages/connectors/test/rules.test.ts`):
 
@@ -394,18 +400,18 @@ The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), s
 - Both draft tables have row-level security on with no policy, set by their migration. With no policy, only the role that owns the tables (the one that ran the migration) and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner today; no test covers another role yet. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
 - The web app's tests cover its plain code: the saving rules, the shared list, the list's age groups and arrow-key moves, what the proxy passes on, and the rules of signing in and out. The screens themselves, and the proxy's route file, were checked by hand in a browser and with `curl`.
 - The first migration was regenerated on 19 Nov, which is fine only because no database was deployed yet.
-- Nothing here has been run against Bluesky's real servers yet: the connector is proven against a stand-in built from Bluesky's documentation and published server code. `pnpm --filter @builtiz/api run bluesky-live-check` (with `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`) runs the connector against a real account: it posts once with a chosen key, reads it back, sends the same key again, renews the sign-in and deletes the post, and prints pass or fail for each step. No automatic second send is switched on.
+- Bluesky has posted for a real account on the hosted copy since 23 Nov, but the live check of a used key has not been run yet. `pnpm --filter @builtiz/api run bluesky-live-check` (with `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`) runs the connector against a real account: it posts once with a chosen key, reads it back, sends the same key again, renews the sign-in and deletes the post, and prints pass or fail for each step. No automatic second send is switched on.
 - Images, Bluesky's own sign-in page, and results are not built. A post whose link preview image is over 1,000,000 bytes posts with a preview that has no image.
 - 30 days after a disconnect nothing is cleaned up and no email is sent; posts on hold stay until the person acts. A person's picture is read when they connect or reconnect, so a new picture on Bluesky shows only after the next reconnect. The reconnect email is sent without the post waiting for it, so a worker that stops at that moment can lose it; the banner still shows.
 - The limit of 10 connect tries in 5 minutes is kept in each API copy's memory, so two copies allow 20.
 - Mentions are looked up at post time, at most 10 a post. Bare addresses are marked as links only with a common ending (`.com`, `.dev`, `.io` and about 50 more); any address with `https://` is always marked.
-- A failed post can only be moved to drafts and scheduled again. Builtiz's test network, in the worker's own memory, forgets what it holds when the worker restarts, so a post left Checking across a restart ends Failed.
+- Builtiz's test network, in the worker's own memory, forgets what it holds when the worker restarts, so a post left Checking across a restart ends Failed.
 - The Drafts list checks each draft for a live post as it walks; with thousands of posted drafts and few drafts left, a page reads many rows (2.4 ms with 1,456 read for 51 shown). A flag on the draft would fix that if it grows.
 - A post is put on hold only for its social account (needs reconnecting, disconnected). Other held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
 - A network that cannot check exactly (LinkedIn, and X when built) leaves a post `unconfirmed` with the problem `unclear` until the person answers "It's on LinkedIn" or "It's not there". A post the person never answers stays so; nothing reminds them yet beyond its "Needs you" badge.
 - If the connection freezes while a post is being scheduled, the API cannot know whether it was saved, and answers with an error. Sending Schedule again is safe: a draft has one live post per social account, and the second answer is the same posts.
 - Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
-- The API's pg-boss client connects through the dedicated pooler in transaction mode and only sends jobs. Confirm on first deploy that sending works there.
+- The API's pg-boss client connects through the dedicated pooler in transaction mode and only sends jobs (working since 20 Nov).
 
 ## Hosts
 
@@ -455,6 +461,6 @@ Which branch deploys where (rules in `CLAUDE.md`, "Branches and deploys"):
 
 | Until launch | From launch |
 |---|---|
-| `dev` deploys to a private instance with sign-ups off | `main` deploys to production |
+| `dev` deploys to app.builtiz.com (sign-ups off) and builtiz.com (public pages, open to everyone): a merge is live within minutes | `main` deploys there instead, through a release pull request |
 
 `render.yaml` sets no `branch`, so its services follow the branch the Render Blueprint is linked to: `dev` until launch, then `main`. Vercel's production branch moves the same way. CI runs on every pull request and on pushes to `dev` and `main`.
