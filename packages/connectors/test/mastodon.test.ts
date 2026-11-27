@@ -333,3 +333,49 @@ describe('posting once', () => {
     await connector.deletePost!(ctx, (posted as { externalId: string }).externalId);
   });
 });
+
+describe('reading a server\'s answers safely', () => {
+  it('a character entity that is no character stays as written', () => {
+    expect(plainWords('<p>a &#99999999; b &#xD800; c &#65;</p>')).toBe('a &#99999999; b &#xD800; c A');
+  });
+
+  it('takes the domain of the addresses only from the host itself or a domain it belongs to', async () => {
+    const connector = mastodonConnector({});
+    const app = { serverUrl: 'https://social.example.com', clientId: 'id', clientSecret: 'secret' };
+    const server = (domain: string): BaseContext => ({
+      ...base,
+      http: {
+        request: async ({ url }) => {
+          if (url.endsWith('/oauth/token')) return answer(200, { access_token: 't', scope: MASTODON_SCOPES });
+          if (url.endsWith('/verify_credentials')) return answer(200, { id: '7', username: 'maya', display_name: 'Maya' });
+          return answer(200, { domain, configuration: { statuses: { max_characters: 500 } } });
+        },
+      },
+    });
+    const handleWith = async (domain: string) => (await connector.finishConnect!({ code: 'c', returnTo, codeVerifier: 'v', app }, server(domain))).account.handle;
+    expect(await handleWith('example.com')).toBe('maya@example.com');
+    expect(await handleWith('social.example.com')).toBe('maya@social.example.com');
+    expect(await handleWith('mastodon.social')).toBe('maya@social.example.com');
+    expect(await handleWith('ample.com')).toBe('maya@social.example.com');
+  });
+});
+
+describe('a server too old to give a post\'s source', () => {
+  const account = { networkAccountId: '7@old.example', handle: 'maya@old.example', name: '', serverUrl: 'https://old.example' };
+  const sentAfter = new Date('2026-11-27T12:00:00Z');
+  const serving = (content: string): CallContext => ({
+    ...base,
+    account,
+    secrets: { token: 't' },
+    http: {
+      request: async ({ url }) =>
+        url.includes('/source') ? answer(404, { error: 'Record not found' }) : answer(200, [{ id: '9', url: 'https://old.example/@maya/9', created_at: '2026-11-27T12:00:05Z', content }]),
+    },
+  });
+  it('takes the post only when its shown words match space for space', async () => {
+    const connector = mastodonConnector({});
+    const text = 'Hello @sam@fosstodon.org, see https://example.com/a';
+    expect(await connector.findPost(serving(mastodonContent(text)), { postKey: 'k', text, sentAfter })).toMatchObject({ externalId: '9' });
+    expect(await connector.findPost(serving(mastodonContent('Hello @sam see https://example.com/a')), { postKey: 'k', text, sentAfter })).toBe('absent');
+  });
+});

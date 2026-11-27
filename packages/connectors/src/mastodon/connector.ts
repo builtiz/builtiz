@@ -100,10 +100,16 @@ export function plainWords(content: string): string {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole, name: string) => {
-      if (name[0] === '#') return String.fromCodePoint(name[1]?.toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10));
+      if (name[0] === '#') {
+        const point = name[1]?.toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+        // A number that is no character (too big, a lone surrogate) stays as written: a server's HTML never stops a check.
+        return Number.isInteger(point) && point <= 0x10ffff && (point < 0xd800 || point > 0xdfff) ? String.fromCodePoint(point) : whole;
+      }
       return ENTITIES[name.toLowerCase()] ?? whole;
     });
 }
+/** Words with every run of space as one. */
+const spaced = (text: string) => text.normalize('NFC').replace(/\s+/gu, ' ').trim();
 /** Only the letters and digits, in order. */
 const letters = (text: string) => text.normalize('NFC').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
 const withoutServers = (text: string) => text.replace(/(^|[^\p{L}\p{N}_/])@([a-z0-9_.-]*[a-z0-9_])@[\p{L}\p{N}_.-]+[\p{L}\p{N}_]/giu, '$1@$2');
@@ -244,7 +250,10 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         const instance = await call(ctx, 'GET', `${app.serverUrl}/api/v2/instance`);
         if (instance.status === 200) {
           const values = body(instance);
-          if (typeof values.domain === 'string' && HOST.test(values.domain.toLowerCase())) domain = values.domain.toLowerCase();
+          // Only the host itself or a domain it belongs to (accounts @name@example.com on social.example.com): a
+          // server never names its people on someone else's domain.
+          const named = typeof values.domain === 'string' ? values.domain.toLowerCase() : '';
+          if (HOST.test(named) && (named === host || host.endsWith(`.${named}`))) domain = named;
           const statuses = (values.configuration as { statuses?: { max_characters?: unknown } } | undefined)?.statuses;
           const max = statuses?.max_characters;
           if (typeof max === 'number' && Number.isInteger(max) && max > 0 && max !== MASTODON_RULES.text.max) textMax = max;
@@ -361,8 +370,11 @@ export function mastodonConnector(config: MastodonConfig): Connector {
           if (same(String(body(answer).text ?? ''), text)) return found(status);
           continue;
         }
-        // A server too old to give the source: the words as shown are all there is.
-        if (answer.status === 404) return found(status);
+        // A server too old to give the source: the words as shown, space for space, are all there is.
+        if (answer.status === 404) {
+          if (spaced(withoutServers(plainWords(String(status.content ?? '')))) === spaced(withoutServers(text))) return found(status);
+          continue;
+        }
         throw new Error(`source ${said(answer)}`);
       }
       return 'absent';

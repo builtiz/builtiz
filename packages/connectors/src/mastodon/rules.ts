@@ -56,6 +56,8 @@ export const MASTODON_RULES: NetworkRules = {
   signIn: 'network-page-by-address',
   // Mastodon's sign-ins do not end with time and have no renewal: "renewing" checks that the sign-in still works.
   renewal: 'builtiz',
+  // The server's page lists every scope Builtiz asks for (`MASTODON_SCOPES`), reading posts among them.
+  beforeLeaving: 'Your server\'s page also lists reading your posts: Builtiz reads back only its own.',
   // Mastodon's purple, from its brand page.
   color: '#6364FF',
   readOn: '2026-11-27',
