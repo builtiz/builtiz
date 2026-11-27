@@ -28,6 +28,7 @@ A busy builder. Many read English as a second language, often on a phone, someti
 14. **US spelling** (canceled, labeled, color) and sentence case everywhere.
 15. **Whole sentences with placeholders.** Never build a sentence from pieces in code: word order changes between languages. Text from outside (draft text, an assistant's chosen name, a handle) is always a placeholder and never goes in an email subject.
 16. **Say what the person sees, not how Builtiz stores it.** To the person there is one thing, their post. Never make them tell a draft from its post, or name a state Builtiz keeps inside ("changes not in the post yet", "move it to drafts to schedule it again"). Say what will happen and the one thing to press: "This post will still be posted with the old text. Press Update post to use your edits." Read every new sentence on its real screen, as someone who has never seen the code.
+17. **A name that owns something** takes 's, and a name ending in s takes only the apostrophe: "LinkedIn's settings", "Threads' settings", never "Threads's". In code, `possessive(name)` (`apps/web/lib/possessive.ts`), never `${name}'s`.
 
 ## Outcome sentences
 

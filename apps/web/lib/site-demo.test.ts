@@ -14,9 +14,12 @@ describe('demoNetworks', () => {
     expect(shown.map((one) => one.name)).toEqual(shown.map((one) => RULES[one.network].name));
   });
 
-  it('does not say X, Mastodon or Threads is built while their connectors are not', () => {
+  it('never shows a network that is neither live nor built, so the page never calls a stub built', () => {
+    // Named by no network: a network's own pull request only adds itself to BUILT_NOT_OPEN.
     const shown = demoNetworks().map((one) => one.network);
-    for (const network of ['x', 'mastodon', 'threads'] as const) expect(shown).not.toContain(network);
+    for (const network of NETWORKS) {
+      if (HOSTED_NETWORKS[network] !== 'live' && !BUILT_NOT_OPEN.has(network)) expect(shown, network).not.toContain(network);
+    }
   });
 
   it('has a sample account for every network it shows', () => {

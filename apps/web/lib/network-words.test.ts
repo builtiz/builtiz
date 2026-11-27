@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { RULES } from '@builtiz/connectors/rules';
+import { afterEach, describe, expect, it } from 'vitest';
+import { textCount } from './social-accounts';
 import { CHOOSE_TO_COUNT, chosenNetworks, counterLines, limitLine, limitWords, LINKEDIN_FOLD, markFrom, overNotice, previewOf, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
 
 const words = (text: string, versions = {}) => ({ text, versions });
@@ -210,5 +212,64 @@ describe('the article before a name', () => {
     expect(writeVersionLabel('x')).toBe('Write an X version');
     expect(writeVersionLabel('linkedin')).toBe('Write a LinkedIn version');
     expect(writeVersionLabel('mastodon')).toBe('Write a Mastodon version');
+  });
+});
+
+describe('a network that counts with a function of its own: the mark and the cut', () => {
+  // The test network borrows each count, so no real network is named and none of their pull requests edits this.
+  const original = { ...RULES.test.text };
+  afterEach(() => void (RULES.test.text = { ...original }));
+  const segments = (text: string) => Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
+  /** Like X: Chinese, Japanese and Korean 2, an emoji 2, a link with a dot 23, the rest 1. */
+  const weighted = (text: string) => {
+    let total = 0;
+    const rest = text.replace(/https?:\/\/\S+\.\S+/g, () => {
+      total += 23;
+      return '';
+    });
+    for (const char of segments(rest)) total += /[　-鿿가-힯]|\p{Extended_Pictographic}/u.test(char) ? 2 : 1;
+    return total;
+  };
+  /** Like Threads: what people see, an emoji 2. */
+  const emojiTwo = (text: string) => segments(text).reduce((sum, char) => sum + (/\p{Extended_Pictographic}/u.test(char) ? 2 : 1), 0);
+  const use = (count: (text: string) => number, max: number) => void (RULES.test.text = { max, count });
+
+  it('marks and cuts Chinese where the count passes the limit, not after as many characters', () => {
+    use(weighted, 280);
+    const text = '你'.repeat(145);
+    expect(textCount('test', text)).toMatchObject({ used: 290, over: 10, markFrom: 140 });
+    expect(previewOf('test', text)).toEqual({ shown: '你'.repeat(140), folded: false, cut: '你'.repeat(5) });
+  });
+
+  it('an emoji that takes the post past the limit is marked and cut whole', () => {
+    use(emojiTwo, 500);
+    const text = `${'a'.repeat(497)}😀`;
+    expect(textCount('test', text)).toMatchObject({ used: 499, over: 0 });
+    const over = `${'a'.repeat(499)}😀`;
+    expect(textCount('test', over)).toMatchObject({ used: 501, over: 1, markFrom: 499 });
+    expect(previewOf('test', over)).toEqual({ shown: 'a'.repeat(499), folded: false, cut: '😀' });
+  });
+
+  it('a long link counts as itself whole: a start that cuts it in half is not taken for the fit', () => {
+    use(weighted, 280);
+    // 250 + space + a link of 60 characters counted 23 = 274: it fits, though the link is long.
+    const fits = `${'a'.repeat(250)} https://builtiz.com/${'x'.repeat(40)}`;
+    expect(textCount('test', fits)).toMatchObject({ used: 274, over: 0 });
+    expect(previewOf('test', fits).cut).toBeNull();
+    // Over by 4 after the link: the cut takes the words after it, never part of the link.
+    const over = `${fits} more words`;
+    expect(textCount('test', over).over).toBeGreaterThan(0);
+    const preview = previewOf('test', over);
+    expect(preview.shown.startsWith(fits)).toBe(true);
+    expect(over.slice(0, textCount('test', over).markFrom).startsWith(fits)).toBe(true);
+  });
+
+  it('counts never fall as words are added only where a link appears, so a walk is used, not halving', () => {
+    use(weighted, 280);
+    const growing = 'https://builtiz';
+    expect(weighted(growing)).toBe(15);
+    expect(weighted(`${growing}.com`)).toBe(23);
+    const long = 'https://averyveryverylongnamewithoutanydot';
+    expect(weighted(`${long}.com`)).toBeLessThan(weighted(long));
   });
 });

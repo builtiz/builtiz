@@ -10,6 +10,7 @@ import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connecto
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import { shownName } from './shown-name';
 import { timeWords } from './schedule-times';
+import { possessive } from './possessive';
 
 // The banner's words and the addresses of the connect form live in a small module of their own, which the frame
 // of every screen loads (lib/connect-form.ts).
@@ -77,9 +78,9 @@ export function emptiesPassword(problem: FormProblem): boolean {
  */
 export function disconnectTip(network: PostNetwork): string {
   const name = RULES[network].name;
-  if (network === 'linkedin') return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".`;
+  if (network === 'linkedin') return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${possessive(name)} settings, then "Data privacy", then "Permitted services".`;
   if (RULES[network].signIn === 'app-password') return 'If you only need a new app password, use Reconnect.';
-  return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, look for the apps you allowed in ${name}'s settings.`;
+  return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, look for the apps you allowed in ${possessive(name)} settings.`;
 }
 
 /** The one sentence pair for a social account its network blocks, the same on every screen. */
@@ -346,11 +347,33 @@ export interface TextCount {
 let segmenter: Intl.Segmenter | undefined;
 
 /** The count under the text, by the network's own rules, so the count a person sees is the one that is enforced. */
+/** The most characters after the last start that fit, before the walk gives up on a long run with no space. */
+const FIT_WALK_PAST = 4096;
+
+/**
+ * For a network that counts with a function of its own (X's weights): the length, in the editor's units, of the
+ * longest start of `text`, ending between characters as people see them, whose count fits `max`. A count can fall
+ * as words are added (a run of letters becomes a link that counts 23), so every start is tried, up to the first
+ * space after the count has passed the limit: from there on, more words only add.
+ */
+export function fittingLength(text: string, max: number, count: (text: string) => number): number {
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  let best = 0;
+  for (const { index, segment } of segmenter.segment(text)) {
+    const at = index + segment.length;
+    if (count(text.slice(0, at)) <= max) best = at;
+    else if (/\s/u.test(segment) || at - best > FIT_WALK_PAST) break;
+  }
+  return best;
+}
+
 export function textCount(network: PostNetwork, text: string, textMax?: number | null): TextCount {
   const { count } = RULES[network].text;
   const max = textMax ?? RULES[network].text.max;
   const used = countText(network, text);
   const over = overLimit(network, text, max);
+  // A count of the network's own: the mark starts where the longest start that fits ends.
+  if (typeof count === 'function') return { used, max, over, markFrom: used <= max ? text.length + (max - used) : fittingLength(text, max, count) };
   // Plain text counts the same in every unit: the editor marks from the limit itself.
   if (used === text.length) return { used, max, over, markFrom: max };
   // Under the limit: the mark sits as many characters past the end as are left.

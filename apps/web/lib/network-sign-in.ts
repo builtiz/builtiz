@@ -8,6 +8,7 @@ import type { ConnectProblem, SocialAccount } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { dayWords } from './schedule-times';
 import { shownName } from './shown-name';
+import { possessive } from './possessive';
 
 /** How long before a sign-in ends that Builtiz says so: on the row, in the banner and by email (decided 23 Nov). */
 export const ENDS_SOON_DAYS = 7;
@@ -98,7 +99,7 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
   const name = RULES[network].name;
   switch (problem) {
     case 'canceled':
-      return { words: `You canceled on ${name}'s page. Nothing was connected.`, tryAgain: false };
+      return { words: `You canceled on ${possessive(name)} page. Nothing was connected.`, tryAgain: false };
     case 'took_too_long':
       return { words: `That sign-in stopped after 10 minutes. Nothing was connected.`, tryAgain: true };
     case 'posting_not_allowed':

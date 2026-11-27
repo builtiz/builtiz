@@ -1,4 +1,4 @@
-import { connectors as realConnectors, RULES } from '@builtiz/connectors';
+import { connectors as realConnectors, NETWORKS, notBuiltConnector, RULES } from '@builtiz/connectors';
 import { addressNetworkConnector, FakeConnector, startAddressNetwork, type AddressNetworkStandIn } from '@builtiz/connectors/testing';
 import { accounts, connectStarts, draftSocialAccounts, heldNetworks, posts, publishAttempts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -74,9 +74,14 @@ async function insertAccount(accountId: string, network: 'x' | 'mastodon', handl
 
 describe('which networks are offered', () => {
   it('never offers a network that is not built, whatever the environment holds', () => {
-    const built = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, X_POSTING_CLIENT_ID: 'id', X_POSTING_CLIENT_SECRET: 'secret', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret' });
-    expect(built.offered).toEqual(['bluesky']);
-    for (const network of ['x', 'mastodon', 'threads'] as const) expect(built.connectors[network].notBuilt).toBe(true);
+    // Every network's app values set: each built network is offered, and none that is not built. Named by no
+    // network, so a network's own pull request never edits this test.
+    const built = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_POSTING_CLIENT_ID: 'id', LINKEDIN_POSTING_CLIENT_SECRET: 'secret', X_POSTING_CLIENT_ID: 'id', X_POSTING_CLIENT_SECRET: 'secret', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret' });
+    expect(built.offered).toEqual(NETWORKS.filter((network) => !built.connectors[network].notBuilt));
+    for (const network of built.offered) expect(built.connectors[network].notBuilt, network).toBeUndefined();
+    const stubbed = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
+    // Without app values, only networks that need none (and are built) are offered: never a stub.
+    expect(stubbed.offered.every((network) => !stubbed.connectors[network].notBuilt)).toBe(true);
   });
 
   it('offers the made-up address network in Mastodon\'s place only for a local demo, and never in production', () => {
@@ -86,9 +91,9 @@ describe('which networks are offered', () => {
   });
 
   it('a stub refuses every call, so nothing can reach a network through it', async () => {
-    const x = realConnectors().x;
-    expect(() => x.newPostKey()).toThrow(/X is not built yet/);
-    await expect(x.publish({} as never, {}, 'key')).rejects.toThrow(/not built/);
+    const stub = notBuiltConnector(NETWORKS[0], { ...RULES[NETWORKS[0]], name: 'A made-up network' });
+    expect(() => stub.newPostKey()).toThrow('A made-up network is not built yet.');
+    await expect(stub.publish({} as never, {}, 'key')).rejects.toThrow(/not built/);
   });
 });
 
@@ -308,6 +313,27 @@ describe('a check before Schedule', () => {
     expect(refused.body.message).toBe('This Mastodon account has no posts left for that day. Nothing was scheduled. Choose another day.');
     // The next day fits.
     expectStatus(await person.agent.post(`/api/drafts/${made[3]!.id}/schedule`).send({ revision: made[3]!.revision, publishAt: next.toISOString(), socialAccountIds: [account.id] }), 201);
+  });
+
+  it("hands the connector the date the account was connected, for a count that is smaller in an account's first week", async () => {
+    const seen = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector);
+    const base = seen.connectors.mastodon;
+    const handed: Date[] = [];
+    seen.connectors.mastodon = {
+      ...base,
+      beforeSchedule: async (input) => {
+        handed.push(input.connectedAt);
+        return base.beforeSchedule!(input);
+      },
+    };
+    const counting = await testApp(handle, queue, { networks: seen });
+    const person = await counting.person();
+    const account = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const made = await draft(person, 'first week');
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule-check`).send({ places: [{ socialAccountId: account.id, text: 'first week' }] }), 200);
+    expect(handed).toHaveLength(1);
+    expect(handed[0]!.getTime()).toBe(account.connectedAt.getTime());
+    await counting.close();
   });
 
   it('two drafts pressed at the same moment cannot both take the last post of the day', async () => {

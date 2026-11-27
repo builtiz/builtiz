@@ -23,6 +23,7 @@ export function placeChecker(networks: Networks): CheckPlace {
     if (lock) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`schedule-check:${place.id}`}))`);
     return connector.beforeSchedule({
       account: asNetworkAccount(place),
+      connectedAt: place.connectedAt,
       text,
       publishAt,
       now: networks.base.now(),
