@@ -373,7 +373,9 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         // A server too old to give the source: the words as shown, space for space, are all there is.
         if (answer.status === 404) {
           if (spaced(withoutServers(plainWords(String(status.content ?? '')))) === spaced(withoutServers(text))) return found(status);
-          continue;
+          // The same letters, shown differently: neither "found" nor "absent" can be said, so the check is tried
+          // again later. Never "absent": that would fail a post that may be up, or send it twice.
+          throw new Error(`post ${String(status.id)} has the same letters but its source cannot be read`);
         }
         throw new Error(`source ${said(answer)}`);
       }

@@ -372,10 +372,12 @@ describe('a server too old to give a post\'s source', () => {
         url.includes('/source') ? answer(404, { error: 'Record not found' }) : answer(200, [{ id: '9', url: 'https://old.example/@maya/9', created_at: '2026-11-27T12:00:05Z', content }]),
     },
   });
-  it('takes the post only when its shown words match space for space', async () => {
+  it('takes the post when its shown words match space for space, and never answers absent for the same letters', async () => {
     const connector = mastodonConnector({});
     const text = 'Hello @sam@fosstodon.org, see https://example.com/a';
     expect(await connector.findPost(serving(mastodonContent(text)), { postKey: 'k', text, sentAfter })).toMatchObject({ externalId: '9' });
-    expect(await connector.findPost(serving(mastodonContent('Hello @sam see https://example.com/a')), { postKey: 'k', text, sentAfter })).toBe('absent');
+    // The same letters shown differently: it cannot say, so it throws and the check is tried again; never absent.
+    await expect(connector.findPost(serving(mastodonContent('Hello @sam see https://example.com/a')), { postKey: 'k', text, sentAfter })).rejects.toThrow(/cannot be read/);
+    expect(await connector.findPost(serving(mastodonContent('Something else entirely')), { postKey: 'k', text, sentAfter })).toBe('absent');
   });
 });
