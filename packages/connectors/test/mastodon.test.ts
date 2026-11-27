@@ -355,7 +355,7 @@ describe('reading a server\'s answers safely', () => {
     expect(plainWords('<p>a &#99999999; b &#xD800; c &#65;</p>')).toBe('a &#99999999; b &#xD800; c A');
   });
 
-  it('takes the domain of the addresses only from the host itself or a domain it belongs to', async () => {
+  it('takes the domain of the addresses only from the host itself or a domain it belongs to that sends the person here', async () => {
     const connector = mastodonConnector({});
     const app = { serverUrl: 'https://social.example.com', clientId: 'id', clientSecret: 'secret' };
     const server = (domain: string): BaseContext => ({
@@ -364,6 +364,8 @@ describe('reading a server\'s answers safely', () => {
         request: async ({ url }) => {
           if (url.endsWith('/oauth/token')) return answer(200, { access_token: 't', scope: MASTODON_SCOPES });
           if (url.endsWith('/verify_credentials')) return answer(200, { id: '7', username: 'maya', display_name: 'Maya' });
+          // The domain's own WebFinger sends maya to this server.
+          if (url.includes('/.well-known/webfinger')) return answer(200, { links: [{ rel: 'self', type: 'application/activity+json', href: 'https://social.example.com/users/maya' }] });
           return answer(200, { domain, configuration: { statuses: { max_characters: 500 } } });
         },
       },
@@ -395,5 +397,136 @@ describe('a server too old to give a post\'s source', () => {
     // The same letters shown differently: it cannot say, so it throws and the check is tried again; never absent.
     await expect(connector.findPost(serving(mastodonContent('Hello @sam see https://example.com/a')), { postKey: 'k', text, sentAfter })).rejects.toThrow(/cannot be read/);
     expect(await connector.findPost(serving(mastodonContent('Something else entirely')), { postKey: 'k', text, sentAfter })).toBe('absent');
+  });
+});
+
+describe('a hostile server', () => {
+  /** A server scripted per path: whatever a test puts in `answers` is what it says. Every call is kept. */
+  const scripted = (answers: Record<string, (url: URL) => HttpAnswer>) => {
+    const calls: string[] = [];
+    const ctx: BaseContext = {
+      resolveTxt: async () => [],
+      now: () => new Date('2026-11-27T12:00:00Z'),
+      http: {
+        async request(request) {
+          calls.push(request.url);
+          const url = new URL(request.url);
+          const key = Object.keys(answers).find((path) => `${url.host}${url.pathname}`.endsWith(path));
+          return key ? answers[key]!(url) : answer(404, { error: 'Record not found' });
+        },
+      },
+    };
+    return { ctx, calls };
+  };
+  const app = { serverUrl: 'https://social.example', clientId: 'id', clientSecret: 'secret' };
+  const person = { id: '7', username: 'maya', display_name: 'Maya', avatar: 'https://social.example/a.png' };
+  const connecting = (overrides: Record<string, (url: URL) => HttpAnswer>) =>
+    scripted({
+      '/oauth/token': () => answer(200, { access_token: 'token', scope: MASTODON_SCOPES }),
+      '/api/v1/accounts/verify_credentials': () => answer(200, person),
+      '/api/v2/instance': () => answer(200, { domain: 'social.example' }),
+      ...overrides,
+    });
+  const finish = (ctx: BaseContext) => mastodonConnector({}).finishConnect!({ code: 'code', returnTo, codeVerifier: 'v'.repeat(43), app }, ctx);
+  const quickly = async (run: () => Promise<unknown>) => {
+    const started = performance.now();
+    await run().catch(() => undefined);
+    return performance.now() - started;
+  };
+
+  it('never asks an address in numbers anything', async () => {
+    const { ctx, calls } = scripted({});
+    await expect(mastodonConnector({}).findServer!('@maya@1.2.3.4', ctx)).rejects.toMatchObject({ problem: 'address_not_found' });
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses a long username at once, without reading it', async () => {
+    const { ctx } = connecting({ '/api/v1/accounts/verify_credentials': () => answer(200, { ...person, username: `${'a'.repeat(100_000)}!` }) });
+    expect(await quickly(() => finish(ctx))).toBeLessThan(500);
+    await expect(finish(ctx)).rejects.toMatchObject({ problem: 'network_unreachable' });
+  });
+
+  it.each([
+    ['an account id holding an @', { id: '7@evil.example' }],
+    ['an account id of 65 characters', { id: '1'.repeat(65) }],
+    ['a username holding a /', { username: 'maya/evil' }],
+    ['a username of 65 characters', { username: 'a'.repeat(65) }],
+  ])('refuses %s', async (_name, change) => {
+    const { ctx } = connecting({ '/api/v1/accounts/verify_credentials': () => answer(200, { ...person, ...change }) });
+    await expect(finish(ctx)).rejects.toMatchObject({ problem: 'network_unreachable' });
+  });
+
+  it('keeps a long username Mastodon allows, with dots and dashes inside', async () => {
+    const { ctx } = connecting({ '/api/v1/accounts/verify_credentials': () => answer(200, { ...person, username: 'maya.k-r_2' }) });
+    expect((await finish(ctx)).account.handle).toBe('maya.k-r_2@social.example');
+  });
+
+  it.each([
+    ['a client id of 201 characters', { client_id: 'i'.repeat(201), client_secret: 's' }],
+    ['a client secret of 501 characters', { client_id: 'i', client_secret: 's'.repeat(501) }],
+    ['an empty client id', { client_id: '', client_secret: 's' }],
+  ])('refuses an app with %s', async (_name, values) => {
+    const { ctx } = scripted({ '/api/v1/apps': () => answer(200, values) });
+    await expect(mastodonConnector({}).registerApp!('https://social.example', returnTo, ctx)).rejects.toMatchObject({ problem: 'network_unreachable' });
+  });
+
+  it('refuses a sign-in of more than 2000 characters', async () => {
+    const { ctx } = connecting({ '/oauth/token': () => answer(200, { access_token: 't'.repeat(2001), scope: MASTODON_SCOPES }) });
+    await expect(finish(ctx)).rejects.toMatchObject({ problem: 'network_unreachable' });
+  });
+
+  it('keeps a display name short, without controls or marks that turn writing direction, and keeps emoji whole', async () => {
+    const { ctx } = connecting({ '/api/v1/accounts/verify_credentials': () => answer(200, { ...person, display_name: `Ma‮ya\u0007 👨‍👩‍👧 ${'x'.repeat(300)}` }) });
+    const { name } = (await finish(ctx)).account;
+    expect(name.startsWith('Maya 👨‍👩‍👧 ')).toBe(true);
+    expect(name).toHaveLength(200);
+  });
+
+  it.each([
+    ['not https', 'http://social.example/a.png', null],
+    ['with a name and password', 'https://me:pw@social.example/a.png', null],
+    ['longer than 2048 characters', `https://social.example/${'a'.repeat(2048)}`, null],
+    ['the server\'s empty picture', 'https://social.example/avatars/original/missing.png', null],
+    ['a plain https address', 'https://files.example/a b.png', 'https://files.example/a%20b.png'],
+  ])('keeps a picture %s as %s', async (_name, avatar, kept) => {
+    const { ctx } = connecting({ '/api/v1/accounts/verify_credentials': () => answer(200, { ...person, avatar }) });
+    expect((await finish(ctx)).account.avatarUrl).toBe(kept);
+  });
+
+  it('takes a domain above the server only when that domain\'s own WebFinger sends the person to this server', async () => {
+    const webfinger = (host: string) => () => answer(200, { links: [{ rel: 'self', type: 'application/activity+json', href: `https://${host}/users/maya` }] });
+    const server = { ...app, serverUrl: 'https://maya.pages.example' };
+    const at = (domainFinger: () => HttpAnswer) => {
+      const { ctx, calls } = scripted({
+        'maya.pages.example/oauth/token': () => answer(200, { access_token: 'token', scope: MASTODON_SCOPES }),
+        'maya.pages.example/api/v1/accounts/verify_credentials': () => answer(200, person),
+        'maya.pages.example/api/v2/instance': () => answer(200, { domain: 'pages.example' }),
+        'pages.example/.well-known/webfinger': domainFinger,
+      });
+      return { calls, run: () => mastodonConnector({}).finishConnect!({ code: 'code', returnTo, codeVerifier: 'v'.repeat(43), app: server }, ctx) };
+    };
+    // A shared host's own domain says nothing of this person, or names another server: the address stays on the host.
+    expect((await at(() => answer(404)).run()).account.handle).toBe('maya@maya.pages.example');
+    expect((await at(webfinger('other.pages.example')).run()).account.handle).toBe('maya@maya.pages.example');
+    const proved = at(webfinger('maya.pages.example'));
+    expect((await proved.run()).account.handle).toBe('maya@pages.example');
+    expect(proved.calls).toContain('https://pages.example/.well-known/webfinger?resource=acct%3Amaya%40pages.example');
+  });
+
+  it('reads a post of a megabyte of < in one pass', () => {
+    const started = performance.now();
+    expect(plainWords('<'.repeat(1_000_000))).toHaveLength(1_000_000);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('counts a post of one 10,000-letter mention in one pass, and counts it right', () => {
+    const started = performance.now();
+    expect(countMastodon(`@${'a'.repeat(9998)}!`)).toBe(10_000);
+    expect(countMastodon(`@a@${'b.'.repeat(4998)}c`)).toBe(2);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('settles a post with an id Mastodon never makes as refused, and never takes such a post for ours', () => {
+    expect(mastodonOutcome(answer(200, { id: '1/../2', url: 'https://social.example/@maya/1' }), new Date(), { server: 'social.example' })).toMatchObject({ kind: 'rejected', problem: 'refused' });
   });
 });

@@ -58,7 +58,26 @@ const ADDRESS = /^@?([A-Za-z0-9_]+(?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)@([A-Za-z0-9-
 const PROFILE = /^https:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\/@([A-Za-z0-9_]+(?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)\/?$/;
 /** A host name, never an address in numbers: its last part starts with a letter. */
 const HOST = /^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
-const USERNAME = /^[a-z0-9_]+(?:[a-z0-9_.-]+[a-z0-9_]+)?$/i;
+/**
+ * A username as Mastodon allows it (`Account::USERNAME_RE`), written so a long one is read in one pass: a run of
+ * letters, digits and `_`, joined by dots or dashes. Mastodon's own limit is 30; anything past 64 is refused unread.
+ */
+const USERNAME = /^[a-z0-9_]+(?:[.-]+[a-z0-9_]+)*$/i;
+const usableUsername = (value: unknown): value is string => typeof value === 'string' && value.length <= 64 && USERNAME.test(value);
+/** An id a server gives for an account or a post: Mastodon's are numbers; never an `@`, a `/` or a long text. */
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** Characters that change how text around them is shown: controls and the marks that turn writing direction. */
+const HIDDEN = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+/** A person's picture: https, no name or password in it, at most 2048 characters, as the web app shows it. */
+function usableAvatar(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 2048 || value.endsWith('/missing.png')) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
 
 function body(answer: HttpAnswer): Record<string, unknown> {
   try {
@@ -78,10 +97,13 @@ function list(answer: HttpAnswer): Array<Record<string, unknown>> {
   }
 }
 
+/** A server's words for the log: one line, at most 200 characters, so it never writes lines of its own. */
+const oneLine = (text: string) => text.replace(/[\r\n]+/g, ' ').slice(0, 200);
+
 /** The server's own words, short, for the log and support. Never shown to a person. */
 const said = (answer: HttpAnswer) => {
   const error = body(answer).error;
-  return `answered ${answer.status}${typeof error === 'string' ? `: ${error.slice(0, 200)}` : ''}`;
+  return `answered ${answer.status}${typeof error === 'string' ? `: ${oneLine(error)}` : ''}`;
 };
 
 const failure = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -99,7 +121,8 @@ export function plainWords(content: string): string {
   return content
     .replace(/<\/p>\s*<p[^>]*>/gi, '\n\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
+    // A tag never holds a `<`: read in one pass, however much a server sends.
+    .replace(/<[^<>]+>/g, '')
     .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole, name: string) => {
       if (name[0] === '#') {
         const point = name[1]?.toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
@@ -170,6 +193,43 @@ export function mastodonConnector(config: MastodonConfig): Connector {
   /** The person as their server knows them. Throws `ConnectRefused` for a connect, or answers the refusal. */
   const whoAmI = async (ctx: BaseContext, serverUrl: string, token: string) => call(ctx, 'GET', `${serverUrl}/api/v1/accounts/verify_credentials`, { token });
 
+  /**
+   * The host of the server where `name@domain` lives, from the domain's WebFinger: the host of its ActivityPub actor,
+   * which may differ from the address's (an address at example.com whose server is social.example.com).
+   */
+  const actorHost = async (ctx: BaseContext, name: string, domain: string): Promise<string> => {
+    let answer: HttpAnswer;
+    let url = `${serverOf(domain)}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${name}@${domain}`)}`;
+    try {
+      answer = await call(ctx, 'GET', url);
+      // A server may send WebFinger elsewhere (its own host); follow it, a few times at most, only over https.
+      for (let hops = 0; [301, 302, 303, 307, 308].includes(answer.status) && hops < 3; hops += 1) {
+        const next = new URL(answer.headers.location ?? '', url);
+        if (!standIn && next.protocol !== 'https:') break;
+        url = next.toString();
+        answer = await call(ctx, 'GET', url);
+      }
+    } catch (error) {
+      throw new ConnectRefused('network_unreachable', `webfinger: ${failure(error)}`);
+    }
+    if (answer.status === 404 || answer.status === 410) throw new ConnectRefused('address_not_found', `webfinger ${answer.status}`);
+    if (answer.status !== 200) throw new ConnectRefused('network_unreachable', `webfinger ${said(answer)}`);
+    const links = Array.isArray(body(answer).links) ? (body(answer).links as Array<Record<string, unknown>>) : [];
+    const actor = links.find((link) => link.rel === 'self' && typeof link.href === 'string' && String(link.type ?? '').includes('activity+json'));
+    let host = domain;
+    if (actor) {
+      try {
+        const href = new URL(String(actor.href));
+        if (href.protocol !== 'https:' || href.port) throw new Error('not https');
+        host = href.hostname.toLowerCase();
+      } catch {
+        throw new ConnectRefused('address_not_found', 'webfinger named an actor that is not a plain https address');
+      }
+    }
+    if (!HOST.test(host)) throw new ConnectRefused('address_not_found', 'not a host name');
+    return host;
+  };
+
   const connector: Connector = {
     network: 'mastodon',
     rules: MASTODON_RULES,
@@ -182,38 +242,9 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       const name = typedAddress?.[1] ?? profile?.[2];
       const domain = (typedAddress?.[2] ?? profile?.[1])?.toLowerCase();
       if (!name || !domain) throw new ConnectRefused('address_shape', 'not an address');
-      let answer: HttpAnswer;
-      let url = `${serverOf(domain)}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${name}@${domain}`)}`;
-      try {
-        answer = await call(ctx, 'GET', url);
-        // A server may send WebFinger elsewhere (its own host); follow it, a few times at most, only over https.
-        for (let hops = 0; [301, 302, 303, 307, 308].includes(answer.status) && hops < 3; hops += 1) {
-          const next = new URL(answer.headers.location ?? '', url);
-          if (!standIn && next.protocol !== 'https:') break;
-          url = next.toString();
-          answer = await call(ctx, 'GET', url);
-        }
-      } catch (error) {
-        throw new ConnectRefused('network_unreachable', `webfinger: ${failure(error)}`);
-      }
-      if (answer.status === 404 || answer.status === 410) throw new ConnectRefused('address_not_found', `webfinger ${answer.status}`);
-      if (answer.status !== 200) throw new ConnectRefused('network_unreachable', `webfinger ${said(answer)}`);
-      // The account's server: the host of its ActivityPub actor, which may differ from the address's (an address
-      // at example.com whose server is social.example.com).
-      const links = Array.isArray(body(answer).links) ? (body(answer).links as Array<Record<string, unknown>>) : [];
-      const actor = links.find((link) => link.rel === 'self' && typeof link.href === 'string' && String(link.type ?? '').includes('activity+json'));
-      let host = domain;
-      if (actor) {
-        try {
-          const href = new URL(String(actor.href));
-          if (href.protocol !== 'https:' || href.port) throw new Error('not https');
-          host = href.hostname.toLowerCase();
-        } catch {
-          throw new ConnectRefused('address_not_found', 'webfinger named an actor that is not a plain https address');
-        }
-      }
-      if (!HOST.test(host)) throw new ConnectRefused('address_not_found', 'not a host name');
-      return serverOf(host);
+      // A host name only, before anything is asked: never an address in numbers.
+      if (!HOST.test(domain)) throw new ConnectRefused('address_not_found', 'not a host name');
+      return serverOf(await actorHost(ctx, name, domain));
     },
 
     async registerApp(serverUrl, returnTo, ctx) {
@@ -225,8 +256,11 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       }
       if (answer.status === 429) throw new ConnectRefused('limited', `apps ${said(answer)}`);
       const values = body(answer);
-      if (answer.status !== 200 || typeof values.client_id !== 'string' || typeof values.client_secret !== 'string') throw new ConnectRefused('network_unreachable', `apps ${said(answer)}`);
-      return { clientId: values.client_id, clientSecret: values.client_secret };
+      const { client_id: clientId, client_secret: clientSecret } = values;
+      // Keys of a sane length: a server never stores a megabyte in Builtiz's table, or in the sign-in page's address.
+      const usable = typeof clientId === 'string' && typeof clientSecret === 'string' && clientId.length > 0 && clientId.length <= 200 && clientSecret.length > 0 && clientSecret.length <= 500;
+      if (answer.status !== 200 || !usable) throw new ConnectRefused('network_unreachable', `apps ${said(answer)}`);
+      return { clientId, clientSecret };
     },
 
     signInAddress({ state, returnTo, codeChallenge, app }) {
@@ -260,17 +294,18 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       if (exchange.status === 400 || exchange.status === 401) throw new ConnectRefused('took_too_long', `token ${said(exchange)}`);
       if (exchange.status === 429) throw new ConnectRefused('limited', `token ${said(exchange)}`);
       const token = body(exchange).access_token;
-      if (exchange.status !== 200 || typeof token !== 'string') throw new ConnectRefused('network_unreachable', `token ${said(exchange)}`);
+      if (exchange.status !== 200 || typeof token !== 'string' || token.length === 0 || token.length > 2000) throw new ConnectRefused('network_unreachable', `token ${said(exchange)}`);
       const granted = String(body(exchange).scope ?? MASTODON_SCOPES).split(/\s+/);
-      if (!granted.includes('write:statuses') && !granted.includes('write')) throw new ConnectRefused('posting_not_allowed', `granted ${granted.join(' ')}`);
+      if (!granted.includes('write:statuses') && !granted.includes('write')) throw new ConnectRefused('posting_not_allowed', `granted ${oneLine(granted.join(' '))}`);
 
       const me = await reach('verify_credentials', () => whoAmI(ctx, app.serverUrl, token));
       if (me.status === 403) throw new ConnectRefused('account_cannot_post', `verify_credentials ${said(me)}`);
       if (me.status === 429) throw new ConnectRefused('limited', `verify_credentials ${said(me)}`);
       const person = body(me);
       if (me.status !== 200 || typeof person.id !== 'string' || typeof person.username !== 'string') throw new ConnectRefused('network_unreachable', `verify_credentials ${said(me)}`);
-      // A username as Mastodon allows it (`Account::USERNAME_RE`): never an `@` or a `/` that would change the address.
-      if (!USERNAME.test(person.username)) throw new ConnectRefused('network_unreachable', 'verify_credentials named a username Mastodon does not allow');
+      // An id and a username as Mastodon makes them: never an `@` or a `/` that would change the address.
+      if (!ID.test(person.id) || !usableUsername(person.username)) throw new ConnectRefused('network_unreachable', 'verify_credentials named an id or a username Mastodon does not make');
+      const username = person.username;
 
       // The server's limit and the domain of its addresses (it may differ from its host). A server too old to say
       // (before 4.0) takes Mastodon's default.
@@ -281,10 +316,15 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         const instance = await call(ctx, 'GET', `${app.serverUrl}/api/v2/instance`);
         if (instance.status === 200) {
           const values = body(instance);
-          // Only the host itself or a domain it belongs to (accounts @name@example.com on social.example.com): a
-          // server never names its people on someone else's domain.
-          const named = typeof values.domain === 'string' ? values.domain.toLowerCase() : '';
-          if (HOST.test(named) && (named === host || host.endsWith(`.${named}`))) domain = named;
+          // Only the host itself or a domain it belongs to (accounts @name@example.com on social.example.com), and a
+          // domain other than the host only when that domain's own WebFinger sends this person to this server: a
+          // server never names its people on someone else's domain, however the names end.
+          const named = typeof values.domain === 'string' && values.domain.length <= 253 ? values.domain.toLowerCase() : '';
+          if (named === host) domain = named;
+          else if (HOST.test(named) && host.endsWith(`.${named}`)) {
+            const proved = await actorHost(ctx, username, named).then((at) => at === host, () => false);
+            if (proved) domain = named;
+          }
           const statuses = (values.configuration as { statuses?: { max_characters?: unknown } } | undefined)?.statuses;
           const max = statuses?.max_characters;
           if (typeof max === 'number' && Number.isInteger(max) && max > 0 && max !== MASTODON_RULES.text.max) textMax = max;
@@ -292,12 +332,12 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       } catch {
         // The limit is read again at the next connect; until then the network's default counts.
       }
-      const avatar = typeof person.avatar === 'string' && person.avatar.startsWith('https://') && !person.avatar.endsWith('/missing.png') ? person.avatar : null;
+      const avatar = usableAvatar(person.avatar);
       return {
         account: {
           networkAccountId: `${person.id}@${host}`,
-          handle: `${person.username}@${domain}`,
-          name: typeof person.display_name === 'string' ? person.display_name : '',
+          handle: `${username}@${domain}`,
+          name: typeof person.display_name === 'string' ? person.display_name.replace(HIDDEN, '').slice(0, 200) : '',
           serverUrl: app.serverUrl,
           avatarUrl: avatar,
         },
@@ -379,7 +419,8 @@ export function mastodonConnector(config: MastodonConfig): Connector {
           const at = Date.parse(String(status.created_at ?? ''));
           if (!Number.isFinite(at)) continue;
           if (at < since) reachedTime = true;
-          else candidates.push(status);
+          // Only a post with an id Mastodon makes can be ours.
+          else if (ID.test(String(status.id ?? ''))) candidates.push(status);
         }
         // Fewer than a full page: there is nothing older to read.
         if (statuses.length < 40) reachedTime = true;
@@ -426,6 +467,8 @@ export function mastodonOutcome(answer: HttpAnswer, now: Date, own: OwnHosts): O
   const detail = said(answer);
   const values = body(answer);
   if (answer.status === 200 && typeof values.id === 'string') {
+    // An id Mastodon never makes: the server answered, but not as Mastodon does.
+    if (!ID.test(values.id)) return { kind: 'rejected', problem: 'refused', detail: 'the server answered with an id Mastodon never makes' };
     const url = safeLink(values.url, own) || safeLink(values.uri, own);
     return { kind: 'posted', externalId: values.id, url };
   }

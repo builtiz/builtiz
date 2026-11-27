@@ -23,9 +23,10 @@ const LINK_TAIL = /[.,:;!?'")\]}>…]+$/u;
 
 /**
  * A mention of someone on another server, `@name@server`: Mastodon counts only `@name`. The pattern is Mastodon's
- * own (`Account::MENTION_RE`): not after a letter, a digit, `_` or `/`.
+ * own (`Account::MENTION_RE`): not after a letter, a digit, `_` or `/`. Written so a long one is read in one pass:
+ * runs of letters joined by dots or dashes, never two runs that can take the same characters.
  */
-const MENTION = /(?<![\p{L}\p{N}_/])@([a-z0-9_]+(?:[a-z0-9_.-]+[a-z0-9_]+)?)@[\p{L}\p{N}_.-]+[\p{L}\p{N}_]+/giu;
+const MENTION = /(?<![\p{L}\p{N}_/])@([a-z0-9_]+(?:[.-]+[a-z0-9_]+)*)@[.-]*[\p{L}\p{N}_]+(?:[.-]+[\p{L}\p{N}_]+)*/giu;
 
 let segmenter: Intl.Segmenter | undefined;
 const graphemes = (text: string): number => {

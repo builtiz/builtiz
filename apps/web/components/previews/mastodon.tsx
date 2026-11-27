@@ -14,7 +14,7 @@ import type { PreviewItem } from './preview-card';
  * not by the characters on screen. The server makes the link card itself, after posting (`extra`).
  */
 
-const PARTS = /(https?:\/\/[^\s<>]+[^\s<>.,;:!?)\]'"]|#[\p{L}\p{N}_]+|(?<![\p{L}\p{N}_/])@[a-z0-9_]+(?:[a-z0-9_.-]+[a-z0-9_]+)?(?:@[\p{L}\p{N}_.-]+[\p{L}\p{N}_])?)/giu;
+const PARTS = /(https?:\/\/[^\s<>]+[^\s<>.,;:!?)\]'"]|#[\p{L}\p{N}_]+|(?<![\p{L}\p{N}_/])@[a-z0-9_]+(?:[.-]+[a-z0-9_]+)*(?:@[.-]*[\p{L}\p{N}_]+(?:[.-]+[\p{L}\p{N}_]+)*)?)/giu;
 
 /** A link as Mastodon shows it: no scheme, and "…" after 30 characters. */
 export function shownLink(link: string): string {
