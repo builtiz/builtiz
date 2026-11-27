@@ -1,0 +1,252 @@
+import { createHash } from 'node:crypto';
+import { connectors as realConnectors, type Connector } from '@builtiz/connectors';
+import { startMastodonStandIn, type MastodonStandIn } from '@builtiz/connectors/testing';
+import { accounts, connectStarts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { guardedHttp } from '../src/networks/guarded-http.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { type Networks } from '../src/networks/social-accounts.js';
+import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { describeConnector, type Harness } from './connector-suite.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+/**
+ * Mastodon, against a stand-in Mastodon (`packages/connectors/src/testing/mastodon-stand-in.ts`): the shared suite,
+ * then the whole connect by address through the API, and posting once through the engine.
+ */
+
+const returnTo = 'https://app.builtiz.test/api/social-accounts/mastodon/return';
+
+/** Mastodon for the shared suite: the person allows Builtiz on their server's page; a lost reply is read back by its words. */
+async function mastodonHarness(): Promise<Harness> {
+  const stand = await startMastodonStandIn();
+  stand.autoAllow = true;
+  const real = realConnectors({ mastodon: { standInUrl: stand.url } }).mastodon;
+  const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date() };
+  let refreshes = 0;
+  // The connector as it is, with its renewals counted.
+  const connector: Connector = { ...real, refresh: async (...args) => ((refreshes += 1), real.refresh(...args)) };
+  return {
+    network: 'mastodon',
+    connector,
+    async signIn() {
+      const serverUrl = await real.findServer!('@builder@mastodon.social', base);
+      const app = { serverUrl, ...(await real.registerApp!(serverUrl, returnTo, base)) };
+      const verifier = 'suite-verifier-0123456789-0123456789-0123456789';
+      const page = await fetch(real.signInAddress!({ state: 'suite-state-0123456789', returnTo, codeChallenge: createHash('sha256').update(verifier).digest('base64url'), app }), { redirect: 'manual' });
+      const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+      return real.finishConnect!({ code, returnTo, codeVerifier: verifier, app }, base);
+    },
+    next: (...steps) => stand.next(...steps.map((step) => (step === 'unknown_unsent' ? 'error_unsent' : step === 'takedown' ? 'disabled' : step))),
+    // Mastodon's sign-ins do not end with time; this is the stand-in refusing until the sign-in is checked again.
+    expirePass: () => stand.next('expired'),
+    endSignIn: () => stand.revokeAll(),
+    creates: () => stand.creates,
+    refreshes: () => refreshes,
+    records: ({ text }) => stand.postsOf('mastodon.social', 'builder', text),
+    close: () => stand.close(),
+  };
+}
+
+describeConnector('Mastodon', mastodonHarness);
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let stand: MastodonStandIn;
+let networks: Networks;
+let deps: PublisherDeps;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  await forgetEveryone(handle);
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  stand = await startMastodonStandIn();
+  networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, MASTODON_DEV_URL: stand.url });
+  api = await testApp(handle, queue, { networks });
+  deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
+});
+beforeEach(async () => {
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts}, ${serverApps} cascade`);
+  await handle.db.execute(sql`delete from pgboss.job where name = 'publish-post'`);
+  stand.forgetRegistrations();
+  stand.posts.length = 0;
+  stand.autoAllow = false;
+});
+afterAll(async () => {
+  await api.close();
+  await stand.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+function expectStatus<T extends { status: number; body: any }>(answer: T, status: number): T {
+  expect(answer.status, JSON.stringify(answer.body)).toBe(status);
+  return answer;
+}
+
+/**
+ * Starts a connect by address and uses the server's page as a person would: Authorize as `as` (the name in the
+ * page's form), or Deny; then back to Builtiz. Answers where Builtiz sent the browser.
+ */
+async function connectByAddress(person: TestPerson, address: string, press: { as: string } | 'Deny' = { as: address.replace(/^@/, '').split('@')[0]! }, more: Record<string, unknown> = {}) {
+  const started = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address, ...more }), 200);
+  const page = await (await fetch(started.body.address)).text();
+  let back: URL;
+  if (press === 'Deny') {
+    back = new URL(/<a href="([^"]+)">Deny<\/a>/.exec(page)![1]!.replaceAll('&#38;', '&'));
+  } else {
+    const action = /<form action="([^"]+)"/.exec(page)![1]!;
+    const fields = [...page.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map(([, name, value]) => [name!, value!.replaceAll('&#38;', '&')]);
+    const allow = new URL(action);
+    for (const [name, value] of fields) allow.searchParams.set(name!, value!);
+    allow.searchParams.set('username', press.as);
+    const answer = await fetch(allow, { redirect: 'manual' });
+    back = new URL(answer.headers.get('location')!);
+  }
+  return new URL(expectStatus(await person.agent.get(`${back.pathname}${back.search}`), 303).headers.location!, 'http://builtiz.test');
+}
+
+describe('connecting Mastodon through the API', () => {
+  it('is offered with no app values of ours', () => {
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }).offered).toContain('mastodon');
+    expect(networks.offered).toContain('mastodon');
+  });
+
+  it('connects by address: the server is registered once, the person is saved with their address and the server\'s limit', async () => {
+    const person = await api.person();
+    const landed = await connectByAddress(person, '@maya@big.example');
+    expect(landed.pathname).toBe('/social-accounts');
+    const id = landed.searchParams.get('connected')!;
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(row).toMatchObject({ network: 'mastodon', handle: 'maya@big.example', name: 'Maya', textMax: 1000, serverUrl: `${stand.url}/s/big.example`, status: 'connected', signInEndsAt: null });
+    // A second person from the same server uses the same app.
+    const other = await api.person();
+    await connectByAddress(other, '@sam@big.example');
+    expect(stand.registrations.get('big.example')).toBe(1);
+    const apps = await handle.db.select().from(serverApps);
+    expect(apps).toHaveLength(1);
+    // The secret and the sign-in are stored encrypted.
+    const [secrets] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
+    expect(secrets!.secrets).not.toMatch(/token/);
+    expect(apps[0]!.clientSecret).not.toBe('');
+  });
+
+  it('leaves the limit empty on a server with the default 500', async () => {
+    const person = await api.person();
+    const id = (await connectByAddress(person, 'maya@mastodon.social')).searchParams.get('connected')!;
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(row).toMatchObject({ handle: 'maya@mastodon.social', textMax: null });
+  });
+
+  it('Deny on the server\'s page connects nothing and says so', async () => {
+    const person = await api.person();
+    const landed = await connectByAddress(person, '@maya@mastodon.social', 'Deny');
+    expect(landed.searchParams.get('problem')).toBe('canceled');
+    expect(await handle.db.select().from(socialAccounts)).toHaveLength(0);
+  });
+
+  it('refuses an address it cannot use, in plain words', async () => {
+    const person = await api.person();
+    for (const [address, problem] of [['maya', 'address_shape'], ['@nobody@mastodon.social', 'address_not_found']] as const) {
+      const answer = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address }), 400);
+      expect(answer.body.problem).toBe(problem);
+    }
+  });
+
+  it('a reconnect as someone else on that server is refused, and the account stays as it was', async () => {
+    const person = await api.person();
+    const id = (await connectByAddress(person, '@maya@mastodon.social')).searchParams.get('connected')!;
+    const again = await connectByAddress(person, '', { as: 'sam' }, { socialAccountId: id });
+    expect(again.searchParams.get('problem')).toBe('other_account');
+    const same = await connectByAddress(person, '', { as: 'maya' }, { socialAccountId: id });
+    expect(same.searchParams.get('connected')).toBe(id);
+  });
+
+  it('Disconnect ends the sign-in on the server too', async () => {
+    const person = await api.person();
+    const id = (await connectByAddress(person, '@maya@mastodon.social')).searchParams.get('connected')!;
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    const verifies = stand.verifies;
+    expectStatus(await person.agent.delete(`/api/social-accounts/${id}`), 200);
+    // The token no longer works: a post through it would answer 401.
+    const connector = networks.connectors.mastodon;
+    await expect(connector.refresh({ networkAccountId: row!.networkAccountId, handle: row!.handle, name: '', serverUrl: row!.serverUrl }, { token: 'gone' }, networks.base)).rejects.toMatchObject({ problem: 'needs_reconnecting' });
+    expect(stand.verifies).toBe(verifies + 1);
+  });
+});
+
+describe('posting to Mastodon once', () => {
+  async function connected() {
+    const person = await api.person();
+    const id = (await connectByAddress(person, '@maya@mastodon.social')).searchParams.get('connected')!;
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    const [account] = await handle.db.select().from(accounts).where(eq(accounts.id, row!.accountId));
+    return { row: row!, account: account! };
+  }
+  const postRow = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
+
+  it('posts with the post\'s key as Idempotency-Key, and keeps the server\'s link', async () => {
+    const { row } = await connected();
+    const post = await seedPost(handle, { text: 'Shipped dark mode https://example.com', publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'mastodon' });
+    expect(await publishPost(deps, post.id)).toBe('posted');
+    const done = await postRow(post.id);
+    expect(stand.posts).toHaveLength(1);
+    expect(stand.posts[0]!.key).toBe(done.postKey);
+    expect(done.url).toBe(`https://mastodon.social/@maya/${stand.posts[0]!.id}`);
+  });
+
+  it('a lost reply checked after the hour, when the server forgot the key, is found by its words: one post', async () => {
+    const { row } = await connected();
+    const post = await seedPost(handle, { text: 'A lost reply, found later', publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'mastodon' });
+    const creates = stand.creates;
+    stand.next('lost_reply');
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    stand.advance(2 * 3_600_000);
+    expect(await checkPost(deps, post.id)).toBe('posted');
+    expect(await postRow(post.id)).toMatchObject({ status: 'posted', externalId: stand.posts[0]!.id });
+    expect(stand.postsOf('mastodon.social', 'maya', 'A lost reply, found later')).toBe(1);
+    expect(stand.creates).toBe(creates + 1);
+  });
+
+  it('a 500 after the server stored the post is found by its words, never sent twice', async () => {
+    const { row } = await connected();
+    const post = await seedPost(handle, { text: 'Stored, then an error', publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'mastodon' });
+    stand.next('error_after');
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    expect(await checkPost(deps, post.id)).toBe('posted');
+    expect(stand.postsOf('mastodon.social', 'maya', 'Stored, then an error')).toBe(1);
+  });
+
+  it('a busy server (503) is checked, found absent, and the post fails with our own reason', async () => {
+    const { row } = await connected();
+    const post = await seedPost(handle, { text: 'Server busy', publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'mastodon' });
+    stand.next('unavailable');
+    expect(await publishPost(deps, post.id)).toBe('unconfirmed');
+    expect(await checkPost(deps, post.id)).toBe('failed');
+    expect(await postRow(post.id)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+    expect(stand.posts).toHaveLength(0);
+  });
+
+  it('a post over the server\'s limit is refused by the server as too long', async () => {
+    const { row } = await connected();
+    // Written straight in: the API refuses it at Schedule; this is the server's own check, as a last guard.
+    const post = await seedPost(handle, { text: 'a'.repeat(501), publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'mastodon' });
+    expect(await publishPost(deps, post.id)).toBe('failed');
+    expect(await postRow(post.id)).toMatchObject({ status: 'failed', problem: 'too_long' });
+  });
+
+  it('a sign-in the person removed on their server puts the posts on hold, after one check', async () => {
+    const { row } = await connected();
+    const post = await seedPost(handle, { text: 'Removed', publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'mastodon' });
+    stand.revokeAll('mastodon.social');
+    const verifies = stand.verifies;
+    expect(await publishPost(deps, post.id)).toBe('on_hold');
+    expect(stand.verifies).toBe(verifies + 1);
+    expect(await postRow(post.id)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
+  });
+});

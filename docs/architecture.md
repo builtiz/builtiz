@@ -18,7 +18,7 @@ As of 27 Nov 2026. The decision and costs are in the Decision Register and Bluep
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
 | Database | `packages/db` (Drizzle, Postgres) | Schema, client, migrations. |
 | Shared shapes | `packages/contracts` | The shapes and limits the API answers in and the web app reads, written once, with checks the web app runs on every answer. |
-| Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky and LinkedIn are live; X, Mastodon and Threads have rules and stubs. Never touches the database or the queue (`docs/connectors.md`). |
+| Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky and LinkedIn are live; Mastodon is built and offered; X and Threads have rules and stubs. Never touches the database or the queue (`docs/connectors.md`). |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
 
 ## How a post goes out
@@ -248,7 +248,7 @@ For a local demo with no real account, `pnpm --filter @builtiz/api run bluesky-s
 
 ### The shared base for more networks (25 Nov 2026)
 
-X, Mastodon and Threads are in every network list (`NETWORKS`, `SOCIAL_NETWORKS`, every network check, migration `0010_more_networks`), each a stub connector that says it is not built and is never offered. The pieces each needs are built and tested once (`docs/connectors.md`, "The shared base"); each network's pull request fills only its own folder and files.
+X, Mastodon and Threads are in every network list (`NETWORKS`, `SOCIAL_NETWORKS`, every network check, migration `0010_more_networks`), each a stub connector that says it is not built and is never offered until its own pull request fills it (Mastodon's did, 27 Nov 2026). The pieces each needs are built and tested once (`docs/connectors.md`, "The shared base"); each network's pull request fills only its own folder and files.
 
 | Table or column | Holds |
 |---|---|
