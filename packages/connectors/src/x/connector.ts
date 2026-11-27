@@ -301,7 +301,7 @@ const dayStart = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCM
  * X's counts before Schedule (decided 25 Nov 2026): posts with a link a month, and posts a day (fewer in the
  * account's first week on Builtiz). Counted by the post's own time, in UTC: the month and the day the post goes in.
  */
-export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' | 'postsPerDay' | 'postsPerDayFirstWeek'>, input: ScheduleInput & { connectedAt?: Date }): Promise<ScheduleCheck> {
+export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' | 'postsPerDay' | 'postsPerDayFirstWeek'>, input: ScheduleInput): Promise<ScheduleCheck> {
   const { text, publishAt, postsSince } = input;
   const day = dayStart(publishAt);
   const nextDay = new Date(day.getTime() + 86_400_000);
@@ -309,7 +309,7 @@ export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' |
   const nextMonth = new Date(Date.UTC(publishAt.getUTCFullYear(), publishAt.getUTCMonth() + 1, 1));
   const since = new Date(Math.min(day.getTime(), month.getTime()));
   const all = await postsSince(since);
-  const firstWeek = input.connectedAt !== undefined && publishAt.getTime() < input.connectedAt.getTime() + FIRST_WEEK_MS;
+  const firstWeek = publishAt.getTime() < input.connectedAt.getTime() + FIRST_WEEK_MS;
   const perDay = firstWeek ? config.postsPerDayFirstWeek : config.postsPerDay;
   const thatDay = all.filter((post) => post.publishAt >= day && post.publishAt < nextDay).length;
   if (thatDay >= perDay) return { kind: 'left_out', problem: 'daily_cap', until: nextDay };

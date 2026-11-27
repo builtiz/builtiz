@@ -1,7 +1,7 @@
 'use client';
 
-import { countText, RULES } from '@builtiz/connectors/rules';
 import type { ReactNode } from 'react';
+import { previewOf } from '../../lib/network-words';
 import { markedParts } from '../../lib/posted-text';
 import { AccountPicture } from '../account-picture';
 import type { PreviewItem } from './preview-card';
@@ -13,8 +13,8 @@ import type { PreviewItem } from './preview-card';
  * posted, since X refuses the post.
  */
 export function XPreview({ item, extra }: { item: PreviewItem; extra?: ReactNode }) {
-  const max = item.account?.textMax ?? RULES.x.text.max;
-  const { kept, cut } = splitAtLimit(item.words, max);
+  // Cut where X's own count passes the limit, never inside a link (lib/network-words.ts `previewOf`).
+  const { shown: kept, cut } = previewOf('x', item.words, item.account?.textMax);
   const name = item.account?.name?.trim() || (item.account?.handle ? `@${item.account.handle}` : 'X');
   return (
     <article aria-label="X preview" className="flex min-w-0 gap-3 rounded-[10px] border bg-card p-3">
@@ -62,26 +62,4 @@ export function XPreview({ item, extra }: { item: PreviewItem; extra?: ReactNode
 export function shownLink(link: string): string {
   const bare = link.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
   return bare.length > 25 ? `${bare.slice(0, 25)}…` : bare;
-}
-
-let segmenter: Intl.Segmenter | undefined;
-
-/**
- * The words X takes and the words past its limit, counted X's way. The cut falls between characters as people see
- * them, at the longest start that still fits.
- */
-export function splitAtLimit(words: string, max: number): { kept: string; cut: string | null } {
-  if (countText('x', words) <= max) return { kept: words, cut: null };
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-  const ends = Array.from(segmenter.segment(words), (part) => part.index + part.segment.length);
-  let low = 0;
-  let high = ends.length - 1;
-  // The last character end whose start still fits.
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-    if (countText('x', words.slice(0, ends[middle])) <= max) low = middle;
-    else high = middle - 1;
-  }
-  const at = countText('x', words.slice(0, ends[low])) <= max ? ends[low]! : 0;
-  return { kept: words.slice(0, at), cut: words.slice(at) };
 }

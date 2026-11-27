@@ -68,6 +68,13 @@ describe("X's weighted count", () => {
     expect(xLinks('mail me at maya@example.com')).toEqual([]);
   });
 
+  it('says where its links are, in order, for the editor never to cut one', () => {
+    expect(xWeightedLength.links!('see example.com, then https://builtiz.dev/x.')).toEqual([
+      { start: 4, end: 15 },
+      { start: 22, end: 43 },
+    ]);
+  });
+
   it('finds the links a post holds, the same way it counts them (for the allowance)', () => {
     expect(xLinks('no link here')).toEqual([]);
     expect(xLinks('see example.com, then https://builtiz.dev/x.')).toEqual(['example.com', 'https://builtiz.dev/x']);
@@ -286,8 +293,9 @@ describe('a lost reply, looked for by its words', () => {
 describe('X before Schedule: the link allowance and the daily cap', () => {
   const limits = { linkPostsPerMonth: 25, postsPerDay: 25, postsPerDayFirstWeek: 10 };
   const account = { networkAccountId: '42', handle: 'maya', name: '', serverUrl: '' };
-  const check = (text: string, publishAt: Date, posts: Array<{ text: string; publishAt: Date }>, connectedAt?: Date) =>
-    xScheduleCheck(limits, { account, text, publishAt, now, postsSince: async (since) => posts.filter((post) => post.publishAt >= since), ...(connectedAt ? { connectedAt } : {}) });
+  // Connected long ago unless a test says otherwise: the day takes 25.
+  const check = (text: string, publishAt: Date, posts: Array<{ text: string; publishAt: Date }>, connectedAt = new Date('2026-01-01T00:00:00Z')) =>
+    xScheduleCheck(limits, { account, connectedAt, text, publishAt, now, postsSince: async (since) => posts.filter((post) => post.publishAt >= since) });
   const many = (count: number, text: string, at: Date) => Array.from({ length: count }, (_, i) => ({ text: `${text} ${i}`, publishAt: new Date(at.getTime() + i * 60_000) }));
 
   it('a post without a link uses nothing; one with a link says which of the 25 it is', async () => {
@@ -321,6 +329,6 @@ describe('X before Schedule: the link allowance and the daily cap', () => {
 
   it('the connector answers the same through beforeSchedule, with the decided numbers by default', async () => {
     const connector = connectors().x;
-    expect(await connector.beforeSchedule!({ account, text: 'see builtiz.com', publishAt: now, now, postsSince: async () => [] })).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 1, of: 25 } });
+    expect(await connector.beforeSchedule!({ account, connectedAt: new Date('2026-01-01T00:00:00Z'), text: 'see builtiz.com', publishAt: now, now, postsSince: async () => [] })).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 1, of: 25 } });
   });
 });

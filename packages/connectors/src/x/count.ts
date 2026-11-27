@@ -8,6 +8,8 @@
  * characters; a text-style symbol X does not draw as an emoji (©) is counted 2.
  */
 
+import type { CountFunction } from '../rules-shape.js';
+
 /** Code points X counts 1 (twitter-text config v3 `ranges`, weight 100). Everything else counts 2. */
 const LIGHT: ReadonlyArray<readonly [number, number]> = [
   [0, 4351],
@@ -36,8 +38,14 @@ const TRAILING = /[.,:;!?'")\]}>]+$/u;
 
 /** The links in a text, as X sees them: what it counts 23 and what it bills as a post with a link. */
 export function xLinks(text: string): string[] {
-  const found: string[] = [];
-  for (const match of text.normalize('NFC').matchAll(LINK)) {
+  const normal = text.normalize('NFC');
+  return xLinkSpans(normal).map(({ start, end }) => normal.slice(start, end));
+}
+
+/** Where the links of a text are, start and end in UTF-16, in order: the editor never marks or cuts inside one. */
+export function xLinkSpans(text: string): Array<{ start: number; end: number }> {
+  const found: Array<{ start: number; end: number }> = [];
+  for (const match of text.matchAll(LINK)) {
     let link = match[0];
     // A closing bracket that opens inside the link stays: https://en.wikipedia.org/wiki/X_(company).
     while (TRAILING.test(link)) {
@@ -50,7 +58,7 @@ export function xLinks(text: string): string[] {
       const ending = host.split('.').at(-1)!.toLowerCase();
       if (!ENDINGS.has(ending)) continue;
     } else if (!/^https?:\/\/[^/\s]+\.[^/\s]+/i.test(link)) continue;
-    found.push(link);
+    found.push({ start: match.index, end: match.index + link.length });
   }
   return found;
 }
@@ -63,8 +71,10 @@ function weightOf(codePoint: number): number {
   return LIGHT.some(([from, to]) => codePoint >= from && codePoint <= to) ? 1 : 2;
 }
 
-/** How many characters X counts in a text, out of 280. */
-export function xWeightedLength(raw: string): number {
+/** How many characters X counts in a text, out of 280. It says where its links are, for the editor (`links`). */
+export const xWeightedLength: CountFunction = Object.assign(weighted, { links: xLinkSpans });
+
+function weighted(raw: string): number {
   const text = raw.normalize('NFC');
   let total = 0;
   let rest = text;
