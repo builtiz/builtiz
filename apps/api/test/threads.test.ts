@@ -1,0 +1,269 @@
+import { connectors as realConnectors } from '@builtiz/connectors';
+import { startThreadsStandIn, type ThreadsStandIn } from '@builtiz/connectors/testing';
+import { connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { guardedHttp } from '../src/networks/guarded-http.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
+import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { describeConnector, type Harness } from './connector-suite.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+const DAY = 86_400_000;
+const MAYA = '17841400000000001';
+const SAM = '17841400000000002';
+
+/**
+ * Threads, against a stand-in Threads: the person allows Builtiz on its page, a post is a container then its publish,
+ * and a lost reply is checked exactly by the container. Its tokens are two days old when the suite starts, so a
+ * renewal (which Threads allows only for a token a day old) can be tried.
+ */
+async function threadsHarness(): Promise<Harness> {
+  const stand = await startThreadsStandIn();
+  stand.addPerson(MAYA, 'maya.builds', 'A builder');
+  stand.tokenAgeMs = 2 * DAY;
+  const connector = realConnectors({ threads: { appId: stand.appId, appSecret: stand.appSecret, authUrl: stand.url, apiUrl: stand.url } }).threads;
+  const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date(Date.now() - 2 * DAY) };
+  const returnTo = 'https://app.builtiz.test/api/social-accounts/threads/return';
+  return {
+    network: 'threads',
+    connector,
+    async signIn() {
+      const page = await fetch(connector.signInAddress!({ state: 'suite-state-0123456789', returnTo, codeChallenge: 'suite-challenge' }), { redirect: 'manual' });
+      const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+      return connector.finishConnect!({ code, returnTo, codeVerifier: 'suite-verifier' }, base);
+    },
+    next: (...steps) => stand.next(...steps.map((step) => (step === 'unknown_unsent' ? 'error_unsent' : step))),
+    // The token ran out in the wait between the container and the publish: Threads still renews it.
+    expirePass: () => stand.expirePasses(),
+    endSignIn: () => stand.revokeAll(),
+    creates: () => stand.creates,
+    refreshes: () => stand.refreshes,
+    // By the container, which is the post's key; a post with no container yet has nothing on Threads.
+    records: ({ postKey }) => (postKey ? stand.postsOf(MAYA, { containerId: postKey }) : 0),
+    close: () => stand.close(),
+  };
+}
+
+describeConnector('Threads', threadsHarness);
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let stand: ThreadsStandIn;
+let networks: Networks;
+let deps: PublisherDeps;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  await forgetEveryone(handle);
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  stand = await startThreadsStandIn();
+  stand.addPerson(MAYA, 'maya.builds', 'Maya Chen');
+  stand.addPerson(SAM, 'sam.ships', 'Sam Lee', { private: true });
+  networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret });
+  deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
+  api = await testApp(handle, queue, { networks });
+});
+beforeEach(async () => {
+  stand.posts.length = 0;
+  stand.creates = 0;
+  stand.tokenAgeMs = 0;
+  stand.signInAs(MAYA);
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts} cascade`);
+});
+afterAll(async () => {
+  await api.close();
+  await stand.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+function expectStatus<T extends { status: number; body: any }>(answer: T, status: number): T {
+  expect(answer.status, JSON.stringify(answer.body)).toBe(status);
+  return answer;
+}
+/** Presses Connect Threads, and answers where Threads sends the browser back (the path and query on Builtiz). */
+async function startAndAllow(person: TestPerson, body: Record<string, unknown> = {}) {
+  const started = expectStatus(await person.agent.post('/api/social-accounts/threads/start').send(body), 200);
+  const page = await fetch(started.body.address, { redirect: 'manual' });
+  // The browser keeps Threads' `#_` to itself.
+  const back = new URL(page.headers.get('location')!);
+  return { address: new URL(started.body.address), back: `${back.pathname}${back.search}` };
+}
+async function comeBack(person: TestPerson, path: string) {
+  const answer = expectStatus(await person.agent.get(path), 303);
+  return new URL(answer.headers.location!);
+}
+async function connectThreads(person: TestPerson) {
+  const { back } = await startAndAllow(person);
+  const landed = await comeBack(person, back);
+  expect(landed.searchParams.get('connected')).toBeTruthy();
+  return landed.searchParams.get('connected')!;
+}
+const storedSecrets = async (id: string) => {
+  const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
+  return JSON.parse(networks.keys!.decrypt(stored!.secrets, `social_account_secrets:${id}:secrets`)) as Record<string, string>;
+};
+async function schedule(person: TestPerson, socialAccountId: string, text: string, publishAt = new Date(Date.now() + 3_600_000)) {
+  const made = (await person.agent.post('/api/drafts').send({ title: '', text })).body;
+  return expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: publishAt.toISOString(), socialAccountId }), 201).body.posts[0].id as string;
+}
+
+describe('connecting Threads', () => {
+  it('is offered only when its app values are set', async () => {
+    const person = await api.person();
+    expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).toContain('threads');
+    const without = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url }) });
+    try {
+      const other = await without.person();
+      expect((await other.agent.get('/api/social-accounts')).body.offered).not.toContain('threads');
+      expect(expectStatus(await other.agent.post('/api/social-accounts/threads/start').send({}), 503).body.message).toContain('not set up');
+    } finally {
+      await without.close();
+    }
+  });
+
+  it('sends the person to Threads, and connects them when Threads sends them back; the sign-in is never shown or logged', async () => {
+    const logs = vi.spyOn(console, 'log');
+    const errors = vi.spyOn(console, 'error');
+    const person = await api.person();
+    const { address, back } = await startAndAllow(person);
+    expect(address.searchParams.get('redirect_uri')).toBe(`${api.config.appUrl}/api/social-accounts/threads/return`);
+    expect(address.searchParams.get('scope')).toBe('threads_basic,threads_content_publish');
+    const landed = await comeBack(person, back);
+    expect(landed.pathname).toBe('/social-accounts');
+    const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200).body;
+    expect(listed.accounts).toHaveLength(1);
+    const account = listed.accounts[0];
+    expect(account).toMatchObject({ network: 'threads', handle: 'maya.builds', name: 'Maya Chen', state: 'connected', signInEndsAt: null });
+    const secrets = await storedSecrets(account.id);
+    expect(secrets.userId).toBe(MAYA);
+    const written = [...logs.mock.calls, ...errors.mock.calls].flat().map(String).join('\n');
+    expect(JSON.stringify(listed)).not.toContain(secrets.accessToken);
+    expect(written).not.toContain(secrets.accessToken);
+    expect(written).not.toContain(stand.appSecret);
+    logs.mockRestore();
+    errors.mockRestore();
+  });
+
+  it('says so when the person pressed Cancel on Threads, or left publishing unticked', async () => {
+    const person = await api.person();
+    const started = (await person.agent.post('/api/social-accounts/threads/start').send({})).body.address as string;
+    const state = new URL(started).searchParams.get('state')!;
+    // Threads' own words for a Cancel.
+    const canceled = await comeBack(person, `/api/social-accounts/threads/return?error=access_denied&error_reason=user_denied&error_description=The+user+denied+your+request&state=${encodeURIComponent(state)}`);
+    expect(canceled.searchParams.get('problem')).toBe('canceled');
+    stand.denyPublishingOnce();
+    const { back } = await startAndAllow(person);
+    expect((await comeBack(person, back)).searchParams.get('problem')).toBe('posting_not_allowed');
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(0);
+  });
+
+  it('a reconnect signed in as someone else changes nothing', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    stand.signInAs(SAM);
+    const { back } = await startAndAllow(person, { socialAccountId: id });
+    expect((await comeBack(person, back)).searchParams.get('problem')).toBe('other_account');
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toEqual([expect.objectContaining({ id, handle: 'maya.builds' })]);
+  });
+});
+
+describe('posting to Threads', () => {
+  it('posts a scheduled post once, with its address, and keeps the container as its key', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'Shipped the Threads connector today 🧵 https://builtiz.com');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    expect(await publishPost(deps, postId)).toBe('posted');
+    const [post] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+    expect(post!.postKey).toMatch(/^\d+$/);
+    expect(post!.url).toMatch(/^https:\/\/www\.threads\.com\/@maya\.builds\/post\//);
+    expect(stand.postsOf(MAYA, { containerId: post!.postKey! })).toBe(1);
+    expect(stand.posts.at(-1)!.text).toBe('Shipped the Threads connector today 🧵 https://builtiz.com');
+  });
+
+  it('a lost reply is settled by the check, and the container is never published twice even when Threads would allow it', async () => {
+    stand.secondPublish = 'duplicate';
+    try {
+      const person = await api.person();
+      const id = await connectThreads(person);
+      const postId = await schedule(person, id, 'the reply gets lost');
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+      stand.next('lost_reply');
+      expect(await publishPost(deps, postId)).toBe('unconfirmed');
+      // Put back to scheduled by mistake: the earlier container is read first, and nothing is sent again.
+      await handle.db.update(posts).set({ status: 'scheduled' }).where(eq(posts.id, postId));
+      expect(await publishPost(deps, postId)).toBe('posted');
+      expect(stand.creates).toBe(1);
+      expect(stand.postsOf(MAYA, { text: 'the reply gets lost' })).toBe(1);
+      expect(await checkPost(deps, postId)).toBe('skipped');
+    } finally {
+      stand.secondPublish = 'refuse';
+    }
+  });
+
+  it('a post that waits for a limit is sent later with the same container', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'limited, then fine');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.next('limited');
+    const containers = stand.containerCreates;
+    expect(await publishPost(deps, postId)).toBe('limited');
+    const key = (await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.postKey;
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, postId));
+    expect(await publishPost(deps, postId)).toBe('posted');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.postKey).toBe(key);
+    expect(stand.containerCreates).toBe(containers + 1);
+  });
+
+  it('a sign-in refused at the container step marks the account and holds its posts, and Threads gets no publish', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const later = await schedule(person, id, 'later');
+    const postId = await schedule(person, id, 'refused at the container');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.nextContainer('revoked');
+    expect(await publishPost(deps, postId)).toBe('on_hold');
+    expect(stand.creates).toBe(0);
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(row).toMatchObject({ status: 'needs_reconnecting', problem: 'needs_reconnecting' });
+    expect((await handle.db.select().from(posts).where(eq(posts.id, later)))[0]).toMatchObject({ status: 'on_hold' });
+  });
+});
+
+describe('keeping a Threads sign-in alive', () => {
+  it('the worker renews a Threads sign-in after 30 days, quietly', async () => {
+    stand.tokenAgeMs = 31 * DAY;
+    const person = await api.person();
+    const id = await connectThreads(person);
+    // As if it was connected 31 days ago.
+    const old = await storedSecrets(id);
+    const aged = { ...old, issuedAt: String(Date.now() - 31 * DAY), expiresAt: String(Date.now() + 29 * DAY) };
+    await handle.db.update(socialAccountSecrets).set({ secrets: networks.keys!.encrypt(JSON.stringify(aged), `social_account_secrets:${id}:secrets`), renewedAt: new Date(Date.now() - 31 * DAY) });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    const fresh = await storedSecrets(id);
+    expect(fresh.accessToken).not.toBe(old.accessToken);
+    expect(Number(fresh.expiresAt) - Date.now()).toBeGreaterThan(59 * DAY);
+  });
+
+  it('a private profile whose 90 days have passed needs reconnecting, and its posts wait', async () => {
+    stand.signInAs(SAM);
+    stand.tokenAgeMs = 31 * DAY;
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const later = await schedule(person, id, 'after the 90 days');
+    const old = await storedSecrets(id);
+    const ended = { ...old, issuedAt: String(Date.now() - 31 * DAY), grantEndsAt: String(Date.now() - 1_000) };
+    await handle.db.update(socialAccountSecrets).set({ secrets: networks.keys!.encrypt(JSON.stringify(ended), `social_account_secrets:${id}:secrets`), renewedAt: new Date(Date.now() - 31 * DAY) });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1 });
+    expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]).toMatchObject({ status: 'needs_reconnecting' });
+    expect((await handle.db.select().from(posts).where(eq(posts.id, later)))[0]).toMatchObject({ status: 'on_hold' });
+  });
+});
