@@ -94,11 +94,13 @@ const fetchHttp: Http = {
     const response = await fetch(request.url, {
       method: request.method,
       headers: { ...(request.json !== undefined ? { 'content-type': 'application/json' } : {}), ...request.headers },
-      ...(request.json !== undefined ? { body: JSON.stringify(request.json) } : request.bytes ? { body: request.bytes } : {}),
+      ...(request.json !== undefined ? { body: JSON.stringify(request.json) } : request.bytes ? { body: Buffer.from(request.bytes).toString('utf8') } : {}),
       redirect: 'manual',
       signal: AbortSignal.timeout(request.timeoutMs),
     });
-    return { status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) };
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, name) => void (headers[name] = value));
+    return { status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) };
   },
 };
 
