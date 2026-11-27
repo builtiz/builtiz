@@ -316,7 +316,8 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         const old = tokens.get(value);
         if (url.searchParams.get('grant_type') !== 'th_refresh_token') return graphError(res, 400, 100, 'Invalid parameter');
         if (!old || !old.longLived || old.expiresAt <= Date.now() || old.grantEndsAt <= Date.now()) return graphError(res, 400, 190, 'Error validating access token: Session has expired.', { error_subcode: 463 });
-        if (Date.now() - old.issuedAt < DAY) return graphError(res, 400, 10, 'The access token must be at least 24 hours old to be refreshed.');
+        // Not documented how Threads refuses a token under a day old; Builtiz never asks (it checks the age itself).
+        if (Date.now() - old.issuedAt < DAY) return graphError(res, 400, 190, 'Error validating access token: the token is too new to be refreshed.');
         // Meta does not say a renewal ends the old token; it stays as it was until its own end.
         const person = people.get(old.userId)!;
         const grantEndsAt = person.private ? old.grantEndsAt : Date.now() + PERMISSION_DAYS * DAY;

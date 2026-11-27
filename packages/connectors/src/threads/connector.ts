@@ -168,8 +168,10 @@ export function threadsConnector(config: ThreadsConfig): Connector {
     }
     const outcome = classifyThreadsAnswer(answer, 'container', ctx.now());
     if (outcome.kind === 'auth' || outcome.kind === 'limited') return outcome;
-    // 100 with subcode 33: no such object for this person (Threads no longer has the container).
-    if (refusal(answer).code === 100) return { status: 'GONE' };
+    // 100 with subcode 33: no such object for this person (Threads no longer has the container). A bare 100 says
+    // nothing about the container, so it is never read as gone.
+    const { code, subcode } = refusal(answer);
+    if (code === 100 && subcode === 33) return { status: 'GONE' };
     throw new Error(`the container's status read ${detail(answer)}`);
   }
 
@@ -288,8 +290,6 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         return { ...secrets, accessToken: body.access_token, issuedAt: String(now), expiresAt: String(now + seconds * 1000), ...(ends !== undefined ? { grantEndsAt: String(ends) } : {}) };
       }
       const { code } = refusal(answer);
-      // "Must be at least 24 hours old": keep the token, it is still good.
-      if (code === 10) return secrets;
       if (answer.status >= 500 || code === 1 || code === 2) throw new Error(`renewal ${detail(answer)}`);
       throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
     },
@@ -405,6 +405,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         if (read.kind === 'auth') return 'cannot_check';
         throw new Error(`the container could not be read: ${read.detail}`);
       }
+      // Gone: Threads no longer has the container, so it cannot say whether it was published. Tried again later.
+      if (read.status === 'GONE') throw new Error('the container is no longer at Threads');
       if (read.status !== 'PUBLISHED') return 'absent';
       // Published. The status names no post, so the post is found among the person's newest, by its words.
       const answer = await ctx.http.request({
