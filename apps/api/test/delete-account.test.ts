@@ -307,6 +307,13 @@ describe('delete-account', () => {
     expect(await handle.db.select().from(deletedAccounts)).toHaveLength(0);
   });
 
+  it('deletes nothing when the address matches two people in different capitals', async () => {
+    await handle.db.insert(authUsers).values({ email: 'Twin@builtiz.test', name: '' });
+    await handle.db.insert(authUsers).values({ email: 'twin@builtiz.test', name: '' });
+    expect(await deleteAccount(handle.db, networks, 'twin@builtiz.test', { confirm: true })).toEqual({ kind: 'ambiguous' });
+    expect(await handle.db.select().from(authUsers)).toHaveLength(2);
+  });
+
   it('deletes a person who signed up but has no account yet', async () => {
     const [user] = await handle.db.insert(authUsers).values({ email: 'half@builtiz.test', name: '' }).returning();
     const report = await deleteAccount(handle.db, networks, 'half@builtiz.test', { confirm: true });

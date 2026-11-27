@@ -1,6 +1,6 @@
-import { createDb, logText } from '@builtiz/db';
+import { createDb } from '@builtiz/db';
 import { requireEnv } from './config.js';
-import { deleteAccount, deleteAgain, type Removed } from './delete-account.js';
+import { codeOf, deleteAccount, deleteAgain, type Removed } from './delete-account.js';
 import { loadNetworks } from './networks/networks.js';
 
 /**
@@ -46,6 +46,9 @@ try {
     if (report.kind === 'busy') {
       console.log('[delete-account] A post of this account is being sent, or another change holds its rows. Nothing was deleted. Run this again in 1 minute.');
       process.exitCode = 2;
+    } else if (report.kind === 'ambiguous') {
+      console.log('[delete-account] More than one person signs in with this address in different capitals. Nothing was deleted. Find the right one with the founder.');
+      process.exitCode = 1;
     } else if (report.kind === 'shared') {
       console.log(`[delete-account] Account ${report.accountId} has more than one person. Nothing was deleted. Ask the founder what to do.`);
       process.exitCode = 1;
@@ -67,8 +70,10 @@ try {
     }
   }
 } catch (error) {
-  // Only the error's own words: a failed query's message carries its values, and an address must never be printed.
-  console.error(`[delete-account] Failed: ${logText(error)}. Nothing was deleted unless it says "Deleted" above.`);
+  // Only the error's kind and code: a failed query's message and detail can carry its values, and an address must
+  // never be printed.
+  const kind = error instanceof Error ? error.name : typeof error;
+  console.error(`[delete-account] Failed: ${kind}, code ${codeOf(error) ?? 'none'}. Nothing was deleted unless it says "Deleted" above.`);
   process.exitCode = 1;
 } finally {
   await pool.end();

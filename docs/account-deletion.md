@@ -39,7 +39,8 @@ What it prints, and what to do:
 | `… sign-ins ended at their network: N of M` with N less than M | A network did not answer, or offers no way to end a sign-in (LinkedIn) | Say in the reply where to remove Builtiz on that network |
 | `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
 | `… has more than one person.` | Another person shares the account (not possible today: one person per account) | Nothing was deleted. Decide with the founder |
-| `Failed: …` | The database refused or timed out. Only the error's own words are printed, never an address | Run it again; if it fails twice, look at the database's status |
+| `More than one person signs in with this address…` | Two people's addresses differ only in capitals | Nothing was deleted. Find the right one with the founder |
+| `Failed: <kind>, code <code>` | The database refused or timed out. Only the error's kind and code are printed, never an address | Run it again; if it fails twice, look at the database's status |
 
 It prints counts by table and the account's id, never an address or any content. It is safe to run twice: the second run finds no account. The dry run takes the same locks and rolls back, so the worker may wait on it for a moment.
 

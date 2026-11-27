@@ -35,6 +35,8 @@ export type DeletionReport =
   | { kind: 'busy'; accountId: string | null }
   /** The account has more than one person: one person's request does not delete the others' account. Nothing was deleted. */
   | { kind: 'shared'; accountId: string }
+  /** More than one person signs in with this address in different capitals: nothing is deleted on a guess. */
+  | { kind: 'ambiguous' }
   /** The account has network sign-ins, and `TOKEN_KEYS` is not set here, so they could not be ended. Nothing was deleted. */
   | { kind: 'no_keys'; accountId: string | null };
 
@@ -57,6 +59,7 @@ export async function deleteAccount(db: Database, networks: Networks, email: str
       sql`select u.id, m.account_id, (select count(*)::int from memberships o where o.account_id = m.account_id) as members
           from auth_users u left join memberships m on m.user_id = u.id where lower(u.email) = ${address} for update of u`,
     );
+    if (people.rows.length > 1) return { kind: 'ambiguous' };
     const person = people.rows[0];
     if (person?.account_id && person.members > 1) return { kind: 'shared', accountId: person.account_id };
     if (!person) {
@@ -203,7 +206,7 @@ function count(removed: Removed, table: string, result: { rowCount: number | nul
 }
 
 /** The Postgres error code of a failed query, through the wrapper Drizzle puts around it. */
-function codeOf(error: unknown): string | undefined {
+export function codeOf(error: unknown): string | undefined {
   for (let at: unknown = error, depth = 0; at && typeof at === 'object' && depth < 4; at = (at as { cause?: unknown }).cause, depth += 1) {
     const code = (at as { code?: unknown }).code;
     if (typeof code === 'string') return code;
