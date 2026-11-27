@@ -22,7 +22,7 @@ As of 27 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 | Date | What a person can do now | PR |
 |---|---|---|
-| 2026-11-27 | On X, an account whose post waits or went out is never swapped away by choosing the other X account, All, a mark or a saved choice; the press says what to do instead. | (draft) |
+| 2026-11-27 | On X, an account whose post waits or went out is never swapped away by choosing the other X account, All, a mark or a saved choice; the press says what to do instead. | #43 |
 | 2026-11-27 | The legal pages read cleanly: the contents list shows 10, 11 and 12 whole, section numbers sit in the heading's own ink, links in the text are blue and underlined, numbered steps and table rows are tighter, and the deletion button matches the landing page's. Checked against 21 legal pages on Mobbin | #41 |
 | 2026-11-26 | Read the privacy policy, terms and refund policy, and ask for their data to be deleted, on builtiz.com; "Email me at launch" is open. A deletion is carried out by hand with the tested `delete-account` command. | #39 |
 | 2026-11-26 | See LinkedIn listed as live on the landing page (the hosted copy posts to it, checked on the real network). | #37 |
@@ -39,7 +39,7 @@ In this order, one pull request at a time on shared files (Chintan, 26 Nov):
 1. **Public pages 4:** pricing, with the server-side local price. Paddle's sandbox checks come first. Chintan's hands from #39: the legal addresses in the Meta, Google, LinkedIn, X and GitHub app settings, and the data terms of each service (one Claude.ai prompt); privacy@builtiz.com read every day.
 2. **X, Mastodon and Threads,** in parallel, each in its own session (`docs/connectors.md`, "The shared base"; the hand-over notes; `docs/parallel-sessions.md`).
    - Each adds itself to `BUILT_NOT_OPEN` on the landing page once built.
-   - The small base pull request for the two X-only rail flaws (Register, 26 Nov) is open as a draft; Mastodon and Threads rebase on it once merged.
+   - The small base pull request for the two X-only rail flaws (Register, 26 Nov) is open as a draft (#43); Mastodon and Threads rebase on it once merged.
 3. **Then, one pull request each:** Results, then AI drafting.
    - Results also notices posts deleted on the network: each posted post is read back by its key on the results schedule (1 hour, 6 hours, 24 hours, 3 days, 7 days), and one that is gone shows "Deleted on Bluesky" without its link (decided 23 Nov).
 
