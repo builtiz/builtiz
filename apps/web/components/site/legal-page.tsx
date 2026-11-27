@@ -45,14 +45,16 @@ export function LegalPage({
         ) : null}
       </header>
 
-      <nav id="contents" aria-labelledby="contents-title" className="mt-10 lg:sticky lg:top-24 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto lg:pt-3">
+      <nav id="contents" aria-labelledby="contents-title" className="mt-10 lg:sticky lg:top-24 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto lg:-mr-1.5 lg:pt-3 lg:pr-1.5 lg:pb-1.5">
         <h2 id="contents-title" className="text-body font-semibold">
           On this page
         </h2>
-        <ol className="mt-2 flex list-decimal flex-col pl-5 text-body text-ink-secondary marker:text-muted-foreground">
+        {/* The numbers hang left of the list and the box scrolls (which clips sideways too), so the pad holds two
+            digits. Browsers set list numbers in tabular figures, which in this typeface widen the full stop: reset. */}
+        <ol className="mt-2 flex list-decimal flex-col pl-7 text-body text-ink-secondary marker:text-muted-foreground marker:[font-variant-numeric:normal]">
           {sections.map((section) => (
             <li key={section.id} className="pl-1">
-              <a href={`#${section.id}`} className="inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline lg:min-h-8">
+              <a href={`#${section.id}`} className="inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline lg:min-h-8 pointer-coarse:min-h-11">
                 {section.title}
               </a>
             </li>
@@ -64,8 +66,7 @@ export function LegalPage({
         {sections.map((section, index) => (
           <section key={section.id} id={section.id} className="mt-12 sm:mt-14">
             <h2 className="text-display font-extrabold tracking-[-0.01em] sm:text-heading">
-              <span className="text-muted-foreground tabular-nums">{index + 1}. </span>
-              {section.title}
+              {index + 1}. {section.title}
             </h2>
             <div className="mt-4 text-title leading-7">{section.body}</div>
           </section>
@@ -94,13 +95,13 @@ export function H3({ children }: { children: ReactNode }) {
 /** A list of a legal page. `numbered` for steps. */
 export function List({ children, numbered = false }: { children: ReactNode; numbered?: boolean }) {
   const Tag = numbered ? 'ol' : 'ul';
-  return <Tag className={`mt-4 flex flex-col gap-2 pl-6 first:mt-0 ${numbered ? 'list-decimal' : 'list-disc'} marker:text-muted-foreground`}>{children}</Tag>;
+  return <Tag className={`mt-4 flex flex-col gap-2 pl-6 first:mt-0 ${numbered ? 'list-decimal' : 'list-disc'} marker:text-muted-foreground marker:[font-variant-numeric:normal]`}>{children}</Tag>;
 }
 
-/** A link inside legal text: underlined, so it is seen without colour. */
+/** A link inside legal text: action blue, as links in reading text are, and underlined, so it is seen without colour. */
 export function A({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a href={href} className="font-medium text-foreground underline underline-offset-2 hover:text-primary">
+    <a href={href} className="font-medium text-primary underline underline-offset-2 hover:decoration-2">
       {children}
     </a>
   );
@@ -113,7 +114,7 @@ export function A({ href, children }: { href: string; children: ReactNode }) {
 export function LegalTable({ caption, columns, rows }: { caption: string; columns: string[]; rows: ReactNode[][] }) {
   return (
     <div className="mt-6">
-      <table className="hidden w-full border-collapse text-left text-body sm:table">
+      <table className="hidden w-full border-collapse text-left text-body leading-[1.5rem] sm:table">
         <caption className="sr-only">{caption}</caption>
         <thead>
           <tr className="border-b border-input-edge/60">
@@ -142,7 +143,7 @@ export function LegalTable({ caption, columns, rows }: { caption: string; column
           ))}
         </tbody>
       </table>
-      <ul aria-label={caption} className="flex flex-col gap-3 sm:hidden">
+      <ul role="list" aria-label={caption} className="flex flex-col gap-3 sm:hidden">
         {rows.map((row, r) => (
           <li key={r} className="rounded-xl bg-card px-5 py-4 text-body shadow-card">
             <p className="leading-[1.5rem] font-semibold">{row[0]}</p>

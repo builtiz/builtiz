@@ -9,7 +9,7 @@ import { CONTACT_EMAIL, FEATURES, SITE_PAGES } from '@/lib/site-claims';
 export function SiteFooter({ signInHref }: { signInHref: string }) {
   const builtiz = SITE_PAGES.filter((page) => page.group === 'builtiz');
   const legal = SITE_PAGES.filter((page) => page.group === 'legal');
-  const linkClass = 'inline-flex min-h-11 items-center rounded-sm text-ink-secondary underline-offset-4 hover:text-foreground hover:underline sm:min-h-8';
+  const linkClass = 'inline-flex min-h-11 items-center rounded-sm text-ink-secondary underline-offset-4 hover:text-foreground hover:underline sm:min-h-8 pointer-coarse:min-h-11';
 
   return (
     <footer className="mx-auto w-full max-w-site px-4 pb-10 sm:px-6">
