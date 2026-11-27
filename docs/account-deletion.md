@@ -61,7 +61,7 @@ node apps/api/dist/delete-account-command.js --again            # how many came 
 node apps/api/dist/delete-account-command.js --again --confirm  # delete them again
 ```
 
-It deletes every account in `deleted_accounts` that exists again, with its people, and only those. Do this as step 4 of a real restore (`docs/backup-and-restore.md`), with the rows exported from the damaged database in step 2 added back to `deleted_accounts` first, and **with the worker still suspended** until it reports 0 found: a restored account's scheduled posts would otherwise be posted.
+It deletes every account in `deleted_accounts` that exists again, with its people, and only those. It prints how many came back, were deleted again, were busy, were refused (no `TOKEN_KEYS`, or a shared account) and failed, each account in its own transaction; it exits 1 on any refusal or failure, 2 when only busy ones are left. Do this as step 4 of a real restore (`docs/backup-and-restore.md`), with the rows exported from the damaged database in step 2 added back to `deleted_accounts` first, and **with the worker still suspended** until it reports 0 found: a restored account's scheduled posts would otherwise be posted.
 
 The log holds account ids only, so a request that removed only an address (a launch-list address, or a person with no account yet) is not in it. After a restore, run `--email … --confirm` again for each such request from the last 7 days, taken from the privacy@ inbox.
 

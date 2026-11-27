@@ -167,7 +167,7 @@ export default function TermsPage() {
         title: 'In short',
         body: (
           <List>
-          <li>Your words are yours. Builtiz posts only what you schedule.</li>
+          <li>Your words are yours. Builtiz posts only what you schedule or post now.</li>
           <li>Follow the law and each network's rules.</li>
           <li>You can delete your account at any time.</li>
           </List>

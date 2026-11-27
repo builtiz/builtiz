@@ -28,7 +28,7 @@ export default function DataDeletionPage() {
       body: (
         <P>
           To remove one network and keep your account, sign in and open Social accounts. Press Disconnect on that network. Builtiz deletes its sign-in at
-          once. Its name and handle stay with your posts until you delete your account.
+          once. Its name, handle, picture and account ID stay with your posts until you delete your account.
         </P>
       ),
     },
@@ -76,7 +76,7 @@ export default function DataDeletionPage() {
           <li>Posts already on a network. Builtiz cannot delete them for you. Delete them on the network.</li>
           <li>Backups. Builtiz keeps daily backups for 7 days, so the last one with your data is gone within 7 more days.</li>
           <li>Emails you wrote to Builtiz about the deletion, with your email address on them. Builtiz keeps them 12 months, as the record that it was done.</li>
-          <li>A note that an account was deleted, and when. It holds no name, address or post.</li>
+          <li>A note that an account was deleted, and when, kept for good so a restored backup deletes it again. It holds no name, address or post.</li>
         </List>
       ),
     },

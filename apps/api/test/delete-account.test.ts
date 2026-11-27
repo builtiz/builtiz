@@ -1,5 +1,5 @@
 import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
-import { accounts, authUsers, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, authUsers, createDb, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -99,11 +99,11 @@ async function totals(): Promise<Record<string, number>> {
   return counts;
 }
 
-/** Waits until another connection is waiting on a row lock, so a race test proves the wait happened. */
-async function someoneWaitsOnALock(): Promise<void> {
+/** Waits until some connection is blocked by `holder` (a backend pid), so a race test proves the wait happened. */
+async function someoneWaitsOnALock(holder: number): Promise<void> {
   const deadline = Date.now() + 5_000;
   for (;;) {
-    const waiting = await handle.pool.query(`select count(*) from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`);
+    const waiting = await handle.pool.query(`select count(*) from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [holder]);
     if (Number(waiting.rows[0].count) > 0) return;
     if (Date.now() > deadline) throw new Error('Nothing waited on a lock.');
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -231,10 +231,11 @@ describe('delete-account', () => {
     const [post] = await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.accountId, ada.accountId)).limit(1);
     // The worker's claim, caught between its update and its commit.
     const worker = await handle.pool.connect();
+    const workerPid: number = (await worker.query('select pg_backend_pid() as pid')).rows[0].pid;
     await worker.query('begin');
     await worker.query(`update posts set status = 'publishing' where id = $1`, [post!.id]);
     const deleting = deleteAccount(handle.db, networks, ada.email, { confirm: true });
-    await someoneWaitsOnALock();
+    await someoneWaitsOnALock(workerPid);
     await worker.query('commit');
     worker.release();
 
@@ -244,21 +245,44 @@ describe('delete-account', () => {
 
   it('waits for a draft being added at the same moment, then deletes it too', async () => {
     const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const draftsBefore = (await rowsOf(ownerOf(ada))).drafts!;
     const writer = await handle.pool.connect();
+    const writerPid: number = (await writer.query('select pg_backend_pid() as pid')).rows[0].pid;
     await writer.query('begin');
     await writer.query(`insert into drafts (account_id) values ($1)`, [ada.accountId]);
     const deleting = deleteAccount(handle.db, networks, ada.email, { confirm: true });
-    await someoneWaitsOnALock();
+    await someoneWaitsOnALock(writerPid);
     await writer.query('commit');
     writer.release();
 
-    expect((await deleting).kind).toBe('deleted');
+    const report = await deleting;
+    expect(report.kind).toBe('deleted');
+    // Counted after the wait: only the early lock on the account makes the new draft part of the count.
+    if (report.kind === 'deleted') expect(report.removed.drafts).toBe(draftsBefore + 1);
     for (const [table, count] of Object.entries(await rowsOf(ownerOf(ada)))) expect(count, table).toBe(0);
   });
 
-  it('deletes nothing where it cannot end the network sign-ins (no TOKEN_KEYS)', async () => {
+  it('answers busy, deleting nothing, when another change holds a row past the lock timeout', async () => {
     const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
     const before = await rowsOf(ownerOf(ada));
+    const impatient = createDb(testDatabaseUrl(), 2, 'delete-account-test', { lockTimeoutMs: 200 });
+    const holder = await handle.pool.connect();
+    await holder.query('begin');
+    await holder.query(`select id from accounts where id = $1 for update`, [ada.accountId]);
+    try {
+      expect(await deleteAccount(impatient.db, networks, ada.email, { confirm: true })).toEqual({ kind: 'busy', accountId: null });
+    } finally {
+      await holder.query('rollback');
+      holder.release();
+      await impatient.pool.end();
+    }
+    expect(await rowsOf(ownerOf(ada))).toEqual(before);
+  });
+
+  it('deletes nothing where it cannot end the network sign-ins (no TOKEN_KEYS), and the dry run says so too', async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const before = await rowsOf(ownerOf(ada));
+    expect((await deleteAccount(handle.db, { ...networks, keys: undefined }, ada.email, { confirm: false })).kind).toBe('no_keys');
     const report = await deleteAccount(handle.db, { ...networks, keys: undefined }, ada.email, { confirm: true });
     expect(report.kind).toBe('no_keys');
     expect(await rowsOf(ownerOf(ada))).toEqual(before);
@@ -333,16 +357,16 @@ describe('delete-account', () => {
     const boBefore = await rowsOf(ownerOf(bo));
 
     const dry = await deleteAgain(handle.db, networks, { confirm: false });
-    expect(dry).toEqual({ found: 1, deleted: 0, busy: 0 });
+    expect(dry).toEqual({ found: 1, deleted: 0, busy: 0, refused: 0, failed: 0 });
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
 
-    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 1, deleted: 1, busy: 0 });
+    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 1, deleted: 1, busy: 0, refused: 0, failed: 0 });
     for (const [table, count] of Object.entries(await rowsOf(ownerOf(ada)))) expect(count, table).toBe(0);
     expect(await rowsOf(ownerOf(bo))).toEqual(boBefore);
     // Still one line in the log: the deletion is the same one.
     expect(await handle.db.select().from(deletedAccounts)).toHaveLength(1);
 
     // With nothing brought back, it finds nothing.
-    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 0, deleted: 0, busy: 0 });
+    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 0, deleted: 0, busy: 0, refused: 0, failed: 0 });
   });
 });

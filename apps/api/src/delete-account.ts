@@ -75,10 +75,11 @@ export async function deleteAccount(db: Database, networks: Networks, email: str
  * After a restore: deletes again every account in `deleted_accounts` that the backup brought back, with its people.
  * Safe to run any number of times.
  */
-export async function deleteAgain(db: Database, networks: Networks, options: { confirm: boolean }): Promise<{ found: number; deleted: number; busy: number }> {
+export async function deleteAgain(db: Database, networks: Networks, options: { confirm: boolean }): Promise<{ found: number; deleted: number; busy: number; refused: number; failed: number }> {
   const back = await db.execute<{ account_id: string }>(sql`select d.account_id from deleted_accounts d join accounts a on a.id = d.account_id order by d.deleted_at`);
-  const tally = { found: back.rows.length, deleted: 0, busy: 0 };
+  const tally = { found: back.rows.length, deleted: 0, busy: 0, refused: 0, failed: 0 };
   for (const { account_id: accountId } of back.rows) {
+    // One account at a time, each in its own transaction: a failure on one never hides what was done to the others.
     const report = await run(db, networks, options.confirm, async (tx) => {
       const members = await tx.execute<{ user_id: string; email: string }>(
         sql`select m.user_id, u.email from memberships m join auth_users u on u.id = m.user_id where m.account_id = ${accountId}`,
@@ -89,9 +90,11 @@ export async function deleteAgain(db: Database, networks: Networks, options: { c
         members.rows.map((row) => row.user_id),
         members.rows.map((row) => row.email),
       );
-    });
-    if (report.kind === 'deleted') tally.deleted += 1;
-    if (report.kind === 'busy') tally.busy += 1;
+    }).catch(() => undefined);
+    if (!report) tally.failed += 1;
+    else if (report.kind === 'deleted') tally.deleted += 1;
+    else if (report.kind === 'busy') tally.busy += 1;
+    else if (report.kind !== 'would_delete') tally.refused += 1;
   }
   return tally;
 }
@@ -109,11 +112,12 @@ async function run(db: Database, networks: Networks, confirm: boolean, body: (tx
       const result = await body(tx);
       const planned = 'report' in result ? result : { report: result, signIns: [] };
       const { report } = planned;
+      // A sign-in deleted here that the network was never asked to end stays live there, out of reach: refuse first,
+      // in the dry run too, so the two never differ.
+      if (report.kind === 'deleted' && planned.signIns.length > 0 && !networks.keys) throw new DryRun({ kind: 'no_keys', accountId: report.accountId });
       if (!confirm) {
         throw new DryRun(report.kind === 'deleted' ? { kind: 'would_delete', accountId: report.accountId, removed: report.removed, signIns: planned.signIns.length } : report);
       }
-      // A sign-in deleted here that the network was never asked to end stays live there, out of reach: refuse first.
-      if (report.kind === 'deleted' && planned.signIns.length > 0 && !networks.keys) throw new DryRun({ kind: 'no_keys', accountId: report.accountId });
       return planned;
     });
   } catch (error) {

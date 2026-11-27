@@ -193,7 +193,7 @@ export default function PrivacyPage() {
           <li>Backups: Builtiz keeps daily backups for 7 days. After a deletion, the last backup that holds your data is gone within 7 more days.</li>
           <li>The launch email list: until you ask to leave it. Either address works.</li>
           <li>Emails you write to Builtiz: 12 months. Emails about a deletion: 12 months, as the record that it was done.</li>
-          <li>The note that an account was deleted, and when: as long as Builtiz keeps backups. It holds no name, address or post.</li>
+          <li>The note that an account was deleted, and when: for good, so a restored backup deletes the account again. It holds no name, address or post.</li>
           <li>Logs: up to 30 days.</li>
         </List>
       ),
@@ -283,7 +283,7 @@ export default function PrivacyPage() {
         body: (
           <List>
           <li>Builtiz keeps what it needs to schedule and post for you, and nothing more.</li>
-          <li>It never sells your data, never shows ads, and posts only what you schedule.</li>
+          <li>It never sells your data, never shows ads, and posts only what you schedule or post now.</li>
           <li>Delete everything at any time: write to {mail}.</li>
           </List>
         ),

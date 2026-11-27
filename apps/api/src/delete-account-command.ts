@@ -38,9 +38,12 @@ try {
   const networks = await loadNetworks(process.env);
   if (again) {
     const tally = await deleteAgain(db, networks, { confirm });
-    console.log(`[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy sending a post: ${tally.busy}.`);
+    console.log(
+      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (TOKEN_KEYS or a shared account): ${tally.refused}. Failed: ${tally.failed}.`,
+    );
     if (!confirm && tally.found > 0) console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete them.');
-    if (tally.busy > 0) process.exitCode = 2;
+    if (tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
+    else if (tally.busy > 0) process.exitCode = 2;
   } else {
     const report = await deleteAccount(db, networks, email!, { confirm });
     if (report.kind === 'busy') {
