@@ -1,7 +1,7 @@
 'use client';
 
 import { countText, RULES } from '@builtiz/connectors/rules';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import type { ReactNode } from 'react';
 import { shownName } from '../../lib/shown-name';
 import { AccountPicture } from '../account-picture';
