@@ -11,7 +11,7 @@ import { networkRouter, ownerTold } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { readServerApp } from '../src/networks/server-apps.js';
-import { freshSecrets, reencryptAll, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { freshSecrets, markNeedsReconnecting, reencryptAll, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { judge, readSnapshot } from '../src/status.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -698,6 +698,29 @@ describe('the engine, for what the three networks need', () => {
       expect(await readRow(row.id)).toMatchObject({ signInEndsAt: ends, signInReminder: null });
       // The renewed pass is the one stored.
       expect(await renewNow(row)).toEqual({ pass: 'fake-pass-3' });
+    });
+
+    it('a renewal and a refusal of the same account at the same moment never wait on each other in a circle', async () => {
+      // The renewal is held inside the network's call while a refusal marks the account: both take the account's
+      // row before its sign-in, so the refusal waits, then finds the pass was replaced. A circle would abort one.
+      const row = await connected(new FakeConnector('exact'));
+      fake.renewalEndsAt = ends;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const refresh = fake.refresh.bind(fake);
+      fake.refresh = async () => {
+        await held;
+        return refresh();
+      };
+      const renewal = renewNow(row);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const refusal = markNeedsReconnecting(handle.db, row.id, 'needs_reconnecting', { keys: readTokenKeys(TEST_TOKEN_KEYS)!, secrets: { pass: 'fake-pass-connect-1' } });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      release();
+      expect(await renewal).toEqual({ pass: 'fake-pass-2' });
+      expect(await refusal).toBe(false);
+      // The refused pass was the old one: the account stays connected, with its new end date.
+      expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
     });
 
     it('a post sent after such a renewal goes out with the renewed pass', async () => {

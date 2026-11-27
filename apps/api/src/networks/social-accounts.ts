@@ -309,6 +309,8 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
   if (!keys) return undefined;
   const connector = networks.connectors[row.network];
   return inTransaction(db, async ({ db: tx }) => {
+    // The social account's row first, then its sign-in, as everywhere: a renewal may write the account's end date.
+    await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, row.id)).for('update');
     const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update');
     if (!stored) return undefined;
     const readable = readStored(keys, row.id, stored.secrets);
@@ -370,6 +372,9 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       // Naming an impossible "refused" pass would skip the renewal; naming none renews only when due. Force it:
       const keys = networks.keys;
       await inTransaction(db, async ({ db: tx }) => {
+        // The account's row first, then its sign-in (the order everywhere); one busy elsewhere waits for the next run.
+        const [mine] = await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, account.id)).for('update', { skipLocked: true });
+        if (!mine) return;
         const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id)).for('update', { skipLocked: true });
         if (!stored) return;
         const readable = readStored(keys, account.id, stored.secrets);
