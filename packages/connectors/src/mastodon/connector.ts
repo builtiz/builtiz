@@ -364,6 +364,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       const likely = candidates.filter((status) => letters(withoutServers(plainWords(String(status.content ?? '')))) === wanted);
       if (likely.length > CHECK_SOURCES) throw new Error(`${likely.length} posts with the same words since the post's time: too many to compare`);
       // Then by the post's own words where the server keeps them (`/source`, 3.5 and later).
+      const unsure: string[] = [];
       for (const status of likely) {
         const answer = await call(ctx, 'GET', `${ctx.account.serverUrl}/api/v1/statuses/${encodeURIComponent(String(status.id))}/source`, { token });
         if (answer.status === 200) {
@@ -373,12 +374,15 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         // A server too old to give the source: the words as shown, space for space, are all there is.
         if (answer.status === 404) {
           if (spaced(withoutServers(plainWords(String(status.content ?? '')))) === spaced(withoutServers(text))) return found(status);
-          // The same letters, shown differently: neither "found" nor "absent" can be said, so the check is tried
-          // again later. Never "absent": that would fail a post that may be up, or send it twice.
-          throw new Error(`post ${String(status.id)} has the same letters but its source cannot be read`);
+          // The same letters, shown differently: it cannot be said yet. The others are still compared.
+          unsure.push(String(status.id));
+          continue;
         }
         throw new Error(`source ${said(answer)}`);
       }
+      // Neither "found" nor "absent" can be said: the check is tried again later. Never "absent", which would fail a
+      // post that may be up, or send it twice.
+      if (unsure.length > 0) throw new Error(`posts ${unsure.join(', ')} have the same letters, but their source cannot be read`);
       return 'absent';
     },
   };
