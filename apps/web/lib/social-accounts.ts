@@ -356,9 +356,13 @@ export function fittingLength(text: string, max: number, count: CountFunction): 
   segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   const links = count.links?.(text) ?? [];
   const ends = [0];
+  let next = 0;
   for (const { index, segment } of segmenter.segment(text)) {
     const at = index + segment.length;
-    if (!links.some((link) => at > link.start && at < link.end)) ends.push(at);
+    // Links come in order: one pointer walks them with the text.
+    while (next < links.length && links[next]!.end <= at) next += 1;
+    const link = links[next];
+    if (!link || at <= link.start) ends.push(at);
   }
   let low = 0;
   let high = ends.length - 1;

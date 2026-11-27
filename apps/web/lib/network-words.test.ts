@@ -1,4 +1,4 @@
-import { RULES } from '@builtiz/connectors/rules';
+import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fittingLength, textCount } from './social-accounts';
 import { CHOOSE_TO_COUNT, chosenNetworks, counterLines, limitLine, limitWords, LINKEDIN_FOLD, markFrom, overNotice, previewOf, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
@@ -330,5 +330,38 @@ describe('a network that counts with a function of its own: the mark and the cut
     expect(weighted(`${growing}.com`)).toBe(23);
     const long = 'https://averyveryverylongnamewithoutanydot';
     expect(weighted(`${long}.com`)).toBeLessThan(weighted(long));
+  });
+});
+
+describe("every network's own count, as the editor relies on it", () => {
+  // Names no network: a network whose count becomes a function is checked here by its own rules.
+  const samples = ['hello world', 'こんにちは 世界', '😀 ship it 🚀', 'see https://builtiz.com/notes and builtiz.dev', 'done.Sometimes done.So sam.com@x', `${'😀'.repeat(60)} https://builtiz.com/x`, '(https://example.com/a_(b)) end.'];
+  const segment = (text: string) => Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.index + part.segment.length);
+  for (const network of NETWORKS) {
+    const count = RULES[network].text.count;
+    if (typeof count !== 'function') continue;
+    it(`${network}: links in order and in bounds; the mark never past the limit, never inside a link, at most a word early`, () => {
+      for (const text of samples) {
+        const links = count.links?.(text) ?? [];
+        let last = 0;
+        for (const link of links) {
+          expect(link.start, text).toBeGreaterThanOrEqual(last);
+          expect(link.end, text).toBeGreaterThan(link.start);
+          expect(link.end, text).toBeLessThanOrEqual(text.length);
+          last = link.end;
+        }
+        const allowed = [0, ...segment(text)].filter((at) => !links.some((link) => at > link.start && at < link.end));
+        for (const max of [3, 8, 15, 30, 60]) {
+          const fit = fittingLength(text, max, count);
+          expect(count(text.slice(0, fit)), `${text} at ${max}`).toBeLessThanOrEqual(max);
+          expect(allowed, `${text} at ${max}`).toContain(fit);
+          const best = Math.max(...allowed.filter((at) => count(text.slice(0, at)) <= max));
+          expect(best - fit, `${text} at ${max}`).toBeLessThanOrEqual(25);
+        }
+      }
+    });
+  }
+  it('runs for each network that counts with a function of its own (none yet on this branch is fine)', () => {
+    expect(NETWORKS.length).toBeGreaterThan(0);
   });
 });
