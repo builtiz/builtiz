@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SocialAccount } from '@builtiz/contracts';
-import { chipPostWords, chipStates, createAccountChoice, dropChoice, keepOnePerPost, lockedChipWords, onePerPostWords, openStep, startingChoice, takenOffWords, toggled, type ChoiceDeps } from './post-targets';
+import { chipPostWords, chipStates, createAccountChoice, dropChoice, heldAccounts, heldOnePerPostWords, keepOnePerPost, lockedChipWords, onePerPostWords, openStep, startingChoice, takenOffWords, toggled, type ChoiceDeps } from './post-targets';
 
 const account = (id: string, more: Partial<SocialAccount> = {}): Pick<SocialAccount, 'id' | 'state'> => ({ id, state: 'connected', ...more });
 const SKY = account('sky');
@@ -316,10 +316,10 @@ describe('one account per post (X)', () => {
   ];
 
   it('keeps the X account just chosen and takes the other off; other networks keep every account', () => {
-    expect(keepOnePerPost(['x1', 'b1', 'x2'], ['x1', 'b1'], accounts)).toEqual({ ids: ['b1', 'x2'], replaced: [{ network: 'x', kept: 'x2', off: ['x1'] }] });
-    expect(keepOnePerPost(['b1', 'b2', 'x1'], ['b1'], accounts)).toEqual({ ids: ['b1', 'b2', 'x1'], replaced: [] });
+    expect(keepOnePerPost(['x1', 'b1', 'x2'], ['x1', 'b1'], accounts)).toEqual({ ids: ['b1', 'x2'], replaced: [{ network: 'x', kept: 'x2', off: ['x1'] }], refused: [] });
+    expect(keepOnePerPost(['b1', 'b2', 'x1'], ['b1'], accounts)).toEqual({ ids: ['b1', 'b2', 'x1'], replaced: [], refused: [] });
     // A whole network at once (both X accounts new): the newest stays.
-    expect(keepOnePerPost(['x1', 'x2'], [], accounts)).toEqual({ ids: ['x2'], replaced: [] });
+    expect(keepOnePerPost(['x1', 'x2'], [], accounts)).toEqual({ ids: ['x2'], replaced: [], refused: [] });
   });
 
   it('the choice says so once, and sends one X account', () => {
@@ -335,5 +335,66 @@ describe('one account per post (X)', () => {
     choice.open({ draftId: null, saved: null, last: ['x1', 'x2'], accounts });
     expect(choice.chosen()).toEqual(['x2']);
     expect(onePerPostWords('x', '@maya_two', '@maya_builds')).toBe('X takes one account per post. This post now goes to @maya_two, not @maya_builds.');
+  });
+
+  // An X account holding a post of this draft (waiting, on hold, posting or posted) is never swapped away: its post
+  // stays, so the other X account is not chosen, and the screen says why.
+  it('keeps an X account that holds a post, chosen or not, and refuses the other one', () => {
+    expect(keepOnePerPost(['x1', 'b1', 'x2'], ['x1', 'b1'], accounts, ['x1'])).toEqual({ ids: ['x1', 'b1'], replaced: [], refused: [{ network: 'x', held: 'x1', asked: ['x2'] }] });
+    // Held through its post only, not in the set.
+    expect(keepOnePerPost(['b1', 'x2'], ['b1'], accounts, ['x1'])).toEqual({ ids: ['b1'], replaced: [], refused: [{ network: 'x', held: 'x1', asked: ['x2'] }] });
+    // The held account itself, and other networks, are untouched.
+    expect(keepOnePerPost(['x1', 'b1', 'b2'], ['b1'], accounts, ['x1'])).toEqual({ ids: ['x1', 'b1', 'b2'], replaced: [], refused: [] });
+    // Nothing asked: the set as it was, said nothing.
+    expect(keepOnePerPost(['b1', 'x2'], ['b1', 'x2'], accounts, ['x1']).refused).toEqual([]);
+  });
+
+  it('the choice never sends a second X account while the first holds a post: press, set, Undo and a new opening', async () => {
+    const sent: string[][] = [];
+    const refused: string[] = [];
+    let held: string[] = ['x1'];
+    const choice = createAccountChoice({
+      send: async (_id, ids) => void sent.push([...ids]),
+      remember: () => undefined,
+      sendAfterMs: 0,
+      held: () => held,
+      refused: ({ network, held: by, asked }) => void refused.push(`${network}:${by}:${asked.join(',')}`),
+    });
+    choice.open({ draftId: 'd1', saved: ['x1', 'b1'], last: [], accounts });
+    choice.toggle('x2');
+    expect(choice.chosen()).toEqual(['x1', 'b1']);
+    expect(refused).toEqual(['x:x1:x2']);
+    // A saved choice, a mark, All or an Undo: a whole set at once.
+    choice.set(['b1', 'x2']);
+    expect(choice.chosen()).toEqual(['b1']);
+    expect(refused).toEqual(['x:x1:x2', 'x:x1:x2']);
+    await choice.flush();
+    expect(sent.every((ids) => !ids.includes('x2'))).toBe(true);
+    // Opened again with both in the set chosen last: the held one stays.
+    choice.open({ draftId: null, saved: null, last: ['x2', 'x1'], accounts });
+    expect(choice.chosen()).toEqual(['x1']);
+    // Once its post is taken off, the other X account can be chosen, and replaces it as before.
+    held = [];
+    choice.toggle('x2');
+    expect(choice.chosen()).toEqual(['x2']);
+  });
+
+  it('says why the other X account was not chosen, by the state of the post that holds X', () => {
+    expect(heldOnePerPostWords('x', '@maya_two', '@maya_builds', 'scheduled')).toBe('X takes one account per post. To post as @maya_two, first take this post off @maya_builds.');
+    expect(heldOnePerPostWords('x', '@maya_two', '@maya_builds', 'on_hold')).toBe('X takes one account per post. To post as @maya_two, first take this post off @maya_builds.');
+    expect(heldOnePerPostWords('x', '@maya_two', '@maya_builds', 'posted')).toBe('X takes one account per post. This post is already on X as @maya_builds.');
+    expect(heldOnePerPostWords('x', '@maya_two', '@maya_builds', 'posting')).toBe('X takes one account per post. @maya_builds is posting this now.');
+  });
+
+  it('an account holds X while its post is not failed or canceled, as Schedule counts it', () => {
+    const posts = [
+      { state: 'scheduled', socialAccount: { id: 'a' } },
+      { state: 'on_hold', socialAccount: { id: 'b' } },
+      { state: 'posted', socialAccount: { id: 'c' } },
+      { state: 'failed', socialAccount: { id: 'd' } },
+      { state: 'canceled', socialAccount: { id: 'e' } },
+      { state: 'posting', socialAccount: null },
+    ];
+    expect(heldAccounts(posts)).toEqual(['a', 'b', 'c']);
   });
 });

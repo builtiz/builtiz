@@ -548,6 +548,31 @@ describe('one account per post', () => {
     expectStatus(await person.agent.patch(`/api/posts/${xPost!.id}`).send({ socialAccountId: second.id }), 200);
     expect(RULES.x.onePerPost).toBe(true);
   });
+
+  it('refuses the other X account in the chosen accounts while one holds a post of the draft, waiting or on hold', async () => {
+    const person = await api.person();
+    const first = await insertAccount(person.accountId, 'x', 'maya');
+    const second = await insertAccount(person.accountId, 'x', 'maya_two');
+    const mastodon = await insertAccount(person.accountId, 'mastodon', 'maya@big.example');
+    const made = await draft(person, 'Same words');
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at, socialAccountIds: [first.id, mastodon.id] }), 201);
+    const sentence = 'X takes one account per post. Nothing was saved. Choose one X account.';
+    // The first X account's post still waits: taking it out of the chosen accounts does not take its post off.
+    const chose = expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [second.id, mastodon.id] }), 400);
+    expect(chose.body.message).toBe(sentence);
+    const [kept] = await handle.db.select().from(draftSocialAccounts).where(eq(draftSocialAccounts.socialAccountId, first.id));
+    expect(kept).toBeDefined();
+    // On hold (its account to reconnect), the post still holds X: it posts once the account is back.
+    await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_reconnecting' }).where(eq(posts.socialAccountId, first.id));
+    expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [second.id] }), 400);
+    // The same X account, or none, is fine.
+    expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [mastodon.id] }), 200);
+    expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [first.id, mastodon.id] }), 200);
+    // Once its post failed, the other X account may be chosen.
+    await handle.db.update(posts).set({ status: 'failed', problem: null }).where(eq(posts.socialAccountId, first.id));
+    expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [second.id, mastodon.id] }), 200);
+  });
 });
 
 describe('the engine, for what the three networks need', () => {

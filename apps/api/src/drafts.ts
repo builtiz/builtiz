@@ -293,7 +293,9 @@ export async function chooseSocialAccounts(db: Database, accountId: string, id: 
       chosen.push(row);
     }
     // A network that takes one account per post (X): the screen swaps the first for the second; a caller that sends two is told.
-    const twice = refuseTwoOnOne(chosen);
+    // An account whose post of this draft is not failed holds it, as at Schedule: leaving it out of the list does not take its post off.
+    const live = await readPostsOfDraft(tx, accountId, id);
+    const twice = refuseTwoOnOne([...chosen, ...live.flatMap((post) => (post.socialAccount && post.state !== 'failed' ? [{ id: post.socialAccount.id, network: post.socialAccount.network }] : []))]);
     if (twice) return { kind: 'refused', ...twice };
     // A disconnected account is not offered, so the list cannot name it: its row stays, and connecting it again
     // brings the choice back (`readDraft`).

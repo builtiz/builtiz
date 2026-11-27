@@ -321,4 +321,17 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(pressNetwork(['li'], marks, 'x', {}).chosen).toEqual(['li', 'x1']);
     expect(rail(['x1'], 'hi', {}, [], MANY).find((one) => one.network === 'x')!.state).toBe('278 left · as @maya_builds');
   });
+
+  it('an X account holding a post but not in the set still counts as X on: All, the mark and Only add no second one', () => {
+    const posts = [{ state: 'scheduled' as const, socialAccount: { id: 'x1' } }];
+    const marks = rail(['li'], 'hi', {}, posts, MANY);
+    expect(marks.find((one) => one.network === 'x')!.on).toBe(1);
+    expect(chooseAll(['li'], marks).filter((id) => id.startsWith('x'))).toEqual([]);
+    expect(allNone(['li'], marks).all).toBe(true);
+    expect(chooseAll(['li'], marks)).toEqual(['li', 'big', 'small']);
+    expect(chooseOnly(['li'], marks, 'x', {}).chosen.filter((id) => id.startsWith('x'))).toEqual([]);
+    // Every other account on: All has nothing left to add.
+    const full = rail(['li', 'big', 'small'], 'hi', {}, posts, MANY);
+    expect(allNone(['li', 'big', 'small'], full).all).toBe(false);
+  });
 });

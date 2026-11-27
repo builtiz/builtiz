@@ -208,13 +208,15 @@ export type LastOn = Partial<Record<SocialNetwork, string[]>>;
 
 const choosable = <T extends RailAccount>(one: RailNetwork<T>) => one.accounts.filter((chip) => chip.account.state !== 'disconnected' && !chip.locked).map((chip) => chip.account.id);
 const chosenOf = <T extends RailAccount>(one: RailNetwork<T>, chosen: readonly string[]) => one.accounts.map((chip) => chip.account.id).filter((id) => chosen.includes(id));
+/** Its accounts on for this post: chosen, or holding a post of this draft. A network that takes one per post (X) counts these. */
+const onOf = <T extends RailAccount>(one: RailNetwork<T>, chosen: readonly string[]) => one.accounts.filter((chip) => chip.locked || chosen.includes(chip.account.id)).map((chip) => chip.account.id);
 
 function networkOn<T extends RailAccount>(chosen: readonly string[], one: RailNetwork<T>, last: LastOn): string[] {
   const can = choosable(one);
   const back = (last[one.network] ?? []).filter((id) => can.includes(id));
   const add = (back.length > 0 ? back : can).filter((id) => !chosen.includes(id));
   // A network that takes one account per post (X) turns on with one: the one it had last, else its first.
-  if (RULES[one.network].onePerPost) return chosenOf(one, chosen).length > 0 ? [...chosen] : [...chosen, ...add.slice(0, 1)];
+  if (RULES[one.network].onePerPost) return onOf(one, chosen).length > 0 ? [...chosen] : [...chosen, ...add.slice(0, 1)];
   return [...chosen, ...add];
 }
 
@@ -294,7 +296,7 @@ export function marksBetween(count: number, from: number, to: number, columns: n
 const allOf = <T extends RailAccount>(one: RailNetwork<T>, chosen: readonly string[]) => {
   const add = choosable(one).filter((id) => !chosen.includes(id));
   if (!RULES[one.network].onePerPost) return add;
-  return chosenOf(one, chosen).length > 0 ? [] : add.slice(0, 1);
+  return onOf(one, chosen).length > 0 ? [] : add.slice(0, 1);
 };
 
 /** "All": every account that can be chosen (one per post where a network takes one). */
@@ -315,7 +317,7 @@ export function chooseOnly<T extends RailAccount>(chosen: readonly string[], rai
   let next = { chosen: [...chosen], last };
   for (const one of rail) if (one.network !== network && one.on > 0) next = networkOff(next.chosen, one, next.last);
   const one = rail.find((entry) => entry.network === network);
-  if (one && chosenOf(one, next.chosen).length === 0) next = { chosen: networkOn(next.chosen, one, next.last), last: next.last };
+  if (one && onOf(one, next.chosen).length === 0) next = { chosen: networkOn(next.chosen, one, next.last), last: next.last };
   return next;
 }
 
