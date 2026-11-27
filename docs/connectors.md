@@ -69,7 +69,30 @@ Built 27 Nov 2026 (`packages/connectors/src/mastodon/`), read from docs.joinmast
 
 ### Threads
 
-Not built. Its pull request writes `packages/connectors/src/threads/`, `testing/threads-stand-in.ts`, `apps/api/src/threads-live-check.ts`, `apps/api/src/dev-threads.ts`, `apps/web/components/previews/threads.tsx`, and this section.
+Built 27 Nov 2026 against a stand-in (`packages/connectors/src/threads/`, `testing/threads-stand-in.ts`), on Builtiz's Meta app, which stays in tester mode until a verified business exists (Register, 25 Nov): only the app's Threads testers can connect. Not yet run against real Threads (Task Board 20.1).
+
+- **Sign-in:** Threads' own page, asking for `threads_basic` and `threads_content_publish` only. The code becomes a one-hour token, exchanged at once for a 60-day one. `debug_token` (with the app's own token) says whether the person left publishing ticked (unticked: `posting_not_allowed`) and when their permission ends. The person's id is read from `/me` as a string: the number in the token answer is too large to keep exactly.
+- **Renewal:** Builtiz renews quietly (`renewal: 'builtiz'`): the worker after 30 days, or before a post when under 7 days are left. Threads renews only a token at least a day old; a younger one is kept as it is. A token past its 60 days, or refused, ends the sign-in. A private profile's permission ends 90 days after the person allowed it, and a renewal does not move it; Meta gives no way to tell a private profile at connect, so the end is met at the renewal after it, which ends the sign-in (no reminder a week before: needs the base to let `refresh` return a date, asked 27 Nov).
+- **A post is two calls.** `prepare` makes a container with the words and answers its id as the post's key (F2), saved before the publish; `waitUntilReady` reads its status every 2 seconds until `FINISHED` (F9, 60 seconds at most); `publish` publishes that container. A container from an earlier try that is still `FINISHED` or `IN_PROGRESS` is used again, never a second one, so a container published late can never become a second post. `ERROR` is refused; `EXPIRED` or gone gets a new container on the next try.
+- **Exact check by the container:** `PUBLISHED` means it went out, and the post is found among the person's newest by its words (the status names no post); published but not listed yet is thrown, so the check runs again, never "absent". Anything else is absent. Builtiz's own key (before a container exists) is absent: nothing was made under it.
+- **A refused sign-in at the container step** is carried to `publish`, which answers it without calling Threads, so the engine marks the account and holds its posts as for any refused sign-in. If the engine renewed it in between, the post is tried again and builds its container then.
+- **Length:** 500, an emoji counted as its UTF-8 bytes (`threadsCount`), every other character one per code point, so the count is never lower than Threads'. More than 5 different links is refused before calling Threads.
+
+What each answer means (`classifyThreadsAnswer`; Threads documents almost none of its codes, so they are read by what they do), each with a test:
+
+| Answer | Means |
+|---|---|
+| 190 | The sign-in is refused: needs reconnecting. Subcode 463 (ran out): renewed once and sent again |
+| 10, 200–299 | A permission is missing: needs reconnecting |
+| 368 | The profile is blocked from posting: on hold, `account_cannot_post` |
+| 429, 4, 17, 32, 613 | Limited: waits an hour |
+| 9007 | The container is not ready: not sent, the next try uses it |
+| 5xx, 1, 2, `is_transient` | At the container: not sent. At the publish: unclear, checked by the container |
+| `THREADS_API__LINK_LIMIT_EXCEEDED`, any other 4xx | Refused. At the publish, a refusal of a container that is published after all is unclear, never failed |
+
+Tests: `packages/connectors/test/threads.test.ts` (count, links, the answer map, the sign-in address, connect, the two steps, the wait, reuse of a container, a lost reply both ways, a second publish, renewal and the 24-hour rule, a private profile's end, no token in an answer or a POST's address) and `apps/api/test/threads.test.ts` (the shared suite, and through the API: offered only with its app values, connect, Cancel, publishing unticked, a reconnect as someone else, a post with its address, a lost reply never published twice even where Threads would allow it, a limit then the same container, a refusal at the container step, the worker's renewal, a private profile's end). `pnpm --filter @builtiz/api run threads-stand-in` runs the stand-in for a demo (Allow and Cancel to press by hand).
+
+**Against Threads' real servers:** `pnpm --filter @builtiz/api run threads-live-check` uses a Threads account already connected in Builtiz. Without `--post` it reads only: the token's permissions and end dates, the profile, the day's posts, and the real answers to a container over 500 characters and one with 6 links (never published). `--post` publishes one post, public on Threads; Builtiz asks for no permission to delete, so it prints the address to delete it by hand. `--second-publish` publishes the same container again, to learn what Threads does. To confirm there: a second publish of one container, the real error bodies, how characters count, whether an @name becomes a mention, the address of Threads' "Website permissions" page (`removeAccessAt`).
 
 ## The contract
 

@@ -25,6 +25,7 @@ export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: st
   bluesky: { name: 'Paperkite', handle: 'paperkite.example', avatarUrl: null },
   linkedin: { name: 'Paperkite', handle: '', avatarUrl: null },
   mastodon: { name: 'Paperkite', handle: 'paperkite@social.example', avatarUrl: null },
+  threads: { name: 'Paperkite', handle: 'paperkite', avatarUrl: null },
 };
 
 /** The longest text the demo takes: LinkedIn's limit and a little more, so the over note can show. */
@@ -39,11 +40,11 @@ export interface DemoNetwork {
 
 /**
  * The networks built and tried but not open on the hosted copy yet: the demo shows them marked soon, and the page
- * says they are built. A network in the registry whose connector is not built yet (X and Threads since 26 Nov
+ * says they are built. A network in the registry whose connector is not built yet (X since 26 Nov
  * 2026) is not shown at all, so the page never calls it built. Add a network here, with its sample account,
  * once its pull request is merged.
  */
-export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>([]); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov.
+export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['threads']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov.
 
 /** The networks the demo shows, in the registry's order: the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {
