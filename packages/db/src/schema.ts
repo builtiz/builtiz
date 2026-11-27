@@ -9,7 +9,7 @@ const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`)
  * unconfirmed ("Checking") until a check settles it. The worker claims a post by
  * moving it out of `scheduled` in one conditional UPDATE, so a second delivery of
  * the same job finds nothing to claim. Text with a check constraint, not an enum:
- * a new state is then an ordinary migration (docs/publishing-core.md).
+ * a new state is then an ordinary migration (docs/architecture.md, "How a post goes out").
  * `canceled` (moved back to drafts, or undone) is written only from `scheduled`
  * or `failed` with a conditional UPDATE, so a cancel and a claim never both win.
  * `on_hold` (Connect Bluesky, 22 Nov): the post waits because its social account
@@ -474,7 +474,7 @@ export const drafts = pgTable(
       .where(sql`${t.deletedAt} is null`),
   ],
   // Row-level security is on with no policy: only the role that owns the table reads or writes these rows.
-  // The app must connect as that role (docs/architecture.md, Known gaps).
+  // The app must connect as that role (docs/architecture.md, Known gaps, Data).
 ).enableRLS();
 
 /**

@@ -1,6 +1,6 @@
 # Backups and restore
 
-As of 26 Nov 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
+As of 27 Nov 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
 
 ## What protects the data
 
@@ -51,10 +51,6 @@ Run once Supabase has made its first daily backup (the day after the project is 
 6. **Start the worker** with publishing still paused. Check `/api/status`. Then turn the pause off; the release job re-spaces held posts so a backlog never goes out in one minute.
 7. **Record it** in `docs/PROGRESS.md`, with what was lost.
 
-## Gaps found on 19 Nov
+## Open gaps
 
-| Gap | Effect | When it closes |
-| --- | --- | --- |
-| The settle step (5) and the release job are not built (`PUBLISHING_PAUSED` is, checked 26 Nov) | A restore means settling posts by hand with SQL. Bluesky and LinkedIn are live, so this gate, set for "before the first real network connector", has passed unmet | Before sign-ups open; on the Task Board with the first hosted restore drill |
-| `deleted_accounts` lives in the same database it protects | An in-place restore loses deletions made after the backup unless they are exported first (step 2), and losing the database loses them for good | Open. The `delete-account` command (26 Nov) writes the log inside the database only. Next: also append each deletion (account ID and time only) to a log outside it, such as the backup storage |
-| Supabase's backups cannot be downloaded and live inside Supabase | Losing the project or the organization loses every backup | The nightly dump outside Supabase, a launch gate |
+The gaps found on 19 Nov and since are listed in `docs/architecture.md`, "Known gaps" (Publishing and the engine, Data, Backups): the unbuilt settle step and release job, `deleted_accounts` living in the database it protects, the missing off-Supabase dump, and the hosted drill not yet run.

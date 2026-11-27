@@ -1,12 +1,12 @@
 # Architecture
 
-As of 26 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
+As of 27 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
-- **Pieces, posting, the engine:** Pieces · How a post goes out · Queue · Connections · Status check · Load test
+- **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Load test
 - **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks)
-- **Sign-in and safety:** Sign-in · Access · Request bodies · Speed
-- **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch) · Hosting
-- **Known gaps**
+- **Sign-in and safety:** Sign-in · Access (what the web proxy passes on) · Request bodies · Speed
+- **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch, the legal pages, deleting an account) · Hosting
+- **Known gaps,** at the end, by area, each with the date it was last confirmed. The dated records (`docs/security.md`, `docs/load-test.md`, `docs/backup-and-restore.md`) hold no open item that is not there.
 
 ## Pieces
 
@@ -23,17 +23,42 @@ As of 26 Nov 2026. The decision and costs are in the Decision Register and Bluep
 
 ## How a post goes out
 
-The queue part of the v1 publishing pipeline, on the `posts` table (one row per post on one social account; since 24 Nov a draft can have one such post per social account). States, outcomes, settings and the reasons: `docs/publishing-core.md`.
+The queue part of the v1 publishing pipeline, on the `posts` table: one row per post on one social account (a draft can have one such post per social account). It was built 19 and 20 Nov 2026 and is proven by the load test (`docs/load-test.md`). A post goes out once, or ends failed with nothing sent, or ends "checking" until a check settles it. Nothing a crash, a restart or a deploy does can make it go out twice, and nothing leaves it stuck.
 
-1. `POST /api/drafts/:id/schedule {revision, publishAt}` (Schedule, below) copies the draft's words into a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job. Jobs carry only the post ID and are keyed by account, so one account has one post going at a time.
+States of `posts.status` (the one table of them; the words people see are in `docs/ui-copy.md`):
+
+| State | Means | Leaves by |
+|---|---|---|
+| `scheduled` | Waiting for its time | The claim (to `publishing`) |
+| `publishing` | Claimed; an attempt row says how far it got | The outcome, or the sweeper |
+| `posted` | The network has it, once | Final |
+| `failed` | Not posted, and the network said so or a check proved it | Final (the person schedules it again) |
+| `unconfirmed` (shown as "Checking") | Sent, reply lost: not known yet | The check: found is `posted`, absent is `failed`; a network that cannot say leaves it, with the problem `unclear`, for the person to settle |
+| `on_hold` | Waiting for its social account, which needs reconnecting or was disconnected. Written from `publishing` when the network refuses the sign-in before writing anything, and from `scheduled` by a disconnect or when the account is marked. Nothing is sent while it waits | A reconnect, back to `scheduled` if its time is still ahead; otherwise the person schedules it again or moves it to drafts |
+| `canceled` | Moved back to drafts by the person. Written only from `scheduled`, `on_hold` or `failed`; nothing in the engine reads it, so a stale job finds nothing to claim | Final, or Undo within 60 seconds back to `scheduled` |
+
+Each attempt row has a phase: `preparing` (claimed, nothing sent), `sending` (the request may have left), `done`, `abandoned` (the sweeper took it back; it can no longer arm).
+
+1. `POST /api/drafts/:id/schedule {revision, publishAt}` (Schedule, below) copies the draft's words into a row with status `scheduled` and sends a job that starts at `publishAt`, both in one transaction (`inTransaction` in `packages/db`; the queue writes its job on the same connection). A post is never saved without its job. Jobs carry only the post ID and are keyed by lane: the post's social account (the account, for the test network), so one social account has one post going at a time.
 2. The worker (`worker.ts`) runs up to `PUBLISH_CONCURRENCY` posts at once (default 10), polling every second.
 3. `claimPost` (`publisher.ts`), one transaction: the post moves to `publishing` only if it is still `scheduled`, due by the database clock, past its `not_before` time, and `PUBLISHING_PAUSED` is not set; an attempt row is written in phase `preparing`. A duplicate job or a second worker finds nothing to claim.
-4. `sendClaimed` first prepares (for a social account: renews the sign-in when due, saves the post's key, marks links, builds the link preview; it never creates a post, so a failure there means nothing was sent). It then arms the attempt (`preparing` to `sending`, refused if the sweeper abandoned it), calls the network once (20-second timeout), logs the outcome, and records it with the post's new state in one transaction, retrying the write for up to 9 minutes.
-5. Outcomes: confirmed is `posted`; provably not sent (the connection never opened) goes back to `scheduled` with a back-off and a fresh job; a definite refusal is `failed`; anything unclear (timeout after connecting, reset, a server error) is `unconfirmed` with a check job. Two more since 22 Nov, both answered by the network before it wrote anything: a refused sign-in puts the post `on_hold` until the person reconnects, and a limit sends it back to `scheduled` for the time the network named.
-6. `checkPost` reads the network by the post's key: found is `posted`, absent is `failed`; a network that cannot say leaves it `unconfirmed`; a read error throws and the queue retries it with growing waits.
-7. `sweep` (`sweeper.ts`, every 5 minutes, one run at a time): a claim that never armed within 10 minutes goes back to `scheduled`; a send with no outcome after 10 minutes becomes `unconfirmed`; a `scheduled` post more than 10 minutes late gets a fresh job; an `unconfirmed` post with no check in the last hour gets one.
+4. `sendClaimed` first prepares (for a social account: renews the sign-in when due, saves the post's key, marks links, builds the link preview; it never creates a post, so a failure there means nothing was sent). It then arms the attempt (`preparing` to `sending`, refused if the sweeper abandoned it), calls the network once (20-second timeout, no retry inside), logs the outcome, and records it with the post's new state in one transaction, retrying the write for up to 9 minutes.
+5. `checkPost` reads the network by the post's key: found is `posted`, absent is `failed`; a network that cannot say leaves it `unconfirmed`; a read error throws and the queue retries it with growing waits. A late success always wins over `failed`.
+6. `sweep` (`sweeper.ts`, every 5 minutes, one run at a time): a claim that never armed within 10 minutes goes back to `scheduled` (attempt `abandoned`); a send with no outcome after 10 minutes becomes `unconfirmed`; a `scheduled` post more than 10 minutes late gets a fresh job (the late drain; a duplicate job is harmless because of the claim); an `unconfirmed` post with no check in the last hour gets one.
 
-The publisher has one network, `networkRouter` (`networks/network-router.ts`). A post with a social account goes through that network's connector; a post with none goes to Builtiz's test network, as before: `fake-network.ts` in the same process, or `http-fake-network.ts`, which calls the load test's fake network server over HTTP when `FAKE_NETWORK_URL` is set.
+Outcomes of a try:
+
+| Outcome | When | Then |
+|---|---|---|
+| Posted | The network confirmed | `posted` |
+| Not sent | Provably before the request left: connect refused, name not found, connect timeout, or failed before writing | Back to `scheduled` with a back-off (1, 2, 5, 10, 20, 30, 60 minutes, then hourly) and a fresh job |
+| Rejected | A definite refusal (4xx other than 429) | `failed` |
+| Unknown | A timeout after sending, a reset, a 5xx, and a 429 from a network that does not say it refused before writing | `unconfirmed` and a check job |
+| Sign-in refused | The network refused the sign-in before writing anything. A pass that only ended is renewed and the post sent once more first | `on_hold`; the social account needs reconnecting |
+| Limited | The network refused before writing anything and named a time | Back to `scheduled`, not before that time, with a fresh job |
+| Held by Builtiz | Builtiz's own account at the network cannot post (see "The shared base for more networks") | Stays `scheduled` until the retry time |
+
+The publisher has one network, `networkRouter` (`networks/network-router.ts`). A post with a social account goes through that network's connector; a post with none goes to Builtiz's test network, as before: `fake-network.ts` in the same process, or `http-fake-network.ts`, which calls the load test's fake network server over HTTP when `FAKE_NETWORK_URL` is set. The test network is in the worker's memory, so a restart forgets what it holds.
 
 ## Drafts
 
@@ -88,7 +113,7 @@ Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov:
 | `POST /api/posts/:id/restore` | Undo of Move to drafts, within 60 seconds, while its time is still ahead and the draft has no other post |
 | `PATCH /api/account {timeZone}` | The account's time zone. `GET /api/me` answers it as `timeZone` |
 
-A post answers its state in the glossary's words: `scheduled`, `posting`, `posted`, `checking`, `failed`, and `network: 'test'` until a social account is connected. `changed` is true when the draft's words differ from the post's. A draft answers its live post as `post` (or null). A draft with a live post is not in the Drafts list or its count, and cannot be deleted until it is moved to drafts.
+A post answers its state in the glossary's words: `scheduled`, `posting`, `posted`, `checking`, `failed`, and `network: 'test'` until a social account is connected. `changed` is true when the draft's words differ from the post's. Until 24 Nov a draft answered its one live post as `post`; since "One post to several accounts" it answers `posts`, every live post, oldest first. A draft with a live post is not in the Drafts list or its count, and cannot be deleted until it is moved to drafts.
 
 Rules, each with a test (`apps/api/test/posts.test.ts`, `migration-0004.test.ts`):
 
@@ -170,7 +195,7 @@ What the browser keeps of the Calendar belongs to the account: the ranges in mem
 
 ## Social accounts and networks
 
-Built 22 Nov 2026 (the Connect Bluesky slice), and LinkedIn on 23 Nov (the Connect LinkedIn slice). A person connects their Bluesky account with an app password, or their LinkedIn personal profile on LinkedIn's own sign-in page; Schedule and Post now then post there, through the engine above. The research, the contract and how to add a network: `docs/connectors.md`.
+Built 22 Nov 2026 (the Connect Bluesky slice), and LinkedIn on 23 Nov (the Connect LinkedIn slice). A person connects their Bluesky account with an app password, or their LinkedIn personal profile on LinkedIn's own sign-in page; Schedule and Post now then post there, through the engine above. How to add a network and the contract: `docs/connectors.md`; the research: `docs/connectors-research.md`.
 
 | Table or column | Holds |
 |---|---|
@@ -251,11 +276,18 @@ The engine changes the publishing lane in three places, said here as the API's r
 
 | Queue | Settings |
 |---|---|
-| `publish-post` | `singleton` per lane: the post's social account, or the account for the test network (24 Nov; was the account, so a slow LinkedIn send held back Bluesky); a run that throws or is lost runs again up to 3 times, 5, 10 and 20 s later (the claim makes a repeat harmless); 90 s heartbeat refreshed every 15 s, 5-minute hard limit through `job.signal` |
+| `publish-post` | `singleton` per lane: the post's social account, or the account for the test network (a unique index, so it holds with two workers; a slow LinkedIn send does not hold back Bluesky); a run that throws or is lost runs again up to 3 times, 5, 10 and 20 s later (the claim makes a repeat harmless; "not sent" does not use these, it schedules a fresh job with its back-off); 90 s heartbeat refreshed every 15 s, 5-minute hard limit (`expireInSeconds`) through `job.signal` |
 | `check-post` | Retries with growing waits up to an hour apart, about 6 hours in all |
 | `sweep` | Every 5 minutes, one at a time |
 
-`migrate.js` runs the Drizzle migrations and `installQueue` (pg-boss's tables, the queues and the sweep schedule). The API's queue client only sends; the worker's supervises, with 15-second supervise and monitor intervals, and stops gracefully within 80 seconds.
+| Setting | Value | Why |
+|---|---|---|
+| Supervise and monitor intervals | 15 s | A killed worker's job is freed in about 105 s (90 s heartbeat plus the interval), not 150 s |
+| Posts at once per worker | 10 (`PUBLISH_CONCURRENCY`) | The first baseline sent one a second |
+| Graceful stop | 80 s | Finishes sends inside the host's 90 s window |
+| Database pool | posts at once + 2; pg-boss 4 | The connection budget (next section) |
+
+The API only sends jobs: it neither migrates nor supervises the queue. `migrate.js` runs the Drizzle migrations and `installQueue` (pg-boss's tables, the queues and the sweep schedule). The worker's queue client supervises, with 15-second supervise and monitor intervals.
 
 On the host the API's pre-deploy step runs `migrate.js`, while the worker starts on its own. The worker waits (`startup.ts`) until every migration it ships is applied and the queue is installed, checking every 5 seconds for up to 15 minutes, so new worker code never runs against older tables. A database it cannot reach is not waited out: the host restarts the worker. While it waits it writes no heartbeat, so `/api/status` reports that posting has stopped.
 
@@ -358,7 +390,17 @@ The rules are plain code with tests (`lib/social-accounts.ts`, `social-account-c
 
 When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. Better Auth's routes are behind it too. It takes up to two values, so a rotation drops no request. A self-hosted copy may leave it unset; the limits on guessing then count by the connection's address, which is the web app's own when the web app sits in front.
 
-The web app's proxy is the route `apps/web/app/api/[[...path]]/route.ts`, and what it passes on is plain code with tests (`apps/web/lib/proxy-rules.ts`). Browsers call the web app's own address, so the cookie belongs to one site. The proxy passes on only: the four social accounts calls (the list, connect, disconnect, and moving test network posts), the drafts calls (with the list's search words and page mark), the posts calls (with the list's view, page mark and search words, or the Calendar's `from` and `to`; and the counts), `/api/account`, `/api/me`, `/api/sign-in-options`, `/api/setup`, `/api/password`, `/api/devices` (the list, and signing one device out), and the Better Auth calls this app uses, by name. Nothing else under `/api` can be reached through it. It passes the cookie, the `origin`, the browser's description of itself (for the devices list), the account a call is meant for (`x-builtiz-account`) and the caller's address (the one the outermost trusted proxy added to `x-forwarded-for`, never one the caller wrote; `TRUSTED_PROXY_HOPS` says how many proxies stand in front; the default is 0, which believes no address, and the hosted web app sets 1); it passes back only JSON answers, redirects and cookies; a call whose `origin` is another site is refused; a call that changes something must also carry the header `x-builtiz-client: web`, which a form on another site cannot add, and must not be marked cross-site by the browser; only JSON bodies are passed on. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set.
+The web app's proxy is the route `apps/web/app/api/[[...path]]/route.ts`, and what it passes on is plain code with tests (`apps/web/lib/proxy-rules.ts`, checked 27 Nov 2026). Browsers call the web app's own address, so the cookie belongs to one site. The proxy passes on only:
+
+- **Drafts:** the list (with `q` and `after`), create, one draft (read, change, delete), and the named calls `restore`, `schedule`, `schedule-check`, `cancel`, `update` and `social-accounts` (PUT).
+- **Posts:** the list (`view`, `after`, `q`, or the Calendar's `from` and `to`), `counts`, one post (read, change), and `update`, `cancel`, `restore` and `settle`.
+- **Social accounts:** the list; Connect and Reconnect by an app password (a network whose rules say `app-password`); for a network that signs in on its own page, `start` and the browser's return (`code`, `state`, `error`); Disconnect; and moving test network posts with its Undo.
+- **Saved choices:** the list, and one by id (save or replace, delete). **Link previews:** `GET` with the one `url`.
+- **Email me at launch:** `POST /api/early-access`, only while the privacy page exists (`emailListOpen()`).
+- **The account and the person:** `PATCH /api/account`, `/api/me`, `/api/sign-in-options`, `/api/setup`, `/api/password`, `/api/devices` (the list, and signing one device out).
+- **Better Auth:** the calls this app uses, by name (`SIGN_IN_POSTS`, `SIGN_IN_GETS`, the network `callback` and the `reset-password` link).
+
+Nothing else under `/api` can be reached through it. It passes the cookie, the `origin`, the browser's description of itself (for the devices list), the account a call is meant for (`x-builtiz-account`) and the caller's address (the one the outermost trusted proxy added to `x-forwarded-for`, never one the caller wrote; `TRUSTED_PROXY_HOPS` says how many proxies stand in front; the default is 0, which believes no address, and the hosted web app sets 1); it passes back only JSON answers, redirects and cookies; a call whose `origin` is another site is refused; a call that changes something must also carry the header `x-builtiz-client: web`, which a form on another site cannot add, and must not be marked cross-site by the browser; only JSON bodies are passed on. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set.
 
 ## Speed
 
@@ -376,42 +418,11 @@ The web app, from a production build (gzip): about 200 KB of JavaScript on any s
 
 ## Request bodies
 
-The API reads JSON and form bodies itself (`request-body.ts`, 100 KB at most), so a body it cannot read, or one that is too large, is answered with a Builtiz sentence in the usual shape, for every route.
+The API reads JSON bodies only (`request-body.ts`, 100 KB at most; a form is never taken for a body), so a body it cannot read, or one that is too large, is answered with a Builtiz sentence in the usual shape, for every route.
 
 ## Load test
 
 `apps/api/loadtest/` runs the compiled worker against real Postgres and an out-of-process fake network that keeps a ledger, with faults (`kill -9`, Postgres restart, dropped connections, two workers at once). Brief, targets and results: `docs/load-test.md`.
-
-## Known gaps
-
-- Better Auth's own routes answer refusals in Better Auth's words, with a code. The web app shows its own sentence for each code and never the library's text; a person reading those answers through an AI assistant would see the library's words. Ours replace them when AI assistants can sign in.
-- A refused sign-up is answered like a new one (so nobody learns which emails exist). So in `first-person`, a person whose 15 minutes ran out, who lost a race for the code, or whose code was replaced by a restart of the API, sees "check your email" and no email comes. Every start of the API with nobody on it writes a fresh code, so a code from an earlier start no longer works; with two API copies starting at once, both of their codes work.
-- In `first-person` on a copy that sends email, the copy closes when someone has confirmed their email or has ever been signed in. Until then the code can be used again, and using it removes any earlier try that was never confirmed and never signed in. So a mistyped email on the first try is not a dead end. One case is left: an owner who made their account before email was turned on, and whose every sign-in has since ended, no longer counts; the copy then offers set-up again to whoever can read the log. Sign in once after turning email on.
-- On a copy with `SIGNUPS=closed`, a sign-up by email is answered "check your email" like any other, and no email comes. The web app does not offer "Create account" there.
-- The origin rule matches one address, so a preview address of the web app, or `127.0.0.1` in place of `localhost`, cannot change anything.
-- Better Auth keeps the session token in `auth_sessions` as it is, not hashed. A copy of the database is a copy of every sign-in until those rows are deleted. Sign-in at the networks X and LinkedIn is wired but untried: no keys exist yet, and X gives an email only when its app asks for that permission.
-- In a browser that cannot keep anything, a sign-out in one tab cannot see text that is unsaved on another tab's screen, so that text is lost unasked. In an ordinary browser the sign-out stops and names the draft. In such a browser the "Sign in again" dialog says the text is only on this screen and offers the password only, since a network's sign-in leaves the page.
-- On a shared computer, text kept for one person whose sign-in ended stays in local storage after the next person signs in and out (a sign-out empties only the signed-in account's text). It goes after 30 days, or when the first person signs out there. Anyone with that computer and the browser's developer tools can read it until then. Emptying it at the next person's sign-out would delete the first person's work unasked; the choice is open.
-- Signing out with a sign-in that has already ended, and text unsaved, shows two questions at once (sign in again, and sign out and delete). Either works.
-- The limits on guessing count by address only. Limits per email (a wait that grows after wrong passwords) are not built, and `POST /api/setup` has no limit of its own (the code has about 70 bits, so guessing it is not practical).
-- No test signs in through a real or a stand-in network, so these are read from the library's code and not proven here: that the sign-up gate runs for a network sign-up, that a network joins an account only with a confirmed email, and Microsoft's confirmation. With no mail settings a Microsoft address is not confirmed by anyone. A draft row whose account is neither `local` nor a UUID would stop migration 0003; no copy has one.
-- A password reset on a copy with no mail settings needs a command, and none is written yet.
-- If a delete follows a save that did not land, the unsaved text stays in the browser for up to 30 days so Undo can bring it back.
-- Both draft tables have row-level security on with no policy, set by their migration. With no policy, only the role that owns the tables (the one that ran the migration) and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner today; no test covers another role yet. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit. A clean-up after a set time needs a decision on that time.
-- The web app's tests cover its plain code: the saving rules, the shared list, the list's age groups and arrow-key moves, what the proxy passes on, and the rules of signing in and out. The screens themselves, and the proxy's route file, were checked by hand in a browser and with `curl`.
-- The first migration was regenerated on 19 Nov, which is fine only because no database was deployed yet.
-- Bluesky has posted for a real account on the hosted copy since 23 Nov, but the live check of a used key has not been run yet. `pnpm --filter @builtiz/api run bluesky-live-check` (with `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`) runs the connector against a real account: it posts once with a chosen key, reads it back, sends the same key again, renews the sign-in and deletes the post, and prints pass or fail for each step. No automatic second send is switched on.
-- Images, Bluesky's own sign-in page, and results are not built. A post whose link preview image is over 1,000,000 bytes posts with a preview that has no image.
-- 30 days after a disconnect nothing is cleaned up and no email is sent; posts on hold stay until the person acts. A person's picture is read when they connect or reconnect, so a new picture on Bluesky shows only after the next reconnect. The reconnect email is sent without the post waiting for it, so a worker that stops at that moment can lose it; the banner still shows.
-- The limit of 10 connect tries in 5 minutes is kept in each API copy's memory, so two copies allow 20.
-- Mentions are looked up at post time, at most 10 a post. Bare addresses are marked as links only with a common ending (`.com`, `.dev`, `.io` and about 50 more); any address with `https://` is always marked.
-- Builtiz's test network, in the worker's own memory, forgets what it holds when the worker restarts, so a post left Checking across a restart ends Failed.
-- The Drafts list checks each draft for a live post as it walks; with thousands of posted drafts and few drafts left, a page reads many rows (2.4 ms with 1,456 read for 51 shown). A flag on the draft would fix that if it grows.
-- A post is put on hold only for its social account (needs reconnecting, disconnected). Other held reasons, the release job and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` simply stops claims.
-- A network that cannot check exactly (LinkedIn, and X when built) leaves a post `unconfirmed` with the problem `unclear` until the person answers "It's on LinkedIn" or "It's not there". A post the person never answers stays so; nothing reminds them yet beyond its "Needs you" badge.
-- If the connection freezes while a post is being scheduled, the API cannot know whether it was saved, and answers with an error. Sending Schedule again is safe: a draft has one live post per social account, and the second answer is the same posts.
-- Nothing calls `/api/status` yet: an uptime check with an alert is set up with hosting, and the app's "posting has stopped" banner and the container health check come with their own pieces.
-- The API's pg-boss client connects through the dedicated pooler in transaction mode and only sends jobs (working since 20 Nov).
 
 ## Hosts
 
@@ -476,3 +487,63 @@ Which branch deploys where (rules in `CLAUDE.md`, "Branches and deploys"):
 | `dev` deploys to app.builtiz.com (sign-ups off) and builtiz.com (public pages, open to everyone): a merge is live within minutes | `main` deploys there instead, through a release pull request |
 
 `render.yaml` sets no `branch`, so its services follow the branch the Render Blueprint is linked to: `dev` until launch, then `main`. Vercel's production branch moves the same way. CI runs on every pull request and on pushes to `dev` and `main`.
+
+## Known gaps
+
+Everything still open, by area. The date is when it was last confirmed true: 27 Nov 2026 where the code or a merged pull request was checked that day, 26 Nov where the 26 Nov docs audit read it. A closed gap is deleted, not struck through. The dated records (`docs/security.md`, `docs/load-test.md`, `docs/backup-and-restore.md`) point here for what is open.
+
+### Publishing and the engine
+
+- **The restore's settle step and the release job are not built** (26 Nov, confirmed 27 Nov). `PUBLISHING_PAUSED` is. A restore means settling posts by hand with SQL (`docs/backup-and-restore.md`). Bluesky and LinkedIn are live, so the gate "before the first real network connector" has passed unmet. Closes before sign-ups open, with the first hosted restore drill.
+- **A post is put on hold only for its social account** (needs reconnecting, disconnected) (27 Nov). Other held reasons and the late drain's spacing (one late post per account every 30 minutes) are not built: the sweeper re-queues late posts at once, and `PUBLISHING_PAUSED` only stops claims.
+- **A network that cannot check exactly** (LinkedIn, and X when built) leaves a post `unconfirmed` with the problem `unclear` until the person answers "It's on LinkedIn" or "It's not there" (26 Nov). Nothing reminds them beyond the "Needs you" badge.
+- **If the connection freezes while a post is being scheduled,** the API cannot know whether it was saved and answers with an error (26 Nov). Sending Schedule again is safe: a draft has one live post per social account.
+- **Builtiz's test network** keeps what it holds in the worker's memory, so a post left Checking across a worker restart ends Failed (26 Nov).
+- **The queue's jobs are fetched in the order they were created,** not the order they are due (`docs/load-test.md`, pg-boss facts, 19 Nov): in a backlog a post due earlier but scheduled later waits behind earlier-scheduled ones. Not seen to matter at 500 posts a minute.
+- **Not covered by the load test** (19 Nov): a slow database that still answers, lost packets, a freeze on the network's side, months of data (pg-boss keeps finished jobs 7 days), the API and web app under load, and clocks on different machines.
+- **The hosted copy has not had the load test repeated** (27 Nov): `burst`, `drop`, `overlap` and a 24-hour `soak` on the worker at Render, with the connection budget checked against the session pooler's 15-connection default and a deploy that runs two workers at once. Before sign-ups open.
+- **Nothing calls `/api/status` yet** (27 Nov): the uptime check with an alert (Better Stack's free plan, one monitor, email, every 3 minutes, decided 20 Nov) is set up with sign-ups, and the app's "posting has stopped" banner and the container health check come with their own pieces.
+
+### Networks and social accounts
+
+- **Bluesky's used-key answer is read from published server code, not tried** (27 Nov). Bluesky has posted for a real account on the hosted copy since 23 Nov, but `pnpm --filter @builtiz/api run bluesky-live-check` (with `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`) has not been run on the hosted API, and nothing is recorded in `docs/connectors.md`. No automatic second send is switched on before it.
+- **Images, Bluesky's own sign-in page, and results are not built** (27 Nov). A link preview image over 1,000,000 bytes posts with a preview that has no image.
+- **30 days after a disconnect nothing is cleaned up and no email is sent** (26 Nov); posts on hold stay until the person acts. A person's picture is read at connect and reconnect, so a new picture shows only after the next reconnect. The reconnect email is sent without the post waiting for it, so a worker that stops at that moment can lose it; the banner still shows.
+- **The limit of 10 connect tries in 5 minutes is kept in each API copy's memory** (27 Nov, `social-accounts.controller.ts`), so two copies allow 20.
+- **Mentions are looked up at post time,** at most 10 a post. Bare addresses are marked as links only with a common ending (`.com`, `.dev`, `.io` and about 50 more); any address with `https://` is always marked (26 Nov).
+- **Sign-in at the networks X and LinkedIn (as a way to sign in to Builtiz) is wired but untried** (26 Nov): no keys exist yet, and X gives an email only when its app asks for that permission.
+- **Rotate each network's sign-in secret before it ends** (26 Nov; Microsoft's lasts at most 2 years); the date goes in the password manager with the secret.
+
+### Sign-in and safety
+
+- **Better Auth's own routes answer refusals in its words, with a code** (26 Nov). The web app shows its own sentence for each code, but a person reading the answers through an AI assistant would see the library's words. Ours replace them when AI assistants can sign in.
+- **A refused sign-up is answered like a new one** (so nobody learns which emails exist). In `first-person`, a person whose 15 minutes ran out, who lost a race for the code, or whose code was replaced by an API restart sees "check your email" and no email comes. Every API start with nobody on it writes a fresh code; with two API copies starting at once, both codes work (26 Nov).
+- **In `first-person` on a copy that sends email,** the copy closes when someone has confirmed their email or has ever been signed in; until then the code can be used again and removes any earlier unconfirmed try. One case is left: an owner who made their account before email was turned on, and whose every sign-in has since ended, no longer counts, so the copy offers set-up again to whoever can read the log. Sign in once after turning email on (26 Nov).
+- **On a copy with `SIGNUPS=closed`,** a sign-up by email is answered "check your email" like any other, and no email comes; the web app does not offer "Create account" there (26 Nov).
+- **The origin rule matches one address,** so a preview address of the web app, or `127.0.0.1` in place of `localhost`, cannot change anything (26 Nov).
+- **Better Auth keeps the session token in `auth_sessions` unhashed** (the library has no option): a copy of the database is a copy of every sign-in until those rows are deleted (26 Nov).
+- **The limits on guessing count by address only** (26 Nov). A limit per email (a wait that grows after wrong passwords) is not built, and `POST /api/setup` has no limit of its own (the code has about 70 bits).
+- **No test signs in through a real or a stand-in network** (26 Nov), so these are read from the library's code, not proven: that the sign-up gate runs for a network sign-up, that a network joins an account only with a confirmed email, and Microsoft's confirmation. With no mail settings a Microsoft address is not confirmed by anyone. A draft row whose account is neither `local` nor a UUID would stop migration 0003; no copy has one.
+- **A password reset on a copy with no mail settings needs a command, and none is written** (27 Nov: no such file in `apps/api/src`).
+- **Keep Better Auth current** (26 Nov): it is pinned to one exact version and had about 40 security advisories in 2026. Read its advisories each month and raise the pin; at once for one that touches sign-in, sessions or the networks.
+- **Supabase's root certificate expires in April 2031** (26 Nov): replace `certs/supabase-ca.crt` before then, when Supabase publishes the next one.
+- **Before the repo goes public** (27 Nov: the Dockerfile still uses the tag `node:22-slim` and CI runs no image scanner): pin the Docker base image by digest and rebuild weekly; scan the image for known vulnerabilities in CI (a scanner needs approval first); turn on Dependabot alerts, CodeQL and secret-scanning push protection in the repo's settings. The one known development-only advisory (esbuild 0.18 under drizzle-kit) is left until drizzle-kit drops `@esbuild-kit`.
+
+### The browser
+
+- **Sign-out in a browser that cannot keep anything** cannot see text that is unsaved on another tab's screen, so that text is lost unasked. In an ordinary browser the sign-out stops and names the draft. In such a browser the "Sign in again" dialog says the text is only on this screen and offers the password only (26 Nov).
+- **On a shared computer,** text kept for one person whose sign-in ended stays in local storage after the next person signs in and out (a sign-out empties only the signed-in account's text). It goes after 30 days, or when the first person signs out there; anyone with developer tools can read it until then. Emptying it at the next person's sign-out would delete the first person's work unasked; the choice is open (26 Nov).
+- **Signing out with a sign-in that has already ended, and text unsaved,** shows two questions at once (sign in again, and sign out and delete). Either works (26 Nov).
+- **If a delete follows a save that did not land,** the unsaved text stays in the browser for up to 30 days so Undo can bring it back (26 Nov).
+- **The web app's tests cover its plain code** (27 Nov: no `.test.tsx` exists): the saving rules, the shared list, the list's age groups and arrow-key moves, what the proxy passes on, and the rules of signing in and out. The screens and the proxy's route file were checked by hand in a browser and with `curl`.
+
+### Data
+
+- **Both draft tables have row-level security on with no policy,** set by their migration (26 Nov). Only the role that owns the tables and a superuser can read or write them, so the app must connect as that role: as another role it would see an empty list and fail every save, with no clear message. Local, CI and the hosted copy all connect as the owner; no test covers another role. The three older tables get row-level security by hand on the hosted copy, not from a migration. A deleted draft's row and text are kept without limit; a clean-up after a set time needs a decision on that time.
+- **The Drafts list checks each draft for a live post as it walks** (26 Nov): with thousands of posted drafts and few drafts left, a page reads many rows (2.4 ms with 1,456 read for 51 shown). A flag on the draft would fix that if it grows. A search reads every draft of the account (`ILIKE`, 30 ms at 10,000); an account with far more needs a trigram index.
+- **`deleted_accounts` lives in the same database it protects** (26 Nov; `docs/backup-and-restore.md`). An in-place restore loses deletions made after the backup unless they are exported first, and losing the database loses them for good. Next: also append each deletion (account ID and time only) to a log outside it, such as the backup storage.
+
+### Backups
+
+- **Supabase's backups cannot be downloaded and live inside Supabase** (26 Nov): losing the project or the organization loses every backup. The nightly encrypted `pg_dump` outside Supabase is a launch gate, and its job needs approval first. Point-in-time recovery comes after launch; media files have no backup until media uploads are built.
+- **The hosted restore drill has not been run** (27 Nov). It runs once Supabase has a daily backup, and again before launch (`docs/backup-and-restore.md`); step 4, decrypting a stored sign-in with the production key, runs once network sign-ins exist.

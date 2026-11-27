@@ -457,7 +457,7 @@ export type CancelResult =
 
 /**
  * How long after a try was armed a late "posted" can still be recorded for it: the 5-minute hard limit of
- * a publish run plus the 9 minutes the outcome is retried (docs/publishing-core.md), rounded up.
+ * a publish run plus the 9 minutes the outcome is retried (docs/architecture.md, "How a post goes out"), rounded up.
  */
 const LATE_SUCCESS_MINUTES = 15;
 

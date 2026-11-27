@@ -1,6 +1,6 @@
 # Security pass
 
-As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dependencies, secrets handling and the Docker image. Small fixes were made in the same pull request; the rest is listed with when it happens. The design it checks against is the v1 architecture's "Sign-in, tokens and security" section (approved 19 Nov).
+As of 27 Nov 2026 (open items moved out; the checks below are as of 19 to 22 Nov). A pass over what exists today: the code, CI and its logs, dependencies, secrets handling and the Docker image. Small fixes were made in the same pull request; the rest is listed with when it happens. The design it checks against is the v1 architecture's "Sign-in, tokens and security" section (approved 19 Nov).
 
 > A dated record. What is true now is in `docs/architecture.md`; what is still open is in its "Known gaps" and on the Task Board.
 
@@ -26,23 +26,16 @@ As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dep
 | Input | `POST /api/drafts/:id/schedule`, `/api/posts` (Schedule and approve) | Words checked against the draft revision the person saw (1 to 280 characters), times parsed strictly and kept between 1 minute and a year ahead, IDs parsed as UUIDs, every query names the account, queries parameterized, 100 KB body limit, no CORS | None needed |
 | Errors | API | A server error answers with a fixed message and no stack trace | None needed |
 
-## Waits for hosting or a later feature
+## Done since this pass
 
-| Item | When |
+Every item of this pass that was still open is now in `docs/architecture.md`, "Known gaps" (image pinning and scanning, repository settings, the certificate date, secret rotation, Better Auth advisories, limits per email, the password reset command, the uptime check). Done:
+
+| Item | What |
 | --- | --- |
-| Pin the Docker base image by digest and rebuild weekly | Before the repo goes public (v1 polish in the architecture) |
-| Scan the Docker image for known vulnerabilities in CI | Same; needs a scanner approved first |
-| Dependabot alerts, CodeQL, secret scanning push protection | Repo settings, before the repo goes public; secret scanning is free once it is public |
-| The proxy secret: set the same value on the web app proxy and in `PROXY_SECRETS` on the API host, from 1Password | When the hosted copy is set up |
-| Supabase's certificate expires in April 2031 | Replace `certs/supabase-ca.crt` before then, when Supabase publishes the next one |
 | Stored sign-ins of social accounts | Done 22 Nov with the first connector: encrypted with AES-256-GCM, bound to their row, keys in `TOKEN_KEYS` (set it on the API and the worker from 1Password; without it social accounts are off). A test looks for the app password and every pass in the log and the tables. There is no general log redactor. By convention a connector does not log, and the code that holds a sign-in logs only a problem's name and the network's own answer cut to one line; the test above is what checks it |
 | Calls to addresses that come from outside (a handle's server, a link in a post) | Done 22 Nov: one guarded client refuses private, local and reserved addresses, plain http and odd ports, and connects to the address it checked (`apps/api/src/networks/guarded-http.ts`, with tests) |
 | A person's picture | The address comes from the person's own Bluesky server, so it can name any https host. The browser loads it with no referrer, which still shows that host the viewer's address and when they looked. Only https addresses with no space, quote, angle bracket or control character are kept |
 | Replacing a `TOKEN_KEYS` key | Put the new key first and keep the old one after it, on the API and the worker; run `pnpm --filter @builtiz/api run rekey`, which stores every sign-in again under the newest key and prints counts only; when it reports nothing unreadable, remove the old key |
-| Limits per email on wrong passwords; a command to reset a password on a copy with no mail; our own words on the sign-in library's refusals | With the sign-in screens and the first AI assistant sign-in |
-| Keep Better Auth current: it is pinned to one exact version and had about 40 security advisories in 2026 | Read its advisories each month and raise the pin; at once for one that touches sign-in, sessions or the networks |
-| Rotate each network's sign-in secret (Microsoft's lasts at most 2 years) | Before each expires; the date goes in the password manager with the secret |
-| An uptime check with an alert on `/api/status` (built 20 Nov: it fails when the worker stops, a post is 10 minutes late or the sweeper is late) | Better Stack's free plan (decided 20 Nov): one monitor, email alerts, every 3 minutes |
 
 ## Sign-in pass
 

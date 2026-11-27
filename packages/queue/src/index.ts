@@ -2,7 +2,7 @@
  * The only module that knows which queue library Builtiz uses.
  * Everything else calls these functions, so the queue can move off the
  * main database later (or to another library) without touching callers.
- * Settings and why: docs/publishing-core.md.
+ * Settings and why: docs/architecture.md, "How a post goes out".
  */
 import { PgBoss, type ConstructorOptions, type Job } from 'pg-boss';
 
