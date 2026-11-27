@@ -573,6 +573,22 @@ describe('one account per post', () => {
     await handle.db.update(posts).set({ status: 'failed', problem: null }).where(eq(posts.socialAccountId, first.id));
     expectStatus(await person.agent.put(`/api/drafts/${made.id}/social-accounts`).send({ socialAccountIds: [second.id, mastodon.id] }), 200);
   });
+
+  it('refuses the Undo of a take-off when the other X account took the post meanwhile', async () => {
+    const person = await api.person();
+    const first = await insertAccount(person.accountId, 'x', 'maya');
+    const second = await insertAccount(person.accountId, 'x', 'maya_two');
+    const made = await draft(person, 'Same words');
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at, socialAccountIds: [first.id] }), 201);
+    const [taken] = await handle.db.select().from(posts).where(eq(posts.socialAccountId, first.id));
+    expectStatus(await person.agent.post(`/api/posts/${taken!.id}/cancel`), 200);
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at, socialAccountIds: [second.id] }), 201);
+    const undo = expectStatus(await person.agent.post(`/api/posts/${taken!.id}/restore`), 400);
+    expect(undo.body.message).toBe('X takes one account per post. The post was not scheduled again. Open its draft and schedule it.');
+    const [still] = await handle.db.select().from(posts).where(eq(posts.id, taken!.id));
+    expect(still!.status).toBe('canceled');
+  });
 });
 
 describe('the engine, for what the three networks need', () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import type { SocialAccount } from '@builtiz/contracts';
+import type { Post, SocialAccount } from '@builtiz/contracts';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { chooseSocialAccounts } from './drafts-api';
 import { chosenAccountsSaved, type Snapshot } from './draft-saver';
@@ -18,13 +18,13 @@ import type { SocialAccountsState } from './social-accounts-store';
  * after the presses stop, bound to the account the draft was opened for), the set chosen last in this browser, and
  * the social accounts in memory. The chips only show `chosen`.
  */
-export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phase' | 'exists' | 'id' | 'socialAccountIds' | 'posts'>, social: SocialAccountsState): { choice: AccountChoice; chosen: string[]; accounts: SocialAccount[] } {
+export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phase' | 'exists' | 'id' | 'socialAccountIds'>, social: SocialAccountsState, readPosts: () => readonly Post[]): { choice: AccountChoice; chosen: string[]; accounts: SocialAccount[] } {
   /** The accounts as last read, for the names a message says. */
   const named = useRef(social.accounts);
   named.current = social.accounts;
-  /** The draft's posts as last read: an account holding one keeps its place on a network that takes one per post (X). */
-  const posts = useRef(draft.posts);
-  posts.current = draft.posts;
+  /** The draft's posts as they are now (a take-off changes them and the set in one go): an account holding one keeps its place on a network that takes one per post (X). */
+  const posts = useRef(readPosts);
+  posts.current = readPosts;
   const [choice] = useState(() =>
     createAccountChoice({
       send: async (draftId, ids) => {
@@ -47,14 +47,14 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
         };
         say(onePerPostWords(network, nameOf(kept), off.map(nameOf).join(', ')), { tone: 'news' });
       },
-      held: () => heldAccounts(posts.current),
+      held: () => heldAccounts(posts.current()),
       // An X account holds this post: the other one is not chosen, and the screen says why and what to do.
       refused: ({ network, held, asked }) => {
         const nameOf = (id: string) => {
           const account = named.current.find((one) => one.id === id);
           return account ? shownName(account) : 'the other account';
         };
-        const state = posts.current.find((post) => post.socialAccount?.id === held && post.state !== 'failed')?.state ?? 'scheduled';
+        const state = posts.current().find((post) => post.socialAccount?.id === held && post.state !== 'failed')?.state ?? 'scheduled';
         say(heldOnePerPostWords(network, asked.map(nameOf).join(', '), nameOf(held), state), { tone: 'news' });
       },
     }),

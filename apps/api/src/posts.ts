@@ -530,15 +530,24 @@ export async function restore(
 ): Promise<RestoreResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<RestoreResult> => {
     const [canceled] = await tx
-      .select({ draftId: posts.draftId, socialAccountId: posts.socialAccountId, publishAt: posts.publishAt, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})`, ahead: sql<boolean>`${posts.publishAt} > now() + interval '1 second'` })
+      .select({ draftId: posts.draftId, socialAccountId: posts.socialAccountId, network: posts.network, publishAt: posts.publishAt, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})`, ahead: sql<boolean>`${posts.publishAt} > now() + interval '1 second'` })
       .from(posts)
       .innerJoin(drafts, and(eq(drafts.id, posts.draftId), isNull(drafts.deletedAt)))
       .where(and(ownPost(accountId, id), eq(posts.status, 'canceled')))
       .for('update', { of: drafts });
     if (!canceled) return (await readPost(tx, accountId, id)) ? { kind: 'too_late' } : { kind: 'not_found' };
     // Too late once the draft has a live post on the same place again (it was scheduled again meanwhile).
-    const again = (await readPostsOfDraft(tx, accountId, canceled.draftId)).some((post) => (post.socialAccount?.id ?? null) === canceled.socialAccountId);
+    const live = await readPostsOfDraft(tx, accountId, canceled.draftId);
+    const again = live.some((post) => (post.socialAccount?.id ?? null) === canceled.socialAccountId);
     if (!canceled.recent || again) return { kind: 'too_late' };
+    // One account per post (X): another account of the network took the post meanwhile.
+    if (canceled.socialAccountId && canceled.network in RULES) {
+      const twice = refuseTwoOnOne([
+        { id: canceled.socialAccountId, network: canceled.network as SocialNetwork },
+        ...live.flatMap((post) => (post.socialAccount && post.state !== 'failed' ? [{ id: post.socialAccount.id, network: post.socialAccount.network }] : [])),
+      ]);
+      if (twice) return { kind: 'refused', reason: twice.reason };
+    }
     // Its time may be close, but it must still be ahead: never post at a moment that has passed.
     if (!canceled.ahead) return { kind: 'refused', reason: 'That time has passed. Choose a later time.' };
     // A post whose social account is not connected comes back on hold, with no job: it waits for the reconnect, as before.

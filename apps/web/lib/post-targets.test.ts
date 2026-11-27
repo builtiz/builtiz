@@ -386,6 +386,39 @@ describe('one account per post (X)', () => {
     expect(heldOnePerPostWords('x', '@maya_two', '@maya_builds', 'posting')).toBe('X takes one account per post. @maya_builds is posting this now.');
   });
 
+  it('an X account whose post is on hold is locked, so a press takes that post off; other networks keep on hold unlocked', () => {
+    const posts = [
+      { state: 'on_hold', socialAccount: { id: 'x1' } },
+      { state: 'on_hold', socialAccount: { id: 'b1' } },
+    ];
+    const chips = chipStates(accounts, [], posts);
+    expect(chips.find((chip) => chip.account.id === 'x1')).toMatchObject({ pressed: true, locked: true, postState: 'on_hold' });
+    expect(chips.find((chip) => chip.account.id === 'b1')).toMatchObject({ pressed: false, locked: false, postState: null });
+    // A disconnected X account whose post waits on hold keeps its chip, so the post never hides.
+    const gone = chipStates([{ ...accounts[0]!, state: 'disconnected' as const }], [], posts);
+    expect(gone.map((chip) => chip.account.id)).toEqual(['x1']);
+  });
+
+  it('a set the API refuses is not sent again: the set shown goes back to the one the API holds', async () => {
+    let sends = 0;
+    const choice = createAccountChoice({
+      send: async () => {
+        sends += 1;
+        throw Object.assign(new Error('refused'), { status: 400 });
+      },
+      remember: () => undefined,
+      sendAfterMs: 0,
+      retryAfterMs: [0, 0, 0],
+    });
+    choice.open({ draftId: 'd1', saved: ['b1'], last: [], accounts });
+    choice.toggle('b2');
+    await choice.flush();
+    await vi.runAllTimersAsync();
+    expect(sends).toBe(1);
+    expect(choice.chosen()).toEqual(['b1']);
+    expect(choice.unsent()).toBe(false);
+  });
+
   it('an account holds X while its post is not failed or canceled, as Schedule counts it', () => {
     const posts = [
       { state: 'scheduled', socialAccount: { id: 'a' } },

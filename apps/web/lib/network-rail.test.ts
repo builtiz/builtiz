@@ -330,6 +330,10 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(allNone(['li'], marks).all).toBe(true);
     expect(chooseAll(['li'], marks)).toEqual(['li', 'big', 'small']);
     expect(chooseOnly(['li'], marks, 'x', {}).chosen.filter((id) => id.startsWith('x'))).toEqual([]);
+    // On hold (its account to reconnect): still X's one account for this post.
+    const held = rail(['li'], 'hi', {}, [{ state: 'on_hold' as never, socialAccount: { id: 'x1' } }], MANY);
+    expect(chooseAll(['li'], held).filter((id) => id.startsWith('x'))).toEqual([]);
+    expect(pressNetwork(['li'], held, 'x', {}).held).toBe(true);
     // Every other account on: All has nothing left to add.
     const full = rail(['li', 'big', 'small'], 'hi', {}, posts, MANY);
     expect(allNone(['li', 'big', 'small'], full).all).toBe(false);
