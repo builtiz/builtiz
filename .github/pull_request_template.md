@@ -22,6 +22,8 @@ Fill every section and delete these comments. Rules: docs/public-repo.md.
 - [ ] `pnpm test`
 - [ ] `pnpm check:copy`. New or changed UI, email, API or MCP text follows `docs/ui-copy.md` (or: no text a person sees changed)
 
+- [ ] For a screen: the Mobbin screens studied, and how the result compares (or: no screen changed)
+
 <!-- Add any manual check with the exact command or steps, and what you saw. -->
 
 ## Live at merge
