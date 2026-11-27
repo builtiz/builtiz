@@ -225,14 +225,17 @@ describe('what each answer to a post means', () => {
     ['200 that is not a post', answer(200, { nothing: true }), { kind: 'unknown' }],
     ['200 whose link is not https: kept as no link', answer(200, { id: '2', url: 'javascript:alert(1)', uri: 'http://m.example/2' }), { kind: 'posted', externalId: '2', url: '' }],
     ['200 whose link is on another site: kept as no link', answer(200, { id: '3', url: 'https://phish.example/@a/3', uri: 'https://m.example.phish.example/3' }), { kind: 'posted', externalId: '3', url: '' }],
-    ['200 whose link is a bare top-level name above the server: kept as no link', answer(200, { id: '4', url: 'https://example/@a/4' }), { kind: 'posted', url: '' }],
+    ['200 whose link is on a domain above the server: kept as no link', answer(200, { id: '4', url: 'https://example/@a/4' }), { kind: 'posted', url: '' }],
     ['200 with only its uri on the server: the uri', answer(200, { id: '5', url: null, uri: 'https://m.example/users/a/statuses/5' }), { kind: 'posted', url: 'https://m.example/users/a/statuses/5' }],
   ])('%s', (_name, given, expected) => {
-    expect(mastodonOutcome(given, now, 'm.example')).toMatchObject(expected);
+    expect(mastodonOutcome(given, now, { server: 'm.example', domain: 'm.example' })).toMatchObject(expected);
   });
 
-  it('keeps a link on the domain the server lives under, as alias.example for ap.alias.example', () => {
-    expect(mastodonOutcome(answer(200, { id: '6', url: 'https://alias.example/@a/6' }), now, 'ap.alias.example')).toMatchObject({ kind: 'posted', url: 'https://alias.example/@a/6' });
+  it('keeps a link on the domain of the address, as alias.example for ap.alias.example, and no other domain above it', () => {
+    const own = { server: 'ap.alias.example', domain: 'alias.example' };
+    expect(mastodonOutcome(answer(200, { id: '6', url: 'https://alias.example/@a/6' }), now, own)).toMatchObject({ kind: 'posted', url: 'https://alias.example/@a/6' });
+    expect(mastodonOutcome(answer(200, { id: '7', url: 'https://example/@a/7' }), now, own)).toMatchObject({ kind: 'posted', url: '' });
+    expect(mastodonOutcome(answer(200, { id: '8', url: 'https://alias.example/@a/8' }), now, { server: 'ap.alias.example' })).toMatchObject({ kind: 'posted', url: '' });
   });
 
   it('a connection that never opened sent nothing; one cut after sending may have', async () => {
