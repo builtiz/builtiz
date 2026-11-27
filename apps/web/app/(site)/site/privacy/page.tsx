@@ -4,8 +4,8 @@ import { CONTACT_EMAIL, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@
 
 /**
  * The privacy policy (builtiz.com/privacy), drafted 26 Nov 2026 and checked line by line against the lists of Meta,
- * Google, X, LinkedIn, Paddle, GDPR Article 13 and the other privacy laws on the study's list (the 25 Nov decision: no lawyer, no personal
- * name). Every sentence says what Builtiz does today: a network's block shows only while it is live on the hosted
+ * Google, X, LinkedIn, Paddle, GDPR Article 13 and the other privacy laws on the study's list (the 25 Nov decision: no
+ * personal name). Every sentence says what Builtiz does today: a network's block shows only while it is live on the hosted
  * copy (lib/site-claims.ts). Paddle's lines (the reseller that handles payment details as its own controller, and
  * the billing records it keeps by law) join it in the pull request that turns `FEATURES.billing` on. Its text is read by the copy
  * check with the legal key, where the names of the services Builtiz runs on are allowed.
@@ -97,8 +97,8 @@ export default function PrivacyPage() {
           <H3>Logs</H3>
           <P>
             The services that run Builtiz keep logs of each request: its IP address, time and page. They help keep Builtiz working and safe. To
-            limit tries on the launch list, Builtiz keeps a scrambled form of your IP address. It deletes it with the first try on the list
-            after 2 hours.
+            limit sign-in tries and tries on the launch list, Builtiz keeps your IP address for a short time. The launch list keeps it
+            only in a scrambled form.
           </P>
 
           <H3>Cookies and your browser</H3>
@@ -161,7 +161,7 @@ export default function PrivacyPage() {
               ['Render', 'Runs the code that saves your work and posts for you', 'United States (Oregon)'],
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
-              ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States'],
+              ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
             ]}
           />
           <P>

@@ -8,14 +8,18 @@ import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
  * this by hand on each emailed request (docs/account-deletion.md).
  *
  * One transaction, in this order:
+ * 0. The person's row, then the account's row, are locked: a post, draft or social account added now waits, then
+ *    goes too. An address two people share in different capitals, or an account two people share, is refused.
  * 1. The account's posts are locked. A post the worker is sending (`publishing`) stops it: nothing is deleted and
  *    the command says to run it again, so a post is never deleted under a send. A claim the worker starts later
  *    waits on the lock, then finds no row, so nothing posts after the command says it is done.
- * 2. The stored network sign-ins are read, then every row is deleted: the account and what hangs on it (drafts,
+ * 2. The stored network sign-ins are read and locked (a refresh in progress is waited for). Without `TOKEN_KEYS`
+ *    they could not be ended at the network, so the command refuses, in the dry run too. Then every row is deleted: the account and what hangs on it (drafts,
  *    posts, social accounts and their sign-ins, saved choices, sign-in starts), its people with their devices,
  *    sign-in methods and waiting links, and the address on the launch list.
  * 3. The account's id and the time go in `deleted_accounts`, so a restore from an older backup deletes it again.
  * After the commit each network is asked to end its sign-in, as Disconnect does. Its answer changes nothing.
+ * A lock held past the transaction's lock timeout, or a deadlock, answers `busy`: nothing was deleted.
  *
  * Without `confirm` the same transaction runs, counts, and is rolled back: the dry run cannot differ from the
  * real one. The report counts rows by table and never names the person.
@@ -90,7 +94,11 @@ export async function deleteAgain(db: Database, networks: Networks, options: { c
         members.rows.map((row) => row.user_id),
         members.rows.map((row) => row.email),
       );
-    }).catch(() => undefined);
+    }).catch((error: unknown) => {
+      // Counted and named by its code only: the error's words can carry the account's addresses.
+      console.error(`[delete-account] Account ${accountId} failed: code ${codeOf(error) ?? 'none'}.`);
+      return undefined;
+    });
     if (!report) tally.failed += 1;
     else if (report.kind === 'deleted') tally.deleted += 1;
     else if (report.kind === 'busy') tally.busy += 1;

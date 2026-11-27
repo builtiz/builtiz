@@ -36,7 +36,8 @@ const TABLES: Record<string, string | null> = {
   early_access_signups: 'select count(*) from early_access_signups where email = $3',
   // Counted apart: the log of deletions holds the deleted account's id on purpose.
   deleted_accounts: null,
-  // A caller's tries, keyed by a hash of a network address, and expiring within hours. No account, no email.
+  // A caller's tries: `auth_rate_limits` keyed by the raw IP address and the sign-in page (the sign-in library's,
+  // deleted once its minute has passed), `early_access_limits` by an HMAC of the IP. Neither names an account or email.
   auth_rate_limits: null,
   early_access_limits: null,
   // Builtiz's own: when its background jobs ran, its app at each Mastodon server, and servers it holds posts for.
