@@ -6,10 +6,11 @@
  */
 
 import type { Connected, ConnectProblem, Post, PostSummary, SocialAccount } from '@builtiz/contracts';
-import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { countText, overLimit, RULES, type CountFunction, type PostNetwork } from '@builtiz/connectors/rules';
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import { shownName } from './shown-name';
 import { timeWords } from './schedule-times';
+import { possessive } from './possessive';
 
 // The banner's words and the addresses of the connect form live in a small module of their own, which the frame
 // of every screen loads (lib/connect-form.ts).
@@ -77,9 +78,9 @@ export function emptiesPassword(problem: FormProblem): boolean {
  */
 export function disconnectTip(network: PostNetwork): string {
   const name = RULES[network].name;
-  if (network === 'linkedin') return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${name}'s settings, then "Data privacy", then "Permitted services".`;
+  if (network === 'linkedin') return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${possessive(name)} settings, then "Data privacy", then "Permitted services".`;
   if (RULES[network].signIn === 'app-password') return 'If you only need a new app password, use Reconnect.';
-  return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, look for the apps you allowed in ${name}'s settings.`;
+  return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, look for the apps you allowed in ${possessive(name)} settings.`;
 }
 
 /** The one sentence pair for a social account its network blocks, the same on every screen. */
@@ -345,12 +346,45 @@ export interface TextCount {
 
 let segmenter: Intl.Segmenter | undefined;
 
-/** The count under the text, by the network's own rules, so the count a person sees is the one that is enforced. */
+/**
+ * For a network that counts with a function of its own (X's weights): the length, in the editor's units, of the
+ * longest start of `text` whose count fits `max`. It ends between characters as people see them, never inside a
+ * link the count names. Outside links a count only grows as words are added, so the place is found by halving: a
+ * few dozen counts, however long the text or the limit.
+ */
+export function fittingLength(text: string, max: number, count: CountFunction): number {
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const links = count.links?.(text) ?? [];
+  const ends = [0];
+  let next = 0;
+  for (const { index, segment } of segmenter.segment(text)) {
+    const at = index + segment.length;
+    // Links come in order: one pointer walks them with the text.
+    while (next < links.length && links[next]!.end <= at) next += 1;
+    const link = links[next];
+    if (!link || at <= link.start) ends.push(at);
+  }
+  let low = 0;
+  let high = ends.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (count(text.slice(0, ends[middle])) <= max) low = middle;
+    else high = middle - 1;
+  }
+  return ends[low]!;
+}
+
+/**
+ * The count under the text, by the network's own rules, so the count a person sees is the one that is enforced. A
+ * network with a count of its own marks from the longest start that fits (`fittingLength`).
+ */
 export function textCount(network: PostNetwork, text: string, textMax?: number | null): TextCount {
   const { count } = RULES[network].text;
   const max = textMax ?? RULES[network].text.max;
   const used = countText(network, text);
   const over = overLimit(network, text, max);
+  // A count of the network's own: the mark starts where the longest start that fits ends.
+  if (typeof count === 'function') return { used, max, over, markFrom: used <= max ? text.length + (max - used) : fittingLength(text, max, count) };
   // Plain text counts the same in every unit: the editor marks from the limit itself.
   if (used === text.length) return { used, max, over, markFrom: max };
   // Under the limit: the mark sits as many characters past the end as are left.

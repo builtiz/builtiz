@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectors, countText, NETWORKS, overLimit, RULES, textMaxOf, type NetworkRules } from '../src/index.js';
+import { connectors, countText, NETWORKS, notBuiltConnector, overLimit, RULES, textMaxOf, type NetworkRules } from '../src/index.js';
 import { addressNetworkConnector, startAddressNetwork } from '../src/testing/index.js';
 
 describe('the rules of the three networks the shared base adds', () => {
@@ -33,13 +33,20 @@ describe('the rules of the three networks the shared base adds', () => {
     }
   });
 
-  it('the three are stubs until their own pull requests, and say so', () => {
+  it('a network not built yet says so, and nothing can reach a network through it', async () => {
+    // Named by no network: a network's own pull request never edits this test.
     const all = connectors();
-    expect(all.x.notBuilt).toBe(true);
-    expect(all.mastodon.notBuilt).toBe(true);
-    expect(all.threads.notBuilt).toBe(true);
-    expect(all.bluesky.notBuilt).toBeUndefined();
-    expect(all.linkedin.notBuilt).toBeUndefined();
+    for (const network of NETWORKS) {
+      const connector = all[network];
+      expect([true, undefined], network).toContain(connector.notBuilt);
+      if (connector.notBuilt) {
+        expect(() => connector.newPostKey(), network).toThrow(/is not built yet/);
+        await expect(connector.publish({} as never, {}, 'key'), network).rejects.toThrow(/not built/);
+      }
+    }
+    const stub = notBuiltConnector(NETWORKS[0], { ...RULES[NETWORKS[0]], name: 'A made-up network' });
+    expect(stub.notBuilt).toBe(true);
+    expect(() => stub.newPostKey()).toThrow('A made-up network is not built yet.');
   });
 });
 

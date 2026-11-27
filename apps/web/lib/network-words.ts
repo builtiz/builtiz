@@ -11,7 +11,7 @@
 
 import type { DraftVersions, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { countText, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
-import { textCount } from './social-accounts';
+import { fittingLength, textCount } from './social-accounts';
 import { shownName } from './shown-name';
 
 type Words = { text: string; versions: DraftVersions };
@@ -180,8 +180,11 @@ export function previewOf(network: PostNetwork, words: string, textMax?: number 
   const characters = charactersOf(network, words);
   const max = textMax ?? RULES[network].text.max;
   const fold = RULES[network].preview?.fold;
-  const kept = characters.slice(0, max);
-  const cut = characters.length > max ? characters.slice(max).join('') : null;
+  const { count } = RULES[network].text;
+  // A count of the network's own (X's weights): cut where the longest start that fits ends.
+  const fits = typeof count === 'function' ? (count(words) <= max ? words.length : fittingLength(words, max, count)) : null;
+  const kept = fits === null ? characters.slice(0, max) : charactersOf(network, words.slice(0, fits));
+  const cut = fits === null ? (characters.length > max ? characters.slice(max).join('') : null) : fits < words.length ? words.slice(fits) : null;
   if (fold === undefined || kept.length <= fold) return { shown: kept.join(''), folded: false, cut };
   let at = fold;
   // Fold at the last space before the mark, when one is close, so no word is split.

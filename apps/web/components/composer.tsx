@@ -174,7 +174,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // Where the post goes: one chip per social account, and the set chosen for this draft (lib/post-targets.ts).
   const social = useSocialAccounts();
   const ready = social.status === 'ready';
-  const targets = usePostTargets(owner, draft, social);
+  const targets = usePostTargets(owner, draft, social, () => saver.snapshot().posts);
   // A network that counts an account's posts before Schedule (X): the API is asked once typing stops, and an account
   // past its allowance or its day's posts is left out with the reason; one within it says what the post uses.
   const toCheck = useMemo(
@@ -274,10 +274,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // Nothing changed (a network on only through its posts): no message, nothing to undo.
       if (next.length === before.length && next.every((id, index) => id === before[index])) return;
       targets.choice.set(next);
-      if (!message) return;
-      say(message, { tone: 'done', id: railToast, undo: () => targets.choice.set(before) });
+      // X takes one account per post: an account holding this post may keep the set from being what was asked.
+      const applied = targets.choice.chosen();
+      if (applied.length === before.length && applied.every((id, index) => id === before[index])) return;
+      const changed = applied.length !== next.length || applied.some((id, index) => id !== next[index]);
+      const said = changed ? (applied.length === 0 ? GOES_NOWHERE : nowGoesTo(lineFor(applied))) : message;
+      if (!said) return;
+      say(said, { tone: 'done', id: railToast, undo: () => targets.choice.set(before) });
     },
-    [railToast, targets.choice],
+    [lineFor, railToast, targets.choice],
   );
   /** Saved choices and "Last post": chips under the count, "Save this choice" beside All and None. */
   const savedChoices = useSavedChoiceRail({ accounts: social.accounts, chosen: targets.chosen, ready, choose: chooseWithUndo, lineFor });

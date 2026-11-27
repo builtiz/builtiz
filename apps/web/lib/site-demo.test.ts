@@ -1,5 +1,7 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
+// The connectors' own source, read in the test only: the page itself never loads them.
+import { connectors } from '../../../packages/connectors/src/index.ts';
 import { BUILT_NOT_OPEN, DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
 import { HOSTED_NETWORKS } from './site-claims';
 
@@ -14,9 +16,21 @@ describe('demoNetworks', () => {
     expect(shown.map((one) => one.name)).toEqual(shown.map((one) => RULES[one.network].name));
   });
 
-  it('does not say X, Mastodon or Threads is built while their connectors are not', () => {
+  it('never shows a network whose connector is not built, whether it is claimed live or listed as built', () => {
+    // The connectors themselves say which are stubs: the page can never call one built, whatever the claims say.
+    const all = connectors();
+    for (const network of NETWORKS) {
+      if (HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network)) expect(all[network].notBuilt, network).toBeUndefined();
+    }
+    for (const one of demoNetworks()) expect(all[one.network].notBuilt, one.network).toBeUndefined();
+  });
+
+  it('never shows a network that is neither live nor built, so the page never calls a stub built', () => {
+    // Named by no network: a network's own pull request only adds itself to BUILT_NOT_OPEN.
     const shown = demoNetworks().map((one) => one.network);
-    for (const network of ['x', 'mastodon', 'threads'] as const) expect(shown).not.toContain(network);
+    for (const network of NETWORKS) {
+      if (HOSTED_NETWORKS[network] !== 'live' && !BUILT_NOT_OPEN.has(network)) expect(shown, network).not.toContain(network);
+    }
   });
 
   it('has a sample account for every network it shows', () => {

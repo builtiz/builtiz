@@ -227,6 +227,8 @@ export type ScheduleCheck =
 /** What a check before Schedule is given: the account, the words, and the account's posts from a time on. */
 export interface ScheduleInput {
   account: NetworkAccount;
+  /** When the account was connected to Builtiz (again, after a disconnect): a count may be smaller in its first days (X: 10 a day for 7 days). */
+  connectedAt: Date;
   text: string;
   /** When the post would go. */
   publishAt: Date;

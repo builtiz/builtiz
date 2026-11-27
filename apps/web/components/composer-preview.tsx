@@ -11,6 +11,7 @@ import type { RailNetwork } from '../lib/network-rail';
 import { shownName } from '../lib/shown-name';
 import { NetworkIcon } from './network-mark';
 import { previewFor, type PreviewItem } from './previews';
+import { possessive } from '../lib/possessive';
 
 export type { PreviewItem } from './previews';
 
@@ -179,7 +180,7 @@ export function PostPreviews({
               {frame === 'phone' ? <div aria-hidden="true" className="mx-auto mb-2 h-1 w-12 rounded-full bg-accent" /> : null}
               <Preview item={first(current.network)} extra={extra?.(current.network)} />
             </div>
-            <p className="mt-4 text-xs text-muted-foreground">{`This looks close to ${RULES[current.network].name}. It is not ${RULES[current.network].name}'s own screen.`}</p>
+            <p className="mt-4 text-xs text-muted-foreground">{`This looks close to ${RULES[current.network].name}. It is not ${possessive(RULES[current.network].name)} own screen.`}</p>
           </div>
         )}
       </div>

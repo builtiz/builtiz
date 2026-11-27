@@ -79,17 +79,50 @@ export interface Replaced {
   off: string[];
 }
 
+/** A network where an account holds a post of this draft, so the other accounts asked for it were not chosen. */
+export interface Refused {
+  network: SocialNetwork;
+  /** The account whose post holds the network. */
+  held: string;
+  /** The accounts asked for and not chosen. */
+  asked: string[];
+}
+
 /**
- * A network that takes one account per post (X): of its accounts in `next`, only one stays, the one just chosen
- * (not in `before`), else the newest. Answers the set and each network where an account was replaced.
+ * The accounts that hold a post of this draft on a network that takes one account per post: any post not failed
+ * and not canceled (waiting, on hold, posting, posted), as Schedule counts them (posts.ts, `refuseTwoOnOne`).
  */
-export function keepOnePerPost(next: readonly string[], before: readonly string[], accounts: readonly Choosable[]): { ids: string[]; replaced: Replaced[] } {
+export function heldAccounts(posts: ReadonlyArray<{ state: string; socialAccount: { id: string } | null }>): string[] {
+  return posts.flatMap((post) => (post.socialAccount && post.state !== 'failed' && post.state !== 'canceled' ? [post.socialAccount.id] : []));
+}
+
+/**
+ * A network that takes one account per post (X): of its accounts in `next`, only one stays. An account holding a
+ * post of this draft (`held`) always stays, chosen or not, and the others asked for are refused, since its post
+ * stays too. Else the one just chosen (not in `before`) stays, else the newest. Answers the set, each network where
+ * an account was replaced, and each where one was refused.
+ */
+export function keepOnePerPost(
+  next: readonly string[],
+  before: readonly string[],
+  accounts: readonly Choosable[],
+  held: readonly string[] = [],
+): { ids: string[]; replaced: Replaced[]; refused: Refused[] } {
   const networkOf = (id: string) => accounts.find((account) => account.id === id)?.network;
   const replaced: Replaced[] = [];
+  const refused: Refused[] = [];
   let ids = [...next];
-  for (const network of new Set(ids.map(networkOf))) {
+  for (const network of new Set([...ids, ...held].map(networkOf))) {
     if (!network || !RULES[network].onePerPost) continue;
     const mine = ids.filter((id) => networkOf(id) === network);
+    const holder = held.find((id) => networkOf(id) === network);
+    if (holder) {
+      ids = ids.filter((id) => networkOf(id) !== network || id === holder);
+      // Said only for an account just asked for: one already in the set before is not news.
+      const asked = mine.filter((id) => id !== holder && !before.includes(id));
+      if (asked.length > 0) refused.push({ network, held: holder, asked });
+      continue;
+    }
     if (mine.length < 2) continue;
     const keep = [...mine].reverse().find((id) => !before.includes(id)) ?? mine.at(-1)!;
     ids = ids.filter((id) => networkOf(id) !== network || id === keep);
@@ -97,12 +130,20 @@ export function keepOnePerPost(next: readonly string[], before: readonly string[
     const off = mine.filter((id) => id !== keep && before.includes(id));
     if (off.length > 0) replaced.push({ network, kept: keep, off });
   }
-  return { ids, replaced };
+  return { ids, replaced, refused };
 }
 
 /** Said when a second account on such a network replaced the first: which one the post goes to now, and which not. */
 export function onePerPostWords(network: SocialNetwork, kept: string, off: string): string {
   return `${RULES[network].name} takes one account per post. This post now goes to ${kept}, not ${off}.`;
+}
+
+/** Said when another account on such a network was not chosen because one holds this post: by the state of its post. */
+export function heldOnePerPostWords(network: SocialNetwork, asked: string, held: string, state: string): string {
+  const { name } = RULES[network];
+  if (state === 'scheduled' || state === 'on_hold') return `${name} takes one account per post. To post as ${asked}, first take this post off ${held}.`;
+  if (state === 'posted') return `${name} takes one account per post. This post is already on ${name} as ${held}.`;
+  return `${name} takes one account per post. ${held} is posting this now.`;
 }
 
 /** The set after a chip is pressed: added at the end (the newest choice), or taken away. */
@@ -121,6 +162,10 @@ export interface ChoiceDeps {
   retryAfterMs?: number[];
   /** Told when a choice replaced an account on a network that takes one per post (X), so the screen says so. */
   replaced?: (replaced: Replaced) => void;
+  /** The accounts holding a post of this draft (`heldAccounts`), read at each choice: their network keeps them. */
+  held?: () => readonly string[];
+  /** Told when another account of such a network was not chosen, because one holds this post. */
+  refused?: (refused: Refused) => void;
 }
 
 export interface AccountChoice {
@@ -179,12 +224,19 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
     const id = draftId as string;
     const ids = [...chosen];
     running = (async () => {
+      let refused = false;
       try {
         await deps.send(id, ids);
         if (draftId === id) held = ids;
         retries = 0;
-      } catch {
-        const wait = retryAfterMs[retries];
+      } catch (error) {
+        // Refused (400): the same set would be refused again. The set shown goes back to the one the API holds.
+        refused = (error as { status?: unknown } | null)?.status === 400;
+        if (refused) {
+          if (draftId === id && held) chosen = [...held];
+          retries = 0;
+        }
+        const wait = refused ? undefined : retryAfterMs[retries];
         if (wait !== undefined) {
           retries += 1;
           later(wait);
@@ -194,13 +246,15 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
       }
       tell();
       // Presses made during the send go in the next one.
-      if (draftId === id && waiting() && retries === 0) return send();
+      if (!refused && draftId === id && waiting() && retries === 0) return send();
     })();
     return running;
   }
 
   function choose(asked: string[], remember = true): void {
-    const { ids: next, replaced } = keepOnePerPost(asked, chosen, known);
+    const { ids: next, replaced, refused } = keepOnePerPost(asked, chosen, known, deps.held?.() ?? []);
+    for (const one of refused) deps.refused?.(one);
+    if (sameSet(next, chosen)) return;
     chosen = next;
     for (const one of replaced) deps.replaced?.(one);
     // An empty set is never remembered: the next new draft starts where the person last chose something.
@@ -224,7 +278,7 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
       known = input.accounts;
       held = input.saved === null ? null : [...input.saved];
       // A draft never starts on two accounts of a network that takes one per post (X): the newest stays.
-      chosen = keepOnePerPost(startingChoice(input), [], known).ids;
+      chosen = keepOnePerPost(startingChoice(input), [], known, deps.held?.() ?? []).ids;
       retries = 0;
       tell();
     },
@@ -268,7 +322,7 @@ export interface ChipState<T> {
   postState: string | null;
 }
 
-type ChipAccount = Pick<SocialAccount, 'id' | 'state'>;
+type ChipAccount = Pick<SocialAccount, 'id' | 'state'> & { network?: SocialNetwork };
 type ChipPost = { state: string; socialAccount: { id: string } | null };
 
 /** A post that waits for its time or went out; a failed one or one on hold is scheduled again by the next press. */
@@ -281,7 +335,10 @@ const livePost = (post: ChipPost) => post.state !== 'failed' && post.state !== '
 export function chipStates<T extends ChipAccount>(accounts: readonly T[], chosen: readonly string[], posts: readonly ChipPost[] = []): ChipState<T>[] {
   return accounts
     .map((account) => {
-      const live = posts.find((post) => post.socialAccount?.id === account.id && livePost(post));
+      // On a network that takes one account per post (X), a post on hold holds it too (as Schedule counts it): its
+      // chip is locked, so a press takes that post off with Undo and the other account can then be chosen.
+      const holds = (post: ChipPost) => livePost(post) || (post.state === 'on_hold' && !!account.network && !!RULES[account.network].onePerPost);
+      const live = posts.find((post) => post.socialAccount?.id === account.id && holds(post));
       return { account, pressed: !!live || chosen.includes(account.id), locked: !!live, postState: live?.state ?? null };
     })
     .filter(({ account, locked }) => locked || account.state !== 'disconnected');
