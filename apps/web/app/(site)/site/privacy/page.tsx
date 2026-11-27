@@ -4,7 +4,7 @@ import { CONTACT_EMAIL, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@
 
 /**
  * The privacy policy (builtiz.com/privacy), drafted 26 Nov 2026 and checked line by line against the lists of Meta,
- * Google, X, LinkedIn, Paddle, GDPR Article 13 and India's DPDP rules (the 25 Nov decision: no lawyer, no personal
+ * Google, X, LinkedIn, Paddle, GDPR Article 13 and the other privacy laws on the study's list (the 25 Nov decision: no lawyer, no personal
  * name). Every sentence says what Builtiz does today: a network's block shows only while it is live on the hosted
  * copy (lib/site-claims.ts). Paddle's lines (the reseller that handles payment details as its own controller, and
  * the billing records it keeps by law) join it in the pull request that turns `FEATURES.billing` on. Its text is read by the copy

@@ -3,8 +3,8 @@ import { A, LegalPage, List, P, type LegalSection } from '@/components/site/lega
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
 
 /**
- * The terms of service (builtiz.com/terms), drafted 26 Nov 2026 under the 25 Nov decisions: no personal name, Indian
- * law (the governing-law section is the only place the country is named), and Paddle's reseller lines only once
+ * The terms of service (builtiz.com/terms), drafted 26 Nov 2026 under the 25 Nov decisions: no personal name, the
+ * governing law (its section is the only place the country is named), and Paddle's reseller lines only once
  * plans can be paid for (`FEATURES.billing`). If Paddle's review asks for the legal name, it comes from a server
  * setting, never from the repo.
  */
