@@ -1,6 +1,6 @@
 'use client';
 
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import { useEffect, useState, type MouseEvent } from 'react';
 import { buttonVariants } from '@/components/ui/button';
 import { EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID } from './early-access-form';
@@ -45,7 +45,7 @@ export function LaunchButton() {
       onClick={go}
       className={cn(
         buttonVariants({ variant: quiet ? 'outline' : 'default', size: 'default' }),
-        'h-10 rounded-[10px] px-3.5 text-(length:--text-lead) font-semibold transition-colors duration-150 pointer-coarse:h-11 sm:px-4',
+        'h-10 rounded-[10px] px-3.5 text-lead font-semibold transition-colors duration-150 pointer-coarse:h-11 sm:px-4',
         quiet ? 'border-input-edge/60 bg-card text-foreground' : 'shadow-main',
       )}
     >

@@ -1,4 +1,4 @@
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 
 /**
  * Builtiz's name with its mark, the ink square with a "b", until the brand base brings a logo. One source for the

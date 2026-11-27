@@ -9,7 +9,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "cn-tables": "node --experimental-strip-types scripts/cn-tables.mjs"
   },
   "dependencies": {
     "@builtiz/connectors": "workspace:*",

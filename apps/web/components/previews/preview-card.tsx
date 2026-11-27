@@ -2,7 +2,7 @@
 
 import type { SocialAccount } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import type { ReactNode } from 'react';
 import { previewOf } from '../../lib/network-words';
 import { markedParts } from '../../lib/posted-text';

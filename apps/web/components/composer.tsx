@@ -1557,7 +1557,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
                   <QuietLink onClick={() => onUseShared(activeTab)}>Use the shared words again</QuietLink>
                 </p>
               ) : null}
-              <TabsContent value={activeTab} forceMount className="mt-5 text-base">
+              <TabsContent value={activeTab} forceMount className="mt-5">
                 {wordsField}
               </TabsContent>
             </Tabs>
