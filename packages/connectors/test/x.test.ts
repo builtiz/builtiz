@@ -167,6 +167,14 @@ describe('X sign-in', () => {
     expect(RULES.x).toMatchObject({ signIn: 'network-page', renewal: 'builtiz', check: 'words', onePerPost: true, checksBeforeSchedule: true });
   });
 
+  it('refuses a sign-in whose answer names no scopes, or lacks posting', async () => {
+    const answers = (token: unknown) => ctx((url) => (url.includes('/oauth2/token') ? answer(200, token) : answer(200, { data: { id: '1', username: 'maya' } })));
+    const finish = (token: unknown) => connector.finishConnect!({ code: 'c', returnTo: 'http://127.0.0.1:3551/r', codeVerifier: 'v' }, answers(token));
+    await expect(finish({ access_token: 'a', refresh_token: 'r', expires_in: 7200 })).rejects.toMatchObject({ problem: 'posting_not_allowed' });
+    await expect(finish({ access_token: 'a', refresh_token: 'r', expires_in: 7200, scope: 'tweet.read users.read offline.access' })).rejects.toMatchObject({ problem: 'posting_not_allowed' });
+    await expect(finish({ access_token: 'a', refresh_token: 'r', expires_in: 7200, scope: 'tweet.read tweet.write users.read offline.access' })).resolves.toMatchObject({ account: { networkAccountId: '1', handle: 'maya' } });
+  });
+
   it('renews before the 2 hours run out, and only a refresh token X no longer takes ends the sign-in', async () => {
     expect(connector.needsRefresh({ expiresAt: new Date(now.getTime() + 60 * 60_000).toISOString() }, now)).toBe(false);
     expect(connector.needsRefresh({ expiresAt: new Date(now.getTime() + 4 * 60_000).toISOString() }, now)).toBe(true);

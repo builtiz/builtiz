@@ -158,8 +158,9 @@ export function xConnector(config: XConfig): Connector {
       if (token.status === 400) throw new ConnectRefused('took_too_long', `token ${detail(token)}`);
       if (token.status !== 200) throw new ConnectRefused('network_unreachable', `token ${detail(token)}`);
       const granted = body(token);
+      // Fails closed: an answer that names no scopes is taken as granting none.
       const scopes = typeof granted.scope === 'string' ? granted.scope.split(/\s+/) : [];
-      if (typeof granted.scope === 'string' && NEEDED_SCOPES.some((scope) => !scopes.includes(scope))) throw new ConnectRefused('posting_not_allowed', `granted ${granted.scope}`);
+      if (NEEDED_SCOPES.some((scope) => !scopes.includes(scope))) throw new ConnectRefused('posting_not_allowed', `granted ${typeof granted.scope === 'string' ? granted.scope : 'no scope'}`);
       let secrets: Record<string, string>;
       try {
         secrets = secretsFrom(token, ctx.now());
