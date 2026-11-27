@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { forgetFailedPictures, pictureFailed, pictureKnownToFail, usablePicture } from './account-picture';
+import { forgetFailedPictures, pictureFailed, pictureKnownToFail, usableLink, usablePicture } from './account-picture';
 
 afterEach(() => forgetFailedPictures());
 
@@ -38,6 +38,23 @@ describe('which picture address may be shown', () => {
     expect(usablePicture('https://name:secret@cdn.example.test/a.png')).toBeNull();
     expect(usablePicture('https://name@cdn.example.test/a.png')).toBeNull();
     expect(usablePicture(`https://cdn.example.test/${'a'.repeat(2100)}`)).toBeNull();
+  });
+
+  it('refuses an address in numbers or with a port, so a network never makes the browser call the person\'s own network', () => {
+    for (const address of ['https://192.168.1.1/a.png', 'https://0x7f.1/a.png', 'https://2130706433/a.png', 'https://[::1]/a.png', 'https://[::ffff:10.0.0.1]/a.png', 'https://cdn.example.test:8443/a.png']) {
+      expect(usablePicture(address), address).toBeNull();
+      expect(usableLink(address), address).toBeNull();
+    }
+    expect(usablePicture('https://cdn.example.test:443/a.png')).toBe('https://cdn.example.test/a.png');
+  });
+});
+
+describe('which post address may be shown as "View on …"', () => {
+  it('shows a whole https address, and nothing else', () => {
+    expect(usableLink('https://mastodon.social/@maya/1')).toBe('https://mastodon.social/@maya/1');
+    for (const address of ['javascript:alert(1)', 'http://mastodon.social/@maya/1', 'https://me:pw@mastodon.social/1', '/calendar', '', null, undefined]) {
+      expect(usableLink(address), String(address)).toBeNull();
+    }
   });
 });
 

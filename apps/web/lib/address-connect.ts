@@ -31,6 +31,29 @@ export function addressWords(network: PostNetwork): { title: string; label: stri
   };
 }
 
+/**
+ * Where the browser goes after Continue, named before it leaves: the host of the sign-in page, which may differ
+ * from the address's own domain (an address at example.com whose server is social.example.com). On this machine a
+ * stand-in serves every server under `/s/<host>/`, and that host is named. `handOff` is the line shown when the
+ * host differs, and `pauseMs` how long it stays before the page leaves; a sign-in page on the address's own domain,
+ * or under it, leaves at once.
+ */
+export function leaving(network: PostNetwork, signInAddress: string, address: string): { going: string; handOff: string | null; pauseMs: number } {
+  const fallback = { going: addressWords(network).going, handOff: null, pauseMs: 0 };
+  let url: URL;
+  try {
+    url = new URL(signInAddress);
+  } catch {
+    return fallback;
+  }
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  const host = (local ? /^\/s\/([^/]+)\//.exec(url.pathname)?.[1] : url.hostname)?.toLowerCase();
+  if (!host) return fallback;
+  const domain = address.split('@').at(-1)?.toLowerCase() ?? '';
+  const own = host === domain || host.endsWith(`.${domain}`);
+  return { going: `Opening ${host}…`, handOff: own ? null : `Your address is on ${domain}, and its sign-in page is on ${host}.`, pauseMs: own ? 0 : 1500 };
+}
+
 /** The line under the field: what happens after Continue. */
 export function addressHint(network: PostNetwork): string {
   const name = RULES[network].name;

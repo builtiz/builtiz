@@ -145,8 +145,11 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
   const byId = (id: string) => [...accounts.values()].find((account) => account.id === id);
   const version = (host: string) => (host === 'old.example' ? '4.2.10' : '4.5.0');
   const maxOf = (host: string) => limits.get(host) ?? 500;
-  /** Accounts of `alias.example` live on `ap.alias.example`, as a server may say through WebFinger. */
-  const serverHost = (domain: string) => (domain === 'alias.example' ? 'ap.alias.example' : domain);
+  /**
+   * Accounts of `alias.example` live on `ap.alias.example`, as a server may say through WebFinger; accounts of
+   * `moved.example` live on another host altogether, `social.moved-host.example`.
+   */
+  const serverHost = (domain: string) => (domain === 'alias.example' ? 'ap.alias.example' : domain === 'moved.example' ? 'social.moved-host.example' : domain);
 
   const statusOf = (post: MastodonStandInPost, withText = false) => {
     const account = byId(post.accountId)!;

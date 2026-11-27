@@ -4,7 +4,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
-import { safeReturnPath } from '../src/networks/connect-starts.js';
+import { logLine, safeReturnPath } from '../src/networks/connect-starts.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
@@ -205,9 +205,15 @@ describe('connecting LinkedIn', () => {
   it('only ever goes back to a page of Builtiz', () => {
     expect(safeReturnPath('/calendar')).toBe('/calendar');
     expect(safeReturnPath('/calendar?post=4f9c&view=week')).toBe('/calendar?post=4f9c&view=week');
-    for (const bad of ['//evil.test', 'https://evil.test', '/\\evil.test', 'javascript:alert(1)', '/a b', '', 7, null, '/'.padEnd(400, 'a')]) {
+    for (const bad of ['//evil.test', 'https://evil.test', '/\\evil.test', 'javascript:alert(1)', '/a b', '', 7, null, '/'.padEnd(400, 'a'), '/.//evil.test', '/calendar//evil.test', '/../calendar', '/calendar/./x']) {
       expect(safeReturnPath(bad)).toBe('/social-accounts');
     }
+  });
+
+  it('writes a network\'s words to the log as one short line, so a server never writes lines of its own', () => {
+    expect(logLine('refused\n[social-accounts] bluesky connected: forged')).toBe('refused [social-accounts] bluesky connected: forged');
+    expect(logLine('a\r\nb\u2028c')).toBe('a b c');
+    expect(logLine('x'.repeat(1000))).toHaveLength(200);
   });
 
   it('Bluesky has no sign-in page to start', async () => {

@@ -415,6 +415,8 @@ describe('what a post says about itself', () => {
       link: { label: 'View on Bluesky', href: 'https://bsky.app/profile/demo.bsky.social/post/3abc' },
     });
     expect(postLine(post({ state: 'posted' })).link).toBeNull();
+    // A link the network gave that is not a plain https address is not shown: the sentence stays.
+    expect(postLine(post({ state: 'posted', url: 'javascript:alert(1)' }))).toEqual({ words: 'Posted on Bluesky.', action: null, link: null });
     expect(postLine(post({ state: 'posted', network: 'test', socialAccount: null }))).toEqual({ words: 'Posted on the test network.', action: null, link: null });
   });
 

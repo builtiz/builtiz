@@ -26,6 +26,9 @@ const verifierBinding = (stateHash: string) => `connect_starts:${stateHash}:code
 /** The S256 challenge of a PKCE verifier. */
 const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
 
+/** A network's words for the log: one line, at most 200 characters, so a server never writes lines of its own. */
+export const logLine = (text: string): string => text.replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 200);
+
 /**
  * The page of Builtiz to go back to: a path on this site only, such as `/calendar?post=…`. Anything else (another
  * site, `//host`, a backslash, a scheme) goes back to Social accounts, so the return can never lead off Builtiz.
@@ -33,6 +36,8 @@ const challengeOf = (verifier: string) => createHash('sha256').update(verifier).
 export function safeReturnPath(value: unknown): string {
   if (typeof value !== 'string' || value.length > 300) return DEFAULT_RETURN;
   if (!/^\/(?![/\\])[A-Za-z0-9\-._~/?=&%]*$/.test(value)) return DEFAULT_RETURN;
+  // No empty part and no `.` or `..` part: `/.//evil.test` reads as a path here, and a browser may read it otherwise.
+  if (value.includes('//') || value.includes('/.')) return DEFAULT_RETURN;
   return value;
 }
 
@@ -104,10 +109,10 @@ export async function startConnect(
       app = await serverAppFor(db, networks, network, serverUrl, returnTo);
     } catch (error) {
       if (error instanceof ConnectRefused) {
-        console.log(`[social-accounts] ${network} address refused: ${error.problem} (${error.message.slice(0, 200)})`);
+        console.log(`[social-accounts] ${network} address refused: ${error.problem} (${logLine(error.message)})`);
         return { kind: 'refused', problem: error.problem };
       }
-      console.error(`[social-accounts] ${network} server could not be reached: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+      console.error(`[social-accounts] ${network} server could not be reached: ${error instanceof Error ? logLine(error.message) : 'unknown'}`);
       return { kind: 'refused', problem: 'network_unreachable' };
     }
   } else {
@@ -189,7 +194,7 @@ export async function finishConnect(
     connection = await connector.finishConnect({ code: query.code, returnTo, codeVerifier, app }, networks.base);
   } catch (error) {
     if (error instanceof ConnectRefused) {
-      console.log(`[social-accounts] ${network} connect refused: ${error.problem} (${error.message})`);
+      console.log(`[social-accounts] ${network} connect refused: ${error.problem} (${logLine(error.message)})`);
       return refused(error.problem, back);
     }
     throw error;
