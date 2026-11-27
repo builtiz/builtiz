@@ -49,7 +49,9 @@ export function LegalPage({
         <h2 id="contents-title" className="text-body font-semibold">
           On this page
         </h2>
-        <ol className="mt-2 flex list-decimal flex-col pl-5 text-body text-ink-secondary marker:text-muted-foreground">
+        {/* The numbers hang left of the list and the box scrolls (which clips sideways too), so the pad holds two
+            digits. Browsers set list numbers in tabular figures, which in this typeface widen the full stop: reset. */}
+        <ol className="mt-2 flex list-decimal flex-col pl-7 text-body text-ink-secondary marker:text-muted-foreground marker:[font-variant-numeric:normal]">
           {sections.map((section) => (
             <li key={section.id} className="pl-1">
               <a href={`#${section.id}`} className="inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline lg:min-h-8">
@@ -64,8 +66,7 @@ export function LegalPage({
         {sections.map((section, index) => (
           <section key={section.id} id={section.id} className="mt-12 sm:mt-14">
             <h2 className="text-display font-extrabold tracking-[-0.01em] sm:text-heading">
-              <span className="text-muted-foreground tabular-nums">{index + 1}. </span>
-              {section.title}
+              {index + 1}. {section.title}
             </h2>
             <div className="mt-4 text-title leading-7">{section.body}</div>
           </section>
@@ -97,10 +98,10 @@ export function List({ children, numbered = false }: { children: ReactNode; numb
   return <Tag className={`mt-4 flex flex-col gap-2 pl-6 first:mt-0 ${numbered ? 'list-decimal' : 'list-disc'} marker:text-muted-foreground`}>{children}</Tag>;
 }
 
-/** A link inside legal text: underlined, so it is seen without colour. */
+/** A link inside legal text: action blue, as every link in running text, and underlined, so it is seen without colour. */
 export function A({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a href={href} className="font-medium text-foreground underline underline-offset-2 hover:text-primary">
+    <a href={href} className="font-medium text-primary underline underline-offset-2 hover:decoration-2">
       {children}
     </a>
   );
