@@ -2,6 +2,8 @@
 
 As of 19 Nov 2026. A pass over what exists today: the code, CI and its logs, dependencies, secrets handling and the Docker image. Small fixes were made in the same pull request; the rest is listed with when it happens. The design it checks against is the v1 architecture's "Sign-in, tokens and security" section (approved 19 Nov).
 
+> A dated record. What is true now is in `docs/architecture.md`; what is still open is in its "Known gaps" and on the Task Board.
+
 ## What was checked and found
 
 | Area | Check | Found | Done |

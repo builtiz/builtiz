@@ -1,8 +1,8 @@
 # Builtiz
 
-The marketing platform for solo builders. Builtiz drafts posts in your voice, shapes them for X, LinkedIn and Bluesky, and publishes them on schedule.
+Builtiz helps solo builders market what they ship. Write a post once; Builtiz shapes it for each network and publishes it on schedule.
 
-**Status:** early development. Not usable yet. See `docs/PROGRESS.md`.
+**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky and LinkedIn; X, Mastodon and Threads are next. See `docs/PROGRESS.md`.
 
 Builtiz is open source under the GNU Affero General Public License v3.0 (`LICENSE`), and self-hostable: one container plus Postgres. The hosted version runs the same code; nothing is held back.
 
@@ -55,6 +55,8 @@ The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_H
 - `apps/api`: API and worker (NestJS)
 - `packages/db`: schema and migrations (Drizzle, Postgres)
 - `packages/queue`: job queue in Postgres (pg-boss)
+- `packages/connectors`: one connector per social network, with each network's rules and test stand-ins
+- `packages/contracts`: the shapes of the API's answers, shared by the API and the web app
 
 How it fits together: `docs/architecture.md`.
 

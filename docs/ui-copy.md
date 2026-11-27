@@ -255,7 +255,7 @@ The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same 
 - A message about a post has an outcome sentence and a next step.
 - Read it once as someone who learned English at school, on a phone.
 
-Builtiz has no message catalogue yet. The localization design will add one. Until then, `pnpm check:copy` checks text where it is written: in components under `apps/web` and in API errors under `apps/api/src`. Once the catalogue exists, every word a person sees moves into it as a whole sentence with placeholders, and text written in code fails the check.
+Builtiz has no message catalogue yet. The localization design will add one. Until then, `pnpm check:copy` checks text where it is written: in components under `apps/web`, sentences in `apps/web/lib`, and API errors, emails and controllers under `apps/api/src`. Once the catalogue exists, every word a person sees moves into it as a whole sentence with placeholders, and text written in code fails the check.
 
 ## Words the copy check refuses
 

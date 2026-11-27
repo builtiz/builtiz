@@ -4,16 +4,18 @@ Read this before starting a slice. `CLAUDE.md` points here.
 
 Slice 1 took about ten rounds with Chintan. Almost every round was a step below done late, or after the screen was already shown. Do them in this order, and do not show Chintan a screen before step 8.
 
+Keep a slice thin, but whole. Thin means one job for a person, with nothing unrelated carried along; it never means the smallest version of that job. If it needs a new base that other slices will share (a shared component, a change to how the API reads requests), that is a pull request of its own, first. Slice 1 carried the whole web base and grew to about 10,000 lines. A library that only this feature uses (a calendar for the calendar) comes with the feature.
+
 1. **Brief.** Half a page in the pull request: what a person can do when it is done, its states and failures, its words, what later slices add to the same screen, and connected pieces.
-2. **Data in plain words, before any code.** List every new table and column with one line on what it holds, and the API's names for the same things. Chintan reads the list and says yes. A name costs nothing to change here and a migration later. (Slice 1's first table name read as "save history" and was renamed after he opened the database.)
+2. **Data in plain words, before any code.** List every new table and column with one line on what it holds, and the API's names for the same things. Pick the names from the naming rules (`packages/db/CLAUDE.md`, and "One word per idea" in `CLAUDE.md`) and record them in the brief; Chintan does not approve names. A name costs nothing to change here and a migration later. (Slice 1's first table name read as "save history" and was renamed after he opened the database.)
 3. **Decisions, asked once.** Everything only Chintan can decide, each with a recommendation, in one batch before building. On slice 1 these came up one at a time and late: Undo or a question on delete, a keyboard shortcut, keeping a history of edits, a dark look, what the side menu holds.
-4. **Study and stress** (rules 1 to 3 in `apps/web/CLAUDE.md`), then choose the patterns. Read our own saved boards first (the design direction, the journeys and the teardown, reached from the Hub) and say where the design follows them and where it does not. On Schedule and approve the screens were designed without them, and Chintan had to ask.
+4. **Study and stress** (rules 1 to 3 in `apps/web/CLAUDE.md`), then choose the patterns. Research it again first: the networks' and vendors' current docs, how competitors behave, the failure cases; the design docs are a starting point, and research that proves them wrong fixes them. Read our own saved boards (the design direction, the journeys and the teardown, reached from the Hub) and say where the design follows them and where it does not. On Schedule and approve the screens were designed without them, and Chintan had to ask.
 5. **Build, tests first:** the database and API, then any rule that protects a person's work as plain code with tests, then the screen from the shared components.
 6. **Measure** (rule 8 there) on thousands of rows and a production build.
 7. **Use it yourself** (rule 7 there): every path, wide and narrow, with the keyboard only, with a failed save and a failed load. With real input: a real pointer drag, real clicks, real typing. A scripted event or a builder agent's report is not a check; what was only scripted goes under "not checked".
 8. **Reviews until quiet** (rule 9 there). A finding is something to judge, not a task: check on the real screen that the problem is real for the person and that the suggested fix is the right one. Often the finding is right and its fix is wrong; prefer removing a step to explaining it. Say in the report which findings were accepted, rejected or fixed another way. Run the three audits and a critical review of the whole pull request, docs and commit list included. Fix, then run the critical review again. Stop when a review returns no must-fix. Slice 1 needed four; each found real defects the author's own check missed. Run these without being asked, each as a read-only agent: the impeccable critique, the UX, design and frontend audits (`audit-suite`), an accessibility review, an independent code review, and a copy pass (`design:ux-copy` against `docs/ui-copy.md`) over every sentence the slice shows.
 9. **Before it is marked ready: ask what else is worth doing now.** With the whole context in hand, name any enhancement that shortens the person's path, removes friction or adds value they would pay for (Schedule and approve gained Post now, Write another, Cmd+Enter and a list that lands on Scheduled this way). Recommend, do not pad: nothing is added for its own sake. Bring them to Chintan as one batch, then build the approved ones through steps 5 to 8 again.
-10. **Leave the records current before the merge, not after.** In the same pull request: `docs/PROGRESS.md` (the row and the "Next" list), `docs/architecture.md`, the Task Board card, and the Decision Register rows. A merge that leaves any of them saying "open" or "in progress" is not finished. (Schedule and approve merged with PROGRESS and the card still stale.)
+10. **Leave the records current before the merge, not after.** In the same pull request: `docs/PROGRESS.md` (the row and the "Next" list), `docs/architecture.md`, the Task Board card, and the Decision Register rows, plus the doc hygiene step in `CLAUDE.md` ("Every session", step 6). A merge that leaves any of them saying "open" or "in progress" is not finished. (Schedule and approve merged with PROGRESS and the card still stale.)
 11. **Hand over running.** A demo database of its own with realistic data and at least 100 rows; the web app, the API and the table viewer up; the links; five things to try; and the three lists (proven by a test, checked by hand, not checked).
 
 ## One session per phase
@@ -32,9 +34,6 @@ Until 1 Dec 2026 every session logs its token use, and Chintan then decides whet
 - **At the start of a session,** read the log's plan and try the changes marked "trying". After each session, mark a change "kept" or "dropped" once its numbers show the effect, and add a new one when the numbers point at a cost the plan does not cover.
 - **The product comes first.** A change is dropped if it skips a check, a review or a test this recipe asks for, or if a defect gets through that the old way caught. Tokens are saved by carrying less, never by checking less.
 
-Keep a slice thin, but whole. Thin means one job for a person, with nothing unrelated carried along; it never means the smallest version of that job. If it needs a new base that other slices will share (a shared component, a change to how the API reads requests), that is a pull request of its own, first. Slice 1 carried the whole web base and grew to about 10,000 lines. A library that only this feature uses (a calendar for the calendar) comes with the feature.
-
-
 ## Design for the person, not the slice
 
 Building is fast; a person's time is not. Before the brief, and again before asking Chintan anything:
@@ -47,11 +46,6 @@ Building is fast; a person's time is not. Before the brief, and again before ask
 - **What matters is in view.** A date and a time are fields on the screen, not a default behind a second button. Count controls as well as clicks.
 - **Remove a step before explaining it.** If a sentence has to teach how Builtiz stores things ("move it to drafts to schedule it again"), the flow is wrong: give the person the button that does it ("Schedule again").
 - **Recommend as if it were yours to choose.** Lead with the design you would pick for the user, not the safest for the slice. Say the real cost (review rounds, tests, measured time) in one line beside it.
-
-
-## Before building: research
-
-The design docs are a starting point, not a spec. Before building a screen or a feature, research it again: the network's and the vendors' current docs, how competitors behave, the failure cases, and the words people see. Fix the design docs where the research proves them wrong.
 
 ## Where the traps are
 
