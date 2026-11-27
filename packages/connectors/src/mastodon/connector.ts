@@ -108,12 +108,18 @@ export function plainWords(content: string): string {
       return ENTITIES[name.toLowerCase()] ?? whole;
     });
 }
-/** A link a server named, shown to the person as "View on Mastodon": https only, anything else kept as nothing. */
-function safeLink(value: unknown): string {
-  if (typeof value !== 'string') return '';
+/**
+ * A link a server named, shown to the person as "View on Mastodon": https only, on the account's own server (that host,
+ * a host under it, or the domain it lives under, as `alias.example` for `ap.alias.example`), and of a sane length.
+ * Anything else is kept as nothing, so a server's answer never sends the person to another site.
+ */
+function safeLink(value: unknown, server: string): string {
+  if (typeof value !== 'string' || value.length > 2000) return '';
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : '';
+    const host = url.hostname.toLowerCase();
+    const own = host === server || host.endsWith(`.${server}`) || (host.includes('.') && server.endsWith(`.${host}`));
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port && own ? url.toString() : '';
   } catch {
     return '';
   }
@@ -335,7 +341,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         if (error instanceof HttpFailure && !error.sent) return { kind: 'not_sent', detail: error.message };
         return { kind: 'unknown', detail: failure(error) };
       }
-      return mastodonOutcome(answer, ctx.now());
+      return mastodonOutcome(answer, ctx.now(), hostOf(ctx.account.serverUrl));
     },
 
     async deletePost(ctx, id) {
@@ -367,7 +373,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       }
       // Never "absent" without having read back to the post's time: a false "absent" fails a post that is up.
       if (!reachedTime) throw new Error(`more than ${CHECK_PAGES * 40} posts since the post's time: could not read back far enough`);
-      const found = (status: Record<string, unknown>) => ({ externalId: String(status.id), url: safeLink(status.url) || safeLink(status.uri) });
+      const found = (status: Record<string, unknown>) => ({ externalId: String(status.id), url: safeLink(status.url, hostOf(ctx.account.serverUrl)) || safeLink(status.uri, hostOf(ctx.account.serverUrl)) });
       // First by the letters and digits of the words as the server shows them (HTML: a mention without its server,
       // a link split in parts), loose enough that the server's formatting never hides the post.
       const wanted = letters(withoutServers(text));
@@ -400,11 +406,11 @@ export function mastodonConnector(config: MastodonConfig): Connector {
 }
 
 /** What one create call's answer means. One row per answer in `docs/connectors.md`, with a test each. */
-export function mastodonOutcome(answer: HttpAnswer, now: Date): Outcome {
+export function mastodonOutcome(answer: HttpAnswer, now: Date, server: string): Outcome {
   const detail = said(answer);
   const values = body(answer);
   if (answer.status === 200 && typeof values.id === 'string') {
-    const url = safeLink(values.url) || safeLink(values.uri);
+    const url = safeLink(values.url, server.toLowerCase()) || safeLink(values.uri, server.toLowerCase());
     return { kind: 'posted', externalId: values.id, url };
   }
   // The sign-in is not accepted. Checked once with `verify_credentials` (the engine's renewal) before the account is
