@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { Popover as PopoverPrimitive } from "radix-ui"
-import { cn } from "cn"
+import { cn } from "@/lib/utils"
 
 /** A small panel beside the control that opened it. Radix handles focus, Escape and closing on a click outside. */
 function Popover(props: React.ComponentProps<typeof PopoverPrimitive.Root>) {

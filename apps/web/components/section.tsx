@@ -1,4 +1,4 @@
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import type { ComponentProps, ReactNode } from 'react';
 
 /** A white card that holds one part of a screen. Every screen is made of these. */

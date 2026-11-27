@@ -2,7 +2,7 @@
 
 import { CircleCheck } from 'lucide-react';
 import Link from 'next/link';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -96,7 +96,7 @@ export function EarlyAccessForm({ className }: { className?: string }) {
           aria-invalid={line?.problem ? true : undefined}
           aria-describedby={`early-access-consent${line ? ' early-access-line' : ''}`}
           onInput={(event) => onInput(event.currentTarget.value)}
-          className="h-12 rounded-xl px-4 text-(length:--text-title) md:text-(length:--text-title)"
+          className="h-12 rounded-xl px-4 text-title md:text-title"
         />
         <Button type="submit" size="hero" data-main="" disabled={!ready} aria-disabled={sending ? true : undefined} className="shadow-main sm:w-auto">
           {sending ? EARLY_ACCESS_WORDS.sending : EARLY_ACCESS_WORDS.button}
