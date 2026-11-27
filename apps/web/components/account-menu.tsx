@@ -13,6 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { legalLinks } from '@/lib/legal-links';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { theSession, useSession } from '@/lib/session-store';
 import { UNREACHABLE } from '@/lib/sign-in-words';
@@ -27,6 +28,9 @@ function setPageInert(inert: boolean): void {
  * The signed-in person, at the foot of the menu: their email, Settings, and Sign out. It is the same control for
  * everyone, so the menu stays a menu of places. Signing out saves first; only text that could not be saved asks a question.
  */
+/** The privacy policy, on a copy with public pages (Google asks for it inside the app). */
+const legal = legalLinks();
+
 export function AccountMenu() {
   const { me } = useSession();
   const [asking, setAsking] = useState<string[] | null>(null);
@@ -71,6 +75,13 @@ export function AccountMenu() {
           <DropdownMenuItem asChild>
             <Link href="/settings">Settings</Link>
           </DropdownMenuItem>
+          {legal ? (
+            <DropdownMenuItem asChild>
+              <a href={legal.privacy} target="_blank" rel="noopener">
+                Privacy policy
+              </a>
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem onSelect={() => void signOut()}>Sign out</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

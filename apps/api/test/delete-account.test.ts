@@ -92,6 +92,24 @@ async function rowsOf(owner: Owner): Promise<Record<string, number>> {
   return counts;
 }
 
+/** Every table's whole row count, to prove nothing outside the deleted account changed. */
+async function totals(): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const table of Object.keys(TABLES)) counts[table] = Number((await handle.pool.query(`select count(*) from ${table}`)).rows[0].count);
+  return counts;
+}
+
+/** Waits until another connection is waiting on a row lock, so a race test proves the wait happened. */
+async function someoneWaitsOnALock(): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    const waiting = await handle.pool.query(`select count(*) from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`);
+    if (Number(waiting.rows[0].count) > 0) return;
+    if (Date.now() > deadline) throw new Error('Nothing waited on a lock.');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 /** A person with something in every table that can hold their rows: what a real account has after a few weeks. */
 async function busyPerson(blueskyHandle: string, appPassword: string): Promise<TestPerson> {
   const person = await api.person();
@@ -136,15 +154,23 @@ describe('delete-account', () => {
     // Every table that can hold Ada's rows holds some, so the test proves something for each one.
     for (const [table, count] of Object.entries(adaBefore)) expect(count, table).toBeGreaterThan(0);
     const signOut = vi.spyOn(networks.connectors.bluesky, 'signOut');
+    const totalBefore = await totals();
 
     const report = await deleteAccount(handle.db, networks, ada.email, { confirm: true });
 
     expect(report.kind).toBe('deleted');
     if (report.kind !== 'deleted') return;
     expect(report.accountId).toBe(ada.accountId);
+    // Each whole table lost exactly Ada's rows, and the tables that hold no one's rows did not change.
+    const totalAfter = await totals();
+    for (const table of Object.keys(TABLES)) {
+      const expected = table === 'deleted_accounts' ? 1 : TABLES[table] ? -(adaBefore[table] ?? 0) : 0;
+      expect(totalAfter[table]! - totalBefore[table]!, table).toBe(expected);
+    }
     // The report counts what went, table by table, and names nothing else.
     for (const [table, count] of Object.entries(adaBefore)) expect(report.removed[table] ?? 0, table).toBe(count);
     expect(JSON.stringify(report)).not.toContain(ada.email);
+    expect(report.signIns).toBe(1);
     expect(report.signedOut).toBe(1);
 
     const adaAfter = await rowsOf(ownerOf(ada));
@@ -208,11 +234,42 @@ describe('delete-account', () => {
     await worker.query('begin');
     await worker.query(`update posts set status = 'publishing' where id = $1`, [post!.id]);
     const deleting = deleteAccount(handle.db, networks, ada.email, { confirm: true });
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await someoneWaitsOnALock();
     await worker.query('commit');
     worker.release();
 
     expect((await deleting).kind).toBe('busy');
+    expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
+  });
+
+  it('waits for a draft being added at the same moment, then deletes it too', async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const writer = await handle.pool.connect();
+    await writer.query('begin');
+    await writer.query(`insert into drafts (account_id) values ($1)`, [ada.accountId]);
+    const deleting = deleteAccount(handle.db, networks, ada.email, { confirm: true });
+    await someoneWaitsOnALock();
+    await writer.query('commit');
+    writer.release();
+
+    expect((await deleting).kind).toBe('deleted');
+    for (const [table, count] of Object.entries(await rowsOf(ownerOf(ada)))) expect(count, table).toBe(0);
+  });
+
+  it('deletes nothing where it cannot end the network sign-ins (no TOKEN_KEYS)', async () => {
+    const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
+    const before = await rowsOf(ownerOf(ada));
+    const report = await deleteAccount(handle.db, { ...networks, keys: undefined }, ada.email, { confirm: true });
+    expect(report.kind).toBe('no_keys');
+    expect(await rowsOf(ownerOf(ada))).toEqual(before);
+  });
+
+  it("deletes nothing when one person asks to delete an account another person shares", async () => {
+    const ada = await api.person();
+    const [other] = await handle.db.insert(authUsers).values({ email: 'colleague@builtiz.test', name: '' }).returning();
+    await handle.db.insert(memberships).values({ userId: other!.id, accountId: ada.accountId });
+    const report = await deleteAccount(handle.db, networks, ada.email, { confirm: true });
+    expect(report).toEqual({ kind: 'shared', accountId: ada.accountId });
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
   });
 

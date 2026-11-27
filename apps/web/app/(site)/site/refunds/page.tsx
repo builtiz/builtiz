@@ -21,8 +21,8 @@ export default function RefundsPage() {
       title: 'Within 14 days',
       body: (
         <>
-          <P>If you pay for a Builtiz plan, you can get a full refund within 14 days of your first payment. You do not need to give a reason.</P>
-          {FEATURES.billing ? <P>Paddle, which sells Builtiz plans for Builtiz, sends the money back to the way you paid.</P> : null}
+          <P>Ask within 14 days of your first payment for a Builtiz plan, and you get a full refund. You do not need to give a reason.</P>
+          {FEATURES.billing ? <P>Paddle, which sells Builtiz plans, returns the money to the payment method you used. Your plan ends then.</P> : null}
         </>
       ),
     },
@@ -36,7 +36,7 @@ export default function RefundsPage() {
       title: 'After 14 days',
       body: (
         <List>
-          <li>Later payments are not refunded.</li>
+          <li>Builtiz does not refund later payments.</li>
           <li>You can cancel at any time. You keep the plan until the end of the time you paid for, and you pay nothing more.</li>
         </List>
       ),
@@ -56,14 +56,15 @@ export default function RefundsPage() {
   return (
     <LegalPage
       title="Refund policy"
-      effective="Effective November 26, 2026."
-      summary={
-        FEATURES.billing ? (
+      effective="2026-11-26"
+      summary={{
+        title: 'In short',
+        body: FEATURES.billing ? (
           <P>A full refund within 14 days of your first payment. No reason needed.</P>
         ) : (
           <P>Builtiz has no paid plans yet. Once it has, this policy applies: a full refund within 14 days of your first payment.</P>
-        )
-      }
+        ),
+      }}
       sections={sections}
     />
   );

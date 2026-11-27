@@ -25,14 +25,18 @@ import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
 export type Removed = Record<string, number>;
 
 export type DeletionReport =
-  /** Deleted. `signedOut`: how many networks were asked to end a sign-in. */
-  | { kind: 'deleted'; accountId: string | null; removed: Removed; signedOut: number }
+  /** Deleted. `signedOut` of `signIns` network sign-ins were ended at their network; the rest need the person's hand there. */
+  | { kind: 'deleted'; accountId: string | null; removed: Removed; signIns: number; signedOut: number }
   /** The dry run: what `confirm` would remove. Nothing changed. */
   | { kind: 'would_delete'; accountId: string | null; removed: Removed; signIns: number }
   /** No person signs in with this address. `removed` holds the launch list's row when there was one. */
   | { kind: 'no_account'; removed: Removed }
-  /** A post of this account is being sent right now. Nothing was deleted. */
-  | { kind: 'busy'; accountId: string };
+  /** A post of this account is being sent right now, or another change held its rows too long. Nothing was deleted. */
+  | { kind: 'busy'; accountId: string | null }
+  /** The account has more than one person: one person's request does not delete the others' account. Nothing was deleted. */
+  | { kind: 'shared'; accountId: string }
+  /** The account has network sign-ins, and `TOKEN_KEYS` is not set here, so they could not be ended. Nothing was deleted. */
+  | { kind: 'no_keys'; accountId: string | null };
 
 /** The address as the sign-in library and the launch list store it. */
 export function storedEmail(email: string): string {
@@ -49,10 +53,12 @@ class DryRun extends Error {
 export async function deleteAccount(db: Database, networks: Networks, email: string, options: { confirm: boolean }): Promise<DeletionReport> {
   const address = storedEmail(email);
   return run(db, networks, options.confirm, async (tx) => {
-    const people = await tx.execute<{ id: string; account_id: string | null }>(
-      sql`select u.id, m.account_id from auth_users u left join memberships m on m.user_id = u.id where u.email = ${address} for update of u`,
+    const people = await tx.execute<{ id: string; account_id: string | null; members: number }>(
+      sql`select u.id, m.account_id, (select count(*)::int from memberships o where o.account_id = m.account_id) as members
+          from auth_users u left join memberships m on m.user_id = u.id where lower(u.email) = ${address} for update of u`,
     );
     const person = people.rows[0];
+    if (person?.account_id && person.members > 1) return { kind: 'shared', accountId: person.account_id };
     if (!person) {
       const removed: Removed = {};
       count(removed, 'early_access_signups', await tx.execute(sql`delete from early_access_signups where email = ${address}`));
@@ -99,26 +105,38 @@ async function run(db: Database, networks: Networks, confirm: boolean, body: (tx
     plan = await inTransaction(db, async ({ db: tx }) => {
       const result = await body(tx);
       const planned = 'report' in result ? result : { report: result, signIns: [] };
+      const { report } = planned;
       if (!confirm) {
-        const { report } = planned;
         throw new DryRun(report.kind === 'deleted' ? { kind: 'would_delete', accountId: report.accountId, removed: report.removed, signIns: planned.signIns.length } : report);
       }
+      // A sign-in deleted here that the network was never asked to end stays live there, out of reach: refuse first.
+      if (report.kind === 'deleted' && planned.signIns.length > 0 && !networks.keys) throw new DryRun({ kind: 'no_keys', accountId: report.accountId });
       return planned;
     });
   } catch (error) {
     if (error instanceof DryRun) return error.report;
+    // Waited too long for a row another change holds (a schedule, a refresh), or the two waited on each other.
+    if (['55P03', '40P01'].includes(codeOf(error) ?? '')) return { kind: 'busy', accountId: null };
     throw error;
   }
   let signedOut = 0;
   for (const { row, stored } of plan.signIns) if (await signOutAtNetwork(db, networks, row, stored)) signedOut += 1;
-  return plan.report.kind === 'deleted' ? { ...plan.report, signedOut } : plan.report;
+  return plan.report.kind === 'deleted' ? { ...plan.report, signIns: plan.signIns.length, signedOut } : plan.report;
 }
 
 /** Every row of one account (when there is one), its people and their addresses, in the transaction `tx`. */
-async function deleteRows(tx: TxDatabase, accountId: string | null, userIds: string[], emails: string | string[]): Promise<DeletionReport | Plan> {
+async function deleteRows(tx: TxDatabase, account: string | null, userIds: string[], emails: string | string[]): Promise<DeletionReport | Plan> {
   const addresses = Array.isArray(emails) ? emails : [emails];
+  let accountId = account;
   const removed: Removed = {};
   let signIns: Plan['signIns'] = [];
+
+  if (accountId) {
+    // 0. Lock the account itself: a post, a social account or a draft added for it now waits on its link to the
+    // account, then fails once the account is gone. Nothing new arrives after the checks below.
+    const account = await tx.execute(sql`select id from accounts where id = ${accountId} for update`);
+    if (account.rows.length === 0) accountId = null;
+  }
 
   if (accountId) {
     // 1. Lock the account's posts. A claim the worker has made but not committed holds its post's row, so this
@@ -131,7 +149,9 @@ async function deleteRows(tx: TxDatabase, accountId: string | null, userIds: str
       .select({ row: socialAccounts, stored: socialAccountSecrets.secrets })
       .from(socialAccounts)
       .innerJoin(socialAccountSecrets, eq(socialAccountSecrets.socialAccountId, socialAccounts.id))
-      .where(eq(socialAccounts.accountId, accountId));
+      .where(eq(socialAccounts.accountId, accountId))
+      // A refresh in progress holds the stored sign-in: wait for it, so the newest one is the one ended.
+      .for('update');
     signIns = stored;
 
     // Counted before the cascade removes them, so the report says what went.
@@ -174,10 +194,19 @@ async function deleteRows(tx: TxDatabase, accountId: string | null, userIds: str
   }
   for (const address of addresses) count(removed, 'early_access_signups', await tx.execute(sql`delete from early_access_signups where email = ${storedEmail(address)}`));
 
-  return { report: { kind: 'deleted', accountId, removed, signedOut: 0 }, signIns };
+  return { report: { kind: 'deleted', accountId, removed, signIns: signIns.length, signedOut: 0 }, signIns };
 }
 
 function count(removed: Removed, table: string, result: { rowCount: number | null }): void {
   const n = result.rowCount ?? 0;
   if (n > 0) removed[table] = (removed[table] ?? 0) + n;
+}
+
+/** The Postgres error code of a failed query, through the wrapper Drizzle puts around it. */
+function codeOf(error: unknown): string | undefined {
+  for (let at: unknown = error, depth = 0; at && typeof at === 'object' && depth < 4; at = (at as { cause?: unknown }).cause, depth += 1) {
+    const code = (at as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  return undefined;
 }

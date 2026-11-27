@@ -35,9 +35,13 @@ What it prints, and what to do:
 | `Would delete account …` with counts | The dry run | Check the counts look like one person, then run with `--confirm` |
 | `Deleted account …` with counts | Done | Reply to the person (below) |
 | `No account signs in with this address.` | No account. With a launch-list row, `--confirm` removes it | Reply that Builtiz holds nothing else for that address |
-| `A post of this account is being sent right now. Nothing was deleted.` (exit code 2) | The worker is sending one of their posts | Run it again in 1 minute |
+| `A post of this account is being sent, or another change holds its rows. Nothing was deleted.` (exit code 2) | The worker is sending one of their posts, or a schedule or a sign-in refresh held a row past 5 seconds | Run it again in 1 minute |
+| `… sign-ins ended at their network: N of M` with N less than M | A network did not answer, or offers no way to end a sign-in (LinkedIn) | Say in the reply where to remove Builtiz on that network |
+| `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
+| `… has more than one person.` | Another person shares the account (not possible today: one person per account) | Nothing was deleted. Decide with the founder |
+| `Failed: …` | The database refused or timed out. Only the error's own words are printed, never an address | Run it again; if it fails twice, look at the database's status |
 
-It prints counts by table and the account's id, never an address or any content. It is safe to run twice: the second run finds no account.
+It prints counts by table and the account's id, never an address or any content. It is safe to run twice: the second run finds no account. The dry run takes the same locks and rolls back, so the worker may wait on it for a moment.
 
 **What it deletes, in one transaction:** the account and everything on it (drafts, their texts and each network's words, posts and their tries, social accounts and their stored sign-ins, saved lists, sign-in starts), the people in it with their signed-in devices, sign-in methods and waiting reset links, and the address on the launch list. It then writes the account's id and the time to `deleted_accounts`. After the commit it asks each network to end its sign-in, the same as Disconnect (Bluesky ends the session; LinkedIn offers no way, so the reply tells the person where to remove Builtiz there).
 
@@ -56,7 +60,9 @@ node apps/api/dist/delete-account-command.js --again            # how many came 
 node apps/api/dist/delete-account-command.js --again --confirm  # delete them again
 ```
 
-It deletes every account in `deleted_accounts` that exists again, with its people, and only those. Do this as step 4 of a real restore (`docs/backup-and-restore.md`), with the rows exported from the damaged database in step 2 added back to `deleted_accounts` first.
+It deletes every account in `deleted_accounts` that exists again, with its people, and only those. Do this as step 4 of a real restore (`docs/backup-and-restore.md`), with the rows exported from the damaged database in step 2 added back to `deleted_accounts` first, and **with the worker still suspended** until it reports 0 found: a restored account's scheduled posts would otherwise be posted.
+
+The log holds account ids only, so a request that removed only an address (a launch-list address, or a person with no account yet) is not in it. After a restore, run `--email … --confirm` again for each such request from the last 7 days, taken from the privacy@ inbox.
 
 ## Tests
 

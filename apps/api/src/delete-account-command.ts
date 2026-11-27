@@ -1,4 +1,4 @@
-import { createDb } from '@builtiz/db';
+import { createDb, logText } from '@builtiz/db';
 import { requireEnv } from './config.js';
 import { deleteAccount, deleteAgain, type Removed } from './delete-account.js';
 import { loadNetworks } from './networks/networks.js';
@@ -12,7 +12,7 @@ import { loadNetworks } from './networks/networks.js';
  *                                                                               account in deleted_accounts
  *
  * It prints counts by table, never an address or any content. Exit code 0 when done or nothing to do, 1 on
- * wrong use, 2 when a post of the account is being sent (run it again in a minute).
+ * wrong use or a refusal, 2 when a post of the account is being sent (run it again in a minute).
  */
 const args = process.argv.slice(2).filter((arg) => arg !== '--');
 const confirm = args.includes('--confirm');
@@ -33,7 +33,7 @@ const show = (removed: Removed) => {
   for (const [table, count] of tables) console.log(`[delete-account]   ${table}: ${count}`);
 };
 
-const { db, pool } = createDb(process.env.DIRECT_DATABASE_URL ?? requireEnv('DATABASE_URL'), 2, 'builtiz-delete-account');
+const { db, pool } = createDb(process.env.DIRECT_DATABASE_URL || requireEnv('DATABASE_URL'), 2, 'builtiz-delete-account');
 try {
   const networks = await loadNetworks(process.env);
   if (again) {
@@ -44,8 +44,14 @@ try {
   } else {
     const report = await deleteAccount(db, networks, email!, { confirm });
     if (report.kind === 'busy') {
-      console.log('[delete-account] A post of this account is being sent right now. Nothing was deleted. Run this again in 1 minute.');
+      console.log('[delete-account] A post of this account is being sent, or another change holds its rows. Nothing was deleted. Run this again in 1 minute.');
       process.exitCode = 2;
+    } else if (report.kind === 'shared') {
+      console.log(`[delete-account] Account ${report.accountId} has more than one person. Nothing was deleted. Ask the founder what to do.`);
+      process.exitCode = 1;
+    } else if (report.kind === 'no_keys') {
+      console.log('[delete-account] This account has network sign-ins, and TOKEN_KEYS is not set here, so they could not be ended. Nothing was deleted. Run it where TOKEN_KEYS is set (the API host).');
+      process.exitCode = 1;
     } else if (report.kind === 'no_account') {
       console.log(`[delete-account] No account signs in with this address.${confirm ? ' Removed' : ' Would remove'}:`);
       show(report.removed);
@@ -55,10 +61,15 @@ try {
       show(report.removed);
       console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete.');
     } else {
-      console.log(`[delete-account] Deleted account ${report.accountId ?? '(none yet)'}. Networks asked to end a sign-in: ${report.signedOut}. Removed:`);
+      console.log(`[delete-account] Deleted account ${report.accountId ?? '(none yet)'}. Network sign-ins ended at their network: ${report.signedOut} of ${report.signIns}. Removed:`);
       show(report.removed);
+      if (report.signedOut < report.signIns) console.log('[delete-account] A network did not end every sign-in: tell the person where to remove Builtiz on that network (docs/account-deletion.md).');
     }
   }
+} catch (error) {
+  // Only the error's own words: a failed query's message carries its values, and an address must never be printed.
+  console.error(`[delete-account] Failed: ${logText(error)}. Nothing was deleted unless it says "Deleted" above.`);
+  process.exitCode = 1;
 } finally {
   await pool.end();
 }

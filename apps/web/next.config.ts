@@ -1,7 +1,7 @@
 import type { NextConfig } from 'next';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { phaseFrom, phaseMismatch } from './lib/site-phase';
-import { readSiteSettings } from './lib/site-host';
+import { readSiteSettings, siteAddress } from './lib/site-host';
 
 const config: NextConfig = {
   reactStrictMode: true,
@@ -9,6 +9,8 @@ const config: NextConfig = {
   devIndicators: { position: 'bottom-right' },
   // Shared shapes and limits come from the workspace as source, so the web app builds without building them first.
   transpilePackages: ['@builtiz/contracts', '@builtiz/connectors'],
+  // The public site's address, built into the app so its menu can link the privacy policy (empty without a site).
+  env: { BUILTIZ_SITE_URL: siteAddress(process.env) ?? '' },
 };
 
 /**

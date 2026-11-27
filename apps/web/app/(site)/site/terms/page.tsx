@@ -37,7 +37,7 @@ export default function TermsPage() {
       body: (
         <List>
           <li>You must be 18 or over.</li>
-          <li>An account is for one person. Keep your password and sign-ins to yourself.</li>
+          <li>An account is for one person. Keep your password to yourself.</li>
           <li>Give a real email address, so Builtiz can reach you about your account and your posts.</li>
           <li>You are responsible for what is done with your account. Tell Builtiz at once if someone else uses it.</li>
         </List>
@@ -50,7 +50,7 @@ export default function TermsPage() {
         <>
           <P>Your words are yours. Builtiz does not own what you write.</P>
           <P>
-            You let Builtiz store your words, show them to you, and send them to the networks you choose. Builtiz does this only to run the service for you.
+            You let Builtiz store your words, show them to you, and post them on the networks you choose. Builtiz does this only to run the service for you.
           </P>
           <P>Builtiz posts only what you schedule, or what you post with Post now. You are responsible for what you post.</P>
         </>
@@ -78,7 +78,7 @@ export default function TermsPage() {
           <li>Pretend to be someone else.</li>
           <li>Break a network's rules through Builtiz.</li>
           <li>Try to reach another person's account or data.</li>
-          <li>Attack Builtiz, slow it down on purpose, or copy it with scripts.</li>
+          <li>Attack Builtiz, or make it slow on purpose.</li>
           <li>Sell or share your access to Builtiz.</li>
         </List>
       ),
@@ -89,7 +89,7 @@ export default function TermsPage() {
       body: FEATURES.billing ? (
         <>
           <P>Our order process is conducted by our online reseller Paddle.com. Paddle.com is the Merchant of Record for all our orders.</P>
-          <P>A plan is a subscription. It renews each month or each year, at the price shown before you pay, until you cancel.</P>
+          <P>A plan renews each month or each year, at the price shown before you pay, until you cancel.</P>
           <P>
             You can cancel at any time. You keep the plan until the end of the time you paid for. The <A href="/refunds">refund policy</A> says when you get
             your money back.
@@ -108,7 +108,7 @@ export default function TermsPage() {
             You can delete your account at any time. <A href="/data-deletion">Delete your Builtiz data</A> says how.
           </P>
           <P>
-            Builtiz may pause or close an account that breaks these terms. It tells you why, unless the law does not allow it. If Builtiz closes for good, it
+            Builtiz may pause or close an account that breaks these terms. Builtiz tells you why, unless the law does not allow that. If Builtiz ends the service, it
             emails you at least 30 days before.
           </P>
         </>
@@ -116,19 +116,19 @@ export default function TermsPage() {
     },
     {
       id: 'service',
-      title: 'What Builtiz promises',
+      title: 'Promises and limits',
       body: (
         <>
           <P>
             Builtiz tries to post every post once, at its time. Networks and the internet can fail, so Builtiz cannot promise that every post is posted on
             time.
           </P>
-          <P>Builtiz is offered as it is. It makes no promise that it fits every purpose, or that it never stops.</P>
+          <P>Builtiz gives the service as it is today. It does not promise that it fits your purpose, or that it always works.</P>
           <P>
-            Builtiz is not responsible for losses it could not foresee, such as lost profit or a lost chance. Builtiz's total liability is at most what you
-            paid it in the 12 months before the problem.
+            Builtiz is not responsible for losses it could not expect, such as lost profit or a lost chance. The most Builtiz owes you is what you paid
+            it in the 12 months before the problem. If that is less than 100 US dollars, it is 100 US dollars.
           </P>
-          <P>Nothing here takes away a right the law gives you that cannot be taken away.</P>
+          <P>These terms do not remove any right that the law says you always keep.</P>
         </>
       ),
     },
@@ -137,7 +137,7 @@ export default function TermsPage() {
       title: 'Changes to these terms',
       body: (
         <P>
-          When these terms change, the date at the top changes. Before a change that matters to you, Builtiz emails you at least 30 days ahead. If you do
+          When these terms change, the date at the top changes. Before a change that affects your rights, Builtiz emails you at least 30 days before. If you do
           not agree, you can delete your account before the change starts.
         </P>
       ),
@@ -159,5 +159,21 @@ export default function TermsPage() {
     },
   ];
 
-  return <LegalPage title="Terms of service" effective="Effective November 26, 2026." sections={sections} />;
+  return (
+    <LegalPage
+      title="Terms of service"
+      effective="2026-11-26"
+      summary={{
+        title: 'In short',
+        body: (
+          <List>
+          <li>Your words are yours. Builtiz posts only what you schedule.</li>
+          <li>Follow the law and each network's rules.</li>
+          <li>You can delete your account at any time.</li>
+          </List>
+        ),
+      }}
+      sections={sections}
+    />
+  );
 }

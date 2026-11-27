@@ -22,6 +22,7 @@ export default function PrivacyPage() {
   const bluesky = HOSTED_NETWORKS.bluesky === 'live';
   const linkedin = HOSTED_NETWORKS.linkedin === 'live';
   const mail = <A href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</A>;
+  const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
 
   const sections: LegalSection[] = [
     {
@@ -30,11 +31,11 @@ export default function PrivacyPage() {
       body: (
         <>
           <P>
-            Builtiz writes and schedules posts for people who build a product. It runs at builtiz.com and app.builtiz.com. This policy says what Builtiz does
+            Builtiz schedules and posts what you write, for people who build a product. It runs at builtiz.com and app.builtiz.com. This policy says what Builtiz does
             with your data there.
           </P>
           <P>
-            Builtiz decides what happens to the data on this page. In privacy law, that makes Builtiz the data controller. For anything about your data, write
+            Builtiz decides what happens to the data this policy names. In privacy law, that makes Builtiz the data controller. For anything about your data, write
             to {mail}. Builtiz answers every message.
           </P>
           <P>Builtiz has not named a data protection officer, or a representative in the EU or the UK. Write to the same address instead.</P>
@@ -51,10 +52,10 @@ export default function PrivacyPage() {
             <li>Your email address. You need one to have an account.</li>
             <li>Your password, stored only as a one-way code. Builtiz cannot read your password.</li>
             <li>
-              If you sign in with {signInWith}: your name and email address there, and an id that links your account to it. Builtiz gets nothing
-              else from {signInWith}.
+              If you sign in with {signInWith}: your name, email address and picture there, and an ID that links the two accounts. Also the
+              sign-in that service gives Builtiz, stored encrypted. Builtiz uses these only to sign you in.
             </li>
-            <li>Each device you sign in on: its browser, its network address, and when you signed in. You can sign out of each one.</li>
+            <li>Each device you sign in on: its browser, its IP address, and when you signed in. You can sign out of each one.</li>
             <li>Your time zone, so each post is posted at the time you chose.</li>
           </List>
 
@@ -68,17 +69,17 @@ export default function PrivacyPage() {
               <List>
                 {bluesky ? (
                   <li>
-                    Bluesky: your handle, display name, picture and account id, and the sign-in Bluesky gives Builtiz for your app password. Builtiz does
-                    not keep the app password itself. You can delete it on Bluesky at any time.
+                    Bluesky: your handle, display name, picture and account ID, and the sign-in Bluesky gives Builtiz for your app password. Builtiz does
+                    not keep the app password itself. You can delete the app password on Bluesky at any time.
                   </li>
                 ) : null}
                 {linkedin ? (
                   <li>
-                    LinkedIn: your name, picture and member id, and the sign-in LinkedIn gives Builtiz when you allow it there. That sign-in lets
-                    Builtiz post on your personal profile, and nothing more.
+                    LinkedIn: your name, picture and member ID, and the sign-in LinkedIn gives Builtiz when you allow it there. That sign-in lets
+                    Builtiz read those details and post on your personal profile, and nothing more.
                   </li>
                 ) : null}
-                <li>For each post Builtiz sends: its address on the network, and whether the network took it.</li>
+                <li>For each post: its link on the network, and whether it was posted.</li>
               </List>
               <P>
                 Builtiz stores each network sign-in encrypted. It reads nothing else from your networks. It never reads your feed, your messages, or who
@@ -88,22 +89,24 @@ export default function PrivacyPage() {
           ) : null}
 
           <H3>The launch email list</H3>
-          <P>If you join the launch list, Builtiz keeps your email address, the time, and the sentence shown beside the field.</P>
+          <P>If you join the launch list, Builtiz keeps your email address and the time you joined. It also keeps the sentence you agreed to.</P>
 
           <H3>Emails you send</H3>
           <P>When you write to Builtiz, it keeps your message and its answer. That way it can help you, and remember what you asked.</P>
 
           <H3>Logs</H3>
           <P>
-            The services that run Builtiz keep short logs of each request: its network address, time and page. They help keep Builtiz working and safe.
+            The services that run Builtiz keep logs of each request: its IP address, time and page. They help keep Builtiz working and safe. To
+            limit tries on the launch list, Builtiz keeps a scrambled form of your IP address. It deletes it with the first try on the list
+            after 2 hours.
           </P>
 
           <H3>Cookies and your browser</H3>
           <P>
-            The app sets one cookie, which keeps you signed in. The public pages at builtiz.com set no cookies. Builtiz uses no analytics, tracking or
-            advertising cookies.
+            The app sets cookies only to sign you in. One keeps you signed in. Another lasts the few minutes a sign-in with {signInWith} takes. The
+            public pages at builtiz.com set no cookies. Builtiz uses no analytics, tracking or advertising cookies.
           </P>
-          <P>The app keeps text you have not saved yet in your browser, so nothing you type is lost. It never leaves your device that way.</P>
+          <P>The app keeps text it has not saved yet in your browser, so you do not lose it. It also keeps a few choices there, such as the social accounts you chose. These stay on your device, and unsaved text is removed after 30 days.</P>
         </>
       ),
     },
@@ -117,16 +120,16 @@ export default function PrivacyPage() {
             <li>
               To give you the service you asked for: your account, your drafts, and posting at your times. The law calls this a contract with you.
             </li>
-            <li>To email you about your account: sign-in links, and a network you need to sign in to again. This is also part of the contract.</li>
+            <li>To email you about your account: confirming your address, resetting your password, and a network you need to reconnect. This is also part of the contract.</li>
             <li>
-              To keep Builtiz and your account safe: limits on tries, logs, and checks against misuse. The law calls this a legitimate interest. You can object
+              To keep Builtiz and your account safe: limits on sign-in tries, logs, and checks against misuse. The law calls this a legitimate interest. You can object
               to it at any time.
             </li>
             <li>To send the one launch email. You gave your consent for it, and you can take it back at any time.</li>
             <li>To follow the law, when it asks Builtiz to keep or share something.</li>
           </List>
           <P>
-            Where the law asks for your consent, Builtiz asks first. Taking consent back is as simple as giving it. Write to {mail}.
+            Where the law asks for your consent, Builtiz asks first. Taking consent back is as simple as giving it. Write to {mail}, or to {hello}.
           </P>
           <P>Builtiz never sells your data, never shows ads, and never uses your posts to train AI.</P>
           <P>No decision about you is made by a computer alone.</P>
@@ -154,22 +157,22 @@ export default function PrivacyPage() {
             caption="The services that handle your data for Builtiz"
             columns={['Service', 'What it does for Builtiz', 'Where']}
             rows={[
-              ['Vercel', 'Shows the public pages and the app in your browser', 'United States, and near you'],
-              ['Render', 'Runs the code that saves your work and sends your posts', 'United States (Oregon)'],
+              ['Vercel', 'Shows the public pages and the app in your browser', 'United States, and a location near you'],
+              ['Render', 'Runs the code that saves your work and posts for you', 'United States (Oregon)'],
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States'],
             ]}
           />
           <P>
-            The networks you connect get the posts you send them. {signInWith} get only the fact that you signed in to Builtiz with them. Each follows its own
+            The networks you connect get your posts. {signInWith} get only the fact that you signed in to Builtiz with them. Each follows its own
             privacy policy.
           </P>
           <P>Builtiz shares data with the police or a court only when the law requires it.</P>
           <H3>Data sent outside the EU and the UK</H3>
           <P>
-            Your data is stored in the United States. Builtiz uses each service under its data terms. These include the EU's standard contract clauses
-            for data sent there.
+            Your data is stored in the United States. Builtiz uses each service under its data terms. These include the standard contractual clauses of
+            the EU and the UK for data sent there.
           </P>
         </>
       ),
@@ -181,13 +184,16 @@ export default function PrivacyPage() {
         <List>
           <li>Your account and your work: until you delete your account.</li>
           <li>
-            A network you disconnect: Builtiz deletes its sign-in at once. Its name and handle stay with your posts until you delete your account.
+            A network you disconnect: Builtiz deletes its sign-in at once. Its name, handle, picture and account ID stay with your posts until you
+            delete your account.
           </li>
           <li>
-            After you ask Builtiz to delete your account: what came from your networks within 24 hours. The rest within 7 days.
+            After you ask Builtiz to delete your account: it deletes what came from your networks within 24 hours. It deletes the rest within 7 days.
           </li>
           <li>Backups: Builtiz keeps daily backups for 7 days. After a deletion, the last backup that holds your data is gone within 7 more days.</li>
-          <li>The launch email list: until you ask to leave it.</li>
+          <li>The launch email list: until you ask to leave it. Either address works.</li>
+          <li>Emails you write to Builtiz: 12 months. Emails about a deletion: 12 months, as the record that it was done.</li>
+          <li>The note that an account was deleted, and when: as long as Builtiz keeps backups. It holds no name, address or post.</li>
           <li>Logs: up to 30 days.</li>
         </List>
       ),
@@ -201,7 +207,7 @@ export default function PrivacyPage() {
             Write to {mail} from the address you sign in with. The steps, the times and what stays are on <A href="/data-deletion">Delete your Builtiz data</A>.
           </P>
           <P>
-            Deleting removes your account, your work, your devices and your network sign-ins. It does not remove posts already on a network. Delete those on
+            Deleting removes your account, your work, your list of signed-in devices and your network sign-ins. It does not remove posts already on a network. Delete those on
             the network.
           </P>
         </>
@@ -214,7 +220,7 @@ export default function PrivacyPage() {
         <>
           <P>Wherever you are, you can ask Builtiz to do these things.</P>
           <List>
-            <li>Show you the data it keeps about you, and send you a copy.</li>
+            <li>Show you the data it keeps about you, and send you a copy in a file you can use elsewhere.</li>
             <li>Correct data that is wrong.</li>
             <li>Delete your data.</li>
             <li>Stop using your data for a while, or use it for fewer things.</li>
@@ -224,7 +230,7 @@ export default function PrivacyPage() {
             has a strong reason the law accepts.
           </P>
           <P>
-            Write to {mail}. Builtiz replies within 30 days. First it checks the request is yours, by writing to the address you sign in with.
+            Write to {mail}. Builtiz answers within 30 days. If you write from another address, Builtiz first writes to the address you sign in with.
           </P>
           <P>If you are not happy with the answer, you can complain to the data protection authority where you are.</P>
         </>
@@ -238,22 +244,22 @@ export default function PrivacyPage() {
           <li>Every page and every call uses an encrypted connection.</li>
           <li>Network sign-ins are encrypted, with a key kept apart from the data.</li>
           <li>Passwords are stored only as one-way codes.</li>
-          <li>Only the person who runs Builtiz can reach the stored data. They do so only to run Builtiz or to answer you.</li>
+          <li>At Builtiz, only the person who runs it can open the stored data. That person does so only to run Builtiz or to answer you.</li>
         </List>
       ),
     },
     {
       id: 'children',
       title: 'Children',
-      body: <P>Builtiz is for people aged 18 or over. It does not knowingly keep data about anyone younger. If it learns it does, it deletes it.</P>,
+      body: <P>Builtiz is for people aged 18 or over. It does not knowingly keep data about anyone younger. If Builtiz learns it keeps such data, Builtiz deletes that data.</P>,
     },
     {
       id: 'changes',
       title: 'Changes to this policy',
       body: (
         <>
-          <P>When this policy changes, the date at the top changes. Earlier versions are kept, and Builtiz sends them to anyone who asks.</P>
-          <P>Before a change that affects your data, Builtiz emails everyone with an account.</P>
+          <P>When this policy changes, the date at the top changes. Builtiz keeps earlier versions and sends them to anyone who asks.</P>
+          <P>Before a change that affects your data, Builtiz emails everyone with an account at least 30 days ahead.</P>
         </>
       ),
     },
@@ -262,7 +268,7 @@ export default function PrivacyPage() {
       title: 'Contact',
       body: (
         <P>
-          About your data: {mail}. About anything else: <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>.
+          About your data: {mail}. About anything else: {hello}.
         </P>
       ),
     },
@@ -271,14 +277,17 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="Effective November 26, 2026."
-      summary={
-        <List>
-          <li>Builtiz keeps what it needs to write, schedule and post for you, and nothing more.</li>
-          <li>It never sells your data, never shows ads, and posts only after your yes.</li>
+      effective="2026-11-26"
+      summary={{
+        title: 'In short',
+        body: (
+          <List>
+          <li>Builtiz keeps what it needs to schedule and post for you, and nothing more.</li>
+          <li>It never sells your data, never shows ads, and posts only what you schedule.</li>
           <li>Delete everything at any time: write to {mail}.</li>
-        </List>
-      }
+          </List>
+        ),
+      }}
       sections={sections}
     />
   );
