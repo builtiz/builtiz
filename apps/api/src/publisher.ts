@@ -35,7 +35,7 @@ export interface Claimed {
   attemptId: string;
 }
 
-/** Minutes to wait after each "not sent" outcome, then hourly (docs/publishing-core.md). */
+/** Minutes to wait after each "not sent" outcome, then hourly (docs/architecture.md, "How a post goes out"). */
 export const BACKOFF_MINUTES = [1, 2, 5, 10, 20, 30, 60] as const;
 const CHECK_DELAY_MS = 60_000;
 const RECORD_DEADLINE_MS = 9 * 60_000;
