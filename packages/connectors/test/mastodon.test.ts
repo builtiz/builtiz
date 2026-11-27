@@ -199,6 +199,11 @@ describe('connecting a Mastodon account', () => {
     expect(ctx.account.networkAccountId).toMatch(/@ap\.alias\.example$/);
   });
 
+  it('refuses a username Mastodon does not allow, so an address never names another domain', async () => {
+    stand.signInAs('mastodon.social', 'maya@phish.example');
+    await expect(signedIn(stand, '@maya@mastodon.social')).rejects.toMatchObject({ problem: 'network_unreachable' });
+  });
+
   it('refuses an account waiting for approval', async () => {
     stand.pending('mastodon.social', 'maya');
     await expect(signedIn(stand, '@maya@mastodon.social')).rejects.toMatchObject({ problem: 'account_cannot_post' });

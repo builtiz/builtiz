@@ -58,6 +58,7 @@ const ADDRESS = /^@?([A-Za-z0-9_]+(?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)@([A-Za-z0-9-
 const PROFILE = /^https:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\/@([A-Za-z0-9_]+(?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)\/?$/;
 /** A host name, never an address in numbers: its last part starts with a letter. */
 const HOST = /^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
+const USERNAME = /^[a-z0-9_]+(?:[a-z0-9_.-]+[a-z0-9_]+)?$/i;
 
 function body(answer: HttpAnswer): Record<string, unknown> {
   try {
@@ -114,7 +115,11 @@ export interface OwnHosts {
   domain?: string;
 }
 /** The hosts of an account: its server, and the domain after the `@` of its address (`maya@alias.example`). */
-const ownHosts = (server: string, handle: string | null | undefined): OwnHosts => ({ server: server.toLowerCase(), domain: handle?.split('@')[1]?.toLowerCase() });
+function ownHosts(server: string, handle: string | null | undefined): OwnHosts {
+  // The last `@`, and only a host name: a username never holds one, and an odd handle names no domain at all.
+  const domain = handle ? handle.slice(handle.lastIndexOf('@') + 1).toLowerCase() : '';
+  return { server: server.toLowerCase(), ...(handle?.includes('@') && HOST.test(domain) ? { domain } : {}) };
+}
 
 /**
  * A link a server named, shown to the person as "View on Mastodon": https only, on the account's own server (that host
@@ -264,6 +269,8 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       if (me.status === 429) throw new ConnectRefused('limited', `verify_credentials ${said(me)}`);
       const person = body(me);
       if (me.status !== 200 || typeof person.id !== 'string' || typeof person.username !== 'string') throw new ConnectRefused('network_unreachable', `verify_credentials ${said(me)}`);
+      // A username as Mastodon allows it (`Account::USERNAME_RE`): never an `@` or a `/` that would change the address.
+      if (!USERNAME.test(person.username)) throw new ConnectRefused('network_unreachable', 'verify_credentials named a username Mastodon does not allow');
 
       // The server's limit and the domain of its addresses (it may differ from its host). A server too old to say
       // (before 4.0) takes Mastodon's default.
