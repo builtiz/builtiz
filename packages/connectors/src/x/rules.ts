@@ -19,6 +19,8 @@ export const X_RULES: NetworkRules = {
   renewal: 'builtiz',
   onePerPost: true,
   checksBeforeSchedule: true,
+  // X's page lists more than Builtiz uses: said before the person sees it.
+  beforeLeaving: "X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet.",
   // X's mark is black; drawn in ink so it shows in a dark look too.
   color: null,
   readOn: '2026-11-25',

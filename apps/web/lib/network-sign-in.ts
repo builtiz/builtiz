@@ -102,9 +102,9 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
     case 'canceled':
       return { words: `You canceled on ${possessive(name)} page. Nothing was connected.`, tryAgain: false };
     case 'took_too_long':
-      return { words: `That sign-in stopped after 10 minutes. Nothing was connected.`, tryAgain: true };
+      return { words: `That sign-in ran out of time, or was already used. Nothing was connected.`, tryAgain: true };
     case 'posting_not_allowed':
-      return { words: `${name} didn't allow Builtiz to post, so nothing was connected. Allow posting when you try again.`, tryAgain: true };
+      return { words: `${name} didn't give Builtiz permission to post, so nothing was connected. Try again, and allow Builtiz on ${possessive(name)} page.`, tryAgain: true };
     case 'other_account':
       return { words: `You signed in to ${name} as someone else, not the account you asked to reconnect. Nothing was connected. Sign out of ${name}, then press Reconnect again.`, tryAgain: false };
     case 'account_cannot_post': {

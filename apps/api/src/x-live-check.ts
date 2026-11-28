@@ -101,20 +101,25 @@ try {
   } else {
     const toDelete = [outcome.externalId];
     // Found again by its words, as a lost reply is settled: X can take a moment to list a new post.
-    let found: Awaited<ReturnType<typeof connector.findPost>> = 'absent';
-    for (let tries = 0; tries < 4 && found === 'absent'; tries += 1) {
-      if (tries > 0) await sleep(5_000);
-      found = await connector.findPost(ctx, { postKey: 'live-check', text, sentAfter });
-    }
-    step('find it again by its words (the lost-reply check)', typeof found === 'object' && found.externalId === outcome.externalId, typeof found === 'object' ? found.url : String(found));
-    if (duplicate) {
-      const again = await connector.publish(ctx, prepared.prepared, connector.newPostKey());
-      if (again.kind === 'posted') toDelete.push(again.externalId);
-      console.log(`INFO  the same words sent again: ${said(again)}`);
-    }
-    if (keepSeconds > 0) {
-      console.log(`The post stays ${keepSeconds} seconds before it is deleted: ${outcome.url}`);
-      await sleep(keepSeconds * 1000);
+    // Whatever happens from here (a refused read, a limit), the test post is deleted below.
+    try {
+      let found: Awaited<ReturnType<typeof connector.findPost>> = 'absent';
+      for (let tries = 0; tries < 4 && found === 'absent'; tries += 1) {
+        if (tries > 0) await sleep(5_000);
+        found = await connector.findPost(ctx, { postKey: 'live-check', text, sentAfter });
+      }
+      step('find it again by its words (the lost-reply check)', typeof found === 'object' && found.externalId === outcome.externalId, typeof found === 'object' ? found.url : String(found));
+      if (duplicate) {
+        const again = await connector.publish(ctx, prepared.prepared, connector.newPostKey());
+        if (again.kind === 'posted') toDelete.push(again.externalId);
+        console.log(`INFO  the same words sent again: ${said(again)}`);
+      }
+      if (keepSeconds > 0) {
+        console.log(`The post stays ${keepSeconds} seconds before it is deleted: ${outcome.url}`);
+        await sleep(keepSeconds * 1000);
+      }
+    } catch (error) {
+      step('find it again by its words (the lost-reply check)', false, error instanceof Error ? error.message : 'unknown');
     }
     for (const id of toDelete) {
       try {

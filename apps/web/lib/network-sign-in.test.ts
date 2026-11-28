@@ -37,6 +37,7 @@ describe('connecting on the network\'s own page', () => {
     expect(beforeLeaving('linkedin')).toBe("LinkedIn's page lists creating, changing and deleting posts, which is how LinkedIn words this permission for every app. Builtiz posts only what you schedule, and reads your name and picture. LinkedIn asks you to sign in again every 60 days.");
     // Mastodon's page lists every scope Builtiz asks for; the line says why it reads posts, and nothing more.
     expect(beforeLeaving('mastodon')).toBe("Mastodon's page lists reading your posts. Builtiz reads only your newest ones, to check that a post it sent arrived. Builtiz posts only what you schedule, and reads your name and picture.");
+    expect(beforeLeaving('x')).toBe("X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet. Builtiz posts only what you schedule, and reads your name and picture.");
   });
 
   it('comes back to the page the person left, without the parts the trip adds', () => {
@@ -63,8 +64,11 @@ describe('connecting on the network\'s own page', () => {
 
   it('says why nothing was connected, in plain words, and when trying again helps', () => {
     expect(refusedBackWords('linkedin', 'canceled')).toEqual({ words: "You canceled on LinkedIn's page. Nothing was connected.", tryAgain: false });
-    expect(refusedBackWords('linkedin', 'took_too_long').tryAgain).toBe(true);
-    expect(refusedBackWords('linkedin', 'posting_not_allowed').words).toBe("LinkedIn didn't allow Builtiz to post, so nothing was connected. Allow posting when you try again.");
+    // X's code lasts 30 seconds and is used once, LinkedIn's longer: no length of time is named.
+    expect(refusedBackWords('x', 'took_too_long')).toEqual({ words: 'That sign-in ran out of time, or was already used. Nothing was connected.', tryAgain: true });
+    // Neither page lets a person allow less than all of it: the words never ask for a choice the page lacks.
+    expect(refusedBackWords('linkedin', 'posting_not_allowed').words).toBe("LinkedIn didn't give Builtiz permission to post, so nothing was connected. Try again, and allow Builtiz on LinkedIn's page.");
+    expect(refusedBackWords('x', 'posting_not_allowed').words).toBe("X didn't give Builtiz permission to post, so nothing was connected. Try again, and allow Builtiz on X's page.");
     // A plain Try again would connect the other person as a new account: the row's Reconnect is the way.
     expect(refusedBackWords('linkedin', 'other_account')).toMatchObject({ tryAgain: false });
     expect(refusedBackWords('linkedin', 'other_account').words).toContain('Sign out of LinkedIn');

@@ -286,7 +286,11 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
         if (!clientOk(req)) return send(res, 401, { error: 'invalid_client', error_description: 'Missing valid authorization header' });
         const token = new URLSearchParams(raw.toString('utf8')).get('token') ?? '';
         const held = access.get(token) ?? refreshTokens.get(token);
-        if (held) stand.revokeAll();
+        // Revoking ends that person's grant to this app, both tokens; other people's stay.
+        if (held) {
+          for (const [other, grant] of access) if (grant.id === held.id) access.delete(other);
+          for (const [other, grant] of refreshTokens) if (grant.id === held.id) refreshTokens.delete(other);
+        }
         return send(res, 200, { revoked: true });
       }
       if (url.pathname === '/2/users/me' && req.method === 'GET') {

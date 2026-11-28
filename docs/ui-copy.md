@@ -194,6 +194,7 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Disconnect LinkedIn | Open "Permitted services" on LinkedIn (LinkedIn's own page, quoted as LinkedIn names it) |
 | While the browser goes to LinkedIn, told to screen readers too | Opening LinkedIn… |
 | Beside Connect Mastodon and in its dialog, before leaving: what Mastodon's page lists and why Builtiz reads posts | Mastodon's page lists reading your posts. Builtiz reads only your newest ones, to check that a post it sent arrived. Builtiz posts only what you schedule, and reads your name and picture. |
+| Beside Connect X, before leaving: what X's page lists ("Upload media" among it) and why Builtiz reads posts | X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet. Builtiz posts only what you schedule, and reads your name and picture. |
 | While the browser goes to a Mastodon account's sign-in page, told to screen readers too: the page's host on the button, which may differ from the address's domain; the browser leaves at once | Opening mastodon.social… |
 | Account chips, a chip whose account's post still waits, pressed: that account comes off at once, with Undo | This post will not go to LinkedIn. [Undo] |
 | Account chips, a chip whose account is posting or posted it, pressed | LinkedIn is posting this now. · This post is already on LinkedIn. |
@@ -315,7 +316,7 @@ pooler | never shown
 Postgres | never shown | selfhost.
 database | never shown | selfhost.
 server* | Builtiz | selfhost., settings.assistants.
-session* | signed-in device
+session* | signed-in device | site.legal.
 sync* | save
 cache* | never shown
 polling | never shown

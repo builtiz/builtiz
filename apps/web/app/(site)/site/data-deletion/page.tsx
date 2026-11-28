@@ -56,7 +56,7 @@ export default function DataDeletionPage() {
             {bluesky ? <li>Bluesky: in Bluesky's settings, open "App passwords" and delete the one you made for Builtiz.</li> : null}
             {linkedin ? <li>LinkedIn: in LinkedIn's settings, open "Data privacy", then "Permitted services", and remove Builtiz.</li> : null}
             {mastodon ? <li>Mastodon: in Mastodon's settings, look for the apps you allowed, and remove Builtiz.</li> : null}
-            {x ? <li>X: in X's settings, open "Connected apps" and remove Builtiz.</li> : null}
+            {x ? <li>X: in X's settings, open "Apps and sessions", choose Builtiz, and remove its access.</li> : null}
           </List>
         </>
       ),

@@ -93,10 +93,10 @@ export default function PrivacyPage() {
                 ) : null}
                 {x ? (
                   <li>
-                    X: your username, display name, picture and account ID. Also the sign-in X gives Builtiz when you allow it there. That sign-in
-                    lets Builtiz read those details, read your newest posts and post as you, and nothing more. Builtiz renews it itself, so you stay
-                    connected. Builtiz reads only your newest posts, to check that a post it sent arrived. X's page also lists uploading images.
-                    Builtiz uploads none yet. It asks now so that adding images later needs no new sign-in.
+                    X: your username, display name, picture and account ID. Also the sign-in X gives Builtiz when you allow it there.
+                    Builtiz uses that sign-in only to read those details, read your newest posts and post as you. It reads your newest posts
+                    only to check that a post it sent arrived. Builtiz renews the sign-in itself, so you stay connected. X's page also lists
+                    uploading images. Builtiz uploads none yet, and asks for this now so that adding images later needs no new sign-in.
                   </li>
                 ) : null}
                 <li>For each post: its link on the network, and whether it was posted.</li>

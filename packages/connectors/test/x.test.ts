@@ -218,6 +218,19 @@ describe('X sign-in', () => {
     await expect(finish({ access_token: 'a', refresh_token: 'r', expires_in: 7200, scope: 'tweet.read tweet.write users.read offline.access' })).resolves.toMatchObject({ account: { networkAccountId: '1', handle: 'maya' } });
   });
 
+  it('says why a connect failed in words true for X: a limit, a blocked account, a code that ran out', async () => {
+    const finish = (respond: (url: string) => HttpAnswer) => connector.finishConnect!({ code: 'c', returnTo: 'http://127.0.0.1:3551/r', codeVerifier: 'v' }, ctx(respond));
+    const token = answer(200, { access_token: 'a', refresh_token: 'r', expires_in: 7200, scope: 'tweet.read tweet.write users.read offline.access media.write' });
+    await expect(finish(() => answer(429, {}))).rejects.toMatchObject({ problem: 'limited' });
+    await expect(finish(() => answer(400, { error: 'invalid_request' }))).rejects.toMatchObject({ problem: 'took_too_long' });
+    await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(403, { title: 'Forbidden', detail: 'Your account is suspended' })))).rejects.toMatchObject({ problem: 'account_cannot_post' });
+    await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(401, { title: 'Unauthorized' })))).rejects.toMatchObject({ problem: 'network_unreachable' });
+    // Builtiz asks X only for what it keeps: no paid plan, no other field.
+    let asked = '';
+    await finish((url) => (url.includes('/oauth2/token') ? token : ((asked = url), answer(200, { data: { id: '1', username: 'maya', name: 'Maya' } }))));
+    expect(new URL(asked).searchParams.get('user.fields')).toBe('profile_image_url');
+  });
+
   it('renews before the 2 hours run out, and only a refresh token X no longer takes ends the sign-in', async () => {
     expect(connector.needsRefresh({ expiresAt: new Date(now.getTime() + 60 * 60_000).toISOString() }, now)).toBe(false);
     expect(connector.needsRefresh({ expiresAt: new Date(now.getTime() + 4 * 60_000).toISOString() }, now)).toBe(true);
@@ -348,6 +361,34 @@ describe('a lost reply, looked for by its words', () => {
     expect(await connector.findPost(ctx, { postKey: 'k', text: 'just now', sentAfter: at })).toBe('absent');
     stand.listLagMs = 0;
     expect(await connector.findPost(ctx, { postKey: 'k', text: 'just now', sentAfter: at })).not.toBe('absent');
+    await stand.close();
+  });
+
+  it('Disconnect ends the sign-in at X too, and only that person\'s', async () => {
+    const { stand, connector, connection, ctx } = await standIn();
+    stand.addPerson('43', 'sam', 'Sam');
+    stand.signInAs('43');
+    const page = await fetch(connector.signInAddress!({ state: 'state2', returnTo: 'http://127.0.0.1:3551/return', codeChallenge: createHash('sha256').update('verifier').digest('base64url') }), { redirect: 'manual' });
+    const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+    const sam = await connector.finishConnect!({ code, returnTo: 'http://127.0.0.1:3551/return', codeVerifier: 'verifier' }, { http: fetchHttp, resolveTxt: async () => [], now: () => new Date() });
+    await connector.signOut!(connection.account, connection.secrets, ctx);
+    await expect(connector.refresh(connection.account, connection.secrets, ctx)).rejects.toBeInstanceOf(SignInEnded);
+    expect(await connector.findPost(ctx, { postKey: 'k', text: 'x', sentAfter: new Date() })).toBe('cannot_check');
+    // Sam's sign-in to the same app still works.
+    await expect(connector.refresh(sam.account, sam.secrets, ctx)).resolves.toMatchObject({ accessToken: expect.any(String) });
+    // Signing out with nothing to revoke does nothing.
+    await expect(connector.signOut!(connection.account, {}, ctx)).resolves.toBeUndefined();
+    await stand.close();
+  });
+
+  it('deletes a post, and a post already gone is not an error', async () => {
+    const { stand, connector, ctx } = await standIn();
+    const prepared = await connector.prepare(ctx, { text: 'delete me' });
+    const sent = await connector.publish(ctx, (prepared as { prepared: Record<string, unknown> }).prepared, 'k');
+    expect(sent).toMatchObject({ kind: 'posted' });
+    await connector.deletePost!(ctx, (sent as { externalId: string }).externalId);
+    expect(stand.postsOf('42', 'delete me')).toBe(0);
+    await expect(connector.deletePost!(ctx, (sent as { externalId: string }).externalId)).resolves.toBeUndefined();
     await stand.close();
   });
 

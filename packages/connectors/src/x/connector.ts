@@ -164,7 +164,9 @@ export function xConnector(config: XConfig): Connector {
         throw new ConnectRefused('network_unreachable', error instanceof Error ? error.message : String(error));
       }
       // A code is good for 30 seconds and once: a refusal means the person must start again.
+      // X's code lasts 30 seconds and is used once.
       if (token.status === 400) throw new ConnectRefused('took_too_long', `token ${detail(token)}`);
+      if (token.status === 429) throw new ConnectRefused('limited', `token ${detail(token)}`);
       if (token.status !== 200) throw new ConnectRefused('network_unreachable', `token ${detail(token)}`);
       const granted = body(token);
       // Fails closed: an answer that names no scopes is taken as granting none.
@@ -179,11 +181,12 @@ export function xConnector(config: XConfig): Connector {
 
       let who: HttpAnswer;
       try {
-        who = await ctx.http.request({ method: 'GET', url: api('/2/users/me?user.fields=profile_image_url,subscription_type'), headers: bearer({ secrets }), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
+        who = await ctx.http.request({ method: 'GET', url: api('/2/users/me?user.fields=profile_image_url'), headers: bearer({ secrets }), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
       } catch (error) {
         throw new ConnectRefused('network_unreachable', error instanceof Error ? error.message : String(error));
       }
-      if (who.status === 401 || who.status === 403) throw new ConnectRefused('posting_not_allowed', `users/me ${detail(who)}`);
+      // A suspended or locked account is refused its own details: the person checks their account on X.
+      if (who.status === 403) throw new ConnectRefused('account_cannot_post', `users/me ${detail(who)}`);
       if (who.status !== 200) throw new ConnectRefused('network_unreachable', `users/me ${detail(who)}`);
       const person = (body(who).data ?? {}) as Record<string, unknown>;
       const id = person.id;
