@@ -190,11 +190,16 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         ? social.accounts
         : social.accounts.map((account) => {
             const check = checks.get(account.id);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account)) : null, uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }) : null, uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
           }),
-    [checks, social.accounts],
+    [checks, social.accounts, zone.shown],
   );
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
+  // What the post spends of an allowance (X's posts with links), said under the words: in view with one network, on a phone, and beside many.
+  const spends = useMemo(() => {
+    for (const account of accounts) if (targets.chosen.includes(account.id) && 'uses' in account && typeof account.uses === 'string') return account.uses;
+    return null;
+  }, [accounts, targets.chosen]);
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
   const connected = connectedOf(social.accounts).length;
@@ -1146,6 +1151,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {limit.quiet}
         </p>
       ) : null}
+      {spends ? <p className="text-muted-foreground">{spends}</p> : null}
     </div>
   ) : null;
 

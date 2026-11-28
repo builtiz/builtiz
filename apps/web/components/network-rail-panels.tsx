@@ -114,8 +114,6 @@ export function AccountsPanel({
           </p>
         )}
       </div>
-      {/* What Schedule spends there, in view on a phone too, not only in a hover hint. */}
-      {isOn && one.uses ? <p className="text-xs text-ink-secondary">{one.uses}</p> : null}
       {isOn ? (
         <p className="text-xs">
           <QuietLink onClick={() => actions.onSeePreview(one.network)}>{`See how it looks on ${name}`}</QuietLink>

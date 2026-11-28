@@ -5,6 +5,7 @@
  */
 import type { PlaceCheck, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
+import { rowWords } from './schedule-times';
 
 /** The chosen accounts on a network that counts, each with the words it would post. */
 export function placesToCheck(
@@ -15,12 +16,27 @@ export function placesToCheck(
   return chosen.filter((account) => account.state === 'connected' && counted.includes(account.network)).map((account) => ({ socialAccountId: account.id, text: wordsOf(account.network) }));
 }
 
-/** Why an account is left out, as its row and the main button say it: the fact, naming the account, and the fix. */
-export function leftOutSentence(network: SocialNetwork, leftOut: NonNullable<PlaceCheck['leftOut']>, account: string, now = false): string {
+/**
+ * Why an account is left out, as its row and the main button say it: the fact, naming the account, and the fix. With
+ * the person's zone, it says when posts come back in their own time: X counts days and months in UTC, so "that day"
+ * or "this month" in their words could be the wrong one.
+ */
+export function leftOutSentence(
+  network: SocialNetwork,
+  leftOut: NonNullable<PlaceCheck['leftOut']>,
+  account: string,
+  now = false,
+  when?: { zone: string; now: number },
+): string {
   const name = RULES[network].name;
-  if (leftOut.problem === 'allowance_used') return `${account} used all its ${name} posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.`;
+  const until = leftOut.until && when ? rowWords(Date.parse(leftOut.until), when.zone, when.now).replace(/^(Today|Tomorrow)/, (day) => day.toLowerCase()) : null;
+  if (leftOut.problem === 'allowance_used') {
+    if (until) return `${account} has no ${name} posts with links left until ${until}, so this will not post there. Remove the link, or choose a later time.`;
+    return `${account} used all its ${name} posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.`;
+  }
   // Post now chose no day: the count is today's.
-  if (now) return `${account} has no ${name} posts left today, so this did not post there. Schedule it for another day.`;
+  if (now) return until ? `${account} has no ${name} posts left until ${until}, so this did not post there. Schedule it for later.` : `${account} has no ${name} posts left today, so this did not post there. Schedule it for another day.`;
+  if (until) return `${account} has no ${name} posts left until ${until}, so this will not post there. Choose a later time.`;
   return `${account} has no ${name} posts left for that day, so this will not post there. Choose another day.`;
 }
 
