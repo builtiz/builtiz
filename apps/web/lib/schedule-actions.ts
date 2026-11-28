@@ -324,7 +324,7 @@ export async function scheduleWhatFits(
   deps: ActionDeps,
   saver: SaverWithPosts,
   at: number | 'now',
-  input: { chosen: readonly TargetAccount[]; connected: number },
+  input: { chosen: readonly TargetAccount[]; connected: number; /** The person's zone, so a full day says when it comes back in their time. */ zone?: string },
 ): Promise<Result<ScheduledWhatFits>> {
   const now = at === 'now';
   const nothing = now ? NOTHING_POSTED : NOTHING_SCHEDULED;
@@ -367,7 +367,7 @@ export async function scheduleWhatFits(
   try {
     const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
-    return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now) } };
+    return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now, input.zone ? { zone: input.zone, now: deps.now() } : undefined) } };
   } catch (problem) {
     deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${nothing} Try again.`) };
@@ -383,10 +383,11 @@ export function leftByApi(
   plan: { targets: readonly TargetAccount[]; left: readonly LeftOut[] },
   leftOut: readonly ScheduleLeftOut[] = [],
   now = false,
+  when?: { zone: string; now: number },
 ): { targets: TargetAccount[]; left: LeftOut[]; late: LeftOut[] } {
   const full = leftOut.flatMap((row) => {
     const account = plan.targets.find((target) => target.id === row.socialAccountId);
-    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now) }] : [];
+    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now, when) }] : [];
   });
   return { targets: plan.targets.filter((target) => !full.some((row) => row.account.id === target.id)), left: [...plan.left, ...full], late: full };
 }

@@ -27,10 +27,10 @@ const refusals = (name: string): Record<ConnectProblem, string> => ({
   limited: `${name} asked Builtiz to wait. ${NOTHING} Try again in 5 minutes.`,
   network_unreachable: `Builtiz couldn't reach ${name}. ${NOTHING} Try again in 1 minute.`,
   too_many_tries: `That was too many tries. ${NOTHING} Try again in 5 minutes.`,
-  // These four come back only from a network's own sign-in page (LinkedIn); the web app says them by the network's name.
+  // These four come back only from a network's own sign-in page (LinkedIn, X); the web app says them by the network's name.
   canceled: `You canceled on the network's sign-in page. ${NOTHING}`,
-  took_too_long: `That sign-in stopped after 10 minutes, or was already used. ${NOTHING} Try again.`,
-  posting_not_allowed: `The network didn't allow Builtiz to post. ${NOTHING} Try again and allow posting.`,
+  took_too_long: `That sign-in ran out of time, or was already used. ${NOTHING} Try again.`,
+  posting_not_allowed: `The network didn't give Builtiz permission to post. ${NOTHING} Try again, and allow Builtiz on the network's page.`,
   other_account: `You signed in as someone else, not the account you asked to reconnect. ${NOTHING} Sign out of the network, then try again.`,
   // These two come back only from a network a person connects by their address (Mastodon).
   address_shape: `That is not a ${name} address. ${NOTHING} Send \`address\` as your full address, like @name@mastodon.social.`,

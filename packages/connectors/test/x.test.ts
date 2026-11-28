@@ -225,6 +225,8 @@ describe('X sign-in', () => {
     await expect(finish(() => answer(400, { error: 'invalid_request' }))).rejects.toMatchObject({ problem: 'took_too_long' });
     await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(403, { title: 'Forbidden', detail: 'Your account is suspended' })))).rejects.toMatchObject({ problem: 'account_cannot_post' });
     await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(401, { title: 'Unauthorized' })))).rejects.toMatchObject({ problem: 'network_unreachable' });
+    // A 403 about Builtiz's own app is never the person's account.
+    await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(403, { title: 'Client Forbidden', reason: 'client-not-enrolled' })))).rejects.toMatchObject({ problem: 'network_unreachable' });
     // Builtiz asks X only for what it keeps: no paid plan, no other field.
     let asked = '';
     await finish((url) => (url.includes('/oauth2/token') ? token : ((asked = url), answer(200, { data: { id: '1', username: 'maya', name: 'Maya' } }))));
@@ -276,7 +278,9 @@ describe('a lost reply, looked for by its words', () => {
     const theirs = `${'https://t.co/Q '.repeat(60)}nope`;
     const started = performance.now();
     expect(matchesXText(long, theirs)).toBe(false);
-    expect(performance.now() - started).toBeLessThan(100);
+    // One long link run of 10,000 characters against eleven t.co links: every split would take seconds.
+    expect(matchesXText(`https://a.com/${'a.'.repeat(5000)}a`, `${Array.from({ length: 11 }, () => 'https://t.co/Q').join('.')}!`)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(200);
     expect(matchesXText('Launch https://a.example https://b.example', 'Launch https://t.co/Q4 https://t.co/Q5')).toBe(true);
     expect(matchesXText('Launch https://a.example', 'Launch https://t.co/Q4 https://t.co/Q5')).toBe(false);
     // Letters around stay exact.
@@ -298,6 +302,9 @@ describe('a lost reply, looked for by its words', () => {
     // An empty list is an answer: nothing since the post's time.
     expect(await read(answer(200, { meta: { result_count: 0 } }))).toBe('absent');
     expect(await read(answer(200, { data: [{ id: '7', text: 'Ship &amp; tell' }], meta: { result_count: 1 } }))).toEqual({ externalId: '7', url: 'https://x.com/maya/status/7' });
+    // A page answered in part still finds a post it lists, and never says absent.
+    expect(await read(answer(200, { data: [{ id: '8', text: 'Ship &amp; tell' }], errors: [{ title: 'Partial' }], meta: { result_count: 1 } }))).toMatchObject({ externalId: '8' });
+    await expect(read(answer(200, { data: [{ id: '9', text: 'other' }], errors: [{ title: 'Partial' }], meta: { result_count: 1 } }))).rejects.toThrow();
     // A sign-in X no longer takes is tried again: before a retry, "cannot check" would let the engine send again.
     await expect(read(answer(401, { title: 'Unauthorized' }))).rejects.toThrow();
   });

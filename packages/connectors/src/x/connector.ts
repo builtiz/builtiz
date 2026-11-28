@@ -107,23 +107,30 @@ const T_CO = /https:\/\/t\.co\/[A-Za-z0-9]+/g;
  * run of ours without spaces that holds a dot (every link X makes has one), so the match never depends on Builtiz
  * finding the same links as X: a link X sees and Builtiz does not (a rare ending, Japanese right before it) still
  * matches. Everything else must be the same. No pattern is built from X's text: the pieces are compared in turn,
- * each place tried at most once per piece.
+ * each run of ours at most once per piece.
  */
 export function matchesXText(ours: string, xText: string): boolean {
   const theirs = folded(xText.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
   const mine = folded(ours);
   const pieces = theirs.split(T_CO);
   if (!mine.startsWith(pieces[0]!)) return false;
-  const tried = new Set<string>();
-  // From piece `index`, with ours matched up to `at`: a link run, then the piece, to the end.
+  // Every end a run of ours can reach from a later start in it, it reaches from an earlier one too (a dot seen
+  // before still counts): each run is tried once per piece, from the earliest start, so the work grows with the length.
+  const earliest = new Map<string, number>();
+  // Where the run without spaces that holds each place ends.
+  const runEnds = new Array<number>(mine.length + 1);
+  runEnds[mine.length] = mine.length;
+  for (let at = mine.length - 1; at >= 0; at -= 1) runEnds[at] = /\s/.test(mine[at]!) ? at : runEnds[at + 1]!;
   const rest = (index: number, at: number): boolean => {
     if (index === pieces.length) return at === mine.length;
-    const place = `${index}:${at}`;
-    if (tried.has(place)) return false;
-    tried.add(place);
+    const runEnd = runEnds[at]!;
+    const place = `${index}:${runEnd}`;
+    const before = earliest.get(place);
+    if (before !== undefined && before <= at) return false;
+    earliest.set(place, at);
     const piece = pieces[index]!;
     let dot = false;
-    for (let end = at + 1; end <= mine.length && !/\s/.test(mine[end - 1]!); end += 1) {
+    for (let end = at + 1; end <= runEnd; end += 1) {
       if (mine[end - 1] === '.') dot = true;
       if (dot && mine.startsWith(piece, end) && rest(index + 1, end + piece.length)) return true;
     }
@@ -204,8 +211,8 @@ export function xConnector(config: XConfig): Connector {
       } catch (error) {
         throw new ConnectRefused('network_unreachable', error instanceof Error ? error.message : String(error));
       }
-      // A suspended or locked account is refused its own details: the person checks their account on X.
-      if (who.status === 403) throw new ConnectRefused('account_cannot_post', `users/me ${detail(who)}`);
+      // Only a suspended or locked account is the person's; any other 403 is Builtiz's own app, tried again later.
+      if (who.status === 403) throw new ConnectRefused(/\bsuspended\b|\blocked\b/i.test(detail(who)) ? 'account_cannot_post' : 'network_unreachable', `users/me ${detail(who)}`);
       if (who.status !== 200) throw new ConnectRefused('network_unreachable', `users/me ${detail(who)}`);
       const person = (body(who).data ?? {}) as Record<string, unknown>;
       const id = person.id;
@@ -311,13 +318,15 @@ export function xConnector(config: XConfig): Connector {
         const meta = (json.meta ?? {}) as Record<string, unknown>;
         // Only X's list of posts can say a post is not there: an error, a page of HTML or an empty body is tried again.
         const listed = typeof meta.result_count === 'number' ? meta.result_count : -1;
-        if (listed < 0 || json.errors !== undefined || (listed > 0 && !Array.isArray(json.data))) throw new Error(`posts ${detail(answer)}: not a list`);
+        if (listed < 0 || (listed > 0 && !Array.isArray(json.data))) throw new Error(`posts ${detail(answer)}: not a list`);
         const data = Array.isArray(json.data) ? (json.data as Array<Record<string, unknown>>) : [];
         for (const post of data) {
           if (typeof post.id === 'string' && typeof post.text === 'string' && matchesXText(text, post.text)) {
             return { externalId: post.id, url: xPostAddress(post.id, ctx.account.handle) };
           }
         }
+        // A page X answered only in part cannot prove the post is not there.
+        if (json.errors !== undefined) throw new Error(`posts ${detail(answer)}: answered in part`);
         next = typeof meta.next_token === 'string' && meta.next_token !== '' ? meta.next_token : undefined;
         if (!next) return 'absent';
       }

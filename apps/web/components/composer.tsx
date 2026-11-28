@@ -196,10 +196,6 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   );
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
   // What the post spends of an allowance (X's posts with links), said under the words: in view with one network, on a phone, and beside many.
-  const spends = useMemo(() => {
-    for (const account of accounts) if (targets.chosen.includes(account.id) && 'uses' in account && typeof account.uses === 'string') return account.uses;
-    return null;
-  }, [accounts, targets.chosen]);
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
   const connected = connectedOf(social.accounts).length;
@@ -247,6 +243,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   // The rail beside the words: one mark per connected network, the one count, what is left out (lib/network-rail.ts).
   const rail = useMemo(() => railNetworks(chips, words, posts), [chips, words, posts]);
+  // What the post spends of an allowance (X's posts with links), said under the words: in view with one network, on
+  // a phone, and beside many. Only where the post goes: a network left out spends nothing.
+  const spends = rail.find((one) => one.uses && !one.problem?.leftOut)?.uses ?? null;
   const count = countLine(rail);
   const leftOut = leftOutOf(rail);
   /** One network connected: there is nothing to choose between, so the rail is the preview, with its accounts on top. */
@@ -529,7 +528,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -553,7 +552,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (!only && made[0]) afterScheduling(made[0]);
       return null;
     },
-    [afterScheduling, connected, owner, saver, settle, targets.choice, writeAnother, zone.saved],
+    [afterScheduling, connected, owner, saver, settle, targets.choice, writeAnother, zone.saved, zone.shown],
   );
 
   /** The blue button (or Post now): Schedule on what fits, at the time the fields show. */
@@ -1151,7 +1150,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {limit.quiet}
         </p>
       ) : null}
-      {spends ? <p className="text-muted-foreground">{spends}</p> : null}
+      {/* Read to screen readers on the network's mark; here it is for the eye. */}
+      {spends ? (
+        <p aria-hidden="true" className="text-muted-foreground">
+          {spends}
+        </p>
+      ) : null}
     </div>
   ) : null;
 
