@@ -300,7 +300,7 @@ async function storeRenewal(tx: TxDatabase, keys: TokenKeys, socialAccountId: st
 
 /**
  * The account's sign-in, renewed first when it is about to end (or when `after` names a pass the network
- * just refused as ended). One renewal at a time per account: the row is locked, read again, renewed and
+ * just refused as ended). One renewal at a time per account: the rows are locked, read again, renewed and
  * saved before anyone uses it, so a pass that the network replaced is never lost to a race.
  * Throws `SignInEnded` when the network refuses the renewal for good; answers undefined when no sign-in is stored.
  */
@@ -310,7 +310,9 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
   const connector = networks.connectors[row.network];
   return inTransaction(db, async ({ db: tx }) => {
     // The social account's row first, then its sign-in, as everywhere: a renewal may write the account's end date.
-    await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, row.id)).for('update');
+    // `no key update`: it keeps out a refusal, a connect and a disconnect, but not a post or draft that names the
+    // account, so a slow network never holds up a person's save.
+    await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, row.id)).for('no key update');
     const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update');
     if (!stored) return undefined;
     const readable = readStored(keys, row.id, stored.secrets);
@@ -373,7 +375,12 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       const keys = networks.keys;
       await inTransaction(db, async ({ db: tx }) => {
         // The account's row first, then its sign-in (the order everywhere); one busy elsewhere waits for the next run.
-        const [mine] = await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, account.id)).for('update', { skipLocked: true });
+        // Still connected once locked: an account marked meanwhile is not renewed.
+        const [mine] = await tx
+          .select({ id: socialAccounts.id })
+          .from(socialAccounts)
+          .where(and(eq(socialAccounts.id, account.id), eq(socialAccounts.status, 'connected')))
+          .for('no key update', { skipLocked: true });
         if (!mine) return;
         const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id)).for('update', { skipLocked: true });
         if (!stored) return;

@@ -82,4 +82,11 @@ describe('what a renewal answers', () => {
     expect(renewalOf({ secrets: { pass: 'p' }, signInEndsAt: ends })).toEqual({ secrets: { pass: 'p' }, signInEndsAt: ends });
     expect(renewalOf({ secrets: { pass: 'p' }, signInEndsAt: null })).toEqual({ secrets: { pass: 'p' }, signInEndsAt: null });
   });
+
+  it('a renewal whose date is missing or not a real date leaves the end date alone, and keeps its secrets', () => {
+    // An untyped caller: no date named is "leave it", never "no end", so a reminder is not dropped by mistake.
+    expect(renewalOf({ secrets: { pass: 'p' } } as never)).toEqual({ secrets: { pass: 'p' } });
+    // A date made from a missing number: the new pass is still saved, the date left as it was.
+    expect(renewalOf({ secrets: { pass: 'p' }, signInEndsAt: new Date(Number.NaN) })).toEqual({ secrets: { pass: 'p' } });
+  });
 });

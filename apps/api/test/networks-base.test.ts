@@ -706,14 +706,18 @@ describe('the engine, for what the three networks need', () => {
       const row = await connected(new FakeConnector('exact'));
       fake.renewalEndsAt = ends;
       let release!: () => void;
+      let called!: () => void;
       const held = new Promise<void>((resolve) => (release = resolve));
+      // The renewal holds both rows once it is inside the network's call.
+      const calling = new Promise<void>((resolve) => (called = resolve));
       const refresh = fake.refresh.bind(fake);
       fake.refresh = async () => {
+        called();
         await held;
         return refresh();
       };
       const renewal = renewNow(row);
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await calling;
       const refusal = markNeedsReconnecting(handle.db, row.id, 'needs_reconnecting', { keys: readTokenKeys(TEST_TOKEN_KEYS)!, secrets: { pass: 'fake-pass-connect-1' } });
       await new Promise((resolve) => setTimeout(resolve, 200));
       release();
@@ -721,6 +725,31 @@ describe('the engine, for what the three networks need', () => {
       expect(await refusal).toBe(false);
       // The refused pass was the old one: the account stays connected, with its new end date.
       expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
+    });
+
+    it('a renewal held up by a slow network never holds up scheduling a post for that account', async () => {
+      // The renewal locks the account's row only against changes to the row itself, not against a post that names it.
+      const row = await connected(new FakeConnector('exact'));
+      let release!: () => void;
+      let called!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const calling = new Promise<void>((resolve) => (called = resolve));
+      const refresh = fake.refresh.bind(fake);
+      fake.refresh = async () => {
+        called();
+        await held;
+        return refresh();
+      };
+      const renewal = renewNow(row);
+      await calling;
+      try {
+        // Waiting on the renewal would end in the database's 5-second lock timeout and a failed save.
+        const id = await newPost(row, 'scheduled meanwhile', new Date(Date.now() + 3_600_000));
+        expect((await read(id)).status).toBe('scheduled');
+      } finally {
+        release();
+      }
+      expect(await renewal).toEqual({ pass: 'fake-pass-2' });
     });
 
     it('a post sent after such a renewal goes out with the renewed pass', async () => {
