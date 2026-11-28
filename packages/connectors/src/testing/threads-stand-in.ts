@@ -79,6 +79,12 @@ export interface ThreadsStandIn {
   tokenAgeMs: number;
   /** `debug_token` answers a server error, so a token's facts cannot be read. */
   debugTokenDown: boolean;
+  /** `debug_token` reads, but names no end of the permission (`data_access_expires_at` 0). */
+  noGrantEnd: boolean;
+  /** The next renewal is refused for a limit (code 4), not for its token. */
+  limitNextRefresh: boolean;
+  /** A container's status read answers a server error. */
+  statusDown: boolean;
   addPerson(id: string, username: string, name: string, options?: { private?: boolean }): ThreadsPerson;
   /** Who is signed in to "Threads" in the browser: the sign-in page answers for them. */
   signInAs(id: string): void;
@@ -147,6 +153,9 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
     secondPublish: 'refuse',
     tokenAgeMs: 0,
     debugTokenDown: false,
+    noGrantEnd: false,
+    limitNextRefresh: false,
+    statusDown: false,
     autoAllow: true,
     addPerson(id, username, name, extra = {}) {
       const person = { id, username, name, private: extra.private === true };
@@ -315,6 +324,10 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
       // A long-lived token renewed: at least a day old, not run out.
       if (url.pathname === '/refresh_access_token' && req.method === 'GET') {
         stand.refreshes += 1;
+        if (stand.limitNextRefresh) {
+          stand.limitNextRefresh = false;
+          return graphError(res, 400, 4, 'Application request limit reached');
+        }
         const value = url.searchParams.get('access_token') ?? '';
         const old = tokens.get(value);
         if (url.searchParams.get('grant_type') !== 'th_refresh_token') return graphError(res, 400, 100, 'Invalid parameter');
@@ -339,7 +352,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
           data: {
             type: 'USER',
             application: 'Builtiz',
-            data_access_expires_at: Math.floor(token.grantEndsAt / 1000),
+            data_access_expires_at: stand.noGrantEnd ? 0 : Math.floor(token.grantEndsAt / 1000),
             expires_at: Math.floor(token.expiresAt / 1000),
             is_valid: token.expiresAt > Date.now(),
             issued_at: Math.floor(token.issuedAt / 1000),
@@ -428,6 +441,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         const container = stand.containers.get(one[1]!);
         if (container && container.userId === token.userId) {
           stand.statusReads += 1;
+          if (stand.statusDown) return graphError(res, 500, 2, 'Service temporarily unavailable', { is_transient: true });
           const status = statusOf(container);
           return send(res, 200, { id: container.id, status, ...(status === 'ERROR' ? { error_message: container.errorMessage ?? 'UNKNOWN' } : {}) });
         }

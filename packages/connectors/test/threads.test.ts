@@ -169,6 +169,9 @@ describe('the Threads connector, against a stand-in Threads', () => {
     clock = Date.now();
     stand.tokenAgeMs = 0;
     stand.debugTokenDown = false;
+    stand.noGrantEnd = false;
+    stand.limitNextRefresh = false;
+    stand.statusDown = false;
     stand.containerReadyMs = 0;
     stand.secondPublish = 'refuse';
     stand.signInAs('17841400000000001');
@@ -198,14 +201,14 @@ describe('the Threads connector, against a stand-in Threads', () => {
     await expect(again).rejects.toMatchObject({ problem: 'took_too_long' });
   });
 
-  it('posts in two steps: a container, then its publish, with the container\'s id as the key and the post\'s own address', async () => {
+  it('posts in two steps: a container, then its publish, with the container\'s id and its words\' mark as the key and the post\'s own address', async () => {
     const connection = await connect();
     const { outcome, key } = await send(connection, 'shipping day 😀');
     expect(outcome).toMatchObject({ kind: 'posted' });
     if (outcome.kind !== 'posted') return;
-    expect(key).toMatch(/^\d+$/);
+    expect(key).toMatch(/^\d+:[0-9a-f]{12}$/);
     expect(outcome.url).toMatch(/^https:\/\/www\.threads\.com\/@maya\.builds\/post\//);
-    expect(stand.postsOf('17841400000000001', { containerId: key! })).toBe(1);
+    expect(stand.postsOf('17841400000000001', { containerId: key!.split(':')[0]! })).toBe(1);
     expect(stand.creates).toBeGreaterThan(0);
   });
 
@@ -246,14 +249,32 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(second).toMatchObject({ postKey: first.postKey });
     expect(stand.containerCreates).toBe(containers);
     // A container that expired gets a new one.
-    stand.containers.get(first.postKey!)!.status = 'EXPIRED';
+    stand.containers.get(first.postKey!.split(':')[0]!)!.status = 'EXPIRED';
     const third = await connector.prepare(ctx, { text: 'tried twice' }, undefined, first.postKey);
     if ('kind' in third) throw new Error('not prepared');
     expect(third.postKey).not.toBe(first.postKey);
     expect(stand.containerCreates).toBe(containers + 1);
     // One already published is never sent again: the engine's check settles it.
-    stand.containers.get(third.postKey!)!.status = 'PUBLISHED';
+    stand.containers.get(third.postKey!.split(':')[0]!)!.status = 'PUBLISHED';
     expect(await connector.prepare(ctx, { text: 'tried twice' }, undefined, third.postKey)).toMatchObject({ kind: 'unknown' });
+  });
+
+  it('a container made for words the person has since changed is never published: the new words get their own', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const first = await connector.prepare(ctx, { text: 'the old words' }, undefined, connector.newPostKey());
+    if ('kind' in first) throw new Error('not prepared');
+    const containers = stand.containerCreates;
+    const edited = await connector.prepare(ctx, { text: 'the new words' }, undefined, first.postKey);
+    if ('kind' in edited) throw new Error('not prepared');
+    expect(edited.postKey).not.toBe(first.postKey);
+    expect(stand.containerCreates).toBe(containers + 1);
+    expect(await connector.publish(ctx, edited.prepared, edited.postKey!)).toMatchObject({ kind: 'posted' });
+    expect(stand.postsOf('17841400000000001', { text: 'the new words' })).toBe(1);
+    expect(stand.postsOf('17841400000000001', { text: 'the old words' })).toBe(0);
+    // The same words again use their container, as before.
+    stand.containers.get(edited.postKey!.split(':')[0]!)!.status = 'FINISHED';
+    expect(await connector.prepare(ctx, { text: 'the new words' }, undefined, edited.postKey)).toMatchObject({ postKey: edited.postKey });
   });
 
   it('a lost reply is settled by the container: published, it finds the post by its words; not published, absent', async () => {
@@ -285,7 +306,7 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(await connector.prepare(bare, { text: 'x' }, undefined, '18000000000000001')).toMatchObject({ kind: 'not_sent' });
     // A container that is gone gets a new one on the next try.
     const fresh = await connector.prepare(ctx, { text: 'after a gone container' }, undefined, '99999999999');
-    expect(fresh).toMatchObject({ postKey: expect.stringMatching(/^\d+$/) });
+    expect(fresh).toMatchObject({ postKey: expect.stringMatching(/^\d+:[0-9a-f]{12}$/) });
     expect(fresh).not.toMatchObject({ postKey: '99999999999' });
   });
 
@@ -378,6 +399,27 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(kept.secrets.grantEndsAt).toBe(stale.grantEndsAt);
   });
 
+  it('a renewal refused for a limit is tried again later, never the end of the sign-in', async () => {
+    stand.tokenAgeMs = 2 * DAY;
+    clock = Date.now() - 2 * DAY;
+    const connection = await connect();
+    clock = Date.now();
+    stand.limitNextRefresh = true;
+    const limited = connector.refresh(connection.account, connection.secrets, base());
+    await expect(limited).rejects.toThrow();
+    await expect(limited).rejects.not.toBeInstanceOf(SignInEnded);
+  });
+
+  it('a renewal whose facts name no end, where one was known, has no end', async () => {
+    stand.signInAs('17841400000000002');
+    stand.tokenAgeMs = 2 * DAY;
+    clock = Date.now() - 2 * DAY;
+    const connection = await connect();
+    clock = Date.now();
+    stand.noGrantEnd = true;
+    expect(renewalOf(await connector.refresh(connection.account, connection.secrets, base())).signInEndsAt).toBeNull();
+  });
+
   it('a renewal whose permission facts could not be read leaves the end date as it was', async () => {
     stand.signInAs('17841400000000002');
     stand.tokenAgeMs = 2 * DAY;
@@ -403,6 +445,37 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(answer.signInEndsAt).toBeUndefined();
     // Kept for the next renewal to compare with.
     expect(Number(answer.secrets.grantEndsAt)).toBeGreaterThan(clock);
+  });
+
+  it('a published container whose post is still not listed 10 minutes on is taken as posted, with the profile', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const { key } = await send(connection, 'never listed');
+    // As if Threads did not list it (deleted by hand, or its words changed there).
+    stand.posts.splice(stand.posts.findIndex((post) => post.text === 'never listed'), 1);
+    await expect(connector.findPost(ctx, { postKey: key!, text: 'never listed', sentAfter: new Date(Date.now() - 60_000) })).rejects.toThrow(/not in the list/);
+    expect(await connector.findPost(ctx, { postKey: key!, text: 'never listed', sentAfter: new Date(Date.now() - 11 * 60_000) })).toMatchObject({ url: 'https://www.threads.com/@maya.builds' });
+  });
+
+  it('a refused publish whose container cannot be read again is unclear, never failed', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const ready = await connector.prepare(ctx, { text: 'refused, then unreadable' }, undefined, connector.newPostKey());
+    if ('kind' in ready) throw new Error('not prepared');
+    stand.next('refused');
+    stand.statusDown = true;
+    expect(await connector.publish(ctx, ready.prepared, ready.postKey!)).toMatchObject({ kind: 'unknown' });
+  });
+
+  it('never puts a token, the app secret or a token Threads echoes into a detail', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const echoed = { status: 400, headers: {}, body: Buffer.from(JSON.stringify({ error: { code: 190, message: `Malformed access token ${connection.secrets.accessToken}; app token TH|${stand.appId}|${stand.appSecret}; secret 0123456789abcdef0123456789abcdef` } })) } as unknown as HttpAnswer;
+    const words = JSON.stringify(classifyThreadsAnswer(echoed, 'publish', new Date()));
+    expect(words).not.toContain(connection.secrets.accessToken);
+    expect(words).not.toContain(stand.appSecret);
+    expect(words).not.toContain('0123456789abcdef0123456789abcdef');
+    void ctx;
   });
 
   it('never puts a token or the app secret where a log line could show it', async () => {

@@ -44,7 +44,7 @@ async function threadsHarness(): Promise<Harness> {
     creates: () => stand.creates,
     refreshes: () => stand.refreshes,
     // By the container, which is the post's key; a post with no container yet has nothing on Threads.
-    records: ({ postKey }) => (postKey ? stand.postsOf(MAYA, { containerId: postKey }) : 0),
+    records: ({ postKey }) => (postKey ? stand.postsOf(MAYA, { containerId: postKey.split(':')[0]! }) : 0),
     close: () => stand.close(),
   };
 }
@@ -190,9 +190,9 @@ describe('posting to Threads', () => {
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
     expect(await publishPost(deps, postId)).toBe('posted');
     const [post] = await handle.db.select().from(posts).where(eq(posts.id, postId));
-    expect(post!.postKey).toMatch(/^\d+$/);
+    expect(post!.postKey).toMatch(/^\d+:[0-9a-f]{12}$/);
     expect(post!.url).toMatch(/^https:\/\/www\.threads\.com\/@maya\.builds\/post\//);
-    expect(stand.postsOf(MAYA, { containerId: post!.postKey! })).toBe(1);
+    expect(stand.postsOf(MAYA, { containerId: post!.postKey!.split(':')[0]! })).toBe(1);
     expect(stand.posts.at(-1)!.text).toBe('Shipped the Threads connector today 🧵 https://builtiz.com');
   });
 
@@ -229,6 +229,20 @@ describe('posting to Threads', () => {
     expect(await publishPost(deps, postId)).toBe('posted');
     expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.postKey).toBe(key);
     expect(stand.containerCreates).toBe(containers + 1);
+  });
+
+  it('a post edited while it waits for a limit goes out once, with the new words', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'the words before the edit');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.next('limited');
+    expect(await publishPost(deps, postId)).toBe('limited');
+    // The person changes the words while it waits (what saving the post does to a scheduled one).
+    await handle.db.update(posts).set({ text: 'the words after the edit', notBefore: null }).where(eq(posts.id, postId));
+    expect(await publishPost(deps, postId)).toBe('posted');
+    expect(stand.postsOf(MAYA, { text: 'the words after the edit' })).toBe(1);
+    expect(stand.postsOf(MAYA, { text: 'the words before the edit' })).toBe(0);
   });
 
   it('a sign-in refused at the container step marks the account and holds its posts, and Threads gets no publish', async () => {

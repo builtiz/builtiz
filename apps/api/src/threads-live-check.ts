@@ -118,7 +118,8 @@ try {
       timeoutMs: 10_000,
       maxBytes: 100_000,
     });
-    note(name, `answered ${answer.status} ${answer.body.toString('utf8').slice(0, 300)}`);
+    // The raw answer, with the token cut out should Meta echo it.
+    note(name, `answered ${answer.status} ${answer.body.toString('utf8').split(token).join('[token]').slice(0, 300)}`);
   }
 
   if (!posting) {
