@@ -28,8 +28,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   linkedin: 'live',
   // In the registry since the shared base (26 Nov 2026); each is offered only once its own connector is built.
   x: 'hidden',
-  // Connectable on the hosted copy since #45 (28 Nov 2026); `live` once the check on a real server passes.
-  mastodon: 'hidden',
+  // Connectable on the hosted copy since #45, and the live check passed on mastodon.social, 28 Nov 2026.
+  mastodon: 'live',
   threads: 'hidden',
 };
 
@@ -40,6 +40,7 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
 export const NETWORK_LINES: Partial<Record<Network, string>> = {
   bluesky: 'Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does.',
   linkedin: 'Builtiz posts to your personal LinkedIn profile. It shows where LinkedIn cuts a long post.',
+  mastodon: "Builtiz posts to your Mastodon account. It reads your account's own length limit and counts a post the way Mastodon does.",
 };
 
 /** The networks people can use on the hosted copy, each with its name and its line, in the registry's order. */
