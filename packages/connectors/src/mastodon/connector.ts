@@ -44,8 +44,10 @@ export const MASTODON_SCOPES = 'read:accounts read:statuses write:statuses';
 const CALL_MS = 10_000;
 const CREATE_MS = 20_000;
 const MAX_BYTES = 1_000_000;
-/** How far before a post's time a server's clock may run behind ours (Mastodon's own times are to the millisecond). */
-const CLOCK_SLACK_MS = 30_000;
+/** How far before a post's time a server's clock may run behind ours: the contract's most, a minute. */
+const CLOCK_SLACK_MS = 60_000;
+/** The most Builtiz keeps as a server's limit (`social_accounts.text_max`). */
+const MOST_TEXT_MAX = 100_000;
 /** Pages of 40 of the account's newest posts read back before giving up: never "absent" without having looked. */
 const CHECK_PAGES = 5;
 /** Posts whose source is read in one check. */
@@ -88,13 +90,16 @@ function body(answer: HttpAnswer): Record<string, unknown> {
   }
 }
 
+/** A list of posts, or a throw: an answer that is no list (a maintenance page, another kind of server) says nothing. */
 function list(answer: HttpAnswer): Array<Record<string, unknown>> {
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(answer.body.toString('utf8'));
-    return Array.isArray(value) ? (value.filter((item) => typeof item === 'object' && item !== null) as Array<Record<string, unknown>>) : [];
+    value = JSON.parse(answer.body.toString('utf8'));
   } catch {
-    return [];
+    value = null;
   }
+  if (!Array.isArray(value)) throw new Error(`statuses answered ${answer.status} with something that is not a list`);
+  return value.filter((item) => typeof item === 'object' && item !== null) as Array<Record<string, unknown>>;
 }
 
 /** A server's words for the log: one line, at most 200 characters, so it never writes lines of its own. */
@@ -108,8 +113,14 @@ const said = (answer: HttpAnswer) => {
 
 const failure = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Words compared as a person wrote them: line ends and the space around them do not count. */
-const same = (a: string, b: string) => a.replace(/\r\n?/g, '\n').trim() === b.replace(/\r\n?/g, '\n').trim();
+/**
+ * Words compared as a person wrote them: line ends and the space around them do not count, nor a mention's server
+ * or its case. Mastodon keeps a mention of someone on its own server as `@name`, as the account spells it.
+ */
+const same = (a: string, b: string) => {
+  const kept = (text: string) => mentionsAlike(text.replace(/\r\n?/g, '\n').trim());
+  return kept(a) === kept(b);
+};
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
@@ -165,6 +176,8 @@ const spaced = (text: string) => text.normalize('NFC').replace(/\s+/gu, ' ').tri
 /** Only the letters and digits, in order. */
 const letters = (text: string) => text.normalize('NFC').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
 const withoutServers = (text: string) => text.replace(/(^|[^\p{L}\p{N}_/])@([a-z0-9_.-]*[a-z0-9_])@[\p{L}\p{N}_.-]+[\p{L}\p{N}_]/giu, '$1@$2');
+/** Every mention as `@name` in small letters. */
+const mentionsAlike = (text: string) => withoutServers(text).replace(/(^|[^\p{L}\p{N}_/])@([a-z0-9_.-]*[a-z0-9_])/giu, (_whole, before: string, name: string) => `${before}@${name.toLowerCase()}`);
 
 /** The account's id on its server, from Builtiz's id for it (`<id>@<host>`: ids are per server). */
 const localId = (networkAccountId: string) => networkAccountId.slice(0, networkAccountId.indexOf('@'));
@@ -327,7 +340,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
           }
           const statuses = (values.configuration as { statuses?: { max_characters?: unknown } } | undefined)?.statuses;
           const max = statuses?.max_characters;
-          if (typeof max === 'number' && Number.isInteger(max) && max > 0 && max !== MASTODON_RULES.text.max) textMax = max;
+          if (typeof max === 'number' && Number.isInteger(max) && max > 0 && max !== MASTODON_RULES.text.max) textMax = Math.min(max, MOST_TEXT_MAX);
         }
       } catch {
         // The limit is read again at the next connect; until then the network's default counts.
@@ -422,8 +435,9 @@ export function mastodonConnector(config: MastodonConfig): Connector {
           // Only a post with an id Mastodon makes can be ours.
           else if (ID.test(String(status.id ?? ''))) candidates.push(status);
         }
-        // Fewer than a full page: there is nothing older to read.
-        if (statuses.length < 40) reachedTime = true;
+        // Fewer than a full page, and no next page named: there is nothing older to read. Some servers give fewer
+        // than asked and name the next page; that page is read.
+        if (statuses.length < 40 && !/rel="?next"?/i.test(answer.headers.link ?? '')) reachedTime = true;
         maxId = String(statuses.at(-1)?.id ?? '');
         if (!maxId) reachedTime = true;
       }
@@ -441,7 +455,9 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       for (const status of likely) {
         const answer = await call(ctx, 'GET', `${ctx.account.serverUrl}/api/v1/statuses/${encodeURIComponent(String(status.id))}/source`, { token });
         if (answer.status === 200) {
-          if (same(String(body(answer).text ?? ''), text)) return found(status);
+          const source = body(answer).text;
+          if (typeof source !== 'string') throw new Error(`source answered 200 with no words for post ${String(status.id)}`);
+          if (same(source, text)) return found(status);
           continue;
         }
         // A server too old to give the source: the words as shown, space for space, are all there is.

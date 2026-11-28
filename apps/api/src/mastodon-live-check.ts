@@ -90,11 +90,12 @@ try {
   }
 
   const ctx = { ...app, account: asNetworkAccount(row), secrets };
-  // A line break, an & and a link, so reading it back goes through the server's real HTML.
-  const text = `Builtiz live check ${new Date().toISOString()}.\nOnly you see this post, & it is deleted right away. https://builtiz.com`;
+  // A line break, an & and a link, so reading it back goes through the server's real HTML; and a mention of the
+  // person by their full address, which the server keeps as `@name` in the post's source.
+  const text = `Builtiz live check ${new Date().toISOString()}.\nOnly you see this post, @${row.handle}, & it is deleted right away. https://builtiz.com`;
   const prepared = await connector.prepare(ctx, { text });
   if (!('prepared' in prepared)) throw new Error(`prepare was refused: ${prepared.detail}`);
-  // A direct post that mentions nobody: only the person sees it.
+  // A direct post that mentions only the person: only they see it.
   prepared.prepared.visibility = 'direct';
   const sentAfter = new Date();
   const key = connector.newPostKey();

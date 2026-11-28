@@ -186,6 +186,9 @@ describe('connecting a Mastodon account', () => {
     expect(await limitOf('@maya@big.example')).toBe(1000);
     stand.setLimit('long.example', 5000);
     expect(await limitOf('@maya@long.example')).toBe(5000);
+    // Builtiz keeps at most 100,000: a server's larger limit never stops a person connecting.
+    stand.setLimit('huge.example', 500_000);
+    expect(await limitOf('@maya@huge.example')).toBe(100_000);
   });
 
   it('connects on a server older than 4.3, which takes no PKCE', async () => {
@@ -282,7 +285,7 @@ describe('posting once', () => {
     const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
     const sentAfter = new Date();
     stand.next('lost_reply');
-    const text = 'Shipped: dark mode. https://example.com/changelog\n\nThanks @sam@fosstodon.org!';
+    const text = 'Shipped: dark mode. https://example.com/changelog\n\nThanks @sam@fosstodon.org and @Bob@mastodon.social!';
     expect(await connector.publish(ctx, { text }, 'k')).toMatchObject({ kind: 'unknown' });
     const found = await connector.findPost(ctx, { postKey: 'k', text, sentAfter });
     expect(found).toMatchObject({ externalId: stand.posts[0]!.id, url: `https://mastodon.social/@maya/${stand.posts[0]!.id}` });
@@ -397,6 +400,56 @@ describe('a server too old to give a post\'s source', () => {
     // The same letters shown differently: it cannot say, so it throws and the check is tried again; never absent.
     await expect(connector.findPost(serving(mastodonContent('Hello @sam see https://example.com/a')), { postKey: 'k', text, sentAfter })).rejects.toThrow(/cannot be read/);
     expect(await connector.findPost(serving(mastodonContent('Something else entirely')), { postKey: 'k', text, sentAfter })).toBe('absent');
+  });
+});
+
+describe('reading a post back on any server', () => {
+  const account = { networkAccountId: '7@mastodon.social', handle: 'maya@mastodon.social', name: '', serverUrl: 'https://mastodon.social' };
+  const sentAfter = new Date('2026-11-27T12:00:00Z');
+  const status = (id: string, content: string, at = '2026-11-27T12:00:05Z') => ({ id, url: `https://mastodon.social/@maya/${id}`, created_at: at, content });
+  const serving = (pages: Array<HttpAnswer>, source: HttpAnswer): CallContext & { asked: string[] } => {
+    const asked: string[] = [];
+    return {
+      ...base,
+      account,
+      secrets: { token: 't' },
+      asked,
+      http: {
+        request: async ({ url }) => {
+          asked.push(url);
+          if (url.includes('/source')) return source;
+          return pages.shift() ?? answer(200, []);
+        },
+      },
+    };
+  };
+
+  it('finds a post whose mentions the server rewrote in its source, as Mastodon does', async () => {
+    // Mastodon keeps a mention of someone on its own server as `@name`, in the case the account has.
+    const text = 'Thanks @bob@mastodon.social and @gargron@mastodon.social, and @sam@fosstodon.org!';
+    const kept = 'Thanks @bob and @Gargron, and @sam@fosstodon.org!';
+    const ctx = serving([answer(200, [status('9', mastodonContent(kept))])], answer(200, { id: '9', text: kept, spoiler_text: '' }));
+    expect(await mastodonConnector({}).findPost(ctx, { postKey: 'k', text, sentAfter })).toMatchObject({ externalId: '9' });
+  });
+
+  it('never answers absent from an answer that is not a list of posts, or a source with no words', async () => {
+    const connector = mastodonConnector({});
+    const html = { status: 200, headers: { 'content-type': 'text/html' }, body: Buffer.from('<html>Down for maintenance</html>') };
+    await expect(connector.findPost(serving([html], answer(404)), { postKey: 'k', text: 'hello', sentAfter })).rejects.toThrow(/not a list/);
+    await expect(connector.findPost(serving([answer(200, {})], answer(404)), { postKey: 'k', text: 'hello', sentAfter })).rejects.toThrow(/not a list/);
+    const noWords = serving([answer(200, [status('9', '<p>hello</p>')])], answer(200, { id: '9' }));
+    await expect(connector.findPost(noWords, { postKey: 'k', text: 'hello', sentAfter })).rejects.toThrow(/source/);
+  });
+
+  it('reads on past a short page when the server says there are more', async () => {
+    const more = { link: '<https://mastodon.social/api/v1/accounts/7/statuses?max_id=8>; rel="next"' };
+    const ctx = serving([answer(200, [status('8', '<p>later</p>')], more), answer(200, [status('5', '<p>hello</p>')])], answer(200, { id: '5', text: 'hello', spoiler_text: '' }));
+    expect(await mastodonConnector({}).findPost(ctx, { postKey: 'k', text: 'hello', sentAfter })).toMatchObject({ externalId: '5' });
+  });
+
+  it('allows a server\'s clock up to a minute behind ours', async () => {
+    const ctx = serving([answer(200, [status('9', '<p>hello</p>', '2026-11-27T11:59:10Z')])], answer(200, { id: '9', text: 'hello', spoiler_text: '' }));
+    expect(await mastodonConnector({}).findPost(ctx, { postKey: 'k', text: 'hello', sentAfter })).toMatchObject({ externalId: '9' });
   });
 });
 

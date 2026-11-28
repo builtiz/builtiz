@@ -359,7 +359,11 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
         if (step === 'refused') return json(response, 422, { error: 'Validation failed: Text can\'t be blank' });
         if (text.trim() === '') return json(response, 422, { error: 'Validation failed: Text can\'t be blank' });
         if (countMastodon(text) > maxOf(host)) return json(response, 422, { error: `Validation failed: Text character limit of ${maxOf(host)} exceeded` });
-        const post: MastodonStandInPost = { id: nextId(), host, accountId: who.id, text, key, at: new Date(now), deleted: false };
+        // Mastodon keeps a mention of someone on its own server as `@name` (ProcessMentionsService): the source differs.
+        const kept = text.replace(/(^|[^\p{L}\p{N}_/])@([a-z0-9_]+(?:[.-]+[a-z0-9_]+)*)@([a-z0-9.-]+)/giu, (whole, before: string, name: string, server: string) =>
+          server.toLowerCase() === host ? `${before}@${name}` : whole,
+        );
+        const post: MastodonStandInPost = { id: nextId(), host, accountId: who.id, text: kept, key, at: new Date(now), deleted: false };
         stand.posts.push(post);
         if (key) keys.set(`${who.id}:${key}`, { postId: post.id, at: now });
         if (step === 'lost_reply') return void request.socket.destroy();
