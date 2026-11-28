@@ -23,6 +23,7 @@ As of 27 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 | Date | What a person can do now | PR |
 |---|---|---|
 | 2026-11-27 | Nothing new to see yet: a network Builtiz renews quietly can now say when its sign-in still ends (a private Threads profile's 90 days), so the person gets the week-ahead reminder and the end on time, as on LinkedIn. Threads uses it in its own pull request | #47 |
+| 2026-11-27 | Nothing new to use: the worker refuses to start when its `DATABASE_URL` is the transaction pooler (port 6543), with a sentence that says to give it the direct connection, never printing the address. On 20 Nov the hosted worker and API were found with each other's addresses. | #28 |
 | 2026-11-27 | On X, an account whose post waits, is on hold or went out is never swapped away by choosing the other X account, All, a mark or a saved choice; the press says what to do, and pressing that account takes its waiting post off with Undo. The editor's mark and the preview's cut are ready for a network's own count (X's and Threads', in their pull requests). | #43 |
 | 2026-11-27 | Buttons and dialogs show the text size and colour their code asks for: small buttons are 13 px like the words beside them (they were 12 or 13 by style), dialog descriptions match the 13 px hints under their fields, the post sheet's Done is 15 px, and a network's tab in the composer is grey until chosen. `cn` now knows the app's named sizes, from tables compiled ahead of time | #42 |
 | 2026-11-27 | The legal pages read cleanly: the contents list shows 10, 11 and 12 whole, section numbers sit in the heading's own ink, links in the text are blue and underlined, numbered steps and table rows are tighter, and the deletion button matches the landing page's. Checked against 21 legal pages on Mobbin | #41 |
@@ -36,14 +37,15 @@ As of 27 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Next
 
-In this order, one pull request at a time on shared files (Chintan, 26 Nov):
+In this order, one pull request at a time on shared files (Chintan, 26 Nov; pricing moved after AI drafting on 27 Nov):
 
-1. **Public pages 4:** pricing, with the server-side local price. Paddle's sandbox checks come first. Chintan's hands from #39: the legal addresses in the Meta, Google, LinkedIn, X and GitHub app settings, and the data terms of each service (one Claude.ai prompt); privacy@builtiz.com read every day.
-2. **X, Mastodon and Threads,** in parallel, each in its own session (`docs/connectors.md`, "The shared base"; the hand-over notes; `docs/parallel-sessions.md`).
+1. **X, Mastodon and Threads,** in parallel, each in its own session (`docs/connectors.md`, "The shared base"; the hand-over notes; `docs/parallel-sessions.md`).
    - Each adds itself to `BUILT_NOT_OPEN` on the landing page once built.
-   - The two X-only rail flaws (Register, 26 Nov) are fixed in #43; Mastodon and Threads build on it.
-3. **Then, one pull request each:** Results, then AI drafting.
+   - The two X-only rail flaws (Register, 26 Nov) are fixed in #43; Mastodon and Threads build on it. Threads first needs #47 (a renewal may carry its end date).
+2. **Then, one pull request each:** Results, then a small AI drafting (a draft from a link, changelog or commit, shaped for each network).
    - Results also notices posts deleted on the network: each posted post is read back by its key on the results schedule (1 hour, 6 hours, 24 hours, 3 days, 7 days), and one that is gone shows "Deleted on Bluesky" without its link (decided 23 Nov).
+   - Each read of an X post costs money, so Results weighs fewer read-backs on X.
+3. **Public pages 4 and billing:** pricing, with the server-side local price. The shape is decided (Register, 27 Nov): a free plan instead of a trial, paid plans that differ by how much you post, and a monthly X limit per plan. The numbers are set in this slice. Paddle's sandbox checks come first. Chintan's hands from #39: the legal addresses in the Meta, Google, LinkedIn, X and GitHub app settings, and the data terms of each service (one Claude.ai prompt); privacy@builtiz.com read every day.
 
 Alongside, when due:
 
