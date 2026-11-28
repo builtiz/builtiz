@@ -41,6 +41,8 @@ export const THREADS_RULES: NetworkRules = {
   check: 'exact',
   signIn: 'network-page',
   renewal: 'builtiz',
+  // A private profile's permission, which no renewal moves: the reminder before its end says 90 days.
+  signInDays: 90,
   // Meta asks for about 30 seconds between the container and the publish; a text container is usually ready at once.
   publishWaitSeconds: 60,
   // No `removeAccessAt` yet: the address of Threads' "Website permissions" page is to be read in the live test.

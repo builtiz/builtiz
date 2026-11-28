@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
+import { possessive } from './possessive';
 import { HOSTED_NETWORKS } from './site-claims';
 import { BUILT_NOT_OPEN } from './site-demo';
 
@@ -19,7 +20,7 @@ describe('the legal pages and the networks people can connect', () => {
 
   it('say how to remove Builtiz on each connectable network', () => {
     const deletion = page('data-deletion');
-    for (const network of connectable) expect(deletion, network).toMatch(new RegExp(`<li>${RULES[network].name}: in ${RULES[network].name}'s settings`));
+    for (const network of connectable) expect(deletion, network).toMatch(new RegExp(`<li>${RULES[network].name}: in ${possessive(RULES[network].name)} settings`));
   });
 
   it('cover Mastodon, live on the hosted copy since 28 Nov 2026', () => {
