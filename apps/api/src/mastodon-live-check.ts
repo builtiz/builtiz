@@ -12,7 +12,7 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  * The Mastodon live check: runs the Mastodon connector against a real account, the way the worker uses it, and says
  * what the real server answers. It uses a Mastodon account already connected in Builtiz (Social accounts, Connect
  * Mastodon) and its stored sign-in. It posts ONE short post that only the person can see (a direct post that
- * mentions nobody), sends it again with the same key to prove the server gives back the first one, reads it back by
+ * mentions the person by full address, so a mention's rewrite to `@name` is confirmed too), sends it again with the same key to prove the server gives back the first one, reads it back by
  * its words, then deletes it. It never sends a post twice with a new key: if an answer is unclear it stops and says
  * so. The sign-in is never printed.
  *

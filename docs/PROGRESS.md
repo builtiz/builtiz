@@ -4,13 +4,14 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-As of 27 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request.
+As of 28 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request.
 
 - **Live** (a merge into `dev` deploys here within minutes):
   - **The app** at app.builtiz.com, with sign-ups off: Draft, Sign-in, Schedule and approve with the Calendar, one post to several accounts with a version per network.
   - **Networks:** Bluesky (app password) and LinkedIn (personal profile). Both post once through the publishing engine, and both are checked against the real networks.
+  - **Mastodon** (#45): connectable on app.builtiz.com by typing an address on any server, and covered by the privacy policy and the deletion page. Checked against a stand-in only until Chintan's live check; the landing page says "built and opens soon" until then.
   - **The public pages** at builtiz.com: the landing page with its live demo and "Email me at launch", and the privacy policy, Delete your Builtiz data, terms of service and refund policy. A deletion request is carried out by hand with the tested `delete-account` command.
-- **Built, not offered:** the shared base for X, Mastodon and Threads (#33). Mastodon's connector is built (#45) and offered once merged; X and Threads are being built.
+- **Built, not offered:** the shared base for X, Mastodon and Threads (#33). X and Threads are being built.
 - **The engine:** the queue part of the v1 publishing core passes the load test.
   - 0 posts were sent twice in every scenario.
   - 500 posts due in one minute went out within 1 second of their time.
@@ -22,7 +23,7 @@ As of 27 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 | Date | What a person can do now | PR |
 |---|---|---|
-| 2026-11-27 | Connect a Mastodon account on any server by typing its address, and post to it once. Built and checked against a stand-in; reviewed (a post that mentions someone on its own server is now found after a lost reply; the line before leaving says why Builtiz reads posts). The check against a real server waits for Chintan's account. | #45 |
+| 2026-11-28 | Connect a Mastodon account on any server by typing its address, and post to it once. The privacy policy and the deletion page cover Mastodon (what Builtiz keeps and reads, and how to remove Builtiz there). Built and checked against a stand-in; reviewed (a post that mentions someone on its own server is now found after a lost reply; the line before leaving says why Builtiz reads posts). The check against a real server is next, on the brand account. | #45 |
 | 2026-11-27 | Nothing new to use: the worker refuses to start when its `DATABASE_URL` is the transaction pooler (port 6543), with a sentence that says to give it the direct connection, never printing the address. On 20 Nov the hosted worker and API were found with each other's addresses. | #28 |
 | 2026-11-27 | On X, an account whose post waits, is on hold or went out is never swapped away by choosing the other X account, All, a mark or a saved choice; the press says what to do, and pressing that account takes its waiting post off with Undo. The editor's mark and the preview's cut are ready for a network's own count (X's and Threads', in their pull requests). | #43 |
 | 2026-11-27 | Buttons and dialogs show the text size and colour their code asks for: small buttons are 13 px like the words beside them (they were 12 or 13 by style), dialog descriptions match the 13 px hints under their fields, the post sheet's Done is 15 px, and a network's tab in the composer is grey until chosen. `cn` now knows the app's named sizes, from tables compiled ahead of time | #42 |
@@ -42,8 +43,8 @@ In this order, one pull request at a time on shared files (Chintan, 26 Nov; pric
 1. **X, Mastodon and Threads,** in parallel, each in its own session (`docs/connectors.md`, "The shared base"; the hand-over notes; `docs/parallel-sessions.md`).
    - Each adds itself to `BUILT_NOT_OPEN` on the landing page once built.
    - The two X-only rail flaws (Register, 26 Nov) are fixed in #43; Mastodon and Threads build on it. Threads first needs #47 (a renewal may carry its end date).
-   - Mastodon (#45), after merge: Chintan runs `mastodon-live-check` on the hosted API. Only then may a pull request open it on the landing page, and that pull request adds Mastodon to the privacy page's list of networks (what is read: the address, name, picture, and the newest posts to check that one arrived).
-   - Base changes asked by the Mastodon reviews: a `scopes` column on `server_apps` with any new scope; the landing demo drawing each network's own preview; `disconnectTip` saying Disconnect revokes Mastodon's sign-in.
+   - Mastodon: Chintan runs `mastodon-live-check` on the hosted API with the brand account @builtiz@mastodon.social, which stays connected (Part 2 of the Claude.ai prompt). Only then may a pull request open it on the landing page: `HOSTED_NETWORKS.mastodon` to `live`, its line in `NETWORK_LINES`, out of `BUILT_NOT_OPEN`. The privacy policy and the deletion page already cover it.
+   - Base changes asked by the Mastodon reviews: a `scopes` column on `server_apps` with any new scope; register again when a server answers `invalid_client` (an app deleted there); the landing demo drawing each network's own preview; `disconnectTip` saying Disconnect revokes Mastodon's sign-in; `previewOf` cutting by a network's own count; the F5 line on reconnect, untrue for Mastodon.
 2. **Then, one pull request each:** Results, then a small AI drafting (a draft from a link, changelog or commit, shaped for each network).
    - Results also notices posts deleted on the network: each posted post is read back by its key on the results schedule (1 hour, 6 hours, 24 hours, 3 days, 7 days), and one that is gone shows "Deleted on Bluesky" without its link (decided 23 Nov).
    - Each read of an X post costs money, so Results weighs fewer read-backs on X.

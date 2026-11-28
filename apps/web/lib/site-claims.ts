@@ -15,7 +15,8 @@ export { phaseFrom, phaseMismatch, type Phase } from './site-phase';
 
 /**
  * Each network's state on the hosted copy. `live`: anyone with an account can connect it there. `testers`: only
- * people the network lets in while it reviews Builtiz. `hidden`: not offered on the hosted copy yet.
+ * people the network lets in while it reviews Builtiz. `hidden`: not named as open on the public pages yet (a built one may already be
+ * connectable there: `BUILT_NOT_OPEN` in lib/site-demo.ts, which the privacy policy and the deletion page cover).
  * Typed over every network, so a network added to the registry does not build until it has a state here.
  */
 export type HostedState = 'live' | 'testers' | 'hidden';
@@ -27,6 +28,7 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   linkedin: 'live',
   // In the registry since the shared base (26 Nov 2026); each is offered only once its own connector is built.
   x: 'hidden',
+  // Connectable on the hosted copy since #45 (28 Nov 2026); `live` once the check on a real server passes.
   mastodon: 'hidden',
   threads: 'hidden',
 };

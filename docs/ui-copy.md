@@ -1,6 +1,6 @@
 # UI copy: how Builtiz talks to people
 
-As of 27 Nov 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
+As of 28 Nov 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
 
 `pnpm check:copy` (`scripts/check-copy.mjs`) checks the rules a script can check. CI runs it on every pull request.
 
@@ -58,6 +58,9 @@ Every message about a post uses one of these, word for word:
 | --- | --- | --- |
 | Network | X, LinkedIn, Bluesky, Mastodon or Threads. The network is always "Threads", with a capital; a chain of replies is "a thread" | platform, provider, integration |
 | X account (with @name) | A person's account on a network, connected to Builtiz. The list is "Social accounts" | channel, connection, integration |
+| Builtiz app | What Builtiz registers on a network: the page a person agrees to there (Builtiz's LinkedIn, X or Meta app). On Mastodon it is made by itself, once per server (`server_apps`) | client, OAuth app, integration |
+| Brand account | @builtiz on a network, where Builtiz markets itself. To Builtiz it is one more connected account | official account, company account |
+| Test account | An account used only for checks | dummy account, fake account |
 | Product | What the person markets | project, workspace |
 | Source | Where drafts come from, named in sentences: "your GitHub repository" | feed, input |
 | Draft | Text not approved yet | suggestion |
