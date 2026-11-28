@@ -104,13 +104,32 @@ const T_CO = /https:\/\/t\.co\/[A-Za-z0-9]+/g;
 /**
  * Whether X's text of a post is the words Builtiz sent. X writes every link it finds as a t.co link and escapes `&`,
  * `<` and `>`; only X's side is unescaped, so a person's own `&amp;` stays as written. Each t.co link stands for one
- * run without spaces in ours, so the match never depends on Builtiz finding the same links as X: a link X sees and
- * Builtiz does not (a rare ending, Japanese right before it) still matches. Everything else must be the same.
+ * run of ours without spaces that holds a dot (every link X makes has one), so the match never depends on Builtiz
+ * finding the same links as X: a link X sees and Builtiz does not (a rare ending, Japanese right before it) still
+ * matches. Everything else must be the same. No pattern is built from X's text: the pieces are compared in turn,
+ * each place tried at most once per piece.
  */
 export function matchesXText(ours: string, xText: string): boolean {
   const theirs = folded(xText.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
-  const literal = theirs.split(T_CO).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return new RegExp(`^${literal.join('\\S+?')}$`, 'u').test(folded(ours));
+  const mine = folded(ours);
+  const pieces = theirs.split(T_CO);
+  if (!mine.startsWith(pieces[0]!)) return false;
+  const tried = new Set<string>();
+  // From piece `index`, with ours matched up to `at`: a link run, then the piece, to the end.
+  const rest = (index: number, at: number): boolean => {
+    if (index === pieces.length) return at === mine.length;
+    const place = `${index}:${at}`;
+    if (tried.has(place)) return false;
+    tried.add(place);
+    const piece = pieces[index]!;
+    let dot = false;
+    for (let end = at + 1; end <= mine.length && !/\s/.test(mine[end - 1]!); end += 1) {
+      if (mine[end - 1] === '.') dot = true;
+      if (dot && mine.startsWith(piece, end) && rest(index + 1, end + piece.length)) return true;
+    }
+    return false;
+  };
+  return rest(1, pieces[0]!.length);
 }
 
 export function xConnector(config: XConfig): Connector {
@@ -287,8 +306,6 @@ export function xConnector(config: XConfig): Connector {
         url.searchParams.set('tweet.fields', 'created_at');
         if (next) url.searchParams.set('pagination_token', next);
         const answer = await ctx.http.request({ method: 'GET', url: url.toString(), headers: bearer(ctx), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 500_000 });
-        // A sign-in X no longer takes cannot read the list: the person is asked, rather than a check tried for ever.
-        if (answer.status === 401) return 'cannot_check';
         if (answer.status !== 200) throw new Error(`posts ${detail(answer)}`);
         const json = body(answer);
         const meta = (json.meta ?? {}) as Record<string, unknown>;

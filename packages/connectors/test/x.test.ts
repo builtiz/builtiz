@@ -268,8 +268,15 @@ describe('a lost reply, looked for by its words', () => {
     expect(matchesXText('fixed in main.rs', 'fixed in https://t.co/Q1')).toBe(true);
     // An email, then the same domain: X links only the second.
     expect(matchesXText('mail maya@example.com or see example.com', 'mail maya@example.com or see https://t.co/Q2')).toBe(true);
-    // A t.co stands for one run without spaces, never for several words.
+    // A t.co stands for one run without spaces that holds a dot, never for several words or a plain word.
     expect(matchesXText('see my new site', 'see https://t.co/Q3 site')).toBe(false);
+    expect(matchesXText('see foo site', 'see https://t.co/Q3 site')).toBe(false);
+    // Many links and a long text that does not match end at once, not after trying every split.
+    const long = `${'a.b '.repeat(60)}end`;
+    const theirs = `${'https://t.co/Q '.repeat(60)}nope`;
+    const started = performance.now();
+    expect(matchesXText(long, theirs)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(100);
     expect(matchesXText('Launch https://a.example https://b.example', 'Launch https://t.co/Q4 https://t.co/Q5')).toBe(true);
     expect(matchesXText('Launch https://a.example', 'Launch https://t.co/Q4 https://t.co/Q5')).toBe(false);
     // Letters around stay exact.
@@ -291,8 +298,8 @@ describe('a lost reply, looked for by its words', () => {
     // An empty list is an answer: nothing since the post's time.
     expect(await read(answer(200, { meta: { result_count: 0 } }))).toBe('absent');
     expect(await read(answer(200, { data: [{ id: '7', text: 'Ship &amp; tell' }], meta: { result_count: 1 } }))).toEqual({ externalId: '7', url: 'https://x.com/maya/status/7' });
-    // A sign-in X no longer takes cannot read: the person is asked, instead of a check tried again for ever.
-    expect(await read(answer(401, { title: 'Unauthorized' }))).toBe('cannot_check');
+    // A sign-in X no longer takes is tried again: before a retry, "cannot check" would let the engine send again.
+    await expect(read(answer(401, { title: 'Unauthorized' }))).rejects.toThrow();
   });
 
   async function standIn() {
@@ -346,10 +353,10 @@ describe('a lost reply, looked for by its words', () => {
     await stand.close();
   });
 
-  it('a sign-in X has ended cannot read, so the person is asked', async () => {
+  it('a read that fails throws, so the check is tried again', async () => {
     const { stand, connector, ctx } = await standIn();
     stand.revokeAll();
-    expect(await connector.findPost(ctx, { postKey: 'k', text: 'x', sentAfter: new Date() })).toBe('cannot_check');
+    await expect(connector.findPost(ctx, { postKey: 'k', text: 'x', sentAfter: new Date() })).rejects.toThrow();
     await stand.close();
   });
 
@@ -373,7 +380,7 @@ describe('a lost reply, looked for by its words', () => {
     const sam = await connector.finishConnect!({ code, returnTo: 'http://127.0.0.1:3551/return', codeVerifier: 'verifier' }, { http: fetchHttp, resolveTxt: async () => [], now: () => new Date() });
     await connector.signOut!(connection.account, connection.secrets, ctx);
     await expect(connector.refresh(connection.account, connection.secrets, ctx)).rejects.toBeInstanceOf(SignInEnded);
-    expect(await connector.findPost(ctx, { postKey: 'k', text: 'x', sentAfter: new Date() })).toBe('cannot_check');
+    await expect(connector.findPost(ctx, { postKey: 'k', text: 'x', sentAfter: new Date() })).rejects.toThrow();
     // Sam's sign-in to the same app still works.
     await expect(connector.refresh(sam.account, sam.secrets, ctx)).resolves.toMatchObject({ accessToken: expect.any(String) });
     // Signing out with nothing to revoke does nothing.
