@@ -85,7 +85,8 @@ function body(answer: HttpAnswer): Record<string, unknown> {
 /** X's own words for an answer, for the log and support only: never shown to a person. */
 function detail(answer: HttpAnswer): string {
   const json = body(answer);
-  const parts = [answer.status, json.title, json.error, json.detail ?? json.error_description ?? json.message].filter((part) => part !== undefined && part !== '');
+  const first = Array.isArray(json.errors) && typeof json.errors[0] === 'object' && json.errors[0] !== null ? (json.errors[0] as Record<string, unknown>).message : undefined;
+  const parts = [answer.status, json.title, json.error, json.detail ?? json.error_description ?? json.message ?? first].filter((part) => part !== undefined && part !== '');
   return `answered ${parts.join(' ')}`.slice(0, 500);
 }
 
@@ -115,7 +116,8 @@ export function matchesXText(ours: string, xText: string): boolean {
   const pieces = theirs.split(T_CO);
   if (!mine.startsWith(pieces[0]!)) return false;
   // Every end a run of ours can reach from a later start in it, it reaches from an earlier one too (a dot seen
-  // before still counts): each run is tried once per piece, from the earliest start, so the work grows with the length.
+  // before still counts): each run is tried once per piece, from the earliest start, so the work grows with the length
+  // times the number of t.co links.
   const earliest = new Map<string, number>();
   // Where the run without spaces that holds each place ends.
   const runEnds = new Array<number>(mine.length + 1);
@@ -212,7 +214,11 @@ export function xConnector(config: XConfig): Connector {
         throw new ConnectRefused('network_unreachable', error instanceof Error ? error.message : String(error));
       }
       // Only a suspended or locked account is the person's; any other 403 is Builtiz's own app, tried again later.
-      if (who.status === 403) throw new ConnectRefused(/\bsuspended\b|\blocked\b/i.test(detail(who)) ? 'account_cannot_post' : 'network_unreachable', `users/me ${detail(who)}`);
+      if (who.status === 403) {
+        const said = detail(who);
+        const personal = /suspended|locked/i.test(said) && !/\b(app|client|project)\b/i.test(said);
+        throw new ConnectRefused(personal ? 'account_cannot_post' : 'network_unreachable', `users/me ${said}`);
+      }
       if (who.status !== 200) throw new ConnectRefused('network_unreachable', `users/me ${detail(who)}`);
       const person = (body(who).data ?? {}) as Record<string, unknown>;
       const id = person.id;
@@ -320,6 +326,8 @@ export function xConnector(config: XConfig): Connector {
         const listed = typeof meta.result_count === 'number' ? meta.result_count : -1;
         if (listed < 0 || (listed > 0 && !Array.isArray(json.data))) throw new Error(`posts ${detail(answer)}: not a list`);
         const data = Array.isArray(json.data) ? (json.data as Array<Record<string, unknown>>) : [];
+        // A page listing fewer posts than X counted, or a post without its id or words, cannot prove anything absent.
+        if (data.length < listed || data.some((post) => typeof post.id !== 'string' || typeof post.text !== 'string')) throw new Error(`posts ${detail(answer)}: list incomplete`);
         for (const post of data) {
           if (typeof post.id === 'string' && typeof post.text === 'string' && matchesXText(text, post.text)) {
             return { externalId: post.id, url: xPostAddress(post.id, ctx.account.handle) };

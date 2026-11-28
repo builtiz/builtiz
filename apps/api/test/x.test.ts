@@ -233,7 +233,7 @@ describe('X through the API', () => {
     expect(stand.creates).toBe(1);
   });
 
-  it('a check that missed a post that went out, then scheduling it again: X refuses the duplicate, and nothing posts twice', async () => {
+  it('a check that missed a post that went out, then scheduling it again past the window: X refuses the duplicate, nothing posts twice', async () => {
     const person = await api.person();
     const id = await connectX(person);
     const made = await draft(person, 'Exactly once &amp; for all, 詳細はbuiltiz.com/docs');
@@ -250,6 +250,8 @@ describe('X through the API', () => {
       stand.listLagMs = 0;
     }
     // Builtiz refuses to schedule it again while the earlier try could still post; past that window, the person does.
+    // In production that is over 15 minutes later, so the post on X is older than the new check's window.
+    stand.posts[0]!.createdAt = new Date(Date.now() - 20 * 60_000);
     await handle.db.update(publishAttempts).set({ armedAt: sql`armed_at - interval '1 day'`, claimedAt: sql`claimed_at - interval '1 day'` }).where(eq(publishAttempts.postId, post!.id));
     // The person schedules it again: a new post with a new key. X refuses the same words, so the answer is unclear
     // and the check reads again: the earlier post is found, or the person is told; never a second post on X.
@@ -258,10 +260,15 @@ describe('X through the API', () => {
     const live = (await handle.db.select().from(posts).where(eq(posts.socialAccountId, id))).find((one) => one.id !== post!.id)!;
     await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, live.id));
     expect(await publishPost(deps, live.id)).toBe('unconfirmed');
-    expect(['posted', 'failed']).toContain(await checkPost(deps, live.id));
-    // Two sends reached X; X kept one post.
+    // X refused the same words, and the check looks only from the new post's time: it is marked failed too.
+    expect(await checkPost(deps, live.id)).toBe('failed');
+    // Two sends reached X; X kept one post. Builtiz's part: a duplicate refusal is unclear, never sent again.
     expect(stand.creates).toBe(2);
     expect(stand.postsOf('1001')).toBe(1);
+    // Known gap (left for the base): the earlier post was set aside by the new schedule, and the new one reads failed
+    // while X holds the words; the person is told "no record", and a duplicate of their earlier post needs its own sentence.
+    const statuses = (await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.socialAccountId, id))).map((one) => one.status).sort();
+    expect(statuses).toEqual(['canceled', 'failed']);
   });
 
   it('before Schedule: a post with a link says which of the 25 it uses, and the 26th is left out by name', async () => {

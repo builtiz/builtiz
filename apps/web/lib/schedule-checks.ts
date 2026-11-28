@@ -7,6 +7,8 @@ import type { PlaceCheck, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { rowWords } from './schedule-times';
 
+const DAY_MS = 86_400_000;
+
 /** The chosen accounts on a network that counts, each with the words it would post. */
 export function placesToCheck(
   chosen: ReadonlyArray<{ id: string; network: SocialNetwork; state: string }>,
@@ -29,7 +31,10 @@ export function leftOutSentence(
   when?: { zone: string; now: number },
 ): string {
   const name = RULES[network].name;
-  const until = leftOut.until && when ? rowWords(Date.parse(leftOut.until), when.zone, when.now).replace(/^(Today|Tomorrow)/, (day) => day.toLowerCase()) : null;
+  // Only while the reset is the next one: a full day next week leaves the days before it free, so "until" would mislead.
+  const resetAt = leftOut.until ? Date.parse(leftOut.until) : NaN;
+  const soon = when !== undefined && resetAt - when.now <= (leftOut.problem === 'daily_cap' ? DAY_MS : 31 * DAY_MS);
+  const until = soon ? rowWords(resetAt, when.zone, when.now).replace(/^(Today|Tomorrow)/, (day) => day.toLowerCase()) : null;
   if (leftOut.problem === 'allowance_used') {
     if (until) return `${account} has no ${name} posts with links left until ${until}, so this will not post there. Remove the link, or choose a later time.`;
     return `${account} used all its ${name} posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.`;

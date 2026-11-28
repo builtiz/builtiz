@@ -1127,7 +1127,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     <div className="flex min-h-[52px] flex-none flex-col justify-center gap-1 py-3 text-xs">
       {/* The editor's description: the line's words alone, never the button beside them. */}
       <span id={countId} className="sr-only">
-        {limitWords(limit)}
+        {spends ? `${limitWords(limit)} ${spends}` : limitWords(limit)}
       </span>
       {limit.over ? (
         <p aria-hidden="true">
@@ -1150,7 +1150,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {limit.quiet}
         </p>
       ) : null}
-      {/* Read to screen readers on the network's mark; here it is for the eye. */}
+      {/* Read to screen readers with the editor's description above. */}
       {spends ? (
         <p aria-hidden="true" className="text-muted-foreground">
           {spends}

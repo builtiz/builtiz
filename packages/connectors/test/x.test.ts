@@ -225,6 +225,8 @@ describe('X sign-in', () => {
     await expect(finish(() => answer(400, { error: 'invalid_request' }))).rejects.toMatchObject({ problem: 'took_too_long' });
     await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(403, { title: 'Forbidden', detail: 'Your account is suspended' })))).rejects.toMatchObject({ problem: 'account_cannot_post' });
     await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(401, { title: 'Unauthorized' })))).rejects.toMatchObject({ problem: 'network_unreachable' });
+    await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(403, { errors: [{ code: 64, message: 'Your account is suspended and is not permitted to access this feature.' }] })))).rejects.toMatchObject({ problem: 'account_cannot_post' });
+    await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(403, { title: 'Forbidden', detail: 'This app has been suspended' })))).rejects.toMatchObject({ problem: 'network_unreachable' });
     // A 403 about Builtiz's own app is never the person's account.
     await expect(finish((url) => (url.includes('/oauth2/token') ? token : answer(403, { title: 'Client Forbidden', reason: 'client-not-enrolled' })))).rejects.toMatchObject({ problem: 'network_unreachable' });
     // Builtiz asks X only for what it keeps: no paid plan, no other field.
@@ -299,6 +301,9 @@ describe('a lost reply, looked for by its words', () => {
     await expect(read(raw(200, ''))).rejects.toThrow();
     await expect(read(answer(200, { meta: { result_count: 2 } }))).rejects.toThrow();
     await expect(read(answer(200, { data: [], errors: [{ title: 'Partial' }], meta: { result_count: 0 } }))).rejects.toThrow();
+    // A list shorter than X's own count, or a post without its words, proves nothing.
+    await expect(read(answer(200, { data: [{ id: '1', text: 'other' }], meta: { result_count: 2 } }))).rejects.toThrow();
+    await expect(read(answer(200, { data: [{ id: '9' }], meta: { result_count: 1 } }))).rejects.toThrow();
     // An empty list is an answer: nothing since the post's time.
     expect(await read(answer(200, { meta: { result_count: 0 } }))).toBe('absent');
     expect(await read(answer(200, { data: [{ id: '7', text: 'Ship &amp; tell' }], meta: { result_count: 1 } }))).toEqual({ externalId: '7', url: 'https://x.com/maya/status/7' });
