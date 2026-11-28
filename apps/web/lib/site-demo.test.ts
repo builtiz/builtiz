@@ -33,6 +33,10 @@ describe('demoNetworks', () => {
     }
   });
 
+  it('shows Mastodon, built and not open yet, marked soon', () => {
+    expect(demoNetworks().find((one) => one.network === 'mastodon')).toEqual({ network: 'mastodon', name: 'Mastodon', soon: true });
+  });
+
   it('has a sample account for every network it shows', () => {
     for (const one of demoNetworks()) expect(SAMPLE_ACCOUNTS[one.network], one.network).toBeTruthy();
   });

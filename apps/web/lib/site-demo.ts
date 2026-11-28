@@ -24,6 +24,7 @@ What changed and why: https://paperkite.example/notes/2-4`;
 export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: string; avatarUrl: null }>> = {
   bluesky: { name: 'Paperkite', handle: 'paperkite.example', avatarUrl: null },
   linkedin: { name: 'Paperkite', handle: '', avatarUrl: null },
+  mastodon: { name: 'Paperkite', handle: 'paperkite@social.example', avatarUrl: null },
 };
 
 /** The longest text the demo takes: LinkedIn's limit and a little more, so the over note can show. */
@@ -42,7 +43,7 @@ export interface DemoNetwork {
  * 26 Nov 2026) is not shown at all, so the page never calls it built. Add a network here, with its sample account,
  * once its pull request is merged.
  */
-export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>([]); // LinkedIn went live on 26 Nov 2026.
+export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['mastodon']); // LinkedIn went live on 26 Nov 2026.
 
 /** The networks the demo shows, in the registry's order: the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {

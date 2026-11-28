@@ -31,6 +31,23 @@ export function addressWords(network: PostNetwork): { title: string; label: stri
   };
 }
 
+/**
+ * Where the browser goes after Continue, on the button while it leaves: the host of the sign-in page, which may
+ * differ from the address's own domain (an address at example.com whose server is social.example.com). On this
+ * machine a stand-in serves every server under `/s/<host>/`, and that host is named.
+ */
+export function leaving(network: PostNetwork, signInAddress: string): string {
+  let url: URL;
+  try {
+    url = new URL(signInAddress);
+  } catch {
+    return addressWords(network).going;
+  }
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  const host = (local ? /^\/s\/([^/]+)\//.exec(url.pathname)?.[1] : url.hostname)?.toLowerCase();
+  return host ? `Opening ${host}…` : addressWords(network).going;
+}
+
 /** The line under the field: what happens after Continue. */
 export function addressHint(network: PostNetwork): string {
   const name = RULES[network].name;
@@ -52,6 +69,9 @@ export function addressProblemWords(network: PostNetwork, problem: FormProblem |
       return `Builtiz couldn't reach ${readAddress(typed)?.split('@')[2] ?? 'that address'}. Check the part after the last @, or try again in 1 minute.`;
     case 'too_many_tries':
       return 'That was too many tries. Try again in 5 minutes.';
+    case 'limited':
+      // Mastodon lets one address register 5 apps in 10 minutes.
+      return `${name} asked Builtiz to wait. Nothing was connected. Try again in 10 minutes.`;
     case 'turned_off':
       return 'Social accounts are not turned on for this copy of Builtiz. Nothing was connected.';
     default:

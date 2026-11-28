@@ -24,7 +24,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 
 ## Capabilities and Constraints
 
-- Networks live today: Bluesky and LinkedIn (X, Mastodon and Threads follow, one pull request each). A page names only networks that are live, through `lib/site-claims.ts`.
+- Networks live today: Bluesky and LinkedIn. Mastodon is built and can be connected on the hosted copy; the landing page says it is built and opens soon until its check on a real server. X and Threads follow, one pull request each. A page names only networks that are live, through `lib/site-claims.ts`; the privacy policy and the deletion page also cover a network built and connectable before it opens (`BUILT_NOT_OPEN`).
 - Before launch, sign-ups are closed; the site offers "Email me at launch" and keeps only the email address.
 - Plans start at $29 a month, shown only once billing is live.
 - AI drafting is not built. The second headline ("Posts from what you shipped, in your voice.") switches on by a setting once it is.

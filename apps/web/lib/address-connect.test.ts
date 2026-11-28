@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressHint, addressProblemWords, addressWords, readAddress } from './address-connect';
+import { addressHint, addressProblemWords, addressWords, leaving, readAddress } from './address-connect';
 
 describe('a Mastodon address', () => {
   it('is read with or without its first @, with no spaces, the server in small letters', () => {
@@ -19,8 +19,26 @@ describe('a Mastodon address', () => {
     expect(addressWords('mastodon')).toEqual({ title: 'Connect Mastodon', label: 'Your Mastodon address', example: '@name@mastodon.social', button: 'Continue', going: 'Opening Mastodon…' });
     expect(addressHint('mastodon')).toBe('It looks like @name@mastodon.social. Builtiz opens the sign-in page for your Mastodon account. You allow posting there, then return here.');
     expect(addressProblemWords('mastodon', 'no_address', '')).toBe('Enter your Mastodon address, like @name@mastodon.social.');
+    // A server asking Builtiz to wait is not a server Builtiz could not reach.
+    expect(addressProblemWords('mastodon', 'limited', '@maya@mastodon.social')).toBe('Mastodon asked Builtiz to wait. Nothing was connected. Try again in 10 minutes.');
     expect(addressProblemWords('mastodon', 'address_shape', 'maya')).toBe('That is not a Mastodon address. Write it with both parts, like @name@mastodon.social.');
     expect(addressProblemWords('mastodon', 'address_not_found', 'nobody@one.example')).toBe("Builtiz couldn't find @nobody@one.example. Check the spelling of both parts.");
     expect(addressProblemWords('mastodon', 'network_unreachable', '@maya@down.example')).toBe("Builtiz couldn't reach down.example. Check the part after the last @, or try again in 1 minute.");
+  });
+});
+
+describe('where the browser goes after Continue', () => {
+  it('names the host of the sign-in page on the button, and leaves at once, whatever the address\'s domain', () => {
+    expect(leaving('mastodon', 'https://mastodon.social/oauth/authorize?client_id=1')).toBe('Opening mastodon.social…');
+    // An address whose domain sends people to another host: the host is named; the browser's address bar shows it too.
+    expect(leaving('mastodon', 'https://ap.other.example/oauth/authorize')).toBe('Opening ap.other.example…');
+  });
+
+  it('names the server a stand-in on this machine stands in for', () => {
+    expect(leaving('mastodon', 'http://localhost:4650/s/ap.alias.example/oauth/authorize')).toBe('Opening ap.alias.example…');
+  });
+
+  it('falls back to the network\'s name for an address it cannot read', () => {
+    expect(leaving('mastodon', 'not an address')).toBe('Opening Mastodon…');
   });
 });
