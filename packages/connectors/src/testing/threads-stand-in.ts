@@ -267,12 +267,12 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
           return redirect(res, back(redirectUri, { code: grant(current, redirectUri, allowed), state }));
         }
         const choices = [...people.values()]
-          .map((p) => `<label><input type="radio" name="user" value="${html(p.id)}"${p.id === current ? ' checked' : ''}> @${html(p.username)} (${html(p.name)})</label><br>`)
+          .map((p) => `<label><input type="radio" name="user" value="${html(p.id)}"${p.id === (current ?? people.keys().next().value) ? ' checked' : ''}> @${html(p.username)} (${html(p.name)})</label><br>`)
           .join('');
         return send(
           res,
           200,
-          `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Stand-in Threads: allow</title></head><body style="font-family:system-ui;max-width:28rem;margin:3rem auto;padding:0 1rem">
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Stand-in Threads: allow</title></head><body style="font-family:system-ui;max-width:28rem;margin:3rem auto;padding:0 1rem">
 <h1>Stand-in Threads</h1><p>Builtiz would like to access your Threads profile.</p>
 <form method="post" action="/oauth/authorize/answer">
 <input type="hidden" name="redirect_uri" value="${html(redirectUri)}"><input type="hidden" name="state" value="${html(state)}"><input type="hidden" name="scope" value="${html(scopes.join(','))}">

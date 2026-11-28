@@ -30,6 +30,7 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   x: 'hidden',
   // Connectable on the hosted copy since #45, and the live check passed on mastodon.social, 28 Nov 2026.
   mastodon: 'live',
+  // Built in #44 and shown as soon (`BUILT_NOT_OPEN`); live once Builtiz's Meta app passes its live check.
   threads: 'hidden',
 };
 

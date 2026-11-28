@@ -6,7 +6,8 @@ import { sameYear } from './email-name.js';
 import { nameForEmail } from './email-name.js';
 
 /**
- * Reminders before a sign-in ends, for a network that gives no way to renew one (LinkedIn: every 60 days).
+ * Reminders before a sign-in ends, for a network that gives no way to renew one (LinkedIn: every 60 days), or a
+ * renewed one whose end does not move (a private Threads profile: 90 days).
  * Decided 23 Nov 2026: one email 7 days before; a second 1 day before only when posts are scheduled after the
  * end. Each is sent once per sign-in (signing in again clears it), between 9:00 and 21:00 in the account's
  * time zone, so it never arrives in the night.

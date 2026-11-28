@@ -360,6 +360,24 @@ describe('the Threads connector, against a stand-in Threads', () => {
     await expect(connector.refresh(connection.account, { ...renewed, issuedAt: String(clock - 2 * DAY) }, base())).rejects.toMatchObject({ problem: 'needs_reconnecting' });
   });
 
+  it('an end Builtiz stored is never enough to end the sign-in: Threads is asked first', async () => {
+    stand.tokenAgeMs = 2 * DAY;
+    clock = Date.now() - 2 * DAY;
+    const connection = await connect();
+    clock = Date.now();
+    // A public profile whose stored end passed, because two reads of its facts failed: Threads renews it and moves it on.
+    const stale = { ...connection.secrets, grantEndsAt: String(clock - 1_000) };
+    const answer = renewalOf(await connector.refresh(connection.account, stale, base()));
+    expect(answer.signInEndsAt).toBeNull();
+    expect(Number(answer.secrets.grantEndsAt)).toBeGreaterThan(clock + 89 * DAY);
+    // Facts unreadable once more: the renewed token is kept and the date left alone, never ended on the stored date.
+    stand.debugTokenDown = true;
+    const kept = renewalOf(await connector.refresh(connection.account, { ...stale, issuedAt: String(clock - 2 * DAY) }, base()));
+    expect(kept.signInEndsAt).toBeUndefined();
+    expect(kept.secrets.accessToken).not.toBe(connection.secrets.accessToken);
+    expect(kept.secrets.grantEndsAt).toBe(stale.grantEndsAt);
+  });
+
   it('a renewal whose permission facts could not be read leaves the end date as it was', async () => {
     stand.signInAs('17841400000000002');
     stand.tokenAgeMs = 2 * DAY;

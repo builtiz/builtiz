@@ -482,6 +482,8 @@ describe('where Builtiz can be removed on a network too', () => {
     expect(disconnectTip('linkedin')).toContain('"Permitted services"');
     expect(disconnectTip('bluesky')).toBe('If you only need a new app password, use Reconnect.');
     expect(disconnectTip('x')).toBe("Builtiz deletes its sign-in here. To remove Builtiz on X too, look for the apps you allowed in X's settings.");
+    // The same place the deletion page names, from Meta's help page.
+    expect(disconnectTip('threads')).toBe('Builtiz deletes its sign-in here. To remove Builtiz on Threads too, open Threads\' settings, then "Website permissions".');
     expect(disconnectTip('mastodon')).toBe("Builtiz deletes its sign-in here. To remove Builtiz on Mastodon too, look for the apps you allowed in Mastodon's settings.");
   });
 });

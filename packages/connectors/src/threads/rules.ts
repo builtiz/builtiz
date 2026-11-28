@@ -41,11 +41,14 @@ export const THREADS_RULES: NetworkRules = {
   check: 'exact',
   signIn: 'network-page',
   renewal: 'builtiz',
+  // Said beside Connect: Builtiz reads posts to settle a lost reply, and a private profile's 90 days, which Threads'
+  // page does not mention.
+  beforeLeaving: 'Builtiz reads only your newest Threads posts, to check that a post it sent arrived. If your profile is private, Threads asks you to sign in again every 90 days.',
   // A private profile's permission, which no renewal moves: the reminder before its end says 90 days.
   signInDays: 90,
   // Meta asks for about 30 seconds between the container and the publish; a text container is usually ready at once.
   publishWaitSeconds: 60,
-  // No `removeAccessAt` yet: the address of Threads' "Website permissions" page is to be read in the live test.
+  // No `removeAccessAt` yet: Meta's help names Settings, then "Website permissions"; its address is read in the live test.
   // Threads' mark is black; drawn in ink so it shows in a dark look too.
   color: null,
   readOn: '2026-11-25',

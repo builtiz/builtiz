@@ -37,6 +37,8 @@ describe('connecting on the network\'s own page', () => {
     expect(beforeLeaving('linkedin')).toBe("LinkedIn's page lists creating, changing and deleting posts, which is how LinkedIn words this permission for every app. Builtiz posts only what you schedule, and reads your name and picture. LinkedIn asks you to sign in again every 60 days.");
     // Mastodon's page lists every scope Builtiz asks for; the line says why it reads posts, and nothing more.
     expect(beforeLeaving('mastodon')).toBe("Mastodon's page lists reading your posts. Builtiz reads only your newest ones, to check that a post it sent arrived. Builtiz posts only what you schedule, and reads your name and picture.");
+    // Threads: why it reads posts, and the 90 days a private profile has, which Threads does not say on its page.
+    expect(beforeLeaving('threads')).toBe("Builtiz reads only your newest Threads posts, to check that a post it sent arrived. If your profile is private, Threads asks you to sign in again every 90 days. Builtiz posts only what you schedule, and reads your name and picture.");
   });
 
   it('comes back to the page the person left, without the parts the trip adds', () => {

@@ -18,7 +18,7 @@ As of 28 Nov 2026. The decision and costs are in the Decision Register and Bluep
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
 | Database | `packages/db` (Drizzle, Postgres) | Schema, client, migrations. |
 | Shared shapes | `packages/contracts` | The shapes and limits the API answers in and the web app reads, written once, with checks the web app runs on every answer. |
-| Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky and LinkedIn are live; Mastodon is built and offered; X and Threads have rules and stubs. Never touches the database or the queue (`docs/connectors.md`). |
+| Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky and LinkedIn are live; Mastodon is built and offered; Threads is built (offered once its app values are set); X has rules and a stub. Never touches the database or the queue (`docs/connectors.md`). |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
 
 ## How a post goes out
