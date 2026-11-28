@@ -114,8 +114,8 @@ const said = (answer: HttpAnswer) => {
 const failure = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * Words compared as a person wrote them: line ends and the space around them do not count, nor a mention's server
- * or its case. Mastodon keeps a mention of someone on its own server as `@name`, as the account spells it.
+ * Words compared as a person wrote them: Windows line ends and space at either end do not count, nor a mention's
+ * server or its case (two mentions alike but for their servers read as one: accepted). Mastodon keeps a mention of someone on its own server as `@name`, as the account spells it.
  */
 const same = (a: string, b: string) => {
   const kept = (text: string) => mentionsAlike(text.replace(/\r\n?/g, '\n').trim());
@@ -439,7 +439,11 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         // than asked and name the next page; that page is read.
         if (statuses.length < 40 && !/rel="?next"?/i.test(answer.headers.link ?? '')) reachedTime = true;
         maxId = String(statuses.at(-1)?.id ?? '');
-        if (!maxId) reachedTime = true;
+        if (!maxId) {
+          // An empty page that names a next one says nothing about what is older.
+          if (/rel="?next"?/i.test(answer.headers.link ?? '')) throw new Error('statuses gave an empty page that names a next one');
+          reachedTime = true;
+        }
       }
       // Never "absent" without having read back to the post's time: a false "absent" fails a post that is up.
       if (!reachedTime) throw new Error(`more than ${CHECK_PAGES * 40} posts since the post's time: could not read back far enough`);
@@ -462,7 +466,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         }
         // A server too old to give the source: the words as shown, space for space, are all there is.
         if (answer.status === 404) {
-          if (spaced(withoutServers(plainWords(String(status.content ?? '')))) === spaced(withoutServers(text))) return found(status);
+          if (spaced(mentionsAlike(plainWords(String(status.content ?? '')))) === spaced(mentionsAlike(text))) return found(status);
           // The same letters, shown differently: it cannot be said yet. The others are still compared.
           unsure.push(String(status.id));
           continue;

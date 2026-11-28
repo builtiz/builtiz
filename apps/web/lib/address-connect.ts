@@ -69,6 +69,9 @@ export function addressProblemWords(network: PostNetwork, problem: FormProblem |
       return `Builtiz couldn't reach ${readAddress(typed)?.split('@')[2] ?? 'that address'}. Check the part after the last @, or try again in 1 minute.`;
     case 'too_many_tries':
       return 'That was too many tries. Try again in 5 minutes.';
+    case 'limited':
+      // Mastodon lets one address register 5 apps in 10 minutes.
+      return `${name} asked Builtiz to wait. Nothing was connected. Try again in 10 minutes.`;
     case 'turned_off':
       return 'Social accounts are not turned on for this copy of Builtiz. Nothing was connected.';
     default:

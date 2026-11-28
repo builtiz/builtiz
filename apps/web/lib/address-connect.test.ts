@@ -19,6 +19,8 @@ describe('a Mastodon address', () => {
     expect(addressWords('mastodon')).toEqual({ title: 'Connect Mastodon', label: 'Your Mastodon address', example: '@name@mastodon.social', button: 'Continue', going: 'Opening Mastodon…' });
     expect(addressHint('mastodon')).toBe('It looks like @name@mastodon.social. Builtiz opens the sign-in page for your Mastodon account. You allow posting there, then return here.');
     expect(addressProblemWords('mastodon', 'no_address', '')).toBe('Enter your Mastodon address, like @name@mastodon.social.');
+    // A server asking Builtiz to wait is not a server Builtiz could not reach.
+    expect(addressProblemWords('mastodon', 'limited', '@maya@mastodon.social')).toBe('Mastodon asked Builtiz to wait. Nothing was connected. Try again in 10 minutes.');
     expect(addressProblemWords('mastodon', 'address_shape', 'maya')).toBe('That is not a Mastodon address. Write it with both parts, like @name@mastodon.social.');
     expect(addressProblemWords('mastodon', 'address_not_found', 'nobody@one.example')).toBe("Builtiz couldn't find @nobody@one.example. Check the spelling of both parts.");
     expect(addressProblemWords('mastodon', 'network_unreachable', '@maya@down.example')).toBe("Builtiz couldn't reach down.example. Check the part after the last @, or try again in 1 minute.");

@@ -73,7 +73,7 @@ describe('connecting on the network\'s own page', () => {
     expect(readReturn('?network=mastodon&problem=account_cannot_post')).toEqual({ kind: 'refused', network: 'mastodon', problem: 'account_cannot_post' });
     expect(readReturn('?network=mastodon&problem=limited')).toEqual({ kind: 'refused', network: 'mastodon', problem: 'limited' });
     expect(refusedBackWords('mastodon', 'account_cannot_post')).toEqual({ words: "Mastodon says this account can't post right now. Nothing was connected. Check your account on Mastodon.", tryAgain: false });
-    expect(refusedBackWords('mastodon', 'limited')).toEqual({ words: 'Mastodon asked Builtiz to wait. Nothing was connected. Try again in 5 minutes.', tryAgain: true });
+    expect(refusedBackWords('mastodon', 'limited')).toEqual({ words: 'Mastodon asked Builtiz to wait. Nothing was connected. Try again in 10 minutes.', tryAgain: true });
     for (const problem of ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'other'] as const) {
       expect(refusedBackWords('linkedin', problem).words).not.toMatch(/token|OAuth|error|invalid/i);
     }

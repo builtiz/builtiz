@@ -401,6 +401,11 @@ describe('a server too old to give a post\'s source', () => {
     await expect(connector.findPost(serving(mastodonContent('Hello @sam see https://example.com/a')), { postKey: 'k', text, sentAfter })).rejects.toThrow(/cannot be read/);
     expect(await connector.findPost(serving(mastodonContent('Something else entirely')), { postKey: 'k', text, sentAfter })).toBe('absent');
   });
+
+  it('takes a post whose mention of someone on its own server it shows as `@Name`', async () => {
+    const text = 'Thanks @bob@old.example!';
+    expect(await mastodonConnector({}).findPost(serving(mastodonContent('Thanks @Bob!')), { postKey: 'k', text, sentAfter })).toMatchObject({ externalId: '9' });
+  });
 });
 
 describe('reading a post back on any server', () => {
@@ -445,6 +450,11 @@ describe('reading a post back on any server', () => {
     const more = { link: '<https://mastodon.social/api/v1/accounts/7/statuses?max_id=8>; rel="next"' };
     const ctx = serving([answer(200, [status('8', '<p>later</p>')], more), answer(200, [status('5', '<p>hello</p>')])], answer(200, { id: '5', text: 'hello', spoiler_text: '' }));
     expect(await mastodonConnector({}).findPost(ctx, { postKey: 'k', text: 'hello', sentAfter })).toMatchObject({ externalId: '5' });
+  });
+
+  it('never answers absent from an empty page that names a next one', async () => {
+    const more = { link: '<https://mastodon.social/api/v1/accounts/7/statuses?max_id=8>; rel="next"' };
+    await expect(mastodonConnector({}).findPost(serving([answer(200, [], more)], answer(404)), { postKey: 'k', text: 'hello', sentAfter })).rejects.toThrow(/next/);
   });
 
   it('allows a server\'s clock up to a minute behind ours', async () => {
