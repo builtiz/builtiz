@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   ConnectRefused,
   HttpFailure,
@@ -52,6 +52,8 @@ const RENEW_WHEN_LEFT_MS = 7 * DAY_MS;
 const RENEWABLE_AFTER_MS = DAY_MS;
 /** A permission end a renewal moved by more than this was moved on (a public profile); a private one stays put. */
 const GRANT_MOVED_MS = 3_600_000;
+/** How long a published container's post may be missing from the person's list before the profile stands in. */
+const UNLISTED_GIVE_UP_MS = 10 * 60_000;
 /** What Threads says a long-lived token lasts when its answer does not say: 60 days. */
 const LONG_LIVED_SECONDS = 60 * 86_400;
 /** Between two reads of a container that is still being built. */
@@ -63,6 +65,18 @@ const CLOCK_SLACK_S = 60;
 
 /** A container's or a post's id at Threads: digits only, never one of Builtiz's own keys. */
 const isThreadsId = (value: unknown): value is string => typeof value === 'string' && /^\d{1,30}$/.test(value);
+/** A short mark of the words a container was made with: it is kept in the post's key beside the container's id. */
+const wordsMark = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12);
+/**
+ * The post's key: the container's id, and the mark of its words (`<id>:<mark>`). A key with no mark (an id alone) is
+ * still read: its words are unknown, so its container is never used again.
+ */
+const keyOf = (containerId: string, text: string) => `${containerId}:${wordsMark(text)}`;
+function containerOf(postKey: string | undefined): { id: string; mark?: string } | undefined {
+  const [id, mark, ...rest] = (postKey ?? '').split(':');
+  if (!isThreadsId(id) || rest.length > 0 || (mark !== undefined && !/^[0-9a-f]{12}$/.test(mark))) return undefined;
+  return mark === undefined ? { id } : { id, mark };
+}
 
 function json(answer: HttpAnswer): Record<string, unknown> {
   try {
@@ -83,10 +97,22 @@ function refusal(answer: HttpAnswer): { code?: number; subcode?: number; message
   return { ...(code !== undefined ? { code } : {}), ...(subcode !== undefined ? { subcode } : {}), message: words.join(' '), transient: error.is_transient === true };
 }
 
-/** Threads' own words for an answer, for the log and support only: never shown to a person, never a URL. */
+/**
+ * Threads' own words for an answer, for the log and support only: never shown to a person, never a URL. Meta may
+ * echo a token it could not read, so anything shaped like a token, an app token or an app secret is cut out.
+ */
 function detail(answer: HttpAnswer): string {
   const { code, subcode, message } = refusal(answer);
-  return `answered ${[answer.status, code, subcode, message].filter((part) => part !== undefined && part !== '').join(' ')}`.slice(0, 500);
+  const words = [answer.status, code, subcode, scrub(message)].filter((part) => part !== undefined && part !== '').join(' ');
+  return `answered ${words}`.slice(0, 500);
+}
+
+/** Cuts tokens (`TH…`, `EAA…`), app tokens (`TH|id|secret`) and app secrets (32 hex) out of words Meta wrote. */
+function scrub(words: string): string {
+  return words
+    .replace(/TH\|[^|\s]*\|\S+/g, '[app token]')
+    .replace(/\b(?:TH|EAA)[A-Za-z0-9_-]{16,}/g, '[token]')
+    .replace(/\b[0-9a-f]{32}\b/gi, '[secret]');
 }
 
 const failure = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 300);
@@ -296,13 +322,17 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         // Only facts read now, compared with an end known before, tell a private profile from a public one; without
         // both the date is left as it was. Unmoved (within an hour): a private profile, whose end is the sign-in's, so
         // the person is reminded a week before. Moved on: a public profile, whose sign-in has no end to remind of.
+        // Facts that read, but name no end, where one was known: the end is gone, so the sign-in has none.
+        if (facts !== undefined && facts.grantEndsAt === undefined && before !== undefined) return { secrets: renewed, signInEndsAt: null };
         if (facts?.grantEndsAt === undefined || before === undefined) return renewed;
         const moved = facts.grantEndsAt - before > GRANT_MOVED_MS;
         return { secrets: renewed, signInEndsAt: moved ? null : new Date(facts.grantEndsAt) };
       }
       const { code } = refusal(answer);
-      if (answer.status >= 500 || code === 1 || code === 2) throw new Error(`renewal ${detail(answer)}`);
-      throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
+      // Only a refused token or a missing permission ends the sign-in; a limit, a server error or anything else is
+      // tried again at the next renewal.
+      if (code === 190 || code === 10 || (code !== undefined && code >= 200 && code <= 299)) throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
+      throw new Error(`renewal ${detail(answer)}`);
     },
 
     // Threads documents no call to end a sign-in. Disconnect deletes Builtiz's copy; the person can remove Builtiz on
@@ -312,19 +342,23 @@ export function threadsConnector(config: ThreadsConfig): Connector {
     async prepare(ctx, content, _signal, postKey) {
       if (overLimit('threads', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Threads takes' };
       if (threadsLinks(content.text) > THREADS_LINK_MAX) return { kind: 'rejected', problem: 'refused', detail: `more than ${THREADS_LINK_MAX} different links` };
-      // A container from an earlier try that is still good is used again: never a second container for one post.
-      if (isThreadsId(postKey)) {
+      // A container from an earlier try that is still good is used again: never a second container for one post. Only
+      // for the same words: a person who edited the post while it waited gets a container of the new words, and the
+      // old one, never published, lapses at Threads.
+      const before = containerOf(postKey);
+      if (before) {
         let earlier;
         try {
-          earlier = await statusOf(ctx, postKey);
+          earlier = await statusOf(ctx, before.id);
         } catch (error) {
           return { kind: 'not_sent', detail: `the earlier container could not be read: ${failure(error)}` };
         }
         if ('kind' in earlier) return earlier.kind === 'auth' ? { prepared: carry(earlier, ctx.secrets.accessToken) } : earlier;
-        if (earlier.status === 'FINISHED' || earlier.status === 'IN_PROGRESS') return { prepared: { containerId: postKey }, postKey };
+        const sameWords = before.mark === wordsMark(content.text);
+        if ((earlier.status === 'FINISHED' || earlier.status === 'IN_PROGRESS') && sameWords) return { prepared: { containerId: before.id }, postKey: postKey! };
         // Published already: the engine's check settles it, nothing is sent.
         if (earlier.status === 'PUBLISHED') return { kind: 'unknown', detail: 'the earlier container is already published' };
-        // ERROR, EXPIRED or gone: a new container.
+        // ERROR, EXPIRED, gone, or made for other words: a new container.
       }
       let answer: HttpAnswer;
       try {
@@ -340,7 +374,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         return { kind: 'not_sent', detail: `the container: ${failure(error)}` };
       }
       const id = json(answer).id;
-      if (answer.status === 200 && isThreadsId(id)) return { prepared: { containerId: id }, postKey: id };
+      if (answer.status === 200 && isThreadsId(id)) return { prepared: { containerId: id }, postKey: keyOf(id, content.text) };
       const outcome = classifyThreadsAnswer(answer, 'container', ctx.now());
       return outcome.kind === 'auth' ? { prepared: carry(outcome, ctx.secrets.accessToken) } : outcome;
     },
@@ -350,7 +384,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       for (;;) {
         let read;
         try {
-          read = await statusOf(ctx, postKey, signal);
+          read = await statusOf(ctx, typeof prepared.containerId === 'string' ? prepared.containerId : (containerOf(postKey)?.id ?? postKey), signal);
         } catch (error) {
           if (signal.aborted) throw error;
           // A read that got no answer is tried again until the wait runs out.
@@ -378,7 +412,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         if (ctx.secrets.accessToken !== prepared.refusedWith) return { kind: 'not_sent', detail: 'the sign-in was renewed after the container step' };
         return refused;
       }
-      const containerId = typeof prepared.containerId === 'string' ? prepared.containerId : postKey;
+      const containerId = typeof prepared.containerId === 'string' ? prepared.containerId : (containerOf(postKey)?.id ?? postKey);
       let answer: HttpAnswer;
       try {
         answer = await ctx.http.request({
@@ -398,9 +432,10 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       if (outcome.kind !== 'rejected') return outcome;
       // A refusal of a container that is published after all (a second publish, which Meta does not document): the
       // engine's check settles it as posted, never as failed.
+      // Refused only when the container reads clearly as not published; any other read is unclear.
       try {
         const read = await statusOf(ctx, containerId);
-        if (!('kind' in read) && read.status === 'PUBLISHED') return { kind: 'unknown', detail: `${outcome.detail}; the container is published` };
+        if ('kind' in read || read.status === 'PUBLISHED' || read.status === 'GONE') return { kind: 'unknown', detail: `${outcome.detail}; the container is ${'kind' in read ? 'unreadable' : read.status.toLowerCase()}` };
       } catch {
         return { kind: 'unknown', detail: `${outcome.detail}; the container could not be read` };
       }
@@ -409,8 +444,9 @@ export function threadsConnector(config: ThreadsConfig): Connector {
 
     async findPost(ctx, { postKey, text, sentAfter }) {
       // Builtiz's own key: no container was made under it, so nothing was published.
-      if (!isThreadsId(postKey)) return 'absent';
-      const read = await statusOf(ctx, postKey);
+      const container = containerOf(postKey);
+      if (!container) return 'absent';
+      const read = await statusOf(ctx, container.id);
       if ('kind' in read) {
         // Threads no longer accepts the sign-in: it cannot be asked, so the person looks.
         if (read.kind === 'auth') return 'cannot_check';
@@ -419,6 +455,9 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       // Gone: Threads no longer has the container, so it cannot say whether it was published. Tried again later.
       if (read.status === 'GONE') throw new Error('the container is no longer at Threads');
       if (read.status !== 'PUBLISHED') return 'absent';
+      // Published with words the person changed afterwards (a lost answer, then an edit): it is out, under the old
+      // words, which Builtiz no longer has to look for. The profile stands in for its address.
+      if (container.mark !== undefined && container.mark !== wordsMark(text)) return { externalId: container.id, url: profileOf(ctx) };
       // Published. The status names no post, so the post is found among the person's newest, by its words.
       const answer = await ctx.http.request({
         method: 'GET',
@@ -434,7 +473,9 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       if (answer.status !== 200) throw new Error(`the posts list ${detail(answer)}`);
       const data = Array.isArray(json(answer).data) ? (json(answer).data as Array<Record<string, unknown>>) : [];
       const match = data.find((post) => isThreadsId(post.id) && typeof post.text === 'string' && sameWords(post.text, text));
-      // Published but not yet listed: thrown, so the check is tried again later, never answered "absent".
+      // Published but not yet listed: thrown, so the check is tried again later, never answered "absent". The status
+      // already proves it is out, so after 10 minutes (deleted or changed on Threads) the profile stands in.
+      if (!match && ctx.now().getTime() - sentAfter.getTime() > UNLISTED_GIVE_UP_MS) return { externalId: container.id, url: profileOf(ctx) };
       if (!match) throw new Error('the container is published, but its post is not in the list yet');
       const url = typeof match.permalink === 'string' && match.permalink.startsWith('https://') ? match.permalink : profileOf(ctx);
       return { externalId: match.id as string, url };
