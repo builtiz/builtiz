@@ -10,6 +10,7 @@ import {
   type HttpAnswer,
   type Outcome,
   type Prepared,
+  type Renewal,
   type Secrets,
 } from '../contract.js';
 import { overLimit } from '../rules.js';
@@ -49,6 +50,8 @@ const DAY_MS = 86_400_000;
 const RENEW_WHEN_LEFT_MS = 7 * DAY_MS;
 /** "Refreshed as long as they are at least 24 hours old." */
 const RENEWABLE_AFTER_MS = DAY_MS;
+/** A permission end a renewal moved by more than this was moved on (a public profile); a private one stays put. */
+const GRANT_MOVED_MS = 3_600_000;
 /** What Threads says a long-lived token lasts when its answer does not say: 60 days. */
 const LONG_LIVED_SECONDS = 60 * 86_400;
 /** Between two reads of a container that is still being built. */
@@ -254,8 +257,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
           expiresAt: String(now + seconds * 1000),
           ...(facts?.grantEndsAt ? { grantEndsAt: String(facts.grantEndsAt) } : {}),
         },
-        // Builtiz renews the token itself. A private profile's permission still ends after 90 days; that end shows only
-        // after a renewal, so it is met as a refused sign-in then (see `refresh`).
+        // Builtiz renews the token itself. A private profile's permission still ends after 90 days; Threads does not say
+        // which profiles are private, so the end is known at the first renewal, which writes it (see `refresh`).
         signInEndsAt: null,
       };
     },
@@ -265,7 +268,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       return Number.isFinite(expiresAt) && expiresAt - now.getTime() < RENEW_WHEN_LEFT_MS;
     },
 
-    async refresh(_account, secrets, ctx): Promise<Secrets> {
+    async refresh(_account, secrets, ctx): Promise<Secrets | Renewal> {
       const now = ctx.now().getTime();
       const issuedAt = Number(secrets.issuedAt);
       const expiresAt = Number(secrets.expiresAt);
@@ -284,10 +287,17 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       if (answer.status === 200 && typeof body.access_token === 'string' && body.access_token !== '') {
         const seconds = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : LONG_LIVED_SECONDS;
         const facts = await inspect(ctx, body.access_token);
-        const ends = facts?.grantEndsAt ?? (Number.isFinite(grantEndsAt) ? grantEndsAt : undefined);
+        const before = Number.isFinite(grantEndsAt) ? grantEndsAt : undefined;
+        const ends = facts?.grantEndsAt ?? before;
         // A private profile: the renewal did not move the end of the permission, and it has passed.
         if (ends !== undefined && ends <= now) throw new SignInEnded('needs_reconnecting', "the person's Threads permission ended (a private profile's lasts 90 days)");
-        return { ...secrets, accessToken: body.access_token, issuedAt: String(now), expiresAt: String(now + seconds * 1000), ...(ends !== undefined ? { grantEndsAt: String(ends) } : {}) };
+        const renewed = { ...secrets, accessToken: body.access_token, issuedAt: String(now), expiresAt: String(now + seconds * 1000), ...(ends !== undefined ? { grantEndsAt: String(ends) } : {}) };
+        // Only facts read now, compared with an end known before, tell a private profile from a public one; without
+        // both the date is left as it was. Unmoved (within a day): a private profile, whose end is the sign-in's, so
+        // the person is reminded a week before. Moved on: a public profile, whose sign-in has no end to remind of.
+        if (facts?.grantEndsAt === undefined || before === undefined) return renewed;
+        const moved = facts.grantEndsAt - before > GRANT_MOVED_MS;
+        return { secrets: renewed, signInEndsAt: moved ? null : new Date(facts.grantEndsAt) };
       }
       const { code } = refusal(answer);
       if (answer.status >= 500 || code === 1 || code === 2) throw new Error(`renewal ${detail(answer)}`);

@@ -109,6 +109,14 @@ const storedSecrets = async (id: string) => {
   const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
   return JSON.parse(networks.keys!.decrypt(stored!.secrets, `social_account_secrets:${id}:secrets`)) as Record<string, string>;
 };
+/** As if the sign-in was made and last renewed `ago` before now. */
+async function ageSecrets(id: string, secrets: Record<string, string>, ago: number) {
+  const aged = { ...secrets, issuedAt: String(Date.now() - ago), expiresAt: String(Date.now() + 60 * DAY - ago) };
+  await handle.db
+    .update(socialAccountSecrets)
+    .set({ secrets: networks.keys!.encrypt(JSON.stringify(aged), `social_account_secrets:${id}:secrets`), renewedAt: new Date(Date.now() - ago) })
+    .where(eq(socialAccountSecrets.socialAccountId, id));
+}
 async function schedule(person: TestPerson, socialAccountId: string, text: string, publishAt = new Date(Date.now() + 3_600_000)) {
   const made = (await person.agent.post('/api/drafts').send({ title: '', text })).body;
   return expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: publishAt.toISOString(), socialAccountId }), 201).body.posts[0].id as string;
@@ -270,6 +278,60 @@ describe('keeping a Threads sign-in alive', () => {
     expect(fresh.accessToken).not.toBe(old.accessToken);
     expect(Number(fresh.expiresAt) - Date.now()).toBeGreaterThan(59 * DAY);
     expect(stand.postsOf(MAYA, { text: 'renewed first' })).toBe(1);
+  });
+
+  it('a private profile: the renewal writes the end of its 90 days, the person is reminded a week before, and it ends on the date', async () => {
+    const { memoryMailer } = await import('../src/sign-in/mailer.js');
+    const { remindSignInsEnding } = await import('../src/networks/sign-in-reminders.js');
+    const { endLapsedSignIns } = await import('../src/networks/social-accounts.js');
+    stand.signInAs(SAM);
+    // Allowed 31 days ago: the permission ends in 59 days.
+    stand.tokenAgeMs = 31 * DAY;
+    const person = await api.person();
+    const id = await connectThreads(person);
+    // Threads does not say at connect which profiles are private: no end yet.
+    expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!.signInEndsAt).toBeNull();
+    const old = await storedSecrets(id);
+    await ageSecrets(id, old, 31 * DAY);
+    // A reminder already sent for an earlier date is cleared, so the new date gets its own.
+    await handle.db.update(socialAccounts).set({ signInReminder: 'week' }).where(eq(socialAccounts.id, id));
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(row!.signInEndsAt?.getTime()).toBe(Number(old.grantEndsAt));
+    expect(row!.signInReminder).toBeNull();
+    expect(row!.status).toBe('connected');
+    // The API says it, as for LinkedIn.
+    const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200).body.accounts.find((one: { id: string }) => one.id === id);
+    expect(listed.signInEndsAt).toBe(new Date(Number(old.grantEndsAt)).toISOString());
+
+    // A week before (noon UTC on that day, inside 9:00 to 21:00): one email that says 90 days, never 60.
+    const ends = row!.signInEndsAt!;
+    const weekBefore = new Date(Date.UTC(ends.getUTCFullYear(), ends.getUTCMonth(), ends.getUTCDate() - 6, 12));
+    const mailer = memoryMailer();
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', weekBefore)).toBe(1);
+    const email = mailer.sent.at(-1)!;
+    expect(email.subject).toMatch(/^Reconnect Threads by /);
+    expect(email.text).toContain('Threads asks you to sign in again every 90 days.');
+    expect(email.text).toContain('Builtiz can post as @sam.ships until');
+    expect(email.text).not.toMatch(/60 days|token|expire/i);
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', new Date(weekBefore.getTime() + 3_600_000))).toBe(0);
+
+    // On the date: on hold before any post is sent into a refusal.
+    const later = await schedule(person, id, 'after the private end', new Date(ends.getTime() + DAY));
+    await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() - 1_000) }).where(eq(socialAccounts.id, id));
+    expect(await endLapsedSignIns(handle.db, networks)).toBeGreaterThanOrEqual(1);
+    expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]).toMatchObject({ status: 'needs_reconnecting' });
+    expect((await handle.db.select().from(posts).where(eq(posts.id, later)))[0]).toMatchObject({ status: 'on_hold' });
+  });
+
+  it('a public profile: the renewal moves its permission on, so the sign-in shows no end', async () => {
+    stand.tokenAgeMs = 31 * DAY;
+    const person = await api.person();
+    const id = await connectThreads(person);
+    await ageSecrets(id, await storedSecrets(id), 31 * DAY);
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0 });
+    expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!.signInEndsAt).toBeNull();
+    expect(Number((await storedSecrets(id)).grantEndsAt) - Date.now()).toBeGreaterThan(89 * DAY);
   });
 
   it('a private profile whose 90 days have passed needs reconnecting, and its posts wait', async () => {

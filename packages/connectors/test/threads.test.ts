@@ -5,6 +5,7 @@ import {
   countText,
   HttpFailure,
   overLimit,
+  renewalOf,
   RULES,
   SignInEnded,
   threadsConnector,
@@ -167,6 +168,7 @@ describe('the Threads connector, against a stand-in Threads', () => {
     net = recordingHttp();
     clock = Date.now();
     stand.tokenAgeMs = 0;
+    stand.debugTokenDown = false;
     stand.containerReadyMs = 0;
     stand.secondPublish = 'refuse';
     stand.signInAs('17841400000000001');
@@ -326,11 +328,14 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(connector.needsRefresh(connection.secrets, new Date(clock))).toBe(false);
     expect(connector.needsRefresh(connection.secrets, new Date(clock + 52 * DAY))).toBe(true);
     const refreshes = stand.refreshes;
-    const renewed = await connector.refresh(connection.account, connection.secrets, base());
+    const answer = renewalOf(await connector.refresh(connection.account, connection.secrets, base()));
+    const renewed = answer.secrets;
     expect(stand.refreshes).toBe(refreshes + 1);
     expect(renewed.accessToken).not.toBe(connection.secrets.accessToken);
     expect(Number(renewed.expiresAt) - clock).toBeGreaterThan(59 * DAY);
-    // The new token is minutes old: asked again, it is kept, and Threads is not called.
+    // A public profile: the renewal moved the permission's end, so the sign-in has no end to remind of.
+    expect(answer.signInEndsAt).toBeNull();
+    // The new token is minutes old: asked again, it is kept as it is, Threads is not called, and the date is left alone.
     expect(await connector.refresh(connection.account, renewed, base())).toBe(renewed);
     expect(stand.refreshes).toBe(refreshes + 1);
     // A token past its 60 days cannot be renewed.
@@ -345,11 +350,41 @@ describe('the Threads connector, against a stand-in Threads', () => {
     clock = Date.now() - 2 * DAY;
     const connection = await connect();
     clock = Date.now();
-    const renewed = await connector.refresh(connection.account, connection.secrets, base());
-    // The renewal did not move the permission's end (a public profile's moves 90 days on).
+    const answer = renewalOf(await connector.refresh(connection.account, connection.secrets, base()));
+    const renewed = answer.secrets;
+    // The renewal did not move the permission's end (a public profile's moves 90 days on): that end is the
+    // sign-in's, so the person is reminded a week before, as on LinkedIn.
     expect(Number(renewed.grantEndsAt)).toBe(Number(connection.secrets.grantEndsAt));
+    expect(answer.signInEndsAt).toEqual(new Date(Number(connection.secrets.grantEndsAt)));
     clock = Number(renewed.grantEndsAt) + 1;
     await expect(connector.refresh(connection.account, { ...renewed, issuedAt: String(clock - 2 * DAY) }, base())).rejects.toMatchObject({ problem: 'needs_reconnecting' });
+  });
+
+  it('a renewal whose permission facts could not be read leaves the end date as it was', async () => {
+    stand.signInAs('17841400000000002');
+    stand.tokenAgeMs = 2 * DAY;
+    clock = Date.now() - 2 * DAY;
+    const connection = await connect();
+    clock = Date.now();
+    stand.debugTokenDown = true;
+    const answer = await connector.refresh(connection.account, connection.secrets, base());
+    // Bare secrets: neither "no end" nor a date, since Builtiz cannot tell whether the end moved.
+    expect(renewalOf(answer).signInEndsAt).toBeUndefined();
+    expect(renewalOf(answer).secrets.grantEndsAt).toBe(connection.secrets.grantEndsAt);
+    expect(renewalOf(answer).secrets.accessToken).not.toBe(connection.secrets.accessToken);
+  });
+
+  it('a renewal with no earlier permission end to compare leaves the end date as it was', async () => {
+    stand.signInAs('17841400000000002');
+    stand.tokenAgeMs = 2 * DAY;
+    clock = Date.now() - 2 * DAY;
+    const connection = await connect();
+    clock = Date.now();
+    const { grantEndsAt: _unknown, ...withoutEnd } = connection.secrets;
+    const answer = renewalOf(await connector.refresh(connection.account, withoutEnd, base()));
+    expect(answer.signInEndsAt).toBeUndefined();
+    // Kept for the next renewal to compare with.
+    expect(Number(answer.secrets.grantEndsAt)).toBeGreaterThan(clock);
   });
 
   it('never puts a token or the app secret where a log line could show it', async () => {

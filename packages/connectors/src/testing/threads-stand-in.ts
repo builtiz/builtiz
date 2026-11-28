@@ -77,6 +77,8 @@ export interface ThreadsStandIn {
   secondPublish: 'refuse' | 'duplicate';
   /** Tokens handed out from now on were issued this long ago (to try the renewal, which needs a day-old token). */
   tokenAgeMs: number;
+  /** `debug_token` answers a server error, so a token's facts cannot be read. */
+  debugTokenDown: boolean;
   addPerson(id: string, username: string, name: string, options?: { private?: boolean }): ThreadsPerson;
   /** Who is signed in to "Threads" in the browser: the sign-in page answers for them. */
   signInAs(id: string): void;
@@ -144,6 +146,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
     containerReadyMs: 0,
     secondPublish: 'refuse',
     tokenAgeMs: 0,
+    debugTokenDown: false,
     autoAllow: true,
     addPerson(id, username, name, extra = {}) {
       const person = { id, username, name, private: extra.private === true };
@@ -328,6 +331,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         return send(res, 200, { access_token: fresh, token_type: 'bearer', expires_in: LONG_LIVED_SECONDS - 56 });
       }
       if (path === '/debug_token' && req.method === 'GET') {
+        if (stand.debugTokenDown) return graphError(res, 500, 2, 'Service temporarily unavailable');
         if (url.searchParams.get('access_token') !== `TH|${stand.appId}|${stand.appSecret}`) return graphError(res, 400, 190, 'Invalid OAuth access token - Cannot parse access token');
         const token = tokens.get(url.searchParams.get('input_token') ?? '');
         if (!token) return send(res, 200, { data: { is_valid: false, scopes: [] } });
