@@ -273,8 +273,9 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       const issuedAt = Number(secrets.issuedAt);
       const expiresAt = Number(secrets.expiresAt);
       if (Number.isFinite(expiresAt) && expiresAt <= now) throw new SignInEnded('needs_reconnecting', 'the Threads token ran out before it was renewed');
+      // The end Builtiz stored is never enough to end the sign-in: a public profile's may be stale when its facts could
+      // not be read. Threads is asked; a private profile's end is refused there, or read again below.
       const grantEndsAt = Number(secrets.grantEndsAt);
-      if (Number.isFinite(grantEndsAt) && grantEndsAt <= now) throw new SignInEnded('needs_reconnecting', "the person's Threads permission ended (a private profile's lasts 90 days)");
       // Threads renews a token only once it is a day old. A younger one is still good for weeks: keep it.
       if (Number.isFinite(issuedAt) && now - issuedAt < RENEWABLE_AFTER_MS) return secrets;
       const answer = await ctx.http.request({
@@ -289,11 +290,11 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         const facts = await inspect(ctx, body.access_token);
         const before = Number.isFinite(grantEndsAt) ? grantEndsAt : undefined;
         const ends = facts?.grantEndsAt ?? before;
-        // A private profile: the renewal did not move the end of the permission, and it has passed.
-        if (ends !== undefined && ends <= now) throw new SignInEnded('needs_reconnecting', "the person's Threads permission ended (a private profile's lasts 90 days)");
+        // A private profile: the renewal did not move the end of the permission, and Threads says it has passed.
+        if (facts?.grantEndsAt !== undefined && facts.grantEndsAt <= now) throw new SignInEnded('needs_reconnecting', "the person's Threads permission ended (a private profile's lasts 90 days)");
         const renewed = { ...secrets, accessToken: body.access_token, issuedAt: String(now), expiresAt: String(now + seconds * 1000), ...(ends !== undefined ? { grantEndsAt: String(ends) } : {}) };
         // Only facts read now, compared with an end known before, tell a private profile from a public one; without
-        // both the date is left as it was. Unmoved (within a day): a private profile, whose end is the sign-in's, so
+        // both the date is left as it was. Unmoved (within an hour): a private profile, whose end is the sign-in's, so
         // the person is reminded a week before. Moved on: a public profile, whose sign-in has no end to remind of.
         if (facts?.grantEndsAt === undefined || before === undefined) return renewed;
         const moved = facts.grantEndsAt - before > GRANT_MOVED_MS;

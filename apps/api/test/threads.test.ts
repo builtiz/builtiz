@@ -343,6 +343,8 @@ describe('keeping a Threads sign-in alive', () => {
     const old = await storedSecrets(id);
     const ended = { ...old, issuedAt: String(Date.now() - 31 * DAY), grantEndsAt: String(Date.now() - 1_000) };
     await handle.db.update(socialAccountSecrets).set({ secrets: networks.keys!.encrypt(JSON.stringify(ended), `social_account_secrets:${id}:secrets`), renewedAt: new Date(Date.now() - 31 * DAY) });
+    // Past the 90 days, Threads refuses the renewal (Builtiz's stored end alone ends nothing).
+    stand.revokeAll();
     expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1 });
     expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]).toMatchObject({ status: 'needs_reconnecting' });
     expect((await handle.db.select().from(posts).where(eq(posts.id, later)))[0]).toMatchObject({ status: 'on_hold' });

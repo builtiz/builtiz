@@ -94,8 +94,8 @@ export default function PrivacyPage() {
                 {threads ? (
                   <li>
                     Threads: your Threads username, name, picture and account ID. Also the sign-in Threads gives Builtiz when you allow it there, and
-                    the day that permission ends. That sign-in lets Builtiz read those details, read your newest posts and post as you, and nothing
-                    more. Builtiz reads only your newest posts, to check that a post it sent arrived.
+                    the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more.
+                    Builtiz reads only your newest posts, to check that a post it sent arrived.
                   </li>
                 ) : null}
                 <li>For each post: its link on the network, and whether it was posted.</li>

@@ -10,8 +10,9 @@ As of 28 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
   - **The app** at app.builtiz.com, with sign-ups off: Draft, Sign-in, Schedule and approve with the Calendar, one post to several accounts with a version per network.
   - **Networks:** Bluesky (app password), LinkedIn (personal profile) and Mastodon (any server). Each posts once through the publishing engine, and each is checked against the real network.
   - **Mastodon** (#45): connectable on app.builtiz.com by typing an address on any server, and covered by the privacy policy and the deletion page. The live check passed on mastodon.social on 28 Nov with the brand account @builtiz@mastodon.social, and the landing page lists Mastodon as live.
+  - **Threads** (#44): built and checked against a stand-in, shown as soon on the landing page and covered by the privacy policy and the deletion page; offered on app.builtiz.com once Builtiz's Meta app is set up (Task Board 20.1).
   - **The public pages** at builtiz.com: the landing page with its live demo and "Email me at launch", and the privacy policy, Delete your Builtiz data, terms of service and refund policy. A deletion request is carried out by hand with the tested `delete-account` command.
-- **Built, not offered:** the shared base for X, Mastodon and Threads (#33). X and Threads are being built.
+- **Built, not offered:** the shared base for X, Mastodon and Threads (#33). X is being built.
 - **The engine:** the queue part of the v1 publishing core passes the load test.
   - 0 posts were sent twice in every scenario.
   - 500 posts due in one minute went out within 1 second of their time.
@@ -48,6 +49,7 @@ In this order, one pull request at a time on shared files (Chintan, 26 Nov; pric
    - The two X-only rail flaws (Register, 26 Nov) are fixed in #43; Mastodon and Threads build on it.
    - Mastodon is live (28 Nov). Left from its reviews:
      - Base changes: a `scopes` column on `server_apps` with any new scope; register again when a server answers `invalid_client` (an app deleted there); the landing demo drawing each network's own preview; `disconnectTip` saying Disconnect revokes Mastodon's sign-in; `previewOf` cutting by a network's own count; the F5 line on reconnect, untrue for Mastodon.
+   - Threads is built (#44) and waits for card 20.1 (the Meta app, then its live check, which also compares a renewed token's end with the first). Left from its reviews, base changes: the landing demo and the composer say "characters" for Threads' count, where an emoji counts more; more than 5 links is refused only at posting time, with no reason given; a reconnect of a private profile shows its new end only after the next renewal; the quiet ends-soon note is announced as an alert.
 2. **Then, one pull request each:** Results, then a small AI drafting (a draft from a link, changelog or commit, shaped for each network).
    - Results also notices posts deleted on the network: each posted post is read back by its key on the results schedule (1 hour, 6 hours, 24 hours, 3 days, 7 days), and one that is gone shows "Deleted on Bluesky" without its link (decided 23 Nov).
    - Each read of an X post costs money, so Results weighs fewer read-backs on X.

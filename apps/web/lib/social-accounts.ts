@@ -74,12 +74,14 @@ export function emptiesPassword(problem: FormProblem): boolean {
 }
 
 /**
- * Under Disconnect: where Builtiz can be removed on the network too. LinkedIn names its own settings page; a network
+ * Under Disconnect: where Builtiz can be removed on the network too. LinkedIn and Threads name their settings page; a network
  * with an app password says Reconnect is enough for a new one; any other says to look for the apps it allowed.
  */
 export function disconnectTip(network: PostNetwork): string {
   const name = RULES[network].name;
   if (network === 'linkedin') return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${possessive(name)} settings, then "Data privacy", then "Permitted services".`;
+  // Meta's help page names the place; the deletion page says the same.
+  if (network === 'threads') return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${possessive(name)} settings, then "Website permissions".`;
   if (RULES[network].signIn === 'app-password') return 'If you only need a new app password, use Reconnect.';
   return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, look for the apps you allowed in ${possessive(name)} settings.`;
 }
