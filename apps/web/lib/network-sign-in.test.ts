@@ -35,6 +35,8 @@ describe('connecting on the network\'s own page', () => {
     expect(signsInOnItsPage('linkedin')).toBe(true);
     expect(signsInOnItsPage('bluesky')).toBe(false);
     expect(beforeLeaving('linkedin')).toBe("LinkedIn's page lists creating, changing and deleting posts, which is how LinkedIn words this permission for every app. Builtiz posts only what you schedule, and reads your name and picture. LinkedIn asks you to sign in again every 60 days.");
+    // Mastodon's page lists every scope Builtiz asks for; the line says why it reads posts, and nothing more.
+    expect(beforeLeaving('mastodon')).toBe("Mastodon's page lists reading your posts. Builtiz reads only your newest ones, to check that a post it sent arrived. Builtiz posts only what you schedule, and reads your name and picture.");
   });
 
   it('comes back to the page the person left, without the parts the trip adds', () => {
@@ -67,7 +69,12 @@ describe('connecting on the network\'s own page', () => {
     expect(refusedBackWords('linkedin', 'other_account')).toMatchObject({ tryAgain: false });
     expect(refusedBackWords('linkedin', 'other_account').words).toContain('Sign out of LinkedIn');
     expect(refusedBackWords('linkedin', 'other').words).toBe("Builtiz couldn't reach LinkedIn. Nothing was connected. Try again in 1 minute.");
-    for (const problem of ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'other'] as const) {
+    // A suspended account, or a server that asks Builtiz to wait, is neither unreachable nor fixed in 1 minute.
+    expect(readReturn('?network=mastodon&problem=account_cannot_post')).toEqual({ kind: 'refused', network: 'mastodon', problem: 'account_cannot_post' });
+    expect(readReturn('?network=mastodon&problem=limited')).toEqual({ kind: 'refused', network: 'mastodon', problem: 'limited' });
+    expect(refusedBackWords('mastodon', 'account_cannot_post')).toEqual({ words: "Mastodon says this account can't post right now. Nothing was connected. Check your account on Mastodon.", tryAgain: false });
+    expect(refusedBackWords('mastodon', 'limited')).toEqual({ words: 'Mastodon asked Builtiz to wait. Nothing was connected. Try again in 5 minutes.', tryAgain: true });
+    for (const problem of ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'other'] as const) {
       expect(refusedBackWords('linkedin', problem).words).not.toMatch(/token|OAuth|error|invalid/i);
     }
   });

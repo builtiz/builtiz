@@ -26,24 +26,17 @@ describe('a Mastodon address', () => {
 });
 
 describe('where the browser goes after Continue', () => {
-  it('names the server\'s host on the button, and leaves at once when it is the address\'s own', () => {
-    expect(leaving('mastodon', 'https://mastodon.social/oauth/authorize?client_id=1', '@maya@mastodon.social')).toEqual({ going: 'Opening mastodon.social…', handOff: null, pauseMs: 0 });
-    expect(leaving('mastodon', 'https://social.example.com/oauth/authorize', '@maya@example.com')).toEqual({ going: 'Opening social.example.com…', handOff: null, pauseMs: 0 });
-  });
-
-  it('says so, and waits long enough to read it, when the sign-in page is on another host', () => {
-    expect(leaving('mastodon', 'https://ap.other.example/oauth/authorize', '@maya@alias.example')).toEqual({
-      going: 'Opening ap.other.example…',
-      handOff: 'Your address is on alias.example, and its sign-in page is on ap.other.example.',
-      pauseMs: 1500,
-    });
+  it('names the host of the sign-in page on the button, and leaves at once, whatever the address\'s domain', () => {
+    expect(leaving('mastodon', 'https://mastodon.social/oauth/authorize?client_id=1')).toBe('Opening mastodon.social…');
+    // An address whose domain sends people to another host: the host is named; the browser's address bar shows it too.
+    expect(leaving('mastodon', 'https://ap.other.example/oauth/authorize')).toBe('Opening ap.other.example…');
   });
 
   it('names the server a stand-in on this machine stands in for', () => {
-    expect(leaving('mastodon', 'http://localhost:4650/s/ap.alias.example/oauth/authorize', '@maya@alias.example').going).toBe('Opening ap.alias.example…');
+    expect(leaving('mastodon', 'http://localhost:4650/s/ap.alias.example/oauth/authorize')).toBe('Opening ap.alias.example…');
   });
 
   it('falls back to the network\'s name for an address it cannot read', () => {
-    expect(leaving('mastodon', 'not an address', '@maya@mastodon.social')).toEqual({ going: 'Opening Mastodon…', handOff: null, pauseMs: 0 });
+    expect(leaving('mastodon', 'not an address')).toBe('Opening Mastodon…');
   });
 });

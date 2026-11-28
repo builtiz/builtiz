@@ -9,6 +9,7 @@ import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { dayWords } from './schedule-times';
 import { shownName } from './shown-name';
 import { possessive } from './possessive';
+import { cannotPostWords } from './social-accounts';
 
 /** How long before a sign-in ends that Builtiz says so: on the row, in the banner and by email (decided 23 Nov). */
 export const ENDS_SOON_DAYS = 7;
@@ -70,7 +71,7 @@ export function readReturn(search: string): Returned | null {
   if (connected && known && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
   const problem = params.get('problem');
   if (network && network in RULES && network !== 'test' && problem) {
-    const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'network_unreachable'];
+    const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'network_unreachable'];
     return { kind: 'refused', network: network as PostNetwork, problem: (known as string[]).includes(problem) ? (problem as ConnectProblem) : 'other' };
   }
   return null;
@@ -106,6 +107,12 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
       return { words: `${name} didn't allow Builtiz to post, so nothing was connected. Allow posting when you try again.`, tryAgain: true };
     case 'other_account':
       return { words: `You signed in to ${name} as someone else, not the account you asked to reconnect. Nothing was connected. Sign out of ${name}, then press Reconnect again.`, tryAgain: false };
+    case 'account_cannot_post': {
+      const blocked = cannotPostWords(network);
+      return { words: `${blocked.what} Nothing was connected. ${blocked.next}`, tryAgain: false };
+    }
+    case 'limited':
+      return { words: `${name} asked Builtiz to wait. Nothing was connected. Try again in 5 minutes.`, tryAgain: true };
     default:
       return { words: `Builtiz couldn't reach ${name}. Nothing was connected. Try again in 1 minute.`, tryAgain: true };
   }
