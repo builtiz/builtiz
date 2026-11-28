@@ -1,6 +1,6 @@
 import { connectors as realConnectors } from '@builtiz/connectors';
 import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, drafts, heldNetworks, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { connectStarts, drafts, heldNetworks, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -231,6 +231,37 @@ describe('X through the API', () => {
     expect(after!.url).toBe(`https://x.com/maya_builds/status/${stand.posts[0]!.id}`);
     expect(stand.postsOf('1001')).toBe(1);
     expect(stand.creates).toBe(1);
+  });
+
+  it('a check that missed a post that went out, then scheduling it again: X refuses the duplicate, and nothing posts twice', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const made = await draft(person, 'Exactly once &amp; for all, 詳細はbuiltiz.com/docs');
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+    const [post] = await handle.db.select().from(posts).where(eq(posts.socialAccountId, id));
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '5 seconds'` }).where(eq(posts.id, post!.id));
+    // The reply is lost, and X has not listed the post yet when the check reads: the check calls it failed.
+    stand.next('lost_reply');
+    stand.listLagMs = 3_600_000;
+    try {
+      expect(await publishPost(deps, post!.id)).toBe('unconfirmed');
+      expect(await checkPost(deps, post!.id)).toBe('failed');
+    } finally {
+      stand.listLagMs = 0;
+    }
+    // Builtiz refuses to schedule it again while the earlier try could still post; past that window, the person does.
+    await handle.db.update(publishAttempts).set({ armedAt: sql`armed_at - interval '1 day'`, claimedAt: sql`claimed_at - interval '1 day'` }).where(eq(publishAttempts.postId, post!.id));
+    // The person schedules it again: a new post with a new key. X refuses the same words, so the answer is unclear
+    // and the check reads again: the earlier post is found, or the person is told; never a second post on X.
+    const again = expectStatus(await person.agent.get(`/api/drafts/${made.id}`), 200).body as { revision: number };
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: again.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+    const live = (await handle.db.select().from(posts).where(eq(posts.socialAccountId, id))).find((one) => one.id !== post!.id)!;
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, live.id));
+    expect(await publishPost(deps, live.id)).toBe('unconfirmed');
+    expect(['posted', 'failed']).toContain(await checkPost(deps, live.id));
+    // Two sends reached X; X kept one post.
+    expect(stand.creates).toBe(2);
+    expect(stand.postsOf('1001')).toBe(1);
   });
 
   it('before Schedule: a post with a link says which of the 25 it uses, and the 26th is left out by name', async () => {
