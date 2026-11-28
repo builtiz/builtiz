@@ -23,7 +23,7 @@ As of 28 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 | Date | What a person can do now | PR |
 |---|---|---|
-| 2026-11-28 | See Mastodon listed as live on the landing page: the live check passed on mastodon.social with the brand account (one direct post, the same key answered with the same post, read back by its words, deleted). | #PR |
+| 2026-11-28 | See Mastodon listed as live on the landing page: the live check passed on mastodon.social with the brand account (one direct post, the same key answered with the same post, read back by its words, deleted). | #49 |
 | 2026-11-28 | Connect a Mastodon account on any server by typing its address, and post to it once. The privacy policy and the deletion page cover Mastodon (what Builtiz keeps and reads, and how to remove Builtiz there). Built and checked against a stand-in; reviewed (a post that mentions someone on its own server is now found after a lost reply; the line before leaving says why Builtiz reads posts). The check against a real server is next, on the brand account. | #45 |
 | 2026-11-27 | Nothing new to use: the worker refuses to start when its `DATABASE_URL` is the transaction pooler (port 6543), with a sentence that says to give it the direct connection, never printing the address. On 20 Nov the hosted worker and API were found with each other's addresses. | #28 |
 | 2026-11-27 | On X, an account whose post waits, is on hold or went out is never swapped away by choosing the other X account, All, a mark or a saved choice; the press says what to do, and pressing that account takes its waiting post off with Undo. The editor's mark and the preview's cut are ready for a network's own count (X's and Threads', in their pull requests). | #43 |
