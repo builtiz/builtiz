@@ -8,7 +8,7 @@ import { BUILT_NOT_OPEN } from '@/lib/site-demo';
  * Google, X, LinkedIn, Paddle, GDPR Article 13 and the other privacy laws on the study's list (the 25 Nov decision: no
  * personal name). Every sentence says what Builtiz does today: a network's block shows while it is live on the hosted
  * copy (lib/site-claims.ts), or built and connectable there before the landing page opens it (`BUILT_NOT_OPEN`,
- * lib/site-demo.ts: Mastodon from #45 until it went live on 28 Nov 2026), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
+ * lib/site-demo.ts: Mastodon from #45 until it went live on 28 Nov 2026, X from #46), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
  * the billing records it keeps by law) join it in the pull request that turns `FEATURES.billing` on. Its text is read by the copy
  * check with the legal key, where the names of the services Builtiz runs on are allowed.
  */
@@ -24,6 +24,7 @@ export default function PrivacyPage() {
   const bluesky = HOSTED_NETWORKS.bluesky === 'live';
   const linkedin = HOSTED_NETWORKS.linkedin === 'live';
   const mastodon = HOSTED_NETWORKS.mastodon === 'live' || BUILT_NOT_OPEN.has('mastodon');
+  const x = HOSTED_NETWORKS.x === 'live' || BUILT_NOT_OPEN.has('x');
   const mail = <A href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</A>;
   const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
 
@@ -66,7 +67,7 @@ export default function PrivacyPage() {
           <P>Your drafts, the words you give each network, your posts and their times. Also the lists of social accounts you save.</P>
           <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
 
-          {bluesky || linkedin || mastodon ? (
+          {bluesky || linkedin || mastodon || x ? (
             <>
               <H3>The networks you connect</H3>
               <List>
@@ -88,6 +89,14 @@ export default function PrivacyPage() {
                     there. That sign-in lets Builtiz read those details, read your newest posts and post as you, and nothing more. Builtiz reads only
                     your newest posts, to check that a post it sent arrived. To let you connect, Builtiz registers itself as an app on Mastodon. It does
                     so once for each part after the last @, such as mastodon.social. It keeps that app's details, which name Builtiz, not you.
+                  </li>
+                ) : null}
+                {x ? (
+                  <li>
+                    X: your username, display name, picture and account ID. Also the sign-in X gives Builtiz when you allow it there. That sign-in
+                    lets Builtiz read those details, read your newest posts and post as you, and nothing more. Builtiz renews it itself, so you stay
+                    connected. Builtiz reads only your newest posts, to check that a post it sent arrived. X's page also lists uploading images.
+                    Builtiz uploads none yet. It asks now so that adding images later needs no new sign-in.
                   </li>
                 ) : null}
                 <li>For each post: its link on the network, and whether it was posted.</li>

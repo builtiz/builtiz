@@ -25,4 +25,8 @@ describe('the legal pages and the networks people can connect', () => {
   it('cover Mastodon, live on the hosted copy since 28 Nov 2026', () => {
     expect(connectable).toContain('mastodon');
   });
+
+  it('cover X, connectable on the hosted copy once #46 merges, before the landing page opens it', () => {
+    expect(connectable).toContain('x');
+  });
 });
