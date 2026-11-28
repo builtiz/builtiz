@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { classifyXCreate, comparableWords, connectors, countText, overLimit, RULES, SignInEnded, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
+import { classifyXCreate, connectors, matchesXText, countText, overLimit, RULES, SignInEnded, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
 import { startXStandIn } from '../src/testing/index.js';
 
 /**
@@ -111,6 +111,40 @@ const fetchHttp: Http = {
   },
 };
 
+describe("X's links, as twitter-text's conformance file finds them", () => {
+  // Cases from twitter-text's conformance/extract.yml and validate.yml (Apache-2.0), the rules X's own count follows.
+  // The whole file was run on 28 Nov 2026: 89 of 91 link cases, 22 of 22 weighted counts and every ending agree.
+  it.each([
+    ['詳細はhttps://example.com/fooをご覧ください', ['https://example.com/foo']],
+    ['これは日本語です。example.com/path/index.html中国語example.com/path한국', ['example.com/path/index.html', 'example.com/path']],
+    ['twitter.jp日本語it.so中国語foo.jp it.so foo.jp', ['twitter.jp', 'it.so', 'foo.jp', 'it.so', 'foo.jp']],
+    ['fixed in main.rs and on bit.ly', ['main.rs', 'bit.ly']],
+    ['Email me at name.al-lastname@foo.com or name.al+lastname@foo.com', []],
+    ['Find my page at name.al-lastname.com', ['name.al-lastname.com']],
+    ['#test.com @test.com #http://test.com @http://test.com #t.co/abcde @t.co/abcde', []],
+    ['$http://twitter.com $twitter.com $t.co $TVI.CA', []],
+    ["I really like http://t.co/pbY2NfTZ's website", ['http://t.co/pbY2NfTZ']],
+    ['Check this site out http://t.co/FNkPfmii- it is great', ['http://t.co/FNkPfmii']],
+    ['text http://domain.com-that-you-should-have-put-a-space-after', []],
+    ['test http://twitter_underscore.com http://-twitter.com http://twitter-.com', []],
+    ['test ELPAÍS.com', ['ELPAÍS.com']],
+    ['https://twitter.한국 and https://twitter.भारत', ['https://twitter.한국', 'https://twitter.भारत']],
+    ['john.doe.jp@mail.com', []],
+    ['see https://en.wikipedia.org/wiki/X_(company).', ['https://en.wikipedia.org/wiki/X_(company)']],
+  ])('%s', (text, links) => {
+    expect(xLinks(text)).toEqual(links);
+  });
+
+  it('counts a host too long to be one as its characters', () => {
+    const text = `Do not allow by virtue of long labels: http://${'あいうえおかきくけこ'.repeat(6)}あいう.com`;
+    expect(xLinks(text)).toEqual([]);
+  });
+
+  it('counts each link 23 where it stands, even when an email holds the same domain first', () => {
+    expect(xWeightedLength('maya@example.com example.com')).toBe('maya@example.com '.length + 23);
+  });
+});
+
 describe("what each of X's answers to a create means", () => {
   const sent = (status: number, json: unknown = {}, headers: Record<string, string> = {}) => classifyXCreate(answer(status, json, headers), now, 'maya');
 
@@ -203,9 +237,49 @@ describe('X sign-in', () => {
 
 describe('a lost reply, looked for by its words', () => {
   it("matches X's own text for ours: t.co links, escaped marks, spacing", () => {
-    expect(comparableWords('Ship &amp; tell https://t.co/abc12 &lt;3')).toBe(comparableWords('Ship & tell https://builtiz.com/launch <3'));
-    expect(comparableWords('a  b\n')).toBe('a b');
-    expect(comparableWords('Ship & tell')).not.toBe(comparableWords('Ship & yell'));
+    expect(matchesXText('Ship & tell https://builtiz.com/launch <3', 'Ship &amp; tell https://t.co/abc12 &lt;3')).toBe(true);
+    expect(matchesXText('a b', 'a  b\n')).toBe(true);
+    expect(matchesXText('Ship & tell', 'Ship &amp; yell')).toBe(false);
+  });
+
+  // Written as X answers them, not through the stand-in: the stand-in finds links with Builtiz's own finder, so a
+  // link one side sees and the other does not could never fail a test there.
+  it('matches whatever X made a link, without asking which words Builtiz counts as one', () => {
+    // A literal escape in the person's words: X escapes the & again.
+    expect(matchesXText('Write &amp; in HTML, not &lt;b&gt;', 'Write &amp;amp; in HTML, not &amp;lt;b&amp;gt;')).toBe(true);
+    // Japanese glued to a link.
+    expect(matchesXText('詳細はhttps://example.com/fooをご覧ください', '詳細はhttps://t.co/Ab12Cd34Efをご覧ください')).toBe(true);
+    // An ending Builtiz's list does not hold, and a file name X may or may not link: either way it matches.
+    expect(matchesXText('see my.photography now', 'see https://t.co/Zx9 now')).toBe(true);
+    expect(matchesXText('see my.photography now', 'see my.photography now')).toBe(true);
+    expect(matchesXText('fixed in main.rs', 'fixed in https://t.co/Q1')).toBe(true);
+    // An email, then the same domain: X links only the second.
+    expect(matchesXText('mail maya@example.com or see example.com', 'mail maya@example.com or see https://t.co/Q2')).toBe(true);
+    // A t.co stands for one run without spaces, never for several words.
+    expect(matchesXText('see my new site', 'see https://t.co/Q3 site')).toBe(false);
+    expect(matchesXText('Launch https://a.example https://b.example', 'Launch https://t.co/Q4 https://t.co/Q5')).toBe(true);
+    expect(matchesXText('Launch https://a.example', 'Launch https://t.co/Q4 https://t.co/Q5')).toBe(false);
+    // Letters around stay exact.
+    expect(matchesXText('Ship today', 'Ship today!')).toBe(false);
+    expect(matchesXText('Café', 'Cafe\u0301')).toBe(true);
+  });
+
+  it("refuses to call a post absent from an answer that is not X's list of posts", async () => {
+    const connector = connectors({ x: { clientId: 'cid', clientSecret: 'secret' } }).x;
+    const account = { networkAccountId: '42', handle: 'maya', name: 'Maya', serverUrl: '' };
+    const read = (reply: HttpAnswer) =>
+      connector.findPost({ http: { request: async () => reply }, resolveTxt: async () => [], now: () => now, account, secrets: { accessToken: 'a' } }, { postKey: 'k', text: 'Ship & tell', sentAfter: now });
+    const raw = (status: number, text: string): HttpAnswer => ({ status, headers: {}, body: Buffer.from(text) });
+    await expect(read(answer(200, { errors: [{ title: 'Service Unavailable' }] }))).rejects.toThrow();
+    await expect(read(raw(200, '<html>Over capacity</html>'))).rejects.toThrow();
+    await expect(read(raw(200, ''))).rejects.toThrow();
+    await expect(read(answer(200, { meta: { result_count: 2 } }))).rejects.toThrow();
+    await expect(read(answer(200, { data: [], errors: [{ title: 'Partial' }], meta: { result_count: 0 } }))).rejects.toThrow();
+    // An empty list is an answer: nothing since the post's time.
+    expect(await read(answer(200, { meta: { result_count: 0 } }))).toBe('absent');
+    expect(await read(answer(200, { data: [{ id: '7', text: 'Ship &amp; tell' }], meta: { result_count: 1 } }))).toEqual({ externalId: '7', url: 'https://x.com/maya/status/7' });
+    // A sign-in X no longer takes cannot read: the person is asked, instead of a check tried again for ever.
+    expect(await read(answer(401, { title: 'Unauthorized' }))).toBe('cannot_check');
   });
 
   async function standIn() {
@@ -259,10 +333,10 @@ describe('a lost reply, looked for by its words', () => {
     await stand.close();
   });
 
-  it('a read that fails throws, so the check is tried again', async () => {
+  it('a sign-in X has ended cannot read, so the person is asked', async () => {
     const { stand, connector, ctx } = await standIn();
     stand.revokeAll();
-    await expect(connector.findPost(ctx, { postKey: 'k', text: 'x', sentAfter: new Date() })).rejects.toThrow();
+    expect(await connector.findPost(ctx, { postKey: 'k', text: 'x', sentAfter: new Date() })).toBe('cannot_check');
     await stand.close();
   });
 

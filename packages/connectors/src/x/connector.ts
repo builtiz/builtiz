@@ -94,14 +94,23 @@ export function xPostAddress(id: string, username: string): string {
   return username ? `https://x.com/${encodeURIComponent(username)}/status/${id}` : `https://x.com/i/web/status/${id}`;
 }
 
+/** Spacing folded and characters composed alike, as X keeps them. */
+function folded(text: string): string {
+  return text.normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+
+const T_CO = /https:\/\/t\.co\/[A-Za-z0-9]+/g;
+
 /**
- * Words as X answers them and as Builtiz sent them, made comparable: X writes every link as a t.co link and
- * escapes `&`, `<` and `>`. Links are compared by place, not by address.
+ * Whether X's text of a post is the words Builtiz sent. X writes every link it finds as a t.co link and escapes `&`,
+ * `<` and `>`; only X's side is unescaped, so a person's own `&amp;` stays as written. Each t.co link stands for one
+ * run without spaces in ours, so the match never depends on Builtiz finding the same links as X: a link X sees and
+ * Builtiz does not (a rare ending, Japanese right before it) still matches. Everything else must be the same.
  */
-export function comparableWords(text: string): string {
-  let words = text.normalize('NFC').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  for (const link of xLinks(words)) words = words.replace(link, '\u0000');
-  return words.replace(/\s+/g, ' ').trim();
+export function matchesXText(ours: string, xText: string): boolean {
+  const theirs = folded(xText.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
+  const literal = theirs.split(T_CO).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`^${literal.join('\\S+?')}$`, 'u').test(folded(ours));
 }
 
 export function xConnector(config: XConfig): Connector {
@@ -266,7 +275,6 @@ export function xConnector(config: XConfig): Connector {
      * person is asked. A read that failed throws, so the check is tried again.
      */
     async findPost(ctx, { text, sentAfter }) {
-      const wanted = comparableWords(text);
       const since = new Date(Math.floor((sentAfter.getTime() - CHECK_SLACK_MS) / 1000) * 1000).toISOString().replace('.000Z', 'Z');
       let next: string | undefined;
       for (let page = 0; page < CHECK_PAGES; page += 1) {
@@ -276,15 +284,20 @@ export function xConnector(config: XConfig): Connector {
         url.searchParams.set('tweet.fields', 'created_at');
         if (next) url.searchParams.set('pagination_token', next);
         const answer = await ctx.http.request({ method: 'GET', url: url.toString(), headers: bearer(ctx), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 500_000 });
+        // A sign-in X no longer takes cannot read the list: the person is asked, rather than a check tried for ever.
+        if (answer.status === 401) return 'cannot_check';
         if (answer.status !== 200) throw new Error(`posts ${detail(answer)}`);
         const json = body(answer);
+        const meta = (json.meta ?? {}) as Record<string, unknown>;
+        // Only X's list of posts can say a post is not there: an error, a page of HTML or an empty body is tried again.
+        const listed = typeof meta.result_count === 'number' ? meta.result_count : -1;
+        if (listed < 0 || json.errors !== undefined || (listed > 0 && !Array.isArray(json.data))) throw new Error(`posts ${detail(answer)}: not a list`);
         const data = Array.isArray(json.data) ? (json.data as Array<Record<string, unknown>>) : [];
         for (const post of data) {
-          if (typeof post.id === 'string' && typeof post.text === 'string' && comparableWords(post.text) === wanted) {
+          if (typeof post.id === 'string' && typeof post.text === 'string' && matchesXText(text, post.text)) {
             return { externalId: post.id, url: xPostAddress(post.id, ctx.account.handle) };
           }
         }
-        const meta = (json.meta ?? {}) as Record<string, unknown>;
         next = typeof meta.next_token === 'string' && meta.next_token !== '' ? meta.next_token : undefined;
         if (!next) return 'absent';
       }

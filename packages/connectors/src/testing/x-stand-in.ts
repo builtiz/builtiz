@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { xLinks, xWeightedLength } from '../x/count.js';
+import { xLinks, xLinkSpans, xWeightedLength } from '../x/count.js';
 
 /**
  * A stand-in for X, for tests and local demos, in the shapes read from docs.x.com on 25 Nov 2026: the OAuth 2.0
@@ -97,8 +97,9 @@ const CODE_SECONDS = 30;
 const html = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 /** How X writes a post's text back: links as t.co, and `&`, `<`, `>` escaped. */
 const asX = (text: string) => {
-  let shown = text;
-  for (const link of xLinks(text)) shown = shown.replace(link, `https://t.co/${randomBytes(5).toString('base64url')}`);
+  let shown = text.normalize('NFC');
+  // From the last link back, so each is replaced where it stands (an email may hold the same domain earlier).
+  for (const { start, end } of xLinkSpans(shown).reverse()) shown = `${shown.slice(0, start)}https://t.co/${randomBytes(6).toString('hex')}${shown.slice(end)}`;
   return shown.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 };
 
