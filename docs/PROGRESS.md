@@ -35,14 +35,15 @@ As of 27 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Next
 
-In this order, one pull request at a time on shared files (Chintan, 26 Nov):
+In this order, one pull request at a time on shared files (Chintan, 26 Nov; pricing moved after AI drafting on 27 Nov):
 
-1. **Public pages 4:** pricing, with the server-side local price. Paddle's sandbox checks come first. Chintan's hands from #39: the legal addresses in the Meta, Google, LinkedIn, X and GitHub app settings, and the data terms of each service (one Claude.ai prompt); privacy@builtiz.com read every day.
-2. **X, Mastodon and Threads,** in parallel, each in its own session (`docs/connectors.md`, "The shared base"; the hand-over notes; `docs/parallel-sessions.md`).
+1. **X, Mastodon and Threads,** in parallel, each in its own session (`docs/connectors.md`, "The shared base"; the hand-over notes; `docs/parallel-sessions.md`).
    - Each adds itself to `BUILT_NOT_OPEN` on the landing page once built.
-   - The two X-only rail flaws (Register, 26 Nov) are fixed in #43; Mastodon and Threads build on it.
-3. **Then, one pull request each:** Results, then AI drafting.
+   - The two X-only rail flaws (Register, 26 Nov) are fixed in #43; Mastodon and Threads build on it. Threads first needs #47 (a renewal may carry its end date).
+2. **Then, one pull request each:** Results, then a small AI drafting (a draft from a link, changelog or commit, shaped for each network).
    - Results also notices posts deleted on the network: each posted post is read back by its key on the results schedule (1 hour, 6 hours, 24 hours, 3 days, 7 days), and one that is gone shows "Deleted on Bluesky" without its link (decided 23 Nov).
+   - Each read of an X post costs money, so Results weighs fewer read-backs on X.
+3. **Public pages 4 and billing:** pricing, with the server-side local price. The shape is decided (Register, 27 Nov): a free plan instead of a trial, paid plans that differ by how much you post, and a monthly X limit per plan. The numbers are set in this slice. Paddle's sandbox checks come first. Chintan's hands from #39: the legal addresses in the Meta, Google, LinkedIn, X and GitHub app settings, and the data terms of each service (one Claude.ai prompt); privacy@builtiz.com read every day.
 
 Alongside, when due:
 
