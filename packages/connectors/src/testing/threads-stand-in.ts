@@ -85,6 +85,8 @@ export interface ThreadsStandIn {
   limitNextRefresh: boolean;
   /** A container's status read answers a server error. */
   statusDown: boolean;
+  /** `debug_token` answers 200 with an error inside, and no facts. */
+  invalidDebug: boolean;
   addPerson(id: string, username: string, name: string, options?: { private?: boolean }): ThreadsPerson;
   /** Who is signed in to "Threads" in the browser: the sign-in page answers for them. */
   signInAs(id: string): void;
@@ -156,6 +158,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
     noGrantEnd: false,
     limitNextRefresh: false,
     statusDown: false,
+    invalidDebug: false,
     autoAllow: true,
     addPerson(id, username, name, extra = {}) {
       const person = { id, username, name, private: extra.private === true };
@@ -345,6 +348,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
       }
       if (path === '/debug_token' && req.method === 'GET') {
         if (stand.debugTokenDown) return graphError(res, 500, 2, 'Service temporarily unavailable');
+        if (stand.invalidDebug) return send(res, 200, { data: { is_valid: false, error: { code: 190, message: 'Invalid token' } } });
         if (url.searchParams.get('access_token') !== `TH|${stand.appId}|${stand.appSecret}`) return graphError(res, 400, 190, 'Invalid OAuth access token - Cannot parse access token');
         const token = tokens.get(url.searchParams.get('input_token') ?? '');
         if (!token) return send(res, 200, { data: { is_valid: false, scopes: [] } });
