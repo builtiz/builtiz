@@ -33,7 +33,7 @@ export interface XConfig {
   authUrl: string;
   apiUrl: string;
   /**
-   * Posts with a link an account may schedule a month (decided 25 Nov 2026: Builder 25, Pro 60, trial 3). Until
+   * Posts with a link an account may schedule a month (25 for now; the pricing slice sets each plan's number, decided 27 Nov 2026). Until
    * plans are built, every account has Builder's.
    */
   linkPostsPerMonth: number;
