@@ -39,11 +39,11 @@ export interface DemoNetwork {
 
 /**
  * The networks built and tried but not open on the hosted copy yet: the demo shows them marked soon, and the page
- * says they are built. A network in the registry whose connector is not built yet (X, Mastodon and Threads since
- * 26 Nov 2026) is not shown at all, so the page never calls it built. Add a network here, with its sample account,
+ * says they are built. A network in the registry whose connector is not built yet (X and Threads since 26 Nov
+ * 2026) is not shown at all, so the page never calls it built. Add a network here, with its sample account,
  * once its pull request is merged.
  */
-export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['mastodon']); // LinkedIn went live on 26 Nov 2026.
+export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>([]); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov.
 
 /** The networks the demo shows, in the registry's order: the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {

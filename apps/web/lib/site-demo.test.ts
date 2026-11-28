@@ -33,8 +33,8 @@ describe('demoNetworks', () => {
     }
   });
 
-  it('shows Mastodon, built and not open yet, marked soon', () => {
-    expect(demoNetworks().find((one) => one.network === 'mastodon')).toEqual({ network: 'mastodon', name: 'Mastodon', soon: true });
+  it('shows Mastodon, live since 28 Nov 2026, not marked soon', () => {
+    expect(demoNetworks().find((one) => one.network === 'mastodon')).toEqual({ network: 'mastodon', name: 'Mastodon', soon: false });
   });
 
   it('has a sample account for every network it shows', () => {

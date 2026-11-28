@@ -22,7 +22,7 @@ describe('the legal pages and the networks people can connect', () => {
     for (const network of connectable) expect(deletion, network).toMatch(new RegExp(`<li>${RULES[network].name}: in ${RULES[network].name}'s settings`));
   });
 
-  it('cover Mastodon while it is built and not yet open (28 Nov 2026)', () => {
+  it('cover Mastodon, live on the hosted copy since 28 Nov 2026', () => {
     expect(connectable).toContain('mastodon');
   });
 });
