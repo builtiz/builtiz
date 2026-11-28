@@ -2,7 +2,7 @@
 
 Builtiz helps solo builders market what they ship. Write a post once; Builtiz shapes it for each network and publishes it on schedule.
 
-**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky and LinkedIn, and Mastodon can be connected there before its check on a real server; X and Threads are next. See `docs/PROGRESS.md`.
+**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, LinkedIn and Mastodon; X and Threads are next. See `docs/PROGRESS.md`.
 
 Builtiz is open source under the GNU Affero General Public License v3.0 (`LICENSE`), and self-hostable: one container plus Postgres. The hosted version runs the same code; nothing is held back.
 
@@ -39,7 +39,7 @@ Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. E
 
 Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.
 
-Mastodon is built and offered. X and Threads are on their way: each is offered once its connector is built.
+Mastodon is built, offered and checked on a real server. X and Threads are on their way: each is offered once its connector is built.
 
 - **X** will need an X app of your own for posting (`X_POSTING_CLIENT_ID`, `X_POSTING_CLIENT_SECRET`), used for your own accounts only. X's policy bars apps that ask people for their keys or make each user register an app, so a copy of Builtiz must never ask anyone for theirs. X bills every post to the app.
 - **Mastodon** needs nothing: Builtiz registers itself on each person's server the first time someone from it connects.

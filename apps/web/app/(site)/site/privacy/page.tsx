@@ -8,7 +8,7 @@ import { BUILT_NOT_OPEN } from '@/lib/site-demo';
  * Google, X, LinkedIn, Paddle, GDPR Article 13 and the other privacy laws on the study's list (the 25 Nov decision: no
  * personal name). Every sentence says what Builtiz does today: a network's block shows while it is live on the hosted
  * copy (lib/site-claims.ts), or built and connectable there before the landing page opens it (`BUILT_NOT_OPEN`,
- * lib/site-demo.ts: Mastodon since 28 Nov 2026), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
+ * lib/site-demo.ts: Mastodon from #45 until it went live on 28 Nov 2026), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
  * the billing records it keeps by law) join it in the pull request that turns `FEATURES.billing` on. Its text is read by the copy
  * check with the legal key, where the names of the services Builtiz runs on are allowed.
  */
