@@ -21,16 +21,24 @@ export const THREADS_LINK_MAX = 5;
 const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined;
 const encoder = new TextEncoder();
 /** A grapheme that shows as an emoji: a pictograph, a flag's letters, a keycap, or one asked to show as emoji. */
-const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}⃣️]/u;
+const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3\ufe0f]/u;
+/** A code point that belongs to an emoji: one above, a skin tone, or the joiner between people. */
+const EMOJI_PART = /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\u20e3\ufe0f]/u;
 
 /**
  * Threads' count: an emoji counts as its UTF-8 bytes (a simple one is 4; a family of four joined people 25), every
  * other character one per code point. Runs in the browser too: no Buffer, no package.
  */
-export function threadsCount(text: string): number {
-  const pieces = segmenter ? Array.from(segmenter.segment(text), (part) => part.segment) : Array.from(text);
+export function threadsCount(text: string, by: Intl.Segmenter | null = segmenter ?? null): number {
+  if (!by) {
+    // No grapheme splitter (an old browser): every code point that is part of an emoji (a pictograph, a skin tone, a
+    // flag letter, a joiner, a keycap or emoji selector) counts its bytes, so a joined emoji is never counted lower.
+    let total = 0;
+    for (const point of text) total += EMOJI_PART.test(point) ? encoder.encode(point).length : 1;
+    return total;
+  }
   let total = 0;
-  for (const piece of pieces) total += EMOJI.test(piece) ? encoder.encode(piece).length : Array.from(piece).length;
+  for (const { segment } of by.segment(text)) total += EMOJI.test(segment) ? encoder.encode(segment).length : Array.from(segment).length;
   return total;
 }
 

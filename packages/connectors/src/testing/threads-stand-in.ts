@@ -114,6 +114,10 @@ const LONG_LIVED_SECONDS = 5_184_000;
 const PERMISSION_DAYS = 90;
 const ALL_SCOPES = ['threads_basic', 'threads_content_publish'];
 
+/** A refusal of the stand-in's sign-in page, as a whole page with a title and a language. */
+const refusalPage = (words: string) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Stand-in Threads: refused</title></head><body><p>${words}</p></body></html>`;
+
 const html = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 interface Token {
@@ -269,10 +273,10 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
       if (url.pathname === '/oauth/authorize' && req.method === 'GET') {
         const redirectUri = url.searchParams.get('redirect_uri') ?? '';
         const state = url.searchParams.get('state') ?? '';
-        if (url.searchParams.get('client_id') !== stand.appId || !redirectUri) return send(res, 400, '<p>Invalid platform app.</p>');
-        if (url.searchParams.get('response_type') !== 'code') return send(res, 400, '<p>Unsupported response type.</p>');
+        if (url.searchParams.get('client_id') !== stand.appId || !redirectUri) return send(res, 400, refusalPage('Invalid platform app.'));
+        if (url.searchParams.get('response_type') !== 'code') return send(res, 400, refusalPage('Unsupported response type.'));
         const scopes = (url.searchParams.get('scope') ?? '').split(/[\s,]+/).filter(Boolean);
-        if (!scopes.includes('threads_basic')) return send(res, 400, '<p>threads_basic is required.</p>');
+        if (!scopes.includes('threads_basic')) return send(res, 400, refusalPage('threads_basic is required.'));
         if (stand.autoAllow && current) {
           const allowed = denyPublishing ? scopes.filter((scope) => scope !== 'threads_content_publish') : scopes;
           denyPublishing = false;

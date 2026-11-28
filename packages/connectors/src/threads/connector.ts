@@ -139,6 +139,8 @@ export function classifyThreadsAnswer(answer: HttpAnswer, step: 'container' | 'p
   if (code === 9007) return { kind: 'not_sent', detail: text };
   if (answer.status >= 500 || transient || code === 1 || code === 2) return step === 'container' ? { kind: 'not_sent', detail: text } : { kind: 'unknown', detail: text };
   if (answer.status >= 200 && answer.status < 300) return step === 'container' ? { kind: 'not_sent', detail: `${text} without an id` } : { kind: 'unknown', detail: `${text} without an id` };
+  // A 4xx with no Graph error in it (a proxy's 403 or 408): Threads did not say no, so nothing is failed for good.
+  if (code === undefined && message === '') return step === 'container' ? { kind: 'not_sent', detail: text } : { kind: 'unknown', detail: text };
   return { kind: 'rejected', problem: 'refused', detail: text };
 }
 
@@ -248,6 +250,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         maxBytes: 100_000,
       });
       // A code is good for an hour and once: a refusal means the person starts again.
+      // A wrong app secret or return address is Builtiz's own setup, never the person being slow.
+      if (short.status >= 400 && short.status < 500 && /client secret|redirect/i.test(refusal(short).message)) throw new ConnectRefused('network_unreachable', `code ${detail(short)}`);
       if (short.status >= 400 && short.status < 500) throw new ConnectRefused('took_too_long', `code ${detail(short)}`);
       const shortToken = json(short).access_token;
       if (short.status !== 200 || typeof shortToken !== 'string' || shortToken === '') throw new ConnectRefused('network_unreachable', `code ${detail(short)}`);
@@ -449,6 +453,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
     async findPost(ctx, { postKey, text, sentAfter }) {
       // Builtiz's own key: no container was made under it, so nothing was published.
       const container = containerOf(postKey);
+      // A key that starts like a container's but does not read as one was never written by Builtiz: never "absent".
+      if (!container && /^\d/.test(postKey)) throw new Error('the post key does not read as a container');
       if (!container) return 'absent';
       const read = await statusOf(ctx, container.id);
       if ('kind' in read) {

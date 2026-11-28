@@ -9,6 +9,7 @@ import {
   RULES,
   SignInEnded,
   threadsConnector,
+  threadsCount,
   threadsLinks,
   THREADS_DEFAULTS,
   type CallContext,
@@ -48,6 +49,10 @@ describe('Threads rules', () => {
     }
   });
 
+  it('never counts fewer without a grapheme splitter either (an old browser)', () => {
+    for (const sample of ['👩‍👩‍👧‍👦', '👍🏽', '🇺🇸', '1️⃣', 'plain words, 😀 and ❤️']) expect(threadsCount(sample, null), sample).toBeGreaterThanOrEqual(threadsCount(sample));
+  });
+
   it('counts different links the way Threads does: the same one twice is one', () => {
     expect(threadsLinks('no links')).toBe(0);
     expect(threadsLinks('https://a.dev and https://a.dev again')).toBe(1);
@@ -80,6 +85,9 @@ describe('what each Threads answer means', () => {
   it('a server error is not sent at the container step, and unclear at the publish', () => {
     expect(classifyThreadsAnswer(graph(500, 2), 'container', now)).toMatchObject({ kind: 'not_sent' });
     expect(classifyThreadsAnswer(graph(500, 2), 'publish', now)).toMatchObject({ kind: 'unknown' });
+    // A 4xx with no Graph error (a proxy's 403 or 408): Threads never said no, so nothing is failed for good.
+    expect(classifyThreadsAnswer(answer(403, '<html>Forbidden</html>'), 'container', now)).toMatchObject({ kind: 'not_sent' });
+    expect(classifyThreadsAnswer(answer(408, ''), 'publish', now)).toMatchObject({ kind: 'unknown' });
     expect(classifyThreadsAnswer(answer(503), 'publish', now)).toMatchObject({ kind: 'unknown' });
     expect(classifyThreadsAnswer(graph(400, 1, { is_transient: true }), 'publish', now)).toMatchObject({ kind: 'unknown' });
   });
@@ -200,6 +208,25 @@ describe('the Threads connector, against a stand-in Threads', () => {
     const again = connector.finishConnect!({ code, returnTo, codeVerifier: 'v' }, base());
     await expect(again).rejects.toBeInstanceOf(ConnectRefused);
     await expect(again).rejects.toMatchObject({ problem: 'took_too_long' });
+  });
+
+  it('a wrong app secret is Builtiz\'s problem, never the person being slow', async () => {
+    const wrong = threadsConnector({ appId: stand.appId, appSecret: 'not-the-secret', authUrl: stand.url, apiUrl: stand.url });
+    const page = await fetch(wrong.signInAddress!({ state: 'state-0123456789', returnTo, codeChallenge: 'c' }), { redirect: 'manual' });
+    const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+    await expect(wrong.finishConnect!({ code, returnTo, codeVerifier: 'v' }, base())).rejects.toMatchObject({ problem: 'network_unreachable' });
+  });
+
+  it('a key that looks like a container\'s but does not read as one is never taken as "nothing was made"', async () => {
+    const ctx = ctxOf(await connect());
+    await expect(connector.findPost(ctx, { postKey: '18000000000000001:', text: 'x', sentAfter: new Date() })).rejects.toThrow();
+    expect(await connector.findPost(ctx, { postKey: connector.newPostKey(), text: 'x', sentAfter: new Date() })).toBe('absent');
+  });
+
+  it('the stand-in\'s refusal pages have a title and a language', async () => {
+    const page = await (await fetch(`${stand.url}/oauth/authorize?client_id=nobody&redirect_uri=x`)).text();
+    expect(page).toContain('<html lang="en">');
+    expect(page).toMatch(/<title>[^<]+<\/title>/);
   });
 
   it('posts in two steps: a container, then its publish, with the container\'s id and its words\' mark as the key and the post\'s own address', async () => {

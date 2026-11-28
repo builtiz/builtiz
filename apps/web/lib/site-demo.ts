@@ -39,7 +39,7 @@ export interface DemoNetwork {
 }
 
 /**
- * The networks built and tried but not open on the hosted copy yet: the demo shows them marked soon, and the page
+ * The networks built and tried (against a stand-in or the real network) but not open on the hosted copy yet: the demo shows them marked soon, and the page
  * says they are built. A network in the registry whose connector is not built yet (X since 26 Nov
  * 2026) is not shown at all, so the page never calls it built. Add a network here, with its sample account,
  * once its pull request is merged.
