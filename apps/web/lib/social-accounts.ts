@@ -8,6 +8,7 @@
 import type { Connected, ConnectProblem, Post, PostSummary, SocialAccount } from '@builtiz/contracts';
 import { countText, overLimit, RULES, type CountFunction, type PostNetwork } from '@builtiz/connectors/rules';
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
+import { usableLink } from './account-picture';
 import { shownName } from './shown-name';
 import { timeWords } from './schedule-times';
 import { possessive } from './possessive';
@@ -545,7 +546,8 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   }
   if (post.state === 'posted') {
     if (post.network === 'test') return { ...none, words: 'Posted on the test network.' };
-    return { ...none, words: `Posted on ${name}.`, link: post.url ? { label: `View on ${name}`, href: post.url } : null };
+    const href = usableLink(post.url);
+    return { ...none, words: `Posted on ${name}.`, link: href ? { label: `View on ${name}`, href } : null };
   }
   return none;
 }

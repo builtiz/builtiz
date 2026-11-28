@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { Button } from '@/components/ui/button';
 import { HOSTED_NETWORKS, PRIVACY_EMAIL } from '@/lib/site-claims';
+import { BUILT_NOT_OPEN } from '@/lib/site-demo';
 
 /**
  * How to delete your Builtiz data (builtiz.com/data-deletion): the instructions page Meta asks for in place of a
@@ -18,6 +19,8 @@ export const metadata: Metadata = {
 export default function DataDeletionPage() {
   const bluesky = HOSTED_NETWORKS.bluesky === 'live';
   const linkedin = HOSTED_NETWORKS.linkedin === 'live';
+  // Connectable on the hosted copy before the landing page opens it, as on the privacy page.
+  const mastodon = HOSTED_NETWORKS.mastodon === 'live' || BUILT_NOT_OPEN.has('mastodon');
   const request = `mailto:${PRIVACY_EMAIL}?subject=Delete%20my%20Builtiz%20data`;
   const mail = <A href={request}>{PRIVACY_EMAIL}</A>;
 
@@ -51,6 +54,7 @@ export default function DataDeletionPage() {
           <List>
             {bluesky ? <li>Bluesky: in Bluesky's settings, open "App passwords" and delete the one you made for Builtiz.</li> : null}
             {linkedin ? <li>LinkedIn: in LinkedIn's settings, open "Data privacy", then "Permitted services", and remove Builtiz.</li> : null}
+            {mastodon ? <li>Mastodon: in Mastodon's settings, look for the apps you allowed, and remove Builtiz.</li> : null}
           </List>
         </>
       ),
@@ -94,7 +98,7 @@ export default function DataDeletionPage() {
   return (
     <LegalPage
       title="Delete your Builtiz data"
-      effective="2026-11-26"
+      effective="2026-11-28"
       summary={{
         title: 'How to delete your data',
         body: (
@@ -111,7 +115,7 @@ export default function DataDeletionPage() {
         ),
       }}
       // "Remove Builtiz from a network" only while a network people can use is open on the hosted copy.
-      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin)}
+      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin || mastodon)}
     />
   );
 }

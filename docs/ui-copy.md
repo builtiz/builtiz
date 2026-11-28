@@ -1,6 +1,6 @@
 # UI copy: how Builtiz talks to people
 
-As of 19 Nov 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
+As of 28 Nov 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
 
 `pnpm check:copy` (`scripts/check-copy.mjs`) checks the rules a script can check. CI runs it on every pull request.
 
@@ -58,6 +58,9 @@ Every message about a post uses one of these, word for word:
 | --- | --- | --- |
 | Network | X, LinkedIn, Bluesky, Mastodon or Threads. The network is always "Threads", with a capital; a chain of replies is "a thread" | platform, provider, integration |
 | X account (with @name) | A person's account on a network, connected to Builtiz. The list is "Social accounts" | channel, connection, integration |
+| Builtiz app | What Builtiz registers on a network: the page a person agrees to there (Builtiz's LinkedIn, X or Meta app). On Mastodon it is made by itself, once per server (`server_apps`) | client, OAuth app, integration |
+| Brand account | @builtiz on a network, where Builtiz markets itself. To Builtiz it is one more connected account | official account, company account |
+| Test account | An account used only for checks | dummy account, fake account |
 | Product | What the person markets | project, workspace |
 | Source | Where drafts come from, named in sentences: "your GitHub repository" | feed, input |
 | Draft | Text not approved yet | suggestion |
@@ -190,6 +193,8 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | The post pane's rows (named for screen readers) | Where this post goes |
 | Disconnect LinkedIn | Open "Permitted services" on LinkedIn (LinkedIn's own page, quoted as LinkedIn names it) |
 | While the browser goes to LinkedIn, told to screen readers too | Opening LinkedIn… |
+| Beside Connect Mastodon and in its dialog, before leaving: what Mastodon's page lists and why Builtiz reads posts | Mastodon's page lists reading your posts. Builtiz reads only your newest ones, to check that a post it sent arrived. Builtiz posts only what you schedule, and reads your name and picture. |
+| While the browser goes to a Mastodon account's sign-in page, told to screen readers too: the page's host on the button, which may differ from the address's domain; the browser leaves at once | Opening mastodon.social… |
 | Account chips, a chip whose account's post still waits, pressed: that account comes off at once, with Undo | This post will not go to LinkedIn. [Undo] |
 | Account chips, a chip whose account is posting or posted it, pressed | LinkedIn is posting this now. · This post is already on LinkedIn. |
 | Account chips, said to screen readers with a chip that has a post | scheduled, press to take it off · posting now · posted |
@@ -246,7 +251,8 @@ The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same 
 | Connect by address, title, field and example | Connect Mastodon · Your Mastodon address · @name@mastodon.social. Never "server" or "instance" on screen; the self-host guide may say server |
 | Under the field | It looks like @name@mastodon.social. Builtiz opens the sign-in page for your Mastodon account. You allow posting there, then return here. (A copied profile link, https://mastodon.social/@name, is read as the address.) |
 | Before leaving, any network page | Builtiz posts only what you schedule, and reads your name and picture. (LinkedIn adds its broad-permission sentence first and the 60 days after) |
-| Address refused | Enter your Mastodon address, like @name@mastodon.social. · That is not a Mastodon address. Write it with both parts, like @name@mastodon.social. · Builtiz couldn't find @name@server. Check the spelling of both parts. · Builtiz couldn't reach server. Check the part after the last @, or try again in 1 minute. · Builtiz couldn't reach Mastodon. Nothing was connected. Try again in 1 minute. |
+| Address refused | Enter your Mastodon address, like @name@mastodon.social. · That is not a Mastodon address. Write it with both parts, like @name@mastodon.social. · Builtiz couldn't find @name@server. Check the spelling of both parts. · Builtiz couldn't reach server. Check the part after the last @, or try again in 1 minute. · Mastodon asked Builtiz to wait. Nothing was connected. Try again in 10 minutes. · Builtiz couldn't reach Mastodon. Nothing was connected. Try again in 1 minute. |
+| Back from a network's page, nothing connected because of the account or a wait | Mastodon says this account can't post right now. Nothing was connected. Check your account on Mastodon. · Mastodon asked Builtiz to wait. Nothing was connected. Try again in 10 minutes. |
 | One account per post (X) | X takes one account per post. This post now goes to @maya_two, not @maya_builds. · API: X takes one account per post. Nothing was scheduled. Choose one X account. |
 | One account per post (X), the other account pressed while one holds this post, by that post's state | X takes one account per post. To post as @maya_two, first take this post off @maya_builds. · X takes one account per post. This post is already on X as @maya_builds. · X takes one account per post. @maya_builds is posting this now. |
 | Left out before Schedule | @maya used all its X posts with links for this month, so this will not post there. Remove the link, or schedule it for next month. · @maya has no X posts left for that day, so this will not post there. Choose another day. · After Post now, said as news when the API left one out: @maya has no X posts left today, so this did not post there. Schedule it for another day. · An account's own text limit: @sam@small.example on Mastodon is 129 characters over, so this will not post there. · API: You used all your X posts with links for this month. Nothing was changed. Remove the link to post it on X, or schedule it for next month. · API, Post now: This X account has no posts left today. Nothing was posted. Schedule it for another day. |

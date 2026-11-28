@@ -1,6 +1,6 @@
 # Connectors: how Builtiz posts to a network
 
-As of 27 Nov 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below); each of the three is a stub until its own pull request. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
+As of 28 Nov 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon is built; X and Threads are stubs until their own pull requests. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
 
 ## What it does
 
@@ -38,7 +38,34 @@ Not built. Its pull request writes `packages/connectors/src/x/` (connector, `rul
 
 ### Mastodon
 
-Not built. Its pull request writes `packages/connectors/src/mastodon/`, `testing/mastodon-stand-in.ts`, `apps/api/src/mastodon-live-check.ts`, `apps/api/src/dev-mastodon.ts`, `apps/web/components/previews/mastodon.tsx`, and this section.
+Built 27 Nov 2026 (`packages/connectors/src/mastodon/`), read from docs.joinmastodon.org and Mastodon's source code. Any server, no app values of ours, so it is offered wherever the API runs.
+
+- **Connect by address.** `@name@server`, `name@server` or a profile address `https://server/@name`. WebFinger names the server that holds the account (its actor's host, which may differ from the address's domain); the server must be a plain https host. Builtiz registers once per server (`POST /api/v1/apps`, 5 in 10 minutes from one address: a 429 is "wait"), then the server's own page, with PKCE (4.3 and later; an older server ignores it).
+- **Scopes:** `read:accounts read:statuses write:statuses`, one set for every server (an app's scopes are fixed when it is registered, and a server older than 4.3 refuses `profile`). `read:statuses` lets a lost reply be read back whatever the post's visibility.
+- **The account:** id `<id>@<host>` (ids are per server), address `name@<domain>` with the domain from `GET /api/v2/instance` (a server may give addresses on another domain: kept only when it is the host or a domain above it whose own WebFinger sends the person to this server), and the server's limit (`max_characters`) into `text_max` when it is not 500, at most 100,000.
+- **A server's answers are not trusted.** An address in numbers is asked nothing. Ids, usernames, the app's keys, the sign-in, the name and the picture are refused or cut when Mastodon would never send them (an `@` or `/` in an id or username, past 64 characters, a picture that is not plain https). A post's link is kept only on the account's server or its proved domain. Every pattern that reads a server's text or a person's post reads it in one pass: a 1 MB post of `<` took 464 s with the first pattern.
+- **The count** (`countMastodon`, `mastodon/rules.ts`): what a person sees, every `http://` or `https://` link 23, a mention `@name@server` as `@name`. A closing mark after a link is counted on its own; a name without a scheme is plain text.
+- **Posting:** `POST /api/v1/statuses` with `Idempotency-Key` = the post's key, which the server keeps for an hour per account. No `visibility` (the person's own default), never `scheduled_at`. The server makes the link card.
+- **A lost reply** (`check: 'words'`): the account's posts from the post's time on (a minute for clocks), 40 a page, up to 5 pages, a short page that names a next one read on; never "absent" without having read back to that time, nor from an answer that is not a list of posts or a source with no words. Matched first by the letters and digits of the shown HTML, then by the post's source (`GET /api/v1/statuses/:id/source`), word for word except mentions: the server keeps a mention of someone on its own server as `@name`, as the account spells it. The key cannot be looked up, so it protects only a second send inside the hour; after that only the words check does.
+- **Sign-ins never end** (`renewal: 'builtiz'`, no refresh token). "Renewing" checks the sign-in with `verify_credentials`: after a 401, once, before the account is marked, and by the worker now and then. Disconnect revokes the token on the server.
+
+| Answer to a post | Means |
+|---|---|
+| 200 with a post | Posted; its `url` is kept |
+| 401 | The sign-in is checked once; then reconnect (on hold) |
+| 403 "outside the authorized scopes" | Reconnect |
+| 403 otherwise (disabled, pending approval) | The account cannot post (on hold) |
+| 422 "character limit" | Too long |
+| 422 otherwise, 400, 404, 410 | Refused |
+| 429 | Wait until `X-RateLimit-Reset`, at least a minute; 5 minutes when it names none |
+| 5xx, a 200 that is not a post, a cut connection | Unclear: read back by its words |
+| A connection that never opened | Not sent |
+
+**Tests:** the shared suite against a stand-in Mastodon (`testing/mastodon-stand-in.ts`; its "pass ended" is a 401 until the next check, which Mastodon does not do on its own), `packages/connectors/test/mastodon.test.ts` (the count, every answer, connect, the key's hour, reading back) and `apps/api/test/mastodon.test.ts` (connect by address through the API, a second person on one server, Deny, a reconnect as someone else, Disconnect, and a lost reply settled two hours later with one post). `pnpm --filter @builtiz/api run mastodon-stand-in` runs it for a demo (port 4650, `MASTODON_DEV_URL`).
+
+**Against a real server:** `pnpm --filter @builtiz/api run mastodon-live-check -- --post` uses a Mastodon account already connected in Builtiz: it checks the sign-in and the server's limit, posts one direct post only the person sees, sends it again with the same key (the server must answer the first post), reads it back by its words, deletes it, and checks it is gone. Not run yet: after the merge it runs on the brand account, @builtiz@mastodon.social, which stays connected. The stand-in and the connector were written from the same reading, so these are still to confirm on a real server: the token exchange sent as JSON; that `/source` takes `read:statuses` and gives the text as sent; that the account's own direct post is listed in its statuses; the real HTML of a post with a line break, an `&` and a link; that a mention of the person by full address is kept as `@name` in the source; the real text of a 403 for a missing scope.
+
+**Scopes are fixed per server once registered.** `server_apps` registers again only when Builtiz's return address changes, so changing `MASTODON_SCOPES` later (dropping `read:statuses`, adding `write:media` for images) would break connect on every server already registered until the base also registers again when the scopes change. That change belongs in the same pull request as any new scope: a `scopes` column on `server_apps`, filled with today's set for the rows already there, and a new registration when it differs. Accounts connected before a new scope keep their old sign-in and reconnect to use it.
 
 ### Threads
 

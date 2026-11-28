@@ -1,6 +1,6 @@
 # Architecture
 
-As of 27 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
+As of 28 Nov 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
 - **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Load test
 - **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks)
@@ -18,7 +18,7 @@ As of 27 Nov 2026. The decision and costs are in the Decision Register and Bluep
 | Migrations | `apps/api/src/migrate.ts` | Applies `packages/db/migrations`. Runs before each API deploy. |
 | Database | `packages/db` (Drizzle, Postgres) | Schema, client, migrations. |
 | Shared shapes | `packages/contracts` | The shapes and limits the API answers in and the web app reads, written once, with checks the web app runs on every answer. |
-| Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky and LinkedIn are live; X, Mastodon and Threads have rules and stubs. Never touches the database or the queue (`docs/connectors.md`). |
+| Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky and LinkedIn are live; Mastodon is built and offered; X and Threads have rules and stubs. Never touches the database or the queue (`docs/connectors.md`). |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
 
 ## How a post goes out
@@ -248,7 +248,7 @@ For a local demo with no real account, `pnpm --filter @builtiz/api run bluesky-s
 
 ### The shared base for more networks (25 Nov 2026)
 
-X, Mastodon and Threads are in every network list (`NETWORKS`, `SOCIAL_NETWORKS`, every network check, migration `0010_more_networks`), each a stub connector that says it is not built and is never offered. The pieces each needs are built and tested once (`docs/connectors.md`, "The shared base"); each network's pull request fills only its own folder and files.
+X, Mastodon and Threads are in every network list (`NETWORKS`, `SOCIAL_NETWORKS`, every network check, migration `0010_more_networks`), each a stub connector that says it is not built and is never offered until its own pull request fills it (Mastodon's did, 27 Nov 2026). The pieces each needs are built and tested once (`docs/connectors.md`, "The shared base"); each network's pull request fills only its own folder and files.
 
 | Table or column | Holds |
 |---|---|
@@ -464,7 +464,7 @@ Before launch the landing page's form keeps an email address, and nothing else, 
 
 ### The legal pages (26 Nov 2026)
 
-`/privacy`, `/data-deletion`, `/terms` and `/refunds` on the site host (`app/(site)/site/<page>`), static, built from `LegalPage` (`components/site/legal-page.tsx`). Each sentence says what is true on the hosted copy today: a network's lines show only while it is `live` in `HOSTED_NETWORKS`, the ways to sign in come from `HOSTED_SIGN_IN`, and Paddle's lines only once `FEATURES.billing` is on (all in `lib/site-claims.ts`). The governing-law section of the terms is the one place the country is named. The create-account screen links the terms and the privacy policy on the site host when `SITE_HOST` is set (none on a self-hosted copy). `pnpm check:copy` reads these pages with the key `site.legal.page`, where the names of the services Builtiz runs on are allowed.
+`/privacy`, `/data-deletion`, `/terms` and `/refunds` on the site host (`app/(site)/site/<page>`), static, built from `LegalPage` (`components/site/legal-page.tsx`). Each sentence says what is true on the hosted copy today: a network's lines show while it is `live` in `HOSTED_NETWORKS` or built and connectable before the landing page opens it (`BUILT_NOT_OPEN`, `lib/site-demo.ts`; Mastodon since 28 Nov 2026), so the privacy policy and the deletion page cover an account before anyone can connect it (`lib/legal-networks.test.ts`), the ways to sign in come from `HOSTED_SIGN_IN`, and Paddle's lines only once `FEATURES.billing` is on (all in `lib/site-claims.ts`). The governing-law section of the terms is the one place the country is named. The create-account screen links the terms and the privacy policy on the site host when `SITE_HOST` is set (none on a self-hosted copy). `pnpm check:copy` reads these pages with the key `site.legal.page`, where the names of the services Builtiz runs on are allowed.
 
 ### Deleting an account (26 Nov 2026)
 

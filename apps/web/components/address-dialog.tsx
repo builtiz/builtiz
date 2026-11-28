@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { addressHint, addressProblemWords, addressWords, readAddress } from '../lib/address-connect';
+import { addressHint, addressProblemWords, addressWords, leaving, readAddress } from '../lib/address-connect';
 import { closeConnectForm, type OpenForm } from '../lib/connect-form';
 import { beforeLeaving, returnPathOf } from '../lib/network-sign-in';
 import { theSession } from '../lib/session-store';
@@ -26,15 +26,26 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
   const [problem, setProblem] = useState<FormProblem | 'no_address' | null>(null);
   const [problemTyped, setProblemTyped] = useState('');
   const [waiting, setWaiting] = useState(false);
+  /** Where the browser is going, once the server is found: its host, on the button. */
+  const [going, setGoing] = useState<string | null>(null);
   /** Each refused Continue: the problem's line is drawn again, so a screen reader says it again even when it is the same. */
   const [refusals, setRefusals] = useState(0);
+  /** The wait's own end, should the page not leave: one at a time, so an earlier trip never ends a later wait. */
+  const waitEnd = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Back from the server's page, a browser may show this page from its memory, as it was: the wait is over.
   useEffect(() => {
     const back = (event: PageTransitionEvent) => {
-      if (event.persisted) setWaiting(false);
+      if (event.persisted) {
+        clearTimeout(waitEnd.current);
+        setWaiting(false);
+        setGoing(null);
+      }
     };
     window.addEventListener('pageshow', back);
-    return () => window.removeEventListener('pageshow', back);
+    return () => {
+      window.removeEventListener('pageshow', back);
+      clearTimeout(waitEnd.current);
+    };
   }, []);
   const field = useRef<HTMLInputElement>(null);
   const problemId = useId();
@@ -52,6 +63,7 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
       return;
     }
     setWaiting(true);
+    setGoing(null);
     setProblem(null);
     try {
       const answer = await startAddressSignIn(network, address, returnPathOf(window.location), owner);
@@ -63,9 +75,11 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
         field.current?.focus();
         return;
       }
+      setGoing(leaving(network, answer.address));
       window.location.assign(answer.address);
       // The page is leaving; back from the server, the page is new, or shown as it was and `pageshow` ends the wait.
-      setTimeout(() => setWaiting(false), 10_000);
+      clearTimeout(waitEnd.current);
+      waitEnd.current = setTimeout(() => setWaiting(false), 10_000);
     } catch {
       setProblem('other');
       setProblemTyped(typed);
@@ -131,10 +145,10 @@ export function AddressDialog({ asked }: { asked: OpenForm }) {
             )}
           </Field>
           <span role="status" aria-live="polite" className="sr-only">
-            {waiting ? words.going : ''}
+            {waiting ? (going ?? words.going) : ''}
           </span>
           <div className="flex flex-col gap-2">
-            <MainButton waiting={waiting} waitingWords={words.going}>
+            <MainButton waiting={waiting} waitingWords={going ?? words.going}>
               {words.button}
             </MainButton>
             <Button type="button" variant="secondary" size="lg" className="h-10 w-full" aria-disabled={waiting || undefined} onClick={() => (waiting ? undefined : closeConnectForm())}>
