@@ -19,11 +19,15 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  * prints the post's address to delete it by hand. It never sends a post twice on its own: an unclear answer is
  * checked by the container's status. --second-publish then publishes the same container again, to learn what
  * Threads does (Meta does not say): it may make a second post, also to delete by hand.
+ * --renew renews the sign-in now (Threads allows it once the token is a day old) and compares the end of the person's
+ * permission before and after: a public profile's should move about 90 days on, a private one's should stay. Builtiz's
+ * reminder before a private profile's end rests on that, so run it once on each kind of profile before Threads opens.
  * SOCIAL_ACCOUNT_ID picks the account when more than one is connected. With THREADS_DEV_URL it runs against the stand-in.
  */
 const args = process.argv.slice(2);
 const posting = args.includes('--post');
 const secondPublish = args.includes('--second-publish');
+const renewing = args.includes('--renew');
 const { DATABASE_URL: databaseUrl, TOKEN_KEYS: tokenKeys, THREADS_DEV_URL: devUrl, SOCIAL_ACCOUNT_ID: chosen, THREADS_APP_ID: appId = '', THREADS_APP_SECRET: appSecret = '' } = process.env;
 if (!databaseUrl || !tokenKeys) {
   console.log('Set DATABASE_URL and TOKEN_KEYS: the same values as the API. Nothing was posted.');
@@ -83,7 +87,28 @@ try {
   const secrets = await freshSecrets(db, networks, row);
   step('read the stored sign-in (renewed first if due)', Boolean(secrets?.accessToken && secrets.userId));
   if (!secrets?.accessToken) throw new Error('no sign-in is stored for this account');
-  const token = secrets.accessToken;
+  let token = secrets.accessToken;
+
+  if (renewing) {
+    const issued = Number(secrets.issuedAt);
+    const wait = issued + 86_400_000 - Date.now();
+    if (Number.isFinite(issued) && wait > 0) {
+      step('renew the sign-in', false, `the token is under a day old; run --renew again after ${new Date(issued + 86_400_000).toISOString()}`);
+    } else {
+      const before = Number(secrets.grantEndsAt);
+      // Naming the stored sign-in as refused makes Builtiz renew it now, the way the worker does, and save it.
+      const renewed = await freshSecrets(db, networks, row, secrets);
+      step('renew the sign-in', Boolean(renewed?.accessToken && renewed.accessToken !== secrets.accessToken));
+      if (renewed?.accessToken) token = renewed.accessToken;
+      const after = Number(renewed?.grantEndsAt);
+      const [stored] = await db.select({ ends: socialAccounts.signInEndsAt }).from(socialAccounts).where(eq(socialAccounts.id, row.id));
+      note("the person's permission ended before", Number.isFinite(before) ? new Date(before).toISOString() : 'not known');
+      note("the person's permission ends now", Number.isFinite(after) ? new Date(after).toISOString() : 'not known');
+      note('moved by', Number.isFinite(before) && Number.isFinite(after) ? `${Math.round((after - before) / 3_600_000)} hours` : 'not known');
+      note('Builtiz now shows the sign-in ending', stored?.ends ? stored.ends.toISOString() : 'never (no end)');
+      console.log('      A public profile should move about 90 days on and show no end; a private one should stay and show its end.');
+    }
+  }
 
   if (appId && appSecret) {
     const debug = await read('/v1.0/debug_token', { access_token: `TH|${appId}|${appSecret}`, input_token: token });
