@@ -172,6 +172,7 @@ describe('the Threads connector, against a stand-in Threads', () => {
     stand.noGrantEnd = false;
     stand.limitNextRefresh = false;
     stand.statusDown = false;
+    stand.invalidDebug = false;
     stand.containerReadyMs = 0;
     stand.secondPublish = 'refuse';
     stand.signInAs('17841400000000001');
@@ -410,6 +411,16 @@ describe('the Threads connector, against a stand-in Threads', () => {
     await expect(limited).rejects.not.toBeInstanceOf(SignInEnded);
   });
 
+  it('a renewal whose facts do not read cleanly leaves the end date as it was', async () => {
+    stand.signInAs('17841400000000002');
+    stand.tokenAgeMs = 2 * DAY;
+    clock = Date.now() - 2 * DAY;
+    const connection = await connect();
+    clock = Date.now();
+    stand.invalidDebug = true;
+    expect(renewalOf(await connector.refresh(connection.account, connection.secrets, base())).signInEndsAt).toBeUndefined();
+  });
+
   it('a renewal whose facts name no end, where one was known, has no end', async () => {
     stand.signInAs('17841400000000002');
     stand.tokenAgeMs = 2 * DAY;
@@ -475,6 +486,9 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(words).not.toContain(connection.secrets.accessToken);
     expect(words).not.toContain(stand.appSecret);
     expect(words).not.toContain('0123456789abcdef0123456789abcdef');
+    // Meta's own names for an error stay, for support.
+    const named = { status: 400, headers: {}, body: Buffer.from(JSON.stringify({ error: { code: 100, message: 'THREADS_API__LINK_LIMIT_EXCEEDED' } })) } as unknown as HttpAnswer;
+    expect(classifyThreadsAnswer(named, 'container', new Date()).detail).toContain('THREADS_API__LINK_LIMIT_EXCEEDED');
     void ctx;
   });
 

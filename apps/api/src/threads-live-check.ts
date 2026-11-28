@@ -130,10 +130,12 @@ try {
   const text = `Builtiz live check ${new Date().toISOString()} 🧵 This test post is deleted soon.`;
   const prepared = await connector.prepare(ctx, { text }, undefined, connector.newPostKey());
   if ('kind' in prepared) throw new Error(`the container was refused: ${prepared.detail}`);
-  const containerId = prepared.postKey!;
-  step('make the container', /^\d+$/.test(containerId));
+  // The post's key is `<container id>:<mark of the words>`: the raw reads below use the id, the connector the key.
+  const postKey = prepared.postKey!;
+  const containerId = String(prepared.prepared.containerId);
+  step('make the container', /^\d+$/.test(containerId) && postKey.startsWith(`${containerId}:`));
   const started = Date.now();
-  const waited = await connector.waitUntilReady!(ctx, prepared.prepared, containerId, AbortSignal.timeout(120_000));
+  const waited = await connector.waitUntilReady!(ctx, prepared.prepared, postKey, AbortSignal.timeout(120_000));
   step('the container is ready', waited === undefined, waited ? said(waited) : `${Date.now() - started} ms`);
   if (waited) throw new Error('the container never became ready');
 
@@ -142,10 +144,10 @@ try {
     process.exit(130);
   };
   process.once('SIGINT', whileSending);
-  let outcome = await connector.publish(ctx, prepared.prepared, containerId);
+  let outcome = await connector.publish(ctx, prepared.prepared, postKey);
   process.off('SIGINT', whileSending);
   if (outcome.kind === 'unknown') {
-    const found = await connector.findPost(ctx, { postKey: containerId, text, sentAfter: new Date(started - 5_000) });
+    const found = await connector.findPost(ctx, { postKey, text, sentAfter: new Date(started - 5_000) });
     note('the answer was unclear; the container says', typeof found === 'string' ? found : found.url);
     if (typeof found !== 'string') outcome = { kind: 'posted', ...found };
   }
@@ -154,10 +156,10 @@ try {
     note('delete it by hand', outcome.url);
     const status = await read(`/v1.0/${containerId}`, { fields: 'id,status,error_message', access_token: token });
     step("the container's status says PUBLISHED", status.body.status === 'PUBLISHED', JSON.stringify(status.body).slice(0, 200));
-    const found = await connector.findPost(ctx, { postKey: containerId, text, sentAfter: new Date(started - 5_000) });
+    const found = await connector.findPost(ctx, { postKey, text, sentAfter: new Date(started - 5_000) });
     step('the check finds the post by its container', typeof found !== 'string' && found.externalId === outcome.externalId);
     if (secondPublish) {
-      const again = await connector.publish(ctx, prepared.prepared, containerId);
+      const again = await connector.publish(ctx, prepared.prepared, postKey);
       note('a second publish of the same container', said(again));
       const list = await read(`/v1.0/${secrets.userId}/threads`, { fields: 'id,text', since: String(Math.floor(started / 1000) - 60), access_token: token });
       const copies = Array.isArray(list.body.data) ? (list.body.data as Array<{ text?: string }>).filter((post) => post.text === text).length : -1;

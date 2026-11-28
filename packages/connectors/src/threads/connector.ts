@@ -21,10 +21,10 @@ import { THREADS_LINK_MAX, THREADS_RULES } from './rules.js';
  * (get access tokens, long-lived tokens, debug token, posts, publishing reference, troubleshooting, overview).
  * Until Meta's review passes, only the app's Threads testers can connect.
  *
- * A post is two calls: a container with the words, then the publish of that container. The container's id is the
- * post's key, saved before the publish, so a lost reply is settled exactly by the container's own status
- * (`PUBLISHED` or not). A container that is still good is used again for the next try, never a second one: a
- * container that was published late can then never become a second post.
+ * A post is two calls: a container with the words, then the publish of that container. The container's id, with a mark
+ * of its words, is the post's key, saved before the publish, so a lost reply is settled exactly by the container's own
+ * status (`PUBLISHED` or not). A container that is still good is used again for the next try with the same words; a
+ * published one is never replaced, so a container published late can never become a second post.
  *
  * Every call carries the token in its query or its form, as Meta documents: no answer, `detail` or log line here
  * ever holds a URL, so a token never leaves this file.
@@ -111,7 +111,8 @@ function detail(answer: HttpAnswer): string {
 function scrub(words: string): string {
   return words
     .replace(/TH\|[^|\s]*\|\S+/g, '[app token]')
-    .replace(/\b(?:TH|EAA)[A-Za-z0-9_-]{16,}/g, '[token]')
+    // A token has small letters or digits; Meta's own error names (`THREADS_API__…`) have neither and stay.
+    .replace(/\b(?:TH|EAA)(?=[A-Z_-]*[a-z0-9])[A-Za-z0-9_-]{16,}/g, '[token]')
     .replace(/\b[0-9a-f]{32}\b/gi, '[secret]');
 }
 
@@ -164,15 +165,17 @@ export function threadsConnector(config: ThreadsConfig): Connector {
   const appToken = () => `TH|${config.appId}|${config.appSecret}`;
 
   /** The token's facts from `debug_token`: its permissions and the end of the person's permission. Best effort. */
-  async function inspect(ctx: BaseContext, token: string): Promise<{ scopes?: string[]; grantEndsAt?: number } | undefined> {
+  async function inspect(ctx: BaseContext, token: string): Promise<{ scopes?: string[]; grantEndsAt?: number; noEnd?: true } | undefined> {
     try {
       const answer = await ctx.http.request({ method: 'GET', url: api('/v1.0/debug_token', { access_token: appToken(), input_token: token }), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
       if (answer.status !== 200) return undefined;
       const data = json(answer).data as Record<string, unknown> | undefined;
-      if (!data) return undefined;
+      if (!data || data.is_valid === false || data.error !== undefined) return undefined;
       const scopes = Array.isArray(data.scopes) ? data.scopes.filter((scope): scope is string => typeof scope === 'string') : undefined;
       const ends = typeof data.data_access_expires_at === 'number' && data.data_access_expires_at > 0 ? data.data_access_expires_at * 1000 : undefined;
-      return { ...(scopes ? { scopes } : {}), ...(ends ? { grantEndsAt: ends } : {}) };
+      // Only an explicit 0 says the permission has no end; a missing field says nothing.
+      const noEnd = data.data_access_expires_at === 0;
+      return { ...(scopes ? { scopes } : {}), ...(ends ? { grantEndsAt: ends } : {}), ...(noEnd ? { noEnd: true as const } : {}) };
     } catch {
       return undefined;
     }
@@ -322,8 +325,9 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         // Only facts read now, compared with an end known before, tell a private profile from a public one; without
         // both the date is left as it was. Unmoved (within an hour): a private profile, whose end is the sign-in's, so
         // the person is reminded a week before. Moved on: a public profile, whose sign-in has no end to remind of.
-        // Facts that read, but name no end, where one was known: the end is gone, so the sign-in has none.
-        if (facts !== undefined && facts.grantEndsAt === undefined && before !== undefined) return { secrets: renewed, signInEndsAt: null };
+        // Facts that say the permission has no end, where one was known: the sign-in has none. The old end stays in the
+        // secrets, so a later renewal that names one again can compare.
+        if (facts?.noEnd && before !== undefined) return { secrets: renewed, signInEndsAt: null };
         if (facts?.grantEndsAt === undefined || before === undefined) return renewed;
         const moved = facts.grantEndsAt - before > GRANT_MOVED_MS;
         return { secrets: renewed, signInEndsAt: moved ? null : new Date(facts.grantEndsAt) };
@@ -432,10 +436,10 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       if (outcome.kind !== 'rejected') return outcome;
       // A refusal of a container that is published after all (a second publish, which Meta does not document): the
       // engine's check settles it as posted, never as failed.
-      // Refused only when the container reads clearly as not published; any other read is unclear.
+      // Refused when the container reads clearly as not published, or is gone; a published or unreadable one is unclear.
       try {
         const read = await statusOf(ctx, containerId);
-        if ('kind' in read || read.status === 'PUBLISHED' || read.status === 'GONE') return { kind: 'unknown', detail: `${outcome.detail}; the container is ${'kind' in read ? 'unreadable' : read.status.toLowerCase()}` };
+        if ('kind' in read || read.status === 'PUBLISHED') return { kind: 'unknown', detail: `${outcome.detail}; the container is ${'kind' in read ? 'unreadable' : read.status.toLowerCase()}` };
       } catch {
         return { kind: 'unknown', detail: `${outcome.detail}; the container could not be read` };
       }
