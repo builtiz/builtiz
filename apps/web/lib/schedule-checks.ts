@@ -5,6 +5,10 @@
  */
 import type { PlaceCheck, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
+import { article } from './network-words';
+import { rowWords } from './schedule-times';
+
+const DAY_MS = 86_400_000;
 
 /** The chosen accounts on a network that counts, each with the words it would post. */
 export function placesToCheck(
@@ -15,13 +19,49 @@ export function placesToCheck(
   return chosen.filter((account) => account.state === 'connected' && counted.includes(account.network)).map((account) => ({ socialAccountId: account.id, text: wordsOf(account.network) }));
 }
 
-/** Why an account is left out, as its row and the main button say it: the fact, naming the account, and the fix. */
-export function leftOutSentence(network: SocialNetwork, leftOut: NonNullable<PlaceCheck['leftOut']>, account: string, now = false): string {
+/**
+ * Why an account is left out, as its row and the main button say it: the fact, naming the account, and the fix. With
+ * the person's zone, it says when posts come back in their own time: X counts days and months in UTC, so "that day"
+ * or "this month" in their words could be the wrong one.
+ */
+export function leftOutSentence(
+  network: SocialNetwork,
+  leftOut: NonNullable<PlaceCheck['leftOut']>,
+  account: string,
+  now = false,
+  when?: { zone: string; now: number },
+  /** Another network is chosen too: the fix for used-up posts with links is a version of its own without the link. */
+  withOthers = false,
+): string {
   const name = RULES[network].name;
-  if (leftOut.problem === 'allowance_used') return `${account} used all its ${name} posts with links for this month, so this will not post there. Remove the link, or schedule it for next month.`;
+  const { fact, action } = said(network, leftOut, account, now, when, withOthers);
+  // A new account's smaller day count is the reason: said before what to do.
+  const young = leftOut.problem === 'daily_cap' && leftOut.firstWeekPerDay ? ` In its first week on Builtiz, ${account} posts at most ${leftOut.firstWeekPerDay} times a day on ${name}.` : '';
+  return `${fact}${young} ${action}`;
+}
+
+function said(
+  network: SocialNetwork,
+  leftOut: NonNullable<PlaceCheck['leftOut']>,
+  account: string,
+  now: boolean,
+  when: { zone: string; now: number } | undefined,
+  withOthers: boolean,
+): { fact: string; action: string } {
+  const name = RULES[network].name;
+  // Only while the reset is the next one: a full day next week leaves the days before it free, so "until" would mislead.
+  const resetAt = leftOut.until ? Date.parse(leftOut.until) : NaN;
+  const soon = when !== undefined && resetAt - when.now <= (leftOut.problem === 'daily_cap' ? DAY_MS : 31 * DAY_MS);
+  const until = soon ? rowWords(resetAt, when.zone, when.now).replace(/^(Today|Tomorrow)/, (day) => day.toLowerCase()) : null;
+  if (leftOut.problem === 'allowance_used') {
+    const without = withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
+    if (until) return { fact: `${account} has no ${name} posts with links left until ${until}, so this will not post there.`, action: `${without}, or choose a later time.` };
+    return { fact: `${account} used all its ${name} posts with links for this month, so this will not post there.`, action: `${without}, or schedule it for next month.` };
+  }
   // Post now chose no day: the count is today's.
-  if (now) return `${account} has no ${name} posts left today, so this did not post there. Schedule it for another day.`;
-  return `${account} has no ${name} posts left for that day, so this will not post there. Choose another day.`;
+  if (now) return until ? { fact: `${account} has no ${name} posts left until ${until}, so this did not post there.`, action: 'Schedule it for later.' } : { fact: `${account} has no ${name} posts left today, so this did not post there.`, action: 'Schedule it for another day.' };
+  if (until) return { fact: `${account} has no ${name} posts left until ${until}, so this will not post there.`, action: 'Choose a later time.' };
+  return { fact: `${account} has no ${name} posts left for that day, so this will not post there.`, action: 'Choose another day.' };
 }
 
 /** What a post uses of an allowance, shown where it is spent: "This is post 1 of your 25 X posts with links this month." */

@@ -193,7 +193,13 @@ export const UNAPPLIED_TIME_ON_LEAVING = 'The time was not changed. This post ke
  * `leftOut`: why its network leaves it out before Schedule (X's allowance or daily cap), from the API's check.
  * `uses`: what the post uses of an allowance there ("This is post 1 of your 25 X posts with links this month.").
  */
-export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'> & { textMax?: number | null; leftOut?: string | null; uses?: string | null };
+export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'> & {
+  textMax?: number | null;
+  leftOut?: string | null;
+  /** The account is left out because its posts with links are used up (X's allowance): another version can drop the link. */
+  leftOutLinks?: boolean;
+  uses?: string | null;
+};
 
 /** A chosen account that is not sent, and why, in the words of its row. */
 export interface LeftOut {
@@ -331,7 +337,7 @@ export async function scheduleWhatFits(
   deps: ActionDeps,
   saver: SaverWithPosts,
   at: number | 'now',
-  input: { chosen: readonly TargetAccount[]; connected: number },
+  input: { chosen: readonly TargetAccount[]; connected: number; /** The person's zone, so a full day says when it comes back in their time. */ zone?: string },
 ): Promise<Result<ScheduledWhatFits>> {
   const now = at === 'now';
   const nothing = now ? NOTHING_POSTED : NOTHING_SCHEDULED;
@@ -374,7 +380,7 @@ export async function scheduleWhatFits(
   try {
     const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
-    return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now) } };
+    return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now, input.zone ? { zone: input.zone, now: deps.now() } : undefined) } };
   } catch (problem) {
     deps.scheduleRefused?.();
     return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${nothing} Try again.`) };
@@ -390,10 +396,14 @@ export function leftByApi(
   plan: { targets: readonly TargetAccount[]; left: readonly LeftOut[] },
   leftOut: readonly ScheduleLeftOut[] = [],
   now = false,
+  when?: { zone: string; now: number },
 ): { targets: TargetAccount[]; left: LeftOut[]; late: LeftOut[] } {
+  // Another network in the same press: used-up posts with links are fixed by a version of its own without the link.
+  const chosen = new Set([...plan.targets, ...plan.left.map((row) => row.account)].map((account) => account.network));
   const full = leftOut.flatMap((row) => {
     const account = plan.targets.find((target) => target.id === row.socialAccountId);
-    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now) }] : [];
+    const withOthers = account ? [...chosen].some((network) => network !== account.network) : false;
+    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now, when, withOthers) }] : [];
   });
   return { targets: plan.targets.filter((target) => !full.some((row) => row.account.id === target.id)), left: [...plan.left, ...full], late: full };
 }

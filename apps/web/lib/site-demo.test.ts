@@ -81,17 +81,23 @@ describe('words', () => {
     expect(demoCountLine('')).toBe('0 characters');
     expect(demoCountLine('a')).toBe('1 character');
     expect(demoCountLine('see https://a.example/x and https://b.example/y')).toBe('47 characters · 2 links');
+    // A link written without https:// is a link too, as X counts it (23), so the box and X's card agree.
+    expect(demoCountLine('notes on paperkite.app today')).toBe('28 characters · 1 link');
   });
 
   it('offers own words for a network that is over', () => {
     expect(overAdvice('bluesky')).toBe('In Builtiz you can give Bluesky its own, shorter words.');
+    // X's count differs from the box's because of its links: its count note says why, on its card.
+    expect(demoNote('x', 'see https://paperkite.example/notes/2-4').note).toBe('On X, a link counts as 23 characters.');
+    expect(demoNote('x', 'no link').note).toBeUndefined();
   });
 
   it('reads every note in one sentence for screen readers', () => {
+    // Each note, then why a count runs ahead of the typing (the sample has a link, so X's note).
     expect(demoSummary(SAMPLE_POST)).toBe(
       demoNetworks()
         .map((one) => demoNote(one.network, SAMPLE_POST).words.replace(' · ', ': '))
-        .join('. ') + '.',
+        .join('. ') + '. On X, a link counts as 23 characters.',
     );
     expect(demoSummary(SAMPLE_POST)).toContain('Bluesky: 3 characters over');
   });

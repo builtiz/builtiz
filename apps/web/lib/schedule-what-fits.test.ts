@@ -79,6 +79,12 @@ describe('an account the API leaves out at the press', () => {
     expect(after.left[0]?.reason).toBe('@maya@big.example has no Mastodon posts left today, so this did not post there. Schedule it for another day.');
   });
 
+  it("with the person's zone, says when posts come back in their time", () => {
+    const when = { zone: 'America/Los_Angeles', now: Date.parse('2026-11-26T18:00:00Z') };
+    const after = leftByApi({ targets: [MAYA], left: [] }, [{ socialAccountId: 'maya', problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z', reason: 'x' }], true, when);
+    expect(after.left[0]?.reason).toBe('@maya@big.example has no Mastodon posts left until today, 4:00 PM, so this did not post there. Schedule it for later.');
+  });
+
   it('reads an answer from an older API, with no leftOut, as none left out; refuses a malformed one', () => {
     expect(isScheduled({ posts: [] })).toBe(true);
     expect(isScheduled({ posts: [], leftOut: [{ socialAccountId: 'maya', problem: 'daily_cap', until: null, reason: 'x' }] })).toBe(true);

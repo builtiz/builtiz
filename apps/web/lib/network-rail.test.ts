@@ -313,6 +313,22 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(countLine(marks)).toEqual({ line: '@maya@big.example on Mastodon', leftOut: 2 });
   });
 
+  it("an X account whose link posts are used up: its own tag, and with another network chosen, an X version to drop the link", () => {
+    const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: '@maya has no X posts with links left until Mon, Nov 30, 4:00 PM, so this will not post there. Remove the link, or choose a later time.', leftOutLinks: true };
+    const marks = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, X]);
+    const x = marks.find((one) => one.network === 'x')!;
+    expect(x.problem).toMatchObject({ kind: 'counted', links: true });
+    expect(x.tag).toBe('No posts with links left');
+    expect(x.state).toContain('no posts with links left');
+    expect(fixesFor(x, 2)).toEqual(['write']);
+    expect(fixesFor(x, 1)).toEqual([]);
+    // A full day is not fixed by other words: no button.
+    const DAY = { ...X, leftOut: '@maya has no X posts left until today, 4:00 PM, so this will not post there. Choose a later time.', leftOutLinks: false };
+    const day = rail(['x1', 'li'], 'hi', {}, [], [LI, DAY]).find((one) => one.network === 'x')!;
+    expect(day.tag).toBe('No posts left');
+    expect(fixesFor(day, 2)).toEqual([]);
+  });
+
   it('a network that takes one account per post: All and its mark turn on one account, and All is not offered again', () => {
     const marks = rail(['li'], 'hi', {}, [], MANY);
     const all = chooseAll(['li'], marks);

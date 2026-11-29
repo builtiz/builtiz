@@ -35,6 +35,8 @@ export interface ScheduleLeftOut {
   /** What is full, as the check before Schedule answers it (`PlaceCheck`). */
   problem: ScheduleProblem;
   until: string | null;
+  /** Set when the day is full at the smaller count of an account's first week on Builtiz (X: 10). */
+  firstWeekPerDay?: number;
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
   reason: string;
 }
@@ -148,7 +150,7 @@ export interface PostSocialAccount {
 }
 
 /** Why a post failed, is on hold, or waits. Never a network's own text. */
-export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz'] as const;
+export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate'] as const;
 export type PostProblem = (typeof POST_PROBLEMS)[number];
 
 /** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */
@@ -238,7 +240,7 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
-  leftOut: { problem: ScheduleProblem; until: string | null } | null;
+  leftOut: { problem: ScheduleProblem; until: string | null; firstWeekPerDay?: number } | null;
   /** What the post uses of an allowance, when it uses one: "Uses 1 of your 25 link posts this month". */
   uses: { kind: AllowanceKind; used: number; of: number } | null;
 }

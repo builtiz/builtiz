@@ -1,6 +1,7 @@
 'use client';
 
 import { RULES } from '@builtiz/connectors/rules';
+import { cn } from '@/lib/utils';
 import type { ReactNode } from 'react';
 import { mastodonHeader, shownLink, shownSpacing, splitAtLimit } from '../../lib/mastodon-preview';
 import { AccountPicture } from '../account-picture';
@@ -35,12 +36,12 @@ function Words({ text }: { text: string }) {
   return <>{parts}</>;
 }
 
-export function MastodonPreview({ item, extra }: { item: PreviewItem; extra?: ReactNode }) {
+export function MastodonPreview({ item, extra, className }: { item: PreviewItem; extra?: ReactNode; className?: string }) {
   const max = item.account?.textMax ?? RULES.mastodon.text.max;
   const { shown, cut } = splitAtLimit(item.words, max);
   const header = mastodonHeader(item.account);
   return (
-    <article aria-label="Mastodon preview" className="flex min-w-0 gap-3 rounded-[10px] border bg-card p-3">
+    <article aria-label="Mastodon preview" className={cn('flex min-w-0 gap-3 rounded-[10px] border bg-card p-3', className)}>
       <AccountPicture network="mastodon" avatarUrl={item.account?.avatarUrl} size="row" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <p className="flex min-w-0 flex-col leading-tight">

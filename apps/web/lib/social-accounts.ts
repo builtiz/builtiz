@@ -519,6 +519,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   }
   if (post.state === 'failed') {
     if (post.problem === 'refused') return { ...none, words: `${name} refused this post. Nothing was posted. Edit it, then schedule it again.` };
+    if (post.problem === 'duplicate') return { ...none, words: `${name} refused this post because it matches one of your earlier posts there. Nothing was posted. Edit it, then schedule it again.` };
     if (post.problem === 'too_long') return { ...none, words: `This post is too long for ${name}. Nothing was posted. Cut it, then schedule it again.` };
     if (post.problem === 'not_on_network') {
       // LinkedIn may still show a post late, so it can be posted again only 15 minutes after it was sent.
@@ -532,10 +533,13 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   if (post.state === 'scheduled') {
     // Builtiz's own problem, not the person's: nothing for them to do, and nothing was posted twice.
     if (post.problem === 'held_by_builtiz') return { ...none, words: `Builtiz can't post on ${name} right now. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` };
-    return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Builtiz will post this as soon as ${name} allows.` } : none;
+    return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` } : none;
   }
   if (unclear(post)) {
-    const ownPosts = RULES[post.network].ownPosts;
+    const handle = account?.handle ?? '';
+    const pattern = RULES[post.network].ownPosts;
+    // An address made from the @name only when there is one.
+    const ownPosts = pattern && (!pattern.includes('{handle}') || handle) ? pattern.replace('{handle}', encodeURIComponent(handle)) : undefined;
     return {
       ...none,
       words: ownPosts ? `We don't know if this was posted on ${name}. Look at your recent posts there, then say which.` : `We don't know if this was posted on ${name}. Check your profile there.`,

@@ -35,6 +35,11 @@ export const PROBLEMS = [
    * Builtiz's problem, not the person's: the post waits, scheduled, and goes once it is fixed.
    */
   'held_by_builtiz',
+  /**
+   * The network refused the words as a duplicate of the account's own earlier post, and no post of ours was found
+   * there: nothing new was posted. The person edits the words.
+   */
+  'duplicate',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -85,6 +90,17 @@ export class SignInEnded extends Error {
 }
 
 /**
+ * A read (`findPost`) the network refused because the pass ran out before Builtiz knew it would. Nothing was written:
+ * the engine renews the sign-in once and reads again, as it does for a send.
+ */
+export class PassExpired extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'PassExpired';
+  }
+}
+
+/**
  * Thrown by `refresh` when the network only asked Builtiz to come back later (a limit, a server error) and the
  * sign-in it has is still good. A renewal ahead of a post then leaves the sign-in as it is, and the post goes with
  * it. Any other error stops the post, to be tried again.
@@ -108,7 +124,15 @@ export type Outcome =
   /** The network refused before writing and said when to come back. */
   | { kind: 'limited'; retryAt: Date; detail: string }
   /** The request may have reached the network: never send again without a check. */
-  | { kind: 'unknown'; detail: string }
+  | {
+      kind: 'unknown';
+      detail: string;
+      /**
+       * The network says these words are already on the account (X's duplicate refusal): maybe an earlier try of ours.
+       * The engine looks back this far at once, and settles the post by what it finds.
+       */
+      alreadyThere?: { lookBackMs: number };
+    }
   /**
    * Refused before writing because of Builtiz's own account at the network, not the person's (X: no credit left).
    * The post waits until `retryAt`, and the instance's owner is told once.
@@ -240,7 +264,13 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
  */
 export type ScheduleCheck =
   | { kind: 'fits'; uses?: { kind: AllowanceKind; used: number; of: number } | undefined }
-  | { kind: 'left_out'; problem: ScheduleProblem; until: Date | null };
+  | {
+      kind: 'left_out';
+      problem: ScheduleProblem;
+      until: Date | null;
+      /** A day full at a smaller count because the account is new to Builtiz (X: 10 a day for 7 days): that count. */
+      firstWeekPerDay?: number;
+    };
 
 /** What a check before Schedule is given: the account, the words, and the account's posts from a time on. */
 export interface ScheduleInput {

@@ -7,6 +7,8 @@ export type FakeCreate = 'ok' | 'stored_limited' | 'lost_reply' | 'unknown_unsen
 export interface FakeOptions {
   /** The network names each post itself in `prepare` (Threads' container id), and that name is the post's key. */
   networkKey?: boolean;
+  /** The network's refusals come before it writes (`refusesBeforeWriting`, as X). */
+  refusesBeforeWriting?: boolean;
   /** How long `prepare` takes over the post's extras (mentions looked up, a link preview). */
   extrasMs?: number;
   /** How long `prepare` waits before the post is ready, as Threads does between its container and the publish. */
@@ -64,6 +66,7 @@ export class FakeConnector implements Connector {
       readOn: '2026-11-22',
       ...(options.publishWaitSeconds !== undefined ? { publishWaitSeconds: options.publishWaitSeconds } : {}),
       ...(options.onePerPost ? { onePerPost: true } : {}),
+      ...(options.refusesBeforeWriting ? { refusesBeforeWriting: true } : {}),
       ...(options.perDay !== undefined ? { checksBeforeSchedule: true } : {}),
     };
   }

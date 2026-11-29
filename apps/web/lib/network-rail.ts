@@ -32,6 +32,8 @@ export interface NetworkProblem {
   kind: 'over' | 'empty' | 'reconnect' | 'counted';
   /** Characters over, for `over`. */
   by: number;
+  /** For `counted`: the posts with links are used up, not the day's posts, so words without the link would go. */
+  links?: boolean;
   /** True when the post will not go there (the count leaves it out). */
   leftOut: boolean;
   /** The whole sentence, as the main button and the left-out list say it. */
@@ -88,7 +90,7 @@ function problemOf<T extends RailAccount>(network: SocialNetwork, pressed: reado
     // Each account left out for a reason of its own says it: one sentence per reason.
     const sentence = [...new Set(left.map((row) => row.reason))].join(' ');
     // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
-    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts };
+    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}) };
     return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence, accounts };
   }
   if (free.some((account) => account.state === 'needs_reconnecting')) {
@@ -101,7 +103,7 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   over: (problem) => `${number(problem.by)} over`,
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
-  counted: () => 'No posts left',
+  counted: (problem) => (problem.links ? 'No posts with links left' : 'No posts left'),
 };
 
 /** The few words of a problem itself ("129 over"), whoever it leaves out. */
@@ -134,7 +136,7 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
 }
 
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
-  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? 'no posts left' : 'needs reconnecting';
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.links ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
 
@@ -170,8 +172,9 @@ export type Fix = 'write' | 'edit' | 'shared';
 
 export function fixesFor<T extends RailAccount>(one: RailNetwork<T>, chosenNetworks: number): Fix[] {
   if (!one.problem?.leftOut) return [];
-  // The fix is in the sentence (another day, the link out): no button changes the words for it.
-  if (one.problem.kind === 'counted') return [];
+  // A full day is fixed by another time, said in the sentence. Used-up link posts are fixed by words without the
+  // link: with another network chosen, an X version drops it there alone.
+  if (one.problem.kind === 'counted') return one.problem.links && chosenNetworks > 1 ? [one.own ? 'edit' : 'write'] : [];
   if (one.problem.kind === 'empty') return ['shared'];
   if (one.own) return ['edit'];
   return chosenNetworks > 1 ? ['write'] : [];

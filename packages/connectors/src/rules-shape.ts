@@ -61,8 +61,24 @@ export interface NetworkRules {
   renewal: 'builtiz' | 'person';
   /** How many days a sign-in lasts before the person signs in again (LinkedIn's 60; a private Threads profile's 90). */
   signInDays?: number;
-  /** Where the signed-in person sees their own recent posts, for a network Builtiz cannot ask (`check: 'none'`). */
+  /**
+   * Where the signed-in person sees their own recent posts, for a post Builtiz cannot settle itself (LinkedIn always,
+   * X past what it reads). `{handle}` is the account's @name.
+   */
   ownPosts?: string;
+  /**
+   * The network keeps one live sign-in per person for an app (X): a new one ends the earlier. A reconnect refused as
+   * someone else then saves the new sign-in onto that someone else, if connected here.
+   */
+  oneSignInPerPerson?: boolean;
+  /**
+   * The network refuses before it writes anything (X: a limit or a refused sign-in stores no post), so a retry after
+   * such a refusal is not read for: only a try with no answer, or a lost one, may have posted. Without it, any armed
+   * try is read for (Threads can store a post and still answer with a limit).
+   */
+  refusesBeforeWriting?: boolean;
+  /** How long the network's sign-in asks Builtiz to wait when it limits a connect, in minutes (default 10). */
+  signInWaitMinutes?: number;
   /**
    * The network takes one account per post: choosing a second account on it replaces the first (X bars the same
    * words on several accounts).

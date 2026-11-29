@@ -148,7 +148,7 @@ const CANCELED = new Set(['user_cancelled_login', 'user_cancelled_authorize', 'a
 
 export async function finishConnect(
   db: Database,
-  queue: Pick<Queue, 'schedulePublish'>,
+  queue: Pick<Queue, 'schedulePublish' | 'scheduleCheck'>,
   networks: Networks,
   accountId: string,
   network: Network,

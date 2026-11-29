@@ -18,6 +18,20 @@ describe('the check before Schedule', () => {
     expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 })).toBe('This is post 1 of your 25 X posts with links this month.');
   });
 
+  it("says when posts come back in the person's own time, since X counts days and months in UTC", () => {
+    const when = { zone: 'America/Los_Angeles', now: Date.parse('2026-11-26T18:00:00Z') };
+    // 4 PM in Los Angeles is midnight UTC: a 5 PM post counts with the next day.
+    expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' }, '@maya', false, when)).toBe('@maya has no X posts left until today, 4:00 PM, so this will not post there. Choose a later time.');
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: '2026-12-01T00:00:00.000Z' }, '@maya', false, when)).toBe('@maya has no X posts with links left until Mon, Nov 30, 4:00 PM, so this will not post there. Remove the link, or choose a later time.');
+    expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z' }, '@maya', true, when)).toBe('@maya has no X posts left until today, 4:00 PM, so this did not post there. Schedule it for later.');
+    // A new account's day is full at 10: said with its reason, so the person knows it grows.
+    expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-11-27T00:00:00.000Z', firstWeekPerDay: 10 }, '@maya', false, when)).toBe('@maya has no X posts left until today, 4:00 PM, so this will not post there. In its first week on Builtiz, @maya posts at most 10 times a day on X. Choose a later time.');
+    // With another network chosen, the fix for used-up posts with links is an X version without the link.
+    expect(leftOutSentence('x', { problem: 'allowance_used', until: '2026-12-01T00:00:00.000Z' }, '@maya', false, when, true)).toBe('@maya has no X posts with links left until Mon, Nov 30, 4:00 PM, so this will not post there. Write an X version without the link, or choose a later time.');
+    // A full day next week leaves the days before it free: no "until".
+    expect(leftOutSentence('x', { problem: 'daily_cap', until: '2026-12-06T00:00:00.000Z' }, '@maya', false, when)).toBe('@maya has no X posts left for that day, so this will not post there. Choose another day.');
+  });
+
   it('asks again when the day or time in the bar changes, and not for the same ask', () => {
     const places = [{ socialAccountId: 'x1', text: 'hi' }];
     const today = Date.parse('2026-11-26T09:00:00Z');

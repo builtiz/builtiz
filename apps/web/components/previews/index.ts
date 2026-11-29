@@ -9,7 +9,7 @@ import { XPreview } from './x';
 
 export { PreviewCard, type PreviewItem } from './preview-card';
 
-export type PreviewComponent = ComponentType<{ item: import('./preview-card').PreviewItem; extra?: ReactNode }>;
+export type PreviewComponent = ComponentType<{ item: import('./preview-card').PreviewItem; extra?: ReactNode; className?: string }>;
 
 /** Each network's preview, from its own file. A network's pull request changes only its own file. */
 const PREVIEWS: Record<PostNetwork, PreviewComponent> = {

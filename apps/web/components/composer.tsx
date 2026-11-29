@@ -184,16 +184,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The time the bar's fields show: a check before Schedule asks about that day. */
   const [barAt, setBarAt] = useState<number | null>(null);
   const { answers: checks, exactAt: checksAt } = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: barAt ?? askedAt ?? Date.now(), owner });
-  const accounts = useMemo(
-    () =>
-      checks.size === 0
+  const accounts = useMemo(() => {
+    // Another network chosen too: used-up posts with links are fixed by a version of their own without the link.
+    const chosenNetworks = new Set(social.accounts.filter((account) => targets.chosen.includes(account.id)).map((account) => account.network));
+    const chosenElsewhere = (network: SocialNetwork) => [...chosenNetworks].some((other) => other !== network);
+    return checks.size === 0
         ? social.accounts
         : social.accounts.map((account) => {
             const check = checks.get(account.id);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account)) : null, uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
-          }),
-    [checks, social.accounts],
-  );
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }, chosenElsewhere(account.network)) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
+          });
+  }, [checks, social.accounts, zone.shown, targets.chosen]);
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
@@ -233,6 +234,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const tabs = wordsTabs(networks, words);
   const activeTab: WordsTab = tabs.includes(tab) ? tab : 'shared';
   const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
+  // Words that go to one network alone are marked by its own link finder (X: `builtiz.com` is a link it counts 23).
+  const alone: SocialNetwork | null = activeTab !== 'shared' ? activeTab : networks.length === 1 ? networks[0]! : null;
+  const aloneCount = alone ? RULES[alone].text.count : null;
+  const linksOfWords = typeof aloneCount === 'function' ? aloneCount.links : undefined;
   /** The one quiet line under the words (lib/network-words.ts `limitLine`). */
   const limit = firstUse
     ? { over: null, fit: null, quiet: 'Your words are saved as you type.' }
@@ -242,6 +247,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   // The rail beside the words: one mark per connected network, the one count, what is left out (lib/network-rail.ts).
   const rail = useMemo(() => railNetworks(chips, words, posts), [chips, words, posts]);
+  // What the post spends of an allowance (X's posts with links), said under the words: in view with one network, on
+  // a phone, and beside many. Only where the post goes: a network left out spends nothing.
+  const spends = rail.find((one) => one.uses && !one.problem?.leftOut)?.uses ?? null;
   const count = countLine(rail);
   const leftOut = leftOutOf(rail);
   /** One network connected: there is nothing to choose between, so the rail is the preview, with its accounts on top. */
@@ -255,14 +263,41 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const anchor = useRef<SocialNetwork | null>(null);
   /** Told to screen readers when no message is shown (a network turned on). */
   const [railSaid, setRailSaid] = useState('');
-  // A check's answer that newly leaves a chosen account out is said once to screen readers; the same answer again stays quiet.
-  const checkSaid = useRef<readonly string[]>([]);
+  // A check's answer that newly leaves a chosen account out is said once to screen readers, and so is the account
+  // coming back: only when a fresh answer says it fits and the rail sends the post there. While answers are being
+  // asked again (a new time, a failed ask), what was said is kept. The region is emptied first, so words said before
+  // are said again.
+  const checkSaid = useRef<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
-    const now = (accounts as readonly TargetAccount[]).filter((account) => targets.chosen.includes(account.id) && account.leftOut).map((account) => account.leftOut!);
-    const fresh = now.filter((sentence) => !checkSaid.current.includes(sentence));
-    checkSaid.current = now;
-    if (fresh.length > 0) setRailSaid(fresh.join(' '));
-  }, [accounts, targets.chosen]);
+    const chosen = (accounts as readonly TargetAccount[]).filter((account) => targets.chosen.includes(account.id));
+    const goes = (id: string) => !rail.some((one) => one.problem?.leftOut && one.problem.accounts.includes(id));
+    const next = new Map<string, string>();
+    const fresh: string[] = [];
+    const back: string[] = [];
+    for (const account of chosen) {
+      const before = checkSaid.current.get(account.id);
+      if (account.leftOut) {
+        next.set(account.id, account.leftOut);
+        if (before !== account.leftOut) fresh.push(account.leftOut);
+      } else if (before !== undefined) {
+        const answer = checks.get(account.id);
+        if (answer && answer.leftOut === null && goes(account.id)) back.push(`${shownName(account)} will post on ${RULES[account.network].name} again.`);
+        else next.set(account.id, before);
+      }
+    }
+    const said = [...fresh, ...back].join(' ');
+    if (!said) {
+      checkSaid.current = next;
+      return;
+    }
+    setRailSaid('');
+    const later = window.setTimeout(() => {
+      // Remembered only once said, so a change inside the pause is said in full next time.
+      checkSaid.current = next;
+      setRailSaid(said);
+    }, 50);
+    return () => window.clearTimeout(later);
+  }, [accounts, targets.chosen, checks, rail]);
   const railToast = useId();
   useEffect(() => () => void toast.dismiss(railToast), [railToast]);
   /** The count line a set of chosen ids would show. */
@@ -524,7 +559,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const { current, changed: placeChanged } = placeAtPress(shown, read.accounts, { shown: connected, now: readConnected }, only !== null);
       if (placeChanged) return now ? PLACE_CHANGED_NOW : PLACE_CHANGED;
       const before = saver.snapshot().posts;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -548,7 +583,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (!only && made[0]) afterScheduling(made[0]);
       return null;
     },
-    [afterScheduling, connected, owner, saver, settle, targets.choice, writeAnother, zone.saved],
+    [afterScheduling, connected, owner, saver, settle, targets.choice, writeAnother, zone.saved, zone.shown],
   );
 
   /** The blue button (or Post now): Schedule on what fits, at the time the fields show. */
@@ -1105,6 +1140,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             labelledBy={textId}
             describedBy={countId}
             autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current || focusWords.current}
+            linksOf={linksOfWords}
           />
           </div>
         </Suspense>
@@ -1123,14 +1159,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     <div className="flex min-h-[52px] flex-none flex-col justify-center gap-1 py-3 text-xs">
       {/* The editor's description: the line's words alone, never the button beside them. */}
       <span id={countId} className="sr-only">
-        {limitWords(limit)}
+        {spends ? `${limitWords(limit)} ${spends}` : limitWords(limit)}
       </span>
       {limit.over ? (
-        <p aria-hidden="true">
-          <span className="font-medium text-not-posted-foreground">{limit.over}</span>
+        <p>
+          {/* The words are the editor's description already; the button stays reachable and named. */}
+          <span aria-hidden="true" className="font-medium text-not-posted-foreground">
+            {limit.over}
+          </span>
           {leftOut.length > 0 && !solo ? (
             <>
-              {' · '}
+              <span aria-hidden="true">{' · '}</span>
               <QuietLink onClick={seeFixes}>See the fixes</QuietLink>
             </>
           ) : null}
@@ -1150,6 +1189,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       {limit.note ? (
         <p aria-hidden="true" className="text-muted-foreground">
           {limit.note}
+        </p>
+      ) : null}
+      {/* Read to screen readers with the editor's description above. */}
+      {spends ? (
+        <p aria-hidden="true" className="text-muted-foreground">
+          {spends}
         </p>
       ) : null}
     </div>

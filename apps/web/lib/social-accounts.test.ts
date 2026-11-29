@@ -396,12 +396,13 @@ describe('what a post says about itself', () => {
     expect(postLine(post({ state: 'failed', problem: 'refused' })).words).toBe('Bluesky refused this post. Nothing was posted. Edit it, then schedule it again.');
     expect(postLine(post({ state: 'failed', problem: 'too_long' })).words).toBe('This post is too long for Bluesky. Nothing was posted. Cut it, then schedule it again.');
     expect(postLine(post({ state: 'failed', problem: 'not_found_after_check' })).words).toBe('Builtiz checked, and Bluesky does not have this post. Nothing was posted. Pick a time and schedule it again.');
+    expect(postLine(post({ state: 'failed', problem: 'duplicate', network: 'x' })).words).toBe('X refused this post because it matches one of your earlier posts there. Nothing was posted. Edit it, then schedule it again.');
     expect(postLine(post({ state: 'failed', network: 'test', socialAccount: null })).words).toBe(FAILED_LINE);
   });
 
   it('scheduled: quiet, unless the network asked Builtiz to wait', () => {
     expect(postLine(post())).toEqual({ words: null, action: null, link: null });
-    expect(postLine(post({ problem: 'limited' })).words).toBe('Bluesky asked Builtiz to wait. Builtiz will post this as soon as Bluesky allows.');
+    expect(postLine(post({ problem: 'limited' })).words).toBe('Bluesky asked Builtiz to wait. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.');
     expect(waitsForNetwork(post({ problem: 'limited' }))).toBe(true);
     expect(waitsForNetwork(post())).toBe(false);
     expect(waitsForNetwork(post({ state: 'failed', problem: 'limited' }))).toBe(false);
@@ -455,6 +456,15 @@ describe('a post LinkedIn cannot be asked about', () => {
     expect(rowNote(post)).toBe('Check LinkedIn');
     expect(needsYou({ ...post, problem: null })).toBe(false);
     expect(postLine({ ...post, problem: null }).settle).toBeUndefined();
+  });
+
+  it('an X post past what Builtiz reads asks the same, with a link to the account on X', async () => {
+    const { postLine } = await import('./social-accounts');
+    const post = { state: 'checking' as const, network: 'x' as const, socialAccount: { id: 'x1', network: 'x' as const, handle: 'maya_builds', name: 'Maya Chen', state: 'connected' as const }, problem: 'unclear' as const, publishAt: '2026-11-28T17:00:00.000Z' };
+    expect(postLine(post as never)).toMatchObject({
+      words: "We don't know if this was posted on X. Look at your recent posts there, then say which.",
+      link: { label: 'Your posts on X', href: 'https://x.com/maya_builds' },
+    });
   });
 });
 

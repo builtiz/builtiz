@@ -25,6 +25,8 @@ export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: st
   bluesky: { name: 'Paperkite', handle: 'paperkite.example', avatarUrl: null },
   linkedin: { name: 'Paperkite', handle: '', avatarUrl: null },
   mastodon: { name: 'Paperkite', handle: 'paperkite@social.example', avatarUrl: null },
+  // By name only: any made-up @name could be someone's real X account.
+  x: { name: 'Paperkite', handle: '', avatarUrl: null },
   threads: { name: 'Paperkite', handle: 'paperkite', avatarUrl: null },
 };
 
@@ -39,12 +41,11 @@ export interface DemoNetwork {
 }
 
 /**
- * The networks built and tried (against a stand-in or the real network) but not open on the hosted copy yet: the demo shows them marked soon, and the page
- * says they are built. A network in the registry whose connector is not built yet (X since 26 Nov
- * 2026) is not shown at all, so the page never calls it built. Add a network here, with its sample account,
- * once its pull request is merged.
+ * The networks built and tried (against a stand-in or the real network) but not open on the hosted copy yet: the demo
+ * shows them marked soon, and the page says they are built. Every network in the registry is built since #46 (X) and
+ * #44 (Threads). Add a network here, with its sample account, once its pull request is merged.
  */
-export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['threads']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov; Threads built in #44.
+export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['x', 'threads']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov; Threads built in #44, X in #46.
 
 /** The networks the demo shows, in the registry's order: the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {
@@ -122,7 +123,9 @@ export function overAdvice(network: Network): string {
  */
 export function demoCountLine(text: string): string {
   if (text.length >= DEMO_TEXT_MAX) return `${characters(countText('bluesky', text))}, the most this demo takes`;
-  const links = markedParts(text).filter((part) => part.mark === 'link').length;
+  // Links as X finds them (with or without https://), the network whose count they change most.
+  const xCount = RULES.x.text.count;
+  const links = typeof xCount === 'function' ? (xCount.links?.(text).length ?? 0) : markedParts(text).filter((part) => part.mark === 'link').length;
   const count = characters(countText('bluesky', text));
   if (links === 0) return count;
   return `${count} · ${links} ${links === 1 ? 'link' : 'links'}`;

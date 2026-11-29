@@ -14,7 +14,7 @@ import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
 import { $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, type EditorState } from 'lexical';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { $plainText } from '../lib/editor-text';
 
 /**
@@ -27,6 +27,21 @@ import { $plainText } from '../lib/editor-text';
 
 const LINK = /https?:\/\/[^\s<>]+[^\s<>.,;:!?)\]'"]/;
 const MATCHERS = [createLinkMatcherWithRegExp(LINK, (text) => text)];
+
+type LinkSpans = (text: string) => Array<{ start: number; end: number }>;
+
+/** A network's own link finder as the editor's matcher: X marks `builtiz.com` and `README.md` as it counts them. */
+function matchersFor(linksOf: LinkSpans) {
+  return [
+    (text: string) => {
+      const first = linksOf(text)[0];
+      if (!first) return null;
+      const link = text.slice(first.start, first.end);
+      // A link written without a scheme gets one, so a screen reader's list of links holds a real address.
+      return { index: first.start, length: link.length, text: link, url: /^https?:\/\//i.test(link) ? link : `https://${link}` };
+    },
+  ];
+}
 
 const THEME = {
   paragraph: 'm-0',
@@ -58,6 +73,7 @@ export function PostEditor({
   labelledBy,
   describedBy,
   autoFocus = false,
+  linksOf,
 }: {
   /** The text the editor starts with. To replace the text from outside, give the editor a new `key`. */
   initialText: string;
@@ -68,7 +84,10 @@ export function PostEditor({
   labelledBy: string;
   describedBy?: string;
   autoFocus?: boolean;
+  /** Where the words' links are, by the network they go to alone (X's count); else links with `https://`. */
+  linksOf?: LinkSpans | undefined;
 }) {
+  const matchers = useMemo(() => (linksOf ? matchersFor(linksOf) : MATCHERS), [linksOf]);
   const report = useCallback(
     (state: EditorState) => {
       // The text exactly as typed, new lines included, also when words past a limit are marked (lib/editor-text.ts).
@@ -111,7 +130,7 @@ export function PostEditor({
       <HistoryPlugin />
       <OnChangePlugin onChange={report} ignoreSelectionChange />
       <HashtagPlugin />
-      <AutoLinkPlugin matchers={MATCHERS} />
+      <AutoLinkPlugin matchers={matchers} />
       {/* Marks the text past the limit. The count itself is shown by the screen. */}
       <CharacterLimitPlugin charset="UTF-16" maxLength={limit} renderer={hidden} />
       {/* The cursor goes after the last character, so typing carries on where the person was. */}

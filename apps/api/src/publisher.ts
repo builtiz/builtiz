@@ -75,7 +75,9 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
     prepared = await deps.network.prepare?.(claimed.post, signal);
   } catch (e) {
     const said = e instanceof SendError ? e.outcome : 'not_sent';
-    const outcome: AttemptOutcome = said === 'unknown' ? 'not_sent' : said;
+    // Nothing was sent by this try. Only an earlier try the network cannot rule out (`unclear`) stops it being tried
+    // again on its own: the post waits for the person to look, as after a lost reply.
+    const outcome: AttemptOutcome = said === 'unknown' ? (e instanceof SendError && e.more.problem === 'unclear' ? 'unknown' : 'not_sent') : said;
     const error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
     console.log(`[publish] ${claimed.post.id} ${outcome} before sending`);
     return recordWithRetry(() => record(deps, claimed, outcome, null, error, e instanceof SendError ? e.more : {}, 'preparing'));
@@ -208,7 +210,8 @@ async function record(
           .set({ status: 'unconfirmed', problem: more.problem ?? null, lastError: error, requeuedAt: sql`now()` })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
           .returning({ id: posts.id });
-        if (moved) await deps.queue.scheduleCheck(postId, new Date(Date.now() + CHECK_DELAY_MS), executor);
+        // A post waiting for the person (`unclear`) was just read, or cannot be: no check is queued to read it again.
+        if (moved && more.problem !== 'unclear') await deps.queue.scheduleCheck(postId, new Date(Date.now() + CHECK_DELAY_MS), executor);
         return 'unconfirmed';
       }
     }
@@ -233,6 +236,7 @@ async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
  * Settles an unconfirmed post by reading the network. Found: posted. Absent: failed.
  * A read error throws, so the queue retries with growing waits.
  * `includeFailed` lets a later confirmation override a failed status.
+ * A post waiting for the person (`unclear`) is theirs to settle: never read, and never failed by a read begun before.
  */
 export async function checkPost(
   deps: PublisherDeps,
@@ -242,6 +246,9 @@ export async function checkPost(
   const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
+  // A post waiting for the person is theirs to settle: a read here could use a narrower window than the one that
+  // left it in doubt (a duplicate looked for over a day) and call words that are up "absent".
+  if (post.problem === 'unclear') return 'skipped';
   const found = await deps.network.findPost(post);
   // A network that cannot say (LinkedIn) leaves the post Checking: only an exact answer, or the person, may settle
   // it. It is marked `unclear` at once, since waiting would learn nothing, so the person is asked to look.
@@ -258,9 +265,11 @@ export async function checkPost(
     return 'posted';
   }
   if (post.status !== 'unconfirmed') return 'skipped';
-  await deps.db
+  const failed = await deps.db
     .update(posts)
     .set({ status: 'failed', problem: 'not_found_after_check', lastError: 'The network has no record of this post.' })
-    .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed')));
-  return 'failed';
+    // Also in the write: a post handed to the person meanwhile is theirs, never failed by a read begun before.
+    .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed'), sql`${posts.problem} is distinct from 'unclear'`))
+    .returning({ id: posts.id });
+  return failed.length > 0 ? 'failed' : 'skipped';
 }

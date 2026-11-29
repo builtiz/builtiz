@@ -1,9 +1,9 @@
 import type { NetworkRules } from '../rules-shape.js';
+import { xWeightedLength } from './count.ts';
 
 /**
- * X's rules. A stub from the shared base (25 Nov 2026): the decided parts are here, and the pull request that
- * connects X writes the rest in this file only (its weighted count: most scripts 1, emoji and Chinese, Japanese,
- * Korean 2, any link 23, hand-written from X's published ranges, with tests).
+ * X's rules, read from docs.x.com on 25 Nov 2026. The count is X's weighted one, hand-written from X's published
+ * ranges with tests (`count.ts`; decided 25 Nov: no twitter-text package).
  *
  * Decided 25 Nov 2026: one X account per post (X bars the same words on several accounts); hosted X posts are
  * counted against an allowance and a daily cap before Schedule; a lost reply is settled by reading the account's
@@ -11,14 +11,28 @@ import type { NetworkRules } from '../rules-shape.js';
  */
 export const X_RULES: NetworkRules = {
   name: 'X',
-  // Until X's own count is written: code points, never fewer than X's weighted count for plain text.
-  text: { max: 280, count: 'code-points' },
+  // X's own weighted count (count.ts): most scripts 1, Chinese, Japanese, Korean and emoji 2, any link 23.
+  text: {
+    max: 280,
+    count: xWeightedLength,
+    // Said where X's count runs ahead of the typing: a link of any length counts 23.
+    countNote: { words: 'On X, a link counts as 23 characters.', when: (text) => (xWeightedLength.links?.(text).length ?? 0) > 0 },
+  },
   linkPreview: 'network',
   check: 'words',
   signIn: 'network-page',
   renewal: 'builtiz',
   onePerPost: true,
   checksBeforeSchedule: true,
+  // A post past what Builtiz reads back: the person looks at their own posts.
+  ownPosts: 'https://x.com/{handle}',
+  // X's limits run in 15-minute windows.
+  signInWaitMinutes: 15,
+  // X keeps one live sign-in per person for an app (to confirm live).
+  oneSignInPerPerson: true,
+  refusesBeforeWriting: true,
+  // X's page lists more than Builtiz uses: said before the person sees it.
+  beforeLeaving: "X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet.",
   // X's mark is black; drawn in ink so it shows in a dark look too.
   color: null,
   readOn: '2026-11-25',

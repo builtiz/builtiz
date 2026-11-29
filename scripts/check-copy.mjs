@@ -109,14 +109,19 @@ const hardCoded = [
   [/[$€£¥]\s?\d/, 'a price'],
   [/\b(PT|PST|PDT|ET|EST|EDT|CT|CST|MT|MST|UTC|GMT|CET|CEST|IST|BST|AEST)\b/, 'a time zone abbreviation'],
 ];
+/** Labels of other sites quoted on the legal pages that hold a word the list bars (X's settings section). */
+const QUOTED_LABELS = ['Apps and sessions'];
+
 const OK_CONTRACTIONS = new Set(["don't", "doesn't", "didn't", "can't", "couldn't", "won't", "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't", "it's", "you're", "we're", "that's", "there's", "let's"]);
 
 // The rules for one string. `key` decides where a technical word is allowed and which limits apply.
 function checkText(at, key, raw) {
   const text = plainText(raw);
+  // The legal pages quote a network's own labels exactly: these, and only these, are the network's words, not Builtiz's.
+  const ours = key.startsWith('site.legal.') ? QUOTED_LABELS.reduce((left, label) => left.split(`"${label}"`).join('""'), text) : text;
   for (const b of banned) {
     if (b.allowed.some((p) => key.startsWith(p))) continue;
-    const m = text.match(b.re);
+    const m = ours.match(b.re);
     if (m) fail(at, `"${m[0]}" is not a word users see${b.instead ? `; say "${b.instead}"` : ''}`);
   }
   if (text.includes('!')) fail(at, 'no exclamation marks');

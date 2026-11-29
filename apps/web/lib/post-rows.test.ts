@@ -39,6 +39,8 @@ describe('the post pane, one row per account', () => {
     const rows = postRows([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed', problem: 'refused' })]);
     expect(rows[1]).toMatchObject({ next: { kind: 'try_again', label: 'Try again on LinkedIn' }, note: 'The Bluesky post will not be posted again.' });
     expect(rows[0]?.note).toBeNull();
+    // The same words again would be refused again: the line says to edit them, and no button sends them unchanged.
+    expect(postRows([post(LINKED, { state: 'failed', problem: 'duplicate' })])[0]?.next).toBeNull();
   });
 
   it('offers it on a post on hold once its account is connected again, but not while it waits for the reconnect', () => {

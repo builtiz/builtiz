@@ -56,10 +56,12 @@ services:
         sync: false
       - key: LINKEDIN_POSTING_CLIENT_SECRET
         sync: false
-      - key: X_POSTING_CLIENT_ID # Builtiz's X app for posting, apart from Sign in with X. With both, and X built, X can be connected
+      - key: X_POSTING_CLIENT_ID # Builtiz's X app for posting, apart from Sign in with X. With both set, X can be connected
         sync: false
       - key: X_POSTING_CLIENT_SECRET
         sync: false
+      - key: X_POST_CAPS # The hosted copy pays X: the link allowance and the daily cap apply (decided 28 Nov 2026)
+        value: "on"
       - key: THREADS_APP_ID # Builtiz's Meta app for Threads. With both, and Threads built, Threads can be connected
         sync: false
       - key: THREADS_APP_SECRET
@@ -91,6 +93,8 @@ services:
         sync: false
       - key: X_POSTING_CLIENT_SECRET
         sync: false
+      - key: X_POST_CAPS # The hosted copy pays X: the link allowance and the daily cap apply (decided 28 Nov 2026)
+        value: "on"
       - key: THREADS_APP_ID # The same values as on the API
         sync: false
       - key: THREADS_APP_SECRET

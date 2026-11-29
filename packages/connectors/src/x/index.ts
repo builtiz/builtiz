@@ -1,3 +1,4 @@
 // Everything the X folder offers outside it. `../index.ts` re-exports this file, so a change here never edits it.
-export { X_DEFAULTS, xConnector, type XConfig } from './connector.js';
+export { classifyXCreate, matchesXText, X_DEFAULTS, X_SCOPES, xConnector, xPostAddress, xScheduleCheck, type XConfig } from './connector.js';
 export { X_RULES } from './rules.js';
+export { X_LINK_WEIGHT, xLinks, xLinkSpans, xWeightedLength } from './count.js';
