@@ -84,6 +84,18 @@ export class SignInEnded extends Error {
   }
 }
 
+/**
+ * Thrown by `refresh` when the network only asked Builtiz to come back later (a limit, a server error) and the
+ * sign-in it has is still good. A renewal ahead of a post then leaves the sign-in as it is, and the post goes with
+ * it. Any other error stops the post, to be tried again.
+ */
+export class RenewalDeferred extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'RenewalDeferred';
+  }
+}
+
 /** What one create call led to. `detail` is the network's own text, kept for support and never shown. */
 export type Outcome =
   | { kind: 'posted'; externalId: string; url: string }
@@ -201,6 +213,12 @@ export interface PostLookup {
   postKey: string;
   text: string;
   sentAfter: Date;
+  /**
+   * When the last try went to the network, where Builtiz knows it. A network that waits a while for a sent post to
+   * show reads that wait from the later of it and `sentAfter` (a post sent an hour late after a limit is still new).
+   * Never a reason to look earlier than `sentAfter`.
+   */
+  triedAt?: Date;
 }
 
 /** Why a network leaves an account out of a post before Schedule. Each has one sentence a person sees. */
@@ -276,6 +294,12 @@ export interface Connection {
   secrets: Secrets;
   /** When the sign-in ends unless the person signs in again. Null when Builtiz renews it (`renewal: 'builtiz'`), unless a renewal names an end (`Renewal`). */
   signInEndsAt: Date | null;
+  /**
+   * Where the network cannot tell at connect whether the sign-in ends (a Threads profile: only a private one's ends,
+   * 90 days on): the end it has if it does. Builtiz writes it only when the account already had an end, found by a
+   * renewal, so a reconnect of a private profile shows its new end at once.
+   */
+  possibleSignInEndsAt?: Date;
   /** The account's own text limit, where it differs from its network's (a Mastodon server's, X Premium's). */
   textMax?: number | null;
 }
@@ -283,7 +307,11 @@ export interface Connection {
 /** What `prepare` built: everything `publish` needs, so the create is one call. */
 export type Prepared = Record<string, unknown>;
 
-export type Found = { externalId: string; url: string };
+/**
+ * A post the network holds. `text`: the words it holds, when they are not the post's (a post that went out before the
+ * person's edit reached it); Builtiz records them, so the screen says the earlier text was posted.
+ */
+export type Found = { externalId: string; url: string; text?: string };
 
 export interface Connector {
   readonly network: Network;

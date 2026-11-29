@@ -1,4 +1,4 @@
-import { connectors as realConnectors, NETWORKS, notBuiltConnector, RULES } from '@builtiz/connectors';
+import { connectors as realConnectors, NETWORKS, notBuiltConnector, RenewalDeferred, RULES } from '@builtiz/connectors';
 import { addressNetworkConnector, FakeConnector, startAddressNetwork, type AddressNetworkStandIn } from '@builtiz/connectors/testing';
 import { accounts, connectStarts, socialAccountSecrets, draftSocialAccounts, heldNetworks, posts, publishAttempts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -727,6 +727,60 @@ describe('the engine, for what the three networks need', () => {
       expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
     });
 
+    it('the quiet renewal skips an account busy elsewhere, and tries it at the next run', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      const busy = await handle.pool.connect();
+      try {
+        await busy.query('begin');
+        await busy.query('select id from social_accounts where id = $1 for update', [row.id]);
+        expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 0, ended: 0 });
+        expect(fake.refreshes).toBe(0);
+      } finally {
+        await busy.query('rollback');
+        busy.release();
+      }
+      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0 });
+    });
+
+    it('the quiet renewal and a refusal of the same account at the same moment never wait on each other in a circle', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      fake.renewalEndsAt = ends;
+      await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      let release!: () => void;
+      let called!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const calling = new Promise<void>((resolve) => (called = resolve));
+      const refresh = fake.refresh.bind(fake);
+      fake.refresh = async () => {
+        called();
+        await held;
+        return refresh();
+      };
+      const sweep = renewQuietSignIns(handle.db, routed);
+      await calling;
+      const refusal = markNeedsReconnecting(handle.db, row.id, 'needs_reconnecting', { keys: readTokenKeys(TEST_TOKEN_KEYS)!, secrets: { pass: 'fake-pass-connect-1' } });
+      release();
+      expect(await sweep).toEqual({ renewed: 1, ended: 0 });
+      expect(await refusal).toBe(false);
+      expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
+    });
+
+    it('a renewal before a post that the connector puts off answers the sign-in as it is; any other failure stops', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      const keys = readTokenKeys(TEST_TOKEN_KEYS)!;
+      // About to end (the fake's "ended" pass), and the network asks Builtiz to wait at the renewal.
+      await handle.db.update(socialAccountSecrets).set({ secrets: keys.encrypt(JSON.stringify({ pass: 'ended' }), `social_account_secrets:${row.id}:secrets`) }).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      fake.refreshFailsOnce = new RenewalDeferred('the network asked Builtiz to wait');
+      expect(await freshSecrets(handle.db, routed, await readRow(row.id))).toEqual({ pass: 'ended' });
+      // Any other failure is not known to leave a usable sign-in: it stops the post, to be tried again.
+      fake.refreshFailsOnce = new Error('something else went wrong');
+      await expect(freshSecrets(handle.db, routed, await readRow(row.id))).rejects.toThrow('something else');
+      // When the network just refused that sign-in, a failed renewal still says so: nothing to post with.
+      fake.refreshFailsOnce = new RenewalDeferred('the network asked Builtiz to wait');
+      await expect(freshSecrets(handle.db, routed, await readRow(row.id), { pass: 'ended' })).rejects.toThrow('wait');
+    });
+
     it('a renewal held up by a slow network never holds up scheduling a post for that account', async () => {
       // The renewal locks the account's row only against changes to the row itself, not against a post that names it.
       const row = await connected(new FakeConnector('exact'));
@@ -884,6 +938,32 @@ describe('the engine, for what the three networks need', () => {
     expect((await read(id)).postKey).toBe('container-1');
     expect(await checkPost(deps, id)).toBe('posted');
     expect(fake.creates).toBe(1);
+  });
+
+  it('a post edited after an earlier try reached the network is never sent again, and is recorded with the words that went out', async () => {
+    const row = await connected(new FakeConnector('exact', { networkKey: true }));
+    fake.next('stored_limited');
+    const id = await newPost(row, 'the earlier words');
+    expect(await publishPost(deps, id)).toBe('limited');
+    // The person edits while it waits (what saving a scheduled post does), and the wait ends.
+    await handle.db.update(posts).set({ text: 'the new words', notBefore: null }).where(eq(posts.id, id));
+    fake.foundAs = 'the earlier words';
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(fake.creates).toBe(1);
+    expect(await read(id)).toMatchObject({ status: 'posted', text: 'the earlier words' });
+  });
+
+  it('a post the network holds under earlier words is recorded with them, and the check is told when it was sent', async () => {
+    const row = await connected(new FakeConnector('exact', { networkKey: true }));
+    fake.next('lost_reply');
+    const id = await newPost(row, 'the new words', new Date(Date.now() - 3_600_000));
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    fake.foundAs = 'the earlier words';
+    expect(await checkPost(deps, id)).toBe('posted');
+    // What went out is what the row says, so the screen says the change was not posted.
+    expect((await read(id)).text).toBe('the earlier words');
+    // The check knows when the send went out (an hour after the post's time here), not only the post's time.
+    expect(Date.now() - fake.lastLookup!.triedAt!.getTime()).toBeLessThan(60_000);
   });
 
   it('a check by words never takes the same words posted by hand before the post\'s time as Builtiz\'s', async () => {

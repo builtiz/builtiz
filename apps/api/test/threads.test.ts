@@ -190,7 +190,7 @@ describe('posting to Threads', () => {
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
     expect(await publishPost(deps, postId)).toBe('posted');
     const [post] = await handle.db.select().from(posts).where(eq(posts.id, postId));
-    expect(post!.postKey).toMatch(/^\d+:[0-9a-f]{12}$/);
+    expect(post!.postKey).toMatch(/^\d+:[0-9a-f]{12}:[0-9a-f]{12}$/);
     expect(post!.url).toMatch(/^https:\/\/www\.threads\.com\/@maya\.builds\/post\//);
     expect(stand.postsOf(MAYA, { containerId: post!.postKey!.split(':')[0]! })).toBe(1);
     expect(stand.posts.at(-1)!.text).toBe('Shipped the Threads connector today 🧵 https://builtiz.com');
@@ -229,6 +229,28 @@ describe('posting to Threads', () => {
     expect(await publishPost(deps, postId)).toBe('posted');
     expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.postKey).toBe(key);
     expect(stand.containerCreates).toBe(containers + 1);
+  });
+
+  it('more than 5 different links is refused at Schedule, with what to do, and Threads is never called', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text: 'https://a0.example https://a1.example https://a2.example https://a3.example https://a4.example https://a5.example' })).body;
+    const containers = stand.containerCreates;
+    const refused = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountId: id }), 400);
+    expect(refused.body.message).toBe('Remove 1 link to post this on Threads. Nothing was scheduled.');
+    expect(stand.containerCreates).toBe(containers);
+  });
+
+  it('an edit that adds a 6th link to a scheduled post is refused at Update post, and the post keeps its words', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'one link https://a0.example');
+    const draftId = (await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.draftId;
+    const draft = expectStatus(await person.agent.get(`/api/drafts/${draftId}`), 200).body;
+    const saved = expectStatus(await person.agent.patch(`/api/drafts/${draftId}`).send({ title: '', text: 'https://a0.example https://a1.example https://a2.example https://a3.example https://a4.example https://a5.example', revision: draft.revision }), 200).body;
+    const refused = expectStatus(await person.agent.post(`/api/posts/${postId}/update`).send({ revision: saved.revision }), 400);
+    expect(refused.body.message).toBe('Remove 1 link to post this on Threads. The post was not changed.');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.text).toBe('one link https://a0.example');
   });
 
   it('a post edited while it waits for a limit goes out once, with the new words', async () => {
@@ -336,6 +358,26 @@ describe('keeping a Threads sign-in alive', () => {
     expect(await endLapsedSignIns(handle.db, networks)).toBeGreaterThanOrEqual(1);
     expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]).toMatchObject({ status: 'needs_reconnecting' });
     expect((await handle.db.select().from(posts).where(eq(posts.id, later)))[0]).toMatchObject({ status: 'on_hold' });
+  });
+
+  it('reconnecting a private profile shows its new end at once; a public one stays with no end', async () => {
+    stand.signInAs(SAM);
+    const person = await api.person();
+    const id = await connectThreads(person);
+    // A renewal found the private profile's end a while ago, and the reminder went out.
+    await handle.db.update(socialAccounts).set({ signInEndsAt: new Date(Date.now() + 3 * DAY), signInReminder: 'week' }).where(eq(socialAccounts.id, id));
+    const { back } = await startAndAllow(person, { socialAccountId: id });
+    expect((await comeBack(person, back)).searchParams.get('connected')).toBe(id);
+    const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    // The person allowed Builtiz again just now: 90 days from now, and the reminder is to come again.
+    expect(row!.signInEndsAt!.getTime() - Date.now()).toBeGreaterThan(89 * DAY);
+    expect(row!.signInReminder).toBeNull();
+    // A public profile reconnected (no end known before) still shows no end.
+    stand.signInAs(MAYA);
+    const other = await connectThreads(person);
+    const again = await startAndAllow(person, { socialAccountId: other });
+    await comeBack(person, again.back);
+    expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, other)))[0]!.signInEndsAt).toBeNull();
   });
 
   it('a public profile: the renewal moves its permission on, so the sign-in shows no end', async () => {

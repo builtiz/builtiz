@@ -11,7 +11,7 @@
  */
 
 import { POST_NOW_SECONDS, type Post, type ScheduleLeftOut } from '@builtiz/contracts';
-import { overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { linksOver, overLimit, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, whenWithCity } from './schedule-times';
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
@@ -70,6 +70,8 @@ const NOTHING_CHANGED = 'Nothing was changed.';
  */
 export function refuseText(text: string, network: PostNetwork = 'test'): string | null {
   if (text.trim() === '') return 'Write something first.';
+  const extra = linksOver(network, text);
+  if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
   const over = overLimit(network, text);
   if (over <= 0) return null;
   // On a social account the sentence names the network, as the API's does.
@@ -210,6 +212,11 @@ function leftReason(account: TargetAccount, draft: { text: string; versions: Sna
   const name = RULES[account.network].name;
   const words = wordsFor(account.network, draft);
   if (words.trim() === '') return typeof draft.versions[account.network as SocialNetwork] === 'string' ? `The ${name} version is empty, so this will not post there.` : WRITE_FIRST;
+  const extra = linksOver(account.network, words);
+  if (extra > 0) {
+    const most = RULES[account.network].links!.max;
+    return `${named ? `${shownName(account)} on ${name}` : name} takes at most ${most} different links, and this has ${most + extra}, so this will not post there.`;
+  }
   const over = overLimit(account.network, words, account.textMax);
   if (over <= 0) return account.leftOut ?? null;
   const characters = over === 1 ? 'character' : 'characters';

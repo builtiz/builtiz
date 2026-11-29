@@ -164,6 +164,8 @@ describe('where a post goes', () => {
     // On a social account the sentence names the network, as the API's does.
     expect(refuseText('a'.repeat(301), 'bluesky')).toBe('Cut 1 character to post this on Bluesky.');
     expect(refuseText('a'.repeat(312), 'bluesky')).toBe('Cut 12 characters to post this on Bluesky.');
+    expect(refuseText('https://a0.example https://a1.example https://a2.example https://a3.example https://a4.example https://a5.example', 'threads')).toBe('Remove 1 link to post this on Threads.');
+    expect(refuseText('https://a0.example https://a1.example https://a2.example https://a3.example https://a4.example https://a5.example https://a6.example', 'threads')).toBe('Remove 2 links to post this on Threads.');
     // A family emoji is 1 character as a person sees it, and several as the test network counts.
     expect(refuseText('👨‍👩‍👧'.repeat(301), 'bluesky')).toBe('Cut 1 character to post this on Bluesky.');
     expect(refuseText('👨‍👩‍👧'.repeat(100), 'bluesky')).toBeNull();

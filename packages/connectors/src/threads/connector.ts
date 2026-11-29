@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   ConnectRefused,
   HttpFailure,
+  RenewalDeferred,
   SignInEnded,
   type BaseContext,
   type CallContext,
@@ -14,17 +15,18 @@ import {
   type Secrets,
 } from '../contract.js';
 import { overLimit } from '../rules.js';
-import { THREADS_LINK_MAX, THREADS_RULES } from './rules.js';
+import { THREADS_LINK_MAX, THREADS_RULES, threadsLinks } from './rules.js';
 
 /**
  * Threads, posting to a person's own profile through Builtiz's Meta app, read 25 Nov 2026 from Meta's Threads pages
  * (get access tokens, long-lived tokens, debug token, posts, publishing reference, troubleshooting, overview).
  * Until Meta's review passes, only the app's Threads testers can connect.
  *
- * A post is two calls: a container with the words, then the publish of that container. The container's id, with a mark
- * of its words, is the post's key, saved before the publish, so a lost reply is settled exactly by the container's own
- * status (`PUBLISHED` or not). A container that is still good is used again for the next try with the same words; a
- * published one is never replaced, so a container published late can never become a second post.
+ * A post is two calls: a container with the words, then the publish of that container. The container's id, with two
+ * marks of its words (exactly as sent, and as Threads may keep them), is the post's key, saved before the publish, so a
+ * lost reply is settled exactly by the container's own status (`PUBLISHED` or not). A container that is still good is
+ * used again for the next try only with the very same words; a published one is never replaced, so a container
+ * published late can never become a second post.
  *
  * Every call carries the token in its query or its form, as Meta documents: no answer, `detail` or log line here
  * ever holds a URL, so a token never leaves this file.
@@ -52,6 +54,8 @@ const RENEW_WHEN_LEFT_MS = 7 * DAY_MS;
 const RENEWABLE_AFTER_MS = DAY_MS;
 /** A permission end a renewal moved by more than this was moved on (a public profile); a private one stays put. */
 const GRANT_MOVED_MS = 3_600_000;
+/** A call that got no answer from the other side (as the HTTP client words it), unlike one Builtiz refused to make. */
+const NO_ANSWER = /no reply within|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up/i;
 /** How long a published container's post may be missing from the person's list before the profile stands in. */
 const UNLISTED_GIVE_UP_MS = 10 * 60_000;
 /** What Threads says a long-lived token lasts when its answer does not say: 60 days. */
@@ -65,17 +69,21 @@ const CLOCK_SLACK_S = 60;
 
 /** A container's or a post's id at Threads: digits only, never one of Builtiz's own keys. */
 const isThreadsId = (value: unknown): value is string => typeof value === 'string' && /^\d{1,30}$/.test(value);
-/** A short mark of the words a container was made with: it is kept in the post's key beside the container's id. */
-const wordsMark = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12);
+/** A short mark of words: 12 letters of their SHA-256. */
+const markOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12);
 /**
- * The post's key: the container's id, and the mark of its words (`<id>:<mark>`). A key with no mark (an id alone) is
- * still read: its words are unknown, so its container is never used again.
+ * The post's key: the container's id, a mark of the words exactly as sent, and a mark of them as Threads may keep
+ * them (`<id>:<exact>:<kept>`). A container is used again only for the very same words, line breaks and spaces
+ * included; a post found under earlier words is matched by the kept mark. A key with no marks (an id alone) is still
+ * read: its words are unknown, so its container is never used again.
  */
-const keyOf = (containerId: string, text: string) => `${containerId}:${wordsMark(text)}`;
-function containerOf(postKey: string | undefined): { id: string; mark?: string } | undefined {
-  const [id, mark, ...rest] = (postKey ?? '').split(':');
-  if (!isThreadsId(id) || rest.length > 0 || (mark !== undefined && !/^[0-9a-f]{12}$/.test(mark))) return undefined;
-  return mark === undefined ? { id } : { id, mark };
+const keyOf = (containerId: string, text: string) => `${containerId}:${markOf(text)}:${markOf(keptAs(text))}`;
+function containerOf(postKey: string | undefined): { id: string; exact?: string; kept?: string } | undefined {
+  const [id, exact, kept, ...rest] = (postKey ?? '').split(':');
+  const mark = (value: string | undefined) => value === undefined || /^[0-9a-f]{12}$/.test(value);
+  if (!isThreadsId(id) || rest.length > 0 || !mark(exact) || !mark(kept)) return undefined;
+  // `<id>:<mark>`, written before the second mark: its mark is of the exact words.
+  return exact === undefined ? { id } : kept === undefined ? { id, exact } : { id, exact, kept };
 }
 
 function json(answer: HttpAnswer): Record<string, unknown> {
@@ -145,13 +153,12 @@ export function classifyThreadsAnswer(answer: HttpAnswer, step: 'container' | 'p
   return { kind: 'rejected', problem: 'refused', detail: text };
 }
 
-/** The different links in a text, as Threads counts them: "All unique URLs found in the text field". */
-export function threadsLinks(text: string): number {
-  return new Set(text.match(/\bhttps?:\/\/[^\s<>"]+/gi)?.map((link) => link.replace(/[).,!?;:'"\]]+$/, '')) ?? []).size;
-}
 
-/** Words as Threads keeps them, for matching a post found in the list to the one Builtiz sent. */
-const sameWords = (a: string, b: string) => a.normalize('NFC').replace(/\s+/g, ' ').trim() === b.normalize('NFC').replace(/\s+/g, ' ').trim();
+/** Words as Threads may keep them (one form of each letter, runs of space as one), for matching a post Builtiz sent. */
+function keptAs(text: string): string {
+  return text.normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+const sameWords = (a: string, b: string) => keptAs(a) === keptAs(b);
 
 type Status = 'IN_PROGRESS' | 'FINISHED' | 'PUBLISHED' | 'ERROR' | 'EXPIRED';
 
@@ -292,8 +299,10 @@ export function threadsConnector(config: ThreadsConfig): Connector {
           ...(facts?.grantEndsAt ? { grantEndsAt: String(facts.grantEndsAt) } : {}),
         },
         // Builtiz renews the token itself. A private profile's permission still ends after 90 days; Threads does not say
-        // which profiles are private, so the end is known at the first renewal, which writes it (see `refresh`).
+        // which profiles are private, so the end is known at the first renewal, which writes it (see `refresh`). A
+        // reconnect of a profile already known to end shows its new end at once.
         signInEndsAt: null,
+        ...(facts?.grantEndsAt ? { possibleSignInEndsAt: new Date(facts.grantEndsAt) } : {}),
       };
     },
 
@@ -312,12 +321,20 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       const grantEndsAt = Number(secrets.grantEndsAt);
       // Threads renews a token only once it is a day old. A younger one is still good for weeks: keep it.
       if (Number.isFinite(issuedAt) && now - issuedAt < RENEWABLE_AFTER_MS) return secrets;
-      const answer = await ctx.http.request({
-        method: 'GET',
-        url: api('/refresh_access_token', { grant_type: 'th_refresh_token', access_token: secrets.accessToken ?? '' }),
-        timeoutMs: CALL_TIMEOUT_MS,
-        maxBytes: 100_000,
-      });
+      let answer: HttpAnswer;
+      try {
+        answer = await ctx.http.request({
+          method: 'GET',
+          url: api('/refresh_access_token', { grant_type: 'th_refresh_token', access_token: secrets.accessToken ?? '' }),
+          timeoutMs: CALL_TIMEOUT_MS,
+          maxBytes: 100_000,
+        });
+      } catch (error) {
+        // No answer from Threads (a timeout, a cut connection): the token Builtiz has still works until its own end.
+        // A call Builtiz refused to make (its own setup) or any other fault is not Threads asking to wait.
+        if (error instanceof HttpFailure && (error.sent || NO_ANSWER.test(error.message))) throw new RenewalDeferred(`renewal ${failure(error)}`);
+        throw error;
+      }
       const body = json(answer);
       if (answer.status === 200 && typeof body.access_token === 'string' && body.access_token !== '') {
         const seconds = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : LONG_LIVED_SECONDS;
@@ -338,9 +355,13 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         return { secrets: renewed, signInEndsAt: moved ? null : new Date(facts.grantEndsAt) };
       }
       const { code } = refusal(answer);
-      // Only a refused token or a missing permission ends the sign-in; a limit, a server error or anything else is
-      // tried again at the next renewal.
+      // Only a refused token or a missing permission ends the sign-in. A limit or a server error is "renew later"; any
+      // other refusal stops the post, to be tried again, and ends nothing.
       if (code === 190 || code === 10 || (code !== undefined && code >= 200 && code <= 299)) throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
+      // A limit or a server error: the token Builtiz has still works until its own end (checked above), unless a
+      // private profile's permission ended meanwhile; then Threads refuses the post before writing, and it waits.
+      const limited = answer.status === 429 || code === 4 || code === 17 || code === 32 || code === 613;
+      if (limited || answer.status >= 500 || code === 1 || code === 2) throw new RenewalDeferred(`renewal ${detail(answer)}`);
       throw new Error(`renewal ${detail(answer)}`);
     },
 
@@ -363,7 +384,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
           return { kind: 'not_sent', detail: `the earlier container could not be read: ${failure(error)}` };
         }
         if ('kind' in earlier) return earlier.kind === 'auth' ? { prepared: carry(earlier, ctx.secrets.accessToken) } : earlier;
-        const sameWords = before.mark === wordsMark(content.text);
+        const sameWords = before.exact === markOf(content.text);
         if ((earlier.status === 'FINISHED' || earlier.status === 'IN_PROGRESS') && sameWords) return { prepared: { containerId: before.id }, postKey: postKey! };
         // Published already: the engine's check settles it, nothing is sent.
         if (earlier.status === 'PUBLISHED') return { kind: 'unknown', detail: 'the earlier container is already published' };
@@ -451,11 +472,11 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       return outcome;
     },
 
-    async findPost(ctx, { postKey, text, sentAfter }) {
-      // Builtiz's own key: no container was made under it, so nothing was published.
+    async findPost(ctx, { postKey, text, sentAfter, triedAt }) {
       const container = containerOf(postKey);
       // A key that starts like a container's but does not read as one was never written by Builtiz: never "absent".
       if (!container && /^\d/.test(postKey)) throw new Error('the post key does not read as a container');
+      // Builtiz's own key: no container was made under it, so nothing was published.
       if (!container) return 'absent';
       const read = await statusOf(ctx, container.id);
       if ('kind' in read) {
@@ -466,10 +487,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       // Gone: Threads no longer has the container, so it cannot say whether it was published. Tried again later.
       if (read.status === 'GONE') throw new Error('the container is no longer at Threads');
       if (read.status !== 'PUBLISHED') return 'absent';
-      // Published with words the person changed afterwards (a lost answer, then an edit): it is out, under the old
-      // words, which Builtiz no longer has to look for. The profile stands in for its address.
-      if (container.mark !== undefined && container.mark !== wordsMark(text)) return { externalId: container.id, url: profileOf(ctx) };
-      // Published. The status names no post, so the post is found among the person's newest, by its words.
+      // Published. The status names no post, so the post is found among the person's newest: by its words, or, when
+      // the person changed them after this container was made, by the mark of the words the container holds.
       const answer = await ctx.http.request({
         method: 'GET',
         url: api(`/v1.0/${ctx.secrets.userId ?? 'me'}/threads`, {
@@ -483,13 +502,18 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       });
       if (answer.status !== 200) throw new Error(`the posts list ${detail(answer)}`);
       const data = Array.isArray(json(answer).data) ? (json(answer).data as Array<Record<string, unknown>>) : [];
-      const match = data.find((post) => isThreadsId(post.id) && typeof post.text === 'string' && sameWords(post.text, text));
+      const edited = container.exact !== undefined && container.exact !== markOf(text);
+      const match = data.find((post) => isThreadsId(post.id) && typeof post.text === 'string' && (edited ? (container.kept !== undefined ? markOf(keptAs(post.text)) === container.kept : markOf(post.text) === container.exact || markOf(keptAs(post.text)) === container.exact) : sameWords(post.text, text)));
+      if (match) {
+        const url = typeof match.permalink === 'string' && match.permalink.startsWith('https://') ? match.permalink : profileOf(ctx);
+        return { externalId: match.id as string, url, ...(edited ? { text: match.text as string } : {}) };
+      }
       // Published but not yet listed: thrown, so the check is tried again later, never answered "absent". The status
-      // already proves it is out, so after 10 minutes (deleted or changed on Threads) the profile stands in.
-      if (!match && ctx.now().getTime() - sentAfter.getTime() > UNLISTED_GIVE_UP_MS) return { externalId: container.id, url: profileOf(ctx) };
-      if (!match) throw new Error('the container is published, but its post is not in the list yet');
-      const url = typeof match.permalink === 'string' && match.permalink.startsWith('https://') ? match.permalink : profileOf(ctx);
-      return { externalId: match.id as string, url };
+      // already proves it is out, so 10 minutes after the last send (deleted or changed on Threads) the profile
+      // stands in.
+      const since = Math.max(sentAfter.getTime(), triedAt?.getTime() ?? 0);
+      if (ctx.now().getTime() - since > UNLISTED_GIVE_UP_MS) return { externalId: container.id, url: profileOf(ctx) };
+      throw new Error('the container is published, but its post is not in the list yet');
     },
   };
 

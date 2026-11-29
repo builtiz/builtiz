@@ -5,6 +5,7 @@ import {
   countText,
   HttpFailure,
   overLimit,
+  RenewalDeferred,
   renewalOf,
   RULES,
   SignInEnded,
@@ -181,7 +182,7 @@ describe('the Threads connector, against a stand-in Threads', () => {
     stand.tokenAgeMs = 0;
     stand.debugTokenDown = false;
     stand.noGrantEnd = false;
-    stand.limitNextRefresh = false;
+    stand.nextRefresh = undefined;
     stand.statusDown = false;
     stand.invalidDebug = false;
     stand.containerReadyMs = 0;
@@ -237,7 +238,7 @@ describe('the Threads connector, against a stand-in Threads', () => {
     const { outcome, key } = await send(connection, 'shipping day 😀');
     expect(outcome).toMatchObject({ kind: 'posted' });
     if (outcome.kind !== 'posted') return;
-    expect(key).toMatch(/^\d+:[0-9a-f]{12}$/);
+    expect(key).toMatch(/^\d+:[0-9a-f]{12}:[0-9a-f]{12}$/);
     expect(outcome.url).toMatch(/^https:\/\/www\.threads\.com\/@maya\.builds\/post\//);
     expect(stand.postsOf('17841400000000001', { containerId: key!.split(':')[0]! })).toBe(1);
     expect(stand.creates).toBeGreaterThan(0);
@@ -290,6 +291,32 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(await connector.prepare(ctx, { text: 'tried twice' }, undefined, third.postKey)).toMatchObject({ kind: 'unknown' });
   });
 
+  it('reads a key written before the second mark (`<id>:<mark>`): a published container is never replaced, the same words reuse theirs', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const first = await connector.prepare(ctx, { text: 'from before' }, undefined, connector.newPostKey());
+    if ('kind' in first) throw new Error('not prepared');
+    const [id, exact] = first.postKey!.split(':');
+    const legacy = `${id}:${exact}`;
+    const containers = stand.containerCreates;
+    expect(await connector.prepare(ctx, { text: 'from before' }, undefined, legacy)).toMatchObject({ postKey: legacy });
+    stand.containers.get(id!)!.status = 'PUBLISHED';
+    expect(await connector.prepare(ctx, { text: 'from before, edited' }, undefined, legacy)).toMatchObject({ kind: 'unknown' });
+    expect(stand.containerCreates).toBe(containers);
+  });
+
+  it('an edit of only line breaks or spaces still gets a container of its own: the layout is the person\'s', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const first = await connector.prepare(ctx, { text: 'Line one\n\nLine two' }, undefined, connector.newPostKey());
+    if ('kind' in first) throw new Error('not prepared');
+    const containers = stand.containerCreates;
+    const edited = await connector.prepare(ctx, { text: 'Line one Line two' }, undefined, first.postKey);
+    if ('kind' in edited) throw new Error('not prepared');
+    expect(edited.postKey).not.toBe(first.postKey);
+    expect(stand.containerCreates).toBe(containers + 1);
+  });
+
   it('a container made for words the person has since changed is never published: the new words get their own', async () => {
     const connection = await connect();
     const ctx = ctxOf(connection);
@@ -337,7 +364,7 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(await connector.prepare(bare, { text: 'x' }, undefined, '18000000000000001')).toMatchObject({ kind: 'not_sent' });
     // A container that is gone gets a new one on the next try.
     const fresh = await connector.prepare(ctx, { text: 'after a gone container' }, undefined, '99999999999');
-    expect(fresh).toMatchObject({ postKey: expect.stringMatching(/^\d+:[0-9a-f]{12}$/) });
+    expect(fresh).toMatchObject({ postKey: expect.stringMatching(/^\d+:[0-9a-f]{12}:[0-9a-f]{12}$/) });
     expect(fresh).not.toMatchObject({ postKey: '99999999999' });
   });
 
@@ -430,15 +457,28 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(kept.secrets.grantEndsAt).toBe(stale.grantEndsAt);
   });
 
-  it('a renewal refused for a limit is tried again later, never the end of the sign-in', async () => {
+  it('a renewal put off by Threads (a limit, a server error, no answer) is "renew later"; any other refusal is not', async () => {
     stand.tokenAgeMs = 2 * DAY;
     clock = Date.now() - 2 * DAY;
     const connection = await connect();
     clock = Date.now();
-    stand.limitNextRefresh = true;
-    const limited = connector.refresh(connection.account, connection.secrets, base());
-    await expect(limited).rejects.toThrow();
-    await expect(limited).rejects.not.toBeInstanceOf(SignInEnded);
+    // Said as "renew later": the token Builtiz has still works until its own end, so a post goes with it.
+    for (const [status, code] of [[400, 4], [429, 17], [500, 2], [503, 1]] as const) {
+      stand.nextRefresh = { status, code };
+      await expect(connector.refresh(connection.account, connection.secrets, base()), `${status} ${code}`).rejects.toBeInstanceOf(RenewalDeferred);
+    }
+    // A refusal that is neither a limit, a server error nor the sign-in's end: stops the post, to be tried again.
+    stand.nextRefresh = { status: 400, code: 100 };
+    const other = connector.refresh(connection.account, connection.secrets, base());
+    await expect(other).rejects.toThrow();
+    await expect(other).rejects.not.toBeInstanceOf(RenewalDeferred);
+    await expect(other).rejects.not.toBeInstanceOf(SignInEnded);
+    // No answer at all (a timeout): renew later too.
+    const silent = { ...base(), http: { request: async () => { throw new HttpFailure(false, 'timed out'); } } };
+    await expect(connector.refresh(connection.account, connection.secrets, silent)).rejects.toBeInstanceOf(RenewalDeferred);
+    // A call Builtiz's own client refused to make (its setup) is not Threads asking to wait.
+    const refused = { ...base(), http: { request: async () => { throw new HttpFailure(false, 'only https addresses are called'); } } };
+    await expect(connector.refresh(connection.account, connection.secrets, refused)).rejects.not.toBeInstanceOf(RenewalDeferred);
   });
 
   it('a renewal whose facts do not read cleanly leaves the end date as it was', async () => {
@@ -496,6 +536,31 @@ describe('the Threads connector, against a stand-in Threads', () => {
     stand.posts.splice(stand.posts.findIndex((post) => post.text === 'never listed'), 1);
     await expect(connector.findPost(ctx, { postKey: key!, text: 'never listed', sentAfter: new Date(Date.now() - 60_000) })).rejects.toThrow(/not in the list/);
     expect(await connector.findPost(ctx, { postKey: key!, text: 'never listed', sentAfter: new Date(Date.now() - 11 * 60_000) })).toMatchObject({ url: 'https://www.threads.com/@maya.builds' });
+  });
+
+  it('a published container whose words were changed afterwards is found under its own words, with its address', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const { key } = await send(connection, 'the words that went out');
+    const found = await connector.findPost(ctx, { postKey: key!, text: 'the words after an edit', sentAfter: new Date(Date.now() - 60_000) });
+    expect(found).toMatchObject({ text: 'the words that went out', url: expect.stringContaining('/post/') });
+  });
+
+  it('finds the earlier words though Threads kept them a little differently (a trailing line, a spacing)', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const { key } = await send(connection, 'sent  with spaces\n');
+    stand.posts.find((post) => post.text === 'sent  with spaces\n')!.text = 'sent with spaces';
+    expect(await connector.findPost(ctx, { postKey: key!, text: 'after an edit', sentAfter: new Date(Date.now() - 60_000) })).toMatchObject({ text: 'sent with spaces' });
+  });
+
+  it('waits 10 minutes from the last send, not from the post\'s time, before the profile stands in', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const { key } = await send(connection, 'sent late');
+    stand.posts.splice(stand.posts.findIndex((post) => post.text === 'sent late'), 1);
+    // Due an hour ago, sent a minute ago (after a limit): still waiting for the list.
+    await expect(connector.findPost(ctx, { postKey: key!, text: 'sent late', sentAfter: new Date(Date.now() - 3_600_000), triedAt: new Date(Date.now() - 60_000) })).rejects.toThrow(/not in the list/);
   });
 
   it('a refused publish whose container cannot be read again is unclear, never failed', async () => {

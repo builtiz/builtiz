@@ -1,5 +1,6 @@
 import {
   ConnectRefused,
+  RenewalDeferred,
   renewalOf,
   RULES,
   SignInEnded,
@@ -130,13 +131,19 @@ export async function saveConnection(
       signInReminder: null,
       textMax,
     };
+    // An account whose sign-in was found to end (a private Threads profile) keeps an end, the new one; otherwise as said.
+    const possible = signInEndsAt === null && connection.possibleSignInEndsAt ? connection.possibleSignInEndsAt.toISOString() : null;
     const [row] = await tx
       .insert(socialAccounts)
       .values({ accountId, network, networkAccountId: account.networkAccountId, ...values })
       .onConflictDoUpdate({
         target: [socialAccounts.accountId, socialAccounts.network, socialAccounts.networkAccountId],
         // "Connected since" starts again only when the account was disconnected in between.
-        set: { ...values, connectedAt: sql`case when ${socialAccounts.status} = 'disconnected' then now() else ${socialAccounts.connectedAt} end` },
+        set: {
+          ...values,
+          ...(possible ? { signInEndsAt: sql`case when ${socialAccounts.signInEndsAt} is not null then ${possible}::timestamptz else null end` } : {}),
+          connectedAt: sql`case when ${socialAccounts.status} = 'disconnected' then now() else ${socialAccounts.connectedAt} end`,
+        },
       })
       .returning();
     if (!row) throw new Error('The social account could not be saved.');
@@ -302,7 +309,8 @@ async function storeRenewal(tx: TxDatabase, keys: TokenKeys, socialAccountId: st
  * The account's sign-in, renewed first when it is about to end (or when `after` names a pass the network
  * just refused as ended). One renewal at a time per account: the rows are locked, read again, renewed and
  * saved before anyone uses it, so a pass that the network replaced is never lost to a race.
- * Throws `SignInEnded` when the network refuses the renewal for good; answers undefined when no sign-in is stored.
+ * Throws `SignInEnded` when the network refuses the renewal for good; answers undefined when no sign-in is stored. A
+ * renewal ahead of time that the connector puts off (`RenewalDeferred`) answers the sign-in as it is, which still works.
  */
 export async function freshSecrets(db: Database, networks: Networks, row: SocialAccountRow, after?: Secrets): Promise<Secrets | undefined> {
   const { keys } = networks;
@@ -322,7 +330,21 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
     if (refusedIsStale) return secrets;
     if (after === undefined && !connector.needsRefresh(secrets, networks.base.now())) return secrets;
-    return storeRenewal(tx, keys, row.id, await connector.refresh(asNetworkAccount(row), secrets, await contextFor(db, networks, row)));
+    const ctx = await contextFor(db, networks, row);
+    let answer;
+    try {
+      answer = await connector.refresh(asNetworkAccount(row), secrets, ctx);
+    } catch (error) {
+      // Renewed ahead of time and the connector says the network only asked to wait while the sign-in still works
+      // (`RenewalDeferred`): the post goes with it, and the renewal is tried again next time. Anything else, or a
+      // renewal because the network just refused this sign-in, is said.
+      if (after === undefined && error instanceof RenewalDeferred) {
+        console.error(`[renew] ${row.id} put off: ${error.message}`);
+        return secrets;
+      }
+      throw error;
+    }
+    return storeRenewal(tx, keys, row.id, answer);
   });
 }
 

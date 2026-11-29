@@ -6,7 +6,7 @@
  */
 
 import { NETWORKS, overLimit, RULES, countText, type Network } from '@builtiz/connectors/rules';
-import { LINKEDIN_FOLD, previewOf } from './network-words';
+import { countNoteOf, LINKEDIN_FOLD, previewOf } from './network-words';
 import { markedParts } from './posted-text';
 import { HOSTED_NETWORKS } from './site-claims';
 
@@ -58,6 +58,8 @@ export type NoteTone = 'fits' | 'folds' | 'over';
 export interface DemoNote {
   words: string;
   tone: NoteTone;
+  /** Why the count drops faster than the typing (an emoji on Threads), said under the card. */
+  note?: string;
 }
 
 const number = (value: number) => value.toLocaleString('en-US');
@@ -71,9 +73,11 @@ const characters = (count: number) => `${number(count)} ${count === 1 ? 'charact
 export function demoNote(network: Network, text: string): DemoNote {
   const name = RULES[network].name;
   const over = overLimit(network, text);
-  if (over > 0) return { words: `${name} · ${characters(over)} over`, tone: 'over' };
-  if (previewOf(network, text).folded) return { words: `${name} · folds after about ${characters(LINKEDIN_FOLD)}`, tone: 'folds' };
-  return { words: `${name} · ${characters(RULES[network].text.max - countText(network, text))} left`, tone: 'fits' };
+  const why = countNoteOf(network, text);
+  const reason = why ? { note: why } : {};
+  if (over > 0) return { words: `${name} · ${characters(over)} over`, tone: 'over', ...reason };
+  if (previewOf(network, text).folded) return { words: `${name} · folds after about ${characters(LINKEDIN_FOLD)}`, tone: 'folds', ...reason };
+  return { words: `${name} · ${characters(RULES[network].text.max - countText(network, text))} left`, tone: 'fits', ...reason };
 }
 
 /** How far past a network's limit a card draws the words: enough to show the cut, never a page of struck text. */
@@ -84,9 +88,19 @@ export const SHOWN_PAST_LIMIT = 120;
  * typed. The note above the card still counts every character.
  */
 export function demoWords(network: Network, text: string): string {
-  const parts = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
   const most = RULES[network].text.max + SHOWN_PAST_LIMIT;
-  return parts.length <= most ? text : `${parts.slice(0, most).join('')}…`;
+  if (countText(network, text) <= most) return text;
+  // Counted the network's way, one character at a time as people see them (an emoji weighs 4 on Threads), so the
+  // struck run is never longer than the limit and a little more.
+  const parts = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
+  let used = 0;
+  let shown = 0;
+  for (; shown < parts.length; shown += 1) {
+    const weight = countText(network, parts[shown]!);
+    if (used + weight > most) break;
+    used += weight;
+  }
+  return `${parts.slice(0, shown).join('')}…`;
 }
 
 /**
@@ -116,7 +130,7 @@ export function demoCountLine(text: string): string {
 
 /** Said to screen readers when typing stops: each network's note, in one sentence. */
 export function demoSummary(text: string): string {
-  return `${demoNetworks()
-    .map((one) => demoNote(one.network, text).words.replace(' · ', ': '))
-    .join('. ')}.`;
+  const notes = demoNetworks().map((one) => demoNote(one.network, text));
+  const whys = [...new Set(notes.flatMap((note) => (note.note ? [note.note] : [])))];
+  return [`${notes.map((note) => note.words.replace(' · ', ': ')).join('. ')}.`, ...whys].join(' ');
 }

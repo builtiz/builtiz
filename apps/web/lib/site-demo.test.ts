@@ -40,7 +40,9 @@ describe('demoNetworks', () => {
   it('shows Threads as built, not open yet, counting an emoji as its bytes', () => {
     expect(demoNetworks().find((one) => one.network === 'threads')).toEqual({ network: 'threads', name: 'Threads', soon: true });
     expect(demoNote('threads', SAMPLE_POST)).toEqual({ words: 'Threads · 197 characters left', tone: 'fits' });
-    expect(demoNote('threads', '👩‍💻')).toEqual({ words: 'Threads · 489 characters left', tone: 'fits' });
+    // An emoji weighs more on Threads: the card says why its count drops faster.
+    expect(demoNote('threads', 'नमस्ते').note).toBeUndefined();
+    expect(demoNote('threads', '👩‍💻')).toEqual({ words: 'Threads · 489 characters left', tone: 'fits', note: 'On Threads, an emoji counts as more than 1 character.' });
   });
 
   it('has a sample account for every network it shows', () => {
@@ -101,6 +103,11 @@ describe('demoWords', () => {
     const long = 'a'.repeat(300 + SHOWN_PAST_LIMIT + 50);
     expect(demoWords('bluesky', long)).toBe(`${'a'.repeat(300 + SHOWN_PAST_LIMIT)}…`);
     expect(demoWords('linkedin', long)).toBe(long);
+  });
+
+  it('stops a little past the limit as the network counts: on Threads an emoji weighs 4, so fewer are drawn', () => {
+    // 500 + 120 counted the Threads way is 155 emoji, not 620.
+    expect(demoWords('threads', '😀'.repeat(400))).toBe(`${'😀'.repeat(155)}…`);
   });
 
   it('never splits what people see as one character', () => {

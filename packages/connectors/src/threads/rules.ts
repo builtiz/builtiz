@@ -22,6 +22,8 @@ const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.
 const encoder = new TextEncoder();
 /** A grapheme that shows as an emoji: a pictograph, a flag's letters, a keycap, or one asked to show as emoji. */
 const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3\ufe0f]/u;
+/** What people see as an emoji (™ and © count more too, but are not called emoji): for the note on the count. */
+const SHOWN_AS_EMOJI = /[\p{Emoji_Presentation}\p{Regional_Indicator}\u20e3\ufe0f]/u;
 /** A code point that belongs to an emoji: one above, a skin tone, or the joiner between people. */
 const EMOJI_PART = /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\u20e3\ufe0f]/u;
 
@@ -42,10 +44,16 @@ export function threadsCount(text: string, by: Intl.Segmenter | null = segmenter
   return total;
 }
 
+/** The different links in a text, as Threads counts them: "All unique URLs found in the text field". */
+export function threadsLinks(text: string): number {
+  return new Set(text.match(/\bhttps?:\/\/[^\s<>"]+/gi)?.map((link) => link.replace(/[).,!?;:'"\]]+$/, '')) ?? []).size;
+}
+
 export const THREADS_RULES: NetworkRules = {
   name: 'Threads',
-  text: { max: THREADS_TEXT_MAX, count: threadsCount },
+  text: { max: THREADS_TEXT_MAX, count: threadsCount, countNote: { words: 'On Threads, an emoji counts as more than 1 character.', when: (text) => SHOWN_AS_EMOJI.test(text) } },
   linkPreview: 'network',
+  links: { max: THREADS_LINK_MAX, count: threadsLinks },
   check: 'exact',
   signIn: 'network-page',
   renewal: 'builtiz',
