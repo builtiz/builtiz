@@ -23,6 +23,7 @@ As of 28 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 2026-11-28 | Nothing new to use yet: a network Builtiz renews quietly can now say when its sign-in still ends (a private Threads profile's 90 days), so the person gets the week-ahead reminder and the end on time, as on LinkedIn; Threads uses it in its own pull request. A renewal waiting on a slow network no longer holds up scheduling a post for that account. | #47 |
 | 2026-11-28 | See Mastodon listed as live on the landing page: the live check passed on mastodon.social with the brand account (one direct post, the same key answered with the same post, read back by its words, deleted). | #49 |
 | 2026-11-28 | Connect a Mastodon account on any server by typing its address, and post to it once. The privacy policy and the deletion page cover Mastodon (what Builtiz keeps and reads, and how to remove Builtiz there). Built and checked against a stand-in; reviewed (a post that mentions someone on its own server is now found after a lost reply; the line before leaving says why Builtiz reads posts). The check against a real server passed the same day (#49). | #45 |
 | 2026-11-27 | Nothing new to use: the worker refuses to start when its `DATABASE_URL` is the transaction pooler (port 6543), with a sentence that says to give it the direct connection, never printing the address. On 20 Nov the hosted worker and API were found with each other's addresses. | #28 |
@@ -43,7 +44,7 @@ In this order, one pull request at a time on shared files (Chintan, 26 Nov; pric
 
 1. **X, Mastodon and Threads,** in parallel, each in its own session (`docs/connectors.md`, "The shared base"; the hand-over notes; `docs/parallel-sessions.md`).
    - Each adds itself to `BUILT_NOT_OPEN` on the landing page once built.
-   - The two X-only rail flaws (Register, 26 Nov) are fixed in #43; Mastodon and Threads build on it. Threads first needs #47 (a renewal may carry its end date).
+   - The two X-only rail flaws (Register, 26 Nov) are fixed in #43; Mastodon and Threads build on it.
    - Mastodon is live (28 Nov). Left from its reviews:
      - Base changes: a `scopes` column on `server_apps` with any new scope; register again when a server answers `invalid_client` (an app deleted there); the landing demo drawing each network's own preview; `disconnectTip` saying Disconnect revokes Mastodon's sign-in; `previewOf` cutting by a network's own count; the F5 line on reconnect, untrue for Mastodon.
 2. **Then, one pull request each:** Results, then a small AI drafting (a draft from a link, changelog or commit, shaped for each network).

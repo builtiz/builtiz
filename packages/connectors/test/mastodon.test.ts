@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HttpFailure, type BaseContext, type CallContext, type Http, type HttpAnswer } from '../src/contract.js';
+import { HttpFailure, renewalOf, type BaseContext, type CallContext, type Http, type HttpAnswer } from '../src/contract.js';
 import { countMastodon, MASTODON_SCOPES, mastodonConnector, mastodonOutcome, overLimit, plainWords, RULES } from '../src/index.js';
 import { mastodonContent, startMastodonStandIn, type MastodonStandIn } from '../src/testing/index.js';
 
@@ -331,7 +331,7 @@ describe('posting once', () => {
 
   it('checks a sign-in with the server, and says when it was removed', async () => {
     const { connector, ctx } = await signedIn(stand, '@maya@mastodon.social');
-    const checked = await connector.refresh(ctx.account, ctx.secrets, ctx);
+    const { secrets: checked } = renewalOf(await connector.refresh(ctx.account, ctx.secrets, ctx));
     expect(checked.token).toBe(ctx.secrets.token);
     expect(checked.checkedAt).toBeTruthy();
     stand.revokeAll();

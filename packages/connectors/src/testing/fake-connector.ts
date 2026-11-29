@@ -35,6 +35,8 @@ export class FakeConnector implements Connector {
   refreshes = 0;
   prepares = 0;
   signedIn = true;
+  /** When set, a renewal also says when the sign-in now ends (null: no end), as Threads does for a private profile. */
+  renewalEndsAt: Date | null | undefined = undefined;
   /** Each connect gives a new pass, as a real network does. */
   connects = 0;
   private readonly script: FakeCreate[] = [];
@@ -92,7 +94,8 @@ export class FakeConnector implements Connector {
   async refresh() {
     this.refreshes += 1;
     if (!this.signedIn) throw new SignInEnded('needs_reconnecting', 'fake refresh refused');
-    return { pass: `fake-pass-${this.refreshes + 1}` };
+    const secrets = { pass: `fake-pass-${this.refreshes + 1}` };
+    return this.renewalEndsAt === undefined ? secrets : { secrets, signInEndsAt: this.renewalEndsAt };
   }
 
   async signOut() {}
