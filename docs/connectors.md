@@ -167,7 +167,12 @@ LinkedIn's own tests (`apps/api/test/linkedin.test.ts`, `packages/connectors/tes
 
 Bluesky's own tests (`apps/api/test/social-accounts.test.ts`, `packages/connectors/test/rules.test.ts`): each row of its error map, counting in six scripts, links, mentions and hashtags by byte, the link preview, a used key, and that no app password or pass is in a log line or stored unencrypted.
 
-**Not proven here:** anything against Bluesky's real servers. `pnpm --filter @builtiz/api run bluesky-live-check` runs the same connector against a real account (post with a key, read it back, send the same key again, renew, delete) and prints pass or fail per step; its result is recorded here when it has been run. No automatic second send is switched on before it.
+**Against real Bluesky** (29 Nov 2026, the hosted API, the brand account): `pnpm --filter @builtiz/api run bluesky-live-check` runs the same connector against a real account (post with a key, read it back, send the same key again, renew, delete) and prints pass or fail per step. Every step passed. What real Bluesky answered:
+
+- **A used key:** `500 InternalServerError`, with no words that name the key. No second record was written, and the post was still there under its one key. Builtiz reads that answer as unclear and settles it by reading the key back, as the error map already did from Bluesky's published server code.
+- **A key never used** reads as absent; a sign-in renews; the test post deletes.
+
+A 500 on a used key looks the same as a real server fault, so the answer alone never says "posted". Only reading the key back does. No automatic second send is switched on; a used key is safe to send again, but that change is its own decision.
 
 ## Later, each its own brief
 

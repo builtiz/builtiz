@@ -61,7 +61,7 @@ In this order, one pull request at a time on shared files (Chintan, 26 Nov; pric
 
 Alongside, when due:
 
-- Run `bluesky-live-check` on the hosted API and record what real Bluesky answers to a used key in `docs/connectors.md`. No automatic second send is switched on before it.
+- Bluesky's live check passed on the hosted API on 29 Nov; a used key answers `500 InternalServerError` and stores nothing (`docs/connectors.md`). Whether to switch on an automatic second send with the same key is a decision for later.
 - Before sign-ups open: the restore settle step and the release job (`docs/backup-and-restore.md`, gaps), the uptime alert on `/api/status`, the 24-hour soak, the first hosted restore drill, and Bluesky's own sign-in page.
 - From 3 Dec, once sign-in at app.builtiz.com has been steady a week: remove the old builtiz.vercel.app return addresses, and point the GitHub sign-in app's homepage at builtiz.com (Task Board 44.839).
 - Branch protection on `dev` and `main` at launch: GitHub's free plan offers it on public repos only.
