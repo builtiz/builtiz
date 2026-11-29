@@ -191,7 +191,13 @@ export const UNAPPLIED_TIME_ON_LEAVING = 'The time was not changed. This post ke
  * `leftOut`: why its network leaves it out before Schedule (X's allowance or daily cap), from the API's check.
  * `uses`: what the post uses of an allowance there ("This is post 1 of your 25 X posts with links this month.").
  */
-export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'> & { textMax?: number | null; leftOut?: string | null; uses?: string | null };
+export type TargetAccount = Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name' | 'state'> & {
+  textMax?: number | null;
+  leftOut?: string | null;
+  /** The account is left out because its posts with links are used up (X's allowance): another version can drop the link. */
+  leftOutLinks?: boolean;
+  uses?: string | null;
+};
 
 /** A chosen account that is not sent, and why, in the words of its row. */
 export interface LeftOut {

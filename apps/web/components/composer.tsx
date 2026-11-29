@@ -190,7 +190,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         ? social.accounts
         : social.accounts.map((account) => {
             const check = checks.get(account.id);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }) : null, uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
           }),
     [checks, social.accounts, zone.shown],
   );
@@ -259,13 +259,20 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const anchor = useRef<SocialNetwork | null>(null);
   /** Told to screen readers when no message is shown (a network turned on). */
   const [railSaid, setRailSaid] = useState('');
-  // A check's answer that newly leaves a chosen account out is said once to screen readers; the same answer again stays quiet.
-  const checkSaid = useRef<readonly string[]>([]);
+  // A check's answer that newly leaves a chosen account out is said once to screen readers, and so is the account
+  // coming back; the same answer again stays quiet. The region is emptied first, so words said before are said again.
+  const checkSaid = useRef<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
-    const now = (accounts as readonly TargetAccount[]).filter((account) => targets.chosen.includes(account.id) && account.leftOut).map((account) => account.leftOut!);
-    const fresh = now.filter((sentence) => !checkSaid.current.includes(sentence));
+    const chosen = (accounts as readonly TargetAccount[]).filter((account) => targets.chosen.includes(account.id));
+    const now = new Map(chosen.filter((account) => account.leftOut).map((account) => [account.id, account.leftOut!] as const));
+    const fresh = [...now].filter(([id, sentence]) => checkSaid.current.get(id) !== sentence).map(([, sentence]) => sentence);
+    const back = chosen.filter((account) => checkSaid.current.has(account.id) && !now.has(account.id)).map((account) => `${shownName(account)} will post on ${RULES[account.network].name} again.`);
     checkSaid.current = now;
-    if (fresh.length > 0) setRailSaid(fresh.join(' '));
+    const said = [...fresh, ...back].join(' ');
+    if (!said) return;
+    setRailSaid('');
+    const later = window.setTimeout(() => setRailSaid(said), 50);
+    return () => window.clearTimeout(later);
   }, [accounts, targets.chosen]);
   const railToast = useId();
   useEffect(() => () => void toast.dismiss(railToast), [railToast]);
@@ -1130,11 +1137,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         {spends ? `${limitWords(limit)} ${spends}` : limitWords(limit)}
       </span>
       {limit.over ? (
-        <p aria-hidden="true">
-          <span className="font-medium text-not-posted-foreground">{limit.over}</span>
+        <p>
+          {/* The words are the editor's description already; the button stays reachable and named. */}
+          <span aria-hidden="true" className="font-medium text-not-posted-foreground">
+            {limit.over}
+          </span>
           {leftOut.length > 0 && !solo ? (
             <>
-              {' · '}
+              <span aria-hidden="true">{' · '}</span>
               <QuietLink onClick={seeFixes}>See the fixes</QuietLink>
             </>
           ) : null}

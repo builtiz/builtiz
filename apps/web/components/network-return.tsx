@@ -51,12 +51,13 @@ export function NetworkReturn() {
     void socialAccountsRead().then((state) => {
       const account = state?.accounts.find((row) => row.id === returned.accountId);
       // Connected, but the list could not be read just now: say so plainly, without who and until when.
-      if (!account) return say(`${RULES[returned.network].name} connected.`, { tone: 'worked' });
+      if (!account) return say(`${RULES[returned.network].name} connected.`, { tone: 'worked', duration: Infinity });
       const words = connectedBackWords(account, returned, zone, Date.now());
       say(
         words.words,
-        // The only confirmation of the connection, and the address is cleaned at once: it stays long enough to read.
-        words.newTimes ? { tone: 'worked', duration: NEW_TIMES_MS, action: { label: newTimesButton(returned.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone, { accountId: account.id }) } } : { tone: 'worked', duration: 10_000 },
+        // The only confirmation of the connection, said as the page loads and the address is cleaned at once: it stays
+        // until closed, so it is read whatever the pace (WCAG 2.2.1).
+        words.newTimes ? { tone: 'worked', duration: NEW_TIMES_MS, action: { label: newTimesButton(returned.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone, { accountId: account.id }) } } : { tone: 'worked', duration: Infinity },
       );
     });
     // Only when the address changes.
