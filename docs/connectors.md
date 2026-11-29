@@ -1,6 +1,6 @@
 # Connectors: how Builtiz posts to a network
 
-As of 28 Nov 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44) and X (#46) are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
+As of 29 Nov 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44) and X (#46) are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
 
 ## What it does
 
