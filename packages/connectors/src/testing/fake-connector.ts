@@ -2,11 +2,13 @@ import { SignInEnded, type Connector, type Found, type Outcome, type PostLookup,
 import type { NetworkRules } from '../rules-shape.js';
 
 /** What the next create call on the fake network does. `held`: Builtiz's own account there cannot post (X out of credit). */
-export type FakeCreate = 'ok' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held';
+export type FakeCreate = 'ok' | 'stored_limited' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held';
 
 export interface FakeOptions {
   /** The network names each post itself in `prepare` (Threads' container id), and that name is the post's key. */
   networkKey?: boolean;
+  /** The network's refusals come before it writes (`refusesBeforeWriting`, as X). */
+  refusesBeforeWriting?: boolean;
   /** How long `prepare` takes over the post's extras (mentions looked up, a link preview). */
   extrasMs?: number;
   /** How long `prepare` waits before the post is ready, as Threads does between its container and the publish. */
@@ -35,6 +37,14 @@ export class FakeConnector implements Connector {
   refreshes = 0;
   prepares = 0;
   signedIn = true;
+  /** When set, a renewal also says when the sign-in now ends (null: no end), as Threads does for a private profile. */
+  renewalEndsAt: Date | null | undefined = undefined;
+  /** When set, the next renewal fails with this error, as a network that asks Builtiz to wait does. */
+  refreshFailsOnce: Error | undefined = undefined;
+  /** When set, a check finds the post under these words, as a network holding words the person changed afterwards. */
+  foundAs: string | undefined = undefined;
+  /** What the last check was asked. */
+  lastLookup: PostLookup | undefined = undefined;
   /** Each connect gives a new pass, as a real network does. */
   connects = 0;
   private readonly script: FakeCreate[] = [];
@@ -56,6 +66,7 @@ export class FakeConnector implements Connector {
       readOn: '2026-11-22',
       ...(options.publishWaitSeconds !== undefined ? { publishWaitSeconds: options.publishWaitSeconds } : {}),
       ...(options.onePerPost ? { onePerPost: true } : {}),
+      ...(options.refusesBeforeWriting ? { refusesBeforeWriting: true } : {}),
       ...(options.perDay !== undefined ? { checksBeforeSchedule: true } : {}),
     };
   }
@@ -91,8 +102,14 @@ export class FakeConnector implements Connector {
 
   async refresh() {
     this.refreshes += 1;
+    if (this.refreshFailsOnce) {
+      const error = this.refreshFailsOnce;
+      this.refreshFailsOnce = undefined;
+      throw error;
+    }
     if (!this.signedIn) throw new SignInEnded('needs_reconnecting', 'fake refresh refused');
-    return { pass: `fake-pass-${this.refreshes + 1}` };
+    const secrets = { pass: `fake-pass-${this.refreshes + 1}` };
+    return this.renewalEndsAt === undefined ? secrets : { secrets, signInEndsAt: this.renewalEndsAt };
   }
 
   async signOut() {}
@@ -137,6 +154,10 @@ export class FakeConnector implements Connector {
         return { kind: 'not_sent', detail: 'connect ECONNREFUSED' };
       case 'expired':
         return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: 'pass ended' };
+      case 'stored_limited':
+        // Posted after all, though the network answered a limit (a publish that went through late).
+        store();
+        return { kind: 'limited', retryAt: new Date(Date.now() + 600_000), detail: 'answered 429' };
       case 'limited':
         return { kind: 'limited', retryAt: new Date(Date.now() + 600_000), detail: 'answered 429' };
       case 'refused':
@@ -149,7 +170,9 @@ export class FakeConnector implements Connector {
   }
 
   async findPost(_ctx: unknown, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'> {
+    this.lastLookup = lookup;
     if (this.rules.check === 'none') return 'cannot_check';
+    if (this.foundAs !== undefined && this.stored.includes(lookup.postKey)) return { externalId: `fake:${lookup.postKey}`, url: `https://fake.example/${lookup.postKey}`, text: this.foundAs };
     if (this.rules.check === 'words') {
       const match = this.posts.find((post) => post.text === lookup.text && post.at.getTime() >= lookup.sentAfter.getTime());
       return match ? { externalId: `fake:${match.key}`, url: `https://fake.example/${match.key}` } : 'absent';

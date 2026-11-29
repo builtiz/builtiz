@@ -1185,6 +1185,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {limit.quiet}
         </p>
       ) : null}
+      {/* Why a network's count drops faster than the typing; read to screen readers with the description above. */}
+      {limit.note ? (
+        <p aria-hidden="true" className="text-muted-foreground">
+          {limit.note}
+        </p>
+      ) : null}
       {/* Read to screen readers with the editor's description above. */}
       {spends ? (
         <p aria-hidden="true" className="text-muted-foreground">

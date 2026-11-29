@@ -100,6 +100,18 @@ export class PassExpired extends Error {
   }
 }
 
+/**
+ * Thrown by `refresh` when the network only asked Builtiz to come back later (a limit, a server error) and the
+ * sign-in it has is still good. A renewal ahead of a post then leaves the sign-in as it is, and the post goes with
+ * it. Any other error stops the post, to be tried again.
+ */
+export class RenewalDeferred extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'RenewalDeferred';
+  }
+}
+
 /** What one create call led to. `detail` is the network's own text, kept for support and never shown. */
 export type Outcome =
   | { kind: 'posted'; externalId: string; url: string }
@@ -225,6 +237,12 @@ export interface PostLookup {
   postKey: string;
   text: string;
   sentAfter: Date;
+  /**
+   * When the last try went to the network, where Builtiz knows it. A network that waits a while for a sent post to
+   * show reads that wait from the later of it and `sentAfter` (a post sent an hour late after a limit is still new).
+   * Never a reason to look earlier than `sentAfter`.
+   */
+  triedAt?: Date;
 }
 
 /** Why a network leaves an account out of a post before Schedule. Each has one sentence a person sees. */
@@ -274,12 +292,44 @@ export interface Content {
   text: string;
 }
 
+/**
+ * A renewal that also tells when the sign-in now ends, where a network renewed by Builtiz still has an end it does
+ * not move (a private Threads profile's 90 days). `signInEndsAt` is written to the account, as at a connect, so the
+ * person is reminded a week before; null: no end. A renewal that answers bare secrets leaves the date as it was.
+ * The date is the network's own fixed end, the same instant at every renewal until the end really moves (never
+ * "now plus a time"): a changed date sends its reminder again.
+ */
+export interface Renewal {
+  secrets: Secrets;
+  signInEndsAt: Date | null;
+}
+
+/**
+ * What a `refresh` answered, read one way. Secrets hold only strings, so an object under `secrets` is a `Renewal`.
+ * A date that is missing or not a real date names nothing (`signInEndsAt` left out): the date stays as it was, and
+ * the new secrets are still saved.
+ */
+export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signInEndsAt?: Date | null } {
+  const renewal = answer as Partial<Renewal>;
+  if (typeof renewal.secrets !== 'object' || renewal.secrets === null) return { secrets: answer as Secrets };
+  const ends = renewal.signInEndsAt;
+  if (ends === null) return { secrets: renewal.secrets, signInEndsAt: null };
+  if (ends instanceof Date && Number.isFinite(ends.getTime())) return { secrets: renewal.secrets, signInEndsAt: ends };
+  return { secrets: renewal.secrets };
+}
+
 /** What a connect answers: the account, the sign-in to store, and when the network will stop accepting it. */
 export interface Connection {
   account: NetworkAccount;
   secrets: Secrets;
-  /** When the sign-in ends unless the person signs in again. Null when Builtiz renews it (`renewal: 'builtiz'`). */
+  /** When the sign-in ends unless the person signs in again. Null when Builtiz renews it (`renewal: 'builtiz'`), unless a renewal names an end (`Renewal`). */
   signInEndsAt: Date | null;
+  /**
+   * Where the network cannot tell at connect whether the sign-in ends (a Threads profile: only a private one's ends,
+   * 90 days on): the end it has if it does. Builtiz writes it only when the account already had an end, found by a
+   * renewal, so a reconnect of a private profile shows its new end at once.
+   */
+  possibleSignInEndsAt?: Date;
   /** The account's own text limit, where it differs from its network's (a Mastodon server's, X Premium's). */
   textMax?: number | null;
 }
@@ -287,7 +337,11 @@ export interface Connection {
 /** What `prepare` built: everything `publish` needs, so the create is one call. */
 export type Prepared = Record<string, unknown>;
 
-export type Found = { externalId: string; url: string };
+/**
+ * A post the network holds. `text`: the words it holds, when they are not the post's (a post that went out before the
+ * person's edit reached it); Builtiz records them, so the screen says the earlier text was posted.
+ */
+export type Found = { externalId: string; url: string; text?: string };
 
 export interface Connector {
   readonly network: Network;
@@ -327,8 +381,11 @@ export interface Connector {
   finishConnect?(input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined }, ctx: BaseContext): Promise<Connection>;
   /** True when the sign-in should be renewed before it is used at `now`. */
   needsRefresh(secrets: Secrets, now: Date): boolean;
-  /** Renews the sign-in. Throws `SignInEnded` when the network refuses it for good; any other error may be tried again. */
-  refresh(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<Secrets>;
+  /**
+   * Renews the sign-in. Throws `SignInEnded` when the network refuses it for good; any other error may be tried again.
+   * Answers the new secrets, or a `Renewal` when the renewal also tells when the sign-in now ends.
+   */
+  refresh(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<Secrets | Renewal>;
   /** Ends the sign-in at the network, where the network allows. */
   signOut(account: NetworkAccount, secrets: Secrets, ctx: AppContext): Promise<void>;
   /**

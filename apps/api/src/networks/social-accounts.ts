@@ -1,5 +1,7 @@
 import {
   ConnectRefused,
+  RenewalDeferred,
+  renewalOf,
   RULES,
   SignInEnded,
   type BaseContext,
@@ -8,6 +10,7 @@ import {
   type Network,
   type NetworkAccount,
   type Problem,
+  type Renewal,
   type Secrets,
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
@@ -166,13 +169,19 @@ export async function saveConnection(
       signInReminder: null,
       textMax,
     };
+    // An account whose sign-in was found to end (a private Threads profile) keeps an end, the new one; otherwise as said.
+    const possible = signInEndsAt === null && connection.possibleSignInEndsAt ? connection.possibleSignInEndsAt.toISOString() : null;
     const [row] = await tx
       .insert(socialAccounts)
       .values({ accountId, network, networkAccountId: account.networkAccountId, ...values })
       .onConflictDoUpdate({
         target: [socialAccounts.accountId, socialAccounts.network, socialAccounts.networkAccountId],
         // "Connected since" starts again only when the account was disconnected in between.
-        set: { ...values, connectedAt: sql`case when ${socialAccounts.status} = 'disconnected' then now() else ${socialAccounts.connectedAt} end` },
+        set: {
+          ...values,
+          ...(possible ? { signInEndsAt: sql`case when ${socialAccounts.signInEndsAt} is not null then ${possible}::timestamptz else null end` } : {}),
+          connectedAt: sql`case when ${socialAccounts.status} = 'disconnected' then now() else ${socialAccounts.connectedAt} end`,
+        },
       })
       .returning();
     if (!row) throw new Error('The social account could not be saved.');
@@ -322,16 +331,45 @@ export async function readForPosting(db: Database, socialAccountId: string): Pro
 }
 
 /**
+ * Saves what a renewal answered, inside the transaction that locked the stored sign-in, and answers the new secrets.
+ * A renewal that tells when the sign-in now ends writes that date, as a connect does; a date that changed clears the
+ * reminder already sent, so the person is reminded before the new end, and the same date keeps it, so never twice.
+ */
+async function storeRenewal(tx: TxDatabase, keys: TokenKeys, socialAccountId: string, answer: Secrets | Renewal): Promise<Secrets> {
+  const { secrets, signInEndsAt } = renewalOf(answer);
+  await tx
+    .update(socialAccountSecrets)
+    .set({ secrets: keys.encrypt(JSON.stringify(secrets), boundTo(socialAccountId)), renewedAt: sql`now()` })
+    .where(eq(socialAccountSecrets.socialAccountId, socialAccountId));
+  if (signInEndsAt !== undefined) {
+    const ends = signInEndsAt === null ? null : signInEndsAt.toISOString();
+    await tx
+      .update(socialAccounts)
+      .set({
+        signInEndsAt,
+        signInReminder: sql`case when ${socialAccounts.signInEndsAt} is not distinct from ${ends}::timestamptz then ${socialAccounts.signInReminder} else null end`,
+      })
+      .where(eq(socialAccounts.id, socialAccountId));
+  }
+  return secrets;
+}
+
+/**
  * The account's sign-in, renewed first when it is about to end (or when `after` names a pass the network
- * just refused as ended). One renewal at a time per account: the row is locked, read again, renewed and
+ * just refused as ended). One renewal at a time per account: the rows are locked, read again, renewed and
  * saved before anyone uses it, so a pass that the network replaced is never lost to a race.
- * Throws `SignInEnded` when the network refuses the renewal for good; answers undefined when no sign-in is stored.
+ * Throws `SignInEnded` when the network refuses the renewal for good; answers undefined when no sign-in is stored. A
+ * renewal ahead of time that the connector puts off (`RenewalDeferred`) answers the sign-in as it is, which still works.
  */
 export async function freshSecrets(db: Database, networks: Networks, row: SocialAccountRow, after?: Secrets): Promise<Secrets | undefined> {
   const { keys } = networks;
   if (!keys) return undefined;
   const connector = networks.connectors[row.network];
   return inTransaction(db, async ({ db: tx }) => {
+    // The social account's row first, then its sign-in, as everywhere: a renewal may write the account's end date.
+    // `no key update`: it keeps out a refusal, a connect and a disconnect, but not a post or draft that names the
+    // account, so a slow network never holds up a person's save.
+    await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, row.id)).for('no key update');
     const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update');
     if (!stored) return undefined;
     const readable = readStored(keys, row.id, stored.secrets);
@@ -341,12 +379,21 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     const refusedIsStale = after !== undefined && JSON.stringify(after) !== JSON.stringify(secrets);
     if (refusedIsStale) return secrets;
     if (after === undefined && !connector.needsRefresh(secrets, networks.base.now())) return secrets;
-    const renewed = await connector.refresh(asNetworkAccount(row), secrets, await contextFor(db, networks, row));
-    await tx
-      .update(socialAccountSecrets)
-      .set({ secrets: keys.encrypt(JSON.stringify(renewed), boundTo(row.id)), renewedAt: sql`now()` })
-      .where(eq(socialAccountSecrets.socialAccountId, row.id));
-    return renewed;
+    const ctx = await contextFor(db, networks, row);
+    let answer;
+    try {
+      answer = await connector.refresh(asNetworkAccount(row), secrets, ctx);
+    } catch (error) {
+      // Renewed ahead of time and the connector says the network only asked to wait while the sign-in still works
+      // (`RenewalDeferred`): the post goes with it, and the renewal is tried again next time. Anything else, or a
+      // renewal because the network just refused this sign-in, is said.
+      if (after === undefined && error instanceof RenewalDeferred) {
+        console.error(`[renew] ${row.id} put off: ${error.message}`);
+        return secrets;
+      }
+      throw error;
+    }
+    return storeRenewal(tx, keys, row.id, answer);
   });
 }
 
@@ -398,16 +445,20 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       // Naming an impossible "refused" pass would skip the renewal; naming none renews only when due. Force it:
       const keys = networks.keys;
       await inTransaction(db, async ({ db: tx }) => {
+        // The account's row first, then its sign-in (the order everywhere); one busy elsewhere waits for the next run.
+        // Still connected once locked: an account marked meanwhile is not renewed.
+        const [mine] = await tx
+          .select({ id: socialAccounts.id })
+          .from(socialAccounts)
+          .where(and(eq(socialAccounts.id, account.id), eq(socialAccounts.status, 'connected')))
+          .for('no key update', { skipLocked: true });
+        if (!mine) return;
         const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id)).for('update', { skipLocked: true });
         if (!stored) return;
         const readable = readStored(keys, account.id, stored.secrets);
         if (readable === undefined) throw new SignInEnded('needs_reconnecting', 'the stored sign-in could not be read');
         const secrets = JSON.parse(readable) as Secrets;
-        const fresh = await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, await contextFor(db, networks, account));
-        await tx
-          .update(socialAccountSecrets)
-          .set({ secrets: keys.encrypt(JSON.stringify(fresh), boundTo(account.id)), renewedAt: sql`now()` })
-          .where(eq(socialAccountSecrets.socialAccountId, account.id));
+        await storeRenewal(tx, keys, account.id, await networks.connectors[account.network].refresh(asNetworkAccount(account), secrets, await contextFor(db, networks, account)));
         renewed += 1;
       });
     } catch (error) {

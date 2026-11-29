@@ -12,7 +12,12 @@ import { xWeightedLength } from './count.ts';
 export const X_RULES: NetworkRules = {
   name: 'X',
   // X's own weighted count (count.ts): most scripts 1, Chinese, Japanese, Korean and emoji 2, any link 23.
-  text: { max: 280, count: xWeightedLength },
+  text: {
+    max: 280,
+    count: xWeightedLength,
+    // Said where X's count runs ahead of the typing: a link of any length counts 23.
+    countNote: { words: 'On X, a link counts as 23 characters.', when: (text) => (xWeightedLength.links?.(text).length ?? 0) > 0 },
+  },
   linkPreview: 'network',
   check: 'words',
   signIn: 'network-page',
@@ -25,6 +30,7 @@ export const X_RULES: NetworkRules = {
   signInWaitMinutes: 15,
   // X keeps one live sign-in per person for an app (to confirm live).
   oneSignInPerPerson: true,
+  refusesBeforeWriting: true,
   // X's page lists more than Builtiz uses: said before the person sees it.
   beforeLeaving: "X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet.",
   // X's mark is black; drawn in ink so it shows in a dark look too.

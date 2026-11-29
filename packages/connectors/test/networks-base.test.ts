@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectors, countText, NETWORKS, notBuiltConnector, overLimit, RULES, textMaxOf, type NetworkRules } from '../src/index.js';
+import { connectors, countText, NETWORKS, notBuiltConnector, overLimit, renewalOf, RULES, textMaxOf, type NetworkRules } from '../src/index.js';
 import { addressNetworkConnector, startAddressNetwork } from '../src/testing/index.js';
 
 describe('the rules of the three networks the shared base adds', () => {
@@ -70,5 +70,23 @@ describe('the made-up network that signs in by address', () => {
     } finally {
       await stand.close();
     }
+  });
+});
+
+describe('what a renewal answers', () => {
+  it('bare secrets leave the end date alone; a renewal with a date names it', () => {
+    expect(renewalOf({ pass: 'p' })).toEqual({ secrets: { pass: 'p' } });
+    // A secret that happens to be called `secrets` is still a string, so it stays a secret.
+    expect(renewalOf({ secrets: 'p' })).toEqual({ secrets: { secrets: 'p' } });
+    const ends = new Date('2027-02-20T10:00:00Z');
+    expect(renewalOf({ secrets: { pass: 'p' }, signInEndsAt: ends })).toEqual({ secrets: { pass: 'p' }, signInEndsAt: ends });
+    expect(renewalOf({ secrets: { pass: 'p' }, signInEndsAt: null })).toEqual({ secrets: { pass: 'p' }, signInEndsAt: null });
+  });
+
+  it('a renewal whose date is missing or not a real date leaves the end date alone, and keeps its secrets', () => {
+    // An untyped caller: no date named is "leave it", never "no end", so a reminder is not dropped by mistake.
+    expect(renewalOf({ secrets: { pass: 'p' } } as never)).toEqual({ secrets: { pass: 'p' } });
+    // A date made from a missing number: the new pass is still saved, the date left as it was.
+    expect(renewalOf({ secrets: { pass: 'p' }, signInEndsAt: new Date(Number.NaN) })).toEqual({ secrets: { pass: 'p' } });
   });
 });

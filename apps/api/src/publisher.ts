@@ -12,12 +12,13 @@ export interface NetworkAdapter {
    */
   prepare?(post: Post, signal?: AbortSignal): Promise<unknown>;
   /** One create call. Throws SendError to say whether the request left. `prepared` is what `prepare` answered. */
-  publish(post: Post, signal?: AbortSignal, prepared?: unknown): Promise<{ externalId: string; url?: string }>;
+  /** `text`: the words the network holds, when an earlier try posted words the person changed afterwards. */
+  publish(post: Post, signal?: AbortSignal, prepared?: unknown): Promise<{ externalId: string; url?: string; text?: string }>;
   /**
    * A read-back of the post. Found (with its id and address, where the network gives them), absent, or
    * `cannot_check` for a network that cannot say. Throws on a read error, so the check is retried.
    */
-  findPost?(post: Post): Promise<'found' | 'absent' | 'cannot_check' | { externalId: string; url: string }>;
+  findPost?(post: Post): Promise<'found' | 'absent' | 'cannot_check' | { externalId: string; url: string; text?: string }>;
 }
 
 export interface PublisherDeps {
@@ -97,7 +98,7 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
   try {
     const posted = await deps.network.publish(claimed.post, signal, prepared);
     externalId = posted.externalId;
-    more = { url: posted.url };
+    more = { url: posted.url, ...(posted.text !== undefined ? { text: posted.text } : {}) };
     outcome = 'posted';
   } catch (e) {
     // Anything that is not a SendError happened after arming, so it may have been sent.
@@ -119,6 +120,8 @@ export async function publishPost(deps: PublisherDeps, postId: string, signal?: 
 /** What an outcome carries besides its name: the post's address, our code for why, and when a limited post may be sent. */
 interface Recorded {
   url?: string | undefined;
+  /** The words the network holds, when they are not the post's. */
+  text?: string | undefined;
   problem?: string | undefined;
   retryAt?: Date | undefined;
 }
@@ -149,7 +152,8 @@ async function record(
         // A confirmed success wins even if the sweeper or a check moved the post meanwhile.
         await db
           .update(posts)
-          .set({ status: 'posted', postedAt: sql`now()`, externalId, url: more.url ?? null, problem: null, lastError: null })
+          // The words the network holds, when an earlier try posted words the person changed afterwards.
+          .set({ status: 'posted', postedAt: sql`now()`, externalId, url: more.url ?? null, problem: null, lastError: null, ...(more.text !== undefined ? { text: more.text } : {}) })
           .where(and(eq(posts.id, postId), inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[])));
         return 'posted';
       case 'not_sent': {
@@ -253,7 +257,7 @@ export async function checkPost(
     return 'skipped';
   }
   if (found !== 'absent') {
-    const where = found === 'found' ? {} : { externalId: found.externalId, url: found.url };
+    const where = found === 'found' ? {} : { externalId: found.externalId, url: found.url, ...(found.text !== undefined ? { text: found.text } : {}) };
     await deps.db
       .update(posts)
       .set({ status: 'posted', postedAt: sql`coalesce(${posts.postedAt}, now())`, problem: null, lastError: null, ...where })

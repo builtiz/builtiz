@@ -6,7 +6,7 @@
  */
 
 import { NETWORKS, overLimit, RULES, countText, type Network } from '@builtiz/connectors/rules';
-import { LINKEDIN_FOLD, previewOf } from './network-words';
+import { countNoteOf, LINKEDIN_FOLD, previewOf } from './network-words';
 import { markedParts } from './posted-text';
 import { HOSTED_NETWORKS } from './site-claims';
 
@@ -27,6 +27,7 @@ export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: st
   mastodon: { name: 'Paperkite', handle: 'paperkite@social.example', avatarUrl: null },
   // By name only: any made-up @name could be someone's real X account.
   x: { name: 'Paperkite', handle: '', avatarUrl: null },
+  threads: { name: 'Paperkite', handle: 'paperkite', avatarUrl: null },
 };
 
 /** The longest text the demo takes: LinkedIn's limit and a little more, so the over note can show. */
@@ -40,12 +41,11 @@ export interface DemoNetwork {
 }
 
 /**
- * The networks built and tried but not open on the hosted copy yet: the demo shows them marked soon, and the page
- * says they are built. A network in the registry whose connector is not built yet (Threads since 26 Nov 2026) is
- * not shown at all, so the page never calls it built. Add a network here, with its sample account, once its pull
- * request is merged.
+ * The networks built and tried (against a stand-in or the real network) but not open on the hosted copy yet: the demo
+ * shows them marked soon, and the page says they are built. Every network in the registry is built since #46 (X) and
+ * #44 (Threads). Add a network here, with its sample account, once its pull request is merged.
  */
-export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['x']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov.
+export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['x', 'threads']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov; Threads built in #44, X in #46.
 
 /** The networks the demo shows, in the registry's order: the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {
@@ -59,6 +59,8 @@ export type NoteTone = 'fits' | 'folds' | 'over';
 export interface DemoNote {
   words: string;
   tone: NoteTone;
+  /** Why the count drops faster than the typing (an emoji on Threads), said under the card. */
+  note?: string;
 }
 
 const number = (value: number) => value.toLocaleString('en-US');
@@ -72,9 +74,11 @@ const characters = (count: number) => `${number(count)} ${count === 1 ? 'charact
 export function demoNote(network: Network, text: string): DemoNote {
   const name = RULES[network].name;
   const over = overLimit(network, text);
-  if (over > 0) return { words: `${name} · ${characters(over)} over`, tone: 'over' };
-  if (previewOf(network, text).folded) return { words: `${name} · folds after about ${characters(LINKEDIN_FOLD)}`, tone: 'folds' };
-  return { words: `${name} · ${characters(RULES[network].text.max - countText(network, text))} left`, tone: 'fits' };
+  const why = countNoteOf(network, text);
+  const reason = why ? { note: why } : {};
+  if (over > 0) return { words: `${name} · ${characters(over)} over`, tone: 'over', ...reason };
+  if (previewOf(network, text).folded) return { words: `${name} · folds after about ${characters(LINKEDIN_FOLD)}`, tone: 'folds', ...reason };
+  return { words: `${name} · ${characters(RULES[network].text.max - countText(network, text))} left`, tone: 'fits', ...reason };
 }
 
 /** How far past a network's limit a card draws the words: enough to show the cut, never a page of struck text. */
@@ -85,9 +89,19 @@ export const SHOWN_PAST_LIMIT = 120;
  * typed. The note above the card still counts every character.
  */
 export function demoWords(network: Network, text: string): string {
-  const parts = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
   const most = RULES[network].text.max + SHOWN_PAST_LIMIT;
-  return parts.length <= most ? text : `${parts.slice(0, most).join('')}…`;
+  if (countText(network, text) <= most) return text;
+  // Counted the network's way, one character at a time as people see them (an emoji weighs 4 on Threads), so the
+  // struck run is never longer than the limit and a little more.
+  const parts = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
+  let used = 0;
+  let shown = 0;
+  for (; shown < parts.length; shown += 1) {
+    const weight = countText(network, parts[shown]!);
+    if (used + weight > most) break;
+    used += weight;
+  }
+  return `${parts.slice(0, shown).join('')}…`;
 }
 
 /**
@@ -99,13 +113,8 @@ export function typedEarly(live: string | null | undefined, server: string): str
 }
 
 /** One sentence under an over card: what to do about it in Builtiz. */
-export function overAdvice(network: Network, text = ''): string {
-  const name = RULES[network].name;
-  const own = `In Builtiz you can give ${name} its own, shorter words.`;
-  // X counts each link as 23 whatever its length: said where it explains a count that differs from the box's.
-  const count = RULES[network].text.count;
-  const links = typeof count === 'function' ? (count.links?.(text).length ?? 0) : 0;
-  return network === 'x' && links > 0 ? `${name} counts each link as 23 characters. ${own}` : own;
+export function overAdvice(network: Network): string {
+  return `In Builtiz you can give ${RULES[network].name} its own, shorter words.`;
 }
 
 /**
@@ -124,7 +133,7 @@ export function demoCountLine(text: string): string {
 
 /** Said to screen readers when typing stops: each network's note, in one sentence. */
 export function demoSummary(text: string): string {
-  return `${demoNetworks()
-    .map((one) => demoNote(one.network, text).words.replace(' · ', ': '))
-    .join('. ')}.`;
+  const notes = demoNetworks().map((one) => demoNote(one.network, text));
+  const whys = [...new Set(notes.flatMap((note) => (note.note ? [note.note] : [])))];
+  return [`${notes.map((note) => note.words.replace(' · ', ': ')).join('. ')}.`, ...whys].join(' ');
 }

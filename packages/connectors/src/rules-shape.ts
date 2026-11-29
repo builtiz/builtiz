@@ -31,7 +31,14 @@ export interface NetworkRules {
     /** The most bytes, where the network also limits those. */
     maxBytes?: number;
     count: TextCount;
+    /**
+     * Said where the count shows while `when` holds for the words (an emoji, on Threads), so a count that drops
+     * faster than the typing has its reason beside it. Plain words, `docs/ui-copy.md`.
+     */
+    countNote?: { words: string; when: (text: string) => boolean };
   };
+  /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
+  links?: { max: number; count: (text: string) => number };
   /** Who makes the preview under a link: the network itself, Builtiz, or nobody. */
   linkPreview: 'network' | 'builtiz' | 'none';
   /**
@@ -52,7 +59,7 @@ export interface NetworkRules {
    * `person`: the network gives no way to renew it, so it ends on a known date and the person signs in again.
    */
   renewal: 'builtiz' | 'person';
-  /** For `renewal: 'person'`: how many days a sign-in lasts before the person signs in again (LinkedIn's 60). */
+  /** How many days a sign-in lasts before the person signs in again (LinkedIn's 60; a private Threads profile's 90). */
   signInDays?: number;
   /**
    * Where the signed-in person sees their own recent posts, for a post Builtiz cannot settle itself (LinkedIn always,
@@ -64,6 +71,12 @@ export interface NetworkRules {
    * someone else then saves the new sign-in onto that someone else, if connected here.
    */
   oneSignInPerPerson?: boolean;
+  /**
+   * The network refuses before it writes anything (X: a limit or a refused sign-in stores no post), so a retry after
+   * such a refusal is not read for: only a try with no answer, or a lost one, may have posted. Without it, any armed
+   * try is read for (Threads can store a post and still answer with a limit).
+   */
+  refusesBeforeWriting?: boolean;
   /** How long the network's sign-in asks Builtiz to wait when it limits a connect, in minutes (default 10). */
   signInWaitMinutes?: number;
   /**

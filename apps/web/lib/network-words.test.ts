@@ -148,6 +148,22 @@ describe('what screen readers are told at the limit', () => {
 });
 
 describe('the one line under the words', () => {
+  it('says why when a network counts what people see as one character as more (an emoji on Threads)', () => {
+    const line = limitLine(counters(['threads'], words('ship it 🚀')), 'shared');
+    expect(line).toMatchObject({ fit: '488 left on Threads', note: 'On Threads, an emoji counts as more than 1 character.' });
+    expect(limitWords(line)).toBe('488 left on Threads. On Threads, an emoji counts as more than 1 character.');
+    // No emoji, nothing to explain; Bluesky counts as people see.
+    expect(limitLine(counters(['threads'], words('ship it')), 'shared').note).toBeUndefined();
+    expect(limitLine(counters(['bluesky'], words('ship it 🚀')), 'shared').note).toBeUndefined();
+    // Threads counts these as more too, but they hold no emoji: the note would give the wrong reason.
+    for (const text of ['नमस्ते', 'ไทย ที่', 'cafe\u0301', 'line\r\nbreak', 'Builtiz™ ships ©']) expect(limitLine(counters(['threads'], words(text)), 'shared').note, text).toBeUndefined();
+    // Only under a count that is Threads': on the shared words with Bluesky the shortest, the line is Bluesky's.
+    expect(limitLine(counters(['bluesky', 'threads'], words('x'.repeat(260) + ' 🚀')), 'shared')).toMatchObject({ fit: expect.stringContaining('Bluesky is the shortest') });
+    expect(limitLine(counters(['bluesky', 'threads'], words('x'.repeat(260) + ' 🚀')), 'shared').note).toBeUndefined();
+    // Bluesky alone over, the room left named on Threads: the note is about that count, so it shows.
+    expect(limitLine(counters(['bluesky', 'threads'], words('x'.repeat(320) + ' 🚀')), 'shared')).toMatchObject({ over: expect.stringContaining('Bluesky'), fit: expect.stringContaining('on Threads'), note: 'On Threads, an emoji counts as more than 1 character.' });
+  });
+
   it('on the shared words: the room left on the shortest network that posts them', () => {
     expect(limitLine(counters(['bluesky', 'linkedin'], words('x'.repeat(267))), 'shared')).toEqual({ over: null, fit: '33 left · Bluesky is the shortest', quiet: null });
     expect(limitLine(counters(['linkedin'], words('hello')), 'shared')).toEqual({ over: null, fit: '2,995 left on LinkedIn', quiet: null });

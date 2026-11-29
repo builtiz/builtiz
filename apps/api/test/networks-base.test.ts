@@ -1,6 +1,6 @@
-import { connectors as realConnectors, NETWORKS, notBuiltConnector, RULES } from '@builtiz/connectors';
+import { connectors as realConnectors, NETWORKS, notBuiltConnector, RenewalDeferred, RULES } from '@builtiz/connectors';
 import { addressNetworkConnector, FakeConnector, startAddressNetwork, type AddressNetworkStandIn } from '@builtiz/connectors/testing';
-import { accounts, connectStarts, draftSocialAccounts, heldNetworks, posts, publishAttempts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, connectStarts, socialAccountSecrets, draftSocialAccounts, heldNetworks, posts, publishAttempts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ import { networkRouter, ownerTold } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { readServerApp } from '../src/networks/server-apps.js';
-import { reencryptAll, saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { freshSecrets, markNeedsReconnecting, reencryptAll, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { judge, readSnapshot } from '../src/status.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -650,6 +650,173 @@ describe('the engine, for what the three networks need', () => {
     (await seedPost(handle, { text, publishAt, accountId: row.accountId, socialAccountId: row.id, network: 'bluesky' })).id;
   const read = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
 
+  describe('a renewal that says when the sign-in now ends', () => {
+    const ends = new Date('2027-02-20T10:00:00.123Z');
+    const readRow = async (id: string) => (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!;
+    /** Renews now, as the engine does when the network just refused the stored pass. */
+    const renewNow = async (row: { id: string }) => {
+      const current = await readRow(row.id);
+      const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      const keys = readTokenKeys(TEST_TOKEN_KEYS)!;
+      const secrets = JSON.parse(keys.decrypt(stored!.secrets, `social_account_secrets:${row.id}:secrets`)!) as Record<string, string>;
+      return freshSecrets(handle.db, routed, current, secrets);
+    };
+
+    it('writes the end date, so the week-ahead reminder comes, and a new date lets it come again', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      expect(row.signInEndsAt).toBeNull();
+      fake.renewalEndsAt = ends;
+      expect(await renewNow(row)).toEqual({ pass: 'fake-pass-2' });
+      expect(await readRow(row.id)).toMatchObject({ signInEndsAt: ends, signInReminder: null });
+      // The reminder went out; the same date again keeps it, so the person is not told twice.
+      await handle.db.update(socialAccounts).set({ signInReminder: 'week' }).where(eq(socialAccounts.id, row.id));
+      await renewNow(row);
+      expect(await readRow(row.id)).toMatchObject({ signInEndsAt: ends, signInReminder: 'week' });
+      // A later date is a new end: its reminder is still to come.
+      const later = new Date(ends.getTime() + 86_400_000);
+      fake.renewalEndsAt = later;
+      await renewNow(row);
+      expect(await readRow(row.id)).toMatchObject({ signInEndsAt: later, signInReminder: null });
+      // No end any more: the date goes, and with it any reminder.
+      fake.renewalEndsAt = null;
+      await renewNow(row);
+      expect(await readRow(row.id)).toMatchObject({ signInEndsAt: null, signInReminder: null });
+    });
+
+    it('a renewal that names no date leaves the end date as it was', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      await handle.db.update(socialAccounts).set({ signInEndsAt: ends, signInReminder: 'week' }).where(eq(socialAccounts.id, row.id));
+      expect(await renewNow(row)).toEqual({ pass: 'fake-pass-2' });
+      expect(await readRow(row.id)).toMatchObject({ signInEndsAt: ends, signInReminder: 'week' });
+    });
+
+    it('the quiet renewal writes it too', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      fake.renewalEndsAt = ends;
+      await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0 });
+      expect(await readRow(row.id)).toMatchObject({ signInEndsAt: ends, signInReminder: null });
+      // The renewed pass is the one stored.
+      expect(await renewNow(row)).toEqual({ pass: 'fake-pass-3' });
+    });
+
+    it('a renewal and a refusal of the same account at the same moment never wait on each other in a circle', async () => {
+      // The renewal is held inside the network's call while a refusal marks the account: both take the account's
+      // row before its sign-in, so the refusal waits, then finds the pass was replaced. A circle would abort one.
+      const row = await connected(new FakeConnector('exact'));
+      fake.renewalEndsAt = ends;
+      let release!: () => void;
+      let called!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      // The renewal holds both rows once it is inside the network's call.
+      const calling = new Promise<void>((resolve) => (called = resolve));
+      const refresh = fake.refresh.bind(fake);
+      fake.refresh = async () => {
+        called();
+        await held;
+        return refresh();
+      };
+      const renewal = renewNow(row);
+      await calling;
+      const refusal = markNeedsReconnecting(handle.db, row.id, 'needs_reconnecting', { keys: readTokenKeys(TEST_TOKEN_KEYS)!, secrets: { pass: 'fake-pass-connect-1' } });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      release();
+      expect(await renewal).toEqual({ pass: 'fake-pass-2' });
+      expect(await refusal).toBe(false);
+      // The refused pass was the old one: the account stays connected, with its new end date.
+      expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
+    });
+
+    it('the quiet renewal skips an account busy elsewhere, and tries it at the next run', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      const busy = await handle.pool.connect();
+      try {
+        await busy.query('begin');
+        await busy.query('select id from social_accounts where id = $1 for update', [row.id]);
+        expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 0, ended: 0 });
+        expect(fake.refreshes).toBe(0);
+      } finally {
+        await busy.query('rollback');
+        busy.release();
+      }
+      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 1, ended: 0 });
+    });
+
+    it('the quiet renewal and a refusal of the same account at the same moment never wait on each other in a circle', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      fake.renewalEndsAt = ends;
+      await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      let release!: () => void;
+      let called!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const calling = new Promise<void>((resolve) => (called = resolve));
+      const refresh = fake.refresh.bind(fake);
+      fake.refresh = async () => {
+        called();
+        await held;
+        return refresh();
+      };
+      const sweep = renewQuietSignIns(handle.db, routed);
+      await calling;
+      const refusal = markNeedsReconnecting(handle.db, row.id, 'needs_reconnecting', { keys: readTokenKeys(TEST_TOKEN_KEYS)!, secrets: { pass: 'fake-pass-connect-1' } });
+      release();
+      expect(await sweep).toEqual({ renewed: 1, ended: 0 });
+      expect(await refusal).toBe(false);
+      expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
+    });
+
+    it('a renewal before a post that the connector puts off answers the sign-in as it is; any other failure stops', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      const keys = readTokenKeys(TEST_TOKEN_KEYS)!;
+      // About to end (the fake's "ended" pass), and the network asks Builtiz to wait at the renewal.
+      await handle.db.update(socialAccountSecrets).set({ secrets: keys.encrypt(JSON.stringify({ pass: 'ended' }), `social_account_secrets:${row.id}:secrets`) }).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      fake.refreshFailsOnce = new RenewalDeferred('the network asked Builtiz to wait');
+      expect(await freshSecrets(handle.db, routed, await readRow(row.id))).toEqual({ pass: 'ended' });
+      // Any other failure is not known to leave a usable sign-in: it stops the post, to be tried again.
+      fake.refreshFailsOnce = new Error('something else went wrong');
+      await expect(freshSecrets(handle.db, routed, await readRow(row.id))).rejects.toThrow('something else');
+      // When the network just refused that sign-in, a failed renewal still says so: nothing to post with.
+      fake.refreshFailsOnce = new RenewalDeferred('the network asked Builtiz to wait');
+      await expect(freshSecrets(handle.db, routed, await readRow(row.id), { pass: 'ended' })).rejects.toThrow('wait');
+    });
+
+    it('a renewal held up by a slow network never holds up scheduling a post for that account', async () => {
+      // The renewal locks the account's row only against changes to the row itself, not against a post that names it.
+      const row = await connected(new FakeConnector('exact'));
+      let release!: () => void;
+      let called!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const calling = new Promise<void>((resolve) => (called = resolve));
+      const refresh = fake.refresh.bind(fake);
+      fake.refresh = async () => {
+        called();
+        await held;
+        return refresh();
+      };
+      const renewal = renewNow(row);
+      await calling;
+      try {
+        // Waiting on the renewal would end in the database's 5-second lock timeout and a failed save.
+        const id = await newPost(row, 'scheduled meanwhile', new Date(Date.now() + 3_600_000));
+        expect((await read(id)).status).toBe('scheduled');
+      } finally {
+        release();
+      }
+      expect(await renewal).toEqual({ pass: 'fake-pass-2' });
+    });
+
+    it('a post sent after such a renewal goes out with the renewed pass', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      fake.renewalEndsAt = ends;
+      fake.next('expired', 'ok');
+      const id = await newPost(row);
+      expect(await publishPost(deps, id)).toBe('posted');
+      expect(fake.refreshes).toBe(1);
+      expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
+    });
+  });
+
   it('Builtiz\'s own account at a network cannot post: the post waits scheduled, the status says so, and the owner is told once', async () => {
     const row = await connected(new FakeConnector('words'));
     fake.next('held', 'held');
@@ -773,6 +940,32 @@ describe('the engine, for what the three networks need', () => {
     expect(fake.creates).toBe(1);
   });
 
+  it('a post edited after an earlier try reached the network is never sent again, and is recorded with the words that went out', async () => {
+    const row = await connected(new FakeConnector('exact', { networkKey: true }));
+    fake.next('stored_limited');
+    const id = await newPost(row, 'the earlier words');
+    expect(await publishPost(deps, id)).toBe('limited');
+    // The person edits while it waits (what saving a scheduled post does), and the wait ends.
+    await handle.db.update(posts).set({ text: 'the new words', notBefore: null }).where(eq(posts.id, id));
+    fake.foundAs = 'the earlier words';
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(fake.creates).toBe(1);
+    expect(await read(id)).toMatchObject({ status: 'posted', text: 'the earlier words' });
+  });
+
+  it('a post the network holds under earlier words is recorded with them, and the check is told when it was sent', async () => {
+    const row = await connected(new FakeConnector('exact', { networkKey: true }));
+    fake.next('lost_reply');
+    const id = await newPost(row, 'the new words', new Date(Date.now() - 3_600_000));
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    fake.foundAs = 'the earlier words';
+    expect(await checkPost(deps, id)).toBe('posted');
+    // What went out is what the row says, so the screen says the change was not posted.
+    expect((await read(id)).text).toBe('the earlier words');
+    // The check knows when the send went out (an hour after the post's time here), not only the post's time.
+    expect(Date.now() - fake.lastLookup!.triedAt!.getTime()).toBeLessThan(60_000);
+  });
+
   it('a check by words never takes the same words posted by hand before the post\'s time as Builtiz\'s', async () => {
     const row = await connected(new FakeConnector('words'));
     const publishAt = new Date(Date.now() - 1_000);
@@ -785,7 +978,8 @@ describe('the engine, for what the three networks need', () => {
   });
 
   it('a try after one that never reached the network sends at once, without reading the network first', async () => {
-    const row = await connected(new FakeConnector('words'));
+    // A network that refuses before writing (X): the limit stored nothing.
+    const row = await connected(new FakeConnector('words', { refusesBeforeWriting: true }));
     let reads = 0;
     const find = fake.findPost.bind(fake);
     fake.findPost = async (...args) => {

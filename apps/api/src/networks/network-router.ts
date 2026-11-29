@@ -16,7 +16,7 @@ interface Ready {
   prepared: Prepared;
   postKey: string;
   /** Set when an earlier try already reached the network: the post is there, so nothing is sent. */
-  already?: { externalId: string; url: string };
+  already?: { externalId: string; url: string; text?: string };
 }
 
 /** How long the extras of a post (mentions looked up, a link preview) may take before it is sent without them. */
@@ -233,14 +233,20 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // An earlier try may have reached the network (a send that was put back after a limit, a run that was
       // lost). Where the network can say, by the key or by the words, ask before sending: a post that is already
       // there is never sent again.
-      // Only a try that may have reached the network is read for: armed, with no answer or a lost one. A try the network
-      // refused before writing (a limit, Builtiz's hold, a sign-in) wrote nothing, so a read (paid on X) learns nothing
-      // (decided 28 Nov 2026; it replaced "read after any armed try").
-      const armedBefore = post.attempts > 1 && connector.rules.check !== 'none' ? await mayHavePosted(post.id) : false;
+      // On a network that refuses before writing (X), only a try that may have reached it is read for: armed, with no
+      // answer or a lost one. A refused try wrote nothing there, so a read (paid on X) learns nothing (decided 28 Nov
+      // 2026). Elsewhere any armed try is read for: Threads can store a post and still answer with a limit.
+      const armedBefore =
+        post.attempts > 1 && connector.rules.check !== 'none'
+          ? connector.rules.refusesBeforeWriting
+            ? await mayHavePosted(post.id)
+            : Boolean(await lastArmed(db, post.id))
+          : false;
       if (armedBefore) {
+        const triedAt = await lastArmed(db, post.id);
         let found;
         try {
-          found = await readOnce(account, connector, ctx, { postKey, text: post.text, sentAfter: post.publishAt });
+          found = await readOnce(account, connector, ctx, { postKey, text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}) });
         } catch (error) {
           // The sign-in ended (the account is marked): the post goes on hold, as for any refused sign-in.
           if (error instanceof SendError) throw error;
@@ -285,7 +291,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       return { ...unprepared, prepared: result.prepared } satisfies Ready;
     },
 
-    async publish(post: Post, signal?: AbortSignal, prepared?: unknown): Promise<{ externalId: string; url?: string }> {
+    async publish(post: Post, signal?: AbortSignal, prepared?: unknown): Promise<{ externalId: string; url?: string; text?: string }> {
       if (!post.socialAccountId) return fallback.publish(post, signal, prepared);
       const ready = prepared as Ready;
       if (ready.already) return ready.already;
@@ -397,7 +403,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // reconnecting.
       secrets ??= (await readStoredSecrets(db, networks, account.id)) ?? {};
       const base = await contextFor(db, networks, account);
-      const read = (with_: Secrets) => networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets: with_ }, { postKey: post.postKey!, text: post.text, sentAfter: post.publishAt });
+      const triedAt = await lastArmed(db, post.id);
+      const read = (with_: Secrets) => networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets: with_ }, { postKey: post.postKey!, text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}) });
       let found: Awaited<ReturnType<Connector['findPost']>>;
       try {
         found = await read(secrets);
@@ -425,4 +432,13 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       return found;
     },
   };
+}
+
+/** When the last try of a post went to the network (it was armed), or null when none did. */
+async function lastArmed(db: Database, postId: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ at: sql<Date | null>`max(${publishAttempts.armedAt})` })
+    .from(publishAttempts)
+    .where(and(eq(publishAttempts.postId, postId), isNotNull(publishAttempts.armedAt)));
+  return row?.at ? new Date(row.at) : null;
 }
