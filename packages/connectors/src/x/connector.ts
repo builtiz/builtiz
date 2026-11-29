@@ -41,6 +41,11 @@ export interface XConfig {
   /** Posts an account may schedule for one day, and in its first week on Builtiz (decided 25 Nov 2026: 25 and 10). */
   postsPerDay: number;
   postsPerDayFirstWeek: number;
+  /**
+   * The allowance and the daily cap apply: on for the hosted copy, where Builtiz pays X; off on a self-hosted copy,
+   * whose owner pays their own X app (decided 28 Nov 2026). Off, X has no check before Schedule.
+   */
+  caps?: boolean;
 }
 
 export const X_DEFAULTS: Omit<XConfig, 'clientId' | 'clientSecret'> = {
@@ -163,7 +168,7 @@ export function xConnector(config: XConfig): Connector {
     return { accessToken, refreshToken, expiresAt: new Date(now.getTime() + seconds * 1000).toISOString() };
   }
 
-  return {
+  const connector: Connector = {
     network: 'x',
     rules: X_RULES,
     // X takes no key of ours: this one only ties a post's tries together on our side.
@@ -274,9 +279,6 @@ export function xConnector(config: XConfig): Connector {
       if (answer.status !== 200) throw new Error(`revoke ${detail(answer)}`);
     },
 
-    async beforeSchedule(input: ScheduleInput): Promise<ScheduleCheck> {
-      return xScheduleCheck(config, input);
-    },
 
     async prepare(_ctx, content) {
       if (overLimit('x', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length X takes' };
@@ -346,6 +348,9 @@ export function xConnector(config: XConfig): Connector {
       return 'cannot_check';
     },
   };
+  // Only where the caps are on: without a check, a self-hosted copy schedules X like any network.
+  if (config.caps) connector.beforeSchedule = (input: ScheduleInput): Promise<ScheduleCheck> => xScheduleCheck(config, input);
+  return connector;
 }
 
 /** A post this month with a link, by the calendar month in UTC (X bills by the post, so the month is Builtiz's own). */

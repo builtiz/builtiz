@@ -62,7 +62,8 @@ describe('X through the API', () => {
     stand = await startXStandIn();
     stand.addPerson('1001', 'maya_builds', 'Maya Chen');
     stand.addPerson('1002', 'sam_ships', 'Sam Lee');
-    networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, X_DEV_URL: stand.url, X_POSTING_CLIENT_ID: stand.clientId, X_POSTING_CLIENT_SECRET: stand.clientSecret });
+    // As the hosted copy: X's caps on.
+    networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, X_DEV_URL: stand.url, X_POSTING_CLIENT_ID: stand.clientId, X_POSTING_CLIENT_SECRET: stand.clientSecret, X_POST_CAPS: 'on' });
     deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
     api = await testApp(handle, queue, { networks });
   });
@@ -108,6 +109,20 @@ describe('X through the API', () => {
   async function draft(person: TestPerson, text: string) {
     return expectStatus(await person.agent.post('/api/drafts').send({ title: '', text }), 201).body as { id: string; revision: number };
   }
+
+  it("counts X's posts before Schedule only where the caps are on (the hosted copy); a self-hosted copy has none", async () => {
+    const env = { TOKEN_KEYS: TEST_TOKEN_KEYS, X_DEV_URL: stand.url, X_POSTING_CLIENT_ID: stand.clientId, X_POSTING_CLIENT_SECRET: stand.clientSecret };
+    expect(createNetworks({ ...env, X_POST_CAPS: 'on' }).connectors.x.beforeSchedule).toBeDefined();
+    // A self-hosted copy pays its own X app: no allowance and no daily cap (decided 28 Nov 2026).
+    expect(createNetworks(env).connectors.x.beforeSchedule).toBeUndefined();
+    const selfHosted = await testApp(handle, queue, { networks: createNetworks(env) });
+    try {
+      const person = await selfHosted.person();
+      expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.counted).not.toContain('x');
+    } finally {
+      await selfHosted.close();
+    }
+  });
 
   it('is offered only with its app values set', async () => {
     const person = await api.person();

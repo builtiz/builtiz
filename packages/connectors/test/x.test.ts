@@ -113,7 +113,7 @@ const fetchHttp: Http = {
 
 describe("X's links, as twitter-text's conformance file finds them", () => {
   // Cases from twitter-text's conformance/extract.yml and validate.yml (Apache-2.0), the rules X's own count follows.
-  // The whole file was run on 28 Nov 2026: 89 of 91 link cases, 22 of 22 weighted counts and every ending agree.
+  // The whole file was run on 28 Nov 2026: 90 of 91 link cases, 22 of 22 weighted counts and every ending agree.
   it.each([
     ['詳細はhttps://example.com/fooをご覧ください', ['https://example.com/foo']],
     ['これは日本語です。example.com/path/index.html中国語example.com/path한국', ['example.com/path/index.html', 'example.com/path']],
@@ -130,6 +130,9 @@ describe("X's links, as twitter-text's conformance file finds them", () => {
     ['test ELPAÍS.com', ['ELPAÍS.com']],
     ['https://twitter.한국 and https://twitter.भारत', ['https://twitter.한국', 'https://twitter.भारत']],
     ['john.doe.jp@mail.com', []],
+    // X's own list of endings, decided 28 Nov 2026: a rarer ending without https:// is a link, as on X.
+    ['ask acme.consulting or my.photography', ['acme.consulting', 'my.photography']],
+    ['example.comてすとですtwitter.みんなです', ['example.com', 'twitter.みんな']],
     ['see https://en.wikipedia.org/wiki/X_(company).', ['https://en.wikipedia.org/wiki/X_(company)']],
   ])('%s', (text, links) => {
     expect(xLinks(text)).toEqual(links);
@@ -285,6 +288,7 @@ describe('a lost reply, looked for by its words', () => {
     // An ending Builtiz's list does not hold, and a file name X may or may not link: either way it matches.
     expect(matchesXText('see my.photography now', 'see https://t.co/Zx9 now')).toBe(true);
     expect(matchesXText('see my.photography now', 'see my.photography now')).toBe(true);
+    expect(xWeightedLength('ask acme.consulting')).toBe(4 + 23);
     expect(matchesXText('fixed in main.rs', 'fixed in https://t.co/Q1')).toBe(true);
     // An email, then the same domain: X links only the second.
     expect(matchesXText('mail maya@example.com or see example.com', 'mail maya@example.com or see https://t.co/Q2')).toBe(true);
@@ -477,8 +481,12 @@ describe('X before Schedule: the link allowance and the daily cap', () => {
     expect(await check('one more', new Date('2026-12-02T20:00:00Z'), later, connected)).toEqual({ kind: 'fits' });
   });
 
-  it('the connector answers the same through beforeSchedule, with the decided numbers by default', async () => {
-    const connector = connectors().x;
+  it('with the caps on (the hosted copy), the connector answers the same through beforeSchedule, with the decided numbers', async () => {
+    const connector = connectors({ x: { clientId: 'cid', clientSecret: 'secret', caps: true } }).x;
     expect(await connector.beforeSchedule!({ account, connectedAt: new Date('2026-01-01T00:00:00Z'), text: 'see builtiz.com', publishAt: now, now, postsSince: async () => [] })).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 1, of: 25 } });
+  });
+
+  it('with the caps off (a self-hosted copy, the default), there is no check before Schedule', () => {
+    expect(connectors().x.beforeSchedule).toBeUndefined();
   });
 });

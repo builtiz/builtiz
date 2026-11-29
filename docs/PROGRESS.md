@@ -47,7 +47,7 @@ In this order, one pull request at a time on shared files (Chintan, 26 Nov; pric
    - The two X-only rail flaws (Register, 26 Nov) are fixed in #43; Mastodon and Threads build on it. Threads first needs #47 (a renewal may carry its end date).
    - Mastodon is live (28 Nov). Left from its reviews:
      - Base changes: a `scopes` column on `server_apps` with any new scope; register again when a server answers `invalid_client` (an app deleted there); `disconnectTip` saying Disconnect revokes Mastodon's sign-in; `previewOf` cutting by a network's own count; the F5 line on reconnect, untrue for Mastodon.
-   - X (#46) is reviewed, and every problem its reviews found is fixed in it (28 Nov), shared base included: a check renews the sign-in; no send when an earlier try cannot be ruled out; no hourly re-read of a post waiting for the person; a duplicate refusal settled at once; a refused reconnect as someone else keeps that account posting; the first-week count said; the landing demo draws each network's own preview. Its wrap-up and the live check on the hosted API are next (Builtiz's X app first). Decisions for Chintan: the read before a retry after a refusal that wrote nothing, the ending list, self-host caps, the first week after a reconnect, swapping X accounts with a waiting post.
+   - X (#46) is reviewed, and every problem its reviews found is fixed in it (28 Nov), shared base included: a check renews the sign-in; no send when an earlier try cannot be ruled out; no hourly re-read of a post waiting for the person; a duplicate refusal settled at once; a refused reconnect as someone else keeps that account posting; the first-week count said; the landing demo draws each network's own preview. Its wrap-up and the live check on the hosted API are next (Builtiz's X app first). Decided 28 Nov 2026 (all five recommendations): read before a retry only after a lost answer; X's full list of 1,574 endings; caps only on the hosted copy (`X_POST_CAPS=on`); the first week restarts after a reconnect; moving a waiting post to another X account is a later slice.
 2. **Then, one pull request each:** Results, then a small AI drafting (a draft from a link, changelog or commit, shaped for each network).
    - Results also notices posts deleted on the network: each posted post is read back by its key on the results schedule (1 hour, 6 hours, 24 hours, 3 days, 7 days), and one that is gone shows "Deleted on Bluesky" without its link (decided 23 Nov).
    - Each read of an X post costs money, so Results weighs fewer read-backs on X.
@@ -62,6 +62,7 @@ Alongside, when due:
 - Later pieces, each with its own brief:
   - LinkedIn: Pages (the vetted Community Management API, once there is a company), images, mentions of LinkedIn people, Undo on the answer to an unclear post.
   - Bluesky: images (object storage first), the clean-up 30 days after a disconnect, the post's language.
+  - X: pressing the other X account on a post that waits moves the post to it, with Undo (decided 28 Nov 2026 as a later slice; today the press says to take the post off first).
 
 ## Open decisions
 

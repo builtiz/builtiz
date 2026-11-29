@@ -796,15 +796,16 @@ describe('the engine, for what the three networks need', () => {
     const id = await newPost(row, 'Read nothing first');
     expect(await publishPost(deps, id)).toBe('limited');
     await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, id));
-    // The first try was refused before anything was written, but it was armed: the network is read once.
+    // The first try was armed but refused before anything was written: nothing to look for, so no read (decided 28 Nov
+    // 2026: read only after a try that may have posted).
     expect(await publishPost(deps, id)).toBe('posted');
-    expect(reads).toBe(1);
+    expect(reads).toBe(0);
     // A try that stopped before sending (nothing armed) is followed by none.
     fake.next('ok');
     const fresh = await newPost(row, 'Never armed');
     await handle.db.update(posts).set({ attempts: 1 }).where(eq(posts.id, fresh));
     expect(await publishPost(deps, fresh)).toBe('posted');
-    expect(reads).toBe(1);
+    expect(reads).toBe(0);
   });
 
   it('a second try after a lost reply on a words network finds the first and sends nothing', async () => {

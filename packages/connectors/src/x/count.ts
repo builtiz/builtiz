@@ -4,13 +4,13 @@
  * `transformedURLLength` 23, emoji parsing on). After NFC, a code point in X's ranges counts 1 and any other 2; an
  * emoji counts 2 however many code points it joins; any link counts 23. Runs in a browser too: no Node imports.
  *
- * Links are found as twitter-text finds them (checked against its conformance files, 28 Nov 2026). Where this differs
- * from X: a link written without `https://` whose ending is not in the list below is counted as its characters, so a
- * short one (`acme.consulting`) counts fewer than X does and X may refuse the post as too long; a text-style symbol X
- * does not draw as an emoji (©) is counted 2, more than X.
+ * Links are found as twitter-text finds them (checked against its conformance files, 28 Nov 2026), with X's own list
+ * of endings (`endings.ts`). Where this differs from X: a text-style symbol X does not draw as an emoji (©) is counted
+ * 2, more than X.
  */
 
 import type { CountFunction } from '../rules-shape.js';
+import { COUNTRY_ENDINGS, GENERIC_ENDINGS } from './endings.ts';
 
 /** Code points X counts 1 (twitter-text config v3 `ranges`, weight 100). Everything else counts 2. */
 const LIGHT: ReadonlyArray<readonly [number, number]> = [
@@ -23,15 +23,8 @@ const LIGHT: ReadonlyArray<readonly [number, number]> = [
 /** What a link counts, however long: X wraps every one in t.co. */
 export const X_LINK_WEIGHT = 23;
 
-/**
- * Endings that make a word with a dot a link without `https://`: the common generic ones, and every country's two
- * letters. twitter-text's own list holds over 1,500; a link without `https://` and with a rarer ending is counted as
- * its characters. With `https://`, any ending of letters makes a link.
- */
-const GENERIC = 'com net org info biz edu gov mil int io dev app ai co xyz me tech online site store blog page link news shop cloud email live life world today space website club design studio art agency media digital network software systems solutions tools team work ltd inc gg tv fm ly so sh cc ws to ink one pro land wiki guru ninja rocks fun social chat health plus zone bio cafe codes build top vip win icu buzz lol wtf new games game fyi run red blue pink green gold city law tax bank money fund capital finance market markets ventures company business center group global academy school education training courses press report review reviews photo photos pics video film music band events dating love family house home homes estate realty rent garden farm food pizza bar wine beer coffee restaurant travel tours hotel fit yoga golf bike cars auto uno cool best ooo now xin moe lgbt eco earth';
-const COUNTRIES =
-  'ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw by bz ca cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg er es et eu fi fj fk fm fo fr ga gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc md me mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm pn pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sk sl sm sn so sr ss st sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug uk us uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw';
-const ENDINGS = new Set(`${GENERIC} ${COUNTRIES}`.split(' '));
+/** Endings that make a word with a dot a link without `https://`: X's own list (`endings.ts`). */
+const ENDINGS = new Set(`${GENERIC_ENDINGS} ${COUNTRY_ENDINGS}`.trim().split(/\s+/));
 
 const TLD = `(?:${[...ENDINGS].sort((x, y) => y.length - x.length).join('|')}|xn--[0-9a-z]{2,59})`;
 /**

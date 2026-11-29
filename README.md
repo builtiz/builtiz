@@ -41,7 +41,7 @@ Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky n
 
 Mastodon is built, offered and checked on a real server. X is built and offered once its two values below are set; it has not yet run against real X. Threads is on its way.
 
-- **X** needs an X app of your own for posting (`X_POSTING_CLIENT_ID`, `X_POSTING_CLIENT_SECRET`), used for your own accounts only. X's policy bars apps that ask people for their keys or make each user register an app, so a copy of Builtiz must never ask anyone for theirs. X bills every post to the app.
+- **X** needs an X app of your own for posting (`X_POSTING_CLIENT_ID`, `X_POSTING_CLIENT_SECRET`), used for your own accounts only. X's policy bars apps that ask people for their keys or make each user register an app, so a copy of Builtiz must never ask anyone for theirs. X bills every post to the app. A self-hosted copy has no X allowance or daily cap (`X_POST_CAPS` unset); the hosted copy sets it to `on`, since Builtiz pays X there.
 - **Mastodon** needs nothing: Builtiz registers itself on each person's server the first time someone from it connects.
 - **Threads** will need a Meta app of your own with Threads added (`THREADS_APP_ID`, `THREADS_APP_SECRET`). Until Meta reviews it, only the people you add as its testers can connect, which is enough to post for yourself.
 

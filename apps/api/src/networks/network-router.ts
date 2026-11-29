@@ -233,12 +233,10 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // An earlier try may have reached the network (a send that was put back after a limit, a run that was
       // lost). Where the network can say, by the key or by the words, ask before sending: a post that is already
       // there is never sent again.
-      // Only a try that was armed can have reached the network: one that stopped before sending sent nothing, so a
-      // read (paid on X) would learn nothing. (Decided at the base's wrap-up: read after any armed try.)
-      const armedBefore =
-        post.attempts > 1 && connector.rules.check !== 'none'
-          ? (await db.select({ id: publishAttempts.id }).from(publishAttempts).where(and(eq(publishAttempts.postId, post.id), isNotNull(publishAttempts.armedAt))).limit(1)).length > 0
-          : false;
+      // Only a try that may have reached the network is read for: armed, with no answer or a lost one. A try the network
+      // refused before writing (a limit, Builtiz's hold, a sign-in) wrote nothing, so a read (paid on X) learns nothing
+      // (decided 28 Nov 2026; it replaced "read after any armed try").
+      const armedBefore = post.attempts > 1 && connector.rules.check !== 'none' ? await mayHavePosted(post.id) : false;
       if (armedBefore) {
         let found;
         try {
@@ -250,11 +248,9 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         }
         // The network cannot say (more posts since than it reads): an earlier try may be up there, so nothing is sent
         // and the person is asked to look, as for a lost reply.
-        // Only when an earlier try may have posted (no answer, or a lost one): tries the network refused before writing
-        // (a limit, Builtiz's hold, a sign-in) wrote nothing, so the post is sent.
         // Found but held by another post here: as "cannot say".
         if (typeof found === 'object' && (await heldElsewhere(post, found.externalId))) found = 'cannot_check';
-        if (found === 'cannot_check' && (await mayHavePosted(post.id))) throw new SendError('unknown', 'an earlier try may have posted, and the network cannot say', undefined, { problem: 'unclear' });
+        if (found === 'cannot_check') throw new SendError('unknown', 'an earlier try may have posted, and the network cannot say', undefined, { problem: 'unclear' });
         if (typeof found === 'object') return { ...unprepared, already: found } satisfies Ready;
       }
       // Preparing reads other sites (a mentioned handle, a linked page). They get 30 seconds between them. After

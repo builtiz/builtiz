@@ -13,6 +13,8 @@ import type { Networks } from './social-accounts.js';
  * a different set of permissions). Both set: LinkedIn is offered.
  * X_POSTING_CLIENT_ID, X_POSTING_CLIENT_SECRET: Builtiz's X app for posting, apart from "Sign in with X" (X keeps
  * one live grant per person per app). Both set: X is offered.
+ * X_POST_CAPS: "on" on the hosted copy, where Builtiz pays X: the link allowance and the daily cap apply. Unset on a
+ * self-hosted copy, whose owner pays their own X app: no caps (decided 28 Nov 2026).
  * THREADS_APP_ID, THREADS_APP_SECRET: Builtiz's Meta app for Threads. Both set, and Threads built: offered.
  * Mastodon needs no values of ours: Builtiz registers itself on each server. Offered once it is built.
  * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL: tests and local demos only. A
@@ -60,7 +62,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
   const all = connectors({
     ...(dev.BLUESKY_DEV_URL ? { bluesky: { handleLookupUrl: dev.BLUESKY_DEV_URL, plcUrl: `${dev.BLUESKY_DEV_URL}/plc` } } : {}),
     linkedin: { ...linkedin, ...(dev.LINKEDIN_DEV_URL ? { authUrl: dev.LINKEDIN_DEV_URL, apiUrl: dev.LINKEDIN_DEV_URL } : {}) },
-    x: { ...x, ...(dev.X_DEV_URL ? { authUrl: dev.X_DEV_URL, apiUrl: dev.X_DEV_URL } : {}) },
+    x: { ...x, caps: value('X_POST_CAPS') === 'on', ...(dev.X_DEV_URL ? { authUrl: dev.X_DEV_URL, apiUrl: dev.X_DEV_URL } : {}) },
     mastodon: dev.MASTODON_DEV_URL ? { standInUrl: dev.MASTODON_DEV_URL } : {},
     threads: { ...threads, ...(dev.THREADS_DEV_URL ? { authUrl: dev.THREADS_DEV_URL, apiUrl: dev.THREADS_DEV_URL } : {}) },
   });
