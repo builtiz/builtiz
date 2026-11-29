@@ -43,7 +43,7 @@ describe('what fits', () => {
     expect(whatFits([SKY], words('x'.repeat(301))).left[0]?.reason).toBe('Bluesky is 1 character over, so this will not post there.');
     // Threads takes at most 5 different links: a sixth leaves it out before Schedule, never at the moment it posts.
     const THREADS: TargetAccount = { id: 'th', network: 'threads', handle: 'me', name: 'Me', state: 'connected' };
-    expect(whatFits([THREADS], words('https://a0.example https://a1.example https://a2.example https://a3.example https://a4.example https://a5.example')).left[0]?.reason).toBe('Threads takes at most 5 different links. This has 6, so it will not post there.');
+    expect(whatFits([THREADS], words('https://a0.example https://a1.example https://a2.example https://a3.example https://a4.example https://a5.example')).left[0]?.reason).toBe('Threads takes at most 5 different links, and this has 6, so this will not post there.');
     expect(whatFits([SKY, LINKED], words('   ')).left.map((row) => row.reason)).toEqual(['Write something first.', 'Write something first.']);
     // A network with words of its own is judged by those.
     expect(whatFits([SKY, LINKED], words('', { linkedin: 'Hello' })).targets).toEqual([LINKED]);

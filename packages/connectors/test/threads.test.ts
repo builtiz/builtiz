@@ -506,6 +506,14 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(found).toMatchObject({ text: 'the words that went out', url: expect.stringContaining('/post/') });
   });
 
+  it('finds the earlier words though Threads kept them a little differently (a trailing line, a spacing)', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const { key } = await send(connection, 'sent  with spaces\n');
+    stand.posts.find((post) => post.text === 'sent  with spaces\n')!.text = 'sent with spaces';
+    expect(await connector.findPost(ctx, { postKey: key!, text: 'after an edit', sentAfter: new Date(Date.now() - 60_000) })).toMatchObject({ text: 'sent with spaces' });
+  });
+
   it('waits 10 minutes from the last send, not from the post\'s time, before the profile stands in', async () => {
     const connection = await connect();
     const ctx = ctxOf(connection);

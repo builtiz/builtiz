@@ -215,8 +215,8 @@ export interface PostLookup {
   sentAfter: Date;
   /**
    * When the last try went to the network, where Builtiz knows it. A network that waits a while for a sent post to
-   * show reads that wait from it (a post sent an hour late after a limit is still new). Never a reason to look
-   * earlier than `sentAfter`.
+   * show reads that wait from the later of it and `sentAfter` (a post sent an hour late after a limit is still new).
+   * Never a reason to look earlier than `sentAfter`.
    */
   triedAt?: Date;
 }

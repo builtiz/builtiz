@@ -174,7 +174,7 @@ export function refuseTime(publishAt: Date, now = Date.now()): string | undefine
 export function refuseText(text: string, network: PostNetwork = 'test', textMax?: number | null): string | undefined {
   if (text.trim() === '') return 'Write something first.';
   const extra = linksOver(network, text);
-  if (extra > 0) return `Remove ${extra === 1 ? '1 link' : `${extra} links`} to post this on ${RULES[network].name}.`;
+  if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
   const over = overLimit(network, text, textMax);
   if (over > 0 && network === 'test') return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
   if (over > 0) return over === 1 ? `Cut 1 character to post this on ${RULES[network].name}.` : `Cut ${over} characters to post this on ${RULES[network].name}.`;

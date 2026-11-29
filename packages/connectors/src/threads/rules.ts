@@ -49,7 +49,7 @@ export function threadsLinks(text: string): number {
 
 export const THREADS_RULES: NetworkRules = {
   name: 'Threads',
-  text: { max: THREADS_TEXT_MAX, count: threadsCount, countNote: 'On Threads, an emoji counts as more than 1 character.' },
+  text: { max: THREADS_TEXT_MAX, count: threadsCount, countNote: { words: 'On Threads, an emoji counts as more than 1 character.', when: (text) => EMOJI.test(text) } },
   linkPreview: 'network',
   links: { max: THREADS_LINK_MAX, count: threadsLinks },
   check: 'exact',

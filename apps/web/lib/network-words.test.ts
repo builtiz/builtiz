@@ -155,6 +155,11 @@ describe('the one line under the words', () => {
     // No emoji, nothing to explain; Bluesky counts as people see.
     expect(limitLine(counters(['threads'], words('ship it')), 'shared').note).toBeUndefined();
     expect(limitLine(counters(['bluesky'], words('ship it 🚀')), 'shared').note).toBeUndefined();
+    // Threads counts these as more too, but they hold no emoji: the note would give the wrong reason.
+    for (const text of ['नमस्ते', 'ไทย ที่', 'cafe\u0301', 'line\r\nbreak']) expect(limitLine(counters(['threads'], words(text)), 'shared').note, text).toBeUndefined();
+    // Only under a count that is Threads': on the shared words with Bluesky the shortest, the line is Bluesky's.
+    expect(limitLine(counters(['bluesky', 'threads'], words('x'.repeat(260) + ' 🚀')), 'shared')).toMatchObject({ fit: expect.stringContaining('Bluesky is the shortest') });
+    expect(limitLine(counters(['bluesky', 'threads'], words('x'.repeat(260) + ' 🚀')), 'shared').note).toBeUndefined();
   });
 
   it('on the shared words: the room left on the shortest network that posts them', () => {

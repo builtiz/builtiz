@@ -41,7 +41,8 @@ describe('demoNetworks', () => {
     expect(demoNetworks().find((one) => one.network === 'threads')).toEqual({ network: 'threads', name: 'Threads', soon: true });
     expect(demoNote('threads', SAMPLE_POST)).toEqual({ words: 'Threads · 197 characters left', tone: 'fits' });
     // An emoji weighs more on Threads: the card says why its count drops faster.
-    expect(demoNote('threads', '👩‍💻')).toEqual({ words: 'Threads · 489 characters left', tone: 'fits', why: 'On Threads, an emoji counts as more than 1 character.' });
+    expect(demoNote('threads', 'नमस्ते').note).toBeUndefined();
+    expect(demoNote('threads', '👩‍💻')).toEqual({ words: 'Threads · 489 characters left', tone: 'fits', note: 'On Threads, an emoji counts as more than 1 character.' });
   });
 
   it('has a sample account for every network it shows', () => {

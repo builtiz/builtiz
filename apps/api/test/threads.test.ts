@@ -241,6 +241,18 @@ describe('posting to Threads', () => {
     expect(stand.containerCreates).toBe(containers);
   });
 
+  it('an edit that adds a 6th link to a scheduled post is refused at Update post, and the post keeps its words', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'one link https://a0.example');
+    const draftId = (await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.draftId;
+    const draft = expectStatus(await person.agent.get(`/api/drafts/${draftId}`), 200).body;
+    const saved = expectStatus(await person.agent.patch(`/api/drafts/${draftId}`).send({ title: '', text: 'https://a0.example https://a1.example https://a2.example https://a3.example https://a4.example https://a5.example', revision: draft.revision }), 200).body;
+    const refused = expectStatus(await person.agent.post(`/api/posts/${postId}/update`).send({ revision: saved.revision }), 400);
+    expect(refused.body.message).toBe('Remove 1 link to post this on Threads. The post was not changed.');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.text).toBe('one link https://a0.example');
+  });
+
   it('a post edited while it waits for a limit goes out once, with the new words', async () => {
     const person = await api.person();
     const id = await connectThreads(person);

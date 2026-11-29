@@ -71,7 +71,7 @@ const NOTHING_CHANGED = 'Nothing was changed.';
 export function refuseText(text: string, network: PostNetwork = 'test'): string | null {
   if (text.trim() === '') return 'Write something first.';
   const extra = linksOver(network, text);
-  if (extra > 0) return `Remove ${extra === 1 ? '1 link' : `${extra} links`} to post this on ${RULES[network].name}.`;
+  if (extra > 0) return extra === 1 ? `Remove 1 link to post this on ${RULES[network].name}.` : `Remove ${extra} links to post this on ${RULES[network].name}.`;
   const over = overLimit(network, text);
   if (over <= 0) return null;
   // On a social account the sentence names the network, as the API's does.
@@ -215,7 +215,7 @@ function leftReason(account: TargetAccount, draft: { text: string; versions: Sna
   const extra = linksOver(account.network, words);
   if (extra > 0) {
     const most = RULES[account.network].links!.max;
-    return `${named ? `${shownName(account)} on ${name}` : name} takes at most ${most} different links. This has ${most + extra}, so it will not post there.`;
+    return `${named ? `${shownName(account)} on ${name}` : name} takes at most ${most} different links, and this has ${most + extra}, so this will not post there.`;
   }
   const over = overLimit(account.network, words, account.textMax);
   if (over <= 0) return account.leftOut ?? null;

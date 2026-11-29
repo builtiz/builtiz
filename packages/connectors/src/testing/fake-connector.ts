@@ -2,7 +2,7 @@ import { SignInEnded, type Connector, type Found, type Outcome, type PostLookup,
 import type { NetworkRules } from '../rules-shape.js';
 
 /** What the next create call on the fake network does. `held`: Builtiz's own account there cannot post (X out of credit). */
-export type FakeCreate = 'ok' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held';
+export type FakeCreate = 'ok' | 'stored_limited' | 'lost_reply' | 'unknown_unsent' | 'not_sent' | 'expired' | 'limited' | 'refused' | 'takedown' | 'held';
 
 export interface FakeOptions {
   /** The network names each post itself in `prepare` (Threads' container id), and that name is the post's key. */
@@ -151,6 +151,10 @@ export class FakeConnector implements Connector {
         return { kind: 'not_sent', detail: 'connect ECONNREFUSED' };
       case 'expired':
         return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: 'pass ended' };
+      case 'stored_limited':
+        // Posted after all, though the network answered a limit (a publish that went through late).
+        store();
+        return { kind: 'limited', retryAt: new Date(Date.now() + 600_000), detail: 'answered 429' };
       case 'limited':
         return { kind: 'limited', retryAt: new Date(Date.now() + 600_000), detail: 'answered 429' };
       case 'refused':

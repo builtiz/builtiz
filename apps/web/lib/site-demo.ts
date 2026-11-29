@@ -59,7 +59,7 @@ export interface DemoNote {
   words: string;
   tone: NoteTone;
   /** Why the count drops faster than the typing (an emoji on Threads), said under the card. */
-  why?: string;
+  note?: string;
 }
 
 const number = (value: number) => value.toLocaleString('en-US');
@@ -74,7 +74,7 @@ export function demoNote(network: Network, text: string): DemoNote {
   const name = RULES[network].name;
   const over = overLimit(network, text);
   const why = countNoteOf(network, text);
-  const reason = why ? { why } : {};
+  const reason = why ? { note: why } : {};
   if (over > 0) return { words: `${name} · ${characters(over)} over`, tone: 'over', ...reason };
   if (previewOf(network, text).folded) return { words: `${name} · folds after about ${characters(LINKEDIN_FOLD)}`, tone: 'folds', ...reason };
   return { words: `${name} · ${characters(RULES[network].text.max - countText(network, text))} left`, tone: 'fits', ...reason };
@@ -95,7 +95,11 @@ export function demoWords(network: Network, text: string): string {
   const parts = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
   let used = 0;
   let shown = 0;
-  while (shown < parts.length && used + countText(network, parts[shown]!) <= most) used += countText(network, parts[shown++]!);
+  for (; shown < parts.length; shown += 1) {
+    const weight = countText(network, parts[shown]!);
+    if (used + weight > most) break;
+    used += weight;
+  }
   return `${parts.slice(0, shown).join('')}…`;
 }
 
@@ -127,6 +131,6 @@ export function demoCountLine(text: string): string {
 /** Said to screen readers when typing stops: each network's note, in one sentence. */
 export function demoSummary(text: string): string {
   const notes = demoNetworks().map((one) => demoNote(one.network, text));
-  const whys = [...new Set(notes.flatMap((note) => (note.why ? [note.why] : [])))];
+  const whys = [...new Set(notes.flatMap((note) => (note.note ? [note.note] : [])))];
   return [`${notes.map((note) => note.words.replace(' · ', ': ')).join('. ')}.`, ...whys].join(' ');
 }

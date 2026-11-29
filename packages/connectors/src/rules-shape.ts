@@ -32,10 +32,10 @@ export interface NetworkRules {
     maxBytes?: number;
     count: TextCount;
     /**
-     * Said where the count shows, when the network counts what people see as one character as more (an emoji on
-     * Threads), so a count that drops faster than the typing has its reason beside it. Plain words, `docs/ui-copy.md`.
+     * Said where the count shows while `when` holds for the words (an emoji, on Threads), so a count that drops
+     * faster than the typing has its reason beside it. Plain words, `docs/ui-copy.md`.
      */
-    countNote?: string;
+    countNote?: { words: string; when: (text: string) => boolean };
   };
   /** The most different links a post may hold, where the network limits them (Threads: 5), and how it counts them. */
   links?: { max: number; count: (text: string) => number };

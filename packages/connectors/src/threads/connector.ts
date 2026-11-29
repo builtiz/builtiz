@@ -67,7 +67,7 @@ const CLOCK_SLACK_S = 60;
 /** A container's or a post's id at Threads: digits only, never one of Builtiz's own keys. */
 const isThreadsId = (value: unknown): value is string => typeof value === 'string' && /^\d{1,30}$/.test(value);
 /** A short mark of the words a container was made with: it is kept in the post's key beside the container's id. */
-const wordsMark = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12);
+const wordsMark = (text: string) => createHash('sha256').update(keptAs(text)).digest('hex').slice(0, 12);
 /**
  * The post's key: the container's id, and the mark of its words (`<id>:<mark>`). A key with no mark (an id alone) is
  * still read: its words are unknown, so its container is never used again.
@@ -147,8 +147,11 @@ export function classifyThreadsAnswer(answer: HttpAnswer, step: 'container' | 'p
 }
 
 
-/** Words as Threads keeps them, for matching a post found in the list to the one Builtiz sent. */
-const sameWords = (a: string, b: string) => a.normalize('NFC').replace(/\s+/g, ' ').trim() === b.normalize('NFC').replace(/\s+/g, ' ').trim();
+/** Words as Threads may keep them (one form of each letter, runs of space as one), for matching a post Builtiz sent. */
+function keptAs(text: string): string {
+  return text.normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+const sameWords = (a: string, b: string) => keptAs(a) === keptAs(b);
 
 type Status = 'IN_PROGRESS' | 'FINISHED' | 'PUBLISHED' | 'ERROR' | 'EXPIRED';
 
@@ -492,7 +495,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       // Published but not yet listed: thrown, so the check is tried again later, never answered "absent". The status
       // already proves it is out, so 10 minutes after the last send (deleted or changed on Threads) the profile
       // stands in.
-      if (ctx.now().getTime() - (triedAt ?? sentAfter).getTime() > UNLISTED_GIVE_UP_MS) return { externalId: container.id, url: profileOf(ctx) };
+      const since = Math.max(sentAfter.getTime(), triedAt?.getTime() ?? 0);
+      if (ctx.now().getTime() - since > UNLISTED_GIVE_UP_MS) return { externalId: container.id, url: profileOf(ctx) };
       throw new Error('the container is published, but its post is not in the list yet');
     },
   };

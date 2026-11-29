@@ -766,7 +766,7 @@ describe('the engine, for what the three networks need', () => {
       expect(await readRow(row.id)).toMatchObject({ status: 'connected', signInEndsAt: ends });
     });
 
-    it('a renewal before a post that fails for now leaves the sign-in as it is, so the post goes with it', async () => {
+    it('a renewal before a post that the connector puts off answers the sign-in as it is; any other failure stops', async () => {
       const row = await connected(new FakeConnector('exact'));
       const keys = readTokenKeys(TEST_TOKEN_KEYS)!;
       // About to end (the fake's "ended" pass), and the network asks Builtiz to wait at the renewal.
@@ -938,6 +938,19 @@ describe('the engine, for what the three networks need', () => {
     expect((await read(id)).postKey).toBe('container-1');
     expect(await checkPost(deps, id)).toBe('posted');
     expect(fake.creates).toBe(1);
+  });
+
+  it('a post edited after an earlier try reached the network is never sent again, and is recorded with the words that went out', async () => {
+    const row = await connected(new FakeConnector('exact', { networkKey: true }));
+    fake.next('stored_limited');
+    const id = await newPost(row, 'the earlier words');
+    expect(await publishPost(deps, id)).toBe('limited');
+    // The person edits while it waits (what saving a scheduled post does), and the wait ends.
+    await handle.db.update(posts).set({ text: 'the new words', notBefore: null }).where(eq(posts.id, id));
+    fake.foundAs = 'the earlier words';
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(fake.creates).toBe(1);
+    expect(await read(id)).toMatchObject({ status: 'posted', text: 'the earlier words' });
   });
 
   it('a post the network holds under earlier words is recorded with them, and the check is told when it was sent', async () => {
