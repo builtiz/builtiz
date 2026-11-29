@@ -476,6 +476,9 @@ describe('the Threads connector, against a stand-in Threads', () => {
     // No answer at all (a timeout): renew later too.
     const silent = { ...base(), http: { request: async () => { throw new HttpFailure(false, 'timed out'); } } };
     await expect(connector.refresh(connection.account, connection.secrets, silent)).rejects.toBeInstanceOf(RenewalDeferred);
+    // A call Builtiz's own client refused to make (its setup) is not Threads asking to wait.
+    const refused = { ...base(), http: { request: async () => { throw new HttpFailure(false, 'only https addresses are called'); } } };
+    await expect(connector.refresh(connection.account, connection.secrets, refused)).rejects.not.toBeInstanceOf(RenewalDeferred);
   });
 
   it('a renewal whose facts do not read cleanly leaves the end date as it was', async () => {

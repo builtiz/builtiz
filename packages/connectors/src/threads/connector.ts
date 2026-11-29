@@ -22,10 +22,11 @@ import { THREADS_LINK_MAX, THREADS_RULES, threadsLinks } from './rules.js';
  * (get access tokens, long-lived tokens, debug token, posts, publishing reference, troubleshooting, overview).
  * Until Meta's review passes, only the app's Threads testers can connect.
  *
- * A post is two calls: a container with the words, then the publish of that container. The container's id, with a mark
- * of its words, is the post's key, saved before the publish, so a lost reply is settled exactly by the container's own
- * status (`PUBLISHED` or not). A container that is still good is used again for the next try with the same words; a
- * published one is never replaced, so a container published late can never become a second post.
+ * A post is two calls: a container with the words, then the publish of that container. The container's id, with two
+ * marks of its words (exactly as sent, and as Threads may keep them), is the post's key, saved before the publish, so a
+ * lost reply is settled exactly by the container's own status (`PUBLISHED` or not). A container that is still good is
+ * used again for the next try only with the very same words; a published one is never replaced, so a container
+ * published late can never become a second post.
  *
  * Every call carries the token in its query or its form, as Meta documents: no answer, `detail` or log line here
  * ever holds a URL, so a token never leaves this file.
@@ -53,6 +54,8 @@ const RENEW_WHEN_LEFT_MS = 7 * DAY_MS;
 const RENEWABLE_AFTER_MS = DAY_MS;
 /** A permission end a renewal moved by more than this was moved on (a public profile); a private one stays put. */
 const GRANT_MOVED_MS = 3_600_000;
+/** A call that got no answer from the other side (as the HTTP client words it), unlike one Builtiz refused to make. */
+const NO_ANSWER = /no reply within|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up/i;
 /** How long a published container's post may be missing from the person's list before the profile stands in. */
 const UNLISTED_GIVE_UP_MS = 10 * 60_000;
 /** What Threads says a long-lived token lasts when its answer does not say: 60 days. */
@@ -321,14 +324,16 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       let answer: HttpAnswer;
       try {
         answer = await ctx.http.request({
-        method: 'GET',
-        url: api('/refresh_access_token', { grant_type: 'th_refresh_token', access_token: secrets.accessToken ?? '' }),
-        timeoutMs: CALL_TIMEOUT_MS,
-        maxBytes: 100_000,
+          method: 'GET',
+          url: api('/refresh_access_token', { grant_type: 'th_refresh_token', access_token: secrets.accessToken ?? '' }),
+          timeoutMs: CALL_TIMEOUT_MS,
+          maxBytes: 100_000,
         });
       } catch (error) {
-        // No answer (a timeout, a cut connection): the token Builtiz has still works until its own end.
-        throw new RenewalDeferred(`renewal ${failure(error)}`);
+        // No answer from Threads (a timeout, a cut connection): the token Builtiz has still works until its own end.
+        // A call Builtiz refused to make (its own setup) or any other fault is not Threads asking to wait.
+        if (error instanceof HttpFailure && (error.sent || NO_ANSWER.test(error.message))) throw new RenewalDeferred(`renewal ${failure(error)}`);
+        throw error;
       }
       const body = json(answer);
       if (answer.status === 200 && typeof body.access_token === 'string' && body.access_token !== '') {
@@ -350,8 +355,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         return { secrets: renewed, signInEndsAt: moved ? null : new Date(facts.grantEndsAt) };
       }
       const { code } = refusal(answer);
-      // Only a refused token or a missing permission ends the sign-in; a limit, a server error or anything else is
-      // tried again at the next renewal.
+      // Only a refused token or a missing permission ends the sign-in. A limit or a server error is "renew later"; any
+      // other refusal stops the post, to be tried again, and ends nothing.
       if (code === 190 || code === 10 || (code !== undefined && code >= 200 && code <= 299)) throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
       // A limit or a server error: the token Builtiz has still works until its own end (checked above), unless a
       // private profile's permission ended meanwhile; then Threads refuses the post before writing, and it waits.
