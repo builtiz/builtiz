@@ -558,6 +558,26 @@ describe('X through the API', () => {
     expect(plain.body.places[0]).toMatchObject({ leftOut: null, uses: null });
   });
 
+  it('before Schedule: past its first week, the 26th post of a day is left out, with no first-week reason', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    await handle.db.update(socialAccounts).set({ connectedAt: sql`now() - interval '8 days'` }).where(eq(socialAccounts.id, id));
+    const now = new Date();
+    const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 12));
+    for (let i = 0; i < 25; i += 1) {
+      const [other] = await handle.db.insert(drafts).values({ accountId: person.accountId }).returning();
+      await handle.db.insert(posts).values({ accountId: person.accountId, draftId: other!.id, text: `day post ${i}`, publishAt: new Date(at.getTime() - (i + 1) * 60_000), socialAccountId: id, network: 'x', status: 'scheduled' });
+    }
+    const made = await draft(person, 'the twenty-sixth');
+    const full = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule-check`).send({ places: [{ socialAccountId: id, text: 'the twenty-sixth' }], publishAt: at.toISOString() }), 200);
+    expect(full.body.places[0].leftOut).toMatchObject({ problem: 'daily_cap' });
+    expect(full.body.places[0].leftOut.firstWeekPerDay).toBeUndefined();
+    // The 25th of the day still fits: one fewer post that day.
+    await handle.db.delete(posts).where(and(eq(posts.socialAccountId, id), eq(posts.text, 'day post 0')));
+    const fits = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule-check`).send({ places: [{ socialAccountId: id, text: 'the twenty-sixth' }], publishAt: at.toISOString() }), 200);
+    expect(fits.body.places[0].leftOut).toBeNull();
+  });
+
   it("before Schedule: in the account's first week the 11th post of a day is left out, with the first week as the reason", async () => {
     const person = await api.person();
     const id = await connectX(person);

@@ -12,7 +12,7 @@ import type { Networks } from './social-accounts.js';
  * apart from the one for signing in to Builtiz: LinkedIn ends a person's earlier sign-ins when one app asks for
  * a different set of permissions). Both set: LinkedIn is offered.
  * X_POSTING_CLIENT_ID, X_POSTING_CLIENT_SECRET: Builtiz's X app for posting, apart from "Sign in with X" (X keeps
- * one live grant per person per app). Both set, and X built: X is offered.
+ * one live grant per person per app). Both set: X is offered.
  * THREADS_APP_ID, THREADS_APP_SECRET: Builtiz's Meta app for Threads. Both set, and Threads built: offered.
  * Mastodon needs no values of ours: Builtiz registers itself on each server. Offered once it is built.
  * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL: tests and local demos only. A

@@ -56,7 +56,7 @@ services:
         sync: false
       - key: LINKEDIN_POSTING_CLIENT_SECRET
         sync: false
-      - key: X_POSTING_CLIENT_ID # Builtiz's X app for posting, apart from Sign in with X. With both, and X built, X can be connected
+      - key: X_POSTING_CLIENT_ID # Builtiz's X app for posting, apart from Sign in with X. With both set, X can be connected
         sync: false
       - key: X_POSTING_CLIENT_SECRET
         sync: false

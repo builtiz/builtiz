@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { classifyXCreate, connectors, matchesXText, countText, overLimit, RULES, SignInEnded, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
+import { classifyXCreate, connectors, HttpFailure, matchesXText, countText, overLimit, RULES, SignInEnded, xLinks, xScheduleCheck, xWeightedLength, type Http, type HttpAnswer } from '../src/index.js';
 import { startXStandIn } from '../src/testing/index.js';
 
 /**
@@ -188,6 +188,22 @@ describe("what each of X's answers to a create means", () => {
 
   it("never shows X's own words: they go in `detail` only", () => {
     expect(sent(400, { title: 'Invalid Request', detail: 'One or more parameters to your request was invalid.' })).toMatchObject({ detail: 'answered 400 Invalid Request One or more parameters to your request was invalid.' });
+  });
+});
+
+describe('a send that never reached X, and one whose answer was lost', () => {
+  const connector = connectors({ x: { clientId: 'cid', clientSecret: 'secret' } }).x;
+  const account = { networkAccountId: '42', handle: 'maya', name: 'Maya', serverUrl: '' };
+  const send = (failure: Error) =>
+    connector.publish({ http: { request: async () => Promise.reject(failure) }, resolveTxt: async () => [], now: () => now, account, secrets: { accessToken: 'a' } }, { post: { text: 'hi' } }, 'k');
+
+  it('a connection refused before anything left is not sent: tried again safely', async () => {
+    expect(await send(new HttpFailure(false, 'connect ECONNREFUSED'))).toMatchObject({ kind: 'not_sent' });
+  });
+
+  it('a timeout or a cut connection after sending is unknown: looked for, never sent again', async () => {
+    expect(await send(new HttpFailure(true, 'the answer took longer than 20 s'))).toMatchObject({ kind: 'unknown' });
+    expect(await send(new Error('socket hang up'))).toMatchObject({ kind: 'unknown' });
   });
 });
 

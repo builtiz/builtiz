@@ -73,6 +73,8 @@ describe('words', () => {
     expect(demoCountLine('')).toBe('0 characters');
     expect(demoCountLine('a')).toBe('1 character');
     expect(demoCountLine('see https://a.example/x and https://b.example/y')).toBe('47 characters · 2 links');
+    // A link written without https:// is a link too, as X counts it (23), so the box and X's card agree.
+    expect(demoCountLine('notes on paperkite.app today')).toBe('28 characters · 1 link');
   });
 
   it('offers own words for a network that is over', () => {

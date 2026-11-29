@@ -114,7 +114,9 @@ export function overAdvice(network: Network, text = ''): string {
  */
 export function demoCountLine(text: string): string {
   if (text.length >= DEMO_TEXT_MAX) return `${characters(countText('bluesky', text))}, the most this demo takes`;
-  const links = markedParts(text).filter((part) => part.mark === 'link').length;
+  // Links as X finds them (with or without https://), the network whose count they change most.
+  const xCount = RULES.x.text.count;
+  const links = typeof xCount === 'function' ? (xCount.links?.(text).length ?? 0) : markedParts(text).filter((part) => part.mark === 'link').length;
   const count = characters(countText('bluesky', text));
   if (links === 0) return count;
   return `${count} · ${links} ${links === 1 ? 'link' : 'links'}`;
