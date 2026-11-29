@@ -24,7 +24,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 
 ## Capabilities and Constraints
 
-- Networks live today: Bluesky, LinkedIn and Mastodon (since 28 Nov 2026). Threads and X are built, shown as soon on the landing page, and covered by the privacy policy and the deletion page. A page names only networks that are live, through `lib/site-claims.ts`; the privacy policy and the deletion page also cover a network built and connectable before it opens (`BUILT_NOT_OPEN`).
+- Networks live today: Bluesky, LinkedIn, Mastodon (since 28 Nov 2026) and X (since 29 Nov 2026). Threads is built, shown as soon on the landing page, and covered by the privacy policy and the deletion page. A page names only networks that are live, through `lib/site-claims.ts`; the privacy policy and the deletion page also cover a network built and connectable before it opens (`BUILT_NOT_OPEN`).
 - Before launch, sign-ups are closed; the site offers "Email me at launch" and keeps only the email address.
 - Plans start at $29 a month, shown only once billing is live.
 - AI drafting is not built. The second headline ("Posts from what you shipped, in your voice.") switches on by a setting once it is.

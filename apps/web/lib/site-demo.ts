@@ -45,7 +45,7 @@ export interface DemoNetwork {
  * shows them marked soon, and the page says they are built. Every network in the registry is built since #46 (X) and
  * #44 (Threads). Add a network here, with its sample account, once its pull request is merged.
  */
-export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['x', 'threads']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov; Threads built in #44, X in #46.
+export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['threads']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov, X on 29 Nov; Threads built in #44.
 
 /** The networks the demo shows, in the registry's order: the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {

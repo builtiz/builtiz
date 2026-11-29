@@ -37,6 +37,10 @@ describe('demoNetworks', () => {
     expect(demoNetworks().find((one) => one.network === 'mastodon')).toEqual({ network: 'mastodon', name: 'Mastodon', soon: false });
   });
 
+  it('shows X, live since 29 Nov 2026, not marked soon', () => {
+    expect(demoNetworks().find((one) => one.network === 'x')).toEqual({ network: 'x', name: 'X', soon: false });
+  });
+
   it('shows Threads as built, not open yet, counting an emoji as its bytes', () => {
     expect(demoNetworks().find((one) => one.network === 'threads')).toEqual({ network: 'threads', name: 'Threads', soon: true });
     expect(demoNote('threads', SAMPLE_POST)).toEqual({ words: 'Threads · 197 characters left', tone: 'fits' });

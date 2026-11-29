@@ -26,8 +26,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   bluesky: 'live',
   // Posting keys on the hosted copy and the live check passed on the real LinkedIn, 26 Nov 2026.
   linkedin: 'live',
-  // In the registry since the shared base (26 Nov 2026); each is offered only once its own connector is built.
-  x: 'hidden',
+  // Built in #46; posting keys on the hosted copy and the live check passed on the real X, 29 Nov 2026.
+  x: 'live',
   // Connectable on the hosted copy since #45, and the live check passed on mastodon.social, 28 Nov 2026.
   mastodon: 'live',
   // Built in #44 and shown as soon (`BUILT_NOT_OPEN`); live once Builtiz's Meta app passes its live check.
@@ -41,6 +41,7 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
 export const NETWORK_LINES: Partial<Record<Network, string>> = {
   bluesky: 'Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does.',
   linkedin: 'Builtiz posts to your personal LinkedIn profile. It shows where LinkedIn cuts a long post.',
+  x: 'Builtiz posts to your X account. It counts a post the way X does, each link as 23 characters.',
   mastodon: "Builtiz posts to your Mastodon account. It reads your account's own length limit and counts a post the way Mastodon does.",
 };
 
