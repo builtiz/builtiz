@@ -100,6 +100,12 @@ try {
     console.log(outcome.kind === 'unknown' ? '\nX gave no clear answer. The post is not sent again. Look at your X profile and delete the post starting "Builtiz live check" if it is there.' : '\nNothing was posted.');
   } else {
     const toDelete = [outcome.externalId];
+    // Stopped while the post is up (a read, the wait): it is deleted before leaving.
+    const whileUp = () => {
+      console.log('\nStopped: deleting the test post first.');
+      void Promise.allSettled(toDelete.map((id) => connector.deletePost!(ctx, id))).then(() => process.exit(130));
+    };
+    process.once('SIGINT', whileUp);
     // Found again by its words, as a lost reply is settled: X can take a moment to list a new post.
     // Whatever happens from here (a refused read, a limit), the test post is deleted below.
     try {
@@ -113,6 +119,7 @@ try {
         const again = await connector.publish(ctx, prepared.prepared, connector.newPostKey());
         if (again.kind === 'posted') toDelete.push(again.externalId);
         console.log(`INFO  the same words sent again: ${said(again)}`);
+        if (again.kind === 'unknown' && !said(again).includes('duplicate')) console.log('Look at your X profile: if a second post starting "Builtiz live check" is there, delete it by hand.');
       }
       if (keepSeconds > 0) {
         console.log(`The post stays ${keepSeconds} seconds before it is deleted: ${outcome.url}`);
@@ -121,6 +128,7 @@ try {
     } catch (error) {
       step('find it again by its words (the lost-reply check)', false, error instanceof Error ? error.message : 'unknown');
     }
+    process.off('SIGINT', whileUp);
     for (const id of toDelete) {
       try {
         await connector.deletePost!(ctx, id);

@@ -54,8 +54,13 @@ export interface NetworkRules {
   renewal: 'builtiz' | 'person';
   /** For `renewal: 'person'`: how many days a sign-in lasts before the person signs in again (LinkedIn's 60). */
   signInDays?: number;
-  /** Where the signed-in person sees their own recent posts, for a network Builtiz cannot ask (`check: 'none'`). */
+  /**
+   * Where the signed-in person sees their own recent posts, for a post Builtiz cannot settle itself (LinkedIn always,
+   * X past what it reads). `{handle}` is the account's @name.
+   */
   ownPosts?: string;
+  /** How long the network's sign-in asks Builtiz to wait when it limits a connect, in minutes (default 10). */
+  signInWaitMinutes?: number;
   /**
    * The network takes one account per post: choosing a second account on it replaces the first (X bars the same
    * words on several accounts).

@@ -114,9 +114,12 @@ const OK_CONTRACTIONS = new Set(["don't", "doesn't", "didn't", "can't", "couldn'
 // The rules for one string. `key` decides where a technical word is allowed and which limits apply.
 function checkText(at, key, raw) {
   const text = plainText(raw);
+  // The legal pages quote a network's own labels exactly ("Apps and sessions" on X): what is in quotes there is X's word,
+  // not Builtiz's, so only the words outside quotes are held to the list.
+  const ours = key.startsWith('site.legal.') ? text.replace(/"[^"]*"|“[^”]*”/g, '""') : text;
   for (const b of banned) {
     if (b.allowed.some((p) => key.startsWith(p))) continue;
-    const m = text.match(b.re);
+    const m = ours.match(b.re);
     if (m) fail(at, `"${m[0]}" is not a word users see${b.instead ? `; say "${b.instead}"` : ''}`);
   }
   if (text.includes('!')) fail(at, 'no exclamation marks');

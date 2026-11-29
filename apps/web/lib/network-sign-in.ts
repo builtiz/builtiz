@@ -112,7 +112,7 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
       return { words: `${blocked.what} Nothing was connected. ${blocked.next}`, tryAgain: false };
     }
     case 'limited':
-      return { words: `${name} asked Builtiz to wait. Nothing was connected. Try again in 10 minutes.`, tryAgain: true };
+      return { words: `${name} asked Builtiz to wait. Nothing was connected. Try again in ${RULES[network].signInWaitMinutes ?? 10} minutes.`, tryAgain: true };
     default:
       return { words: `Builtiz couldn't reach ${name}. Nothing was connected. Try again in 1 minute.`, tryAgain: true };
   }

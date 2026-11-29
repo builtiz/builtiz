@@ -22,7 +22,7 @@ A busy builder. Many read English as a second language, often on a phone, someti
 8. **Numbers as digits:** "3 posts", "about 1 minute". Plurals come from the plural rule, never "post(s)".
 9. **Dates and times are placeholders,** shown in the account's time zone. Name the zone by its city ("2:03 PM (Los Angeles time)") in emails and the first time a screen shows a time. Never a bare abbreviation (PT, IST), never "midnight" or "noon", never an all-number date like 11/12. Give the weekday. Add the year only when it is not this year.
 10. **Never shown:** error codes, HTTP status numbers, stack traces, internal names (the list at the end), names of the services Builtiz runs on (except on the data and privacy page), AI model names, and a network's or a service's raw error text. Builtiz shows its own plain message for each error and keeps the raw text for support. When support may need it, show a **Reference** with a Copy button.
-11. **Labels from other sites** are quoted exactly, so the person can find them: Bluesky's "App passwords".
+11. **Labels from other sites** are quoted exactly, so the person can find them: Bluesky's "App passwords". On the legal pages, a quoted label may hold a word the list below bars (X's "Apps and sessions"): `pnpm check:copy` reads only the words outside quotes there.
 12. **Contractions:** only don't, doesn't, didn't, can't, couldn't, won't, isn't, aren't, wasn't, weren't, hasn't, haven't, it's, you're, we're, that's, there's and let's. Never 'd, 'll or 've.
 13. **No exclamation marks, semicolons, or dashes used as pauses.**
 14. **US spelling** (canceled, labeled, color) and sentence case everywhere.
@@ -319,7 +319,7 @@ pooler | never shown
 Postgres | never shown | selfhost.
 database | never shown | selfhost.
 server* | Builtiz | selfhost., settings.assistants.
-session* | signed-in device | site.legal.
+session* | signed-in device
 sync* | save
 cache* | never shown
 polling | never shown
