@@ -27,7 +27,7 @@ describe('the legal pages and the networks people can connect', () => {
     expect(connectable).toContain('mastodon');
   });
 
-  it('cover X, built and connectable on the hosted copy once its app values are set, before the landing page opens it', () => {
+  it('cover X, live on the hosted copy since 29 Nov 2026', () => {
     expect(connectable).toContain('x');
   });
 });
