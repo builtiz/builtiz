@@ -232,6 +232,7 @@ async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
  * Settles an unconfirmed post by reading the network. Found: posted. Absent: failed.
  * A read error throws, so the queue retries with growing waits.
  * `includeFailed` lets a later confirmation override a failed status.
+ * A post waiting for the person (`unclear`) is theirs to settle: never read, and never failed by a read begun before.
  */
 export async function checkPost(
   deps: PublisherDeps,
@@ -260,10 +261,11 @@ export async function checkPost(
     return 'posted';
   }
   if (post.status !== 'unconfirmed') return 'skipped';
-  await deps.db
+  const failed = await deps.db
     .update(posts)
     .set({ status: 'failed', problem: 'not_found_after_check', lastError: 'The network has no record of this post.' })
     // Also in the write: a post handed to the person meanwhile is theirs, never failed by a read begun before.
-    .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed'), sql`${posts.problem} is distinct from 'unclear'`));
-  return 'failed';
+    .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed'), sql`${posts.problem} is distinct from 'unclear'`))
+    .returning({ id: posts.id });
+  return failed.length > 0 ? 'failed' : 'skipped';
 }

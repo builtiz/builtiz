@@ -157,6 +157,19 @@ describe('the check', () => {
     expect(await checkPost(deps(network), id, { includeFailed: true })).toBe('posted');
     expect((await row(id)).status).toBe('posted');
   });
+
+  it('never fails a post handed to the person while its read was under way', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork().next('lost_reply');
+    await publishPost(deps(network), id);
+    // Another check reads "cannot say" and hands the post to the person while this one is still reading "absent".
+    network.findPost = async () => {
+      await handle.db.update(posts).set({ problem: 'unclear' }).where(eq(posts.id, id));
+      return 'absent';
+    };
+    expect(await checkPost(deps(network), id)).toBe('skipped');
+    expect(await row(id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+  });
 });
 
 describe('a claim the sweeper took back', () => {
