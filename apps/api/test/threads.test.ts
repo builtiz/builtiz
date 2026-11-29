@@ -190,7 +190,7 @@ describe('posting to Threads', () => {
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
     expect(await publishPost(deps, postId)).toBe('posted');
     const [post] = await handle.db.select().from(posts).where(eq(posts.id, postId));
-    expect(post!.postKey).toMatch(/^\d+:[0-9a-f]{12}$/);
+    expect(post!.postKey).toMatch(/^\d+:[0-9a-f]{12}:[0-9a-f]{12}$/);
     expect(post!.url).toMatch(/^https:\/\/www\.threads\.com\/@maya\.builds\/post\//);
     expect(stand.postsOf(MAYA, { containerId: post!.postKey!.split(':')[0]! })).toBe(1);
     expect(stand.posts.at(-1)!.text).toBe('Shipped the Threads connector today 🧵 https://builtiz.com');

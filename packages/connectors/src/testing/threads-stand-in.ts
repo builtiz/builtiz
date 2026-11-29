@@ -81,8 +81,8 @@ export interface ThreadsStandIn {
   debugTokenDown: boolean;
   /** `debug_token` reads, but names no end of the permission (`data_access_expires_at` 0). */
   noGrantEnd: boolean;
-  /** The next renewal is refused for a limit (code 4), not for its token. */
-  limitNextRefresh: boolean;
+  /** The next renewal answers this refusal instead (a limit is 400 with code 4), whatever its token. */
+  nextRefresh: { status: number; code: number } | undefined;
   /** A container's status read answers a server error. */
   statusDown: boolean;
   /** `debug_token` answers 200 with an error inside, and no facts. */
@@ -160,7 +160,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
     tokenAgeMs: 0,
     debugTokenDown: false,
     noGrantEnd: false,
-    limitNextRefresh: false,
+    nextRefresh: undefined,
     statusDown: false,
     invalidDebug: false,
     autoAllow: true,
@@ -331,9 +331,10 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
       // A long-lived token renewed: at least a day old, not run out.
       if (url.pathname === '/refresh_access_token' && req.method === 'GET') {
         stand.refreshes += 1;
-        if (stand.limitNextRefresh) {
-          stand.limitNextRefresh = false;
-          return graphError(res, 400, 4, 'Application request limit reached');
+        if (stand.nextRefresh) {
+          const { status, code } = stand.nextRefresh;
+          stand.nextRefresh = undefined;
+          return graphError(res, status, code, 'Refused by the script');
         }
         const value = url.searchParams.get('access_token') ?? '';
         const old = tokens.get(value);

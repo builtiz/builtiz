@@ -156,10 +156,12 @@ describe('the one line under the words', () => {
     expect(limitLine(counters(['threads'], words('ship it')), 'shared').note).toBeUndefined();
     expect(limitLine(counters(['bluesky'], words('ship it 🚀')), 'shared').note).toBeUndefined();
     // Threads counts these as more too, but they hold no emoji: the note would give the wrong reason.
-    for (const text of ['नमस्ते', 'ไทย ที่', 'cafe\u0301', 'line\r\nbreak']) expect(limitLine(counters(['threads'], words(text)), 'shared').note, text).toBeUndefined();
+    for (const text of ['नमस्ते', 'ไทย ที่', 'cafe\u0301', 'line\r\nbreak', 'Builtiz™ ships ©']) expect(limitLine(counters(['threads'], words(text)), 'shared').note, text).toBeUndefined();
     // Only under a count that is Threads': on the shared words with Bluesky the shortest, the line is Bluesky's.
     expect(limitLine(counters(['bluesky', 'threads'], words('x'.repeat(260) + ' 🚀')), 'shared')).toMatchObject({ fit: expect.stringContaining('Bluesky is the shortest') });
     expect(limitLine(counters(['bluesky', 'threads'], words('x'.repeat(260) + ' 🚀')), 'shared').note).toBeUndefined();
+    // Bluesky alone over, the room left named on Threads: the note is about that count, so it shows.
+    expect(limitLine(counters(['bluesky', 'threads'], words('x'.repeat(320) + ' 🚀')), 'shared')).toMatchObject({ over: expect.stringContaining('Bluesky'), fit: expect.stringContaining('on Threads'), note: 'On Threads, an emoji counts as more than 1 character.' });
   });
 
   it('on the shared words: the room left on the shortest network that posts them', () => {

@@ -66,17 +66,20 @@ const CLOCK_SLACK_S = 60;
 
 /** A container's or a post's id at Threads: digits only, never one of Builtiz's own keys. */
 const isThreadsId = (value: unknown): value is string => typeof value === 'string' && /^\d{1,30}$/.test(value);
-/** A short mark of the words a container was made with: it is kept in the post's key beside the container's id. */
-const wordsMark = (text: string) => createHash('sha256').update(keptAs(text)).digest('hex').slice(0, 12);
+/** A short mark of words: 12 letters of their SHA-256. */
+const markOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12);
 /**
- * The post's key: the container's id, and the mark of its words (`<id>:<mark>`). A key with no mark (an id alone) is
- * still read: its words are unknown, so its container is never used again.
+ * The post's key: the container's id, a mark of the words exactly as sent, and a mark of them as Threads may keep
+ * them (`<id>:<exact>:<kept>`). A container is used again only for the very same words, line breaks and spaces
+ * included; a post found under earlier words is matched by the kept mark. A key with no marks (an id alone) is still
+ * read: its words are unknown, so its container is never used again.
  */
-const keyOf = (containerId: string, text: string) => `${containerId}:${wordsMark(text)}`;
-function containerOf(postKey: string | undefined): { id: string; mark?: string } | undefined {
-  const [id, mark, ...rest] = (postKey ?? '').split(':');
-  if (!isThreadsId(id) || rest.length > 0 || (mark !== undefined && !/^[0-9a-f]{12}$/.test(mark))) return undefined;
-  return mark === undefined ? { id } : { id, mark };
+const keyOf = (containerId: string, text: string) => `${containerId}:${markOf(text)}:${markOf(keptAs(text))}`;
+function containerOf(postKey: string | undefined): { id: string; exact?: string; kept?: string } | undefined {
+  const [id, exact, kept, ...rest] = (postKey ?? '').split(':');
+  const mark = (value: string | undefined) => value === undefined || /^[0-9a-f]{12}$/.test(value);
+  if (!isThreadsId(id) || rest.length > 0 || !mark(exact) || !mark(kept) || (exact !== undefined && kept === undefined)) return undefined;
+  return exact === undefined ? { id } : { id, exact, kept: kept! };
 }
 
 function json(answer: HttpAnswer): Record<string, unknown> {
@@ -314,12 +317,18 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       const grantEndsAt = Number(secrets.grantEndsAt);
       // Threads renews a token only once it is a day old. A younger one is still good for weeks: keep it.
       if (Number.isFinite(issuedAt) && now - issuedAt < RENEWABLE_AFTER_MS) return secrets;
-      const answer = await ctx.http.request({
+      let answer: HttpAnswer;
+      try {
+        answer = await ctx.http.request({
         method: 'GET',
         url: api('/refresh_access_token', { grant_type: 'th_refresh_token', access_token: secrets.accessToken ?? '' }),
         timeoutMs: CALL_TIMEOUT_MS,
         maxBytes: 100_000,
-      });
+        });
+      } catch (error) {
+        // No answer (a timeout, a cut connection): the token Builtiz has still works until its own end.
+        throw new RenewalDeferred(`renewal ${failure(error)}`);
+      }
       const body = json(answer);
       if (answer.status === 200 && typeof body.access_token === 'string' && body.access_token !== '') {
         const seconds = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : LONG_LIVED_SECONDS;
@@ -343,7 +352,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       // Only a refused token or a missing permission ends the sign-in; a limit, a server error or anything else is
       // tried again at the next renewal.
       if (code === 190 || code === 10 || (code !== undefined && code >= 200 && code <= 299)) throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
-      // A limit or a server error: the token Builtiz has still works until its own end (checked above).
+      // A limit or a server error: the token Builtiz has still works until its own end (checked above), unless a
+      // private profile's permission ended meanwhile; then Threads refuses the post before writing, and it waits.
       const limited = answer.status === 429 || code === 4 || code === 17 || code === 32 || code === 613;
       if (limited || answer.status >= 500 || code === 1 || code === 2) throw new RenewalDeferred(`renewal ${detail(answer)}`);
       throw new Error(`renewal ${detail(answer)}`);
@@ -368,7 +378,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
           return { kind: 'not_sent', detail: `the earlier container could not be read: ${failure(error)}` };
         }
         if ('kind' in earlier) return earlier.kind === 'auth' ? { prepared: carry(earlier, ctx.secrets.accessToken) } : earlier;
-        const sameWords = before.mark === wordsMark(content.text);
+        const sameWords = before.exact === markOf(content.text);
         if ((earlier.status === 'FINISHED' || earlier.status === 'IN_PROGRESS') && sameWords) return { prepared: { containerId: before.id }, postKey: postKey! };
         // Published already: the engine's check settles it, nothing is sent.
         if (earlier.status === 'PUBLISHED') return { kind: 'unknown', detail: 'the earlier container is already published' };
@@ -486,8 +496,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       });
       if (answer.status !== 200) throw new Error(`the posts list ${detail(answer)}`);
       const data = Array.isArray(json(answer).data) ? (json(answer).data as Array<Record<string, unknown>>) : [];
-      const edited = container.mark !== undefined && container.mark !== wordsMark(text);
-      const match = data.find((post) => isThreadsId(post.id) && typeof post.text === 'string' && (edited ? wordsMark(post.text) === container.mark : sameWords(post.text, text)));
+      const edited = container.exact !== undefined && container.exact !== markOf(text);
+      const match = data.find((post) => isThreadsId(post.id) && typeof post.text === 'string' && (edited ? markOf(keptAs(post.text)) === container.kept : sameWords(post.text, text)));
       if (match) {
         const url = typeof match.permalink === 'string' && match.permalink.startsWith('https://') ? match.permalink : profileOf(ctx);
         return { externalId: match.id as string, url, ...(edited ? { text: match.text as string } : {}) };

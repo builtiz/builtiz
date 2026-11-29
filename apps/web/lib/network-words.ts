@@ -279,12 +279,12 @@ export function limitLine(list: readonly Counter[], tab: WordsTab, named: Partia
   const first = fits[0];
   const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${named[first.network] ?? RULES[first.network].name} is the shortest` : ` ${where(first.network)}`}` : null;
   // The note only under a count that is that network's: the one over, or the one whose room the line names.
-  const named_ = overs.length === 1 ? overs[0] : overs.length === 0 ? first : undefined;
-  const note = named_ && !named_.own ? named_.note : undefined;
+  const onLine = [overs.length === 1 ? overs[0] : undefined, first].filter((counter) => counter !== undefined);
+  const note = onLine.find((counter) => counter.note)?.note;
   return { over, fit, quiet: null, ...(note ? { note } : {}) };
 }
 
 /** The limit line in one sentence for screen readers: the editor's description. */
 export function limitWords(line: LimitLine): string {
-  return [line.over, line.fit, line.quiet, line.note].filter(Boolean).join('. ').replace(/\.\. /g, '. ');
+  return [line.over, line.fit, line.quiet, line.note].filter(Boolean).join('. ');
 }

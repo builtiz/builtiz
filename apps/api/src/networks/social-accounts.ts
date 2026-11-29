@@ -310,7 +310,7 @@ async function storeRenewal(tx: TxDatabase, keys: TokenKeys, socialAccountId: st
  * just refused as ended). One renewal at a time per account: the rows are locked, read again, renewed and
  * saved before anyone uses it, so a pass that the network replaced is never lost to a race.
  * Throws `SignInEnded` when the network refuses the renewal for good; answers undefined when no sign-in is stored. A
- * renewal ahead of time that fails for now answers the sign-in as it is, which still works.
+ * renewal ahead of time that the connector puts off (`RenewalDeferred`) answers the sign-in as it is, which still works.
  */
 export async function freshSecrets(db: Database, networks: Networks, row: SocialAccountRow, after?: Secrets): Promise<Secrets | undefined> {
   const { keys } = networks;
