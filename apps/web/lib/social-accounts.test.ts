@@ -396,6 +396,7 @@ describe('what a post says about itself', () => {
     expect(postLine(post({ state: 'failed', problem: 'refused' })).words).toBe('Bluesky refused this post. Nothing was posted. Edit it, then schedule it again.');
     expect(postLine(post({ state: 'failed', problem: 'too_long' })).words).toBe('This post is too long for Bluesky. Nothing was posted. Cut it, then schedule it again.');
     expect(postLine(post({ state: 'failed', problem: 'not_found_after_check' })).words).toBe('Builtiz checked, and Bluesky does not have this post. Nothing was posted. Pick a time and schedule it again.');
+    expect(postLine(post({ state: 'failed', problem: 'duplicate', network: 'x' })).words).toBe('X refused this post because it matches one of your earlier posts there. Nothing was posted. Edit it, then schedule it again.');
     expect(postLine(post({ state: 'failed', network: 'test', socialAccount: null })).words).toBe(FAILED_LINE);
   });
 

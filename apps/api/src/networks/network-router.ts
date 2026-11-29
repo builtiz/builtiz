@@ -231,6 +231,19 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         outcome = await ready.connector.publish({ ...ctx, secrets: used }, ready.prepared, ready.postKey, signal);
         if (outcome.kind === 'auth' && outcome.expired) outcome = { ...outcome, expired: false };
       }
+      if (outcome.kind === 'unknown' && outcome.alreadyThere) {
+        // The network says these words are already on the account. Looked for at once, as far back as it refuses them:
+        // found, it is this post (an earlier try of ours, or the same words by hand); not found, nothing new was posted.
+        let found: Awaited<ReturnType<Connector['findPost']>>;
+        try {
+          found = await ready.connector.findPost({ ...ctx, secrets: used }, { postKey: ready.postKey, text: post.text, sentAfter: new Date(post.publishAt.getTime() - outcome.alreadyThere.lookBackMs) });
+        } catch {
+          throw new SendError('unknown', outcome.detail);
+        }
+        if (found === 'absent') throw new SendError('rejected', outcome.detail, undefined, { problem: 'duplicate' });
+        if (found === 'cannot_check') throw new SendError('unknown', outcome.detail, undefined, { problem: 'unclear' });
+        outcome = { kind: 'posted', externalId: found.externalId, url: found.url };
+      }
       if (outcome.kind === 'posted') {
         // A post went out: whatever held the network is fixed.
         await db.delete(heldNetworks).where(eq(heldNetworks.network, ready.account.network)).catch(() => undefined);

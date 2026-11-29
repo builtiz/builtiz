@@ -517,6 +517,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   }
   if (post.state === 'failed') {
     if (post.problem === 'refused') return { ...none, words: `${name} refused this post. Nothing was posted. Edit it, then schedule it again.` };
+    if (post.problem === 'duplicate') return { ...none, words: `${name} refused this post because it matches one of your earlier posts there. Nothing was posted. Edit it, then schedule it again.` };
     if (post.problem === 'too_long') return { ...none, words: `This post is too long for ${name}. Nothing was posted. Cut it, then schedule it again.` };
     if (post.problem === 'not_on_network') {
       // LinkedIn may still show a post late, so it can be posted again only 15 minutes after it was sent.

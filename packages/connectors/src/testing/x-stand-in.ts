@@ -37,9 +37,11 @@ export type XCreateStep =
   /** 403: an @mention a self-serve app may not make. */
   | 'mention'
   /** 429 `usage-capped`: the app's cap for the period. */
-  | 'capped';
+  | 'capped'
+  /** 403 duplicate content, for words posted on the account longer ago than any post Builtiz reads. */
+  | 'duplicate';
 
-const STEPS: readonly XCreateStep[] = ['ok', 'lost_reply', 'error_unsent', 'revoked', 'limited', 'refused', 'suspended', 'credits', 'spam', 'mention', 'capped'];
+const STEPS: readonly XCreateStep[] = ['ok', 'lost_reply', 'error_unsent', 'revoked', 'limited', 'refused', 'suspended', 'credits', 'spam', 'mention', 'capped', 'duplicate'];
 
 export interface XPerson {
   id: string;
@@ -313,6 +315,7 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
         if (step === 'revoked' || !token) return unauthorized(res);
         if (!token.scope.split(' ').includes('tweet.write')) return problem(res, 403, 'Forbidden', 'You are not permitted to perform this action.', 'about:blank');
         if (step === 'credits') return send(res, 402, { account_id: '1', title: 'CreditsDepleted', detail: 'Your enrolled account [1] does not have any credits to fulfill this request.', type: '' });
+        if (step === 'duplicate') return problem(res, 403, 'Forbidden', 'You are not allowed to create a Tweet with duplicate content.', 'about:blank');
         if (step === 'capped') return problem(res, 429, 'UsageCapExceeded', 'Usage cap exceeded: Monthly product cap', 'usage-capped');
         if (step === 'limited') return problem(res, 429, 'Too Many Requests', 'Too Many Requests', 'rate-limit-exceeded', { 'x-rate-limit-limit': '100', 'x-rate-limit-remaining': '0', 'x-rate-limit-reset': String(Math.floor(Date.now() / 1000) + 900) });
         if (step === 'error_unsent') return problem(res, 503, 'Service Unavailable', 'Service Unavailable', 'about:blank');

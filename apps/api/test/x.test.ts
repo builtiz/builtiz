@@ -259,16 +259,12 @@ describe('X through the API', () => {
     expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: again.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
     const live = (await handle.db.select().from(posts).where(eq(posts.socialAccountId, id))).find((one) => one.id !== post!.id)!;
     await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, live.id));
-    expect(await publishPost(deps, live.id)).toBe('unconfirmed');
-    // X refused the same words, and the check looks only from the new post's time: it is marked failed too.
-    expect(await checkPost(deps, live.id)).toBe('failed');
-    // Two sends reached X; X kept one post. Builtiz's part: a duplicate refusal is unclear, never sent again.
+    // X refuses the same words: Builtiz looks back over X's duplicate window and finds the post the first try made.
+    expect(await publishPost(deps, live.id)).toBe('posted');
     expect(stand.creates).toBe(2);
     expect(stand.postsOf('1001')).toBe(1);
-    // Known gap (left for the base): the earlier post was set aside by the new schedule, and the new one reads failed
-    // while X holds the words; the person is told "no record", and a duplicate of their earlier post needs its own sentence.
-    const statuses = (await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.socialAccountId, id))).map((one) => one.status).sort();
-    expect(statuses).toEqual(['canceled', 'failed']);
+    const [settled] = await handle.db.select().from(posts).where(eq(posts.id, live.id));
+    expect(settled).toMatchObject({ status: 'posted', url: `https://x.com/maya_builds/status/${stand.posts[0]!.id}` });
   });
 
   /** A post of the person's on X, scheduled and due now. */
@@ -338,6 +334,17 @@ describe('X through the API', () => {
     const again = await startAndAllow(person, { socialAccountId: maya });
     expect((await comeBack(person, again.back)).searchParams.get('problem')).toBe('other_account');
     expect(stand.hasGrant('1003')).toBe(false);
+  });
+
+  it('words X refuses as a duplicate of a post Builtiz cannot find are failed with their own reason, never sent again', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const postId = await due(person, id, 'Posted long ago by hand');
+    stand.next('duplicate');
+    expect(await publishPost(deps, postId)).toBe('failed');
+    const [after] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+    expect(after).toMatchObject({ status: 'failed', problem: 'duplicate' });
+    expect(stand.creates).toBe(1);
   });
 
   it('before Schedule: a post with a link says which of the 25 it uses, and the 26th is left out by name', async () => {

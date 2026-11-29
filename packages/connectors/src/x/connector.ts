@@ -73,6 +73,8 @@ const LIMIT_WAIT_MS = 15 * 60_000;
 /** X's own account problem (no credit, a cap) is looked at again after an hour. */
 const HELD_WAIT_MS = 60 * 60_000;
 const FIRST_WEEK_MS = 7 * 86_400_000;
+/** How far back X refuses the same words as a duplicate. */
+const DUPLICATE_WINDOW_MS = 86_400_000;
 
 function body(answer: HttpAnswer): Record<string, unknown> {
   try {
@@ -400,7 +402,8 @@ export function classifyXCreate(answer: HttpAnswer, now: Date, username = ''): O
   if (answer.status === 401) return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: text };
   if (answer.status === 403) {
     // The same words are already on the account: maybe an earlier try of ours. Looked for before anything else.
-    if (said.includes('duplicate')) return { kind: 'unknown', detail: text };
+    // X refuses the same words on an account for about a day (to confirm live): looked back that far.
+    if (said.includes('duplicate')) return { kind: 'unknown', detail: text, alreadyThere: { lookBackMs: DUPLICATE_WINDOW_MS } };
     if (said.includes('suspended') || said.includes('locked')) return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: text };
     // Builtiz's app lacks the access it needs: Builtiz's to fix.
     if (said.includes('client-forbidden') || said.includes('not enrolled')) return { kind: 'held_by_builtiz', retryAt: new Date(now.getTime() + HELD_WAIT_MS), detail: text };

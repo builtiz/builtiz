@@ -171,7 +171,7 @@ describe("what each of X's answers to a create means", () => {
   });
 
   it('a duplicate is looked for, never refused outright: it may be an earlier try of ours', () => {
-    expect(sent(403, { detail: 'You are not allowed to create a Tweet with duplicate content.' }).kind).toBe('unknown');
+    expect(sent(403, { detail: 'You are not allowed to create a Tweet with duplicate content.' })).toMatchObject({ kind: 'unknown', alreadyThere: { lookBackMs: 86_400_000 } });
   });
 
   it("anti-spam waits an hour; an @mention is refused; any other 403 is refused and never the account's sign-in", () => {

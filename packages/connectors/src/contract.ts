@@ -35,6 +35,11 @@ export const PROBLEMS = [
    * Builtiz's problem, not the person's: the post waits, scheduled, and goes once it is fixed.
    */
   'held_by_builtiz',
+  /**
+   * The network refused the words as a duplicate of the account's own earlier post, and no post of ours was found
+   * there: nothing new was posted. The person edits the words.
+   */
+  'duplicate',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -107,7 +112,15 @@ export type Outcome =
   /** The network refused before writing and said when to come back. */
   | { kind: 'limited'; retryAt: Date; detail: string }
   /** The request may have reached the network: never send again without a check. */
-  | { kind: 'unknown'; detail: string }
+  | {
+      kind: 'unknown';
+      detail: string;
+      /**
+       * The network says these words are already on the account (X's duplicate refusal): maybe an earlier try of ours.
+       * The engine looks back this far at once, and settles the post by what it finds.
+       */
+      alreadyThere?: { lookBackMs: number };
+    }
   /**
    * Refused before writing because of Builtiz's own account at the network, not the person's (X: no credit left).
    * The post waits until `retryAt`, and the instance's owner is told once.
