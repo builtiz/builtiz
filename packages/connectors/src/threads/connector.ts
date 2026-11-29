@@ -38,6 +38,11 @@ export interface ThreadsConfig {
   /** Threads' sign-in page and its API. Tests and local demos: a stand-in on this machine. */
   authUrl: string;
   apiUrl: string;
+  /**
+   * How long after a new container is made it may be published: Meta asks for "about 30 seconds", and real Threads
+   * answered "cannot be found" to a publish 114 ms after one read FINISHED (29 Nov 2026). Tests and the stand-in: less.
+   */
+  publishAfterMs?: number;
 }
 
 export const THREADS_DEFAULTS: Omit<ThreadsConfig, 'appId' | 'appSecret'> = { authUrl: 'https://threads.com', apiUrl: 'https://graph.threads.com' };
@@ -62,6 +67,8 @@ const UNLISTED_GIVE_UP_MS = 10 * 60_000;
 const LONG_LIVED_SECONDS = 60 * 86_400;
 /** Between two reads of a container that is still being built. */
 const READY_POLL_MS = 2_000;
+/** "Wait about 30 seconds before publishing a Threads media container" (Meta's posts page, read 29 Nov 2026). */
+const PUBLISH_AFTER_MS = 30_000;
 /** Threads has no documented time to come back after a limit; its quotas run over a rolling day. */
 const LIMIT_WAIT_MS = 60 * 60_000;
 /** A post's time is to the millisecond; Threads lists posts by whole seconds. */
@@ -404,7 +411,8 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         return { kind: 'not_sent', detail: `the container: ${failure(error)}` };
       }
       const id = json(answer).id;
-      if (answer.status === 200 && isThreadsId(id)) return { prepared: { containerId: id }, postKey: keyOf(id, content.text) };
+      // When it was made, so the publish waits Threads' time after it (`waitUntilReady`).
+      if (answer.status === 200 && isThreadsId(id)) return { prepared: { containerId: id, madeAt: Date.now() }, postKey: keyOf(id, content.text) };
       const outcome = classifyThreadsAnswer(answer, 'container', ctx.now());
       return outcome.kind === 'auth' ? { prepared: carry(outcome, ctx.secrets.accessToken) } : outcome;
     },
@@ -426,7 +434,12 @@ export function threadsConnector(config: ThreadsConfig): Connector {
           Object.assign(prepared, carry(read, ctx.secrets.accessToken));
           return;
         }
-        if (read.status === 'FINISHED') return;
+        if (read.status === 'FINISHED') {
+          // Ready is not yet publishable: Threads wants its time after the container was made (a reused one is older).
+          const left = typeof prepared.madeAt === 'number' ? prepared.madeAt + (config.publishAfterMs ?? PUBLISH_AFTER_MS) - Date.now() : 0;
+          if (left > 0) await pause(left, signal);
+          return;
+        }
         if (read.status === 'ERROR') return { kind: 'rejected', problem: 'refused', detail: `the container failed: ${read.error ?? 'UNKNOWN'}` };
         if (read.status === 'EXPIRED' || read.status === 'GONE') return { kind: 'not_sent', detail: `the container is ${read.status.toLowerCase()}` };
         if (read.status === 'PUBLISHED') return { kind: 'unknown', detail: 'the container is already published' };
@@ -459,6 +472,18 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       const id = json(answer).id;
       if (answer.status === 200 && isThreadsId(id)) return { kind: 'posted', externalId: id, url: await permalink(ctx, id) };
       const outcome = classifyThreadsAnswer(answer, 'publish', ctx.now());
+      // 24 with 4279009, "The media with id … cannot be found": Threads cannot see the container yet (published too
+      // soon after it was made, 29 Nov 2026). Nothing was published unless the container says so; tried again later.
+      const { code: refusedCode, subcode: refusedSub } = refusal(answer);
+      if (refusedCode === 24 && refusedSub === 4279009) {
+        try {
+          const read = await statusOf(ctx, containerId);
+          if ('kind' in read || read.status === 'PUBLISHED') return { kind: 'unknown', detail: `${outcome.detail}; the container is ${'kind' in read ? 'unreadable' : 'published'}` };
+          return { kind: 'not_sent', detail: `${outcome.detail}; the container is ${read.status.toLowerCase()}` };
+        } catch {
+          return { kind: 'unknown', detail: `${outcome.detail}; the container could not be read` };
+        }
+      }
       if (outcome.kind !== 'rejected') return outcome;
       // A refusal of a container that is published after all (a second publish, which Meta does not document): the
       // engine's check settles it as posted, never as failed.

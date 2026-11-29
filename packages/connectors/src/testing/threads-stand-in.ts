@@ -49,6 +49,8 @@ export interface ThreadsContainer {
   status: 'IN_PROGRESS' | 'FINISHED' | 'PUBLISHED' | 'ERROR' | 'EXPIRED';
   errorMessage?: string;
   readyAt: number;
+  /** When it was made: a publish sooner than `publishableAfterMs` after this is not found yet. */
+  createdAt: number;
 }
 
 export interface ThreadsPost {
@@ -73,6 +75,8 @@ export interface ThreadsStandIn {
   statusReads: number;
   /** How long a new container stays IN_PROGRESS before it is FINISHED. */
   containerReadyMs: number;
+  /** A container published sooner than this after it was made is "not found" yet, as real Threads answered 29 Nov 2026. */
+  publishableAfterMs: number;
   /** What a second publish of one container does. Not documented by Meta: Builtiz is tested against both. */
   secondPublish: 'refuse' | 'duplicate';
   /** Tokens handed out from now on were issued this long ago (to try the renewal, which needs a day-old token). */
@@ -156,6 +160,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
     refreshes: 0,
     statusReads: 0,
     containerReadyMs: 0,
+    publishableAfterMs: 0,
     secondPublish: 'refuse',
     tokenAgeMs: 0,
     debugTokenDown: false,
@@ -393,7 +398,10 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         if (step === 'refused') return graphError(res, 400, 100, 'Invalid parameter');
         if (step === 'error_unsent') return graphError(res, 500, 2, 'An unexpected error has occurred. Please retry your request later.', { is_transient: true });
         const container = stand.containers.get(param('creation_id') ?? '');
-        if (!container || container.userId !== token.userId) return graphError(res, 400, 100, 'Invalid parameter', { error_subcode: 4279009, error_user_msg: 'The media container was not found.' });
+        // Real Threads' answer for a container it cannot find (29 Nov 2026), also for one published too soon after it was made.
+        const notFound = () => graphError(res, 400, 24, 'The requested resource does not exist', { error_subcode: 4279009, error_user_msg: `The media with id ${param('creation_id') ?? ''} cannot be found.` });
+        if (!container || container.userId !== token.userId) return notFound();
+        if (Date.now() - container.createdAt < stand.publishableAfterMs) return notFound();
         const status = statusOf(container);
         if (status === 'PUBLISHED' && stand.secondPublish === 'refuse') return graphError(res, 400, 100, 'Invalid parameter', { error_user_msg: 'The media has already been published.' });
         if (status === 'IN_PROGRESS') return graphError(res, 400, 9007, 'Media ID is not available', { error_user_msg: 'The media is not ready for publishing, please wait for a moment' });
@@ -423,7 +431,7 @@ export async function startThreadsStandIn(options: { port?: number; appId?: stri
         const links = new Set(text.match(/https?:\/\/[^\s]+/g) ?? []);
         if (links.size > 5) return graphError(res, 400, 100, 'THREADS_API__LINK_LIMIT_EXCEEDED', { error_user_msg: 'The post has more than 5 links.' });
         const id = nextId();
-        const container: ThreadsContainer = { id, userId: token.userId, text, status: 'IN_PROGRESS', readyAt: Date.now() + stand.containerReadyMs };
+        const container: ThreadsContainer = { id, userId: token.userId, text, status: 'IN_PROGRESS', readyAt: Date.now() + stand.containerReadyMs, createdAt: Date.now() };
         if (step === 'error') Object.assign(container, { status: 'ERROR', errorMessage: 'UNKNOWN' });
         stand.containers.set(id, container);
         return send(res, 200, { id });

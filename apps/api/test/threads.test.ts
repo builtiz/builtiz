@@ -26,7 +26,7 @@ async function threadsHarness(): Promise<Harness> {
   const stand = await startThreadsStandIn();
   stand.addPerson(MAYA, 'maya.builds', 'A builder');
   stand.tokenAgeMs = 2 * DAY;
-  const connector = realConnectors({ threads: { appId: stand.appId, appSecret: stand.appSecret, authUrl: stand.url, apiUrl: stand.url } }).threads;
+  const connector = realConnectors({ threads: { appId: stand.appId, appSecret: stand.appSecret, authUrl: stand.url, apiUrl: stand.url, publishAfterMs: 0 } }).threads;
   const base = { http: guardedHttp({ allowLocal: true }), resolveTxt: async () => [], now: () => new Date(Date.now() - 2 * DAY) };
   const returnTo = 'https://app.builtiz.test/api/social-accounts/threads/return';
   return {
@@ -213,6 +213,28 @@ describe('posting to Threads', () => {
       expect(await checkPost(deps, postId)).toBe('skipped');
     } finally {
       stand.secondPublish = 'refuse';
+    }
+  });
+
+  it('a publish Threads cannot see yet ("cannot be found", too soon) is tried again with the same container, and posts once', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'published too soon');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.publishableAfterMs = 60_000;
+    try {
+      expect(await publishPost(deps, postId)).toBe('not_sent');
+      expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'scheduled' });
+      expect(stand.postsOf(MAYA, { text: 'published too soon' })).toBe(0);
+      const containers = stand.containerCreates;
+      // Threads' time has passed: the next try uses the same container and posts.
+      stand.publishableAfterMs = 0;
+      await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, postId));
+      expect(await publishPost(deps, postId)).toBe('posted');
+      expect(stand.containerCreates).toBe(containers);
+      expect(stand.postsOf(MAYA, { text: 'published too soon' })).toBe(1);
+    } finally {
+      stand.publishableAfterMs = 0;
     }
   });
 
