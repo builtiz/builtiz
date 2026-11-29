@@ -397,14 +397,56 @@ describe('X through the API', () => {
     expect((await handle.db.select().from(posts).where(eq(posts.id, second)))[0]).toMatchObject({ problem: 'duplicate', externalId: null });
   });
 
-  it('a duplicate X cannot look far enough back for asks the person, and is not read again on its own', async () => {
+  it('a check that finds the words held by another post here asks the person, never calls this one absent', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const sent = await due(person, id, 'Same words, two drafts');
+    expect(await publishPost(deps, sent)).toBe('posted');
+    // Another draft with the same words, its reply lost (on Mastodon both can be up; X refuses the second).
+    const other = await due(person, id, 'Same words, two drafts');
+    await handle.db.update(posts).set({ status: 'unconfirmed', postKey: 'lost-key', attempts: 1 }).where(eq(posts.id, other));
+    expect(await checkPost(deps, other)).toBe('skipped');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, other)))[0]).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+  });
+
+  it('a first try X refuses as a duplicate fails at once, without a paid read: nothing of ours can be up', async () => {
     const person = await api.person();
     const id = await connectX(person);
     for (let i = 0; i < 31; i += 1) stand.postByHand('1001', `busy ${i}`);
-    const postId = await due(person, id, 'Lost in a busy day');
+    const postId = await due(person, id, 'Refused on the first try');
     stand.next('duplicate');
-    expect(await publishPost(deps, postId)).toBe('unconfirmed');
-    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    const reads = stand.reads;
+    expect(await publishPost(deps, postId)).toBe('failed');
+    expect(stand.reads).toBe(reads);
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'failed', problem: 'duplicate' });
+  });
+
+  it('after a lost reply, a duplicate X cannot look far enough back for asks the person', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const made = await draft(person, 'Lost, then busy');
+    const schedule = async () => {
+      const now = expectStatus(await person.agent.get(`/api/drafts/${made.id}`), 200).body as { revision: number };
+      expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: now.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+      const [live] = await handle.db.select().from(posts).where(and(eq(posts.draftId, made.id), eq(posts.status, 'scheduled')));
+      await handle.db.update(posts).set({ publishAt: sql`now() - interval '5 seconds'` }).where(eq(posts.id, live!.id));
+      return live!.id;
+    };
+    const first = await schedule();
+    stand.next('lost_reply');
+    stand.listLagMs = 3_600_000;
+    try {
+      expect(await publishPost(deps, first)).toBe('unconfirmed');
+      expect(await checkPost(deps, first)).toBe('failed');
+    } finally {
+      stand.listLagMs = 0;
+    }
+    await handle.db.update(publishAttempts).set({ armedAt: sql`armed_at - interval '1 day'`, claimedAt: sql`claimed_at - interval '1 day'` }).where(eq(publishAttempts.postId, first));
+    for (let i = 0; i < 31; i += 1) stand.postByHand('1001', `busy ${i}`);
+    const second = await schedule();
+    expect(await publishPost(deps, second)).toBe('unconfirmed');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, second)))[0]).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.postsOf('1001', 'Lost, then busy')).toBe(1);
   });
 
   it('a check whose sign-in X ended asks the person and marks the account; reconnecting reads it again', async () => {

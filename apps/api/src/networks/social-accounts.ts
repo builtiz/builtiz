@@ -195,7 +195,7 @@ export async function saveConnection(
     if (networks.connectors[network].rules.check !== 'none') {
       const waiting = await tx
         .update(posts)
-        .set({ problem: null, requeuedAt: sql`now()` })
+        .set({ problem: null, lastError: null, requeuedAt: sql`now()` })
         .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'unconfirmed'), eq(posts.problem, 'unclear'), eq(posts.lastError, UNREADABLE)))
         .returning({ id: posts.id });
       for (const post of waiting) await queue.scheduleCheck(post.id, new Date(), executor);

@@ -308,7 +308,7 @@ export async function schedule(
           const answer = await check(tx, { place: row, text: words(place.network), publishAt: when, draftId, lock: true });
           if (answer.kind !== 'left_out') continue;
           // Another network in the same press: used-up posts with links are fixed by a version of its own without the link.
-          const withOthers = due.some((other) => other && other.network !== place.network);
+          const withOthers = places.some((other) => other !== null && other.network !== place.network);
           const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers);
           firstRefusal ??= refusal;
           leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), reason: `${refusal.reason} ${refusal.more}` });
