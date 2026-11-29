@@ -184,11 +184,12 @@ describe('the Threads connector, against a stand-in Threads', () => {
     stand.noGrantEnd = false;
     stand.nextRefresh = undefined;
     stand.statusDown = false;
+    stand.publishableAfterMs = 0;
     stand.invalidDebug = false;
     stand.containerReadyMs = 0;
     stand.secondPublish = 'refuse';
     stand.signInAs('17841400000000001');
-    connector = threadsConnector({ appId: stand.appId, appSecret: stand.appSecret, authUrl: stand.url, apiUrl: stand.url });
+    connector = threadsConnector({ appId: stand.appId, appSecret: stand.appSecret, authUrl: stand.url, apiUrl: stand.url, publishAfterMs: 0 });
   });
   afterAll(() => stand.close());
 
@@ -269,6 +270,39 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect((await send(connection, links)).outcome).toMatchObject({ kind: 'rejected', problem: 'refused' });
     expect((await send(connection, 'a'.repeat(497) + '😀')).outcome).toMatchObject({ kind: 'rejected', problem: 'too_long' });
     expect(net.calls.length).toBe(calls);
+  });
+
+  it('publishes only once Threads\' wait after the container has passed, even when it reads FINISHED at once', async () => {
+    // Real Threads, 29 Nov 2026: a text container read FINISHED in 114 ms, and a publish right then answered "The media
+    // with id … cannot be found" (24, 4279009). Meta asks for about 30 seconds between the two.
+    stand.publishableAfterMs = 400;
+    const waiting = threadsConnector({ appId: stand.appId, appSecret: stand.appSecret, authUrl: stand.url, apiUrl: stand.url, publishAfterMs: 400 });
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const ready = await waiting.prepare(ctx, { text: 'after the wait' }, undefined, waiting.newPostKey());
+    if ('kind' in ready) throw new Error('not prepared');
+    const started = Date.now();
+    expect(await waiting.waitUntilReady!(ctx, ready.prepared, ready.postKey!, AbortSignal.timeout(5_000))).toBeUndefined();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(350);
+    expect(await waiting.publish(ctx, ready.prepared, ready.postKey!)).toMatchObject({ kind: 'posted' });
+    expect(stand.postsOf('17841400000000001', { text: 'after the wait' })).toBe(1);
+  });
+
+  it('a publish Threads answers "cannot be found" (too soon) is not sent, never failed; the same container posts later', async () => {
+    stand.publishableAfterMs = 400;
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const ready = await connector.prepare(ctx, { text: 'too soon' }, undefined, connector.newPostKey());
+    if ('kind' in ready) throw new Error('not prepared');
+    expect(await connector.waitUntilReady!(ctx, ready.prepared, ready.postKey!, AbortSignal.timeout(5_000))).toBeUndefined();
+    expect(await connector.publish(ctx, ready.prepared, ready.postKey!)).toMatchObject({ kind: 'not_sent' });
+    expect(stand.postsOf('17841400000000001', { text: 'too soon' })).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    const again = await connector.prepare(ctx, { text: 'too soon' }, undefined, ready.postKey);
+    if ('kind' in again) throw new Error('not prepared');
+    expect(again.postKey).toBe(ready.postKey);
+    expect(await connector.publish(ctx, again.prepared, again.postKey!)).toMatchObject({ kind: 'posted' });
+    expect(stand.postsOf('17841400000000001', { text: 'too soon' })).toBe(1);
   });
 
   it('uses the container of an earlier try again while it is good, never a second one', async () => {

@@ -62,7 +62,11 @@ export function createNetworks(env: Record<string, string | undefined> = process
     linkedin: { ...linkedin, ...(dev.LINKEDIN_DEV_URL ? { authUrl: dev.LINKEDIN_DEV_URL, apiUrl: dev.LINKEDIN_DEV_URL } : {}) },
     x: { ...x, ...(dev.X_DEV_URL ? { authUrl: dev.X_DEV_URL, apiUrl: dev.X_DEV_URL } : {}) },
     mastodon: dev.MASTODON_DEV_URL ? { standInUrl: dev.MASTODON_DEV_URL } : {},
-    threads: { ...threads, ...(dev.THREADS_DEV_URL ? { authUrl: dev.THREADS_DEV_URL, apiUrl: dev.THREADS_DEV_URL } : {}) },
+    // The stand-in takes a publish at once unless told otherwise (THREADS_DEV_PUBLISH_AFTER_MS); real Threads gets its 30 s.
+    threads: {
+      ...threads,
+      ...(dev.THREADS_DEV_URL ? { authUrl: dev.THREADS_DEV_URL, apiUrl: dev.THREADS_DEV_URL, publishAfterMs: Number(value('THREADS_DEV_PUBLISH_AFTER_MS') || 0) } : {}),
+    },
   });
   if (dev.ADDRESS_NETWORK_DEMO_URL) {
     if (!addressNetwork) throw new Error('ADDRESS_NETWORK_DEMO_URL is set, but the address network was not loaded. Start with loadNetworks().');
