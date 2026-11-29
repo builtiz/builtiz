@@ -531,7 +531,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   if (post.state === 'scheduled') {
     // Builtiz's own problem, not the person's: nothing for them to do, and nothing was posted twice.
     if (post.problem === 'held_by_builtiz') return { ...none, words: `Builtiz can't post on ${name} right now. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` };
-    return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Builtiz tries again by itself.` } : none;
+    return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` } : none;
   }
   if (unclear(post)) {
     const handle = account?.handle ?? '';

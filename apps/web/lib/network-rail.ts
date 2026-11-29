@@ -103,7 +103,7 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   over: (problem) => `${number(problem.by)} over`,
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
-  counted: (problem) => (problem.links ? 'No link posts left' : 'No posts left'),
+  counted: (problem) => (problem.links ? 'No posts with links left' : 'No posts left'),
 };
 
 /** The few words of a problem itself ("129 over"), whoever it leaves out. */
@@ -136,7 +136,7 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
 }
 
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
-  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? 'no posts left' : 'needs reconnecting';
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.links ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
 

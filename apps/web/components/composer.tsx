@@ -184,18 +184,18 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The time the bar's fields show: a check before Schedule asks about that day. */
   const [barAt, setBarAt] = useState<number | null>(null);
   const { answers: checks, exactAt: checksAt } = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: barAt ?? askedAt ?? Date.now(), owner });
-  const accounts = useMemo(
-    () =>
-      checks.size === 0
+  const accounts = useMemo(() => {
+    // Another network chosen too: used-up posts with links are fixed by a version of their own without the link.
+    const chosenNetworks = new Set(social.accounts.filter((account) => targets.chosen.includes(account.id)).map((account) => account.network));
+    const chosenElsewhere = (network: SocialNetwork) => [...chosenNetworks].some((other) => other !== network);
+    return checks.size === 0
         ? social.accounts
         : social.accounts.map((account) => {
             const check = checks.get(account.id);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
-          }),
-    [checks, social.accounts, zone.shown],
-  );
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }, chosenElsewhere(account.network)) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
+          });
+  }, [checks, social.accounts, zone.shown, targets.chosen]);
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
-  // What the post spends of an allowance (X's posts with links), said under the words: in view with one network, on a phone, and beside many.
   /** The accounts the chips show pressed: chosen, or already holding a post of this draft. */
   const pressed = useMemo(() => chips.filter((chip) => chip.pressed).map((chip) => chip.account), [chips]);
   const connected = connectedOf(social.accounts).length;
@@ -264,20 +264,40 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** Told to screen readers when no message is shown (a network turned on). */
   const [railSaid, setRailSaid] = useState('');
   // A check's answer that newly leaves a chosen account out is said once to screen readers, and so is the account
-  // coming back; the same answer again stays quiet. The region is emptied first, so words said before are said again.
+  // coming back: only when a fresh answer says it fits and the rail sends the post there. While answers are being
+  // asked again (a new time, a failed ask), what was said is kept. The region is emptied first, so words said before
+  // are said again.
   const checkSaid = useRef<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
     const chosen = (accounts as readonly TargetAccount[]).filter((account) => targets.chosen.includes(account.id));
-    const now = new Map(chosen.filter((account) => account.leftOut).map((account) => [account.id, account.leftOut!] as const));
-    const fresh = [...now].filter(([id, sentence]) => checkSaid.current.get(id) !== sentence).map(([, sentence]) => sentence);
-    const back = chosen.filter((account) => checkSaid.current.has(account.id) && !now.has(account.id)).map((account) => `${shownName(account)} will post on ${RULES[account.network].name} again.`);
-    checkSaid.current = now;
+    const goes = (id: string) => !rail.some((one) => one.problem?.leftOut && one.problem.accounts.includes(id));
+    const next = new Map<string, string>();
+    const fresh: string[] = [];
+    const back: string[] = [];
+    for (const account of chosen) {
+      const before = checkSaid.current.get(account.id);
+      if (account.leftOut) {
+        next.set(account.id, account.leftOut);
+        if (before !== account.leftOut) fresh.push(account.leftOut);
+      } else if (before !== undefined) {
+        const answer = checks.get(account.id);
+        if (answer && answer.leftOut === null && goes(account.id)) back.push(`${shownName(account)} will post on ${RULES[account.network].name} again.`);
+        else next.set(account.id, before);
+      }
+    }
     const said = [...fresh, ...back].join(' ');
-    if (!said) return;
+    if (!said) {
+      checkSaid.current = next;
+      return;
+    }
     setRailSaid('');
-    const later = window.setTimeout(() => setRailSaid(said), 50);
+    const later = window.setTimeout(() => {
+      // Remembered only once said, so a change inside the pause is said in full next time.
+      checkSaid.current = next;
+      setRailSaid(said);
+    }, 50);
     return () => window.clearTimeout(later);
-  }, [accounts, targets.chosen]);
+  }, [accounts, targets.chosen, checks, rail]);
   const railToast = useId();
   useEffect(() => () => void toast.dismiss(railToast), [railToast]);
   /** The count line a set of chosen ids would show. */

@@ -318,7 +318,8 @@ describe('a limit or a count of its own: one account left out, the network still
     const marks = rail(['x1', 'li'], 'see https://builtiz.com', {}, [], [LI, X]);
     const x = marks.find((one) => one.network === 'x')!;
     expect(x.problem).toMatchObject({ kind: 'counted', links: true });
-    expect(x.tag).toBe('No link posts left');
+    expect(x.tag).toBe('No posts with links left');
+    expect(x.state).toContain('no posts with links left');
     expect(fixesFor(x, 2)).toEqual(['write']);
     expect(fixesFor(x, 1)).toEqual([]);
     // A full day is not fixed by other words: no button.

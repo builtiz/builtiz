@@ -118,7 +118,7 @@ Decided 25 Nov 2026 (Direction A, the messages pass). A message is a white card 
 | Tone | When | Look | Stays | Read |
 |---|---|---|---|---|
 | Done | A change the person made that can be undone (networks, accounts, a saved choice, Unschedule, a move) | White card, grey mark with a tick | 10 s with Undo, 5 s without; 30 s for a post's Undo (`UNDO_SECONDS`) | When free, with "You can undo this." |
-| Worked | Something succeeded (connected, connected again, choice saved, password saved) | White card, green mark with a tick | 5 s; 10 s for 2 sentences or with a button | When free |
+| Worked | Something succeeded (connected, connected again, choice saved, password saved) | White card, green mark with a tick | 5 s; 10 s for 2 sentences or with a button; 30 s for the result of coming back from a network's page, said as the page loads | When free |
 | News | A fact, or something that will not happen | White card, grey mark with "i" | 5 s; 10 s for 2 sentences | When free |
 | Do this first | The press did nothing until the person acts ("Choose where this posts. Nothing was scheduled."), or a choice is left (Update post after leaving) | Peach card, circled "!" | 10 s, or until closed when asked | At once |
 | Failed | Builtiz could not do it | Rose card, triangle (no-signal when offline) | Until closed | At once |

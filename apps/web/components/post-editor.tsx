@@ -37,7 +37,8 @@ function matchersFor(linksOf: LinkSpans) {
       const first = linksOf(text)[0];
       if (!first) return null;
       const link = text.slice(first.start, first.end);
-      return { index: first.start, length: link.length, text: link, url: link };
+      // A link written without a scheme gets one, so a screen reader's list of links holds a real address.
+      return { index: first.start, length: link.length, text: link, url: /^https?:\/\//i.test(link) ? link : `https://${link}` };
     },
   ];
 }

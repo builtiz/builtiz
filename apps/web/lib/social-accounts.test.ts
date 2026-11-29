@@ -402,7 +402,7 @@ describe('what a post says about itself', () => {
 
   it('scheduled: quiet, unless the network asked Builtiz to wait', () => {
     expect(postLine(post())).toEqual({ words: null, action: null, link: null });
-    expect(postLine(post({ problem: 'limited' })).words).toBe('Bluesky asked Builtiz to wait. Builtiz tries again by itself.');
+    expect(postLine(post({ problem: 'limited' })).words).toBe('Bluesky asked Builtiz to wait. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.');
     expect(waitsForNetwork(post({ problem: 'limited' }))).toBe(true);
     expect(waitsForNetwork(post())).toBe(false);
     expect(waitsForNetwork(post({ state: 'failed', problem: 'limited' }))).toBe(false);
