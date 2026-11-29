@@ -397,6 +397,34 @@ describe('X through the API', () => {
     expect((await handle.db.select().from(posts).where(eq(posts.id, second)))[0]).toMatchObject({ problem: 'duplicate', externalId: null });
   });
 
+  it('after an earlier post of the draft may be up, a duplicate whose read fails asks the person, never fails it', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const made = await draft(person, 'Up, then refused, then unreadable');
+    const schedule = async () => {
+      const now = expectStatus(await person.agent.get(`/api/drafts/${made.id}`), 200).body as { revision: number };
+      expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: now.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+      const [live] = await handle.db.select().from(posts).where(and(eq(posts.draftId, made.id), eq(posts.status, 'scheduled')));
+      await handle.db.update(posts).set({ publishAt: sql`now() - interval '5 seconds'` }).where(eq(posts.id, live!.id));
+      return live!.id;
+    };
+    const first = await schedule();
+    stand.next('lost_reply');
+    stand.listLagMs = 3_600_000;
+    try {
+      expect(await publishPost(deps, first)).toBe('unconfirmed');
+      expect(await checkPost(deps, first)).toBe('failed');
+    } finally {
+      stand.listLagMs = 0;
+    }
+    await handle.db.update(publishAttempts).set({ armedAt: sql`armed_at - interval '1 day'`, claimedAt: sql`claimed_at - interval '1 day'` }).where(eq(publishAttempts.postId, first));
+    const second = await schedule();
+    stand.failNextRead = true;
+    expect(await publishPost(deps, second)).toBe('unconfirmed');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, second)))[0]).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.postsOf('1001', 'Up, then refused, then unreadable')).toBe(1);
+  });
+
   it('a check that finds the words held by another post here asks the person, never calls this one absent', async () => {
     const person = await api.person();
     const id = await connectX(person);

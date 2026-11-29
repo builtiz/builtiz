@@ -294,19 +294,25 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         // The network says these words are already on the account. Ours can be there only if a try of this post (a
         // backstop) or of another post of the same draft on this account may have posted (armed, no or a lost answer).
         // Otherwise this try was refused and nothing of ours is up: failed as a duplicate, with no read.
-        const earlierTry = (await mayHavePosted(post.id, true)) || (await siblingMayHavePosted(post));
+        // Any doubt from here on goes to the person: the usual check reads only from this post's own time, so it would
+        // miss a sibling's older post and call words that are up "absent".
+        const ask = () => new SendError('unknown', outcome.kind === 'unknown' ? outcome.detail : 'already there', undefined, { problem: 'unclear' });
+        let earlierTry: boolean;
+        try {
+          earlierTry = (await mayHavePosted(post.id, true)) || (await siblingMayHavePosted(post));
+        } catch {
+          throw ask();
+        }
         if (!earlierTry) throw new SendError('rejected', outcome.detail, undefined, { problem: 'duplicate' });
         // Looked for at once, as far back as the network refuses the same words.
         let found: Awaited<ReturnType<Connector['findPost']>>;
         try {
           found = await readOnce(ready.account, ready.connector, { ...ctx, secrets: used }, { postKey: ready.postKey, text: post.text, sentAfter: new Date(post.publishAt.getTime() - outcome.alreadyThere.lookBackMs) });
-        } catch (error) {
-          // The sign-in ended while looking: the person is asked, and a reconnect reads it again.
-          if (error instanceof SendError && error.outcome === 'auth') throw new SendError('unknown', UNREADABLE, undefined, { problem: 'unclear' });
-          throw new SendError('unknown', outcome.detail);
+        } catch {
+          throw ask();
         }
         // Not found, or found but held by another post here: the person is asked, since ours may be up.
-        if (found === 'cannot_check' || found === 'absent' || (await heldElsewhere(post, found.externalId))) throw new SendError('unknown', outcome.detail, undefined, { problem: 'unclear' });
+        if (found === 'cannot_check' || found === 'absent' || (await heldElsewhere(post, found.externalId))) throw ask();
         outcome = { kind: 'posted', externalId: found.externalId, url: found.url };
       }
       if (outcome.kind === 'posted') {

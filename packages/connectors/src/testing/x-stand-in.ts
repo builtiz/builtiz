@@ -87,6 +87,8 @@ export interface XStandIn {
   denyPostingOnce(): void;
   /** How long a new post takes to show in an account's list. */
   listLagMs: number;
+  /** The next read of an account's posts answers 503, as X does when it is down. */
+  failNextRead: boolean;
   /** Posts by an author, or by an author with these exact words. */
   postsOf(authorId: string, text?: string): number;
   /** Adds a post straight into an account, as if the person posted it on X themselves. */
@@ -129,6 +131,7 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
     billed: () => Math.round(cost * 1000) / 1000,
     autoAllow: true,
     listLagMs: 0,
+    failNextRead: false,
     addPerson(id, username, name, subscription = 'None') {
       const person = { id, username, name, subscription };
       people.set(id, person);
@@ -345,6 +348,10 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
       if (listing && req.method === 'GET') {
         const token = bearer(req);
         if (!token) return unauthorized(res);
+        if (stand.failNextRead) {
+          stand.failNextRead = false;
+          return problem(res, 503, 'Service Unavailable', 'Service Unavailable', 'about:blank');
+        }
         const max = Math.min(Math.max(Number(url.searchParams.get('max_results') ?? 10), 5), 100);
         const start = url.searchParams.get('start_time');
         const after = start ? new Date(start).getTime() : 0;
