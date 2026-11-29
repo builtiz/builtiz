@@ -104,9 +104,13 @@ export async function connect(
 /**
  * A reconnect refused because the person signed in on the network as someone else. A network that keeps one live
  * sign-in per person for an app (X) has just ended the one Builtiz stored for that someone else, if the person has
- * them connected here: the new sign-in is saved onto that account, under its row lock, so it keeps posting. A sign-in
- * for an account the person has not connected is ended at the network: Builtiz keeps no sign-in nobody chose.
+ * them connected here: the new sign-in is saved onto that account, under its row lock, so it keeps posting. On such a
+ * network a sign-in kept nowhere is ended there: Builtiz keeps no sign-in nobody chose. Elsewhere (Mastodon, LinkedIn)
+ * nothing changes, as before: whether ending the new sign-in would also end a stored one there is not known.
  */
+/** Internal, never shown: a post's check could not read its account (no sign-in). A reconnect reads it again. */
+export const UNREADABLE = 'The account could not be read: it has no sign-in.';
+
 async function keepOtherSignIn(db: Database, networks: Networks, accountId: string, network: Network, connection: Connection): Promise<void> {
   const { keys } = networks;
   const connector = networks.connectors[network];
@@ -185,13 +189,14 @@ export async function saveConnection(
       .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), sql`${posts.publishAt} > now()`))
       .returning({ id: posts.id, publishAt: posts.publishAt });
     for (const post of again) await queue.schedulePublish(post.id, row.id, post.publishAt, executor);
-    // A post left waiting for the person because its account could not be read (disconnected, a sign-in that ended)
-    // is read again now that it can be: settled by the network where it can say, the person asked only if not.
+    // A post left waiting for the person only because its account could not be read (disconnected, a sign-in that
+    // ended) is read again now that it can be: settled by the network where it can say, the person asked only if not.
+    // One the network itself could not settle (more posts than it reads) stays with the person.
     if (networks.connectors[network].rules.check !== 'none') {
       const waiting = await tx
         .update(posts)
         .set({ problem: null, requeuedAt: sql`now()` })
-        .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'unconfirmed'), eq(posts.problem, 'unclear')))
+        .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'unconfirmed'), eq(posts.problem, 'unclear'), eq(posts.lastError, UNREADABLE)))
         .returning({ id: posts.id });
       for (const post of waiting) await queue.scheduleCheck(post.id, new Date(), executor);
     }

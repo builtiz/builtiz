@@ -56,9 +56,14 @@ export const refusalSentence = (refusal: Refusal, outcome: string): string => [r
  * Why a network leaves an account out before Schedule, as the API says it: what happened, and what to do. `now`:
  * Post now, which chose no day, so the day count speaks of today.
  */
-export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>, now = false): Required<Refusal> {
+export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>, now = false, withOthers = false): Required<Refusal> {
   const name = RULES[network].name;
-  if (check.problem === 'allowance_used') return { reason: `You used all your ${name} posts with links for this month.`, more: `Remove the link to post it on ${name}, or schedule it for next month.` };
+  if (check.problem === 'allowance_used') {
+    // "an X", "a LinkedIn": the same words as the screen's button.
+    const article = /^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a';
+    const fix = withOthers ? `Write ${article} ${name} version without the link` : `Remove the link to post it on ${name}`;
+    return { reason: `You used all your ${name} posts with links for this month.`, more: `${fix}, or schedule it for next month.` };
+  }
   // A new account's smaller count is said with its reason, so the person knows it grows after the first week.
   const young = check.firstWeekPerDay ? ` In its first week on Builtiz, this account posts at most ${check.firstWeekPerDay} times a day on ${name}.` : '';
   if (now) return { reason: `This ${name} account has no posts left today.${young}`, more: 'Schedule it for another day.' };

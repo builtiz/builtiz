@@ -377,6 +377,26 @@ describe('X through the API', () => {
     expect(stand.postsOf('1001', 'Twice from Builtiz')).toBe(1);
   });
 
+  it('words on X by hand stay a duplicate when the same draft is scheduled again: never taken as this post', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    stand.postByHand('1001', 'Posted by hand, then scheduled twice', new Date(Date.now() - 3_600_000));
+    const made = await draft(person, 'Posted by hand, then scheduled twice');
+    const schedule = async () => {
+      const now = expectStatus(await person.agent.get(`/api/drafts/${made.id}`), 200).body as { revision: number };
+      expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: now.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+      const [live] = await handle.db.select().from(posts).where(and(eq(posts.draftId, made.id), eq(posts.status, 'scheduled')));
+      await handle.db.update(posts).set({ publishAt: sql`now() - interval '5 seconds'` }).where(eq(posts.id, live!.id));
+      return live!.id;
+    };
+    const first = await schedule();
+    expect(await publishPost(deps, first)).toBe('failed');
+    // Scheduled again: the failed post is set aside, a new one is tried, and the hand post is still not ours.
+    const second = await schedule();
+    expect(await publishPost(deps, second)).toBe('failed');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, second)))[0]).toMatchObject({ problem: 'duplicate', externalId: null });
+  });
+
   it('a duplicate X cannot look far enough back for asks the person, and is not read again on its own', async () => {
     const person = await api.person();
     const id = await connectX(person);

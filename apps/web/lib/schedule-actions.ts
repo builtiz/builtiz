@@ -391,9 +391,12 @@ export function leftByApi(
   now = false,
   when?: { zone: string; now: number },
 ): { targets: TargetAccount[]; left: LeftOut[]; late: LeftOut[] } {
+  // Another network in the same press: used-up posts with links are fixed by a version of its own without the link.
+  const chosen = new Set([...plan.targets, ...plan.left.map((row) => row.account)].map((account) => account.network));
   const full = leftOut.flatMap((row) => {
     const account = plan.targets.find((target) => target.id === row.socialAccountId);
-    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now, when) }] : [];
+    const withOthers = account ? [...chosen].some((network) => network !== account.network) : false;
+    return account ? [{ account, reason: leftOutSentence(account.network, row, shownName(account), now, when, withOthers) }] : [];
   });
   return { targets: plan.targets.filter((target) => !full.some((row) => row.account.id === target.id)), left: [...plan.left, ...full], late: full };
 }
