@@ -455,7 +455,7 @@ describe('X before Schedule: the link allowance and the daily cap', () => {
   it("in the account's first week the day takes 10", async () => {
     const day = many(10, 'post', new Date('2026-11-25T08:00:00Z'));
     const connected = new Date('2026-11-24T12:00:00Z');
-    expect(await check('one more', new Date('2026-11-25T20:00:00Z'), day, connected)).toMatchObject({ kind: 'left_out', problem: 'daily_cap' });
+    expect(await check('one more', new Date('2026-11-25T20:00:00Z'), day, connected)).toMatchObject({ kind: 'left_out', problem: 'daily_cap', firstWeekPerDay: 10 });
     // Eight days after connecting, the day takes 25 again.
     const later = many(10, 'post', new Date('2026-12-02T08:00:00Z'));
     expect(await check('one more', new Date('2026-12-02T20:00:00Z'), later, connected)).toEqual({ kind: 'fits' });

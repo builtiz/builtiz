@@ -31,6 +31,12 @@ export function leftOutSentence(
   when?: { zone: string; now: number },
 ): string {
   const name = RULES[network].name;
+  const young = leftOut.problem === 'daily_cap' && leftOut.firstWeekPerDay ? ` In its first week on Builtiz, ${account} posts at most ${leftOut.firstWeekPerDay} times a day on ${name}.` : '';
+  return said(network, leftOut, account, now, when) + young;
+}
+
+function said(network: SocialNetwork, leftOut: NonNullable<PlaceCheck['leftOut']>, account: string, now: boolean, when: { zone: string; now: number } | undefined): string {
+  const name = RULES[network].name;
   // Only while the reset is the next one: a full day next week leaves the days before it free, so "until" would mislead.
   const resetAt = leftOut.until ? Date.parse(leftOut.until) : NaN;
   const soon = when !== undefined && resetAt - when.now <= (leftOut.problem === 'daily_cap' ? DAY_MS : 31 * DAY_MS);

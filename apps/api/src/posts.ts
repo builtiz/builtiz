@@ -309,7 +309,7 @@ export async function schedule(
           if (answer.kind !== 'left_out') continue;
           const refusal = leftOutReason(place.network, answer, input.publishAt === 'now');
           firstRefusal ??= refusal;
-          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, reason: `${refusal.reason} ${refusal.more}` });
+          leftOut.push({ socialAccountId: place.id, problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}), reason: `${refusal.reason} ${refusal.more}` });
           due.splice(due.indexOf(place), 1);
         }
         if (due.length === 0 && firstRefusal) {
@@ -386,7 +386,7 @@ export async function checkPlaces(
       const answer = await check(tx, { place, text, publishAt, draftId, lock: false });
       answers.push({
         socialAccountId,
-        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null } : null,
+        leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}) } : null,
         uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
       });
     }

@@ -35,6 +35,8 @@ export interface ScheduleLeftOut {
   /** What is full, as the check before Schedule answers it (`PlaceCheck`). */
   problem: ScheduleProblem;
   until: string | null;
+  /** Set when the day is full at the smaller count of an account's first week on Builtiz (X: 10). */
+  firstWeekPerDay?: number;
   /** Why, and what to do, for a caller with no screen: "This X account has no posts left for that day. Choose another day." */
   reason: string;
 }
@@ -238,7 +240,7 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
 export interface PlaceCheck {
   socialAccountId: string;
   /** Null when it fits. */
-  leftOut: { problem: ScheduleProblem; until: string | null } | null;
+  leftOut: { problem: ScheduleProblem; until: string | null; firstWeekPerDay?: number } | null;
   /** What the post uses of an allowance, when it uses one: "Uses 1 of your 25 link posts this month". */
   uses: { kind: AllowanceKind; used: number; of: number } | null;
 }

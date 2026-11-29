@@ -59,8 +59,10 @@ export const refusalSentence = (refusal: Refusal, outcome: string): string => [r
 export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>, now = false): Required<Refusal> {
   const name = RULES[network].name;
   if (check.problem === 'allowance_used') return { reason: `You used all your ${name} posts with links for this month.`, more: `Remove the link to post it on ${name}, or schedule it for next month.` };
-  if (now) return { reason: `This ${name} account has no posts left today.`, more: 'Schedule it for another day.' };
-  return { reason: `This ${name} account has no posts left for that day.`, more: 'Choose another day.' };
+  // A new account's smaller count is said with its reason, so the person knows it grows after the first week.
+  const young = check.firstWeekPerDay ? ` In its first week on Builtiz, this account posts at most ${check.firstWeekPerDay} times a day on ${name}.` : '';
+  if (now) return { reason: `This ${name} account has no posts left today.${young}`, more: 'Schedule it for another day.' };
+  return { reason: `This ${name} account has no posts left for that day.${young}`, more: 'Choose another day.' };
 }
 
 /**

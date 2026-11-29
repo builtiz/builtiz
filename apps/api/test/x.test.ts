@@ -366,4 +366,22 @@ describe('X through the API', () => {
     const plain = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule-check`).send({ places: [{ socialAccountId: id, text: 'no link today' }], publishAt: at.toISOString() }), 200);
     expect(plain.body.places[0]).toMatchObject({ leftOut: null, uses: null });
   });
+
+  it("before Schedule: in the account's first week the 11th post of a day is left out, with the first week as the reason", async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    // Tomorrow at noon UTC: inside the first week of an account connected now.
+    const now = new Date();
+    const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 12));
+    for (let i = 0; i < 10; i += 1) {
+      const [other] = await handle.db.insert(drafts).values({ accountId: person.accountId }).returning();
+      await handle.db.insert(posts).values({ accountId: person.accountId, draftId: other!.id, text: `post ${i}`, publishAt: new Date(at.getTime() - (i + 1) * 60_000), socialAccountId: id, network: 'x', status: 'scheduled' });
+    }
+    const made = await draft(person, 'the eleventh');
+    const full = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule-check`).send({ places: [{ socialAccountId: id, text: 'the eleventh' }], publishAt: at.toISOString() }), 200);
+    expect(full.body.places[0].leftOut).toMatchObject({ problem: 'daily_cap', firstWeekPerDay: 10 });
+    // Scheduling it anyway leaves it out, with the reason in the API's own words.
+    const refused = await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at.toISOString(), socialAccountIds: [id] });
+    expect(JSON.stringify(refused.body)).toContain('In its first week on Builtiz, this account posts at most 10 times a day on X.');
+  });
 });

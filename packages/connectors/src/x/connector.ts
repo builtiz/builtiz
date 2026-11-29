@@ -367,7 +367,7 @@ export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' |
   const firstWeek = publishAt.getTime() < input.connectedAt.getTime() + FIRST_WEEK_MS;
   const perDay = firstWeek ? config.postsPerDayFirstWeek : config.postsPerDay;
   const thatDay = all.filter((post) => post.publishAt >= day && post.publishAt < nextDay).length;
-  if (thatDay >= perDay) return { kind: 'left_out', problem: 'daily_cap', until: nextDay };
+  if (thatDay >= perDay) return { kind: 'left_out', problem: 'daily_cap', until: nextDay, ...(firstWeek ? { firstWeekPerDay: perDay } : {}) };
   if (xLinks(text).length === 0) return { kind: 'fits' };
   const linked = all.filter((post) => post.publishAt >= month && post.publishAt < nextMonth && xLinks(post.text).length > 0).length;
   if (linked >= config.linkPostsPerMonth) return { kind: 'left_out', problem: 'allowance_used', until: nextMonth };

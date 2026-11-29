@@ -246,7 +246,13 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
  */
 export type ScheduleCheck =
   | { kind: 'fits'; uses?: { kind: AllowanceKind; used: number; of: number } | undefined }
-  | { kind: 'left_out'; problem: ScheduleProblem; until: Date | null };
+  | {
+      kind: 'left_out';
+      problem: ScheduleProblem;
+      until: Date | null;
+      /** A day full at a smaller count because the account is new to Builtiz (X: 10 a day for 7 days): that count. */
+      firstWeekPerDay?: number;
+    };
 
 /** What a check before Schedule is given: the account, the words, and the account's posts from a time on. */
 export interface ScheduleInput {
