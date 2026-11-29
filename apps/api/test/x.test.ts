@@ -321,6 +321,25 @@ describe('X through the API', () => {
     expect(after).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
   });
 
+  it('a reconnect refused as someone else keeps that someone else posting, and ends a sign-in nobody connected', async () => {
+    const person = await api.person();
+    const maya = await connectX(person);
+    stand.signInAs('1002');
+    const sam = await connectX(person);
+    // Reconnect Sam, but sign in on X as Maya: refused, and X has just replaced Maya's sign-in with the new one.
+    stand.signInAs('1001');
+    const { back } = await startAndAllow(person, { socialAccountId: sam });
+    expect((await comeBack(person, back)).searchParams.get('problem')).toBe('other_account');
+    const postId = await due(person, maya, 'Maya still posts');
+    expect(await publishPost(deps, postId)).toBe('posted');
+    // Reconnect Maya, but sign in as someone not connected here: that sign-in is ended at X.
+    stand.addPerson('1003', 'nobody_here', 'Nobody');
+    stand.signInAs('1003');
+    const again = await startAndAllow(person, { socialAccountId: maya });
+    expect((await comeBack(person, again.back)).searchParams.get('problem')).toBe('other_account');
+    expect(stand.hasGrant('1003')).toBe(false);
+  });
+
   it('before Schedule: a post with a link says which of the 25 it uses, and the 26th is left out by name', async () => {
     const person = await api.person();
     const id = await connectX(person);

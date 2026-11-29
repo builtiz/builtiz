@@ -77,6 +77,8 @@ export interface XStandIn {
   expirePasses(): void;
   /** Every sign-in stops working for good, as when the person removes Builtiz in X's settings. */
   revokeAll(): void;
+  /** Whether this person has a live sign-in for the app (X keeps one per person). */
+  hasGrant(id: string): boolean;
   /** Answers the sign-in page at once, as if Allow was pressed (tests); off for a person pressing it by hand. */
   autoAllow: boolean;
   /** The next sign-in grants reading only, as an app whose posting scope was not given. */
@@ -140,6 +142,7 @@ export async function startXStandIn(options: { port?: number; clientId?: string;
       access.clear();
       refreshTokens.clear();
     },
+    hasGrant: (id) => [...refreshTokens.values()].some((held) => held.id === id),
     denyPostingOnce: () => void (denyPosting = true),
     postsOf: (authorId, text) => stand.posts.filter((post) => post.authorId === authorId && (text === undefined || post.text === text)).length,
     postByHand(authorId, text, at = new Date()) {

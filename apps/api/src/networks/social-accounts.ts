@@ -101,6 +101,33 @@ export async function connect(
  * with the date it ends, and its posts on hold whose time is still ahead are scheduled again, each with its job.
  * `reconnecting`: the social account the person asked to reconnect; a different network account is refused.
  */
+/**
+ * A reconnect refused because the person signed in on the network as someone else. A network that keeps one live
+ * sign-in per person for an app (X) has just ended the one Builtiz stored for that someone else, if the person has
+ * them connected here: the new sign-in is saved onto that account, under its row lock, so it keeps posting. A sign-in
+ * for an account the person has not connected is ended at the network: Builtiz keeps no sign-in nobody chose.
+ */
+async function keepOtherSignIn(db: Database, networks: Networks, accountId: string, network: Network, connection: Connection): Promise<void> {
+  const { keys } = networks;
+  if (!keys) return;
+  const [other] = await db
+    .select()
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, connection.account.networkAccountId), eq(socialAccounts.status, 'connected')));
+  if (!other) {
+    await networks.connectors[network].signOut?.(connection.account, connection.secrets, networks.base).catch(() => undefined);
+    return;
+  }
+  await inTransaction(db, async ({ db: tx }) => {
+    const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, other.id)).for('update');
+    if (!stored) return;
+    await tx
+      .update(socialAccountSecrets)
+      .set({ secrets: keys.encrypt(JSON.stringify(connection.secrets), boundTo(other.id)), renewedAt: sql`now()` })
+      .where(eq(socialAccountSecrets.socialAccountId, other.id));
+  });
+}
+
 export async function saveConnection(
   db: Database,
   queue: Pick<Queue, 'schedulePublish'>,
@@ -114,7 +141,10 @@ export async function saveConnection(
   if (!keys) return { kind: 'turned_off' };
   const { account, secrets, signInEndsAt } = connection;
   const textMax = connection.textMax ?? null;
-  if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId) return { kind: 'refused', problem: 'other_account' };
+  if (reconnecting && reconnecting.networkAccountId !== account.networkAccountId) {
+    await keepOtherSignIn(db, networks, accountId, network, connection);
+    return { kind: 'refused', problem: 'other_account' };
+  }
   return inTransaction(db, async ({ db: tx, executor }) => {
     const values = {
       handle: account.handle,
