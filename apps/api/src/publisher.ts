@@ -74,7 +74,9 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
     prepared = await deps.network.prepare?.(claimed.post, signal);
   } catch (e) {
     const said = e instanceof SendError ? e.outcome : 'not_sent';
-    const outcome: AttemptOutcome = said === 'unknown' ? 'not_sent' : said;
+    // Nothing was sent by this try. Only an earlier try the network cannot rule out (`unclear`) stops it being tried
+    // again on its own: the post waits for the person to look, as after a lost reply.
+    const outcome: AttemptOutcome = said === 'unknown' ? (e instanceof SendError && e.more.problem === 'unclear' ? 'unknown' : 'not_sent') : said;
     const error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
     console.log(`[publish] ${claimed.post.id} ${outcome} before sending`);
     return recordWithRetry(() => record(deps, claimed, outcome, null, error, e instanceof SendError ? e.more : {}, 'preparing'));

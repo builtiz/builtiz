@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ConnectRefused,
   HttpFailure,
+  PassExpired,
   SignInEnded,
   type CallContext,
   type Connection,
@@ -319,6 +320,8 @@ export function xConnector(config: XConfig): Connector {
         url.searchParams.set('tweet.fields', 'created_at');
         if (next) url.searchParams.set('pagination_token', next);
         const answer = await ctx.http.request({ method: 'GET', url: url.toString(), headers: bearer(ctx), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 500_000 });
+        // A pass that ran out early: the engine renews and reads again. Never "cannot check": before a retry that sends.
+        if (answer.status === 401) throw new PassExpired(`posts ${detail(answer)}`);
         if (answer.status !== 200) throw new Error(`posts ${detail(answer)}`);
         const json = body(answer);
         const meta = (json.meta ?? {}) as Record<string, unknown>;

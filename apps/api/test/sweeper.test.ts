@@ -114,4 +114,11 @@ describe('the sweeper', () => {
     await sweep(deps());
     expect(await queuedJobs(handle, CHECK_QUEUE, id)).toHaveLength(1);
   });
+
+  it('never queues a check for a post that waits for the person to look: on X each read is paid', async () => {
+    const id = await newPost();
+    await handle.pool.query(`update posts set status = 'unconfirmed', problem = 'unclear' where id = $1`, [id]);
+    await sweep(deps());
+    expect(await queuedJobs(handle, CHECK_QUEUE, id)).toHaveLength(0);
+  });
 });

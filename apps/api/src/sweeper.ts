@@ -84,7 +84,8 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
   const checks = await inTransaction(deps.db, async ({ executor }) => {
     const { rows } = await executor.executeSql(
       `update posts set requeued_at = now()
-       where status = 'unconfirmed' and (requeued_at is null or requeued_at < now() - make_interval(mins => $1))
+       where status = 'unconfirmed' and problem is distinct from 'unclear'
+         and (requeued_at is null or requeued_at < now() - make_interval(mins => $1))
        returning id, coalesce(social_account_id, account_id) as lane`,
       [RECHECK_MINUTES],
     );

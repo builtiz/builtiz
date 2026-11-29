@@ -2,7 +2,7 @@ import { connectors as realConnectors } from '@builtiz/connectors';
 import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
 import { connectStarts, drafts, heldNetworks, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
@@ -269,6 +269,56 @@ describe('X through the API', () => {
     // while X holds the words; the person is told "no record", and a duplicate of their earlier post needs its own sentence.
     const statuses = (await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.socialAccountId, id))).map((one) => one.status).sort();
     expect(statuses).toEqual(['canceled', 'failed']);
+  });
+
+  /** A post of the person's on X, scheduled and due now. */
+  async function due(person: TestPerson, id: string, text: string) {
+    const made = await draft(person, text);
+    expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+    const [post] = await handle.db.select().from(posts).where(and(eq(posts.socialAccountId, id), eq(posts.text, text)));
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '5 seconds'` }).where(eq(posts.id, post!.id));
+    return post!.id;
+  }
+
+  it('a retry after an armed try X cannot rule out sends nothing: the person is asked to look', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const postId = await due(person, id, 'Maybe already up');
+    stand.next('limited');
+    expect(await publishPost(deps, postId)).toBe('limited');
+    // More posts since the post's time than the check reads.
+    for (let i = 0; i < 31; i += 1) stand.postByHand('1001', `by hand ${i}`);
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, postId));
+    const creates = stand.creates;
+    expect(await publishPost(deps, postId)).toBe('unconfirmed');
+    expect(stand.creates).toBe(creates);
+    const [after] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+    expect(after).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+  });
+
+  it('a check renews a pass that ran out, and a check and a send at once renew it once', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const lost = await due(person, id, 'Lost while the pass ran out');
+    stand.next('lost_reply');
+    expect(await publishPost(deps, lost)).toBe('unconfirmed');
+    const next = await due(person, id, 'Sent while the check renews');
+    stand.expirePasses();
+    const refreshes = stand.refreshes;
+    expect(await Promise.all([checkPost(deps, lost), publishPost(deps, next)])).toEqual(['posted', 'posted']);
+    expect(stand.refreshes).toBe(refreshes + 1);
+  });
+
+  it('a check on an account that was disconnected asks the person, instead of reading every hour for ever', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const postId = await due(person, id, 'Lost, then disconnected');
+    stand.next('lost_reply');
+    expect(await publishPost(deps, postId)).toBe('unconfirmed');
+    expectStatus(await person.agent.delete(`/api/social-accounts/${id}`), 200);
+    expect(await checkPost(deps, postId)).toBe('skipped');
+    const [after] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+    expect(after).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
   });
 
   it('before Schedule: a post with a link says which of the 25 it uses, and the 26th is left out by name', async () => {

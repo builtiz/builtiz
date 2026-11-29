@@ -1,4 +1,4 @@
-import { SignInEnded, type AppContext, type Connector, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
+import { PassExpired, SignInEnded, type AppContext, type Connector, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
 import { heldNetworks, posts, publishAttempts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { SendError } from '../http-client.js';
@@ -180,7 +180,10 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         } catch (error) {
           throw new SendError('not_sent', `could not check for an earlier send: ${text(error)}`);
         }
-        if (found !== 'absent' && found !== 'cannot_check') return { ...unprepared, already: found } satisfies Ready;
+        // The network cannot say (more posts since than it reads): an earlier try may be up there, so nothing is sent
+        // and the person is asked to look, as for a lost reply.
+        if (found === 'cannot_check') throw new SendError('unknown', 'an earlier try may have posted, and the network cannot say', undefined, { problem: 'unclear' });
+        if (found !== 'absent') return { ...unprepared, already: found } satisfies Ready;
       }
       // Preparing reads other sites (a mentioned handle, a linked page). They get 30 seconds between them. After
       // that the connector stops asking and the post is sent without what was not found in time: a mention
@@ -251,11 +254,46 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (!post.postKey) return 'absent';
       const account = await readForPosting(db, post.socialAccountId);
       if (!account) return 'cannot_check';
-      // The stored sign-in as it is, never renewed here: a check works even for an account that needs reconnecting
-      // where the network can be read without it (Bluesky), and a network that needs it (X) is read with it.
-      const secrets = (await readStoredSecrets(db, networks, account.id)) ?? {};
+      const rules = networks.connectors[account.network].rules;
+      // Reading back by words reads the account's own posts with its sign-in (X, Mastodon); by key, a network reads
+      // the post itself (Bluesky). Without a sign-in, a words network cannot read: the person is asked, instead of a
+      // check tried every hour for ever.
+      const needsSignIn = rules.check === 'words';
+      let secrets: Secrets | undefined;
+      if (account.status === 'connected' && rules.renewal === 'builtiz') {
+        // Renewed when due under the same row lock as a send, so a check and a send never spend one single-use
+        // refresh token twice (X's pass lasts 2 hours, and a check can outlive it).
+        try {
+          secrets = await freshSecrets(db, networks, account);
+        } catch (error) {
+          if (!(error instanceof SignInEnded)) throw error;
+          await markNeedsReconnecting(db, account.id, error.problem, undefined, networks.onNeedsReconnecting);
+          if (needsSignIn) return 'cannot_check';
+        }
+      } else if (needsSignIn) {
+        return 'cannot_check';
+      }
+      // The stored sign-in as it is where none was renewed: a network read by key works even for an account that needs
+      // reconnecting.
+      secrets ??= (await readStoredSecrets(db, networks, account.id)) ?? {};
       const base = await contextFor(db, networks, account);
-      return networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets }, { postKey: post.postKey, text: post.text, sentAfter: post.publishAt });
+      const read = (with_: Secrets) => networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets: with_ }, { postKey: post.postKey!, text: post.text, sentAfter: post.publishAt });
+      try {
+        return await read(secrets);
+      } catch (error) {
+        // The pass ran out before Builtiz knew: renewed once, under the row lock, and read again.
+        if (!(error instanceof PassExpired) || account.status !== 'connected') throw error;
+        let renewed: Secrets | undefined;
+        try {
+          renewed = await freshSecrets(db, networks, account, secrets);
+        } catch (ended) {
+          if (!(ended instanceof SignInEnded)) throw ended;
+          await markNeedsReconnecting(db, account.id, ended.problem, undefined, networks.onNeedsReconnecting);
+          return 'cannot_check';
+        }
+        if (!renewed) return 'cannot_check';
+        return read(renewed);
+      }
     },
   };
 }

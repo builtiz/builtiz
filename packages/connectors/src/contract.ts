@@ -84,6 +84,17 @@ export class SignInEnded extends Error {
   }
 }
 
+/**
+ * A read (`findPost`) the network refused because the pass ran out before Builtiz knew it would. Nothing was written:
+ * the engine renews the sign-in once and reads again, as it does for a send.
+ */
+export class PassExpired extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'PassExpired';
+  }
+}
+
 /** What one create call led to. `detail` is the network's own text, kept for support and never shown. */
 export type Outcome =
   | { kind: 'posted'; externalId: string; url: string }
