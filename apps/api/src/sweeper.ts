@@ -1,4 +1,5 @@
 import { inTransaction } from '@builtiz/db';
+import { ALREADY_THERE } from './networks/network-router.js';
 import type { PublisherDeps } from './publisher.js';
 
 /** Thresholds from the architecture: Publishing pipeline, Sweeper. */
@@ -49,17 +50,19 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
       `with stale as (
          update publish_attempts a
          set phase = 'done', outcome = 'unknown', finished_at = now(),
-             error = 'no outcome recorded within ${STUCK_MINUTES} minutes of sending'
+             error = case when a.error = $2 then a.error else 'no outcome recorded within ${STUCK_MINUTES} minutes of sending' end
          from posts p
          where a.post_id = p.id and p.status = 'publishing' and a.phase = 'sending'
            and a.armed_at < now() - make_interval(mins => $1)
-         returning a.post_id)
-       update posts set status = 'unconfirmed', requeued_at = now()
+         returning a.post_id, a.error = $2 as already)
+       -- A try the network answered "already there" before the worker stopped: the person is asked (no check).
+       update posts set status = 'unconfirmed', requeued_at = now(),
+         problem = case when id in (select post_id from stale where already) then 'unclear' else problem end
        where id in (select post_id from stale) and status = 'publishing'
-       returning id, coalesce(social_account_id, account_id) as lane`,
-      [STUCK_MINUTES],
+       returning id, coalesce(social_account_id, account_id) as lane, problem`,
+      [STUCK_MINUTES, ALREADY_THERE],
     );
-    for (const r of rows as Row[]) await queue.scheduleCheck(r.id, new Date(), executor);
+    for (const r of rows as Array<Row & { problem: string | null }>) if (r.problem !== 'unclear') await queue.scheduleCheck(r.id, new Date(), executor);
     return rows.length;
   });
 

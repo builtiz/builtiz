@@ -267,7 +267,8 @@ describe('posting to LinkedIn', () => {
     const first = await scheduledPost(person, id, 'first');
     stand.next('lost_reply');
     expect(await publishPost(deps, first)).toBe('unconfirmed');
-    await checkPost(deps, first);
+    // A check never settles or fails it: LinkedIn cannot be asked, so the post is the person's to settle.
+    expect(await checkPost(deps, first)).toBe('skipped');
     expect(expectStatus(await person.agent.get(`/api/posts/${first}`), 200).body).toMatchObject({ state: 'checking', problem: 'unclear' });
     const posted = expectStatus(await person.agent.post(`/api/posts/${first}/settle`).send({ posted: true }), 200).body;
     expect(posted).toMatchObject({ state: 'posted', problem: null, url: null });
@@ -278,7 +279,7 @@ describe('posting to LinkedIn', () => {
     const second = await scheduledPost(person, id, 'second');
     stand.next('error_unsent');
     expect(await publishPost(deps, second)).toBe('unconfirmed');
-    await checkPost(deps, second);
+    expect(await checkPost(deps, second)).toBe('skipped');
     const failed = expectStatus(await person.agent.post(`/api/posts/${second}/settle`).send({ posted: false }), 200).body;
     expect(failed).toMatchObject({ state: 'failed', problem: 'not_on_network' });
     // LinkedIn may still show it late: the person's answer does not end the 15-minute wait, so the same words

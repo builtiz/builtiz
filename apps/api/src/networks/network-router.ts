@@ -94,7 +94,19 @@ const text = (error: unknown) => (error instanceof Error ? error.message : Strin
  * The publisher's claim and its outcomes are untouched: this is the publisher's
  * one network, and it answers in the publisher's own terms. It names no network.
  */
-export function networkRouter(db: Database, networks: Networks, fallback: NetworkAdapter): NetworkAdapter {
+/**
+ * Written on a try the moment the network says the words are already there, before anything else is read: if the
+ * worker stops before the outcome is recorded, the sweeper hands that post to the person instead of the usual check,
+ * whose window would miss an older post and call words that are up "absent". Internal, never shown.
+ */
+export const ALREADY_THERE = 'The network said these words are already on the account.';
+
+/** Seams for tests: a database fault where no real one can be made on demand. */
+export interface RouterSeams {
+  heldElsewhere?: (post: Post, externalId: string) => Promise<boolean>;
+}
+
+export function networkRouter(db: Database, networks: Networks, fallback: NetworkAdapter, seams: RouterSeams = {}): NetworkAdapter {
   const fail = (outcome: Exclude<Outcome, { kind: 'posted' }>): SendError => {
     switch (outcome.kind) {
       case 'not_sent':
@@ -153,6 +165,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
 
   /** Whether another post here already holds this post on the network: then the network's post is that one's. */
   async function heldElsewhere(post: Post, externalId: string): Promise<boolean> {
+    if (seams.heldElsewhere) return seams.heldElsewhere(post, externalId);
     if (!post.socialAccountId) return false;
     const [held] = await db.select({ id: posts.id }).from(posts).where(and(eq(posts.socialAccountId, post.socialAccountId), eq(posts.externalId, externalId), ne(posts.id, post.id))).limit(1);
     return Boolean(held);
@@ -291,33 +304,43 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         if (outcome.kind === 'auth' && outcome.expired) outcome = { ...outcome, expired: false };
       }
       if (outcome.kind === 'unknown' && outcome.alreadyThere) {
+        await db
+          .update(publishAttempts)
+          .set({ error: ALREADY_THERE })
+          .where(and(eq(publishAttempts.postId, post.id), eq(publishAttempts.phase, 'sending')))
+          .catch(() => undefined);
         // The network says these words are already on the account. Ours can be there only if a try of this post (a
         // backstop) or of another post of the same draft on this account may have posted (armed, no or a lost answer).
         // Otherwise this try was refused and nothing of ours is up: failed as a duplicate, with no read.
         // Any doubt from here on goes to the person: the usual check reads only from this post's own time, so it would
         // miss a sibling's older post and call words that are up "absent".
         const ask = () => new SendError('unknown', outcome.kind === 'unknown' ? outcome.detail : 'already there', undefined, { problem: 'unclear' });
+        // Each fault that hands the post to the person is logged, so it leaves a trace (no sign-in or words in it).
+        const askAfter = (step: string, error: unknown) => {
+          console.warn(`[publish] ${post.id} asked the person after a duplicate: ${step} failed: ${text(error)}`);
+          return ask();
+        };
         let earlierTry: boolean;
         try {
           earlierTry = (await mayHavePosted(post.id, true)) || (await siblingMayHavePosted(post));
-        } catch {
-          throw ask();
+        } catch (error) {
+          throw askAfter('reading earlier tries', error);
         }
         if (!earlierTry) throw new SendError('rejected', outcome.detail, undefined, { problem: 'duplicate' });
         // Looked for at once, as far back as the network refuses the same words.
         let found: Awaited<ReturnType<Connector['findPost']>>;
         try {
           found = await readOnce(ready.account, ready.connector, { ...ctx, secrets: used }, { postKey: ready.postKey, text: post.text, sentAfter: new Date(post.publishAt.getTime() - outcome.alreadyThere.lookBackMs) });
-        } catch {
-          throw ask();
+        } catch (error) {
+          throw askAfter('the look-back read', error);
         }
         // Not found, or found but held by another post here: the person is asked, since ours may be up.
         if (found === 'cannot_check' || found === 'absent') throw ask();
         let held: boolean;
         try {
           held = await heldElsewhere(post, found.externalId);
-        } catch {
-          throw ask();
+        } catch (error) {
+          throw askAfter('finding which post holds it', error);
         }
         if (held) throw ask();
         outcome = { kind: 'posted', externalId: found.externalId, url: found.url };

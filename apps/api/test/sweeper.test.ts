@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { claimPost, type PublisherDeps } from '../src/publisher.js';
 import { sweep } from '../src/sweeper.js';
+import { ALREADY_THERE } from '../src/networks/network-router.js';
 import { freshDb, queuedJobs, seedPost, testDatabaseUrl } from './helpers.js';
 
 let handle: DbHandle;
@@ -68,6 +69,18 @@ describe('the sweeper', () => {
     expect(result.unconfirmed).toBeGreaterThanOrEqual(1);
     expect(await status(id)).toBe('unconfirmed');
     expect(await queuedJobs(handle, CHECK_QUEUE, id)).toHaveLength(1);
+  });
+
+  it('a send the network answered "already there" before the worker stopped goes to the person, with no check', async () => {
+    const { id, attemptId } = await claimed();
+    await handle.pool.query(
+      `update publish_attempts set phase = 'sending', armed_at = ${ago(11)}, claimed_at = ${ago(11)}, error = $2 where id = $1`,
+      [attemptId, ALREADY_THERE],
+    );
+    await sweep(deps());
+    const { rows } = await handle.pool.query(`select status, problem from posts where id = $1`, [id]);
+    expect(rows[0]).toEqual({ status: 'unconfirmed', problem: 'unclear' });
+    expect(await queuedJobs(handle, CHECK_QUEUE, id)).toHaveLength(0);
   });
 
   it('queues a fresh job for a scheduled post more than 10 minutes late, then not again for 10 minutes', async () => {

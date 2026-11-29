@@ -1,7 +1,7 @@
 import { connectors as realConnectors } from '@builtiz/connectors';
 import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
 import { connectStarts, drafts, heldNetworks, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
-import { createQueue, type Queue } from '@builtiz/queue';
+import { CHECK_QUEUE, createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -12,7 +12,7 @@ import { UNREADABLE } from '../src/networks/social-accounts.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, queuedJobs, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /** X, against a stand-in X: the person allows Builtiz on its page (PKCE), and a lost reply is found by its words. */
 async function xHarness(): Promise<Harness> {
@@ -426,11 +426,47 @@ describe('X through the API', () => {
     expect(await publishPost(deps, second)).toBe('unconfirmed');
     const [asked] = await handle.db.select().from(posts).where(eq(posts.id, second));
     expect(asked).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
-    // Left with the person: no reconnect re-reads it, and a check cannot fail it with a narrower window.
+    // Left with the person: no check is queued, and a check cannot fail it with a narrower window.
     expect(asked!.lastError).not.toBe(UNREADABLE);
+    expect(await queuedJobs(handle, CHECK_QUEUE, second)).toHaveLength(0);
     expect(await checkPost(deps, second)).toBe('skipped');
-    expect((await handle.db.select().from(posts).where(eq(posts.id, second)))[0]!.status).toBe('unconfirmed');
+    // Even once the sign-in ends and the person reconnects, the question stays theirs: a reconnect re-reads only posts
+    // that could not be read for want of a sign-in.
+    stand.revokeAll();
+    expect(await checkPost(deps, second)).toBe('skipped');
+    const { back } = await startAndAllow(person, { socialAccountId: id });
+    await comeBack(person, back);
+    const [after] = await handle.db.select().from(posts).where(eq(posts.id, second));
+    expect(after).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(after!.lastError).not.toBe(UNREADABLE);
+    expect(await queuedJobs(handle, CHECK_QUEUE, second)).toHaveLength(0);
     expect(stand.postsOf('1001', 'Up, then refused, then unreadable')).toBe(1);
+  });
+
+  it('after an earlier post of the draft may be up, a database fault while checking who holds the found post asks the person', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const made = await draft(person, 'Found, then the database stumbled');
+    const schedule = async () => {
+      const now = expectStatus(await person.agent.get(`/api/drafts/${made.id}`), 200).body as { revision: number };
+      expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: now.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [id] }), 201);
+      const [live] = await handle.db.select().from(posts).where(and(eq(posts.draftId, made.id), eq(posts.status, 'scheduled')));
+      await handle.db.update(posts).set({ publishAt: sql`now() - interval '5 seconds'` }).where(eq(posts.id, live!.id));
+      return live!.id;
+    };
+    const first = await schedule();
+    stand.next('lost_reply');
+    stand.listLagMs = 3_600_000;
+    expect(await publishPost(deps, first)).toBe('unconfirmed');
+    expect(await checkPost(deps, first)).toBe('failed');
+    stand.listLagMs = 0;
+    await handle.db.update(publishAttempts).set({ armedAt: sql`armed_at - interval '1 day'`, claimedAt: sql`claimed_at - interval '1 day'` }).where(eq(publishAttempts.postId, first));
+    const second = await schedule();
+    // The look-back read finds the words; asking which post holds them fails.
+    const stumbling = { ...deps, network: networkRouter(handle.db, networks, new FakeNetwork(), { heldElsewhere: async () => Promise.reject(new Error('the database stumbled')) }) };
+    expect(await publishPost(stumbling, second)).toBe('unconfirmed');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, second)))[0]).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(stand.postsOf('1001', 'Found, then the database stumbled')).toBe(1);
   });
 
   it('a check that finds the words held by another post here asks the person, never calls this one absent', async () => {
