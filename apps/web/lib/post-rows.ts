@@ -79,7 +79,8 @@ const notPosted = (post: Pick<Post, 'state'>) => post.state === 'failed' || post
  * True when a row offers "Try again": a failed post, or one on hold whose account is connected again. Never on a
  * post with no social account (the test network): there is no account to post it on.
  */
-const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount'>) => post.socialAccount !== null && (post.state === 'failed' || heldPastItsTime(post));
+// Not for a duplicate: the same words would be refused again, so the person edits them first.
+const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem'>) => post.socialAccount !== null && ((post.state === 'failed' && post.problem !== 'duplicate') || heldPastItsTime(post));
 
 /** One row per live post of the draft, oldest first, as the API answers them. */
 export function postRows(posts: readonly Post[], when?: { zone: string; now: number }): AccountRow[] {
