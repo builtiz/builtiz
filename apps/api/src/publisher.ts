@@ -263,6 +263,7 @@ export async function checkPost(
   await deps.db
     .update(posts)
     .set({ status: 'failed', problem: 'not_found_after_check', lastError: 'The network has no record of this post.' })
-    .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed')));
+    // Also in the write: a post handed to the person meanwhile is theirs, never failed by a read begun before.
+    .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed'), sql`${posts.problem} is distinct from 'unclear'`));
   return 'failed';
 }
