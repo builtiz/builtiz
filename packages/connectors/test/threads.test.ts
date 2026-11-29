@@ -291,6 +291,20 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(await connector.prepare(ctx, { text: 'tried twice' }, undefined, third.postKey)).toMatchObject({ kind: 'unknown' });
   });
 
+  it('reads a key written before the second mark (`<id>:<mark>`): a published container is never replaced, the same words reuse theirs', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const first = await connector.prepare(ctx, { text: 'from before' }, undefined, connector.newPostKey());
+    if ('kind' in first) throw new Error('not prepared');
+    const [id, exact] = first.postKey!.split(':');
+    const legacy = `${id}:${exact}`;
+    const containers = stand.containerCreates;
+    expect(await connector.prepare(ctx, { text: 'from before' }, undefined, legacy)).toMatchObject({ postKey: legacy });
+    stand.containers.get(id!)!.status = 'PUBLISHED';
+    expect(await connector.prepare(ctx, { text: 'from before, edited' }, undefined, legacy)).toMatchObject({ kind: 'unknown' });
+    expect(stand.containerCreates).toBe(containers);
+  });
+
   it('an edit of only line breaks or spaces still gets a container of its own: the layout is the person\'s', async () => {
     const connection = await connect();
     const ctx = ctxOf(connection);
