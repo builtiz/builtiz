@@ -8,6 +8,7 @@ import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter, ownerTold } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
+import { UNREADABLE } from '../src/networks/social-accounts.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
@@ -70,6 +71,8 @@ describe('X through the API', () => {
     stand.creates = 0;
     stand.refreshes = 0;
     stand.autoAllow = true;
+    stand.failNextRead = false;
+    stand.listLagMs = 0;
     stand.signInAs('1001');
     await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts}, ${heldNetworks} cascade`);
     await handle.db.execute(sql`delete from pgboss.job where name in ('publish-post', 'check-post')`);
@@ -421,7 +424,12 @@ describe('X through the API', () => {
     const second = await schedule();
     stand.failNextRead = true;
     expect(await publishPost(deps, second)).toBe('unconfirmed');
-    expect((await handle.db.select().from(posts).where(eq(posts.id, second)))[0]).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    const [asked] = await handle.db.select().from(posts).where(eq(posts.id, second));
+    expect(asked).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    // Left with the person: no reconnect re-reads it, and a check cannot fail it with a narrower window.
+    expect(asked!.lastError).not.toBe(UNREADABLE);
+    expect(await checkPost(deps, second)).toBe('skipped');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, second)))[0]!.status).toBe('unconfirmed');
     expect(stand.postsOf('1001', 'Up, then refused, then unreadable')).toBe(1);
   });
 

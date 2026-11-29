@@ -312,7 +312,14 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           throw ask();
         }
         // Not found, or found but held by another post here: the person is asked, since ours may be up.
-        if (found === 'cannot_check' || found === 'absent' || (await heldElsewhere(post, found.externalId))) throw ask();
+        if (found === 'cannot_check' || found === 'absent') throw ask();
+        let held: boolean;
+        try {
+          held = await heldElsewhere(post, found.externalId);
+        } catch {
+          throw ask();
+        }
+        if (held) throw ask();
         outcome = { kind: 'posted', externalId: found.externalId, url: found.url };
       }
       if (outcome.kind === 'posted') {

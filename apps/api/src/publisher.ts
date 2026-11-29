@@ -241,6 +241,9 @@ export async function checkPost(
   const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
+  // A post waiting for the person is theirs to settle: a read here could use a narrower window than the one that
+  // left it in doubt (a duplicate looked for over a day) and call words that are up "absent".
+  if (post.problem === 'unclear') return 'skipped';
   const found = await deps.network.findPost(post);
   // A network that cannot say (LinkedIn) leaves the post Checking: only an exact answer, or the person, may settle
   // it. It is marked `unclear` at once, since waiting would learn nothing, so the person is asked to look.
