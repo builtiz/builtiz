@@ -88,6 +88,9 @@ describe('what each Threads answer means', () => {
     // A 4xx with no Graph error (a proxy's 403 or 408): Threads never said no, so nothing is failed for good.
     expect(classifyThreadsAnswer(answer(403, '<html>Forbidden</html>'), 'container', now)).toMatchObject({ kind: 'not_sent' });
     expect(classifyThreadsAnswer(answer(408, ''), 'publish', now)).toMatchObject({ kind: 'unknown' });
+    // Only those: a bare 400 or 404 stays a refusal.
+    expect(classifyThreadsAnswer(answer(400, ''), 'container', now)).toMatchObject({ kind: 'rejected' });
+    expect(classifyThreadsAnswer(answer(404, ''), 'publish', now)).toMatchObject({ kind: 'rejected' });
     expect(classifyThreadsAnswer(answer(503), 'publish', now)).toMatchObject({ kind: 'unknown' });
     expect(classifyThreadsAnswer(graph(400, 1, { is_transient: true }), 'publish', now)).toMatchObject({ kind: 'unknown' });
   });

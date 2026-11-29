@@ -139,8 +139,9 @@ export function classifyThreadsAnswer(answer: HttpAnswer, step: 'container' | 'p
   if (code === 9007) return { kind: 'not_sent', detail: text };
   if (answer.status >= 500 || transient || code === 1 || code === 2) return step === 'container' ? { kind: 'not_sent', detail: text } : { kind: 'unknown', detail: text };
   if (answer.status >= 200 && answer.status < 300) return step === 'container' ? { kind: 'not_sent', detail: `${text} without an id` } : { kind: 'unknown', detail: `${text} without an id` };
-  // A 4xx with no Graph error in it (a proxy's 403 or 408): Threads did not say no, so nothing is failed for good.
-  if (code === undefined && message === '') return step === 'container' ? { kind: 'not_sent', detail: text } : { kind: 'unknown', detail: text };
+  // A proxy's 403, 407 or 408 with no Graph error in it: Threads did not say no, so nothing is failed for good. Any
+  // other 4xx with no Graph error (a bare 400, 401 or 404) is still a refusal, so a post is never retried without end.
+  if (code === undefined && message === '' && [403, 407, 408].includes(answer.status)) return step === 'container' ? { kind: 'not_sent', detail: text } : { kind: 'unknown', detail: text };
   return { kind: 'rejected', problem: 'refused', detail: text };
 }
 
