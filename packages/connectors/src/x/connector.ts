@@ -381,7 +381,8 @@ export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' |
 
 /**
  * What each answer to a create means for the post (docs.x.com response codes, read 25 Nov 2026; the 402 and the
- * duplicate 403 from X's developer forum, to confirm live). X answers a refused sign-in, a refused post, a limit
+ * duplicate 403 from X's developer forum; the duplicate 403 seen live on 29 Nov 2026, the 402 still to confirm).
+ * X answers a refused sign-in, a refused post, a limit
  * and an empty account before it writes anything. Anything that may come after the write is unknown, and the post
  * is looked for by its words before any second try.
  */

@@ -507,7 +507,7 @@ Everything still open, by area. The date is when it was last confirmed true: 27 
 
 ### Networks and social accounts
 
-- **Bluesky's used-key answer is read from published server code, not tried** (27 Nov). Bluesky has posted for a real account on the hosted copy since 23 Nov, but `pnpm --filter @builtiz/api run bluesky-live-check` (with `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`) has not been run on the hosted API, and nothing is recorded in `docs/connectors.md`. No automatic second send is switched on before it.
+- **No automatic second send on Bluesky** (29 Nov). The live check on the hosted API confirmed that a used key stores no second record and answers `500 InternalServerError` (`docs/connectors.md`). Sending a used key again is therefore safe, but turning that on is its own decision; until then an unclear answer is settled only by reading the key back.
 - **Images, Bluesky's own sign-in page, and results are not built** (27 Nov). A link preview image over 1,000,000 bytes posts with a preview that has no image.
 - **30 days after a disconnect nothing is cleaned up and no email is sent** (26 Nov); posts on hold stay until the person acts. A person's picture is read at connect and reconnect, so a new picture shows only after the next reconnect. The reconnect email is sent without the post waiting for it, so a worker that stops at that moment can lose it; the banner still shows.
 - **The limit of 10 connect tries in 5 minutes is kept in each API copy's memory** (27 Nov, `social-accounts.controller.ts`), so two copies allow 20.

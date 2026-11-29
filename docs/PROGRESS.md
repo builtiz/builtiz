@@ -58,11 +58,11 @@ In this order, one pull request at a time on shared files (Chintan, 26 Nov; pric
 2. **Then, one pull request each:** Results, then a small AI drafting (a draft from a link, changelog or commit, shaped for each network).
    - Results also notices posts deleted on the network: each posted post is read back by its key on the results schedule (1 hour, 6 hours, 24 hours, 3 days, 7 days), and one that is gone shows "Deleted on Bluesky" without its link (decided 23 Nov). On Threads it needs `threads_manage_insights` added to the sign-in request (people reconnect to grant it) and to the Meta App Review; the Meta app already lists it (29 Nov).
    - Each read of an X post costs money, so Results weighs fewer read-backs on X.
-3. **Public pages 4 and billing:** pricing, with the server-side local price. The shape is decided (Register, 27 Nov): a free plan instead of a trial, paid plans that differ by how much you post, and a monthly X limit per plan. The numbers are set in this slice. Paddle's sandbox checks come first. Chintan's hands from #39: the legal addresses in the Meta, Google, LinkedIn, X and GitHub app settings, and the data terms of each service (one Claude.ai prompt); privacy@builtiz.com read every day.
+3. **Public pages 4 and billing:** pricing, with the server-side local price. The shape is decided (Register, 27 Nov): a free plan instead of a trial, paid plans that differ by how much you post, and a monthly X limit per plan. The numbers are set in this slice. Paddle's sandbox checks come first. The legal addresses are in the Meta, Google, LinkedIn, X and GitHub app settings, and every service's data terms are in effect (checked 29 Nov); privacy@builtiz.com is read every day.
 
 Alongside, when due:
 
-- Run `bluesky-live-check` on the hosted API and record what real Bluesky answers to a used key in `docs/connectors.md`. No automatic second send is switched on before it.
+- Bluesky's live check passed on the hosted API on 29 Nov; a used key answers `500 InternalServerError` and stores nothing (`docs/connectors.md`). Whether to switch on an automatic second send with the same key is a decision for later.
 - Before sign-ups open: the restore settle step and the release job (`docs/backup-and-restore.md`, gaps), the uptime alert on `/api/status`, the 24-hour soak, the first hosted restore drill, and Bluesky's own sign-in page.
 - From 3 Dec, once sign-in at app.builtiz.com has been steady a week: remove the old builtiz.vercel.app return addresses, and point the GitHub sign-in app's homepage at builtiz.com (Task Board 44.839).
 - Branch protection on `dev` and `main` at launch: GitHub's free plan offers it on public repos only.
