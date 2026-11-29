@@ -5,6 +5,7 @@ import {
   countText,
   HttpFailure,
   overLimit,
+  RenewalDeferred,
   renewalOf,
   RULES,
   SignInEnded,
@@ -436,9 +437,8 @@ describe('the Threads connector, against a stand-in Threads', () => {
     const connection = await connect();
     clock = Date.now();
     stand.limitNextRefresh = true;
-    const limited = connector.refresh(connection.account, connection.secrets, base());
-    await expect(limited).rejects.toThrow();
-    await expect(limited).rejects.not.toBeInstanceOf(SignInEnded);
+    // Said as "renew later": the token Builtiz has still works, so a post goes with it.
+    await expect(connector.refresh(connection.account, connection.secrets, base())).rejects.toBeInstanceOf(RenewalDeferred);
   });
 
   it('a renewal whose facts do not read cleanly leaves the end date as it was', async () => {

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   ConnectRefused,
   HttpFailure,
+  RenewalDeferred,
   SignInEnded,
   type BaseContext,
   type CallContext,
@@ -339,6 +340,9 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       // Only a refused token or a missing permission ends the sign-in; a limit, a server error or anything else is
       // tried again at the next renewal.
       if (code === 190 || code === 10 || (code !== undefined && code >= 200 && code <= 299)) throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
+      // A limit or a server error: the token Builtiz has still works until its own end (checked above).
+      const limited = answer.status === 429 || code === 4 || code === 17 || code === 32 || code === 613;
+      if (limited || answer.status >= 500 || code === 1 || code === 2) throw new RenewalDeferred(`renewal ${detail(answer)}`);
       throw new Error(`renewal ${detail(answer)}`);
     },
 

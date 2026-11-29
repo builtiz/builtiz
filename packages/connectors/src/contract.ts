@@ -84,6 +84,18 @@ export class SignInEnded extends Error {
   }
 }
 
+/**
+ * Thrown by `refresh` when the network only asked Builtiz to come back later (a limit, a server error) and the
+ * sign-in it has is still good. A renewal ahead of a post then leaves the sign-in as it is, and the post goes with
+ * it. Any other error stops the post, to be tried again.
+ */
+export class RenewalDeferred extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'RenewalDeferred';
+  }
+}
+
 /** What one create call led to. `detail` is the network's own text, kept for support and never shown. */
 export type Outcome =
   | { kind: 'posted'; externalId: string; url: string }

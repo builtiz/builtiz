@@ -1,4 +1,4 @@
-import { connectors as realConnectors, NETWORKS, notBuiltConnector, RULES } from '@builtiz/connectors';
+import { connectors as realConnectors, NETWORKS, notBuiltConnector, RenewalDeferred, RULES } from '@builtiz/connectors';
 import { addressNetworkConnector, FakeConnector, startAddressNetwork, type AddressNetworkStandIn } from '@builtiz/connectors/testing';
 import { accounts, connectStarts, socialAccountSecrets, draftSocialAccounts, heldNetworks, posts, publishAttempts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -771,10 +771,13 @@ describe('the engine, for what the three networks need', () => {
       const keys = readTokenKeys(TEST_TOKEN_KEYS)!;
       // About to end (the fake's "ended" pass), and the network asks Builtiz to wait at the renewal.
       await handle.db.update(socialAccountSecrets).set({ secrets: keys.encrypt(JSON.stringify({ pass: 'ended' }), `social_account_secrets:${row.id}:secrets`) }).where(eq(socialAccountSecrets.socialAccountId, row.id));
-      fake.refreshFailsOnce = new Error('the network asked Builtiz to wait');
+      fake.refreshFailsOnce = new RenewalDeferred('the network asked Builtiz to wait');
       expect(await freshSecrets(handle.db, routed, await readRow(row.id))).toEqual({ pass: 'ended' });
+      // Any other failure is not known to leave a usable sign-in: it stops the post, to be tried again.
+      fake.refreshFailsOnce = new Error('something else went wrong');
+      await expect(freshSecrets(handle.db, routed, await readRow(row.id))).rejects.toThrow('something else');
       // When the network just refused that sign-in, a failed renewal still says so: nothing to post with.
-      fake.refreshFailsOnce = new Error('the network asked Builtiz to wait');
+      fake.refreshFailsOnce = new RenewalDeferred('the network asked Builtiz to wait');
       await expect(freshSecrets(handle.db, routed, await readRow(row.id), { pass: 'ended' })).rejects.toThrow('wait');
     });
 

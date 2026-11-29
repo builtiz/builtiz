@@ -1,5 +1,6 @@
 import {
   ConnectRefused,
+  RenewalDeferred,
   renewalOf,
   RULES,
   SignInEnded,
@@ -333,10 +334,10 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
     try {
       answer = await connector.refresh(asNetworkAccount(row), secrets, await contextFor(db, networks, row));
     } catch (error) {
-      // Renewed ahead of time and the network only asked to wait (a limit, a server error): the sign-in it has still
-      // works, so the post goes with it, and the renewal is tried again next time. Refused for good, or renewed because
-      // the network just refused this sign-in: that is said.
-      if (after === undefined && !(error instanceof SignInEnded)) return secrets;
+      // Renewed ahead of time and the connector says the network only asked to wait while the sign-in still works
+      // (`RenewalDeferred`): the post goes with it, and the renewal is tried again next time. Anything else, or a
+      // renewal because the network just refused this sign-in, is said.
+      if (after === undefined && error instanceof RenewalDeferred) return secrets;
       throw error;
     }
     return storeRenewal(tx, keys, row.id, answer);
