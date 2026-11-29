@@ -23,6 +23,8 @@ export const X_RULES: NetworkRules = {
   ownPosts: 'https://x.com/{handle}',
   // X's limits run in 15-minute windows.
   signInWaitMinutes: 15,
+  // X keeps one live sign-in per person for an app (to confirm live).
+  oneSignInPerPerson: true,
   // X's page lists more than Builtiz uses: said before the person sees it.
   beforeLeaving: "X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived, and uploads nothing yet.",
   // X's mark is black; drawn in ink so it shows in a dark look too.

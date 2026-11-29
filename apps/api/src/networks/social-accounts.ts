@@ -73,7 +73,7 @@ export type ConnectResult =
  */
 export async function connect(
   db: Database,
-  queue: Pick<Queue, 'schedulePublish'>,
+  queue: Pick<Queue, 'schedulePublish' | 'scheduleCheck'>,
   networks: Networks,
   accountId: string,
   network: Network,
@@ -109,28 +109,32 @@ export async function connect(
  */
 async function keepOtherSignIn(db: Database, networks: Networks, accountId: string, network: Network, connection: Connection): Promise<void> {
   const { keys } = networks;
-  if (!keys) return;
-  const [other] = await db
-    .select()
-    .from(socialAccounts)
-    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, connection.account.networkAccountId), eq(socialAccounts.status, 'connected')));
-  if (!other) {
-    await networks.connectors[network].signOut?.(connection.account, connection.secrets, networks.base).catch(() => undefined);
-    return;
-  }
-  await inTransaction(db, async ({ db: tx }) => {
+  const connector = networks.connectors[network];
+  // Only a network that keeps one live sign-in per person for an app (X): elsewhere the stored one still works.
+  if (!keys || !connector.rules.oneSignInPerPerson) return;
+  const kept = await inTransaction(db, async ({ db: tx }) => {
+    // The order markNeedsReconnecting locks in: the account, then its sign-in. Its state is read again under the lock.
+    const [other] = await tx
+      .select()
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, connection.account.networkAccountId), eq(socialAccounts.status, 'connected')))
+      .for('update');
+    if (!other) return false;
     const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, other.id)).for('update');
-    if (!stored) return;
+    if (!stored) return false;
     await tx
       .update(socialAccountSecrets)
       .set({ secrets: keys.encrypt(JSON.stringify(connection.secrets), boundTo(other.id)), renewedAt: sql`now()` })
       .where(eq(socialAccountSecrets.socialAccountId, other.id));
+    return true;
   });
+  // Kept nowhere: ended at the network, so Builtiz holds no sign-in nobody chose.
+  if (!kept) await connector.signOut(connection.account, connection.secrets, networks.base).catch(() => undefined);
 }
 
 export async function saveConnection(
   db: Database,
-  queue: Pick<Queue, 'schedulePublish'>,
+  queue: Pick<Queue, 'schedulePublish' | 'scheduleCheck'>,
   networks: Networks,
   accountId: string,
   network: Network,
@@ -181,6 +185,16 @@ export async function saveConnection(
       .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), sql`${posts.publishAt} > now()`))
       .returning({ id: posts.id, publishAt: posts.publishAt });
     for (const post of again) await queue.schedulePublish(post.id, row.id, post.publishAt, executor);
+    // A post left waiting for the person because its account could not be read (disconnected, a sign-in that ended)
+    // is read again now that it can be: settled by the network where it can say, the person asked only if not.
+    if (networks.connectors[network].rules.check !== 'none') {
+      const waiting = await tx
+        .update(posts)
+        .set({ problem: null, requeuedAt: sql`now()` })
+        .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'unconfirmed'), eq(posts.problem, 'unclear')))
+        .returning({ id: posts.id });
+      for (const post of waiting) await queue.scheduleCheck(post.id, new Date(), executor);
+    }
     const [held] = await tx
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)

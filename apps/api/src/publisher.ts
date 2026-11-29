@@ -206,7 +206,8 @@ async function record(
           .set({ status: 'unconfirmed', problem: more.problem ?? null, lastError: error, requeuedAt: sql`now()` })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
           .returning({ id: posts.id });
-        if (moved) await deps.queue.scheduleCheck(postId, new Date(Date.now() + CHECK_DELAY_MS), executor);
+        // A post waiting for the person (`unclear`) was just read, or cannot be: no check is queued to read it again.
+        if (moved && more.problem !== 'unclear') await deps.queue.scheduleCheck(postId, new Date(Date.now() + CHECK_DELAY_MS), executor);
         return 'unconfirmed';
       }
     }

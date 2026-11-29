@@ -59,6 +59,11 @@ export interface NetworkRules {
    * X past what it reads). `{handle}` is the account's @name.
    */
   ownPosts?: string;
+  /**
+   * The network keeps one live sign-in per person for an app (X): a new one ends the earlier. A reconnect refused as
+   * someone else then saves the new sign-in onto that someone else, if connected here.
+   */
+  oneSignInPerPerson?: boolean;
   /** How long the network's sign-in asks Builtiz to wait when it limits a connect, in minutes (default 10). */
   signInWaitMinutes?: number;
   /**

@@ -1,6 +1,6 @@
-import { PassExpired, SignInEnded, type AppContext, type Connector, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
+import { PassExpired, SignInEnded, type AppContext, type CallContext, type Connector, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
 import { heldNetworks, posts, publishAttempts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { SendError } from '../http-client.js';
 import type { NetworkAdapter } from '../publisher.js';
 import { contextFor } from './server-apps.js';
@@ -135,6 +135,54 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     return secrets;
   }
 
+  /**
+   * Whether an earlier try of this post may have reached the network: armed, and with no answer or a lost one.
+   * `excludeLatest`: the try being answered now is not counted.
+   */
+  async function mayHavePosted(postId: string, excludeLatest = false): Promise<boolean> {
+    const tries = await db
+      .select({ id: publishAttempts.id, outcome: publishAttempts.outcome, phase: publishAttempts.phase })
+      .from(publishAttempts)
+      .where(and(eq(publishAttempts.postId, postId), isNotNull(publishAttempts.armedAt)))
+      .orderBy(desc(publishAttempts.claimedAt));
+    const earlier = excludeLatest ? tries.filter((one) => one.phase !== 'sending') : tries;
+    return earlier.some((one) => one.outcome === null || one.outcome === 'unknown');
+  }
+
+  /**
+   * A post the network found by the words is this one only when it can be ours: no other post here holds it, and this
+   * post had an earlier try that may have posted, or another post of the same draft on this account was marked failed
+   * or set aside (scheduled again after a check missed it).
+   */
+  async function isOurs(post: Post, externalId: string, earlierTry: boolean): Promise<boolean> {
+    if (!post.socialAccountId) return false;
+    const [held] = await db.select({ id: posts.id }).from(posts).where(and(eq(posts.socialAccountId, post.socialAccountId), eq(posts.externalId, externalId), ne(posts.id, post.id))).limit(1);
+    if (held) return false;
+    if (earlierTry) return true;
+    const [before] = await db
+      .select({ id: posts.id })
+      .from(posts)
+      .where(and(eq(posts.draftId, post.draftId), eq(posts.socialAccountId, post.socialAccountId), ne(posts.id, post.id), inArray(posts.status, ['failed', 'canceled'])))
+      .limit(1);
+    return Boolean(before);
+  }
+
+  /** A read with the sign-in given; a pass the network refused as ended is renewed once, under the row lock, and read again. */
+  async function readOnce(account: SocialAccountRow, connector: Connector, ctx: CallContext, ask: Parameters<Connector['findPost']>[1]) {
+    try {
+      return await connector.findPost(ctx, ask);
+    } catch (error) {
+      if (!(error instanceof PassExpired)) throw error;
+      const renewed = await signIn(account, ctx.secrets);
+      try {
+        return await connector.findPost({ ...ctx, secrets: renewed }, ask);
+      } catch (again) {
+        // Refused twice: not a pass that ran out. Tried again later, without spending another refresh.
+        throw again instanceof PassExpired ? new Error(again.message) : again;
+      }
+    }
+  }
+
   return {
     name: 'networks',
 
@@ -168,7 +216,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // lost). Where the network can say, by the key or by the words, ask before sending: a post that is already
       // there is never sent again.
       // Only a try that was armed can have reached the network: one that stopped before sending sent nothing, so a
-      // read (paid on X) would learn nothing.
+      // read (paid on X) would learn nothing. (Decided at the base's wrap-up: read after any armed try.)
       const armedBefore =
         post.attempts > 1 && connector.rules.check !== 'none'
           ? (await db.select({ id: publishAttempts.id }).from(publishAttempts).where(and(eq(publishAttempts.postId, post.id), isNotNull(publishAttempts.armedAt))).limit(1)).length > 0
@@ -176,14 +224,16 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (armedBefore) {
         let found;
         try {
-          found = await connector.findPost(ctx, { postKey, text: post.text, sentAfter: post.publishAt });
+          found = await readOnce(account, connector, ctx, { postKey, text: post.text, sentAfter: post.publishAt });
         } catch (error) {
           throw new SendError('not_sent', `could not check for an earlier send: ${text(error)}`);
         }
         // The network cannot say (more posts since than it reads): an earlier try may be up there, so nothing is sent
         // and the person is asked to look, as for a lost reply.
-        if (found === 'cannot_check') throw new SendError('unknown', 'an earlier try may have posted, and the network cannot say', undefined, { problem: 'unclear' });
-        if (found !== 'absent') return { ...unprepared, already: found } satisfies Ready;
+        // Only when an earlier try may have posted (no answer, or a lost one): tries the network refused before writing
+        // (a limit, Builtiz's hold, a sign-in) wrote nothing, so the post is sent.
+        if (found === 'cannot_check' && (await mayHavePosted(post.id))) throw new SendError('unknown', 'an earlier try may have posted, and the network cannot say', undefined, { problem: 'unclear' });
+        if (found !== 'absent' && found !== 'cannot_check') return { ...unprepared, already: found } satisfies Ready;
       }
       // Preparing reads other sites (a mentioned handle, a linked page). They get 30 seconds between them. After
       // that the connector stops asking and the post is sent without what was not found in time: a mention
@@ -232,16 +282,23 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         if (outcome.kind === 'auth' && outcome.expired) outcome = { ...outcome, expired: false };
       }
       if (outcome.kind === 'unknown' && outcome.alreadyThere) {
-        // The network says these words are already on the account. Looked for at once, as far back as it refuses them:
-        // found, it is this post (an earlier try of ours, or the same words by hand); not found, nothing new was posted.
+        // The network says these words are already on the account. Looked for at once, as far back as it refuses them.
+        // Found and ours (an earlier try of this post, or of this draft on this account that was marked failed or set
+        // aside), it is this post. Found and someone else's (another post, the same words by hand), or not found on a
+        // first try: nothing new was posted. Not found after an earlier try: the delayed check settles it (listing lag).
+        const earlierTry = await mayHavePosted(post.id, true);
         let found: Awaited<ReturnType<Connector['findPost']>>;
         try {
-          found = await ready.connector.findPost({ ...ctx, secrets: used }, { postKey: ready.postKey, text: post.text, sentAfter: new Date(post.publishAt.getTime() - outcome.alreadyThere.lookBackMs) });
+          found = await readOnce(ready.account, ready.connector, { ...ctx, secrets: used }, { postKey: ready.postKey, text: post.text, sentAfter: new Date(post.publishAt.getTime() - outcome.alreadyThere.lookBackMs) });
         } catch {
           throw new SendError('unknown', outcome.detail);
         }
-        if (found === 'absent') throw new SendError('rejected', outcome.detail, undefined, { problem: 'duplicate' });
         if (found === 'cannot_check') throw new SendError('unknown', outcome.detail, undefined, { problem: 'unclear' });
+        if (found === 'absent') {
+          if (earlierTry) throw new SendError('unknown', outcome.detail);
+          throw new SendError('rejected', outcome.detail, undefined, { problem: 'duplicate' });
+        }
+        if (!(await isOurs(post, found.externalId, earlierTry))) throw new SendError('rejected', outcome.detail, undefined, { problem: 'duplicate' });
         outcome = { kind: 'posted', externalId: found.externalId, url: found.url };
       }
       if (outcome.kind === 'posted') {
@@ -273,7 +330,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // check tried every hour for ever.
       const needsSignIn = rules.check === 'words';
       let secrets: Secrets | undefined;
-      if (account.status === 'connected' && rules.renewal === 'builtiz') {
+      if (needsSignIn && account.status === 'connected' && rules.renewal === 'builtiz') {
         // Renewed when due under the same row lock as a send, so a check and a send never spend one single-use
         // refresh token twice (X's pass lasts 2 hours, and a check can outlive it).
         try {
@@ -305,7 +362,12 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           return 'cannot_check';
         }
         if (!renewed) return 'cannot_check';
-        return read(renewed);
+        try {
+          return await read(renewed);
+        } catch (again) {
+          // Refused twice: not a pass that ran out. Tried again later, without spending another refresh.
+          throw again instanceof PassExpired ? new Error(again.message) : again;
+        }
       }
     },
   };

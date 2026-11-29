@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ConnectRefused,
   HttpFailure,
+  PassExpired,
   SignInEnded,
   type BaseContext,
   type Connection,
@@ -426,6 +427,8 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       let reachedTime = false;
       for (let page = 0; page < CHECK_PAGES && !reachedTime; page += 1) {
         const answer = await call(ctx, 'GET', maxId ? `${base}&max_id=${encodeURIComponent(maxId)}` : base, { token });
+        // A token the server no longer takes: the engine checks the sign-in (and marks it ended) instead of reading every hour.
+        if (answer.status === 401) throw new PassExpired(`statuses ${said(answer)}`);
         if (answer.status !== 200) throw new Error(`statuses ${said(answer)}`);
         const statuses = list(answer);
         for (const status of statuses) {
