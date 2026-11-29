@@ -503,7 +503,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
       if (answer.status !== 200) throw new Error(`the posts list ${detail(answer)}`);
       const data = Array.isArray(json(answer).data) ? (json(answer).data as Array<Record<string, unknown>>) : [];
       const edited = container.exact !== undefined && container.exact !== markOf(text);
-      const match = data.find((post) => isThreadsId(post.id) && typeof post.text === 'string' && (edited ? (container.kept !== undefined ? markOf(keptAs(post.text)) === container.kept : markOf(post.text) === container.exact) : sameWords(post.text, text)));
+      const match = data.find((post) => isThreadsId(post.id) && typeof post.text === 'string' && (edited ? (container.kept !== undefined ? markOf(keptAs(post.text)) === container.kept : markOf(post.text) === container.exact || markOf(keptAs(post.text)) === container.exact) : sameWords(post.text, text)));
       if (match) {
         const url = typeof match.permalink === 'string' && match.permalink.startsWith('https://') ? match.permalink : profileOf(ctx);
         return { externalId: match.id as string, url, ...(edited ? { text: match.text as string } : {}) };
