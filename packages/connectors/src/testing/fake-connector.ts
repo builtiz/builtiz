@@ -37,6 +37,12 @@ export class FakeConnector implements Connector {
   signedIn = true;
   /** When set, a renewal also says when the sign-in now ends (null: no end), as Threads does for a private profile. */
   renewalEndsAt: Date | null | undefined = undefined;
+  /** When set, the next renewal fails with this error, as a network that asks Builtiz to wait does. */
+  refreshFailsOnce: Error | undefined = undefined;
+  /** When set, a check finds the post under these words, as a network holding words the person changed afterwards. */
+  foundAs: string | undefined = undefined;
+  /** What the last check was asked. */
+  lastLookup: PostLookup | undefined = undefined;
   /** Each connect gives a new pass, as a real network does. */
   connects = 0;
   private readonly script: FakeCreate[] = [];
@@ -93,6 +99,11 @@ export class FakeConnector implements Connector {
 
   async refresh() {
     this.refreshes += 1;
+    if (this.refreshFailsOnce) {
+      const error = this.refreshFailsOnce;
+      this.refreshFailsOnce = undefined;
+      throw error;
+    }
     if (!this.signedIn) throw new SignInEnded('needs_reconnecting', 'fake refresh refused');
     const secrets = { pass: `fake-pass-${this.refreshes + 1}` };
     return this.renewalEndsAt === undefined ? secrets : { secrets, signInEndsAt: this.renewalEndsAt };
@@ -152,7 +163,9 @@ export class FakeConnector implements Connector {
   }
 
   async findPost(_ctx: unknown, lookup: PostLookup): Promise<Found | 'absent' | 'cannot_check'> {
+    this.lastLookup = lookup;
     if (this.rules.check === 'none') return 'cannot_check';
+    if (this.foundAs !== undefined && this.stored.includes(lookup.postKey)) return { externalId: `fake:${lookup.postKey}`, url: `https://fake.example/${lookup.postKey}`, text: this.foundAs };
     if (this.rules.check === 'words') {
       const match = this.posts.find((post) => post.text === lookup.text && post.at.getTime() >= lookup.sentAfter.getTime());
       return match ? { externalId: `fake:${match.key}`, url: `https://fake.example/${match.key}` } : 'absent';

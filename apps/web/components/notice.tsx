@@ -20,7 +20,8 @@ export function Notice({
   actions,
 }: {
   tone?: 'needs-you' | 'not-posted' | 'posted' | 'note';
-  role?: 'alert' | 'status';
+  /** `null`: a quiet note, never read out on its own (the alert role is the default). */
+  role?: 'alert' | 'status' | null;
   /** A rose notice that is about being offline shows the no-signal mark. */
   offline?: boolean;
   children: ReactNode;
@@ -52,7 +53,7 @@ export function Notice({
       children
     );
   return (
-    <Alert variant={tone} role={role} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+    <Alert variant={tone} role={role ?? undefined} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <span className="flex min-w-0 flex-1 gap-2">
         {icon}
         <span className="min-w-0 flex-1">{words}</span>

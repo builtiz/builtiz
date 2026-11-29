@@ -42,10 +42,16 @@ export function threadsCount(text: string, by: Intl.Segmenter | null = segmenter
   return total;
 }
 
+/** The different links in a text, as Threads counts them: "All unique URLs found in the text field". */
+export function threadsLinks(text: string): number {
+  return new Set(text.match(/\bhttps?:\/\/[^\s<>"]+/gi)?.map((link) => link.replace(/[).,!?;:'"\]]+$/, '')) ?? []).size;
+}
+
 export const THREADS_RULES: NetworkRules = {
   name: 'Threads',
-  text: { max: THREADS_TEXT_MAX, count: threadsCount },
+  text: { max: THREADS_TEXT_MAX, count: threadsCount, countNote: 'On Threads, an emoji counts as more than 1 character.' },
   linkPreview: 'network',
+  links: { max: THREADS_LINK_MAX, count: threadsLinks },
   check: 'exact',
   signIn: 'network-page',
   renewal: 'builtiz',

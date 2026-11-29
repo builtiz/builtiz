@@ -148,6 +148,15 @@ describe('what screen readers are told at the limit', () => {
 });
 
 describe('the one line under the words', () => {
+  it('says why when a network counts what people see as one character as more (an emoji on Threads)', () => {
+    const line = limitLine(counters(['threads'], words('ship it 🚀')), 'shared');
+    expect(line).toMatchObject({ fit: '488 left on Threads', note: 'On Threads, an emoji counts as more than 1 character.' });
+    expect(limitWords(line)).toBe('488 left on Threads. On Threads, an emoji counts as more than 1 character.');
+    // No emoji, nothing to explain; Bluesky counts as people see.
+    expect(limitLine(counters(['threads'], words('ship it')), 'shared').note).toBeUndefined();
+    expect(limitLine(counters(['bluesky'], words('ship it 🚀')), 'shared').note).toBeUndefined();
+  });
+
   it('on the shared words: the room left on the shortest network that posts them', () => {
     expect(limitLine(counters(['bluesky', 'linkedin'], words('x'.repeat(267))), 'shared')).toEqual({ over: null, fit: '33 left · Bluesky is the shortest', quiet: null });
     expect(limitLine(counters(['linkedin'], words('hello')), 'shared')).toEqual({ over: null, fit: '2,995 left on LinkedIn', quiet: null });

@@ -1,6 +1,6 @@
 import type { PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
 import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
-import { overLimit, RULES } from '@builtiz/connectors/rules';
+import { linksOver, overLimit, RULES } from '@builtiz/connectors/rules';
 import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { laneOf } from './lane.js';
@@ -173,6 +173,8 @@ export function refuseTime(publishAt: Date, now = Date.now()): string | undefine
  */
 export function refuseText(text: string, network: PostNetwork = 'test', textMax?: number | null): string | undefined {
   if (text.trim() === '') return 'Write something first.';
+  const extra = linksOver(network, text);
+  if (extra > 0) return `Remove ${extra === 1 ? '1 link' : `${extra} links`} to post this on ${RULES[network].name}.`;
   const over = overLimit(network, text, textMax);
   if (over > 0 && network === 'test') return over === 1 ? 'Cut 1 character to post this.' : `Cut ${over} characters to post this.`;
   if (over > 0) return over === 1 ? `Cut 1 character to post this on ${RULES[network].name}.` : `Cut ${over} characters to post this on ${RULES[network].name}.`;

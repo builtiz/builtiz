@@ -37,6 +37,16 @@ export interface Counter {
   over: number;
   /** True when the network has words of its own. */
   own: boolean;
+  /** Why the count drops faster than the typing (an emoji on Threads), while it does. */
+  note?: string;
+}
+
+const graphemes = (text: string) => Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)).length;
+
+/** The network's own note on its count, while the words hold what it counts as more (`RULES[…].text.countNote`). */
+export function countNoteOf(network: PostNetwork, words: string): string | undefined {
+  const note = RULES[network].text.countNote;
+  return note && countText(network, words) > graphemes(words) ? note : undefined;
 }
 
 /** A network's limits as the chosen accounts set them: an account's own limit where it has one (a Mastodon server's). */
@@ -81,7 +91,8 @@ export function counters(networks: readonly PostNetwork[], draft: Words, limits:
   return networks.map((network) => {
     const words = wordsFor(network, draft);
     const limit = limits[network] ?? RULES[network].text.max;
-    return { network, used: countText(network, words), limit, over: overLimit(network, words, limit), own: isSocial(network) && typeof draft.versions[network] === 'string' };
+    const note = countNoteOf(network, words);
+    return { network, used: countText(network, words), limit, over: overLimit(network, words, limit), own: isSocial(network) && typeof draft.versions[network] === 'string', ...(note ? { note } : {}) };
   });
 }
 
@@ -242,6 +253,8 @@ export interface LimitLine {
   fit: string | null;
   /** A plain line when nothing is counted. */
   quiet: string | null;
+  /** Why a network's count drops faster than the typing (an emoji on Threads), quiet, under the line. */
+  note?: string;
 }
 
 /**
@@ -259,17 +272,19 @@ export function limitLine(list: readonly Counter[], tab: WordsTab, named: Partia
   if (list.length === 0) return { over: null, fit: null, quiet: CHOOSE_TO_COUNT };
   const mine = tab === 'shared' ? null : list.find((counter) => counter.network === tab);
   if (mine) {
-    return mine.over > 0 ? { over: `${number(mine.over)} over ${where(mine.network)}`, fit: null, quiet: null } : { over: null, fit: `${number(mine.limit - mine.used)} left ${where(mine.network)}`, quiet: null };
+    const why = mine.note ? { note: mine.note } : {};
+    return mine.over > 0 ? { over: `${number(mine.over)} over ${where(mine.network)}`, fit: null, quiet: null, ...why } : { over: null, fit: `${number(mine.limit - mine.used)} left ${where(mine.network)}`, quiet: null, ...why };
   }
   const overs = list.filter((counter) => counter.over > 0);
   const over = overs.length === 0 ? null : overs.length === 1 ? `${number(overs[0]!.over)} over ${where(overs[0]!.network)}` : `Too long for ${overs.length} networks`;
   const fits = list.filter((counter) => !counter.own && counter.over === 0).sort((a, b) => a.limit - a.used - (b.limit - b.used));
   const first = fits[0];
   const fit = first ? `${number(first.limit - first.used)} left${fits.length > 1 ? ` · ${named[first.network] ?? RULES[first.network].name} is the shortest` : ` ${where(first.network)}`}` : null;
-  return { over, fit, quiet: null };
+  const note = list.find((counter) => counter.note)?.note;
+  return { over, fit, quiet: null, ...(note ? { note } : {}) };
 }
 
 /** The limit line in one sentence for screen readers: the editor's description. */
 export function limitWords(line: LimitLine): string {
-  return [line.over, line.fit, line.quiet].filter(Boolean).join('. ');
+  return [line.over, line.fit, line.quiet].filter(Boolean).join('. ') + (line.note ? `. ${line.note}` : '');
 }

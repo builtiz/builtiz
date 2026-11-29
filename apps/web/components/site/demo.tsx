@@ -203,13 +203,14 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   item={{ key: one.network, network: one.network, account: SAMPLE_ACCOUNTS[one.network] ?? null, words: demoWords(one.network, text) }}
                   className="gap-3.5 rounded-2xl border-0 p-5 text-(length:--text-lead) leading-6 shadow-lift sm:p-6 sm:pt-7"
                 />
-                {one.soon || note.tone === 'over' ? (
-                  <div className={cn('mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary', note.tone !== 'over' && 'lg:hidden')}>
+                {one.soon || note.tone === 'over' || note.why ? (
+                  <div className={cn('mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary', note.tone !== 'over' && !note.why && 'lg:hidden')}>
                     {one.soon ? (
                       <Badge variant="secondary" className="h-6 rounded-full lg:hidden bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border">
                         Soon in Builtiz
                       </Badge>
                     ) : null}
+                    {note.why ? <span>{note.why}</span> : null}
                     {note.tone === 'over' ? <span>{overAdvice(one.network)}</span> : null}
                   </div>
                 ) : null}

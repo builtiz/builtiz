@@ -82,6 +82,12 @@ export function textMaxOf(network: PostNetwork, textMax?: number | null): number
   return textMax ?? RULES[network].text.max;
 }
 
+/** How many links past the network's most a text holds (Threads takes 5 different ones); 0 when it fits. */
+export function linksOver(network: PostNetwork, text: string): number {
+  const links = RULES[network].links;
+  return links ? Math.max(0, links.count(text) - links.max) : 0;
+}
+
 /**
  * How far a text is over the limit, in characters; 0 when it fits. `textMax`: the account's own limit, where it
  * has one. A text within the character limit but over the byte limit (long runs of joined emoji) answers at least 1.

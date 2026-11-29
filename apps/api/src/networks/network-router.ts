@@ -16,7 +16,7 @@ interface Ready {
   prepared: Prepared;
   postKey: string;
   /** Set when an earlier try already reached the network: the post is there, so nothing is sent. */
-  already?: { externalId: string; url: string };
+  already?: { externalId: string; url: string; text?: string };
 }
 
 /** How long the extras of a post (mentions looked up, a link preview) may take before it is sent without them. */
@@ -169,14 +169,11 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // there is never sent again.
       // Only a try that was armed can have reached the network: one that stopped before sending sent nothing, so a
       // read (paid on X) would learn nothing.
-      const armedBefore =
-        post.attempts > 1 && connector.rules.check !== 'none'
-          ? (await db.select({ id: publishAttempts.id }).from(publishAttempts).where(and(eq(publishAttempts.postId, post.id), isNotNull(publishAttempts.armedAt))).limit(1)).length > 0
-          : false;
+      const armedBefore = post.attempts > 1 && connector.rules.check !== 'none' ? await lastArmed(db, post.id) : null;
       if (armedBefore) {
         let found;
         try {
-          found = await connector.findPost(ctx, { postKey, text: post.text, sentAfter: post.publishAt });
+          found = await connector.findPost(ctx, { postKey, text: post.text, sentAfter: post.publishAt, triedAt: armedBefore });
         } catch (error) {
           throw new SendError('not_sent', `could not check for an earlier send: ${text(error)}`);
         }
@@ -214,7 +211,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       return { ...unprepared, prepared: result.prepared } satisfies Ready;
     },
 
-    async publish(post: Post, signal?: AbortSignal, prepared?: unknown): Promise<{ externalId: string; url?: string }> {
+    async publish(post: Post, signal?: AbortSignal, prepared?: unknown): Promise<{ externalId: string; url?: string; text?: string }> {
       if (!post.socialAccountId) return fallback.publish(post, signal, prepared);
       const ready = prepared as Ready;
       if (ready.already) return ready.already;
@@ -255,7 +252,17 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // where the network can be read without it (Bluesky), and a network that needs it (X) is read with it.
       const secrets = (await readStoredSecrets(db, networks, account.id)) ?? {};
       const base = await contextFor(db, networks, account);
-      return networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets }, { postKey: post.postKey, text: post.text, sentAfter: post.publishAt });
+      const triedAt = await lastArmed(db, post.id);
+      return networks.connectors[account.network].findPost({ ...base, account: asNetworkAccount(account), secrets }, { postKey: post.postKey, text: post.text, sentAfter: post.publishAt, ...(triedAt ? { triedAt } : {}) });
     },
   };
+}
+
+/** When the last try of a post went to the network (it was armed), or null when none did. */
+async function lastArmed(db: Database, postId: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ at: sql<Date | null>`max(${publishAttempts.armedAt})` })
+    .from(publishAttempts)
+    .where(and(eq(publishAttempts.postId, postId), isNotNull(publishAttempts.armedAt)));
+  return row?.at ? new Date(row.at) : null;
 }

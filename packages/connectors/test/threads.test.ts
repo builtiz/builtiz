@@ -498,6 +498,23 @@ describe('the Threads connector, against a stand-in Threads', () => {
     expect(await connector.findPost(ctx, { postKey: key!, text: 'never listed', sentAfter: new Date(Date.now() - 11 * 60_000) })).toMatchObject({ url: 'https://www.threads.com/@maya.builds' });
   });
 
+  it('a published container whose words were changed afterwards is found under its own words, with its address', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const { key } = await send(connection, 'the words that went out');
+    const found = await connector.findPost(ctx, { postKey: key!, text: 'the words after an edit', sentAfter: new Date(Date.now() - 60_000) });
+    expect(found).toMatchObject({ text: 'the words that went out', url: expect.stringContaining('/post/') });
+  });
+
+  it('waits 10 minutes from the last send, not from the post\'s time, before the profile stands in', async () => {
+    const connection = await connect();
+    const ctx = ctxOf(connection);
+    const { key } = await send(connection, 'sent late');
+    stand.posts.splice(stand.posts.findIndex((post) => post.text === 'sent late'), 1);
+    // Due an hour ago, sent a minute ago (after a limit): still waiting for the list.
+    await expect(connector.findPost(ctx, { postKey: key!, text: 'sent late', sentAfter: new Date(Date.now() - 3_600_000), triedAt: new Date(Date.now() - 60_000) })).rejects.toThrow(/not in the list/);
+  });
+
   it('a refused publish whose container cannot be read again is unclear, never failed', async () => {
     const connection = await connect();
     const ctx = ctxOf(connection);

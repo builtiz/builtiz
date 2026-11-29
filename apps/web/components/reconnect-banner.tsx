@@ -35,7 +35,7 @@ export function ReconnectBanner() {
   return (
     <Notice
       // Days before anything stops, a quiet note that is not read out on every screen; once posts wait, a status.
-      role={banner ? 'status' : undefined}
+      role={banner ? 'status' : null}
       tone={banner ? 'needs-you' : 'note'}
       actions={
         banner?.href ? (

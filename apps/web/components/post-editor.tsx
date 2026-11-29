@@ -33,8 +33,8 @@ const THEME = {
   hashtag: 'text-primary',
   link: 'text-primary underline underline-offset-2 pointer-events-none',
   // Text past the limit.
-  // A link past the limit keeps its underline.
-  characterLimit: 'rounded-xs bg-not-posted text-not-posted-foreground [&_a]:text-not-posted-foreground',
+  // A link past the limit keeps its underline. A wavy underline marks the rest, so colour never speaks alone.
+  characterLimit: 'rounded-xs bg-not-posted text-not-posted-foreground underline decoration-wavy decoration-not-posted-foreground underline-offset-4 [&_a]:text-not-posted-foreground',
 };
 
 /** Puts plain text into the editor as one paragraph, with a line break for each new line. */
