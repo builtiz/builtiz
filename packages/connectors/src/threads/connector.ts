@@ -1,11 +1,33 @@
-import type { Connector } from '../contract.js';
-import { notBuiltConnector } from '../not-built.js';
-import { THREADS_RULES } from './rules.js';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  ConnectRefused,
+  HttpFailure,
+  SignInEnded,
+  type BaseContext,
+  type CallContext,
+  type Connection,
+  type Connector,
+  type HttpAnswer,
+  type Outcome,
+  type Prepared,
+  type Renewal,
+  type Secrets,
+} from '../contract.js';
+import { overLimit } from '../rules.js';
+import { THREADS_LINK_MAX, THREADS_RULES } from './rules.js';
 
 /**
- * Threads' connector. A stub from the shared base: the pull request that connects Threads writes it here, on
- * Builtiz's Meta app (in tester mode until Meta's review passes). `prepare` builds the container and answers its
- * id as the post's key; the engine waits `publishWaitSeconds` at most before the create.
+ * Threads, posting to a person's own profile through Builtiz's Meta app, read 25 Nov 2026 from Meta's Threads pages
+ * (get access tokens, long-lived tokens, debug token, posts, publishing reference, troubleshooting, overview).
+ * Until Meta's review passes, only the app's Threads testers can connect.
+ *
+ * A post is two calls: a container with the words, then the publish of that container. The container's id, with a mark
+ * of its words, is the post's key, saved before the publish, so a lost reply is settled exactly by the container's own
+ * status (`PUBLISHED` or not). A container that is still good is used again for the next try with the same words; a
+ * published one is never replaced, so a container published late can never become a second post.
+ *
+ * Every call carries the token in its query or its form, as Meta documents: no answer, `detail` or log line here
+ * ever holds a URL, so a token never leaves this file.
  */
 export interface ThreadsConfig {
   /** Builtiz's Meta app for Threads (`THREADS_APP_ID`, `THREADS_APP_SECRET`). Empty: Threads is not offered. */
@@ -16,8 +38,484 @@ export interface ThreadsConfig {
   apiUrl: string;
 }
 
-export const THREADS_DEFAULTS: Omit<ThreadsConfig, 'appId' | 'appSecret'> = { authUrl: 'https://threads.net', apiUrl: 'https://graph.threads.net' };
+export const THREADS_DEFAULTS: Omit<ThreadsConfig, 'appId' | 'appSecret'> = { authUrl: 'https://threads.com', apiUrl: 'https://graph.threads.com' };
 
-export function threadsConnector(_config: ThreadsConfig): Connector {
-  return notBuiltConnector('threads', THREADS_RULES);
+/** `threads_basic` reads the profile and is required; `threads_content_publish` posts. Nothing else. */
+export const THREADS_SCOPES = ['threads_basic', 'threads_content_publish'] as const;
+
+const CALL_TIMEOUT_MS = 10_000;
+const PUBLISH_TIMEOUT_MS = 20_000;
+const DAY_MS = 86_400_000;
+/** A token is renewed when it has less than this left (Builtiz renews every sign-in quietly after 30 days anyway). */
+const RENEW_WHEN_LEFT_MS = 7 * DAY_MS;
+/** "Refreshed as long as they are at least 24 hours old." */
+const RENEWABLE_AFTER_MS = DAY_MS;
+/** A permission end a renewal moved by more than this was moved on (a public profile); a private one stays put. */
+const GRANT_MOVED_MS = 3_600_000;
+/** How long a published container's post may be missing from the person's list before the profile stands in. */
+const UNLISTED_GIVE_UP_MS = 10 * 60_000;
+/** What Threads says a long-lived token lasts when its answer does not say: 60 days. */
+const LONG_LIVED_SECONDS = 60 * 86_400;
+/** Between two reads of a container that is still being built. */
+const READY_POLL_MS = 2_000;
+/** Threads has no documented time to come back after a limit; its quotas run over a rolling day. */
+const LIMIT_WAIT_MS = 60 * 60_000;
+/** A post's time is to the millisecond; Threads lists posts by whole seconds. */
+const CLOCK_SLACK_S = 60;
+
+/** A container's or a post's id at Threads: digits only, never one of Builtiz's own keys. */
+const isThreadsId = (value: unknown): value is string => typeof value === 'string' && /^\d{1,30}$/.test(value);
+/** A short mark of the words a container was made with: it is kept in the post's key beside the container's id. */
+const wordsMark = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 12);
+/**
+ * The post's key: the container's id, and the mark of its words (`<id>:<mark>`). A key with no mark (an id alone) is
+ * still read: its words are unknown, so its container is never used again.
+ */
+const keyOf = (containerId: string, text: string) => `${containerId}:${wordsMark(text)}`;
+function containerOf(postKey: string | undefined): { id: string; mark?: string } | undefined {
+  const [id, mark, ...rest] = (postKey ?? '').split(':');
+  if (!isThreadsId(id) || rest.length > 0 || (mark !== undefined && !/^[0-9a-f]{12}$/.test(mark))) return undefined;
+  return mark === undefined ? { id } : { id, mark };
+}
+
+function json(answer: HttpAnswer): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(answer.body.toString('utf8'));
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The refusal in either of Meta's shapes: Graph's `{ error: {…} }`, or the token exchange's top-level fields. */
+function refusal(answer: HttpAnswer): { code?: number; subcode?: number; message: string; transient: boolean } {
+  const body = json(answer);
+  const error = typeof body.error === 'object' && body.error !== null ? (body.error as Record<string, unknown>) : body;
+  const code = typeof error.code === 'number' ? error.code : undefined;
+  const subcode = typeof error.error_subcode === 'number' ? error.error_subcode : undefined;
+  const words = [error.message, error.error_user_msg, error.error_message, error.type].filter((part) => typeof part === 'string' && part !== '');
+  return { ...(code !== undefined ? { code } : {}), ...(subcode !== undefined ? { subcode } : {}), message: words.join(' '), transient: error.is_transient === true };
+}
+
+/**
+ * Threads' own words for an answer, for the log and support only: never shown to a person, never a URL. Meta may
+ * echo a token it could not read, so anything shaped like a token, an app token or an app secret is cut out.
+ */
+function detail(answer: HttpAnswer): string {
+  const { code, subcode, message } = refusal(answer);
+  const words = [answer.status, code, subcode, scrub(message)].filter((part) => part !== undefined && part !== '').join(' ');
+  return `answered ${words}`.slice(0, 500);
+}
+
+/** Cuts tokens (`TH…`, `EAA…`), app tokens (`TH|id|secret`) and app secrets (32 hex) out of words Meta wrote. */
+function scrub(words: string): string {
+  return words
+    .replace(/TH\|[^|\s]*\|\S+/g, '[app token]')
+    // A token has small letters or digits; Meta's own error names (`THREADS_API__…`) have neither and stay.
+    .replace(/\b(?:TH|EAA)(?=[A-Z_-]*[a-z0-9])[A-Za-z0-9_-]{16,}/g, '[token]')
+    .replace(/\b[0-9a-f]{32}\b/gi, '[secret]');
+}
+
+const failure = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 300);
+
+/**
+ * What a refused call means (Meta's Graph error page and the Threads pages, read 25 Nov 2026). Threads documents
+ * almost none of its codes, so they are read by what they do: a sign-in refused, a limit, a block, a refusal.
+ * `step`: a refusal at the container step never wrote a post, so even a server error there is "not sent"; at the
+ * publish it may come after the write, so it is unclear.
+ */
+export function classifyThreadsAnswer(answer: HttpAnswer, step: 'container' | 'publish', now: Date): Exclude<Outcome, { kind: 'posted' }> {
+  const text = detail(answer);
+  const { code, subcode, message, transient } = refusal(answer);
+  // 190: the token is no good. 463: it ran out, so a renewal may help (if Threads still renews it).
+  if (code === 190) return { kind: 'auth', expired: subcode === 463, problem: 'needs_reconnecting', detail: text };
+  // 10 and 200-299: a permission is missing (the person unticked publishing, or removed Builtiz).
+  if (code === 10 || (code !== undefined && code >= 200 && code <= 299)) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
+  // 368: blocked for a while for what Meta calls abuse; the person must look at their profile.
+  if (code === 368) return { kind: 'auth', expired: false, problem: 'account_cannot_post', detail: text };
+  if (answer.status === 429 || code === 4 || code === 17 || code === 32 || code === 613) return { kind: 'limited', retryAt: new Date(now.getTime() + LIMIT_WAIT_MS), detail: text };
+  if (message.includes('THREADS_API__LINK_LIMIT_EXCEEDED')) return { kind: 'rejected', problem: 'refused', detail: text };
+  // 9007: the container is not ready yet. Nothing was published; the next try uses the same container.
+  if (code === 9007) return { kind: 'not_sent', detail: text };
+  if (answer.status >= 500 || transient || code === 1 || code === 2) return step === 'container' ? { kind: 'not_sent', detail: text } : { kind: 'unknown', detail: text };
+  if (answer.status >= 200 && answer.status < 300) return step === 'container' ? { kind: 'not_sent', detail: `${text} without an id` } : { kind: 'unknown', detail: `${text} without an id` };
+  // A proxy's 403, 407 or 408 with no Graph error in it: Threads did not say no, so nothing is failed for good. Any
+  // other 4xx with no Graph error (a bare 400, 401 or 404) is still a refusal, so a post is never retried without end.
+  if (code === undefined && message === '' && [403, 407, 408].includes(answer.status)) return step === 'container' ? { kind: 'not_sent', detail: text } : { kind: 'unknown', detail: text };
+  return { kind: 'rejected', problem: 'refused', detail: text };
+}
+
+/** The different links in a text, as Threads counts them: "All unique URLs found in the text field". */
+export function threadsLinks(text: string): number {
+  return new Set(text.match(/\bhttps?:\/\/[^\s<>"]+/gi)?.map((link) => link.replace(/[).,!?;:'"\]]+$/, '')) ?? []).size;
+}
+
+/** Words as Threads keeps them, for matching a post found in the list to the one Builtiz sent. */
+const sameWords = (a: string, b: string) => a.normalize('NFC').replace(/\s+/g, ' ').trim() === b.normalize('NFC').replace(/\s+/g, ' ').trim();
+
+type Status = 'IN_PROGRESS' | 'FINISHED' | 'PUBLISHED' | 'ERROR' | 'EXPIRED';
+
+export function threadsConnector(config: ThreadsConfig): Connector {
+  const api = (path: string, query: Record<string, string> = {}) => {
+    const url = new URL(path, config.apiUrl);
+    for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
+    return url.toString();
+  };
+  const form = (fields: Record<string, string>) => ({
+    headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+    bytes: Buffer.from(new URLSearchParams(fields).toString()),
+  });
+  const appToken = () => `TH|${config.appId}|${config.appSecret}`;
+
+  /** The token's facts from `debug_token`: its permissions and the end of the person's permission. Best effort. */
+  async function inspect(ctx: BaseContext, token: string): Promise<{ scopes?: string[]; grantEndsAt?: number; noEnd?: true } | undefined> {
+    try {
+      const answer = await ctx.http.request({ method: 'GET', url: api('/v1.0/debug_token', { access_token: appToken(), input_token: token }), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
+      if (answer.status !== 200) return undefined;
+      const data = json(answer).data as Record<string, unknown> | undefined;
+      if (!data || data.is_valid === false || data.error !== undefined) return undefined;
+      const scopes = Array.isArray(data.scopes) ? data.scopes.filter((scope): scope is string => typeof scope === 'string') : undefined;
+      const ends = typeof data.data_access_expires_at === 'number' && data.data_access_expires_at > 0 ? data.data_access_expires_at * 1000 : undefined;
+      // Only an explicit 0 says the permission has no end; a missing field says nothing.
+      const noEnd = data.data_access_expires_at === 0;
+      return { ...(scopes ? { scopes } : {}), ...(ends ? { grantEndsAt: ends } : {}), ...(noEnd ? { noEnd: true as const } : {}) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A container's status; an `Outcome` when Threads refused the read itself. Throws when no answer came. */
+  async function statusOf(ctx: CallContext, containerId: string, signal?: AbortSignal): Promise<{ status: Status | 'GONE'; error?: string } | Exclude<Outcome, { kind: 'posted' }>> {
+    const answer = await ctx.http.request({
+      method: 'GET',
+      url: api(`/v1.0/${containerId}`, { fields: 'id,status,error_message', access_token: ctx.secrets.accessToken ?? '' }),
+      timeoutMs: CALL_TIMEOUT_MS,
+      maxBytes: 100_000,
+      ...(signal ? { signal } : {}),
+    });
+    if (answer.status === 200) {
+      const body = json(answer);
+      const status = body.status;
+      if (status === 'IN_PROGRESS' || status === 'FINISHED' || status === 'PUBLISHED' || status === 'ERROR' || status === 'EXPIRED') {
+        return { status, ...(typeof body.error_message === 'string' ? { error: body.error_message.slice(0, 100) } : {}) };
+      }
+      throw new Error(`the container's status read ${detail(answer)}`);
+    }
+    const outcome = classifyThreadsAnswer(answer, 'container', ctx.now());
+    if (outcome.kind === 'auth' || outcome.kind === 'limited') return outcome;
+    // 100 with subcode 33: no such object for this person (Threads no longer has the container). A bare 100 says
+    // nothing about the container, so it is never read as gone.
+    const { code, subcode } = refusal(answer);
+    if (code === 100 && subcode === 33) return { status: 'GONE' };
+    throw new Error(`the container's status read ${detail(answer)}`);
+  }
+
+  /**
+   * A refused sign-in found before the publish. It is handed to `publish`, which answers it without calling Threads,
+   * so the engine marks the account the way it marks any refused sign-in. `with`: the token Threads refused; once the
+   * engine has renewed it, the post is simply tried again and builds its container then.
+   */
+  const carry = (outcome: Extract<Outcome, { kind: 'auth' }>, token: string | undefined): Prepared => ({ refused: outcome, refusedWith: token ?? '' });
+
+  return {
+    network: 'threads',
+    rules: THREADS_RULES,
+    // Threads names each post itself (the container); this key only stands until the container is made.
+    newPostKey: () => `builtiz-${randomUUID()}`,
+
+    signInAddress({ state, returnTo }) {
+      const url = new URL('/oauth/authorize', config.authUrl);
+      url.searchParams.set('client_id', config.appId);
+      url.searchParams.set('redirect_uri', returnTo);
+      url.searchParams.set('scope', THREADS_SCOPES.join(','));
+      url.searchParams.set('response_type', 'code');
+      url.searchParams.set('state', state);
+      return url.toString();
+    },
+
+    async finishConnect({ code, returnTo }, ctx): Promise<Connection> {
+      const call = async (request: Parameters<typeof ctx.http.request>[0]) => {
+        try {
+          return await ctx.http.request(request);
+        } catch (error) {
+          throw new ConnectRefused('network_unreachable', failure(error));
+        }
+      };
+      // "`#_` is appended to the end of the redirect URI, but it is not part of the code itself."
+      const clean = code.replace(/#_$/, '');
+      const short = await call({
+        method: 'POST',
+        url: api('/oauth/access_token'),
+        ...form({ client_id: config.appId, client_secret: config.appSecret, code: clean, grant_type: 'authorization_code', redirect_uri: returnTo }),
+        timeoutMs: CALL_TIMEOUT_MS,
+        maxBytes: 100_000,
+      });
+      // A code is good for an hour and once: a refusal means the person starts again.
+      // A wrong app secret or return address is Builtiz's own setup, never the person being slow.
+      if (short.status >= 400 && short.status < 500 && /client secret|redirect/i.test(refusal(short).message)) throw new ConnectRefused('network_unreachable', `code ${detail(short)}`);
+      if (short.status >= 400 && short.status < 500) throw new ConnectRefused('took_too_long', `code ${detail(short)}`);
+      const shortToken = json(short).access_token;
+      if (short.status !== 200 || typeof shortToken !== 'string' || shortToken === '') throw new ConnectRefused('network_unreachable', `code ${detail(short)}`);
+
+      // The short-lived token lasts an hour: it is exchanged at once for one that lasts 60 days.
+      const long = await call({ method: 'GET', url: api('/access_token', { grant_type: 'th_exchange_token', client_secret: config.appSecret, access_token: shortToken }), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
+      const granted = json(long);
+      const accessToken = granted.access_token;
+      if (long.status !== 200 || typeof accessToken !== 'string' || accessToken === '') throw new ConnectRefused(long.status >= 400 && long.status < 500 ? 'took_too_long' : 'network_unreachable', `exchange ${detail(long)}`);
+      const seconds = typeof granted.expires_in === 'number' && granted.expires_in > 0 ? granted.expires_in : LONG_LIVED_SECONDS;
+
+      // The person can untick publishing on Threads' page. Without it Builtiz could only read their name.
+      const facts = await inspect(ctx, accessToken);
+      if (facts?.scopes && !facts.scopes.includes('threads_content_publish')) throw new ConnectRefused('posting_not_allowed', `granted ${facts.scopes.join(',')}`);
+
+      const who = await call({
+        method: 'GET',
+        url: api('/v1.0/me', { fields: 'id,username,name,threads_profile_picture_url', access_token: accessToken }),
+        timeoutMs: CALL_TIMEOUT_MS,
+        maxBytes: 100_000,
+      });
+      if (who.status !== 200) throw new ConnectRefused(classifyThreadsAnswer(who, 'container', ctx.now()).kind === 'auth' ? 'posting_not_allowed' : 'network_unreachable', `profile ${detail(who)}`);
+      const person = json(who);
+      // The id as Threads writes it, a string: as a number it is too large to keep exactly.
+      if (!isThreadsId(person.id)) throw new ConnectRefused('network_unreachable', 'the profile named no person');
+      const username = typeof person.username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(person.username) ? person.username : '';
+      const name = typeof person.name === 'string' ? Array.from(person.name.trim()).slice(0, 100).join('') : '';
+      const picture = typeof person.threads_profile_picture_url === 'string' && person.threads_profile_picture_url.startsWith('https://') && person.threads_profile_picture_url.length <= 2_000 ? person.threads_profile_picture_url : null;
+      const now = ctx.now().getTime();
+      return {
+        account: { networkAccountId: person.id, handle: username, name, serverUrl: '', avatarUrl: picture },
+        secrets: {
+          accessToken,
+          userId: person.id,
+          issuedAt: String(now),
+          expiresAt: String(now + seconds * 1000),
+          ...(facts?.grantEndsAt ? { grantEndsAt: String(facts.grantEndsAt) } : {}),
+        },
+        // Builtiz renews the token itself. A private profile's permission still ends after 90 days; Threads does not say
+        // which profiles are private, so the end is known at the first renewal, which writes it (see `refresh`).
+        signInEndsAt: null,
+      };
+    },
+
+    needsRefresh(secrets, now) {
+      const expiresAt = Number(secrets.expiresAt);
+      return Number.isFinite(expiresAt) && expiresAt - now.getTime() < RENEW_WHEN_LEFT_MS;
+    },
+
+    async refresh(_account, secrets, ctx): Promise<Secrets | Renewal> {
+      const now = ctx.now().getTime();
+      const issuedAt = Number(secrets.issuedAt);
+      const expiresAt = Number(secrets.expiresAt);
+      if (Number.isFinite(expiresAt) && expiresAt <= now) throw new SignInEnded('needs_reconnecting', 'the Threads token ran out before it was renewed');
+      // The end Builtiz stored is never enough to end the sign-in: a public profile's may be stale when its facts could
+      // not be read. Threads is asked; a private profile's end is refused there, or read again below.
+      const grantEndsAt = Number(secrets.grantEndsAt);
+      // Threads renews a token only once it is a day old. A younger one is still good for weeks: keep it.
+      if (Number.isFinite(issuedAt) && now - issuedAt < RENEWABLE_AFTER_MS) return secrets;
+      const answer = await ctx.http.request({
+        method: 'GET',
+        url: api('/refresh_access_token', { grant_type: 'th_refresh_token', access_token: secrets.accessToken ?? '' }),
+        timeoutMs: CALL_TIMEOUT_MS,
+        maxBytes: 100_000,
+      });
+      const body = json(answer);
+      if (answer.status === 200 && typeof body.access_token === 'string' && body.access_token !== '') {
+        const seconds = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : LONG_LIVED_SECONDS;
+        const facts = await inspect(ctx, body.access_token);
+        const before = Number.isFinite(grantEndsAt) ? grantEndsAt : undefined;
+        const ends = facts?.grantEndsAt ?? before;
+        // A private profile: the renewal did not move the end of the permission, and Threads says it has passed.
+        if (facts?.grantEndsAt !== undefined && facts.grantEndsAt <= now) throw new SignInEnded('needs_reconnecting', "the person's Threads permission ended (a private profile's lasts 90 days)");
+        const renewed = { ...secrets, accessToken: body.access_token, issuedAt: String(now), expiresAt: String(now + seconds * 1000), ...(ends !== undefined ? { grantEndsAt: String(ends) } : {}) };
+        // Only facts read now, compared with an end known before, tell a private profile from a public one; without
+        // both the date is left as it was. Unmoved (within an hour): a private profile, whose end is the sign-in's, so
+        // the person is reminded a week before. Moved on: a public profile, whose sign-in has no end to remind of.
+        // Facts that say the permission has no end, where one was known: the sign-in has none. The old end stays in the
+        // secrets, so a later renewal that names one again can compare.
+        if (facts?.noEnd && before !== undefined) return { secrets: renewed, signInEndsAt: null };
+        if (facts?.grantEndsAt === undefined || before === undefined) return renewed;
+        const moved = facts.grantEndsAt - before > GRANT_MOVED_MS;
+        return { secrets: renewed, signInEndsAt: moved ? null : new Date(facts.grantEndsAt) };
+      }
+      const { code } = refusal(answer);
+      // Only a refused token or a missing permission ends the sign-in; a limit, a server error or anything else is
+      // tried again at the next renewal.
+      if (code === 190 || code === 10 || (code !== undefined && code >= 200 && code <= 299)) throw new SignInEnded('needs_reconnecting', `renewal ${detail(answer)}`);
+      throw new Error(`renewal ${detail(answer)}`);
+    },
+
+    // Threads documents no call to end a sign-in. Disconnect deletes Builtiz's copy; the person can remove Builtiz on
+    // Threads too, under Settings, Account, Website permissions.
+    async signOut() {},
+
+    async prepare(ctx, content, _signal, postKey) {
+      if (overLimit('threads', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Threads takes' };
+      if (threadsLinks(content.text) > THREADS_LINK_MAX) return { kind: 'rejected', problem: 'refused', detail: `more than ${THREADS_LINK_MAX} different links` };
+      // A container from an earlier try that is still good is used again: never a second container for one post. Only
+      // for the same words: a person who edited the post while it waited gets a container of the new words, and the
+      // old one, never published, lapses at Threads.
+      const before = containerOf(postKey);
+      if (before) {
+        let earlier;
+        try {
+          earlier = await statusOf(ctx, before.id);
+        } catch (error) {
+          return { kind: 'not_sent', detail: `the earlier container could not be read: ${failure(error)}` };
+        }
+        if ('kind' in earlier) return earlier.kind === 'auth' ? { prepared: carry(earlier, ctx.secrets.accessToken) } : earlier;
+        const sameWords = before.mark === wordsMark(content.text);
+        if ((earlier.status === 'FINISHED' || earlier.status === 'IN_PROGRESS') && sameWords) return { prepared: { containerId: before.id }, postKey: postKey! };
+        // Published already: the engine's check settles it, nothing is sent.
+        if (earlier.status === 'PUBLISHED') return { kind: 'unknown', detail: 'the earlier container is already published' };
+        // ERROR, EXPIRED, gone, or made for other words: a new container.
+      }
+      let answer: HttpAnswer;
+      try {
+        answer = await ctx.http.request({
+          method: 'POST',
+          url: api(`/v1.0/${ctx.secrets.userId ?? 'me'}/threads`),
+          ...form({ media_type: 'TEXT', text: content.text, access_token: ctx.secrets.accessToken ?? '' }),
+          timeoutMs: CALL_TIMEOUT_MS,
+          maxBytes: 100_000,
+        });
+      } catch (error) {
+        // A container is not a post: one that was made without its answer is never published.
+        return { kind: 'not_sent', detail: `the container: ${failure(error)}` };
+      }
+      const id = json(answer).id;
+      if (answer.status === 200 && isThreadsId(id)) return { prepared: { containerId: id }, postKey: keyOf(id, content.text) };
+      const outcome = classifyThreadsAnswer(answer, 'container', ctx.now());
+      return outcome.kind === 'auth' ? { prepared: carry(outcome, ctx.secrets.accessToken) } : outcome;
+    },
+
+    async waitUntilReady(ctx, prepared, postKey, signal) {
+      if (prepared.refused) return;
+      for (;;) {
+        let read;
+        try {
+          read = await statusOf(ctx, typeof prepared.containerId === 'string' ? prepared.containerId : (containerOf(postKey)?.id ?? postKey), signal);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          // A read that got no answer is tried again until the wait runs out.
+          await pause(READY_POLL_MS, signal);
+          continue;
+        }
+        if ('kind' in read) {
+          if (read.kind !== 'auth') return read;
+          Object.assign(prepared, carry(read, ctx.secrets.accessToken));
+          return;
+        }
+        if (read.status === 'FINISHED') return;
+        if (read.status === 'ERROR') return { kind: 'rejected', problem: 'refused', detail: `the container failed: ${read.error ?? 'UNKNOWN'}` };
+        if (read.status === 'EXPIRED' || read.status === 'GONE') return { kind: 'not_sent', detail: `the container is ${read.status.toLowerCase()}` };
+        if (read.status === 'PUBLISHED') return { kind: 'unknown', detail: 'the container is already published' };
+        await pause(READY_POLL_MS, signal);
+      }
+    },
+
+    async publish(ctx, prepared, postKey, signal): Promise<Outcome> {
+      const refused = prepared.refused as Extract<Outcome, { kind: 'auth' }> | undefined;
+      if (refused) {
+        // The engine renewed the sign-in Threads refused: nothing was built with the new one, so the post is tried
+        // again, and builds its container then.
+        if (ctx.secrets.accessToken !== prepared.refusedWith) return { kind: 'not_sent', detail: 'the sign-in was renewed after the container step' };
+        return refused;
+      }
+      const containerId = typeof prepared.containerId === 'string' ? prepared.containerId : (containerOf(postKey)?.id ?? postKey);
+      let answer: HttpAnswer;
+      try {
+        answer = await ctx.http.request({
+          method: 'POST',
+          url: api(`/v1.0/${ctx.secrets.userId ?? 'me'}/threads_publish`),
+          ...form({ creation_id: containerId, access_token: ctx.secrets.accessToken ?? '' }),
+          timeoutMs: PUBLISH_TIMEOUT_MS,
+          maxBytes: 100_000,
+          ...(signal ? { signal } : {}),
+        });
+      } catch (error) {
+        return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: failure(error) } : { kind: 'unknown', detail: failure(error) };
+      }
+      const id = json(answer).id;
+      if (answer.status === 200 && isThreadsId(id)) return { kind: 'posted', externalId: id, url: await permalink(ctx, id) };
+      const outcome = classifyThreadsAnswer(answer, 'publish', ctx.now());
+      if (outcome.kind !== 'rejected') return outcome;
+      // A refusal of a container that is published after all (a second publish, which Meta does not document): the
+      // engine's check settles it as posted, never as failed.
+      // Refused when the container reads clearly as not published, or is gone; a published or unreadable one is unclear.
+      try {
+        const read = await statusOf(ctx, containerId);
+        if ('kind' in read || read.status === 'PUBLISHED') return { kind: 'unknown', detail: `${outcome.detail}; the container is ${'kind' in read ? 'unreadable' : read.status.toLowerCase()}` };
+      } catch {
+        return { kind: 'unknown', detail: `${outcome.detail}; the container could not be read` };
+      }
+      return outcome;
+    },
+
+    async findPost(ctx, { postKey, text, sentAfter }) {
+      // Builtiz's own key: no container was made under it, so nothing was published.
+      const container = containerOf(postKey);
+      // A key that starts like a container's but does not read as one was never written by Builtiz: never "absent".
+      if (!container && /^\d/.test(postKey)) throw new Error('the post key does not read as a container');
+      if (!container) return 'absent';
+      const read = await statusOf(ctx, container.id);
+      if ('kind' in read) {
+        // Threads no longer accepts the sign-in: it cannot be asked, so the person looks.
+        if (read.kind === 'auth') return 'cannot_check';
+        throw new Error(`the container could not be read: ${read.detail}`);
+      }
+      // Gone: Threads no longer has the container, so it cannot say whether it was published. Tried again later.
+      if (read.status === 'GONE') throw new Error('the container is no longer at Threads');
+      if (read.status !== 'PUBLISHED') return 'absent';
+      // Published with words the person changed afterwards (a lost answer, then an edit): it is out, under the old
+      // words, which Builtiz no longer has to look for. The profile stands in for its address.
+      if (container.mark !== undefined && container.mark !== wordsMark(text)) return { externalId: container.id, url: profileOf(ctx) };
+      // Published. The status names no post, so the post is found among the person's newest, by its words.
+      const answer = await ctx.http.request({
+        method: 'GET',
+        url: api(`/v1.0/${ctx.secrets.userId ?? 'me'}/threads`, {
+          fields: 'id,text,permalink,timestamp',
+          since: String(Math.floor(sentAfter.getTime() / 1000) - CLOCK_SLACK_S),
+          limit: '100',
+          access_token: ctx.secrets.accessToken ?? '',
+        }),
+        timeoutMs: CALL_TIMEOUT_MS,
+        maxBytes: 1_000_000,
+      });
+      if (answer.status !== 200) throw new Error(`the posts list ${detail(answer)}`);
+      const data = Array.isArray(json(answer).data) ? (json(answer).data as Array<Record<string, unknown>>) : [];
+      const match = data.find((post) => isThreadsId(post.id) && typeof post.text === 'string' && sameWords(post.text, text));
+      // Published but not yet listed: thrown, so the check is tried again later, never answered "absent". The status
+      // already proves it is out, so after 10 minutes (deleted or changed on Threads) the profile stands in.
+      if (!match && ctx.now().getTime() - sentAfter.getTime() > UNLISTED_GIVE_UP_MS) return { externalId: container.id, url: profileOf(ctx) };
+      if (!match) throw new Error('the container is published, but its post is not in the list yet');
+      const url = typeof match.permalink === 'string' && match.permalink.startsWith('https://') ? match.permalink : profileOf(ctx);
+      return { externalId: match.id as string, url };
+    },
+  };
+
+  /** The post's address, read once it is published; the profile's when Threads does not say. Never fails the post. */
+  async function permalink(ctx: CallContext, id: string): Promise<string> {
+    try {
+      const answer = await ctx.http.request({ method: 'GET', url: api(`/v1.0/${id}`, { fields: 'permalink', access_token: ctx.secrets.accessToken ?? '' }), timeoutMs: 5_000, maxBytes: 100_000 });
+      const link = json(answer).permalink;
+      if (answer.status === 200 && typeof link === 'string' && link.startsWith('https://') && link.length <= 2_000) return link;
+    } catch {
+      // The post is out; only its address is missing.
+    }
+    return profileOf(ctx);
+  }
+}
+
+const profileOf = (ctx: CallContext) => `https://www.threads.com/@${ctx.account.handle || ''}`;
+
+/** Waits `ms`, or rejects when `signal` aborts first. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
+    }, { once: true });
+  });
 }

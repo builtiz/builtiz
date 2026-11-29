@@ -1,20 +1,62 @@
 import type { NetworkRules } from '../rules-shape.js';
 
 /**
- * Threads' rules. A stub from the shared base (25 Nov 2026); the pull request that connects Threads writes the rest
- * in this file only (how an emoji counts is to be confirmed in its live test).
+ * Threads' rules, read 25 Nov 2026 from Meta's Threads API pages (overview, posts, publishing reference,
+ * troubleshooting, long-lived tokens).
  *
- * Threads builds a container for a post and asks for about 30 seconds before it is published, so the engine
- * allows that much more before the create. A lost reply is settled exactly by the container's own status.
+ * - **Length:** "Text posts are limited to 500 characters", and "emojis are counted as the number of UTF-8 bytes".
+ *   How other characters count is not documented, so each is counted as at least one per code point: the count is
+ *   never lower than Threads' own, and a post the composer accepts is not refused for its length. To be confirmed
+ *   in the live test.
+ * - **Links:** Threads builds the card for the first link itself, and refuses more than 5 different links.
+ * - **Publishing:** a container first, then the publish; Meta asks for "about 30 seconds" between them. A lost reply
+ *   is settled exactly by the container's own status, so the container's id is the post's key.
+ * - **Sign-in:** Threads' own page; a token lasts 60 days and Builtiz renews it quietly (it must be at least a day
+ *   old). A private profile's permission ends 90 days after the person allowed it, and only they can renew it.
  */
+export const THREADS_TEXT_MAX = 500;
+/** "The number of links is restricted to 5 or fewer." More fail at the container step. */
+export const THREADS_LINK_MAX = 5;
+
+const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined;
+const encoder = new TextEncoder();
+/** A grapheme that shows as an emoji: a pictograph, a flag's letters, a keycap, or one asked to show as emoji. */
+const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3\ufe0f]/u;
+/** A code point that belongs to an emoji: one above, a skin tone, or the joiner between people. */
+const EMOJI_PART = /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\u20e3\ufe0f]/u;
+
+/**
+ * Threads' count: an emoji counts as its UTF-8 bytes (a simple one is 4; a family of four joined people 25), every
+ * other character one per code point. Runs in the browser too: no Buffer, no package.
+ */
+export function threadsCount(text: string, by: Intl.Segmenter | null = segmenter ?? null): number {
+  if (!by) {
+    // No grapheme splitter (an old browser): every code point that is part of an emoji (a pictograph, a skin tone, a
+    // flag letter, a joiner, a keycap or emoji selector) counts its bytes, so a joined emoji is never counted lower.
+    let total = 0;
+    for (const point of text) total += EMOJI_PART.test(point) ? encoder.encode(point).length : 1;
+    return total;
+  }
+  let total = 0;
+  for (const { segment } of by.segment(text)) total += EMOJI.test(segment) ? encoder.encode(segment).length : Array.from(segment).length;
+  return total;
+}
+
 export const THREADS_RULES: NetworkRules = {
   name: 'Threads',
-  text: { max: 500, count: 'code-points' },
+  text: { max: THREADS_TEXT_MAX, count: threadsCount },
   linkPreview: 'network',
   check: 'exact',
   signIn: 'network-page',
   renewal: 'builtiz',
+  // Said beside Connect: Builtiz reads posts to settle a lost reply, and a private profile's 90 days, which Threads'
+  // page does not mention.
+  beforeLeaving: 'Builtiz reads only your newest Threads posts, to check that a post it sent arrived. If your profile is private, Threads asks you to sign in again every 90 days.',
+  // A private profile's permission, which no renewal moves: the reminder before its end says 90 days.
+  signInDays: 90,
+  // Meta asks for about 30 seconds between the container and the publish; a text container is usually ready at once.
   publishWaitSeconds: 60,
+  // No `removeAccessAt` yet: Meta's help names Settings, then "Website permissions"; its address is read in the live test.
   // Threads' mark is black; drawn in ink so it shows in a dark look too.
   color: null,
   readOn: '2026-11-25',
