@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { cn } from '@/lib/utils';
 import { previewOf } from '../../lib/network-words';
 import { xHeader, xParts, xShownLink, type XPart } from '../../lib/x-preview';
 import { AccountPicture } from '../account-picture';
@@ -29,12 +30,12 @@ function Words({ parts }: { parts: XPart[] }) {
  * counted X's way (a link 23, Chinese, Japanese, Korean and emoji 2), are marked as not posted, since X refuses the
  * post.
  */
-export function XPreview({ item, extra }: { item: PreviewItem; extra?: ReactNode }) {
+export function XPreview({ item, extra, className }: { item: PreviewItem; extra?: ReactNode; className?: string }) {
   // Cut where X's own count passes the limit, never inside a link (lib/network-words.ts `previewOf`).
   const { shown: kept, cut } = previewOf('x', item.words, item.account?.textMax);
   const header = xHeader(item.account);
   return (
-    <article aria-label="X preview" className="flex min-w-0 gap-3 rounded-[10px] border bg-card p-3">
+    <article aria-label="X preview" className={cn('flex min-w-0 gap-3 rounded-[10px] border bg-card p-3', className)}>
       <AccountPicture network="x" avatarUrl={item.account?.avatarUrl} size="row" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="flex min-w-0 items-baseline gap-1 leading-tight">

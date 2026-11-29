@@ -3,7 +3,8 @@
 import { cn } from '@/lib/utils';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { PreviewCard } from '@/components/previews/preview-card';
+import { previewFor, type PreviewItem } from '@/components/previews';
+import type { Network } from '@builtiz/connectors/rules';
 import { DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
@@ -199,7 +200,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
                     {note.words}
                   </span>
                 </div>
-                <PreviewCard
+                <Preview
+                  network={one.network}
                   item={{ key: one.network, network: one.network, account: SAMPLE_ACCOUNTS[one.network] ?? null, words: demoWords(one.network, text) }}
                   className="gap-3.5 rounded-2xl border-0 p-5 text-(length:--text-lead) leading-6 shadow-lift sm:p-6 sm:pt-7"
                 />
@@ -210,7 +212,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                         Soon in Builtiz
                       </Badge>
                     ) : null}
-                    {note.tone === 'over' ? <span>{overAdvice(one.network)}</span> : null}
+                    {note.tone === 'over' ? <span>{overAdvice(one.network, text)}</span> : null}
                   </div>
                 ) : null}
               </li>
@@ -231,4 +233,10 @@ export function Demo({ intro }: { intro: ReactNode }) {
       </p>
     </div>
   );
+}
+
+/** Each network drawn by its own preview, as in the app: X's link cut and @name, Mastodon's address. */
+function Preview({ network, item, className }: { network: Network; item: PreviewItem; className?: string }) {
+  const Own = previewFor(network);
+  return <Own item={item} className={className} />;
 }

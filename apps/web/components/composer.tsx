@@ -234,6 +234,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const tabs = wordsTabs(networks, words);
   const activeTab: WordsTab = tabs.includes(tab) ? tab : 'shared';
   const shownWords = activeTab === 'shared' ? text : wordsFor(activeTab, words);
+  // Words that go to one network alone are marked by its own link finder (X: `builtiz.com` is a link it counts 23).
+  const alone: SocialNetwork | null = activeTab !== 'shared' ? activeTab : networks.length === 1 ? networks[0]! : null;
+  const aloneCount = alone ? RULES[alone].text.count : null;
+  const linksOfWords = typeof aloneCount === 'function' ? aloneCount.links : undefined;
   /** The one quiet line under the words (lib/network-words.ts `limitLine`). */
   const limit = firstUse
     ? { over: null, fit: null, quiet: 'Your words are saved as you type.' }
@@ -1116,6 +1120,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             labelledBy={textId}
             describedBy={countId}
             autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current || focusWords.current}
+            linksOf={linksOfWords}
           />
           </div>
         </Suspense>

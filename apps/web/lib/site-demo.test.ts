@@ -77,6 +77,9 @@ describe('words', () => {
 
   it('offers own words for a network that is over', () => {
     expect(overAdvice('bluesky')).toBe('In Builtiz you can give Bluesky its own, shorter words.');
+    // X's count differs from the box's because of its links: the reason is said.
+    expect(overAdvice('x', 'see https://paperkite.example/notes/2-4')).toBe('X counts each link as 23 characters. In Builtiz you can give X its own, shorter words.');
+    expect(overAdvice('x', 'no link')).toBe('In Builtiz you can give X its own, shorter words.');
   });
 
   it('reads every note in one sentence for screen readers', () => {

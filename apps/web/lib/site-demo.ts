@@ -99,8 +99,13 @@ export function typedEarly(live: string | null | undefined, server: string): str
 }
 
 /** One sentence under an over card: what to do about it in Builtiz. */
-export function overAdvice(network: Network): string {
-  return `In Builtiz you can give ${RULES[network].name} its own, shorter words.`;
+export function overAdvice(network: Network, text = ''): string {
+  const name = RULES[network].name;
+  const own = `In Builtiz you can give ${name} its own, shorter words.`;
+  // X counts each link as 23 whatever its length: said where it explains a count that differs from the box's.
+  const count = RULES[network].text.count;
+  const links = typeof count === 'function' ? (count.links?.(text).length ?? 0) : 0;
+  return network === 'x' && links > 0 ? `${name} counts each link as 23 characters. ${own}` : own;
 }
 
 /**
