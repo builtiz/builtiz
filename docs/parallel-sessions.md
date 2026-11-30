@@ -1,6 +1,6 @@
 # Working beside other sessions
 
-As of 26 Nov 2026. Several Claude sessions may work on this repo at once, each in its own worktree. On 25 and 26 Nov they collided:
+As of 29 Nov 2026. Several Claude sessions may work on this repo at once, each in its own worktree. On 25 and 26 Nov they collided:
 - two pull requests both created migration 0010;
 - sessions stopped each other's demo servers to free a port;
 - two sessions pushed to one branch;
@@ -22,6 +22,6 @@ These rules keep that from happening again.
 - **After the pull request before yours merges,** bring `dev` into yours. Then run the full checks and the hand check again before marking it ready. "Mergeable" plus an old green run proves nothing about the combination.
 - **A rebase after a squash merge** uses `git rebase --onto origin/dev <the old base's last commit>`. A plain rebase replays the squashed commits as conflicts.
 - **Migrations:** the number goes to whichever pull request merges first (`packages/db/CLAUDE.md`).
-- **Own ports and databases.** Each session picks free ports and its own test and demo databases, and writes them in its hand-over note.
+- **Own ports and databases.** Each session picks free ports and its own test and demo databases, and writes them in its hand-over note. A review agent that runs the tests gets its own database too: one sharing yours empties tables mid-run (20 false failures in #46), so call a failure unrelated only after a clean run on a database of its own.
 - **Never stop a process you did not start.** If a port is taken, choose another. Stop your own servers by the port you gave them, never by a name pattern that matches other sessions' processes.
 - **Only Chintan merges.** A session marks its pull request ready when CI is green and the reviews are quiet; the coordinator brings it to him with the merge order.
