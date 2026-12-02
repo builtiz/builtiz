@@ -8,10 +8,12 @@ import {
   resetAnalyticsForTests,
   SENT_FIELDS,
   SITE_EVENTS,
+  SITE_PATHS,
   siteEvent,
   startAnalytics,
   type AnalyticsClient,
 } from './site-analytics';
+import { sitePaths } from './site-seo';
 
 // A made-up project key in PostHog's shape.
 const PROJECT = 'phc_example';
@@ -145,6 +147,8 @@ describe('what leaves the page', () => {
 
   it('counts only the site\'s real pages, never an address someone typed', () => {
     expect(keepOnly({ event: '$pageview', properties: { $pathname: '/terms' } })).not.toBeNull();
+    expect(keepOnly({ event: '$pageview', properties: { $pathname: '/terms/' } })).not.toBeNull();
+    expect([...SITE_PATHS]).toEqual(sitePaths());
     for (const $pathname of ['/my-secret-launch-plan', '/site', '/calendar', '', undefined]) {
       expect(keepOnly({ event: '$pageview', properties: { $pathname } })).toBeNull();
     }

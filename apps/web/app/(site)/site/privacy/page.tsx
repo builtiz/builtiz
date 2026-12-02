@@ -126,7 +126,8 @@ export default function PrivacyPage() {
             <li>The address of the page and the site you came from, without its page. From anything after a question mark, only campaign tags.</li>
             <li>Your browser and its version, system, kind of device, screen and window size, language and time zone.</li>
             <li>The description your browser gives of itself, which PostHog needs to count visitors. PostHog does not keep it.</li>
-            <li>The time of the visit.</li>
+            <li>The time of the visit, and a number that stops it being counted twice.</li>
+            <li>The project code Builtiz has at PostHog, and the version of the PostHog code on the page.</li>
             <li>Whether you typed in the demo, pressed Email me at launch, or joined the launch list.</li>
           </List>
           <P>

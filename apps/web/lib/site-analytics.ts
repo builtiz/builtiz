@@ -12,13 +12,13 @@
  * demo's post, an email address) can never ride along.
  */
 import type { PostHogConfig } from 'posthog-js';
-import { sitePaths } from './site-seo';
+import { SITE_PAGES } from './site-pages';
 
 /** PostHog's EU Cloud, where the data is stored (Frankfurt). Fixed: the region is decided, not a setting. */
 export const POSTHOG_HOST = 'https://eu.i.posthog.com';
 
 /** The addresses that are counted: the site's pages, and nothing else. */
-export const SITE_PATHS: ReadonlySet<string> = new Set(sitePaths());
+export const SITE_PATHS: ReadonlySet<string> = new Set(['/', ...SITE_PAGES.map((page) => page.href)]);
 
 /**
  * The three things the site counts besides page views (decided 2 Dec, the acquisition dashboard: visit, demo,
@@ -155,7 +155,7 @@ export function keepOnly<T extends OutgoingEvent>(event: T | null, pages: Readon
   if (!event || !SENT_EVENTS.has(event.event)) return null;
   // Only the site's real pages are counted: an address that is not one (the not-found page) may be words someone typed.
   const path = event.properties?.$pathname;
-  if (typeof path !== 'string' || !pages.has(path)) return null;
+  if (typeof path !== 'string' || !pages.has(path.length > 1 ? path.replace(/\/$/, '') : path)) return null;
   const properties: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(event.properties ?? {})) {
     if (SENT_FIELDS.has(field)) properties[field] = value;
