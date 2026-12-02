@@ -8,6 +8,10 @@ import { Demo } from '@/components/site/demo';
 import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
 import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, networksAnswer, phaseFrom, PRODUCT_LINES, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
+import { siteOrigin } from '@/lib/site-crawl';
+import { readSiteSettings } from '@/lib/site-host';
+import { pageMetadata } from '@/lib/site-seo';
+import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 
@@ -16,11 +20,10 @@ import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
  * types a post and sees it shaped for each network, then reads how Builtiz schedules and posts, and leaves an email
  * for launch. Every claim comes from lib/site-claims.ts; the demo runs on the composer's own rules (lib/site-demo.ts).
  */
-export const metadata: Metadata = {
-  title: { absolute: 'Builtiz: write once, shaped for each network' },
-  description: 'Write a post once. Builtiz shows how it fits each network and posts it at the time you choose.',
-  alternates: { canonical: '/' },
-};
+export const metadata: Metadata = pageMetadata('/');
+
+/** The site's own address, for the structured data; none on a copy with no site. */
+const siteHost = readSiteSettings(process.env).siteHost;
 
 const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-statement';
 const LEAD = 'text-title leading-7 text-ink-secondary';
@@ -40,6 +43,7 @@ export default function SiteHome() {
 
   return (
     <>
+      {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(homeStructuredData(siteOrigin(siteHost))) }} /> : null}
       <section aria-labelledby="hero" className="pt-8 pb-20 sm:pt-12 lg:pt-14 lg:pb-28">
         <Demo
           intro={
@@ -137,7 +141,7 @@ export default function SiteHome() {
           <dl className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
             {prelaunch ? (
               <Question q="Can I use Builtiz now?">
-                {emailList ? 'Not yet. Leave your email below, and Builtiz emails you once when it opens.' : 'Not yet. New accounts open at launch.'}
+                {emailList ? 'Not yet. Leave your email below, and Builtiz emails you when it opens.' : 'Not yet. New accounts open at launch.'}
               </Question>
             ) : null}
             {live.length > 0 ? (

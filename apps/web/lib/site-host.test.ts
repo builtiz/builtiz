@@ -27,6 +27,35 @@ describe('hostPlan with no site (a self-hosted copy)', () => {
   });
 });
 
+describe('robots.txt and sitemap.xml', () => {
+  it('answers them from the site on the site host', () => {
+    expect(plan('builtiz.com', '/robots.txt')).toEqual({ kind: 'rewrite', path: '/site/robots.txt', search: '' });
+    expect(plan('builtiz.com', '/sitemap.xml')).toEqual({ kind: 'rewrite', path: '/site/sitemap.xml', search: '' });
+  });
+
+  it('leaves them to the app on the app host, which has neither and keeps noindex', () => {
+    for (const path of ['/robots.txt', '/sitemap.xml']) {
+      expect(plan('app.builtiz.com', path)).toEqual({ kind: 'next', noindex: true });
+      expect(plan('app.builtiz.com', `/site${path}`)).toEqual({ kind: 'not-found' });
+    }
+  });
+
+  it('leaves them to the app on a copy with no site', () => {
+    const NONE = { siteHost: null, appUrl: null };
+    expect(plan('localhost:3001', '/robots.txt', '', NONE)).toEqual({ kind: 'next', noindex: false });
+    expect(plan('localhost:3001', '/site/sitemap.xml', '', NONE)).toEqual({ kind: 'not-found' });
+  });
+
+  it('has no robots or sitemap file at the app\'s root, so the app host never answers one', () => {
+    const app = fileURLToPath(new URL('../app', import.meta.url));
+    for (const name of ['robots.ts', 'robots.txt', 'sitemap.ts', 'sitemap.xml']) {
+      expect(() => statSync(join(app, name))).toThrow();
+    }
+    expect(statSync(join(app, '(site)/site/robots.txt/route.ts')).isFile()).toBe(true);
+    expect(statSync(join(app, '(site)/site/sitemap.xml/route.ts')).isFile()).toBe(true);
+  });
+});
+
 describe('hostPlan on the site host', () => {
   it('answers the home page from the site', () => {
     expect(plan('builtiz.com', '/')).toEqual({ kind: 'rewrite', path: '/site', search: '' });

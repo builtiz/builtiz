@@ -1,16 +1,13 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
+import { pageMetadata } from '@/lib/site-seo';
 
 /**
  * The refund policy (builtiz.com/refunds): a full refund within 14 days of a first payment (decision 5b, 25 Nov
  * 2026). Paddle refunds the payment once `FEATURES.billing` is on; until then the page says there are no paid plans.
  */
-export const metadata: Metadata = {
-  title: 'Refund policy',
-  description: 'A full refund within 14 days of your first payment for a Builtiz plan.',
-  alternates: { canonical: '/refunds' },
-};
+export const metadata: Metadata = pageMetadata('/refunds');
 
 export default function RefundsPage() {
   const hello = <A href={`mailto:${CONTACT_EMAIL}?subject=Refund`}>{CONTACT_EMAIL}</A>;

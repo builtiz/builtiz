@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { SiteBar } from '@/components/site/site-bar';
+import { SiteAnalytics } from '@/components/site/site-analytics';
 import { SiteFooter } from '@/components/site/site-footer';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { readSiteSettings } from '@/lib/site-host';
@@ -34,6 +35,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
         {children}
       </main>
       <SiteFooter signInHref={signInHref} />
+      <SiteAnalytics />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
 import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessLine, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
 import { CONTACT_EMAIL, PRIVACY_HREF } from '@/lib/site-claims';
 
@@ -66,6 +67,8 @@ export function EarlyAccessForm({ className }: { className?: string }) {
     const answer = await sendEarlyAccess(checked.email);
     busy.current = false;
     savedEmail.current = answer.kind === 'saved' ? checked.email : null;
+    // Counted with no address (lib/site-analytics.ts).
+    if (answer.kind === 'saved') siteEvent(SITE_EVENTS.launchJoined);
     setState(answer);
     if (answer.kind !== 'saved') field.current?.focus();
   };

@@ -601,7 +601,7 @@ export function isLinkPreview(value: unknown): value is LinkPreview {
  * sentence with each address, so the list records what each person agreed to. A change to it is a new sentence
  * kept with the addresses given from then on.
  */
-export const EARLY_ACCESS_CONSENT = 'Builtiz uses your email address only to email you once when it opens. To leave the list, write to hello@builtiz.com. Read the privacy policy.';
+export const EARLY_ACCESS_CONSENT = 'Builtiz emails you when it opens, and may ask you up to 3 short questions before then. To leave the list, write to hello@builtiz.com. Read the privacy policy.';
 
 /** The longest email address the list takes (the longest a mail server accepts). */
 export const EARLY_ACCESS_EMAIL_MAX = 254;
