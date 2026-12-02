@@ -215,7 +215,7 @@ One list for the app and the site (Chintan, 2 Dec 2026: every page one product, 
 - **Drawn stand-ins for the product:** a chat, a terminal or a screen drawn in HTML and shown as if real. Show a real capture, captioned as a sample.
 - **Sales pressure:** countdowns, sale banners, pop-ups, "only 3 left", a dearer plan chosen for the person.
 - **Superlatives:** "the only", "the first", "world's best", "#1". Say the checkable fact instead.
-- **Stock defaults:** the framework's default look left as is (one font for everything at one weight, grey cards on white with large shadows, a centred hero with two buttons and a screenshot in a browser frame). A known risk: Airy's `primary` (#2563EB) is Tailwind's stock blue-600, which slop checklists name; the brand kit decides whether it moves.
+- **Stock defaults:** the framework's default look left as is (one font for everything at one weight, grey cards on white with large shadows, a centred hero with two buttons and a screenshot in a browser frame). A known risk: Airy's `primary` (#2563EB) is Tailwind's stock blue-600, which slop checklists name; whether it changes is an open question for the brand kit.
 - **Long pages:** a page that keeps going after its job is done. A section must earn its place.
 
 The impeccable detector and the design audits check for these; `docs/site-guide.md` holds the page rules that go with them.

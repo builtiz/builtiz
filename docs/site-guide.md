@@ -97,7 +97,7 @@ Each template lists its purpose, its sections in order, its data, its components
 
 **Components:** `SiteBar`, `Demo`, `PreviewCard`, `EarlyAccessForm`, `LaunchButton`, `SiteFooter`; a `NetworkCard` (to build, added to `docs/design-system.md`). It is not a row of identical icon cards ("What Builtiz never looks like"): no icon, each holds a different checkable fact and a link to a page; if a wireframe without cards is picked, the same data is drawn as rows.
 
-**Search:** title "Social post scheduler for builders, Builtiz" or close; Organization and SoftwareApplication; links to every network page, the two free tools and, once shown, the assistant pages.
+**Search:** title set whole, with "scheduler" in it ("Builtiz: the post scheduler for solo builders" or close); Organization and SoftwareApplication; links to every network page, the two free tools and, once shown, the assistant pages.
 
 **Tests:** exists: `site-claims.test.ts` (no claim without its line, only live networks), `site-demo.test.ts`. To build: the names under the headline equal the live networks in site order.
 
@@ -209,7 +209,7 @@ Each template lists its purpose, its sections in order, its data, its components
 
 **Data:** one file per page (to build, Markdown or MDX, decided in the docs pull request).
 
-**Search:** title "{Task}, Builtiz docs"; TechArticle and BreadcrumbList; linked from the assistant pages and the footer.
+**Search:** title "{Task}, Builtiz" (the same template); TechArticle and BreadcrumbList; linked from the assistant pages and the footer.
 
 **Tests:** every command in a page runs in CI where it can; links checked (lychee).
 
@@ -229,7 +229,7 @@ Built (`LegalPage`, `docs/design-system.md`). A new network, assistant or data u
 
 ## The page overlap check
 
-`scripts/check-pages.mjs` (to build, `pnpm check:pages`, run in CI): reads the hand-written text of each network, assistant, pair, tool and comparison page from its data file (no page has to be served), splits it into runs of 5 words, and fails when more than half of one page's runs also appear in another page of the same kind. Shared parts (the bar, the footer, the fixed sentences every page of a kind carries, the legal pages) are not counted. The fix is to write the page for its own reader, never to pad it.
+`scripts/check-pages.mjs` (to build, `pnpm check:pages`, run in CI): takes the text a reader sees in each page's `main` (fixed sentences every page of a kind carries included), splits it into runs of 5 words, and fails when more than half of one page's runs also appear in any other page, of any kind, so a pair page cannot copy its assistant page. Only the bar, the footer and the legal pages are left out. It reads the pages from the production build's HTML (`next build` with `SITE_HOST` set, as the budgets above need), or, until that runs in CI, from the same data and fixed sentences the pages draw. The fix is to write the page for its own reader, never to pad it.
 
 ## Previews before code
 
