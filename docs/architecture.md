@@ -455,7 +455,7 @@ Measured 25 Nov on a production build: the rule costs about 0.24 µs a request; 
 
 **Open since the privacy page (26 Nov 2026).** `emailListOpen()` in `apps/web/lib/site-pages.ts` is true only while `SITE_PAGES` holds `/privacy` (decided 25 Nov: no address is kept before people can read what is done with it). Pull request 2 added the page, so the home page shows the form, the bar shows "Email me at launch", and the proxy passes on `POST /api/early-access` on the site host (`lib/proxy-rules.ts`, `lib/site-host.ts`). Taking the privacy page out of `SITE_PAGES` closes all three again. The consent sentence beside the field links the privacy page.
 
-Before launch the landing page's form keeps an email address, and nothing else, for the one launch email.
+Before launch the landing page's form keeps an email address, and nothing else, for the emails its sentence names: the launch email, and for addresses given from 3 Dec 2026, up to 3 short questions before it.
 
 | Table | What it holds |
 |---|---|

@@ -11,9 +11,14 @@
  * in `SENT_FIELDS`. Anything else PostHog's code would add is dropped before sending, so what a person types (the
  * demo's post, an email address) can never ride along.
  */
+import type { PostHogConfig } from 'posthog-js';
+import { sitePaths } from './site-seo';
 
 /** PostHog's EU Cloud, where the data is stored (Frankfurt). Fixed: the region is decided, not a setting. */
 export const POSTHOG_HOST = 'https://eu.i.posthog.com';
+
+/** The addresses that are counted: the site's pages, and nothing else. */
+export const SITE_PATHS: ReadonlySet<string> = new Set(sitePaths());
 
 /**
  * The three things the site counts besides page views (decided 2 Dec, the acquisition dashboard: visit, demo,
@@ -55,7 +60,10 @@ export const SENT_FIELDS: ReadonlySet<string> = new Set([
   'utm_source',
   'utm_medium',
   'utm_campaign',
-  // The browser and screen, as general kinds, never the full browser string.
+  // The browser's own description of itself: PostHog's servers need it, with the IP address, to make the daily code
+  // that counts visitors without cookies, and drop a cookieless event without it. PostHog does not keep it.
+  '$raw_user_agent',
+  // The browser and screen, as general kinds.
   '$browser',
   '$browser_version',
   '$os',
@@ -98,7 +106,7 @@ export const POSTHOG_SETTINGS = {
   advanced_disable_flags: true,
   disable_external_dependency_loading: true,
   save_referrer: false,
-} as const;
+} as const satisfies Partial<PostHogConfig>;
 
 /** The project key from the build's settings, or `null` when analytics is off. */
 export function analyticsKey(raw: string | undefined): string | null {
@@ -112,7 +120,7 @@ export function browserSaysNo(browser: { doNotTrack?: string | null; globalPriva
   return browser.doNotTrack === '1' || browser.doNotTrack === 'yes' || browser.globalPrivacyControl === true;
 }
 
-/** The address with no query or fragment, so nothing typed into an address is sent. */
+/** The address with no query or fragment, so nothing typed after a question mark is sent. */
 export function pagePath(url: unknown): string | undefined {
   if (typeof url !== 'string') return undefined;
   try {
@@ -143,8 +151,11 @@ export interface OutgoingEvent {
  * The last step before PostHog sends an event: drops events not in `SENT_EVENTS`, keeps only `SENT_FIELDS`, and cuts
  * the page's address and the referrer down. Returns `null` for an event that must not be sent.
  */
-export function keepOnly<T extends OutgoingEvent>(event: T | null): T | null {
+export function keepOnly<T extends OutgoingEvent>(event: T | null, pages: ReadonlySet<string> = SITE_PATHS): T | null {
   if (!event || !SENT_EVENTS.has(event.event)) return null;
+  // Only the site's real pages are counted: an address that is not one (the not-found page) may be words someone typed.
+  const path = event.properties?.$pathname;
+  if (typeof path !== 'string' || !pages.has(path)) return null;
   const properties: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(event.properties ?? {})) {
     if (SENT_FIELDS.has(field)) properties[field] = value;
@@ -191,7 +202,7 @@ export function startAnalytics(input: {
   started = input
     .load()
     .then((client) => {
-      client.init(key, { ...POSTHOG_SETTINGS, before_send: keepOnly });
+      client.init(key, { ...POSTHOG_SETTINGS, before_send: (event: OutgoingEvent | null) => keepOnly(event) });
       for (const event of early) client.capture(event);
       return client;
     })

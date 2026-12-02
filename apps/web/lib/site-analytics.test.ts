@@ -65,7 +65,7 @@ describe('analytics is off until the key is set', () => {
     await startAnalytics({ key: PROJECT, browser: BROWSER, load });
     await startAnalytics({ key: PROJECT, browser: BROWSER, load });
     expect(load).toHaveBeenCalledTimes(1);
-    expect(client.init).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ before_send: keepOnly }));
+    expect(client.init).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ before_send: expect.any(Function) }));
     siteEvent(SITE_EVENTS.launchJoined);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(sent).toEqual(['site_launch_joined']);
@@ -118,7 +118,7 @@ describe('what leaves the page', () => {
   it('drops any field not on the list, so typed text and addresses can never be sent', () => {
     const out = keepOnly({
       event: SITE_EVENTS.demoTyped,
-      properties: { $pathname: '/', text: MARKER, email: 'maya@example.com', $el_text: MARKER, $raw_user_agent: 'Mozilla/5.0', $session_id: 'abc' },
+      properties: { $pathname: '/', text: MARKER, email: 'maya@example.com', $el_text: MARKER, $session_id: 'abc', $elements: [{ text: MARKER }] },
       $set: { email: 'maya@example.com' },
       $set_once: { first: MARKER },
     });
@@ -131,19 +131,39 @@ describe('what leaves the page', () => {
   it('cuts the page address to its path and the referrer to its host', () => {
     const out = keepOnly({
       event: '$pageview',
-      properties: { $current_url: 'https://builtiz.com/privacy?email=maya@example.com#who', $referrer: 'https://news.example/item?id=1' },
+      properties: { $pathname: '/privacy', $current_url: 'https://builtiz.com/privacy?email=maya@example.com#who', $referrer: 'https://news.example/item?id=1' },
     });
-    expect(out!.properties).toEqual({ $current_url: 'https://builtiz.com/privacy', $referrer: 'https://news.example/' });
+    expect(out!.properties).toEqual({ $pathname: '/privacy', $current_url: 'https://builtiz.com/privacy', $referrer: 'https://news.example/' });
   });
 
   it('sends no event that is not the page view or a site event', () => {
     for (const event of ['$autocapture', '$pageleave', '$identify', '$set', '$snapshot', '$exception', 'survey shown', '$web_vitals']) {
-      expect(keepOnly({ event, properties: {} })).toBeNull();
+      expect(keepOnly({ event, properties: { $pathname: '/' } })).toBeNull();
     }
     expect(keepOnly(null)).toBeNull();
   });
 
+  it('counts only the site\'s real pages, never an address someone typed', () => {
+    expect(keepOnly({ event: '$pageview', properties: { $pathname: '/terms' } })).not.toBeNull();
+    for (const $pathname of ['/my-secret-launch-plan', '/site', '/calendar', '', undefined]) {
+      expect(keepOnly({ event: '$pageview', properties: { $pathname } })).toBeNull();
+    }
+  });
+
   it('lists no field that could hold what a person typed', () => {
-    for (const field of SENT_FIELDS) expect(field).not.toMatch(/text|email|input|value|el_|set|elements|user_agent|ip/i);
+    for (const field of SENT_FIELDS) expect(field).not.toMatch(/text|email|input|value|el_|set|elements|ip/i);
+  });
+
+  // The privacy policy names each of these (app/(site)/site/privacy/page.tsx, "Visits to the public pages"). A field
+  // added here is a change to that page in the same pull request.
+  it('sends exactly the fields the privacy policy names', () => {
+    expect([...SENT_FIELDS].sort()).toEqual(
+      [
+        'token', '$lib', '$lib_version', 'distinct_id', '$cookieless_mode', '$process_person_profile',
+        '$current_url', '$host', '$pathname', '$referrer', '$referring_domain', 'utm_source', 'utm_medium', 'utm_campaign',
+        '$raw_user_agent', '$browser', '$browser_version', '$os', '$device_type', '$screen_width', '$screen_height',
+        '$viewport_width', '$viewport_height', '$browser_language', '$timezone', '$time', '$insert_id',
+      ].sort(),
+    );
   });
 });
