@@ -118,21 +118,24 @@ export default function PrivacyPage() {
 
           <H3>Visits to the public pages</H3>
           <P>
-            Builtiz can count visits to the public pages at builtiz.com with PostHog, without cookies. Until Builtiz switches this on, the pages send
-            nothing.
+            Builtiz can count visits to the public pages at builtiz.com with PostHog, without cookies. Until Builtiz starts counting, the pages send
+            PostHog nothing.
           </P>
-          <P>Once it is on, each visit sends only these details:</P>
+          <P>Once Builtiz starts counting, each visit sends PostHog only these details:</P>
           <List>
-            <li>The address of the page, without anything after a question mark, and the site you came from, without its page.</li>
-            <li>Your browser, system, kind of device, screen size, language and time zone.</li>
+            <li>The address of the page and the site you came from, without its page. From anything after a question mark, only campaign tags.</li>
+            <li>Your browser and its version, system, kind of device, screen and window size, language and time zone.</li>
+            <li>The time of the visit.</li>
             <li>Whether you typed in the demo, pressed Email me at launch, or joined the launch list.</li>
           </List>
           <P>
-            They never include what you type, your email address, or anything from the app. Nothing is kept in your browser, and no profile of you is made.
+            They never include what you type, your email address, or anything from the app. Counting keeps nothing in your browser, and PostHog makes
+            no profile of you.
           </P>
           <P>
-            PostHog counts visitors with a code it makes each day from your IP address and browser. It forgets the code the next day, so one day cannot be linked
-            to the next. It does not keep your IP address. If your browser asks sites not to track you, the pages send nothing.
+            PostHog counts visitors with a code it makes from your IP address and browser. The code changes each day, so nobody can link one day to the
+            next. PostHog reads your IP address to tell your country and city, then does not keep it. If your browser asks sites not to track you, the
+            pages send PostHog nothing.
           </P>
 
           <H3>Emails you send</H3>
@@ -170,11 +173,11 @@ export default function PrivacyPage() {
               to it at any time.
             </li>
             <li>
-              To email the launch list. Each address gets only what its own sentence said. That is the email when Builtiz opens and, if the sentence says
-              so, up to 3 short questions. You gave your consent for it, and you can take it back at any time.
+              To email the launch list. Builtiz sends you only what the sentence you agreed to says. That is the email when Builtiz opens and, if
+              the sentence says so, up to 3 short questions. You gave your consent for it, and you can take it back at any time.
             </li>
             <li>
-              To count visits to the public pages, so Builtiz knows which pages help people. The law calls this a legitimate interest. You can object to it at
+              To count visits to the public pages, so Builtiz knows which pages people read. The law calls this a legitimate interest. You can object to it at
               any time.
             </li>
             <li>To follow the law, when it asks Builtiz to keep or share something.</li>
@@ -213,7 +216,7 @@ export default function PrivacyPage() {
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
-              ['PostHog', 'Counts visits to the public pages, once Builtiz switches this on', 'European Union (Germany)'],
+              ['PostHog', 'Counts visits to the public pages, once Builtiz starts counting', 'European Union (Germany)'],
             ]}
           />
           <P>
@@ -247,7 +250,7 @@ export default function PrivacyPage() {
           <li>Emails you write to Builtiz: 12 months. Emails about a deletion: 12 months, as the record that it was done.</li>
           <li>The note that an account was deleted, and when: for good, so a restored backup deletes the account again. It holds no name, address or post.</li>
           <li>Logs: up to 30 days.</li>
-          <li>Counts of visits to the public pages: up to 1 year.</li>
+          <li>Details of visits to the public pages: up to 1 year.</li>
         </List>
       ),
     },

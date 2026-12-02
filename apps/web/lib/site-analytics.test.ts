@@ -13,7 +13,8 @@ import {
   type AnalyticsClient,
 } from './site-analytics';
 
-const KEY = 'phc_testKey123';
+// A made-up project key in PostHog's shape.
+const PROJECT = 'phc_example';
 const BROWSER = { doNotTrack: null, globalPrivacyControl: false };
 
 function fakeClient() {
@@ -37,7 +38,7 @@ describe('analytics is off until the key is set', () => {
     expect(analyticsKey('')).toBeNull();
     expect(analyticsKey('   ')).toBeNull();
     expect(analyticsKey('not-a-key')).toBeNull();
-    expect(analyticsKey(` ${KEY} `)).toBe(KEY);
+    expect(analyticsKey(` ${PROJECT} `)).toBe(PROJECT);
   });
 
   it('with no key, never fetches PostHog and counts nothing', async () => {
@@ -52,7 +53,7 @@ describe('analytics is off until the key is set', () => {
     for (const browser of [{ doNotTrack: '1' }, { doNotTrack: 'yes' }, { globalPrivacyControl: true }, undefined]) {
       resetAnalyticsForTests();
       const load = vi.fn();
-      expect(await startAnalytics({ key: KEY, browser, load })).toBeNull();
+      expect(await startAnalytics({ key: PROJECT, browser, load })).toBeNull();
       expect(load).not.toHaveBeenCalled();
     }
     expect(browserSaysNo({ doNotTrack: '0', globalPrivacyControl: false })).toBe(false);
@@ -61,10 +62,10 @@ describe('analytics is off until the key is set', () => {
   it('with a key, starts PostHog once with the decided settings and the allowlist', async () => {
     const { client, sent } = fakeClient();
     const load = vi.fn(async () => client);
-    await startAnalytics({ key: KEY, browser: BROWSER, load });
-    await startAnalytics({ key: KEY, browser: BROWSER, load });
+    await startAnalytics({ key: PROJECT, browser: BROWSER, load });
+    await startAnalytics({ key: PROJECT, browser: BROWSER, load });
     expect(load).toHaveBeenCalledTimes(1);
-    expect(client.init).toHaveBeenCalledWith(KEY, expect.objectContaining({ before_send: keepOnly }));
+    expect(client.init).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ before_send: keepOnly }));
     siteEvent(SITE_EVENTS.launchJoined);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(sent).toEqual(['site_launch_joined']);
@@ -74,7 +75,7 @@ describe('analytics is off until the key is set', () => {
     siteEvent(SITE_EVENTS.demoTyped);
     siteEvent(SITE_EVENTS.demoTyped);
     const { client, sent } = fakeClient();
-    await startAnalytics({ key: KEY, browser: BROWSER, load: async () => client });
+    await startAnalytics({ key: PROJECT, browser: BROWSER, load: async () => client });
     expect(sent).toEqual(['site_demo_typed']);
 
     resetAnalyticsForTests();
@@ -85,7 +86,7 @@ describe('analytics is off until the key is set', () => {
   });
 
   it('a PostHog code that fails to load breaks nothing', async () => {
-    expect(await startAnalytics({ key: KEY, browser: BROWSER, load: () => Promise.reject(new Error('blocked')) })).toBeNull();
+    expect(await startAnalytics({ key: PROJECT, browser: BROWSER, load: () => Promise.reject(new Error('blocked')) })).toBeNull();
     expect(() => siteEvent(SITE_EVENTS.launchClicked)).not.toThrow();
   });
 });
