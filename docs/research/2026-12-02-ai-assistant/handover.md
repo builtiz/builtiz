@@ -69,7 +69,7 @@ Every answer follows `docs/ui-copy.md`, "API and MCP answers": the first sentenc
 3. **Privacy policy:** what an assistant sends and Builtiz keeps (tool calls, the assistant's name, its sign-in details); that MCP arguments are not sent to analytics. Must be live before the server is open, and before the directory listing.
 4. **Terms:** assistant use is the person's responsibility; the daily limit; the right to disconnect an assistant that misbehaves.
 5. **Public docs pages:** the server address, the tool list, the permission choices, the command-line tool. The directory needs a docs address and a support contact.
-6. **Claude directory listing (Community):** needs Chintan's paid plan, his 7 policy acknowledgments, an icon (the brand kit) and screenshots if the card ships.
+6. **Claude directory listing (Community):** needs a submission from a paid Claude plan, 7 policy acknowledgments by Chintan, an icon (the brand kit) and screenshots if the card ships.
 7. **A public repo for the Claude Code plugin** (Claude Code installs plugins only from a public GitHub repo; this repo stays private until launch): `questions.md`, question 3.
 8. **An npm package for the command-line tool** (`builtiz`, free on npm on 2 Dec): question 3.
 9. **Emails:** "Claude will post on Bluesky at 2:08 PM" with Undo; "Claude was connected to your Builtiz account" (a security email, like "your password changed"). Plain text, as today's four.
@@ -182,7 +182,6 @@ Size, honestly: about 13 working days with reviews, against the 7 to 9 estimated
 
 - Chintan's answers to `questions.md` (through the coordinator), each recorded as a Register row.
 - His approval of the connected pieces above.
-- Optional: a look at Okara's free plan with a test account (his sign-up), to see its permission screen. The build does not wait for it.
 
 ## Files that matter
 
