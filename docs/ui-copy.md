@@ -1,6 +1,6 @@
 # UI copy: how Builtiz talks to people
 
-As of 28 Nov 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
+As of 2 Dec 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
 
 `pnpm check:copy` (`scripts/check-copy.mjs`) checks the rules a script can check. CI runs it on every pull request.
 
@@ -232,6 +232,7 @@ The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same 
 - **Before launch** the pages say Builtiz is not open to new accounts yet ("Builtiz is not open to new accounts yet."), and offer "Email me at launch": the bar's button leads to the form on the home page. The form and the button show only while the privacy page exists (since 26 Nov); without it the question "Can I use Builtiz now?" answers "Not yet. New accounts open at launch." At launch: "Start free" (a free plan, no trial; Register, 27 Nov).
 - **Sample content** is named as a sample where it shows: Paperkite is a sample product, at a reserved address (`paperkite.example`), never a real company's name.
 - **Words kept off every page,** because a payment partner refuses products sold with them: grow, growth, engagement, viral, boost, reach (as an audience), followers, autopilot, guaranteed, platform. The copy check refuses growth, engagement, viral, boost, followers, autopilot and guaranteed everywhere, and platform already. Grow and reach stay allowed in the app ("when you reach a limit"), so check them by eye on a page.
+- **Words that oversell, added 2 Dec 2026:** supercharge, unlock, elevate, empower, effortless, delve, leverage, streamline, and on public pages "automation", "automated" and "best time to post" (Builtiz suggests your next open time; it does not claim the best one). The copy check refuses all of them everywhere, since none is used in the app today and it cannot tell a public page from a screen. "Automatically" stays allowed in the app; on a page, check it by eye.
 - **The networks are named from the registry,** never typed into a sentence by hand: "Builtiz posts your words on {networks} at the time you choose."
 
 | Where | Words |
@@ -400,6 +401,17 @@ followers | the people who read your posts
 autopilot | Builtiz posts at your time, after your yes
 guarantee* | say what Builtiz does
 # Words that blame, oversell or say nothing
+supercharge* | say what Builtiz does
+unlock* | say what the person can do now
+elevate* | say what changes
+empower* | say what the person can do
+effortless* | say how many steps
+delve* | look at
+leverage* | use
+streamline* | say what is shorter now
+automation | say what Builtiz does, and that it waits for your yes
+automated | posted at your time, after your yes
+best time to post | your next open time
 oops
 uh-oh
 something went wrong | say what happened

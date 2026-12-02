@@ -1,6 +1,6 @@
 # Builtiz
 
-Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky and LinkedIn live; X, Mastodon and Threads next; AI drafting in the builder's voice later). Chintan is the solo founder and the first user. This repo holds the product code. The working log and decisions live in `builtiz/ops` and the claude.ai Project "Social Message Scheduling".
+Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon and X live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Chintan is the solo founder and the first user. This repo holds the product code. The working log and decisions live in `builtiz/ops` and the claude.ai Project "Social Message Scheduling".
 
 ## Every session
 
@@ -21,9 +21,11 @@ These files hold the rules for one kind of work. Read the one that fits before y
 
 | Before you… | Read |
 |---|---|
+| Research before a slice or a decision | `docs/research-recipe.md` |
 | Start a slice (a feature, end to end) | `docs/slice-recipe.md`: the order, with the data names and the decisions settled before any code |
 | Work while another session has a pull request open | `docs/parallel-sessions.md` |
-| Build or change a screen | `apps/web/CLAUDE.md` and `docs/design-system.md`; for a public page also `apps/web/PRODUCT.md` and `apps/web/DESIGN.md` |
+| Build or change a screen | `apps/web/CLAUDE.md` and `docs/design-system.md`; for a public page also `apps/web/PRODUCT.md`, `apps/web/DESIGN.md` and the row below |
+| Build or change a public page | `docs/site-guide.md` |
 | Change a table, an index or a migration | `packages/db/CLAUDE.md` |
 | Add or change an API route | `apps/api/CLAUDE.md` |
 | Write words a person sees | `docs/ui-copy.md` |
@@ -33,12 +35,10 @@ These files hold the rules for one kind of work. Read the one that fits before y
 
 Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`, then `cp .env.example .env`.
 
-- `pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`).
-- `pnpm test` also runs the web app's tests, which need no database.
+- `pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`; the web app's tests, which it also runs, need no database).
 - **Tests empty the tables they use.** Never run them on a database someone is trying the app on: give tests their own database, and the running app another.
 - `pnpm check:copy` checks the words people see against `docs/ui-copy.md`: text in screens, API refusals, and sentences in `apps/web/lib` and in the API's emails and controllers.
-- `pnpm db:generate` after changing `packages/db/src/schema.ts`; commit the generated migration.
-- `pnpm db:migrate` applies migrations (needs a build first).
+- `pnpm db:generate` after changing `packages/db/src/schema.ts`, and commit the generated migration; `pnpm db:migrate` applies migrations (needs a build first).
 - `pnpm db:studio` opens a viewer for the tables of the database `DATABASE_URL` names. If its port is taken, run `pnpm --filter @builtiz/db exec drizzle-kit studio --port <another>`.
 
 ## Code rules

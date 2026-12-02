@@ -8,15 +8,15 @@ web
 
 ## Users
 
-Solo builders: one person who has shipped an app, a tool or a side project and now has to tell people about it. They post on X, LinkedIn, Bluesky, Mastodon and, soon, Threads. Their job is to get one piece of news out on every network without rewriting it by hand for each one, at a time people will see it, and without it going out twice or not at all.
+Solo builders: one person who has shipped an app, a tool or a side project and now has to tell people about it. They post on Bluesky, Mastodon, LinkedIn, X and, soon, Threads, and many already work beside an AI assistant (Claude, Claude Code, Codex, Cursor). Their job is to get one piece of news out on every network without rewriting it by hand for each one, at a time people will see it, and without it going out twice or not at all.
 
 ## Product Purpose
 
-Builtiz is the marketing platform for solo builders. Today it lets a person write a post once, see it shaped for each network (length, link card, how it reads there), choose where it goes, and schedule it. It posts each post once or marks it failed and says why. Drafting posts in the builder's own voice from what they shipped is planned, not built. Success: the builder spends minutes, not an evening, on each announcement, and trusts that what they scheduled went out.
+Builtiz is the marketing platform for solo builders. Today it lets a person write a post once, see it shaped for each network (length, link card, how it reads there), choose where it goes, and schedule it. It posts each post once or marks it failed and says why. Next, decided 2 Dec 2026 and not built: the AI assistant connection, so a person drafts and schedules from the assistant they already use, after their yes in the chat. Drafting posts in the builder's own voice from what they shipped comes after launch. Success: the builder spends minutes, not an evening, on each announcement, and trusts that what they scheduled went out.
 
 ## Positioning
 
-One post, shaped for each network, from one screen made for one person. A scheduler built for agencies and teams sells seats, queues and analytics; Builtiz shows the person how their own words will look on each network before they post, and says plainly what it does today.
+One post, shaped for each network, from one screen made for one person. A scheduler built for agencies and teams sells seats, queues and analytics; Builtiz shows the person how their own words will look on each network before they post, and says plainly what it does today. On the site, Bluesky, Mastodon, LinkedIn and Threads lead and X comes last (decided 2 Dec 2026): X now markets its own "post once, everywhere".
 
 ## Operating Context
 
@@ -26,7 +26,9 @@ Writing happens beside the product's own work: after a release, a changelog entr
 
 - Networks live today: Bluesky, LinkedIn, Mastodon (since 28 Nov 2026) and X (since 29 Nov 2026). Threads is built, shown as soon on the landing page, and covered by the privacy policy and the deletion page. A page names only networks that are live, through `lib/site-claims.ts`; the privacy policy and the deletion page also cover a network built and connectable before it opens (`BUILT_NOT_OPEN`).
 - Before launch, sign-ups are closed; the site offers "Email me at launch" and keeps only the email address.
-- Plans start at $29 a month, shown only once billing is live.
+- Plans, decided 2 Dec 2026 and shown only once billing is live: Free (no X; 15 posts a month on the other networks; 1 account per network; the assistant connection), Builder $29 a month or $290 a year, Pro $59 a month or $590 a year. Plans differ by how much you post; only X has a monthly limit. About half in India and Brazil. Founding members get 20% off their first year.
+- The AI assistant connection, decided 2 Dec 2026 and not built: drafting and posting are separate permissions; an assistant schedules or posts only after the person's yes in the chat, only to the accounts allowed for it, at most 10 posts a day, and Post now from an assistant waits 5 minutes with an email and Undo. Once it is live the promise becomes "Builtiz never posts without your yes, in Builtiz or in your assistant." Until then the site keeps today's promise.
+- Public pages, decided 2 Dec 2026: a page per live network, two free tools, a page per tested assistant, all hand-written (`docs/site-guide.md`). No translation before launch.
 - AI drafting is not built. The second headline ("Posts from what you shipped, in your voice.") switches on by a setting once it is.
 - The code is AGPL-3.0 and goes public at launch.
 
@@ -41,6 +43,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 
 - The real app: composer, network rail, preview per network, schedule bar, Calendar. Product screens on the site are built from these components with sample posts marked as samples.
 - The landing page's live demo: a visitor types a post and sees it shaped for each network before any sign-up (`lib/site-demo.ts`).
+- The publishing engine's load test (`docs/load-test.md`): 0 posts sent twice in every scenario; 500 posts due in one minute posted within 1 second of their time; a 2-hour soak of 5,122 posts held steady. Quote these as measured, with the date.
 - No customers, testimonials, logos, usage numbers or press. None may be invented.
 
 ## Product Principles
@@ -50,6 +53,10 @@ Writing happens beside the product's own work: after a release, a changelog entr
 3. Calm and exact over loud: the words a person writes are the hero.
 4. Exactly once: a post goes out once or is marked failed, never twice.
 5. One product, one look, from the shared components.
+
+## Never
+
+Decided 2 Dec 2026: running ads, influencer outreach, paid reposts, AI video, daily unprompted articles, automatic search "fixes", invented scores, credits, "AI CMO", "autopilot" or "ban-safe" claims, Instagram, TikTok, Pinterest, agency seats, and an assistant posting without the person's yes.
 
 ## Accessibility & Inclusion
 
