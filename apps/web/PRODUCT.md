@@ -43,7 +43,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 
 - The real app: composer, network rail, preview per network, schedule bar, Calendar. Product screens on the site are built from these components with sample posts marked as samples.
 - The landing page's live demo: a visitor types a post and sees it shaped for each network before any sign-up (`lib/site-demo.ts`).
-- The publishing engine's load test (`docs/load-test.md`): 0 posts sent twice in every scenario; 500 posts due in one minute posted within 1 second of their time; a 2-hour soak of 5,122 posts held steady. Quote these as measured, with the date.
+- The publishing engine's load test (`docs/load-test.md`), run against a stand-in network: 0 posts sent twice in every scenario; 500 posts due in one minute, the latest 1.03 seconds after its time (22 Nov 2026); a 2-hour soak of 5,122 posts held steady. Quote these as measured, with the date and "against a stand-in network"; the repeat on the hosted copy is still open.
 - No customers, testimonials, logos, usage numbers or press. None may be invented.
 
 ## Product Principles

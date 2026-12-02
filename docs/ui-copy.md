@@ -410,7 +410,7 @@ delve* | look at
 leverage* | use
 streamline* | say what is shorter now
 automation | say what Builtiz does, and that it waits for your yes
-automated | posted at your time, after your yes
+automated | posted at your time, after your yes | site.legal.
 best time to post | your next open time
 oops
 uh-oh
