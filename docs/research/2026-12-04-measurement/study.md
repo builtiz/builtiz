@@ -12,6 +12,7 @@ As of 2 Dec 2026. This re-checks the measurement research of 2 Dec against the v
 - The schema has `accounts` (id, time zone) and `auth_users` (one person; one person per account today). Post statuses: `scheduled`, `publishing`, `posted`, `failed`, `unconfirmed`, `canceled`, `on_hold`.
 - The web app's tests are vitest only. No Playwright suite exists yet. `apps/web` sets no Content-Security-Policy.
 - `write-frame.tsx` puts a draft's title or opening words in an `aria-label`, and `saved-choices.tsx` puts a saved choice's name in one. The API has no request id today.
+- Reported by the Fable review and **not checked against vendor docs** (the build checks each first): Sentry's click breadcrumbs describe an element by its `aria-label`; Drizzle's query errors carry the query's values; PostHog's recorder leaves attributes unmasked when text is masked.
 - The composer is Lexical, a `contenteditable` element (`docs/architecture.md`, Pieces).
 
 ## 2. PostHog
@@ -27,7 +28,7 @@ As of 2 Dec 2026. This re-checks the measurement research of 2 Dec against the v
 - Users are counted with a hash made on PostHog's servers.
 
 ### 2.3 Server SDK (checked, https://posthog.com/docs/libraries/node.md)
-- Docs install `posthog-node@~6.0`. The npm page did not load (403), so the newest version is **not found**.
+- Docs install `posthog-node@~6.0`. The npm registry (`npm view`, 2 Dec) gives `posthog-node` 6.3.0, MIT, and `posthog-js` 1.456.7, Apache-2.0 AND MIT.
 - Person profiles are skipped per call with `options: { process_person_profile: false }`.
 - "Call shutdown before your process exits, or the last events are lost." The default shutdown timeout is 30 seconds.
 - **Conflict:** the `disableGeoip` default is false in the core options table and true for Node in another part of the same page. The build sets it explicitly.
@@ -91,7 +92,7 @@ As of 2 Dec 2026. This re-checks the measurement research of 2 Dec against the v
 - EU is Frankfurt. "Once selected, your data storage location can't be changed": a new organisation is the only way.
 
 ### 3.4 SDK and privacy defaults (checked, https://docs.sentry.io/platforms/javascript/configuration/options.md, https://docs.sentry.io/platforms/javascript/data-management/sensitive-data/)
-- Version 11 appears current (an option "since version 11.0.0"); the npm pages did not load, so it is **not found** on npm.
+- The npm registry (`npm view`, 2 Dec) gives `@sentry/nextjs`, `@sentry/nestjs` and `@sentry/node` 11.23.0, each MIT. `@playwright/test` is 1.65.2, Apache-2.0.
 - `sendDefaultPii` is deprecated; from v11, `dataCollection` applies, with `userInfo` defaulting to true, and `httpBodies` defaulting to "all types" (request and response bodies). **Changed:** the 2 Dec notes assumed bodies were off.
 - `beforeSend` may edit an event or return null to drop it. Breadcrumbs keep 100 by default, and most SDKs add a URL's query string and fragment to a breadcrumb.
 - Replay "masks all text and blocks media" by default; "there is currently no PII scrubbing in canvas recordings".

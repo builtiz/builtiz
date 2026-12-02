@@ -7,7 +7,7 @@ As of 2 Dec 2026. Five questions, asked once. The rest of the slice was approved
 **Why it needs you:** the 19 Nov approval names "Sentry for Next.js" only, and a new dependency is yours to approve. The uptime monitor is named twice in the records: Better Stack on 20 Nov, and Sentry in the 2 Dec row. Part 1 waits on this answer.
 
 **Found:**
-- `@sentry/nestjs` (API) and `@sentry/node` (worker) are MIT, from the same repository as `@sentry/nextjs` (https://github.com/getsentry/sentry-javascript). `posthog-node` (MIT, https://github.com/PostHog/posthog-js) is in the same position for PostHog.
+- `@sentry/nestjs` (API) and `@sentry/node` (worker), 11.23.0, are MIT (npm registry, 2 Dec), from the same repository as `@sentry/nextjs` (https://github.com/getsentry/sentry-javascript). `posthog-node` 6.3.0 (MIT, https://github.com/PostHog/posthog-js) is in the same position for PostHog.
 - Sentry's free plan has 1 uptime monitor. It checks every 1 to 30 minutes, treats a 503 as down, opens an issue after 3 failures in a row, and emails through an alert rule (https://docs.sentry.io/product/uptime-monitoring/, https://sentry.io/pricing/). At a 1-minute check, an alert comes about 3 minutes after posting stops. Uptime results are stored in every region (https://docs.sentry.io/organization/data-storage-location/).
 - Better Stack's free plan, as recorded on 20 Nov, offers 10 monitors, a check every 3 minutes, email alerts and a status page. Its pricing page was not re-read today.
 
@@ -23,11 +23,11 @@ As of 2 Dec 2026. Five questions, asked once. The rest of the slice was approved
 
 **Why it needs you:** the privacy policy promises an email "at least 30 days ahead" of a change that affects a person's data (`apps/web/app/(site)/site/privacy/page.tsx`, the "Changes" section). The 2 Dec row asks for that notice before app analytics start. You approve and send every email to users. Part 3 waits on this answer.
 
-**Found:** a person who signs up after the new policy reads it at sign-up, so only accounts that exist today are affected. Sign-ups are off, so those are testers' accounts.
+**Found:** a person who signs up after the new policy reads it at sign-up, so only accounts that exist today are affected. Sign-ups are off, so those are testers' accounts. Sentry is a new service for them too. Errors from the API and worker carry no person data. Errors from a tester's browser reach Sentry with the browser's details, and with its address unless Sentry's "prevent storing IP addresses" is on.
 
 | Option | For | Against | Cost |
 |---|---|---|---|
-| **A. Existing accounts start with "Share how I use Builtiz" off; the notice tells them it exists and how to turn it on** | No tester's data changes, so analytics can start the day the slice is live, with no 30-day wait. Keeps the promise exactly. No date setting in the code | Testers are not counted unless they turn it on | The notice is still one email to draft and approve |
+| **A. Existing accounts start with "Share how I use Builtiz" off; the notice tells them it exists and how to turn it on. Sentry in the app's browser starts 30 days after the notice; on the API and worker it starts at once** | No tester's data changes, so analytics can start the day the slice is live, with no 30-day wait. Keeps the promise exactly. No date setting in the code | Testers are not counted unless they turn it on | The notice is still one email to draft and approve |
 | B. Everyone counted, 30 days after the notice | Testers counted | Nothing in the app is counted until 30 days after the email | None in code |
 
 **Recommendation: A.** Send the notice when the privacy text is final; the build session drafts it. What would change it: if every existing account is yours or a test account, the notice can be skipped. **Confidence 80%.**
@@ -54,8 +54,8 @@ As of 2 Dec 2026. Five questions, asked once. The rest of the slice was approved
 **Why it needs you:** the 2 Dec row includes "replays only when a person opts in, with all text masked" in this slice.
 
 **Found:**
-- Text masking in PostHog's recorder covers text, not attributes (https://posthog.com/docs/session-replay/privacy.md).
-- The drafts list puts a draft's title in an `aria-label`, so a draft's title would still reach a recording unless the whole app is blocked by default. Snapshots are tied to the person only when the recorder starts with the account id. Sign-out needs its own handling.
+- PostHog masks general text only with `maskTextSelector` (https://posthog.com/docs/session-replay/privacy.md). The review reports that attributes stay unmasked; this is not checked yet.
+- The drafts list puts a draft's title in an `aria-label` (`write-frame.tsx`), so a draft's title could reach a recording unless the whole app is blocked by default. Snapshots are tied to the person only when the recorder starts with the account id. Sign-out needs its own handling.
 - Each of these is buildable, but recording is the largest privacy surface in the slice. Today it would serve a handful of testers.
 - Separately, PostHog's autocapture records changes to any `contenteditable` element by default, and the composer is one (https://posthog.com/docs/product-analytics/autocapture.md). This plan therefore loads no PostHog code in the app at all, which is stricter than the row's "off in four areas".
 

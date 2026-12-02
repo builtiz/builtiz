@@ -103,7 +103,7 @@ The rule: `sendEvent()` runs only after a claim or outcome has committed, never 
   - Query strings are cut from every URL. Sentry's replay is not used.
   - Each captured error writes the Sentry event id to our log, so the two can be matched.
 - **Every event has a fixed uuid** made from a seed (the table in section 2). A repeat of the same send is identical, while real repeats (a post failing twice) stay distinct.
-- **One gate, read on every send:** `sendEvent()` reads the account (an indexed read of one row). It drops the event when the account is gone or sharing is off. Events are few per account, so the read costs little.
+- **One gate, read on every send:** `sendEvent()` reads the account (an indexed read of one row). It drops the event when the account is gone or sharing is off. At 500 posts a minute that is 500 more reads on the worker's connections. Measure it in part 3 with the load test's burst. If it costs, read once per publish batch.
 - **Analytics is off unless its keys are set,** as on the site (#59).
 - **Our own accounts** (Chintan's, test, demo) are marked by hand in PostHog with the person property `internal`, and every dashboard filters on it. No setting is needed.
 - **Activation, a hypothesis to test against week-4 retention:** a post posted within 7 days of `account_created`.
@@ -206,14 +206,15 @@ Each part is its own pull request. They go one at a time on shared files (`docs/
 | Part | What | About | Waits on | Depends on |
 |---|---|---|---|---|
 | 0 | #59 (site basics) merges: it owns the privacy page, `site-claims.ts` and `posthog-js` | | | |
-| 1 | **Sentry and the uptime monitor:** errors from API, worker and web with no person data and no error words (stress 5, 15); its tests | 0.5 day | Question 1 (the SDKs, the monitor) | |
+| 1 | **Sentry and the uptime monitor:** errors from the API, worker and app (app.builtiz.com only; Sentry never loads on builtiz.com, so #59's "no request off builtiz.com" holds), with no person data and no error words (stress 5, 15). The privacy policy's Sentry line ships in this same pull request. The app's browser part is held for 30 days after the notice (question 2). First, check the review's claims in `study.md`, 1 against Sentry's and Drizzle's docs | 0.5 day | Questions 1, 2 | |
 | 2 | **`packages/analytics`:** the catalogue, `sendEvent` with the gate and the fake transport, the schema-refusal tests. A shared base, sent nowhere yet | 0.5 day | | |
 | 3 | **App events and the switch:** the events marked "This slice", the migration, `/api/analytics`, Settings > Privacy (with its reviews, slice-recipe steps 6 to 8), the server canary test, the engine-safety test. First, 15 minutes on the real project: send one event twice with the same uuid, and write in `docs/architecture.md` whether PostHog counts it once | 1 day | Questions 2, 5 | 2 |
 | 4 | **Deletion:** `deletePerson` through PostHog's bulk delete by distinct id. Its exact call is confirmed first, since the persons API page did not load. Also the wait past the flush interval, `--analytics`, the runbook line, the dry run that never calls PostHog, and stand-in PostHog tests | 0.5 day | Question 3 (the words) | 2 |
 | 5 | **Playwright base and the browser canary test:** config, its own database and ports, sign-in by the `first-person` set-up code on that database, CI. The canary walks every route under `apps/web/app/(app)`, and a route added later fails it until listed. It asserts that no request to PostHog or Sentry holds the canary, and that the interception saw Sentry's requests | 0.5 day | | 1 |
+| 7 | **Only if question 4 says "now": opt-in recording** (`auth_users.recording_allowed_at`, `app-recording.ts`, the design in section 5, recording added to the browser canary test) | 1 day | Question 4 | 3, 5 |
 | 6 | **Dashboards:** acquisition (site counts beside `account_created` by day), activation, retention, posting health. Each tile is listed in `docs/architecture.md`'s new "Analytics" section, so the dashboards can be rebuilt | 0.5 day | | 3 |
 
-**Scope:** about 3.5 days, inside the 2 Dec estimate. The assistant and revenue dashboards are built in their slices, about 2 hours each. The slice must be live before sign-ups open; with question 2's option A, nothing waits on the notice email.
+**Scope:** about 3.5 days, inside the 2 Dec estimate. The assistant and revenue dashboards are built in their slices, about 2 hours each. The slice must be live before sign-ups open. With question 2's option A, only Sentry in the app's browser waits on the notice email, for 30 days.
 
 **Tests first** for deletion, the gate, the schema refusals, the canary tests and engine safety. Every stress case names its test.
 
@@ -279,7 +280,7 @@ The review found these must hold before recording ships:
   - The data processing agreements.
   - Approving and sending the notice email.
 - **Not checked in this phase:**
-  - The newest `posthog-node` and `@sentry/*` versions (npm did not load).
+  - Claims from the review, which the build checks first (`study.md`, section 1): Sentry's breadcrumbs and `aria-label`, Drizzle's error values, PostHog's unmasked attributes.
   - Sentry's NestJS guide.
   - PostHog's defaults for network and console capture.
   - Which call deletes a person by distinct id (part 4 checks it first).
