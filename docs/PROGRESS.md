@@ -46,17 +46,20 @@ As of 29 Nov 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Next
 
-In this order, one pull request at a time on shared files (Chintan, 26 Nov; pricing moved after AI drafting on 27 Nov):
+Order of work (Chintan, 2 Dec): the AI assistant connection slice (remote MCP server in the API, a command-line tool, a Claude Code plugin with an 'announce what I shipped' skill, a one-click approve-all screen that works on a phone, the first 6 assistant pages); then billing with the pricing page, and sign-ups open; then launch. Results and in-app AI drafting come right after launch. This week, beside it: site basics (robots.txt, sitemap, link cards, structured data, cookieless page views) and the measurement slice (PostHog EU, Sentry, Paddle revenue events), live before sign-ups open.
+
+One pull request at a time on shared files:
 
 1. **Finish the networks** (`docs/connectors.md`). X and Mastodon are live; Threads is left.
    - Mastodon is live (28 Nov). Left from its reviews:
      - Base changes, one pull request now that X and Threads have landed (card 44.883): a `scopes` column on `server_apps` with any new scope; register again when a server answers `invalid_client` (an app deleted there); `disconnectTip` saying Disconnect revokes Mastodon's sign-in; `previewOf` cutting by a network's own count; the F5 line on reconnect, untrue for Mastodon.
    - X is live (29 Nov): its values are on Render and the live check passed on real X. Decided 28 Nov 2026: read X before a retry only after a lost answer (`refusesBeforeWriting`; Threads keeps its read, as it can store a post and answer with a limit); X's full list of 1,574 endings; caps only on the hosted copy; the first week restarts after a reconnect. Later slice: moving a waiting post to another X account.
    - Threads is built (#44, merged 29 Nov) and its Meta app is set up (29 Nov, tester mode). Its keys are on Render and the live check passed on real Threads (29 Nov, after #51). Next: `threads-live-check -- --renew` after 9:15 AM PST on 30 Nov, then one small pull request with its answers in `docs/connectors.md` (card 44.891). builtiz.com keeps "built and opens soon" until Meta's App Review passes. What its reviews left for the shared base is fixed in #50. Known limit: a post Threads published under words changed afterwards, whose words Threads keeps differently than sent, shows as posted with the new words after 10 minutes.
-2. **Then, one pull request each:** Results, then a small AI drafting (a draft from a link, changelog or commit, shaped for each network).
+2. **The AI assistant connection** (the slice above), starting with its research and brief.
+3. **Public pages 4 and billing, then sign-ups open, then launch:** pricing, with the server-side local price. The shape is decided (Register, 27 Nov): a free plan instead of a trial, paid plans that differ by how much you post, and a monthly X limit per plan. The numbers are set in this slice. Paddle's sandbox checks come first. The legal addresses are in the Meta, Google, LinkedIn, X and GitHub app settings, and every service's data terms are in effect (checked 29 Nov); privacy@builtiz.com is read every day.
+4. **Right after launch, one pull request each:** Results, then in-app AI drafting (a draft from a link, changelog or commit, shaped for each network).
    - Results also notices posts deleted on the network: each posted post is read back by its key on the results schedule (1 hour, 6 hours, 24 hours, 3 days, 7 days), and one that is gone shows "Deleted on Bluesky" without its link (decided 23 Nov). On Threads it needs `threads_manage_insights` added to the sign-in request (people reconnect to grant it) and to the Meta App Review; the Meta app already lists it (29 Nov).
    - Each read of an X post costs money, so Results weighs fewer read-backs on X.
-3. **Public pages 4 and billing:** pricing, with the server-side local price. The shape is decided (Register, 27 Nov): a free plan instead of a trial, paid plans that differ by how much you post, and a monthly X limit per plan. The numbers are set in this slice. Paddle's sandbox checks come first. The legal addresses are in the Meta, Google, LinkedIn, X and GitHub app settings, and every service's data terms are in effect (checked 29 Nov); privacy@builtiz.com is read every day.
 
 Alongside, when due:
 
