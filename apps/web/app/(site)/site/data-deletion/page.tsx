@@ -3,6 +3,7 @@ import { A, LegalPage, List, P, type LegalSection } from '@/components/site/lega
 import { Button } from '@/components/ui/button';
 import { HOSTED_NETWORKS, PRIVACY_EMAIL } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN } from '@/lib/site-demo';
+import { pageMetadata } from '@/lib/site-seo';
 
 /**
  * How to delete your Builtiz data (builtiz.com/data-deletion): the instructions page Meta asks for in place of a
@@ -10,11 +11,7 @@ import { BUILT_NOT_OPEN } from '@/lib/site-demo';
  * the 25 Nov decision: what came from a network within 24 hours, the rest within 7 days, carried out by the
  * `delete-account` command (docs/account-deletion.md). In-app steps replace step 1 once `FEATURES.inAppDelete`.
  */
-export const metadata: Metadata = {
-  title: 'Delete your Builtiz data',
-  description: 'How to delete your Builtiz account and everything in it, how long it takes, and what stays.',
-  alternates: { canonical: '/data-deletion' },
-};
+export const metadata: Metadata = pageMetadata('/data-deletion');
 
 export default function DataDeletionPage() {
   const bluesky = HOSTED_NETWORKS.bluesky === 'live';

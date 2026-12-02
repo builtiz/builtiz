@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { Badge } from '@/components/ui/badge';
 import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
+import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
 import { DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
@@ -45,6 +46,13 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const [said, setSaid] = useState('');
   // Nothing is read aloud until the visitor changes the words: the page itself says what the cards show.
   const changed = useRef(false);
+  // Typing is counted once a page load, with no words: the demo's text never leaves the browser (lib/site-analytics.ts).
+  const typedCounted = useRef(false);
+  const countTyped = useCallback(() => {
+    if (typedCounted.current) return;
+    typedCounted.current = true;
+    siteEvent(SITE_EVENTS.demoTyped);
+  }, []);
   const box = useRef<HTMLTextAreaElement>(null);
   const writeCard = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -71,7 +79,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (document.activeElement === node) node.setSelectionRange(typed.length, typed.length);
     changed.current = true;
     setText(typed);
-  }, []);
+    countTyped();
+  }, [countTyped]);
 
   // Read the notes once typing rests, never on each key.
   useEffect(() => {
@@ -113,6 +122,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
   }, [measure, flow]);
 
   const onInput = (value: string) => {
+    countTyped();
     changed.current = true;
     setKept(null);
     setText(value);

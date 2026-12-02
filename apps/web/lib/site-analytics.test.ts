@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  analyticsKey,
+  browserSaysNo,
+  keepOnly,
+  POSTHOG_HOST,
+  POSTHOG_SETTINGS,
+  resetAnalyticsForTests,
+  SENT_FIELDS,
+  SITE_EVENTS,
+  siteEvent,
+  startAnalytics,
+  type AnalyticsClient,
+} from './site-analytics';
+
+// A made-up project key in PostHog's shape.
+const PROJECT = 'phc_example';
+const BROWSER = { doNotTrack: null, globalPrivacyControl: false };
+
+function fakeClient() {
+  const sent: string[] = [];
+  const client: AnalyticsClient & { settings?: Record<string, unknown> } = {
+    init: vi.fn((_key: string, settings: Record<string, unknown>) => {
+      client.settings = settings;
+    }),
+    capture: vi.fn((event: string) => {
+      sent.push(event);
+    }),
+  };
+  return { client, sent };
+}
+
+beforeEach(() => resetAnalyticsForTests());
+
+describe('analytics is off until the key is set', () => {
+  it('reads only a PostHog project key', () => {
+    expect(analyticsKey(undefined)).toBeNull();
+    expect(analyticsKey('')).toBeNull();
+    expect(analyticsKey('   ')).toBeNull();
+    expect(analyticsKey('not-a-key')).toBeNull();
+    expect(analyticsKey(` ${PROJECT} `)).toBe(PROJECT);
+  });
+
+  it('with no key, never fetches PostHog and counts nothing', async () => {
+    const load = vi.fn();
+    expect(await startAnalytics({ key: analyticsKey(undefined), browser: BROWSER, load })).toBeNull();
+    siteEvent(SITE_EVENTS.demoTyped);
+    await Promise.resolve();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('with Do Not Track or Global Privacy Control, never fetches PostHog', async () => {
+    for (const browser of [{ doNotTrack: '1' }, { doNotTrack: 'yes' }, { globalPrivacyControl: true }, undefined]) {
+      resetAnalyticsForTests();
+      const load = vi.fn();
+      expect(await startAnalytics({ key: PROJECT, browser, load })).toBeNull();
+      expect(load).not.toHaveBeenCalled();
+    }
+    expect(browserSaysNo({ doNotTrack: '0', globalPrivacyControl: false })).toBe(false);
+  });
+
+  it('with a key, starts PostHog once with the decided settings and the allowlist', async () => {
+    const { client, sent } = fakeClient();
+    const load = vi.fn(async () => client);
+    await startAnalytics({ key: PROJECT, browser: BROWSER, load });
+    await startAnalytics({ key: PROJECT, browser: BROWSER, load });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(client.init).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ before_send: keepOnly }));
+    siteEvent(SITE_EVENTS.launchJoined);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual(['site_launch_joined']);
+  });
+
+  it('sends an event counted before it started once it starts, and drops it when off', async () => {
+    siteEvent(SITE_EVENTS.demoTyped);
+    siteEvent(SITE_EVENTS.demoTyped);
+    const { client, sent } = fakeClient();
+    await startAnalytics({ key: PROJECT, browser: BROWSER, load: async () => client });
+    expect(sent).toEqual(['site_demo_typed']);
+
+    resetAnalyticsForTests();
+    siteEvent(SITE_EVENTS.demoTyped);
+    const load = vi.fn();
+    await startAnalytics({ key: null, browser: BROWSER, load });
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('a PostHog code that fails to load breaks nothing', async () => {
+    expect(await startAnalytics({ key: PROJECT, browser: BROWSER, load: () => Promise.reject(new Error('blocked')) })).toBeNull();
+    expect(() => siteEvent(SITE_EVENTS.launchClicked)).not.toThrow();
+  });
+});
+
+describe('the decided settings', () => {
+  it('keeps nothing in the browser, makes no person profiles, captures no clicks and records no sessions', () => {
+    expect(POSTHOG_SETTINGS).toMatchObject({
+      api_host: 'https://eu.i.posthog.com',
+      cookieless_mode: 'always',
+      persistence: 'memory',
+      person_profiles: 'never',
+      autocapture: false,
+      disable_session_recording: true,
+      disable_surveys: true,
+      advanced_disable_flags: true,
+      disable_external_dependency_loading: true,
+    });
+    expect(POSTHOG_HOST).toMatch(/^https:\/\/eu\./);
+  });
+
+  it('names exactly three site events', () => {
+    expect(Object.values(SITE_EVENTS)).toEqual(['site_demo_typed', 'site_launch_clicked', 'site_launch_joined']);
+  });
+});
+
+describe('what leaves the page', () => {
+  const MARKER = 'MARKER-post-text-7f3a and maya@example.com';
+
+  it('drops any field not on the list, so typed text and addresses can never be sent', () => {
+    const out = keepOnly({
+      event: SITE_EVENTS.demoTyped,
+      properties: { $pathname: '/', text: MARKER, email: 'maya@example.com', $el_text: MARKER, $raw_user_agent: 'Mozilla/5.0', $session_id: 'abc' },
+      $set: { email: 'maya@example.com' },
+      $set_once: { first: MARKER },
+    });
+    expect(out).not.toBeNull();
+    expect(JSON.stringify(out)).not.toContain('MARKER');
+    expect(JSON.stringify(out)).not.toContain('maya@');
+    expect(Object.keys(out!.properties)).toEqual(['$pathname']);
+  });
+
+  it('cuts the page address to its path and the referrer to its host', () => {
+    const out = keepOnly({
+      event: '$pageview',
+      properties: { $current_url: 'https://builtiz.com/privacy?email=maya@example.com#who', $referrer: 'https://news.example/item?id=1' },
+    });
+    expect(out!.properties).toEqual({ $current_url: 'https://builtiz.com/privacy', $referrer: 'https://news.example/' });
+  });
+
+  it('sends no event that is not the page view or a site event', () => {
+    for (const event of ['$autocapture', '$pageleave', '$identify', '$set', '$snapshot', '$exception', 'survey shown', '$web_vitals']) {
+      expect(keepOnly({ event, properties: {} })).toBeNull();
+    }
+    expect(keepOnly(null)).toBeNull();
+  });
+
+  it('lists no field that could hold what a person typed', () => {
+    for (const field of SENT_FIELDS) expect(field).not.toMatch(/text|email|input|value|el_|set|elements|user_agent|ip/i);
+  });
+});

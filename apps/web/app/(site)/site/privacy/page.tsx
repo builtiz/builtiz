@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { A, H3, LegalPage, LegalTable, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN } from '@/lib/site-demo';
+import { pageMetadata } from '@/lib/site-seo';
 
 /**
  * The privacy policy (builtiz.com/privacy), drafted 26 Nov 2026 and checked line by line against the lists of Meta,
@@ -12,11 +13,7 @@ import { BUILT_NOT_OPEN } from '@/lib/site-demo';
  * the billing records it keeps by law) join it in the pull request that turns `FEATURES.billing` on. Its text is read by the copy
  * check with the legal key, where the names of the services Builtiz runs on are allowed.
  */
-export const metadata: Metadata = {
-  title: 'Privacy policy',
-  description: 'What Builtiz keeps about you, why, who else sees it, how long it stays, and how to delete it.',
-  alternates: { canonical: '/privacy' },
-};
+export const metadata: Metadata = pageMetadata('/privacy');
 
 const signInWith = HOSTED_SIGN_IN.join(' or ');
 
@@ -119,6 +116,28 @@ export default function PrivacyPage() {
           <H3>The launch email list</H3>
           <P>If you join the launch list, Builtiz keeps your email address and the time you joined. It also keeps the sentence you agreed to.</P>
 
+          <H3>Visits to the public pages</H3>
+          <P>
+            Builtiz can count visits to the public pages at builtiz.com with PostHog, without cookies. Until Builtiz starts counting, the pages send
+            PostHog nothing.
+          </P>
+          <P>Once Builtiz starts counting, each visit sends PostHog only these details:</P>
+          <List>
+            <li>The address of the page and the site you came from, without its page. From anything after a question mark, only campaign tags.</li>
+            <li>Your browser and its version, system, kind of device, screen and window size, language and time zone.</li>
+            <li>The time of the visit.</li>
+            <li>Whether you typed in the demo, pressed Email me at launch, or joined the launch list.</li>
+          </List>
+          <P>
+            They never include what you type, your email address, or anything from the app. Counting keeps nothing in your browser, and PostHog makes
+            no profile of you.
+          </P>
+          <P>
+            PostHog counts visitors with a code it makes from your IP address and browser. The code changes each day, so nobody can link one day to the
+            next. PostHog reads your IP address to tell your country and city, then does not keep it. If your browser asks sites not to track you, the
+            pages send PostHog nothing.
+          </P>
+
           <H3>Emails you send</H3>
           <P>When you write to Builtiz, it keeps your message and its answer. That way it can help you, and remember what you asked.</P>
 
@@ -132,7 +151,7 @@ export default function PrivacyPage() {
           <H3>Cookies and your browser</H3>
           <P>
             The app sets cookies only to sign you in. One keeps you signed in. Another lasts the few minutes a sign-in with {signInWith} takes. The
-            public pages at builtiz.com set no cookies. Builtiz uses no analytics, tracking or advertising cookies.
+            public pages at builtiz.com set no cookies. Builtiz uses no tracking or advertising cookies, and counts visits without any.
           </P>
           <P>The app keeps text it has not saved yet in your browser, so you do not lose it. It also keeps a few choices there, such as the social accounts you chose. These stay on your device, and unsaved text is removed after 30 days.</P>
         </>
@@ -153,7 +172,14 @@ export default function PrivacyPage() {
               To keep Builtiz and your account safe: limits on sign-in tries, logs, and checks against misuse. The law calls this a legitimate interest. You can object
               to it at any time.
             </li>
-            <li>To send the one launch email. You gave your consent for it, and you can take it back at any time.</li>
+            <li>
+              To email the launch list. Builtiz sends you only what the sentence you agreed to says. That is the email when Builtiz opens and, if
+              the sentence says so, up to 3 short questions. You gave your consent for it, and you can take it back at any time.
+            </li>
+            <li>
+              To count visits to the public pages, so Builtiz knows which pages people read. The law calls this a legitimate interest. You can object to it at
+              any time.
+            </li>
             <li>To follow the law, when it asks Builtiz to keep or share something.</li>
           </List>
           <P>
@@ -190,6 +216,7 @@ export default function PrivacyPage() {
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
+              ['PostHog', 'Counts visits to the public pages, once Builtiz starts counting', 'European Union (Germany)'],
             ]}
           />
           <P>
@@ -223,6 +250,7 @@ export default function PrivacyPage() {
           <li>Emails you write to Builtiz: 12 months. Emails about a deletion: 12 months, as the record that it was done.</li>
           <li>The note that an account was deleted, and when: for good, so a restored backup deletes the account again. It holds no name, address or post.</li>
           <li>Logs: up to 30 days.</li>
+          <li>Details of visits to the public pages: up to 1 year.</li>
         </List>
       ),
     },
@@ -305,7 +333,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-11-29"
+      effective="2026-12-03"
       summary={{
         title: 'In short',
         body: (
