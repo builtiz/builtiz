@@ -10,7 +10,8 @@ As of 2 Dec 2026. This re-checks the measurement research of 2 Dec against the v
 - The site part ships in #59 (branch `claude/site-basics-v2`, open on 2 Dec): `posthog-js` on EU Cloud with `cookieless_mode: 'always'`, `persistence: 'memory'`, `person_profiles: 'never'`, autocapture, replay, surveys and flags off, a `before_send` allowlist of events and fields, nothing loaded with Do Not Track or Global Privacy Control, and nothing at all without `NEXT_PUBLIC_POSTHOG_KEY`. Events: `$pageview`, `site_demo_typed`, `site_launch_clicked`, `site_launch_joined`. It adds a "Visits to the public pages" section to the privacy page with PostHog as a processor (EU, Germany) and 1 year of visit data.
 - The assistant research (#57, `docs/research/2026-12-02-ai-assistant/`) puts every way in through one module and an `assistants` row, with `assistant_actions.outcome` in `drafted`, `scheduled`, `posting_soon`, `refused`. Its connected piece 10 asks this slice for the "AI assistants" dashboard, stripped MCP arguments, and events keyed by account.
 - The schema has `accounts` (id, time zone) and `auth_users` (one person; one person per account today). Post statuses: `scheduled`, `publishing`, `posted`, `failed`, `unconfirmed`, `canceled`, `on_hold`.
-- The web app's tests are vitest only. No Playwright suite exists yet.
+- The web app's tests are vitest only. No Playwright suite exists yet. `apps/web` sets no Content-Security-Policy.
+- `write-frame.tsx` puts a draft's title or opening words in an `aria-label`, and `saved-choices.tsx` puts a saved choice's name in one. The API has no request id today.
 - The composer is Lexical, a `contenteditable` element (`docs/architecture.md`, Pieces).
 
 ## 2. PostHog
@@ -108,14 +109,11 @@ As of 2 Dec 2026. This re-checks the measurement research of 2 Dec against the v
 - A replay (`POST /notifications/{id}/replay`) creates a new notification "related to the same event_id". Only delivered or failed notifications can be replayed, for up to 90 days (https://developer.paddle.com/api-reference/notifications/replay-notification).
 - The Metrics API has MRR, MRR change, active subscribers, checkout conversion, refunds, chargebacks, net revenue, and an Explore endpoint. Amounts are strings in the smallest unit. No beta label was seen (https://developer.paddle.com/api-reference/metrics/overview).
 - A subscription carries `items[]` with `price.unit_price` (`amount` as a string in minor units, `currency_code`), `quantity`, and `billing_cycle` (https://developer.paddle.com/webhooks/subscriptions/subscription-updated).
-- Paddle's approval for Builtiz is still pending (hand-over 2 Dec, item 7), and Dodo Payments is the fallback. Nothing above has been checked for Dodo.
+- These facts are Paddle's. The billing slice re-checks them for whichever payment provider it uses.
 
-## 5. Law (from the 2 Dec notes; not re-checked today)
+## 5. Law
 
-- EDPB Guidelines 2/2023: script-driven sends from the browser fall under ePrivacy Art. 5(3) even without cookies. Exemptions vary by country.
-- CNIL's Feb 2026 draft: session replay needs prior consent.
-- UK PECR as amended (statistics exception, ICO guidance 29 Apr 2026): aggregate statistics need clear information and a free way to object; recordings of individual visitors need consent.
-- Not legal advice. The privacy text changes are Chintan's to approve.
+Not re-checked in this phase. The legal reading behind the privacy text is kept in the ops records, not in this repo (`docs/public-repo.md`).
 
 ## 6. References searched (GitHub, by stars, 2 Dec 2026)
 
