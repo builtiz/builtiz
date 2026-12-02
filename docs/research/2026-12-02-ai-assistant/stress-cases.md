@@ -9,7 +9,7 @@ As of 2 Dec 2026. Each case says what happens and what the design does. "Test" m
 | The host repeats a call (Claude Code repeats once on a new connection; any client re-issues a lost request with a new id) | The same `schedule_post` arrives twice, seconds apart | Scheduling reuses `POST /api/drafts/:id/schedule`: a draft has at most one live post per social account (`posts_draft_live_idx`), and a second call answers the same post (200). `create_draft` has no such key, so `assistant_actions.request_hash` answers a repeat within 10 minutes with the stored answer | Yes, both |
 | The model calls `schedule_post` and then `post_now` for the same draft | Two different requests | Same index: the draft already has a live post on that account; the second is refused in words ("This draft is already scheduled for …. Nothing else was scheduled.") | Yes |
 | Two assistants schedule the same draft at once | Race | The draft row lock the schedule route already takes; one wins, the other gets the answer above | Yes (race) |
-| The card's Schedule is pressed twice, or pressed after the model also confirmed | Two confirmations | A confirmation is single use (a conditional update from waiting to used); the second answers the post already scheduled | Yes |
+| The card's Schedule is pressed twice, or Approve all approves the same request | Two yeses for one request | An `assistant_requests` row moves from `waiting` once (a conditional update); the second answers the post already scheduled | Yes |
 | Approve all pressed twice on a slow phone | Two batches | Each item goes through the same schedule path; the second batch answers each post already scheduled. The button is disabled while the first is on its way | Yes |
 | A post is unscheduled, then the host repeats the old `schedule_post` | The old call would schedule it again | The repeat check returns the stored answer within 10 minutes; after that it is a new request at an old revision and is refused if the draft changed. If nothing changed, it schedules again: the person asked twice. Written down as accepted | Yes |
 
@@ -18,7 +18,8 @@ As of 2 Dec 2026. Each case says what happens and what the design does. "Test" m
 | Case | Design | Test |
 |---|---|---|
 | Disconnect while a token is valid | Every tool call reads the `assistants` row; `disconnected_at` set means 401 at the next call, whatever the token says. Refresh tokens are revoked at once | Yes |
-| The person signs out everywhere or changes the password | Signs out browsers only. Assistants stay until disconnected; the password-changed email lists connected assistants with a link to Settings | Yes |
+| The person changes or resets the password | Every assistant is disconnected, as other devices are signed out today; the email says so and links to Settings | Yes |
+| The person signs out of one browser | Assistants stay; they are not browsers | Yes |
 | A social account is disconnected | Its row leaves `assistant_social_accounts` with it; waiting posts go on hold as today | Yes |
 | A new social account is connected later | Not allowed for existing assistants until ticked in Settings (never widened silently). The answer says how to allow it | Yes |
 | A refresh token is replayed (stolen) | The library revokes the whole family; the assistant must sign in again | Library, plus one test |
@@ -35,7 +36,7 @@ As of 2 Dec 2026. Each case says what happens and what the design does. "Test" m
 | The person chose "Always allow" for `schedule_post` in the host | The host prompt is not counted as the yes (question 1). The card or the host's form or the Builtiz link is |
 | The host has no MCP Apps and no elicitation (Claude Code without forms, Codex, Antigravity's command line) | Fallback of question 1: the post waits as a draft with its time, and the answer gives the Approve link. Nothing posts on the model's word alone |
 | The card does not render in a Community-listed connector | Same fallback. Checked on a real Claude chat before the card ships |
-| The person says "yes" and the model calls `confirm_post` itself | The host refuses: `confirm_post` is app-only (`visibility: ["app"]`), and the server also checks the call came with the card's single-use confirmation id |
+| The person says "yes" and the model calls `confirm_post` itself | A host with MCP Apps hides it and refuses the model's call (`visibility: ["app"]`). A host without MCP Apps ignores `visibility`, so the server lists `confirm_post` only to hosts that declare the extension. Not confirmed: that the model never sees the request id the card holds; the build checks this on each host before the card counts as a yes |
 
 ## Prompt injection
 

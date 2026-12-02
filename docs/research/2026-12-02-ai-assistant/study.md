@@ -32,12 +32,12 @@ What matters for us (reported, same changelog unless linked):
 - Default `legacy: 'stateless'` also answers 2025-era clients without sessions; `legacy: 'reject'` serves 2026-07-28 only (reported: …/docs/serving/legacy-clients.md). We keep the default: no host has been shown to speak 2026-07-28 yet (not found).
 - Resource-server helpers: `requireBearerAuth({ verifier, requiredScopes, resourceMetadataUrl, expectedResource })`, `getOAuthProtectedResourceMetadataUrl`, `requireScopes` (reported: …/docs/serving/authorization.md).
 - v1 (`@modelcontextprotocol/sdk` 1.32.2, MIT) gets fixes for at least six months after v2. About 13.9k stars, last push 30 Nov 2026 (reported).
-- Zod: no package in this repo depends on zod today (checked); zod is in the approved dependency list (the 21 Nov dependency decision), so SDK v2 brings it at ^4.2 with no clash.
+- Zod: no package in this repo depends on zod today (checked); zod is in the approved dependency list (the 19 Nov dependency decision), so SDK v2 brings it at ^4.2 with no clash.
 
 ## 3. MCP Apps (the approval card)
 
 - Stable 2026-01-26, extension `io.modelcontextprotocol/ui`; package `@modelcontextprotocol/ext-apps` 2.0.4 on `latest` (2.1.0 published an hour later but not tagged latest), peers on SDK v2 (reported: https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx). Licence: npm says MIT, the README says Apache-2.0; either fits AGPL-3.0, to be confirmed from the tarball at build.
-- A tool names a `ui://` resource in `_meta.ui`; the card's buttons call tools through the host. A tool with `visibility: ["app"]` is hidden from the model, and the host MUST refuse a model's call to it. That is the one yes the model cannot fake.
+- A tool names a `ui://` resource in `_meta.ui`; the card's buttons call tools through the host. A host MUST NOT list a tool with `visibility: ["app"]` to the model (checked: `specification/2026-01-26/apps.mdx`, lines 397 to 402). A host without MCP Apps does not know `visibility`, so the server must list such a tool only to hosts that declare the extension. Whether the model can read data the card receives is not found.
 - Without MCP Apps, the tool behaves as a plain tool and its text is what the person sees (same source).
 - Hosts with it (reported, community matrix https://modelcontextprotocol.io/extensions/client-matrix and vendor docs): Claude web and desktop, ChatGPT, VS Code (experimental, `chat.mcp.apps.enabled`), Grok Build (formerly Cursor), Antigravity's app. Without: Claude Code (terminal), Antigravity's CLI, Codex (app-server level only).
 - Claude's directory: Community listings get no "MCP App entry points or embedded sites" (reported: https://claude.com/docs/connectors/verification). Whether an app still renders for a Community-listed or custom connector inside a chat is **not found**; the build checks it on a real Claude chat before relying on it.

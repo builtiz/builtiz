@@ -9,17 +9,19 @@ As of 2 Dec 2026. One batch, asked once, through the coordinator. Each answer be
 **What the research found.**
 - Builtiz cannot see the chat. It sees only tool calls. A model can call "schedule" without asking, or after text in a draft told it to.
 - Every host lets the person turn its own "ask before this tool" prompt off ("Always allow"). Claude, ChatGPT, Codex, Grok Build, VS Code and Antigravity all have such a setting.
-- Two yeses the model cannot fake exist. Builtiz's own card (MCP Apps) has a button the model cannot press, on Claude web and desktop, ChatGPT, Grok Build, VS Code (experimental) and Antigravity's app. The host's own form (elicitation) works in Claude Code, VS Code and Grok Build.
-- Neither exists in Codex or Antigravity's command line. Claude's directory says Community listings get no app entry points; whether the card still shows in a chat is not known until tested.
+- Two yeses the model cannot fake may exist, both **not yet confirmed** for our server:
+  - Builtiz's own card (MCP Apps), with a button only the person can press. Hosts: Claude web and desktop, ChatGPT, Grok Build, VS Code (experimental), Antigravity's app. Not confirmed: that the card shows for a connector Claude lists as Community (its directory says such listings get no app entry points), and that the model cannot read the card's confirmation id.
+  - The host's own form (elicitation), in Claude Code, VS Code and Grok Build. Not confirmed: that the SDK's mode for hosts on the older protocol can ask for it. If it cannot, more people get the link below.
+- Neither exists in Codex or Antigravity's command line.
 
 **Options.**
-- **A. Card or form where the host has one; otherwise a Builtiz link.** Where neither exists, the post waits with its time, and the answer gives the one link that approves it on the phone. Pros: the promise is true everywhere, and the model alone never posts. Cons: one extra tap on Codex and the command lines. Cost: about 1.5 days.
+- **A. Card or form where the host has one; otherwise a Builtiz link.** Where neither works, the post waits with its time, and the answer gives the one link that approves it on the phone (the Approve all page). Pros: the promise is true everywhere, and the model alone never posts. Cons: one extra tap wherever the card or form fails. Cost: about 1.5 days, and one new dependency, `@modelcontextprotocol/ext-apps` (MIT or Apache-2.0), which is not on the 19 Nov list.
 - **B. The host's own prompt counts as the yes.** Mark the posting tools "destructive" so hosts ask. Pros: simplest, and what Buffer and Typefully do. Cons: "Always allow" turns it off, so the promise would not be strictly true. The cap, allowed accounts and email Undo still limit harm. Cost: 0.5 days.
 - **C. Card where possible, host prompt elsewhere.** Pros: smooth on Claude and ChatGPT. Cons: the promise depends on the person's host setting in Codex, Claude Code and VS Code, where most builders work.
 
-**Recommendation: A.** It is the only option where a model alone never posts, and the extra tap falls on people already in a terminal. What would change it: if testing shows the card does not render for an unlisted connector in Claude, A still holds, but more people see the link.
+**Recommendation: A, with the new dependency.** It is the only option where a model alone never posts. The link is built first (pull request 2), so A holds even if the card and the form both fail their tests; they only remove the extra tap. What would change it: nothing in testing breaks A; only a wish for fewer taps over a strict promise would favour B.
 
-**Confidence:** 75%.
+**Confidence:** 65% (the card and the form are not yet proven).
 
 ## 2. Which address do people paste?
 
@@ -28,6 +30,8 @@ As of 2 Dec 2026. One batch, asked once, through the coordinator. Each answer be
 **What the research found.**
 - Postiz uses `mcp.postiz.com`, Buffer `mcp.buffer.com/mcp`, Typefully `mcp.typefully.com/mcp`, and Okara `okara.ai/api/mcp`.
 - Assistants' servers call it directly (Claude from one address block). The Vercel bot challenge that answered a cloud server with 403 on 2 Dec must skip it in every option.
+
+- A self-hosted copy uses its own app address plus `/mcp` in every option.
 
 **Options.**
 - **A. `https://mcp.builtiz.com/mcp`, served by the web app as a third host.** Pros: clear, and it matches others. Later it can point straight at the API with a DNS change and no change for users. Cons: one DNS record, one Vercel domain, one firewall rule. Cost: 15 minutes of your time, half a day of build.
@@ -60,21 +64,20 @@ As of 2 Dec 2026. One batch, asked once, through the coordinator. Each answer be
 
 **Why it needs you.** It moves billing and launch.
 
-**What the research found.** The work in `handover.md`, in days with reviews:
-- Sign-in for assistants: 2.
-- Server and safety net: 2.5.
-- The yes (card, form, fallback): 1.5.
-- Approve all: 1.5.
-- Plugin and skill: 1.
-- Command-line tool: 1.
-- 6 pages with real captures: 2.
-- Records and the last review: 1.
+**What the research found.** The pull requests in `handover.md`, in days with reviews:
+1. Sign-in for assistants: 2.
+2. The server with drafts and Approve all: 3.
+3. Posting from the chat and the safety net: 3.5.
+4. Plugin and skill: 1.
+5. Command-line tool: 1.
+6. 6 pages with real captures: 2.
+Plus records and the last review: 0.5.
 
 The 2 Dec estimate did not count the sign-in base (Better Auth's provider brings 6 to 9 tables, a permission screen and Settings) or the yes.
 
 **Options.**
 - **A. Build it all before billing, in the order of pull requests in the hand-over.** About 13 days. Pros: it launches whole. Cons: billing starts about 4 days later.
-- **B. Pull requests 1 to 3 and the plugin first (about 8 days), then billing. Then Approve all, the command-line tool and the pages before launch.** Pros: the core and the safety net ship first, and billing is not delayed. Cons: the command-line tool and the pages wait until about a week before launch.
+- **B. Pull requests 1 to 4 first (about 9.5 days), then billing. Then the command-line tool and the pages before launch.** Pros: posting from the chat, Approve all and the plugin ship first, and billing starts about 3.5 days sooner than A. Cons: the command-line tool and the pages wait until the week before launch.
 - **C. Drop the command-line tool to after launch.** Saves 1 day. Cons: the plugin covers Claude Code, but Codex and Grok Build users lose a scripted path. Postiz has one.
 
 **Recommendation: B.** It protects the billing date without cutting anything you approved. What would change it: if launch is set by the assistant slice rather than billing, A.

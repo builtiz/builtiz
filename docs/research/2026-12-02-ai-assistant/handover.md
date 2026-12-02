@@ -16,7 +16,7 @@ Chintan approved these on 2 Dec 2026. Each needs its own Decision Register row b
 3. The two free tools ("see one post on every network" and the Mastodon server character-limit lookup) also run as MCP tools that need no sign-in, on the same server; account tools ask for sign-in only when used. Listed in Claude's directory as Community before launch.
 4. Assistant pages: first Claude (with Cowork), Claude Code, Codex, Grok Build (formerly Cursor; confirmed in `study.md` section 5), VS Code, Antigravity. A page shows only while it was tested in the last 90 days.
 
-Earlier decisions that still hold: MCP in v1 as one remote server inside the API, a thin layer over the API (18 Nov); the MCP SDK and the Better Auth plugins are approved dependencies (21 Nov); AI assistant is the word people see, never "agent" (`docs/ui-copy.md`).
+Earlier decisions that still hold: MCP in v1 as one remote server inside the API, a thin layer over the API (18 Nov); the MCP SDK, the Better Auth plugins and zod are approved dependencies (19 Nov); `@modelcontextprotocol/ext-apps`, for the card, is not on that list (question 1); AI assistant is the word people see, never "agent" (`docs/ui-copy.md`).
 
 ## 1. The brief
 
@@ -88,6 +88,8 @@ Every answer follows `docs/ui-copy.md`, "API and MCP answers": the first sentenc
 - **Day of the cap:** the account's calendar day in its time zone (`accounts.time_zone`), by the database clock; one post to 3 accounts counts as 1 post, as people see one post. Counted across all assistants of the account.
 - **Post now's wait** is the existing Post now (`now: true`) with 5 minutes instead of 15 seconds (`ASSISTANT_POST_NOW_MINUTES`). Nothing in the publisher, sweeper, worker or `packages/queue` changes: the post is `scheduled` with `publish_at` 5 minutes ahead, and Undo is the existing Move to drafts.
 - **The email Undo works without sign-in:** a single-use link that opens a page with one button (never a GET that changes something: mail scanners open links). Added to `OPEN_PATHS` with that reason.
+- **A password change or reset disconnects every assistant,** as it signs out the other devices today, so an assistant an intruder added does not outlive a reset. The email says so and links to Settings to connect them again.
+- **Self-hosted copies** (no `SITE_HOST`) serve the same routes on their own `APP_URL`, with no new setting; the self-host guide gets one section.
 - **Free tools** are rate-limited per caller address with a limit sized for one shared address block (Claude's), since every Claude user arrives from it.
 
 ## 2. Data and API names
@@ -101,6 +103,7 @@ Names follow `packages/db/CLAUDE.md` and "One word per idea". Glossary words: AI
 | `assistants` | One AI assistant a person allowed on an account: `id`, `account_id`, `user_id` (who allowed it), `client_id` (its sign-in client, a link to `auth_oauth_clients`), `name` (the name shown when allowed), `client_address` (the client's own address or redirect host, shown beside the name), `can_post` (false is "Drafts only"), `created_at`, `last_used_at` (to the day), `disconnected_at`. One live row per account and client (partial unique index where `disconnected_at` is null) |
 | `assistant_social_accounts` | The social accounts an assistant may post to: `assistant_id`, `social_account_id`. Reached only through its assistant (the exception rule, like `draft_social_accounts`) |
 | `assistant_actions` | Each tool call that changed something: `id`, `account_id`, `assistant_id`, `tool`, `request_hash` (the call's arguments, hashed), `draft_id`, `post_id`, `outcome` (`drafted`, `scheduled`, `posting_soon`, `refused`), `answer` (the answer sent, so a repeated call gets the same one), `created_at` (to the millisecond). Serves the cap, the repeat check and the activity list |
+| `assistant_requests` | A post an assistant asked for that waits for the person's yes: `id`, `account_id`, `assistant_id`, `draft_id`, `revision` (the words asked for), `publish_at` (empty for Post now), `post_now`, `social_account_ids`, `status` (`waiting`, `approved`, `skipped`, `expired`), `expires_at`, `created_at` (to the millisecond). The card confirms one; Approve all lists the waiting ones; approving one is a conditional update from `waiting`, so it is single use |
 | `undo_links` | A single-use Undo from an email: `id`, `account_id`, `post_id`, `token_hash`, `expires_at`, `used_at` |
 
 The sign-in library's tables, with our column names and `auth_` names (as today): `auth_oauth_clients`, `auth_oauth_access_tokens`, `auth_oauth_refresh_tokens`, `auth_oauth_consents`, `auth_jwks`, `auth_device_codes`, and `auth_oauth_client_assertions`, `auth_oauth_resources`, `auth_oauth_client_resources` only if the plugins need them at 1.7.27 (checked at build). Whether `deviceCode` can be renamed is not confirmed; if not, the build says so in its brief.
@@ -127,11 +130,11 @@ The sign-in library's tables, with our column names and `auth_` names (as today)
 | `create_draft` | `drafts` | not read-only, not destructive, not idempotent | A draft with its text, title and accounts; answers its link |
 | `update_draft` | `drafts` | not destructive | Changes a draft at the revision read |
 | `list_posts`, `get_post` | `drafts` | read-only | Scheduled, posted and failed posts |
-| `schedule_post` | `posts` | destructive, open-world | A draft at a revision, a time, accounts; held for the person's yes (question 1) |
+| `schedule_post` | `posts` | destructive, open-world | A draft at a revision, a time, accounts: writes an `assistant_requests` row and asks for the person's yes (question 1); scheduled only on that yes |
 | `post_now` | `posts` | destructive, open-world | The same, posting in 5 minutes |
 | `unschedule_post` | `posts` | not destructive | Back to drafts (the app's Unschedule) |
 | `get_approve_link` | `drafts` | read-only | The phone link to approve this assistant's waiting drafts |
-| `confirm_post` | `posts`, card only (`visibility: ["app"]`) | destructive | The card's Schedule button. The model cannot call it |
+| `confirm_post` | `posts`, card only (`visibility: ["app"]`) | destructive | The card's Schedule button, naming one `assistant_requests` row. Listed only to a host that declares the MCP Apps extension: a host without it ignores `visibility` and would show the tool to the model |
 
 No write tool sets `idempotentHint` (Claude Code would repeat it). Every tool has a `title` (Claude's directory requires it).
 
@@ -169,14 +172,18 @@ Screens: `/assistants/allow` (the permission screen, Better Auth's `consentPage`
 
 Each is its own pull request into `dev`, in this order; a later one waits for the earlier to merge.
 
-1. **Sign-in for assistants (base):** the Better Auth plugins, their tables, the metadata routes, the proxy's new routes, the permission screen, `assistants`, Settings > AI assistants with Disconnect. Live at merge: nothing a person can find; a connect works for testers.
-2. **The MCP server and the safety net:** tools, the cap, allowed accounts, Post now's 5 minutes, the email and its Undo, "Scheduled by", the repeat check, every exactly-once test.
-3. **The yes:** the approval card, the elicitation path and the fallback (question 1).
-4. **Approve all** on a phone.
-5. **The plugin and its skill** (in the public repo, question 3), and **the command-line tool**.
-6. **The 6 assistant pages** with real captures; the landing page line; the privacy and terms updates (all connected pieces, once approved).
+No tool that can post is live before the person's yes exists.
 
-Size, honestly: about 13 working days with reviews, against the 7 to 9 estimated on 2 Dec (question 4).
+| # | Pull request | Days | Live on `dev` at merge |
+|---|---|---|---|
+| 1 | **Sign-in for assistants (base):** the Better Auth plugins and tables, the metadata routes, the proxy's new routes, the permission screen, `assistants`, Settings > AI assistants with Disconnect | 2 | A tester can connect an assistant and disconnect it; it can do nothing yet |
+| 2 | **The server with drafts and Approve all:** the free tools, the read and draft tools, `assistant_requests`, `get_approve_link`, the Approve all page, "From Claude" on drafts | 3 | An assistant can draft and ask; the person approves on the phone. Nothing posts without a press in Builtiz |
+| 3 | **Posting from the chat and the safety net:** `schedule_post`, `post_now`, `unschedule_post`, the card, the form, the cap, allowed accounts, Post now's 5 minutes with its email and Undo, "Scheduled by", the repeat check, every exactly-once test | 3.5 | An assistant can schedule after the person's yes in the chat |
+| 4 | **The Claude Code plugin and its skill** (in the public repo, question 3) | 1 | Installable by anyone; the account tools still need an account |
+| 5 | **The command-line tool** | 1 | `npx builtiz login` for testers |
+| 6 | **The 6 assistant pages** with real captures, the landing page line, privacy, terms, docs (connected pieces, once approved) | 2 | Public pages name the assistants |
+
+Plus about 0.5 days for records and the last review: about 13 working days, against the 7 to 9 estimated on 2 Dec (question 4). The privacy policy update must be live before pull request 2 opens the server to anyone beyond testers.
 
 ## What is left for phase 1
 
