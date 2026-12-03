@@ -4,6 +4,14 @@ As of 27 Nov 2026 (open items moved out; the checks below are as of 19 to 22 Nov
 
 > A dated record. What is true now is in `docs/architecture.md`; what is still open is in its "Known gaps" and on the Task Board.
 
+## Secrets scan exceptions
+
+`.gitleaksignore` lists findings the `secrets` job skips. Each entry is one finding (commit, file, rule, line), never a file or a rule, and each needs a written reason here.
+
+| Finding | Why it is skipped | Added |
+| --- | --- | --- |
+| `8adf70c…:docs/research/2026-12-04-measurement/handover.md:generic-api-key:265` | A research note quoted a made-up test key (`phc_` followed by sample text) from a test file. It was never a real key. The line was reworded the next day, but the squash-merged commit stays in `dev`'s history, which cannot be rewritten on a shared branch | 3 Dec 2026, Chintan's yes |
+
 ## What was checked and found
 
 | Area | Check | Found | Done |

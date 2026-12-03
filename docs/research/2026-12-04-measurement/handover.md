@@ -262,7 +262,7 @@ The review found these must hold before recording ships:
 6. **#59's privacy text** keeps visit details "up to 1 year". The app lines sit beside it, and the deletion page gains the analytics line.
 7. **#57:** "MCP arguments stripped" becomes "never sent" (our own `assistant_tool_called`); its `assistant_actions.outcome` values are reused.
 8. **Revenue depends on billing,** which opens sign-ups, so "live before sign-ups open" still holds.
-9. **CI's `secrets` check is red for every pull request** since 22:18 UTC on 2 Dec. CI fetches every branch, and the old branch `claude/site-basics` (commit `edc7df4`) has `const KEY = 'phc_testKey123'`, which matches gitleaks' generic key rule. Deleting that branch (#59 replaces it) or changing the line clears it. Noted on #60.
+9. **CI's `secrets` check is red for every pull request** since 22:18 UTC on 2 Dec. CI fetches every branch, and the old branch `claude/site-basics` (commit `edc7df4`) has a made-up PostHog-style test key in a test file, which matches gitleaks' generic key rule. Deleting that branch (#59 replaces it) or changing the line clears it. Noted on #60.
 
 ## 8. What is left, and Chintan's hands
 
