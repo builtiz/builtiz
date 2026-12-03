@@ -328,6 +328,7 @@ The Calendar is a real capture in a 20px panel with no window frame. The sample 
 - **Do** stop all movement for a person who asked for less motion.
 
 ### Don't:
+- **Don't** use anything in "What Builtiz never looks like" (`docs/design-system.md`): it holds the full list for the app and the site, and wins over this file.
 - **Don't** use `landing`, `statement`, `promise`, `step` or `rounded-panel` inside the app.
 - **Don't** give anything but the box to type in the blue `shadow-write`.
 - **Don't** put a window frame around a capture of the app on a public page.

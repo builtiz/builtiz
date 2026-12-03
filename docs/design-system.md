@@ -1,6 +1,6 @@
 # Design system: how every screen is built
 
-As of 27 Nov 2026. Builtiz should feel like one product. That comes from one rule: **a screen is built only from the pieces below.** A screen never writes its own colors, shadows or button styles. If a screen needs something new, the piece is added here first and then used.
+As of 2 Dec 2026. Builtiz should feel like one product. That comes from one rule: **a screen is built only from the pieces below.** A screen never writes its own colors, shadows or button styles. If a screen needs something new, the piece is added here first and then used.
 
 The look is "Airy" (decided 19 Nov): a light grey canvas, white cards, one blue for the main action, and soft pastels for state. Three words: fast, calm, honest.
 
@@ -185,7 +185,7 @@ Pieces:
 | Piece | File | Use it for |
 | --- | --- | --- |
 | `BrandMark` | `brand-mark.tsx` | The name with its mark, the ink square with a "b" (the brand base brings a logo later). The sign-in screens and the public pages |
-| `SiteBar` | `site/site-bar.tsx` | The top of every public page, staying on top as the page scrolls (not `TopBar`, whose title is the page's `h1`): a `header` with `nav aria-label="Builtiz"`; the mark leads home; at the right "How it works" (from 768 px), the site's pages that exist (Pricing once it does), a quiet "Sign in" to the app (from 640 px; always in the footer), and before launch `LaunchButton`. Links are 44 px tall. No menu at any width. `scroll-padding-top` keeps a place on the page clear of it |
+| `SiteBar` | `site/site-bar.tsx` | The top of every public page, staying on top as the page scrolls (not `TopBar`, whose title is the page's `h1`): a `header` with `nav aria-label="Builtiz"`; the mark leads home; at the right "How it works" (from 768 px), the site's pages that exist (Pricing once it does), a quiet "Sign in" to the app (from 640 px; always in the footer), and before launch `LaunchButton`. Links are 44 px tall. No menu at any width, until Chintan picks a menu and footer from the wireframes (`docs/site-guide.md`, "Navigation"). `scroll-padding-top` keeps a place on the page clear of it |
 | `LaunchButton` | `site/launch-button.tsx` | Shown only while the email list is open (`emailListOpen()`, once the privacy page exists); without it the phone's bar shows "Sign in". The bar's "Email me at launch": a link to `/#early-access` that scrolls there and puts the cursor in the field. One blue button in view: blue while no `[data-main]` button is in view, `outline` while one is (an observer), a 150 ms colour change. Drawn blue by the server, so the first screen has its blue button before any code; it turns quiet only once code sees the form |
 | `Demo` | `site/demo.tsx` | The landing page's first screen: the headline's column with a plain text box (server-drawn with the sample, never filled from code, so keys typed early stay), and each network's own preview (`previewFor`, as in the app: X's shortened links and @names, Mastodon's address) with a note pill (state dot plus words, with the unit: "Bluesky · 3 characters over" rose, "LinkedIn · folds after about 210 characters" lilac, "… characters left" green) and "Soon in Builtiz" on a network not open yet (beside the note from 1024 px, under the card narrower). Dashed `input-edge` lines run from the box to each card from 1024 px, measured, and move for a moment after each change (none with reduced motion). Under a card over its limit, the advice to give that network its own words; for X with a link, first "X counts each link as 23 characters." Notes are read to screen readers once typing rests, only after the visitor typed. Rules in `lib/site-demo.ts` |
 | `EarlyAccessForm` | `site/early-access-form.tsx` | "Email me at launch": label, a 48 px field and the `hero` button (`data-main`), the consent sentence (`EARLY_ACCESS_CONSENT`) read with the field, then one line: a problem in rose (read at once) or the thanks with a green tick (read when free). A typo is answered on the page, before any call. Rules in `lib/early-access.ts` |
@@ -198,6 +198,27 @@ Pieces:
 `Button size="hero"` (48 px, 15 px semibold) came with the landing page. `cn` comes from `lib/utils.ts`, which knows our named sizes (`text-body`, `text-lead`…); imported from the `cn` package directly it reads them as colours and drops a button's size or text colour. A new size in `globals.css` goes into `lib/cn-config.ts`, then `pnpm --filter @builtiz/web cn-tables`; a test fails until both are done.
 
 Coming with the pages that use them (each added here in that pull request): `PlanCard`, `ChoiceOfTwo` (Radix `ToggleGroup`, a radio group named "Billing") and `Questions` (open, no accordion) with the pricing page (the landing page draws its questions as a plain list, which `Questions` takes over). The landing page shows the app as itself: a real capture of the Calendar in a rounded card with no window frame, and the app's own state badges on sample posts. Pieces of the app shown on a page are inert: out of the tab order, with one sentence describing each.
+
+## What Builtiz never looks like
+
+One list for the app and the site (Chintan, 2 Dec 2026: every page one product, no AI slop). These are the marks of a page made from a stock template or by a model on its defaults; a review that finds one treats it as must-fix.
+
+- **Gradients and glow:** purple or blue-to-purple gradients, gradient text, glowing borders, light leaks, noise or grain overlays.
+- **Glass:** frosted panels, blurred backdrops behind cards, see-through bars.
+- **Rows of identical icon cards:** three or six cards, each an icon, a two-word title and a line, saying nothing a sentence could not. Say it in a sentence, or show the product.
+- **Eyebrow labels:** a small capitalised word over every heading ("FEATURES", "HOW IT WORKS"). The heading says it.
+- **Numbers on things that are not steps:** 01, 02, 03 over sections or cards. Numbers only for steps a person follows in order.
+- **Emoji as icons** and icon sets mixed from several sources. Icons come from one set (`lucide-react`), only where they help find something.
+- **Motion on everything:** a fade-up as each section scrolls in, counters that count up, marquees, parallax, things that float. Motion only answers what a person did (`How Builtiz screens behave`, "Motion is small").
+- **Fake proof:** logo walls, testimonials, star ratings, user counts, "trusted by", "as seen in", or numbers that are not measured and dated. Builtiz has none, and none may be invented (`apps/web/PRODUCT.md`, "Evidence on Hand").
+- **Others' logos made into art:** mascots, 3D toys or collages built from another company's logo. A network's or an assistant's mark appears only as its own small mark, beside its name.
+- **Drawn stand-ins for the product:** a chat, a terminal or a screen drawn in HTML and shown as if real. Show a real capture, captioned as a sample.
+- **Sales pressure:** countdowns, sale banners, pop-ups, "only 3 left", a dearer plan chosen for the person.
+- **Superlatives:** "the only", "the first", "world's best", "#1". Say the checkable fact instead.
+- **Stock defaults:** the framework's default look left as is (one font for everything at one weight, grey cards on white with large shadows, a centred hero with two buttons and a screenshot in a browser frame). A known risk: Airy's `primary` (#2563EB) is Tailwind's stock blue-600, which slop checklists name; whether it changes is an open question for the brand kit.
+- **Long pages:** a page that keeps going after its job is done. A section must earn its place.
+
+The impeccable detector and the design audits check for these; `docs/site-guide.md` holds the page rules that go with them.
 
 ## Adding a piece
 
