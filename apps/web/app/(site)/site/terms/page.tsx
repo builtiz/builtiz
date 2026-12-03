@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
+import { pageMetadata } from '@/lib/site-seo';
 
 /**
  * The terms of service (builtiz.com/terms), drafted 26 Nov 2026 under the 25 Nov decisions: no personal name, the
@@ -8,11 +9,7 @@ import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
  * plans can be paid for (`FEATURES.billing`). If Paddle's review asks for the legal name, it comes from a server
  * setting, never from the repo.
  */
-export const metadata: Metadata = {
-  title: 'Terms of service',
-  description: 'The agreement between you and Builtiz: your account, your posts, the networks, payment, and ending it.',
-  alternates: { canonical: '/terms' },
-};
+export const metadata: Metadata = pageMetadata('/terms');
 
 export default function TermsPage() {
   const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;

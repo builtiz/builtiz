@@ -1,0 +1,226 @@
+/**
+ * Counting visits to the public pages (builtiz.com), as plain rules with tests (site-analytics.test.ts). Decided 2 Dec
+ * 2026 (the measurement slice, its site part): PostHog on its EU Cloud, with no cookies, nothing kept in the browser,
+ * no person profiles, no autocapture and no session replay. `components/site/site-analytics.tsx` only does what
+ * these say. The app (app.builtiz.com) loads none of this.
+ *
+ * Off until PostHog's project key is set at build (`NEXT_PUBLIC_POSTHOG_KEY`): with no key, the PostHog code is never
+ * fetched and no request leaves the page. A browser that sends Do Not Track or Global Privacy Control sends nothing.
+ *
+ * What is sent is an allowlist (`keepOnly`): the page view and the three site events below, each with only the fields
+ * in `SENT_FIELDS`. Anything else PostHog's code would add is dropped before sending, so what a person types (the
+ * demo's post, an email address) can never ride along.
+ */
+import type { PostHogConfig } from 'posthog-js';
+import { SITE_PAGES } from './site-pages';
+
+/** PostHog's EU Cloud, where the data is stored (Frankfurt). Fixed: the region is decided, not a setting. */
+export const POSTHOG_HOST = 'https://eu.i.posthog.com';
+
+/** The addresses that are counted: the site's pages, and nothing else. */
+export const SITE_PATHS: ReadonlySet<string> = new Set(['/', ...SITE_PAGES.map((page) => page.href)]);
+
+/**
+ * The three things the site counts besides page views (decided 2 Dec, the acquisition dashboard: visit, demo,
+ * launch list). None carries a property of its own.
+ */
+export const SITE_EVENTS = {
+  /** The first key typed in the demo on a page load. Never what was typed. */
+  demoTyped: 'site_demo_typed',
+  /** "Email me at launch" pressed in the bar. */
+  launchClicked: 'site_launch_clicked',
+  /** An address saved on the launch list. Never the address. */
+  launchJoined: 'site_launch_joined',
+} as const;
+
+export type SiteEvent = (typeof SITE_EVENTS)[keyof typeof SITE_EVENTS];
+
+/** The events that may leave the page: the page view and the three above. */
+export const SENT_EVENTS: ReadonlySet<string> = new Set(['$pageview', ...Object.values(SITE_EVENTS)]);
+
+/**
+ * Every field an event may carry, each named in the privacy policy and the pull request. Any other field is dropped.
+ * The page's address is cut to its path (`pagePath`) and the referrer to its host (`referrerHost`) first.
+ */
+export const SENT_FIELDS: ReadonlySet<string> = new Set([
+  // Which project and which library: PostHog needs these to accept the event.
+  'token',
+  '$lib',
+  '$lib_version',
+  // Cookieless counting: PostHog's servers swap this marker for a daily code made from the visit (no id in the browser).
+  'distinct_id',
+  '$cookieless_mode',
+  '$process_person_profile',
+  // Which page, from where.
+  '$current_url',
+  '$host',
+  '$pathname',
+  '$referrer',
+  '$referring_domain',
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  // The browser's own description of itself: PostHog's servers need it, with the IP address, to make the daily code
+  // that counts visitors without cookies, and drop a cookieless event without it. PostHog does not keep it.
+  '$raw_user_agent',
+  // The browser and screen, as general kinds.
+  '$browser',
+  '$browser_version',
+  '$os',
+  '$device_type',
+  '$screen_width',
+  '$screen_height',
+  '$viewport_width',
+  '$viewport_height',
+  '$browser_language',
+  '$timezone',
+  // When, and a number that stops one event counting twice.
+  '$time',
+  '$insert_id',
+]);
+
+/** The settings PostHog starts with. Each one is a decision: a test pins them. */
+export const POSTHOG_SETTINGS = {
+  api_host: POSTHOG_HOST,
+  // No cookies and nothing in local or session storage; visitors are counted on PostHog's servers instead.
+  cookieless_mode: 'always',
+  persistence: 'memory',
+  person_profiles: 'never',
+  // Only the page view and the three site events: no clicks, no copied text, no form fields.
+  autocapture: false,
+  rageclick: false,
+  capture_dead_clicks: false,
+  capture_heatmaps: false,
+  capture_exceptions: false,
+  capture_performance: false,
+  capture_pageview: 'history_change',
+  capture_pageleave: false,
+  // Each event goes at once: at most a page view and three events a visit, and none lost when the visitor leaves.
+  request_batching: false,
+  // Nothing else is asked of PostHog or loaded from it: no replay, surveys, flags, tours, chats or extra scripts.
+  disable_session_recording: true,
+  disable_surveys: true,
+  disable_product_tours: true,
+  disable_conversations: true,
+  disable_web_experiments: true,
+  advanced_disable_flags: true,
+  disable_external_dependency_loading: true,
+  save_referrer: false,
+} as const satisfies Partial<PostHogConfig>;
+
+/** The project key from the build's settings, or `null` when analytics is off. */
+export function analyticsKey(raw: string | undefined): string | null {
+  const key = raw?.trim() ?? '';
+  return /^phc_[A-Za-z0-9]+$/.test(key) ? key : null;
+}
+
+/** Whether the browser asks not to be tracked: Do Not Track or Global Privacy Control. */
+export function browserSaysNo(browser: { doNotTrack?: string | null; globalPrivacyControl?: boolean } | undefined): boolean {
+  if (!browser) return true;
+  return browser.doNotTrack === '1' || browser.doNotTrack === 'yes' || browser.globalPrivacyControl === true;
+}
+
+/** The address with no query or fragment, so nothing typed after a question mark is sent. */
+export function pagePath(url: unknown): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The referrer cut to its host (`https://news.example/`), or `$direct`. */
+export function referrerHost(url: unknown): string {
+  if (typeof url !== 'string') return '$direct';
+  try {
+    return `${new URL(url).origin}/`;
+  } catch {
+    return '$direct';
+  }
+}
+
+export interface OutgoingEvent {
+  event: string;
+  properties: Record<string, unknown>;
+  [other: string]: unknown;
+}
+
+/**
+ * The last step before PostHog sends an event: drops events not in `SENT_EVENTS`, keeps only `SENT_FIELDS`, and cuts
+ * the page's address and the referrer down. Returns `null` for an event that must not be sent.
+ */
+export function keepOnly<T extends OutgoingEvent>(event: T | null, pages: ReadonlySet<string> = SITE_PATHS): T | null {
+  if (!event || !SENT_EVENTS.has(event.event)) return null;
+  // Only the site's real pages are counted: an address that is not one (the not-found page) may be words someone typed.
+  const path = event.properties?.$pathname;
+  if (typeof path !== 'string' || !pages.has(path.length > 1 ? path.replace(/\/$/, '') : path)) return null;
+  const properties: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(event.properties ?? {})) {
+    if (SENT_FIELDS.has(field)) properties[field] = value;
+  }
+  if ('$current_url' in properties) properties.$current_url = pagePath(properties.$current_url);
+  if ('$referrer' in properties) properties.$referrer = referrerHost(properties.$referrer);
+  // Fields PostHog keeps beside the properties (`$set`, `$set_once`) hold person data: never sent.
+  const { $set: _set, $set_once: _setOnce, ...rest } = event;
+  return { ...rest, properties } as T;
+}
+
+/** Whether to load PostHog at all on this page load. */
+export function shouldLoad(key: string | null, browser: Parameters<typeof browserSaysNo>[0]): key is string {
+  return key !== null && !browserSaysNo(browser);
+}
+
+/** The part of PostHog's client the site uses. */
+export interface AnalyticsClient {
+  init(key: string, settings: Record<string, unknown>): unknown;
+  capture(event: string): unknown;
+}
+
+let started: Promise<AnalyticsClient | null> | null = null;
+/** Events counted before `startAnalytics` ran (a key typed before the page's code loaded), sent once it starts. */
+let waiting: SiteEvent[] = [];
+
+/**
+ * Starts counting once per page load, if `shouldLoad` says so: only then is `load` called, which fetches PostHog's
+ * code. Returns the started client, or `null` when analytics is off.
+ */
+export function startAnalytics(input: {
+  key: string | null;
+  browser: Parameters<typeof browserSaysNo>[0];
+  load: () => Promise<AnalyticsClient>;
+}): Promise<AnalyticsClient | null> {
+  if (started) return started;
+  const early = waiting;
+  waiting = [];
+  if (!shouldLoad(input.key, input.browser)) {
+    started = Promise.resolve(null);
+    return started;
+  }
+  const key = input.key;
+  started = input
+    .load()
+    .then((client) => {
+      client.init(key, { ...POSTHOG_SETTINGS, before_send: (event: OutgoingEvent | null) => keepOnly(event) });
+      for (const event of early) client.capture(event);
+      return client;
+    })
+    .catch(() => null);
+  return started;
+}
+
+/** Counts one site event, if analytics started. Never waits for it and never fails the page. */
+export function siteEvent(event: SiteEvent): void {
+  if (!started) {
+    if (!waiting.includes(event)) waiting.push(event);
+    return;
+  }
+  void started.then((client) => client?.capture(event)).catch(() => undefined);
+}
+
+/** For tests only: forget the started client. */
+export function resetAnalyticsForTests(): void {
+  started = null;
+  waiting = [];
+}

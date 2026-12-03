@@ -64,6 +64,20 @@ describe('saving an email', () => {
     expect(row!.consentText).toBe(EARLY_ACCESS_CONSENT);
   });
 
+  it('keeps the sentence an address agreed to: one already on the list keeps its own, a new one gets today\'s', async () => {
+    // The sentence shown before 3 Dec 2026, when the list promised one email only.
+    const earlier = 'Builtiz uses your email address only to email you once when it opens. To leave the list, write to hello@builtiz.com. Read the privacy policy.';
+    expect(EARLY_ACCESS_CONSENT).not.toBe(earlier);
+    expect(EARLY_ACCESS_CONSENT).toBe(
+      'Builtiz emails you when it opens, and may ask you up to 3 short questions before then. To leave the list, write to hello@builtiz.com. Read the privacy policy.',
+    );
+    await handle.db.insert(earlyAccessSignups).values({ email: 'early@example.com', consentText: earlier });
+    await send({ email: 'early@example.com' }).expect(200);
+    await send({ email: 'new@example.com' }).expect(200);
+    const kept = Object.fromEntries((await rows()).map((row) => [row.email, row.consentText]));
+    expect(kept).toEqual({ 'early@example.com': earlier, 'new@example.com': EARLY_ACCESS_CONSENT });
+  });
+
   it('answers the same for an address already on the list, and keeps one row with its first time', async () => {
     const first = await send({ email: 'maya@example.com' }).expect(200);
     const [before] = await rows();

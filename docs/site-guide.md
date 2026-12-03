@@ -18,7 +18,7 @@ Decided 2 Dec 2026 (the growth research, approved as recommended): search basics
 
 - **Try before any sign-up.** The demo and every free tool work with no account, no email and no card, and show their result at once, on the page.
 - **No pop-ups, no email walls, no countdowns, no sale banners, no chat widgets.** Nothing covers the page or moves under the reader.
-- **No cookie banner.** The site sets no cookies and keeps no person profiles. Page views are counted without cookies with PostHog (in the stack since 18 Nov; decided 2 Dec, the measurement slice): its browser code with memory-only persistence and person profiles off, autocapture off, no session replay on the site. The pull request that adds it names every field sent, and changes the privacy page in the same pull request (today it says "Builtiz uses no analytics"). If its calls go through builtiz.com, their exact address goes into `siteApiPaths` and `lib/proxy-rules.ts`, with tests. A change that needs a banner is a change to this rule, asked of Chintan first.
+- **No cookie banner.** The site sets no cookies and keeps no person profiles. Page views are counted without cookies with PostHog (in the stack since 18 Nov; decided 2 Dec, the measurement slice): its browser code in cookieless mode with memory-only persistence and person profiles off, autocapture off, no session replay on the site, and an allowlist of the events and fields sent (`lib/site-analytics.ts`; the privacy page names each). It is off until `NEXT_PUBLIC_POSTHOG_KEY` is set at build. Its calls go straight to PostHog's EU host; if they ever go through builtiz.com, their exact address goes into `siteApiPaths` and `lib/proxy-rules.ts`, with tests. A new site event is added to that allowlist and to the privacy page in one pull request. A change that needs a banner is a change to this rule, asked of Chintan first.
 - **One main button in view** (`data-main`; the bar's button turns quiet). Before launch it is "Email me at launch"; at launch, "Start free".
 - **Answers in the page.** Questions and their answers are in the server's HTML, open, with no accordion that hides text until clicked.
 - **One page, one job.** A page ends when its job is done. Long pages are cut, not given more sections.
@@ -62,13 +62,13 @@ Addresses are lowercase, words joined by hyphens, with the registry's id for a n
 
 ## Search fields, the same for every page
 
-Each template below fills these. `lib/site-seo.ts` (to build) holds the title and description of every page, so a test reads them all.
+Each template below fills these. `lib/site-seo.ts` holds the title and description of every page, so a test reads them all; a page reads its metadata from `pageMetadata`.
 
-- **Title:** the page's own words first, then ", Builtiz" (the template in `app/layout.tsx`, `'%s, Builtiz'`); about 60 characters at most, where Google's results usually cut a title. The home page's title is set whole and says "scheduler" (today: "Builtiz: write once, shaped for each network").
+- **Title:** the page's own words first, then ", Builtiz" (the template in `app/layout.tsx`, `'%s, Builtiz'`); about 60 characters at most, where Google's results usually cut a title. The home page's title is set whole and says "scheduler" ("Builtiz: the post scheduler for solo builders").
 - **Description:** one or two sentences, about 155 characters at most (where results usually cut it), true today, from the same claims as the page.
-- **Link card:** Open Graph and X card tags; the image is 1200 x 630 with the words in its centre, which crops well on X, LinkedIn, Bluesky and Mastodon (the brand kit's template; the placeholder mark until it exists).
+- **Link card:** Open Graph and X card tags; the image is 1200 x 630 with the words in its centre, which crops well on X, LinkedIn, Bluesky and Mastodon (the brand kit's template). Until the brand kit exists and Chintan has seen the card, no image tag is drawn and the X card is the small `summary` kind.
 - **Structured data:** JSON-LD in the first HTML, only for what the page shows.
-- **Sitemap and robots:** route handlers inside the site's folder, `app/(site)/site/sitemap.xml/route.ts` and `app/(site)/site/robots.txt/route.ts` (to build), since the site host rewrites every address under `/site` (`lib/site-host.ts`) and a file at the app's root would answer on app.builtiz.com instead. `hostPlan` tests cover `/sitemap.xml` and `/robots.txt` on both hosts; the app's host keeps `noindex`. The sitemap lists every page in `SITE_PAGES` and the lists below, and nothing else; a page that is not drawn is not listed. robots.txt allows search and AI bots, training bots too (decided 2 Dec), and names the sitemap. The same goes for `/changelog/rss.xml` and any generated link-card image.
+- **Sitemap and robots:** route handlers inside the site's folder, `app/(site)/site/sitemap.xml/route.ts` and `app/(site)/site/robots.txt/route.ts`, from `lib/site-crawl.ts`, since the site host rewrites every address under `/site` (`lib/site-host.ts`) and a file at the app's root would answer on app.builtiz.com instead. `hostPlan` tests cover `/sitemap.xml` and `/robots.txt` on both hosts; the app's host keeps `noindex`. The sitemap lists every page in `SITE_PAGES` and the lists below, and nothing else; a page that is not drawn is not listed. robots.txt allows search and AI bots, training bots too (decided 2 Dec), and names the sitemap. The same goes for `/changelog/rss.xml` and any generated link-card image.
 - **Internal links:** named per template; every page is reached from at least one other page and the footer, and links only to pages that exist.
 - **One canonical address** per page, on builtiz.com.
 
@@ -97,7 +97,7 @@ Each template lists its purpose, its sections in order, its data, its components
 
 **Components:** `SiteBar`, `Demo`, `PreviewCard`, `EarlyAccessForm`, `LaunchButton`, `SiteFooter`; a `NetworkCard` (to build, added to `docs/design-system.md`). It is not a row of identical icon cards ("What Builtiz never looks like"): no icon, each holds a different checkable fact and a link to a page; if a wireframe without cards is picked, the same data is drawn as rows.
 
-**Search:** title set whole, with "scheduler" in it ("Builtiz: the post scheduler for solo builders" or close); Organization and SoftwareApplication; links to every network page, the two free tools and, once shown, the assistant pages.
+**Search:** title set whole, with "scheduler" in it ("Builtiz: the post scheduler for solo builders"); Organization and SoftwareApplication (exists, `lib/site-structured-data.ts`); links to every network page, the two free tools and, once shown, the assistant pages.
 
 **Tests:** exists: `site-claims.test.ts` (no claim without its line, only live networks), `site-demo.test.ts`. To build: the names under the headline equal the live networks in site order.
 

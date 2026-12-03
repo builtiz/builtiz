@@ -2,6 +2,7 @@
 
 import { cn } from '@/lib/utils';
 import { useEffect, useState, type MouseEvent } from 'react';
+import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
 import { buttonVariants } from '@/components/ui/button';
 import { EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID } from './early-access-form';
 
@@ -30,6 +31,7 @@ export function LaunchButton() {
   }, []);
 
   const go = (event: MouseEvent<HTMLAnchorElement>) => {
+    siteEvent(SITE_EVENTS.launchClicked);
     const field = document.getElementById(EARLY_ACCESS_FIELD_ID);
     if (!field) return;
     event.preventDefault();
