@@ -1,0 +1,2 @@
+# One entry per finding, each with its reason in docs/security.md ("Secrets scan exceptions").
+8adf70c21dd0b751f624d1806215c0396ec2ad51:docs/research/2026-12-04-measurement/handover.md:generic-api-key:265
