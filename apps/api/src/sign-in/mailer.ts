@@ -47,10 +47,26 @@ export const emails = {
     subject: 'Reset your Builtiz password',
     text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
   }),
-  passwordChanged: (to: string): Email => ({
+  /** `assistants`: how many AI assistants the change disconnected. They are named in a sentence of their own only when there were any. */
+  passwordChanged: (to: string, assistants = 0): Email => ({
     to,
     subject: 'Your Builtiz password changed',
-    text: 'Your Builtiz password was changed, and Builtiz signed out your other devices.\n\nIf you did not change it, reset your password now from the sign-in screen.',
+    text: `Your Builtiz password was changed, and Builtiz signed out your other devices.${
+      assistants === 1 ? ' It also disconnected your AI assistant.' : assistants > 1 ? ` It also disconnected your ${assistants} AI assistants.` : ''
+    }\n\nIf you did not change it, reset your password now from the sign-in screen.${
+      assistants > 0 ? ' To use an assistant again, connect Builtiz again from it.' : ''
+    }`,
+  }),
+  /**
+   * A security email, like "your password changed": an AI assistant was connected to the account. The assistant's
+   * name comes from outside, so it is never in the subject (docs/ui-copy.md rule 15).
+   */
+  assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
+    to,
+    subject: 'An AI assistant was connected to your Builtiz account',
+    text: `${input.name} (${input.address}) was connected to your Builtiz account. ${
+      input.canPost ? 'It may schedule or post after you confirm in the chat.' : 'It may write drafts only.'
+    }\n\nIf this was not you, disconnect it now in Settings, then change your password:\n\n${input.settingsLink}`,
   }),
   alreadyHaveAccount: (to: string, signInLink: string): Email => ({
     to,

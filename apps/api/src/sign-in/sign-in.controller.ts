@@ -114,8 +114,8 @@ export class SignInController {
     await this.signIn.api.setPassword({ body: { newPassword: password }, headers });
     await this.signIn.api.revokeOtherSessions({ headers });
     // As for a changed or reset password: an assistant someone else connected does not outlive it.
-    await disconnectEveryAssistant(this.db, who.userId);
+    const disconnected = await disconnectEveryAssistant(this.db, who.userId);
     // Not waited for: the password is set whether or not the mail service answers.
-    if (this.config.mail) void this.mailer.send(emails.passwordChanged(who.email)).catch(() => undefined);
+    if (this.config.mail) void this.mailer.send(emails.passwordChanged(who.email, disconnected)).catch(() => undefined);
   }
 }

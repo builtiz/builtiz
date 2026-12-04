@@ -169,8 +169,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       sendResetPassword: async ({ user, url }) => send(emails.resetPassword(user.email, url)),
       onPasswordReset: async ({ user }) => {
         // As the person's other devices are signed out, so are their AI assistants.
-        await disconnectEveryAssistant(db, user.id);
-        if (withMail) send(emails.passwordChanged(user.email));
+        const disconnected = await disconnectEveryAssistant(db, user.id);
+        if (withMail) send(emails.passwordChanged(user.email, disconnected));
       },
       onExistingUserSignUp: async ({ user }) => {
         if (withMail) send(emails.alreadyHaveAccount(user.email, `${appUrl}/sign-in`));
@@ -296,8 +296,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         if (context.path === '/change-password' && !(context.context.returned instanceof Error)) {
           const user = context.context.session?.user;
           // As the person's other devices are signed out, so are their AI assistants.
-          if (user) await disconnectEveryAssistant(db, user.id);
-          if (withMail && user?.email) send(emails.passwordChanged(user.email));
+          const disconnected = user ? await disconnectEveryAssistant(db, user.id) : 0;
+          if (withMail && user?.email) send(emails.passwordChanged(user.email, disconnected));
         }
       }),
     },

@@ -8,7 +8,8 @@ import { allowAssistant, assistantClient, changeAssistant, connectedAssistant, d
 import { scopesFor } from './sign-in/assistant-sign-in.js';
 import type { SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
-import { DB, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
+import { emails, type Mailer } from './sign-in/mailer.js';
+import { DB, MAILER, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** More social accounts than any account can connect. */
@@ -64,6 +65,7 @@ export class AssistantsController {
     @Inject(DB) private readonly db: Database,
     @Inject(SIGN_IN) private readonly signIn: SignIn,
     @Inject(SIGN_IN_CONFIG) private readonly config: SignInConfig,
+    @Inject(MAILER) private readonly mailer: Mailer,
   ) {}
 
   /** The account's connected assistants, newest first. */
@@ -114,6 +116,12 @@ export class AssistantsController {
     if (allowed === 'unknown_social_account') {
       await undo();
       throw notConnected();
+    }
+    // A new connection is told to the account's owner, who may not be the one who made it. Not waited for: the
+    // assistant is connected whether or not the mail service answers.
+    if (allowed.isNew && this.config.mail) {
+      const email = emails.assistantConnected(who.email, { name: client.name, address: client.address, canPost, settingsLink: `${this.config.appUrl}/settings` });
+      void this.mailer.send(email).catch(() => undefined);
     }
     return { url };
   }
