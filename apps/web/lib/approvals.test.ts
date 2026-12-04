@@ -60,6 +60,7 @@ describe('Approve all', () => {
     expect(moreWords(1)).toBe('1 more waits. They appear here after you approve these.');
     expect(nothingReady(2, 2)).toBe('You skipped every draft. Nothing was scheduled.');
     expect(nothingReady(2, 0)).toBe('Choose a time and where each post goes first. Nothing was scheduled.');
+    expect(nothingReady(2, 1, 1)).toBe('Each draft left needs a change first. Its reason is under it. Nothing was scheduled.');
   });
 
   it('says how many were scheduled and how many need the person', () => {

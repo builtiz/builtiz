@@ -66,8 +66,9 @@ export function approveLabel(ready: number, rows: number): string {
 }
 
 /** Said when the button is pressed with nothing ready. */
-export function nothingReady(waiting: number, skipped: number): string {
+export function nothingReady(waiting: number, skipped: number, refused = 0): string {
   if (waiting > 0 && waiting === skipped) return 'You skipped every draft. Nothing was scheduled.';
+  if (refused > 0 && waiting === skipped + refused) return 'Each draft left needs a change first. Its reason is under it. Nothing was scheduled.';
   return 'Choose a time and where each post goes first. Nothing was scheduled.';
 }
 

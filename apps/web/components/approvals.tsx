@@ -33,7 +33,7 @@ import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { ensureZone, useTimeZone } from '@/lib/time-zone';
-import { say } from '@/lib/toasts';
+import { say, undoShowing } from '@/lib/toasts';
 
 const UNREACHABLE = 'Builtiz did not answer. Some posts may be scheduled. Check Scheduled before you try again.';
 /** How long the Undo of Approve all stays: as long as a post's own Undo. */
@@ -69,6 +69,10 @@ export function Approvals() {
   const heading = useRef<HTMLDivElement>(null);
   /** True once this visit approved the last row: the empty screen then says so instead of how drafts arrive. */
   const [allApproved, setAllApproved] = useState(false);
+  const allApprovedNow = useRef(false);
+  useEffect(() => {
+    allApprovedNow.current = allApproved;
+  }, [allApproved]);
   /** What was kept for this tab is read once, when the account is known: Edit and Back keep Skip and chosen times. */
   const keptRead = useRef(false);
 
@@ -122,7 +126,8 @@ export function Approvals() {
     setNow(at);
     const ready = approveItems(drafts, times, skipped, at, refused);
     if (ready.length === 0) {
-      say(nothingReady(drafts.length, drafts.filter((draft) => skipped.has(draft.id)).length), { tone: 'first' });
+      // The message of the last Approve all, with its Undo, stays: a press with nothing ready must not take that Undo away.
+      if (!undoShowing()) say(nothingReady(drafts.length, drafts.filter((draft) => skipped.has(draft.id)).length, refused.size), { tone: 'first' });
       return;
     }
     setWaiting(true);
@@ -171,6 +176,8 @@ export function Approvals() {
     if (answer.kind === 'ok') {
       const { canceled, kept } = postsBack(made, answer.value);
       say(undoneWords(canceled, kept), { tone: 'worked' });
+      // The link the keyboard may be on goes with the empty screen: the keyboard goes to the list's heading.
+      if (allApprovedNow.current) window.setTimeout(() => heading.current?.focus(), 0);
       setAllApproved(false);
       await load();
     } else if (answer.kind !== 'signed_out') {
