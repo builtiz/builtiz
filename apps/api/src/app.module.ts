@@ -15,7 +15,7 @@ import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-s
 import { readBody } from './request-body.js';
 import { AssistantsController } from './assistants.controller.js';
 import { createMcpRoutes } from './mcp-server.js';
-import { ASSISTANT_SERVER_PATHS } from './sign-in/assistant-sign-in.js';
+import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-sign-in.js';
 import { CLIENT_ADDRESS_HEADER, type SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { SignInController } from './sign-in/sign-in.controller.js';
@@ -90,7 +90,10 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     // library sends a browser that opened an assistant's sign-in link on to the permission screen only for a page load.
     const fetchMode = request.headers[FETCH_MODE_HEADER];
     if (typeof fetchMode === 'string' && /^(navigate|cors|no-cors|same-origin)$/.test(fetchMode)) request.headers['sec-fetch-mode'] = fetchMode;
-    if (ASSISTANT_SERVER_PATHS.has(request.path)) {
+    if (request.path === SIGNING_KEYS_PATH) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') return refuse(response, 405, 'This address takes only GET. Nothing was changed.');
+      delete request.headers.cookie;
+    } else if (ASSISTANT_SERVER_PATHS.has(request.path)) {
       // An assistant's own server calls these, with no browser: no `origin`, and a form body as OAuth sends it. They
       // are protected by the OAuth rules instead (PKCE, single-use codes, the token's audience). No cookie counts here,
       // so a browser's sign-in can never be turned into an assistant's token or app.

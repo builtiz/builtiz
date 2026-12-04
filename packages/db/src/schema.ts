@@ -767,6 +767,9 @@ export const authOauthRefreshTokens = pgTable(
     index('auth_oauth_refresh_tokens_session_id_idx').on(t.sessionId),
     index('auth_oauth_refresh_tokens_user_id_idx').on(t.userId),
     index('auth_oauth_refresh_tokens_authorization_code_id_idx').on(t.authorizationCodeId),
+    // The sweep deletes spent tokens by these (forgetSpentTokens).
+    index('auth_oauth_refresh_tokens_expires_at_idx').on(t.expiresAt),
+    index('auth_oauth_refresh_tokens_revoked_at_idx').on(t.revoked),
   ],
 ).enableRLS();
 
@@ -801,6 +804,7 @@ export const authOauthAccessTokens = pgTable(
     index('auth_oauth_access_tokens_user_id_idx').on(t.userId),
     index('auth_oauth_access_tokens_authorization_code_id_idx').on(t.authorizationCodeId),
     index('auth_oauth_access_tokens_refresh_token_id_idx').on(t.refreshId),
+    index('auth_oauth_access_tokens_expires_at_idx').on(t.expiresAt),
   ],
 ).enableRLS();
 

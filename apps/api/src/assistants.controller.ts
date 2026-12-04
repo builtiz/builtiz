@@ -4,7 +4,7 @@ import type { Assistant, AssistantRedirect, AssistantRequest } from '@builtiz/co
 import type { Database } from '@builtiz/db';
 import { fromNodeHeaders } from 'better-auth/node';
 import { currentAccount, signedIn } from './account.js';
-import { allowAssistant, assistantClient, changeAssistant, connectedAssistant, disconnectAssistant, listAssistants, type AssistantClient } from './assistants.js';
+import { allowAssistant, assistantClient, changeAssistant, connectedAssistant, disconnectAssistant, forgetYes, listAssistants, ownSocialAccounts, type AssistantClient } from './assistants.js';
 import { scopesFor } from './sign-in/assistant-sign-in.js';
 import type { SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
@@ -95,10 +95,21 @@ export class AssistantsController {
     const canPost = readCanPost(input.canPost, true)!;
     const socialAccountIds = readSocialAccountIds(input.socialAccountIds, true)!;
     const client = await this.clientOf(query);
+    const notConnected = () =>
+      new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
+    // Everything that can refuse is checked before the library is given the yes: once given, the app's next sign-in
+    // skips this screen.
+    if (!(await ownSocialAccounts(this.db, who.accountId, socialAccountIds))) throw notConnected();
     const url = await this.consent(request, query, true, canPost);
-    const allowed = await allowAssistant(this.db, { accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds });
+    // If Builtiz cannot keep its row now (a social account disconnected this instant, a database failure), the
+    // library's yes is taken back, so the app is asked again rather than given a token every call refuses.
+    const allowed = await allowAssistant(this.db, { accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds }).catch(async (error: unknown) => {
+      await forgetYes(this.db, who.userId, client.clientId).catch(() => undefined);
+      throw error;
+    });
     if (allowed === 'unknown_social_account') {
-      throw new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
+      await forgetYes(this.db, who.userId, client.clientId);
+      throw notConnected();
     }
     return { url };
   }
@@ -135,8 +146,10 @@ export class AssistantsController {
   /** The app a signed request names. A request whose signature or time does not hold is refused in words. */
   private async clientOf(query: string): Promise<AssistantClient> {
     if (!(await verifyOAuthQueryParams(query, this.config.secret).catch(() => false))) throw new BadRequestException(EXPIRED);
-    const clientId = new URLSearchParams(query).get('client_id');
-    const client = clientId ? await assistantClient(this.db, clientId) : undefined;
+    const params = new URLSearchParams(query);
+    const clientId = params.get('client_id');
+    const redirectUri = params.get('redirect_uri');
+    const client = clientId && redirectUri ? await assistantClient(this.db, clientId, redirectUri) : undefined;
     if (!client) throw new BadRequestException(EXPIRED);
     return client;
   }

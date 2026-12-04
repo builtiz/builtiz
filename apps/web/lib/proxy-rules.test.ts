@@ -357,6 +357,7 @@ describe('an AI assistant\'s server calls', () => {
     }
     expect(plan('POST', '/.well-known/oauth-protected-resource/mcp')).toEqual(expect.objectContaining({ kind: 'refuse', status: 405 }));
     expect(plan('GET', '/.well-known/anything-else')).toBeNull();
+    expect(plan('GET', '/api/auth/jwks')).toEqual(expect.objectContaining({ kind: 'assistant', path: '/api/auth/jwks', hasBody: false }));
   });
 
   it('passes on the token, registering and hand-back as a form or JSON, with no browser rules', () => {

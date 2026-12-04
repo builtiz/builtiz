@@ -10,7 +10,7 @@ import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
 import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.js';
 import { smtpMailer } from './sign-in/mailer.js';
-import { forgetUnallowedClients } from './assistants.js';
+import { forgetSpentTokens, forgetUnallowedClients } from './assistants.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
@@ -87,6 +87,8 @@ async function main(): Promise<void> {
     // Apps that registered themselves for an AI assistant sign-in and that nobody allowed within a day.
     const strays = await forgetUnallowedClients(db);
     if (strays > 0) console.log(`[worker] assistant apps nobody allowed, removed: ${strays}`);
+    const spent = await forgetSpentTokens(db);
+    if (spent > 0) console.log(`[worker] spent assistant tokens removed: ${spent}`);
     const reminded = (await remind?.()) ?? 0;
     if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);

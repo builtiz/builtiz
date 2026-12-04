@@ -22,13 +22,18 @@ export function scopesFor(canPost: boolean): string[] {
  */
 export const ASSISTANT_SERVER_PATHS = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke']);
 
+/** The public signing keys, read by an assistant's server with no cookie. */
+export const SIGNING_KEYS_PATH = '/api/auth/jwks';
+
 /**
- * The library's addresses Builtiz never uses, closed so there is less to attack. The permission screen's Allow and
+ * The library's addresses Builtiz never uses, closed so there is less to attack. Its public signing keys (`/jwks`)
+ * stay open: the description names them, and an app that asked for `openid` checks its id token with them.
+ * `userinfo`, `introspection` and `end_session` are still named in the description (the library cannot leave them
+ * out) and answer "not found"; no assistant uses them. The permission screen's Allow and
  * Not now go through Builtiz's own route (assistants.controller.ts), which calls the library's consent from inside
  * the API; nothing else of the library's client, consent or session tools is reachable.
  */
 export const CLOSED_ASSISTANT_PATHS = [
-  '/jwks',
   '/token',
   '/oauth2/consent',
   '/oauth2/continue',

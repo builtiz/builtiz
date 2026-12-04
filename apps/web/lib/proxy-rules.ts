@@ -307,7 +307,8 @@ const DESCRIPTIONS = new Set([
   '/.well-known/oauth-protected-resource/mcp',
   '/.well-known/oauth-authorization-server/api/auth',
   '/.well-known/openid-configuration/api/auth',
-  '/api/auth/.well-known/openid-configuration',
+  // The public keys that sign assistants' tokens.
+  '/api/auth/jwks',
 ]);
 const OAUTH_SERVER_CALLS = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke']);
 

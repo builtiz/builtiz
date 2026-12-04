@@ -191,6 +191,7 @@ CREATE INDEX "auth_oauth_access_tokens_session_id_idx" ON "auth_oauth_access_tok
 CREATE INDEX "auth_oauth_access_tokens_user_id_idx" ON "auth_oauth_access_tokens" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "auth_oauth_access_tokens_authorization_code_id_idx" ON "auth_oauth_access_tokens" USING btree ("authorization_code_id");--> statement-breakpoint
 CREATE INDEX "auth_oauth_access_tokens_refresh_token_id_idx" ON "auth_oauth_access_tokens" USING btree ("refresh_token_id");--> statement-breakpoint
+CREATE INDEX "auth_oauth_access_tokens_expires_at_idx" ON "auth_oauth_access_tokens" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "auth_oauth_client_resources_client_id_idx" ON "auth_oauth_client_resources" USING btree ("client_id");--> statement-breakpoint
 CREATE INDEX "auth_oauth_client_resources_resource_address_idx" ON "auth_oauth_client_resources" USING btree ("resource_address");--> statement-breakpoint
 CREATE INDEX "auth_oauth_clients_user_id_idx" ON "auth_oauth_clients" USING btree ("user_id");--> statement-breakpoint
@@ -200,4 +201,6 @@ CREATE INDEX "auth_oauth_consents_user_id_idx" ON "auth_oauth_consents" USING bt
 CREATE INDEX "auth_oauth_refresh_tokens_client_id_idx" ON "auth_oauth_refresh_tokens" USING btree ("client_id");--> statement-breakpoint
 CREATE INDEX "auth_oauth_refresh_tokens_session_id_idx" ON "auth_oauth_refresh_tokens" USING btree ("session_id");--> statement-breakpoint
 CREATE INDEX "auth_oauth_refresh_tokens_user_id_idx" ON "auth_oauth_refresh_tokens" USING btree ("user_id");--> statement-breakpoint
-CREATE INDEX "auth_oauth_refresh_tokens_authorization_code_id_idx" ON "auth_oauth_refresh_tokens" USING btree ("authorization_code_id");
+CREATE INDEX "auth_oauth_refresh_tokens_authorization_code_id_idx" ON "auth_oauth_refresh_tokens" USING btree ("authorization_code_id");--> statement-breakpoint
+CREATE INDEX "auth_oauth_refresh_tokens_expires_at_idx" ON "auth_oauth_refresh_tokens" USING btree ("expires_at");--> statement-breakpoint
+CREATE INDEX "auth_oauth_refresh_tokens_revoked_at_idx" ON "auth_oauth_refresh_tokens" USING btree ("revoked_at");

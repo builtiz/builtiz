@@ -35,8 +35,8 @@ export function assistantPaths(config: SignInConfig): { mcp: string; resourceMet
   return {
     mcp: mcpPath,
     resourceMetadata: ['/.well-known/oauth-protected-resource', `/.well-known/oauth-protected-resource${mcpPath}`],
-    serverMetadata: ['/.well-known/oauth-authorization-server/api/auth', '/.well-known/oauth-authorization-server', '/api/auth/.well-known/oauth-authorization-server'],
-    openIdMetadata: ['/.well-known/openid-configuration/api/auth', '/api/auth/.well-known/openid-configuration'],
+    serverMetadata: ['/.well-known/oauth-authorization-server/api/auth', '/.well-known/oauth-authorization-server'],
+    openIdMetadata: ['/.well-known/openid-configuration/api/auth'],
   };
 }
 

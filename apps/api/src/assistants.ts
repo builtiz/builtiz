@@ -71,19 +71,39 @@ export interface AssistantClient {
 
 /**
  * The app behind a sign-in request. Its name is its own claim, so the address beside it is one it cannot choose
- * freely: for an app registered by its description, the host of that description's address (its `client_id`); for
- * one that registered itself, the host its sign-in returns to.
+ * freely: for an app registered by its description, the host of that description's address (its `client_id`, whose
+ * return addresses the library keeps on that host); for one that registered itself, the host of the return address
+ * in this very request, where the code will go. Never another return address the app registered: an app could list
+ * claude.ai first and send the code elsewhere.
  */
-export async function assistantClient(db: Database, clientId: string): Promise<AssistantClient | undefined> {
+export async function assistantClient(db: Database, clientId: string, redirectUri: string): Promise<AssistantClient | undefined> {
   const [row] = await db
     .select({ clientId: authOauthClients.clientId, name: authOauthClients.name, redirectUris: authOauthClients.redirectUris, disabled: authOauthClients.disabled })
     .from(authOauthClients)
     .where(eq(authOauthClients.clientId, clientId));
   if (!row || row.disabled) return undefined;
-  const address = hostOf(row.clientId) ?? hostOf(row.redirectUris[0] ?? '') ?? '';
+  if (!row.redirectUris.includes(redirectUri)) return undefined;
+  const address = (isDescribed(row.clientId) ? hostOf(row.clientId) : undefined) ?? addressOf(redirectUri);
   // A name that reads well inside a sentence ("Allow this AI assistant to use Builtiz?").
   const name = cleanName(row.name) || address || 'this AI assistant';
   return { clientId: row.clientId, name, address };
+}
+
+/** An app registered by its published description: its id is that description's https address. */
+function isDescribed(clientId: string): boolean {
+  return clientId.startsWith('https://');
+}
+
+/** Where a return address leads, as a person can read it: a host, or an app's own scheme and name (`cursor://anysphere.cursor-mcp`). */
+function addressOf(redirectUri: string): string {
+  const host = hostOf(redirectUri);
+  if (host) return host;
+  try {
+    const url = new URL(redirectUri);
+    return `${url.protocol}//${url.host}`.replace(/\/\/$/, '');
+  } catch {
+    return redirectUri.slice(0, 100);
+  }
 }
 
 function hostOf(value: string): string | undefined {
@@ -146,7 +166,7 @@ export async function allowAssistant(
 }
 
 /** Whether every id is one of the account's social accounts that is connected or waiting to be reconnected. */
-async function ownSocialAccounts(db: Database, accountId: string, ids: string[]): Promise<boolean> {
+export async function ownSocialAccounts(db: Database, accountId: string, ids: string[]): Promise<boolean> {
   if (ids.length === 0) return true;
   if (ids.some((id) => !UUID.test(id))) return false;
   const found = await db
@@ -263,6 +283,18 @@ export async function disconnectEveryAssistant(db: Database, userId: string): Pr
   });
 }
 
+/**
+ * Takes back the library's yes for one app and person, and the tokens it gave since: run when Builtiz could not keep
+ * its own row after Allow, so the app is asked again next time instead of skipping the screen into a refusal.
+ */
+export async function forgetYes(db: Database, userId: string, clientId: string): Promise<void> {
+  await db
+    .update(authOauthRefreshTokens)
+    .set({ revoked: sql`now()` })
+    .where(and(eq(authOauthRefreshTokens.clientId, clientId), eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));
+  await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), eq(authOauthConsents.userId, userId)));
+}
+
 /** Ends the library's hold for one app on an account's people: refresh tokens revoked, the yes forgotten. */
 async function forgetSignIn(db: Database, accountId: string, clientId: string): Promise<void> {
   const people = db.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, accountId));
@@ -271,6 +303,21 @@ async function forgetSignIn(db: Database, accountId: string, clientId: string): 
     .set({ revoked: sql`now()` })
     .where(and(eq(authOauthRefreshTokens.clientId, clientId), inArray(authOauthRefreshTokens.userId, people), isNull(authOauthRefreshTokens.revoked)));
   await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), inArray(authOauthConsents.userId, people)));
+}
+
+/**
+ * Deletes the library's rows that can no longer do anything: refresh tokens a day past their end or their
+ * revocation, access tokens past their end, and used client proofs past theirs. Without this, an assistant that
+ * refreshes every 15 minutes adds about 96 rows a day. Answers how many went.
+ */
+export async function forgetSpentTokens(db: Database): Promise<number> {
+  const access = await db.execute(sql`delete from auth_oauth_access_tokens where expires_at < now() - interval '1 day'`);
+  const refresh = await db.execute(
+    sql`delete from auth_oauth_refresh_tokens r where (r.expires_at < now() - interval '1 day' or r.revoked_at < now() - interval '1 day')
+        and not exists (select 1 from auth_oauth_access_tokens a where a.refresh_token_id = r.id)`,
+  );
+  const proofs = await db.execute(sql`delete from auth_oauth_client_assertions where expires_at < now()`);
+  return (access.rowCount ?? 0) + (refresh.rowCount ?? 0) + (proofs.rowCount ?? 0);
 }
 
 /**

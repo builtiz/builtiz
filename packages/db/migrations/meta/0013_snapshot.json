@@ -1,5 +1,5 @@
 {
-  "id": "975af9fe-f693-403e-b6cd-538988eafb2f",
+  "id": "7ba18f76-e491-4867-bb38-9d14f8a6740c",
   "prevId": "6c6b4032-e6fd-4f73-a2dc-8c62687bc0f9",
   "version": "7",
   "dialect": "postgresql",
@@ -477,6 +477,21 @@
           "columns": [
             {
               "expression": "refresh_token_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "auth_oauth_access_tokens_expires_at_idx": {
+          "name": "auth_oauth_access_tokens_expires_at_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1264,6 +1279,36 @@
           "columns": [
             {
               "expression": "authorization_code_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "auth_oauth_refresh_tokens_expires_at_idx": {
+          "name": "auth_oauth_refresh_tokens_expires_at_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "auth_oauth_refresh_tokens_revoked_at_idx": {
+          "name": "auth_oauth_refresh_tokens_revoked_at_idx",
+          "columns": [
+            {
+              "expression": "revoked_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
