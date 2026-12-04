@@ -85,8 +85,9 @@ export async function assistantClient(db: Database, clientId: string, redirectUr
   if (!row || row.disabled) return undefined;
   const address = addressOf(redirectUri);
   if (address === undefined) return 'unsafe_return';
-  // The app's own name, unless it could pass for something else; then its address, or a plain name.
-  const own = cleanName(row.name);
+  // The app's own name, unless it could pass for something else; then its address, or a plain name. Claude Code
+  // names an app after the name the person gave the server ("Claude Code (builtiz)"): that closing part is dropped.
+  const own = cleanName(row.name).replace(/\s*\(\s*builtiz\s*\)\s*$/i, '');
   const name = (own && trustworthyName(own) ? own : '') || (address.startsWith('an app ') ? '' : address) || 'this AI assistant';
   return { clientId: row.clientId, name, address };
 }
@@ -99,7 +100,7 @@ export async function assistantClient(db: Database, clientId: string, redirectUr
  *   - The private-use form of RFC 8252 (a reverse-domain scheme with no host, `com.example.app:/callback`).
  *   - A few apps' own schemes with a host, by name (`APP_SCHEMES`: Cursor's `cursor://anysphere.cursor-mcp/…`).
  */
-function addressOf(redirectUri: string): string | undefined {
+export function addressOf(redirectUri: string): string | undefined {
   const host = hostOf(redirectUri);
   if (host) return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host) ? ON_THIS_COMPUTER : host;
   let url: URL;
@@ -110,12 +111,36 @@ function addressOf(redirectUri: string): string | undefined {
   }
   const scheme = url.protocol.replace(/:$/, '').toLowerCase();
   const privateUse = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/.test(scheme) && scheme.length <= 100 && url.host === '' && !redirectUri.slice(scheme.length + 1).startsWith('//');
-  if (!privateUse && !APP_SCHEMES.has(scheme)) return undefined;
+  const named = APP_SCHEMES.get(scheme);
+  if (!privateUse && !(named && url.host === named)) return undefined;
   return `an app on this computer that opens ${scheme}: links`;
 }
 
-/** Apps' own schemes that carry a host, allowed by name after checking what each opens. */
-const APP_SCHEMES = new Set(['cursor']);
+/** Apps' own schemes that carry a host, allowed by name with the one host checked for each (Cursor's sign-in return). */
+const APP_SCHEMES = new Map([['cursor', 'anysphere.cursor-mcp']]);
+
+/**
+ * Whether one app's return addresses all read as the same place, each one Builtiz sends codes to. The library skips
+ * the permission screen for an app already allowed, so an app must not show "an app on this computer" and later
+ * take its code at another computer: one place per app, checked at registration and at every sign-in.
+ */
+export function onePlace(redirectUris: readonly string[]): boolean {
+  const places = redirectUris.map(addressOf);
+  return places.length > 0 && places.every((place) => place !== undefined) && new Set(places).size === 1;
+}
+
+/**
+ * Whether an app already connected on this person's account is signing in again through the place the person saw
+ * and allowed. When it is not, the permission screen must show again (`prompt=consent`).
+ */
+export async function samePlaceAsAllowed(db: Database, userId: string, clientId: string, redirectUri: string): Promise<boolean> {
+  const [live] = await db
+    .select({ address: assistants.clientAddress })
+    .from(assistants)
+    .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
+    .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
+  return !live || live.address === addressOf(redirectUri);
+}
 
 /** The address of an app on the person's computer, as the permission screen and Settings say it. */
 export const ON_THIS_COMPUTER = 'an app on this computer';
@@ -130,28 +155,59 @@ function hostOf(value: string): string | undefined {
   }
 }
 
+/** Latin letters outside ASCII that accents do not explain, read as the ASCII letter they pass for. */
+const LATIN_FOLD: Record<string, string> = { ł: 'l', ƚ: 'l', ǀ: 'l', ı: 'i', ɨ: 'i', ø: 'o', đ: 'd', ð: 'd', ß: 'ss', æ: 'ae', œ: 'oe', þ: 'th', ƀ: 'b', ŧ: 't', ʉ: 'u', ƶ: 'z', ħ: 'h' };
+/** Cyrillic and Greek letters that pass for Latin ones. */
+const SCRIPT_FOLD: Record<string, string> = { а: 'a', в: 'b', е: 'e', з: 'z', і: 'i', ї: 'i', ј: 'j', к: 'k', л: 'l', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', у: 'y', х: 'x', ь: 'b', β: 'b', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p', τ: 't', υ: 'u', χ: 'x', ζ: 'z' };
+/** Scripts a name may be written in, alone; Han and the two kana count as one, as Japanese mixes them. */
+const SCRIPTS: Array<[string, RegExp]> = [
+  ['latin', /\p{Script=Latin}/u],
+  ['cyrillic', /\p{Script=Cyrillic}/u],
+  ['greek', /\p{Script=Greek}/u],
+  ['cjk', /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/u],
+  ['hangul', /\p{Script=Hangul}/u],
+  ['arabic', /\p{Script=Arabic}/u],
+  ['hebrew', /\p{Script=Hebrew}/u],
+  ['devanagari', /\p{Script=Devanagari}/u],
+  ['thai', /\p{Script=Thai}/u],
+];
+
 /**
- * Whether an app's name can be shown as it is. Not when it could pass for Builtiz (in any width or look-alike
- * letters, so it is compared after NFKC and with the common Cyrillic and Greek look-alikes folded), when it mixes
- * scripts, or when it holds what looks like an address or the " · " the screens put between a name and its address.
+ * Whether an app's name can be shown as it is. It must be made only of letters of one allowed script (Latin read
+ * through accents and `LATIN_FOLD`), ASCII digits, spaces and plain ASCII punctuation; it must not read as Builtiz
+ * once look-alikes are folded; and it must not hold an address or the " · " the screens put between a name and its
+ * address. Anything else falls back to the address, which is always shown beside the name.
  */
 export function trustworthyName(raw: string): boolean {
   const name = [...raw].slice(0, 200).join('');
   const plain = name.normalize('NFKC');
-  // Letters as they read once accents are dropped. Shown only when that is plain ASCII, or when every letter is of
-  // one script other than Latin: Latin look-alikes outside ASCII (Ƀ, ł, ǀ, small capitals) are where a fake hides.
   const stripped = plain.normalize('NFKD').replace(/\p{M}/gu, '');
-  const letters = [...stripped].filter((c) => /\p{L}/u.test(c));
-  const ascii = letters.every((c) => /[A-Za-z]/.test(c));
-  const scripts = new Set(letters.map((c) => (/\p{Script=Latin}/u.test(c) ? 'Latin' : /\p{Script=Cyrillic}/u.test(c) ? 'Cyrillic' : /\p{Script=Greek}/u.test(c) ? 'Greek' : /\p{Script=Han}/u.test(c) ? 'Han' : 'other')));
-  if (!ascii && (scripts.size > 1 || scripts.has('Latin') || scripts.has('Cyrillic') || scripts.has('Greek'))) return false;
-  // Never Builtiz itself, however spaced, with digits or bars for letters. Claude Code names an app after the name
-  // the person gave the server, so a closing "(builtiz)" is the person's own word and is allowed.
-  const own = stripped.replace(/\s*\(\s*builtiz\s*\)\s*$/i, '');
-  const folded = own.toLowerCase().replace(/[1|!]/g, 'i').replace(/0/g, 'o').replace(/[^a-z]/g, '');
-  if (/bu[il][il]t[il]z/.test(folded)) return false;
+  const scripts = new Set<string>();
+  let read = '';
+  for (const c of stripped) {
+    if (/[A-Za-z0-9 '\-_.,:;()&+/!?#]/.test(c)) {
+      if (/[A-Za-z]/.test(c)) scripts.add('latin');
+      read += c.toLowerCase();
+      continue;
+    }
+    const lower = c.toLowerCase();
+    if (LATIN_FOLD[lower]) {
+      scripts.add('latin');
+      read += LATIN_FOLD[lower];
+      continue;
+    }
+    const script = SCRIPTS.find(([, test]) => test.test(c))?.[0];
+    // A symbol, another script's digit, or a script not on the list: not shown.
+    if (!script || script === 'latin') return false;
+    scripts.add(script);
+    read += SCRIPT_FOLD[lower] ?? '';
+  }
+  if (scripts.size > 1) return false;
+  // Never Builtiz, however spaced, with digits or marks for letters.
+  const letters = read.replace(/[1|!]/g, 'i').replace(/0/g, 'o').replace(/^8/, 'b').replace(/[^a-z]/g, '');
+  if (/bu[il][il]t[il]z/.test(letters)) return false;
   // Anything shaped like an address, or like the "name · address" the screens print.
-  if (/:\/\/|@|[·•‧∙⋅・･|]|on this computer|localhost|\d+\.\d+\.\d+\.\d+/i.test(plain)) return false;
+  if (/:\/\/|@|on this computer|localhost|\d+\.\d+\.\d+\.\d+/i.test(plain)) return false;
   if (/[\p{L}\p{N}-]{1,64}[.\u3002\uff0e\uff61\u2024](ai|com|net|org|io|dev|app|co|so|sh|xyz|me|example|test)\b/iu.test(plain)) return false;
   return true;
 }

@@ -19,9 +19,9 @@ import {
   type Database,
 } from '@builtiz/db';
 import { betterAuth } from 'better-auth';
-import { createAuthMiddleware } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { jwt } from 'better-auth/plugins';
-import { disconnectEveryAssistant } from '../assistants.js';
+import { addressOf, disconnectEveryAssistant, onePlace, samePlaceAsAllowed } from '../assistants.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS } from './assistant-sign-in.js';
 import { ensureAccountFor } from './accounts.js';
 import type { SignInConfig } from './config.js';
@@ -257,6 +257,29 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         const body = (context.body ?? {}) as Record<string, unknown>;
         // Changing a password always signs out the other devices, whatever the caller asked for.
         if (context.path === '/change-password') return { context: { body: { ...body, revokeOtherSessions: true } } };
+        // An app that registers itself names one place its codes go: a web host, this computer, or its own link in a
+        // form that stays here (assistants.ts `onePlace`). Several places would let a screen that showed one hand the
+        // code to another, since an allowed app's next sign-in skips the screen.
+        if (context.path === '/oauth2/register') {
+          const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.filter((uri): uri is string => typeof uri === 'string') : [];
+          if (!onePlace(uris)) {
+            throw new APIError('BAD_REQUEST', { error: 'invalid_redirect_uri', error_description: 'Builtiz takes return addresses in one place only: one web host, this computer, or one app link.' });
+          }
+        }
+        // Each sign-in of an app goes back only to a place Builtiz sends codes to, and, for an app already allowed,
+        // to the place the person saw: else the permission screen shows again.
+        if (context.path === '/oauth2/authorize') {
+          const query = (context.query ?? {}) as Record<string, unknown>;
+          const redirect = typeof query.redirect_uri === 'string' ? query.redirect_uri : undefined;
+          const clientId = typeof query.client_id === 'string' ? query.client_id : undefined;
+          if (redirect && addressOf(redirect) === undefined) {
+            throw new APIError('BAD_REQUEST', { error: 'invalid_request', error_description: "Builtiz doesn't send a sign-in to this address." });
+          }
+          if (redirect && clientId) {
+            const session = await getSessionFromCtx(context).catch(() => null);
+            if (session && !(await samePlaceAsAllowed(db, session.user.id, clientId, redirect))) return { context: { query: { ...query, prompt: 'consent' } } };
+          }
+        }
         // Where an emailed link leads is ours to say, never the caller's: a stranger must not be able to send a
         // real Builtiz email whose link opens anywhere they choose.
         if (context.path === '/request-password-reset') return { context: { body: { ...body, redirectTo: `${appUrl}/new-password` } } };

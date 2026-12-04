@@ -155,7 +155,7 @@ export class AssistantsController {
     const redirectUri = params.get('redirect_uri');
     const client = clientId && redirectUri ? await assistantClient(this.db, clientId, redirectUri) : undefined;
     if (client === 'unsafe_return') {
-      throw new BadRequestException("Builtiz doesn't send a sign-in to the address this AI assistant gave, so nothing was connected. Ask the assistant's makers to use a web address.");
+      throw new BadRequestException("Builtiz doesn't send a sign-in to the address this AI assistant gave, so nothing was connected. Its makers can use a web address or one on this computer.");
     }
     if (!client) throw new BadRequestException(EXPIRED);
     return client;
