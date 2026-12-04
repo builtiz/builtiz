@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SITE_PAGES } from './site-claims';
-import { APP_ROUTES, hostPlan, readSiteSettings, siteApiPaths, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
+import { APP_ROUTES, SERVER_ROUTES, hostPlan, readSiteSettings, siteApiPaths, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
 
 const SITE = { siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' };
 
@@ -193,7 +193,7 @@ function topLevelRoutes(dir: string): string[] {
 
 describe('the app routes the site host sends away', () => {
   const app = fileURLToPath(new URL('../app', import.meta.url));
-  const routes = topLevelRoutes(app).filter((name) => name !== 'api' && name !== SITE_PREFIX.slice(1));
+  const routes = topLevelRoutes(app).filter((name) => name !== 'api' && name !== SITE_PREFIX.slice(1) && !(SERVER_ROUTES as readonly string[]).includes(name));
 
   it('name every top-level route of the app, so a new one never shows on the site host', () => {
     expect(routes.length).toBeGreaterThan(5);

@@ -131,6 +131,28 @@ describe('connecting an assistant', () => {
     expect(list.body[0].lastUsedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
+  it('sends a signed-out person to the permission screen, which works once they sign in', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+    const opened = await api.browser().get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const screen = new URL(opened.headers.location as string, api.config.appUrl);
+    expect(screen.pathname).toBe('/assistants/allow');
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: screen.search.slice(1), canPost: true, socialAccountIds: [] }).expect(200);
+    const code = new URL(allowed.body.url).searchParams.get('code')!;
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
+  });
+
+  it('sends a browser on to the permission screen, though the proxy\'s own fetch says `cors`', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { challenge } = pkce();
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'drafts', resource: TEST_MCP_URL });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).set('sec-fetch-mode', 'cors').set('x-builtiz-fetch-mode', 'navigate').expect(302);
+    expect(new URL(opened.headers.location as string).pathname).toBe('/assistants/allow');
+  });
+
   it('gives a "Drafts only" assistant no posting scope', async () => {
     const ada = await api.person();
     const { scope } = await connect(ada, { canPost: false });

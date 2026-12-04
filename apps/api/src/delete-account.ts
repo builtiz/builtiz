@@ -183,6 +183,8 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from social_account_secrets s join social_accounts a on a.id = s.social_account_id where a.account_id = ${accountId}) as social_account_secrets,
         (select count(*) from connect_starts where account_id = ${accountId}) as connect_starts,
         (select count(*) from saved_choices where account_id = ${accountId}) as saved_choices,
+        (select count(*) from assistants where account_id = ${accountId}) as assistants,
+        (select count(*) from assistant_social_accounts x join assistants a on a.id = x.assistant_id where a.account_id = ${accountId}) as assistant_social_accounts,
         (select count(*) from memberships where account_id = ${accountId}) as memberships`);
     for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
   }
@@ -195,7 +197,10 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
     const counts = await tx.execute<Record<string, string>>(sql`
       select
         (select count(*) from auth_sessions where user_id in (${ids})) as auth_sessions,
-        (select count(*) from auth_sign_in_methods where user_id in (${ids})) as auth_sign_in_methods`);
+        (select count(*) from auth_sign_in_methods where user_id in (${ids})) as auth_sign_in_methods,
+        (select count(*) from auth_oauth_refresh_tokens where user_id in (${ids})) as auth_oauth_refresh_tokens,
+        (select count(*) from auth_oauth_access_tokens where user_id in (${ids})) as auth_oauth_access_tokens,
+        (select count(*) from auth_oauth_consents where user_id in (${ids})) as auth_oauth_consents`);
     for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
     // A waiting password-reset link keeps whose it is as the person's id (its purpose is stored hashed).
     count(removed, 'auth_one_time_codes', await tx.execute(sql`delete from auth_one_time_codes where value in (${sql.join(userIds.map((id) => sql`${id}`), sql`, `)})`));

@@ -19,6 +19,7 @@ export const SITE_PREFIX = '/site';
  */
 export const APP_ROUTES = [
   'approvals',
+  'assistants',
   'calendar',
   'check-email',
   'create-account',
@@ -33,6 +34,12 @@ export const APP_ROUTES = [
 ] as const;
 
 const APP_ROUTE_SET: ReadonlySet<string> = new Set(APP_ROUTES);
+
+/**
+ * Top-level addresses that are not pages: what an AI assistant's own server calls (`lib/assistant-forward.ts`). They
+ * answer on the app's host; on the site host they are not found, like any address the site does not have.
+ */
+export const SERVER_ROUTES = ['mcp', '.well-known'] as const;
 
 /**
  * The calls the site's own pages make to the API, passed on to the web app's proxy on the site host, by their exact

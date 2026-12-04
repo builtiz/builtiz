@@ -58,6 +58,8 @@ export class AppModule {
 
 /** The largest body the sign-in routes take, the same as every other route. */
 const BODY_LIMIT_BYTES = 100_000;
+/** The header in which the web app's proxy names how the browser made the call (its `sec-fetch-mode`). */
+const FETCH_MODE_HEADER = 'x-builtiz-fetch-mode';
 
 /** Builds the HTTP app. Shared by main.ts and the tests. */
 export async function createApp(deps: AppDeps): Promise<INestApplication> {
@@ -84,6 +86,10 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     }
     if (!request.path.startsWith('/api/auth/')) return next();
     if (secrets.length > 0 && !hasProxySecret(secrets, request.headers)) return refuse(response, 403, NOT_THROUGH_THE_APP);
+    // How the browser made the call, as the web app's proxy saw it: the proxy's own fetch always says `cors`. The
+    // library sends a browser that opened an assistant's sign-in link on to the permission screen only for a page load.
+    const fetchMode = request.headers[FETCH_MODE_HEADER];
+    if (typeof fetchMode === 'string' && /^(navigate|cors|no-cors|same-origin)$/.test(fetchMode)) request.headers['sec-fetch-mode'] = fetchMode;
     if (ASSISTANT_SERVER_PATHS.has(request.path)) {
       // An assistant's own server calls these, with no browser: no `origin`, and a form body as OAuth sends it. They
       // are protected by the OAuth rules instead (PKCE, single-use codes, the token's audience). No cookie counts here,

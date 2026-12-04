@@ -115,7 +115,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // the `assistants` row is read on every call (assistants.ts).
       mcp({
         resource: config.mcpUrl,
-        loginPage: `${appUrl}/sign-in`,
+        // One screen for both: a signed-out person is sent from it to sign-in and back to it (the web app's
+        // signed-out rule), with the signed request still in its address.
+        loginPage: `${appUrl}/assistants/allow`,
         consentPage: `${appUrl}/assistants/allow`,
         scopes: [...ASSISTANT_SCOPES],
         // Apps that register themselves get every scope offered; the person narrows it on the permission screen.

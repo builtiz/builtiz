@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { SettingsAssistants } from '@/components/settings-assistants';
 import { SettingsSecurity } from '@/components/settings-security';
 import { SettingsTimeZone } from '@/components/settings-time-zone';
 import { TopBar } from '@/components/top-bar';
@@ -11,6 +12,7 @@ export default function SettingsPage() {
       <TopBar title="Settings" />
       <SettingsTimeZone />
       <SettingsSecurity />
+      <SettingsAssistants />
     </>
   );
 }

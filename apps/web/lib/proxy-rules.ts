@@ -17,6 +17,9 @@ const WORD = /^[A-Za-z0-9_-]{1,512}$/;
 export const CLIENT_HEADER = 'x-builtiz-client';
 export const CLIENT_HEADER_VALUE = 'web';
 
+/** How the browser made a call (`sec-fetch-mode`), passed on by the proxy in a header of its own (app/api route). */
+export const FETCH_MODE_HEADER = 'x-builtiz-fetch-mode';
+
 export type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 /**
@@ -45,7 +48,7 @@ export interface Call {
 
 export type Plan =
   | { kind: 'refuse'; status: number; message: string }
-  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'all' };
+  | { kind: 'forward'; path: string; hasBody: boolean; search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'all' };
 
 /**
  * The parts of the address a list passes on. The drafts list takes search words and a page mark; the posts list
@@ -58,11 +61,14 @@ export const SEARCH_NAMES = {
   'connect-return': ['code', 'state', 'error'],
   // A link preview: the one address it is asked for.
   'link-preview': ['url'],
+  // The permission screen: the assistant's signed request to connect, as one value.
+  'assistant-request': ['request'],
 } as const;
 
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
 const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this draft. It may have been deleted." };
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
+const ASSISTANT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this AI assistant. It may already be disconnected." };
 const SAVED_CHOICE_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this saved choice. It may have been deleted." };
 const SOCIAL_ACCOUNT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this social account. Nothing was changed." };
 /** The networks a social account can be connected on with a form here (an app password), from their rules. */
@@ -97,7 +103,8 @@ const SIGN_IN_POSTS = new Set([
 ]);
 // Not passed on: the library's lists of signed-in devices. They answer each device's cookie value, which a page's
 // scripts must never hold. The signed-in devices screen gets its own route, without those values.
-const SIGN_IN_GETS = new Set(['list-accounts', 'verify-email']);
+// `oauth2/authorize` is where an AI assistant sends the person's browser to connect it (docs/architecture.md, "AI assistants").
+const SIGN_IN_GETS = new Set(['list-accounts', 'verify-email', 'oauth2/authorize']);
 
 /** Which API address a call may reach, if any. */
 function route(method: string, path: string[], emailList: boolean): Plan {
@@ -159,6 +166,23 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (action === undefined) return method === 'DELETE' ? { kind: 'forward', path: `/api/social-accounts/${first}`, hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     if (action === 'test-network-posts' && method === 'POST') return { kind: 'forward', path: `/api/social-accounts/${first}/test-network-posts`, hasBody: true, search: 'none' };
     return SOCIAL_ACCOUNT_NOT_FOUND;
+  }
+  if (area === 'assistants') {
+    const [id, ...more] = rest;
+    if (more.length > 0) return ASSISTANT_NOT_FOUND;
+    // Settings > AI assistants: the list, then one assistant by its id (what it may do, or Disconnect).
+    if (id === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/assistants', hasBody: false, search: 'none' } : ASSISTANT_NOT_FOUND;
+    // The permission screen: what is asking (with its signed request), then Allow or Not now.
+    if (id === 'allow') {
+      if (method === 'GET') return { kind: 'forward', path: '/api/assistants/allow', hasBody: false, search: 'assistant-request' };
+      if (method === 'POST') return { kind: 'forward', path: '/api/assistants/allow', hasBody: true, search: 'none' };
+      return ASSISTANT_NOT_FOUND;
+    }
+    if (id === 'deny') return method === 'POST' ? { kind: 'forward', path: '/api/assistants/deny', hasBody: true, search: 'none' } : ASSISTANT_NOT_FOUND;
+    if (!UUID.test(id)) return ASSISTANT_NOT_FOUND;
+    if (method === 'PATCH') return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: true, search: 'none' };
+    if (method === 'DELETE') return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: false, search: 'none' };
+    return ASSISTANT_NOT_FOUND;
   }
   if (area === 'saved-choices') {
     const [id, ...more] = rest;
@@ -254,4 +278,65 @@ export function clientAddress(forwardedFor: string | null, trustedHops: number):
 /** Only JSON answers are passed back to the browser, so nothing the API or its libraries answer can run as a page on this site. */
 export function isJson(contentType: string | null): boolean {
   return /^application\/json\b/i.test(contentType ?? '');
+}
+
+/**
+ * The calls an AI assistant's own server makes (docs/architecture.md, "AI assistants"): the MCP server, the
+ * descriptions it reads before signing in, and the sign-in's token, registration and hand-back. No browser makes
+ * these, so none of the browser's rules apply (no `origin`, no page header, a form body for OAuth), and the proxy
+ * passes on no cookie: a browser's sign-in never counts here. They are protected by the assistant's token, PKCE
+ * and the token's audience instead.
+ */
+export type AssistantPlan =
+  | { kind: 'refuse'; status: number; message: string }
+  | {
+      kind: 'assistant';
+      path: string;
+      hasBody: boolean;
+      /** The caller's headers passed on, by name. */
+      passOn: readonly string[];
+      /** What may come back: JSON only, or for the MCP server also its event stream. */
+      answers: 'json' | 'mcp';
+    };
+
+/** The MCP server's own headers (MCP 2026-07-28 and 2025), and the assistant's token. */
+const MCP_HEADERS = ['authorization', 'accept', 'mcp-protocol-version', 'mcp-method', 'mcp-name', 'mcp-session-id', 'user-agent'] as const;
+const OAUTH_HEADERS = ['authorization', 'accept', 'user-agent'] as const;
+const DESCRIPTIONS = new Set([
+  '/.well-known/oauth-protected-resource',
+  '/.well-known/oauth-protected-resource/mcp',
+  '/.well-known/oauth-authorization-server/api/auth',
+  '/.well-known/openid-configuration/api/auth',
+  '/api/auth/.well-known/openid-configuration',
+]);
+const OAUTH_SERVER_CALLS = new Set(['/api/auth/oauth2/token', '/api/auth/oauth2/register', '/api/auth/oauth2/revoke']);
+
+const READ_ONLY = (path: string): AssistantPlan => ({ kind: 'refuse', status: 405, message: `This address takes only ${path === '/mcp' ? 'POST' : 'GET'}. Nothing was changed.` });
+
+/** Which assistant call a request is, if any. `null`: not one of them (the browser's rules apply). */
+export function planAssistantCall(input: { method: string; pathname: string; contentType: string | null }): AssistantPlan | null {
+  const { method, pathname, contentType } = input;
+  if (pathname === '/mcp') {
+    if (method !== 'POST') return READ_ONLY(pathname);
+    if (!/^application\/json\b/i.test(contentType ?? '')) return NOT_JSON as AssistantPlan;
+    return { kind: 'assistant', path: '/mcp', hasBody: true, passOn: MCP_HEADERS, answers: 'mcp' };
+  }
+  if (DESCRIPTIONS.has(pathname)) {
+    if (method !== 'GET' && method !== 'HEAD') return READ_ONLY(pathname);
+    return { kind: 'assistant', path: pathname, hasBody: false, passOn: ['accept'], answers: 'json' };
+  }
+  if (OAUTH_SERVER_CALLS.has(pathname)) {
+    if (method !== 'POST') return { kind: 'refuse', status: 405, message: 'This address takes only POST. Nothing was changed.' };
+    // OAuth sends a form; registering sends JSON.
+    if (!/^(application\/x-www-form-urlencoded|application\/json)\b/i.test(contentType ?? '')) {
+      return { kind: 'refuse', status: 415, message: 'Builtiz reads only a form or JSON here, so nothing was changed.' };
+    }
+    return { kind: 'assistant', path: pathname, hasBody: true, passOn: OAUTH_HEADERS, answers: 'json' };
+  }
+  return null;
+}
+
+/** Whether an assistant call's answer may be passed back: JSON, or the MCP server's event stream. */
+export function isAssistantAnswer(contentType: string | null, answers: 'json' | 'mcp'): boolean {
+  return isJson(contentType) || (answers === 'mcp' && /^text\/event-stream\b/i.test(contentType ?? ''));
 }

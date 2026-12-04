@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { clientAddress, isJson, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES, type Call } from './proxy-rules';
+import { clientAddress, isAssistantAnswer, isJson, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -333,5 +333,65 @@ describe('the LinkedIn sign-in round trip', () => {
   it('passes on the answer to "did it reach the network?"', () => {
     expect(forwarded('POST', `posts/${ID}/settle`)).toBe(`/api/posts/${ID}/settle`);
     expect(forwarded('GET', `posts/${ID}/settle`)).toBe('refused 404');
+  });
+});
+
+describe('an AI assistant\'s server calls', () => {
+  const plan = (method: string, pathname: string, contentType: string | null = null) => planAssistantCall({ method, pathname, contentType });
+
+  it('passes on the MCP server by POST with JSON, with the token and the MCP headers, and never a cookie', () => {
+    const mcp = plan('POST', '/mcp', 'application/json');
+    expect(mcp).toEqual(expect.objectContaining({ kind: 'assistant', path: '/mcp', hasBody: true, answers: 'mcp' }));
+    if (mcp?.kind !== 'assistant') throw new Error('not passed on');
+    expect(mcp.passOn).toContain('authorization');
+    expect(mcp.passOn).toContain('mcp-protocol-version');
+    expect(mcp.passOn).not.toContain('cookie');
+    expect(mcp.passOn).not.toContain('origin');
+    expect(plan('GET', '/mcp')).toEqual(expect.objectContaining({ kind: 'refuse', status: 405 }));
+    expect(plan('POST', '/mcp', 'text/plain')).toEqual(expect.objectContaining({ kind: 'refuse', status: 415 }));
+  });
+
+  it('passes on the descriptions by GET, and nothing else under .well-known', () => {
+    for (const path of ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server/api/auth', '/.well-known/openid-configuration/api/auth']) {
+      expect(plan('GET', path)).toEqual(expect.objectContaining({ kind: 'assistant', path, hasBody: false }));
+    }
+    expect(plan('POST', '/.well-known/oauth-protected-resource/mcp')).toEqual(expect.objectContaining({ kind: 'refuse', status: 405 }));
+    expect(plan('GET', '/.well-known/anything-else')).toBeNull();
+  });
+
+  it('passes on the token, registering and hand-back as a form or JSON, with no browser rules', () => {
+    expect(plan('POST', '/api/auth/oauth2/token', 'application/x-www-form-urlencoded')).toEqual(expect.objectContaining({ kind: 'assistant', path: '/api/auth/oauth2/token' }));
+    expect(plan('POST', '/api/auth/oauth2/register', 'application/json')).toEqual(expect.objectContaining({ kind: 'assistant', path: '/api/auth/oauth2/register' }));
+    expect(plan('POST', '/api/auth/oauth2/revoke', 'application/x-www-form-urlencoded; charset=utf-8')).toEqual(expect.objectContaining({ kind: 'assistant' }));
+    expect(plan('POST', '/api/auth/oauth2/token', 'multipart/form-data')).toEqual(expect.objectContaining({ kind: 'refuse', status: 415 }));
+    expect(plan('GET', '/api/auth/oauth2/token')).toEqual(expect.objectContaining({ kind: 'refuse', status: 405 }));
+    // The library's other OAuth addresses are not assistant calls, and the browser's rules do not pass them either.
+    expect(plan('POST', '/api/auth/oauth2/consent', 'application/json')).toBeNull();
+    expect(forwarded('POST', 'auth/oauth2/consent')).toBe('refused 404');
+    expect(forwarded('POST', 'auth/oauth2/introspect')).toBe('refused 404');
+  });
+
+  it('passes the event stream back only from the MCP server', () => {
+    expect(isAssistantAnswer('text/event-stream', 'mcp')).toBe(true);
+    expect(isAssistantAnswer('text/event-stream', 'json')).toBe(false);
+    expect(isAssistantAnswer('text/html', 'mcp')).toBe(false);
+  });
+
+  it('passes on the sign-in link a browser opens, with its whole address', () => {
+    expect(planCall(call('GET', 'auth/oauth2/authorize'))).toEqual({ kind: 'forward', path: '/api/auth/oauth2/authorize', hasBody: false, search: 'all' });
+  });
+
+  it('passes on Settings > AI assistants and the permission screen, as a signed-in browser\'s calls', () => {
+    expect(planCall(call('GET', 'assistants'))).toEqual({ kind: 'forward', path: '/api/assistants', hasBody: false, search: 'none' });
+    expect(planCall(call('GET', 'assistants/allow'))).toEqual({ kind: 'forward', path: '/api/assistants/allow', hasBody: false, search: 'assistant-request' });
+    expect(forwarded('POST', 'assistants/allow')).toBe('/api/assistants/allow');
+    expect(forwarded('POST', 'assistants/deny')).toBe('/api/assistants/deny');
+    expect(forwarded('PATCH', `assistants/${ID}`)).toBe(`/api/assistants/${ID}`);
+    expect(forwarded('DELETE', `assistants/${ID}`)).toBe(`/api/assistants/${ID}`);
+    expect(forwarded('DELETE', 'assistants/not-an-id')).toBe('refused 404');
+    expect(forwarded('POST', 'assistants')).toBe('refused 404');
+    expect(forwarded('GET', 'assistants/deny')).toBe('refused 404');
+    expect(forwarded('POST', 'assistants/allow', { clientHeader: null })).toBe('refused 403');
+    expect(SEARCH_NAMES['assistant-request']).toEqual(['request']);
   });
 });

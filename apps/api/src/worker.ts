@@ -10,6 +10,7 @@ import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
 import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.js';
 import { smtpMailer } from './sign-in/mailer.js';
+import { forgetUnallowedClients } from './assistants.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
@@ -83,6 +84,9 @@ async function main(): Promise<void> {
     // Sign-ins past their end date (LinkedIn's 60 days): their posts go on hold before any comes due.
     const lapsed = await endLapsedSignIns(db, networks);
     if (lapsed > 0) console.log(`[worker] sign-ins that reached their end date: ${lapsed}`);
+    // Apps that registered themselves for an AI assistant sign-in and that nobody allowed within a day.
+    const strays = await forgetUnallowedClients(db);
+    if (strays > 0) console.log(`[worker] assistant apps nobody allowed, removed: ${strays}`);
     const reminded = (await remind?.()) ?? 0;
     if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
