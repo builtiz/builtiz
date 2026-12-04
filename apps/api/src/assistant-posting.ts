@@ -21,8 +21,9 @@ import type { Email, Mailer } from './sign-in/mailer.js';
  * - At most `ASSISTANT_POSTS_PER_DAY` a day per account, all assistants together, on the account's calendar day by
  *   the database clock. Counted and recorded under a lock on the account's row, so two calls at the same moment
  *   cannot both take the last one. One post to 3 social accounts counts as 1.
- * - Post now waits `ASSISTANT_POST_NOW_MINUTES`, and Builtiz emails the person at once with an Undo that works
- *   without sign-in. A time sooner than that is refused (use Post now), so every assistant post can be undone first.
+ * - Post now waits `ASSISTANT_POST_NOW_MINUTES`. A time sooner than that is refused (use Post now). Any post due within
+ *   `UNDO_EMAIL_MINUTES` (Post now, and schedule_post that soon) is emailed to the person at once with an Undo that
+ *   works without sign-in, so a post the person would not see coming can be stopped before it posts.
  * - The same call within `REPEAT_MINUTES` gets the same answer and writes nothing more: no second email, no second
  *   count. The posts themselves are protected by the draft's lock and `posts_draft_live_idx`, as Schedule is.
  */
@@ -31,6 +32,8 @@ import type { Email, Mailer } from './sign-in/mailer.js';
 export const REPEAT_MINUTES = 10;
 /** How long after the posts' time the Undo link still answers (then it says the link ended). */
 const UNDO_LINK_AFTER_MINUTES = 60;
+/** A post due within this many minutes, by the database clock, is emailed to the person with an Undo link. */
+export const UNDO_EMAIL_MINUTES = 60;
 
 export interface PostingDeps {
   db: Database;
@@ -203,6 +206,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   const [account] = await db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, assistant.accountId));
   const timeZone = account?.timeZone ?? null;
   let undo: { id: string; token: string } | undefined;
+  /** Due within `UNDO_EMAIL_MINUTES`: Post now always; schedule_post as read by the database clock in `beforeWrite`. */
+  let soon = now;
   let stored: ToolAnswer | undefined;
   let writtenPosts: Post[] = [];
   const by: ScheduledBy = {
@@ -217,10 +222,16 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         .for('share');
       if (!live) return { reason: 'This AI assistant is no longer connected to Builtiz.', more: 'Connect Builtiz again in your AI assistant.' };
       if (!live.canPost) return { reason: `${sentenceName(assistant.name)} can only write drafts.`, more: `The person can schedule the draft in Builtiz: ${draftLink}` };
-      // The 5-minute floor again by the database's clock, after any wait for the draft's lock: the API's clock can run ahead.
+      // The 5-minute floor again by the database's clock, after any wait for the draft's lock: the API's clock can run
+      // ahead. The same clock says whether the post is due within the hour, so it gets the email and its Undo.
       if (at !== 'now') {
-        const [{ soon } = { soon: false }] = (await tx.execute(sql`select ${at.toISOString()}::timestamptz < clock_timestamp() + make_interval(mins => ${ASSISTANT_POST_NOW_MINUTES}) as soon`)).rows as Array<{ soon: boolean }>;
-        if (soon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes and emails the person a way to undo it.` };
+        const [{ tooSoon, withinEmail } = { tooSoon: false, withinEmail: false }] = (
+          await tx.execute(
+            sql`select ${at.toISOString()}::timestamptz < clock_timestamp() + make_interval(mins => ${ASSISTANT_POST_NOW_MINUTES}) as "tooSoon", ${at.toISOString()}::timestamptz <= clock_timestamp() + make_interval(mins => ${UNDO_EMAIL_MINUTES}) as "withinEmail"`,
+          )
+        ).rows as Array<{ tooSoon: boolean; withinEmail: boolean }>;
+        soon = withinEmail;
+        if (tooSoon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes and emails the person a way to undo it.` };
       }
       const again = await refuseAccounts(tx, assistant, targets, appUrl);
       if (again) return again;
@@ -233,7 +244,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       return undefined;
     },
     async afterWrite(tx, written, leftOut) {
-      if (now) {
+      if (soon) {
         const token = randomBytes(32).toString('base64url');
         const last = Math.max(...written.map((post) => Date.parse(post.publishAt)));
         const [row] = await tx
@@ -251,7 +262,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       // In the order the assistant named the social accounts, as the answer and the email say them.
       written = [...written].sort((a, b) => targets.indexOf(a.socialAccount?.id ?? '') - targets.indexOf(b.socialAccount?.id ?? ''));
       writtenPosts = written;
-      stored = postedAnswer(written, leftOut, now, timeZone, appUrl);
+      stored = postedAnswer(written, leftOut, now, soon, timeZone, appUrl);
       await tx.insert(assistantActions).values({
         accountId: assistant.accountId,
         assistantId: assistant.id,
@@ -268,7 +279,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by);
   switch (result.kind) {
     case 'created': {
-      if (undo) await emailPostNow(deps, assistant, writtenPosts, undo, timeZone);
+      if (undo) await emailUndo(deps, assistant, writtenPosts, undo, timeZone, now);
       return stored!;
     }
     case 'existing': {
@@ -295,7 +306,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
 }
 
 /** The answer for posts just written: when, where, and what waits on hold or was left out. */
-function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, timeZone: string | null, appUrl: string): ToolAnswer {
+function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, emailed: boolean, timeZone: string | null, appUrl: string): ToolAnswer {
   const going = written.filter((post) => post.state === 'scheduled');
   const held = written.filter((post) => post.state === 'on_hold');
   const first = written[0]!;
@@ -308,7 +319,9 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
     parts.push(
       now
         ? `Builtiz will post this on ${where(going)} at ${cityClock(at, timeZone)}. Nothing is posted yet. Builtiz is emailing the person a link to undo it, and the person can also unschedule it in Builtiz until then: ${draftLink}`
-        : `Scheduled for ${cityTime(at, timeZone)} on ${where(going)}. The person can unschedule it in Builtiz until then.`,
+        : emailed
+          ? `Scheduled for ${cityTime(at, timeZone)} on ${where(going)}. Builtiz is emailing the person a link to undo it, and the person can also unschedule it in Builtiz until then: ${draftLink}`
+          : `Scheduled for ${cityTime(at, timeZone)} on ${where(going)}. The person can unschedule it in Builtiz until then.`,
     );
   } else {
     parts.push(now ? 'Nothing is posted yet.' : 'Nothing is scheduled to post yet.');
@@ -398,10 +411,11 @@ export function hashToken(token: string): string {
 }
 
 /**
- * The email for Post now from an assistant, sent once the posts are written. Builtiz's words first; the assistant's
- * name and the post's words, which come from outside, only on their own lines, never in the subject.
+ * The email for an assistant's post due within `UNDO_EMAIL_MINUTES` (Post now, or schedule_post that soon), sent once
+ * the posts are written. Builtiz's words first; the assistant's name and the post's words, which come from outside,
+ * only on their own lines, never in the subject. The subject names no time: the body gives it with its city.
  */
-export function postNowEmail(input: { to: string; assistant: string; posts: Post[]; timeZone: string | null; undoLink: string; settingsLink: string; now?: Date }): Email {
+export function assistantPostEmail(input: { to: string; assistant: string; posts: Post[]; postNow: boolean; timeZone: string | null; undoLink: string; settingsLink: string; now?: Date }): Email {
   const first = input.posts[0]!;
   const at = cityTime(new Date(first.publishAt), input.timeZone, input.now);
   // A network with its own words posts those: the email shows the first, and says when others differ.
@@ -413,31 +427,32 @@ export function postNowEmail(input: { to: string; assistant: string; posts: Post
   const where = list(going.map((post) => placeName(post.network, post.socialAccount?.handle)));
   // Every account on hold: nothing posts at the time unless the person reconnects first, and the email says so.
   const posting = going.length > 0;
+  const asked = input.postNow ? 'An AI assistant asked Builtiz to post this now.' : 'An AI assistant asked Builtiz to schedule this.';
   const opening = posting
-    ? `An AI assistant asked Builtiz to post this now. Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}`
-    : `An AI assistant asked Builtiz to post this now. Nothing is posted yet. It is on hold on ${heldWhere} until you reconnect, and posts at ${at} only if you reconnect first.`;
+    ? `${asked} Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}`
+    : `${asked} Nothing is posted yet. It is on hold on ${heldWhere} until you reconnect, and posts at ${at} only if you reconnect first.`;
   const closing = posting ? `If you do nothing, it posts at ${at}.` : 'If you do nothing and do not reconnect, it does not post.';
   const words = Array.from(first.text).length > 500 ? `${Array.from(first.text).slice(0, 500).join('')}…` : first.text;
   return {
     to: input.to,
-    subject: posting ? `An AI assistant will post for you in ${ASSISTANT_POST_NOW_MINUTES} minutes` : 'An AI assistant asked to post for you',
+    subject: posting ? 'An AI assistant will post for you soon' : 'An AI assistant asked to post for you',
     // Builtiz cannot see the chat, so the email never says the person agreed: it is how they find out if they did not.
     // The Undo link comes before the post's words, which come from outside and could hold a link of their own.
     text: `${opening}\n\nTo stop it, open this link before then and press Undo. You don't need to sign in, and it works once:\n\n${input.undoLink}\n\nIf you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:\n\n${input.settingsLink}\n\n${closing}\n\nAssistant: ${input.assistant}\n\nThe words:\n\n${words}${ownWords}`,
   };
 }
 
-async function emailPostNow(deps: PostingDeps, assistant: LiveAssistant, written: Post[], undo: { id: string; token: string }, timeZone: string | null): Promise<void> {
+async function emailUndo(deps: PostingDeps, assistant: LiveAssistant, written: Post[], undo: { id: string; token: string }, timeZone: string | null, postNow: boolean): Promise<void> {
   // Every post it wrote, those on hold too: one posts at its time if the person reconnects first.
   const going = written;
   if (going.length === 0) return;
   try {
     const [person] = await deps.db.select({ email: authUsers.email }).from(authUsers).where(eq(authUsers.id, assistant.userId));
     if (!person) return;
-    await deps.mailer.send(postNowEmail({ to: person.email, assistant: assistant.name, posts: going, timeZone, undoLink: `${deps.appUrl}/undo/${undo.id}#${undo.token}`, settingsLink: settingsLink(deps.appUrl) }));
+    await deps.mailer.send(assistantPostEmail({ to: person.email, assistant: assistant.name, posts: going, postNow, timeZone, undoLink: `${deps.appUrl}/undo/${undo.id}#${undo.token}`, settingsLink: settingsLink(deps.appUrl) }));
   } catch (error) {
-    // The post still waits its 5 minutes; the tool's answer gave the link to unschedule it in Builtiz too.
-    (deps.log ?? console.error)(`The Post now email for ${undo.id} was not sent: ${error instanceof Error ? error.message : String(error)}`);
+    // The post still waits for its time; the tool's answer gave the link to unschedule it in Builtiz too.
+    (deps.log ?? console.error)(`The Undo email for ${undo.id} was not sent: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
