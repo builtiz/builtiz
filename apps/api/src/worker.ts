@@ -92,7 +92,7 @@ async function main(): Promise<void> {
     const spent = await forgetSpentTokens(db);
     if (spent > 0) console.log(`[worker] spent assistant tokens removed: ${spent}`);
     // Records of what assistants did, past what the daily limit and an activity list read, and ended Undo links.
-    // Once an hour: neither table has an index by time alone, and nothing waits on them.
+    // Once an hour: the records have no index by time alone, and nothing waits on either.
     if (Date.now() - lastPruned >= 3_600_000) {
       lastPruned = Date.now();
       const old = await forgetOldAssistantActions(db);

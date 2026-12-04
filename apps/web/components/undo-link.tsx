@@ -18,13 +18,16 @@ export function UndoLinkScreen({ id }: { id: string }) {
 
   useEffect(() => setSecret(secretOf(window.location.hash)), []);
 
-  // When the card changes, the keyboard and a screen reader go to its heading.
+  // When the card changes, the keyboard and a screen reader go to its heading, which names the sentence under it, and
+  // the tab says the result.
   useEffect(() => {
     if (!result) return;
     const heading = card.current?.querySelector<HTMLElement>('h1');
     if (!heading) return;
     heading.tabIndex = -1;
+    heading.setAttribute('aria-describedby', 'undo-words');
     heading.focus();
+    document.title = `${undoWords(result).title} · Builtiz`;
   }, [result]);
 
   const press = async () => {
@@ -40,7 +43,17 @@ export function UndoLinkScreen({ id }: { id: string }) {
     </div>
   );
 
-  if (secret === undefined) return frame(UNDO_ASK.title, <CardLoading />);
+  if (secret === undefined) {
+    return frame(
+      UNDO_ASK.title,
+      <>
+        <CardLoading />
+        <noscript>
+          <p className="text-body text-ink-secondary">This page needs JavaScript. You can also unschedule the post in Builtiz.</p>
+        </noscript>
+      </>,
+    );
+  }
   if (secret === null) {
     return frame(UNDO_NO_SECRET.title, <p className="text-body text-ink-secondary">{UNDO_NO_SECRET.words}</p>);
   }
@@ -52,6 +65,9 @@ export function UndoLinkScreen({ id }: { id: string }) {
         <MainButton waiting={waiting} waitingWords="Undoing…" onClick={() => void press()}>
           Undo
         </MainButton>
+        <span role="status" className="sr-only">
+          {waiting ? 'Undoing…' : ''}
+        </span>
       </>,
     );
   }
@@ -59,7 +75,7 @@ export function UndoLinkScreen({ id }: { id: string }) {
   return frame(
     shown.title,
     <>
-      <p className="text-body text-ink-secondary" role="status">
+      <p id="undo-words" className="text-body text-ink-secondary">
         {shown.words}
       </p>
       {shown.tryAgain ? (
@@ -67,15 +83,10 @@ export function UndoLinkScreen({ id }: { id: string }) {
           Try again
         </MainButton>
       ) : null}
-      {shown.openScheduled ? (
-        <Button asChild variant="secondary" size="lg" className="h-10 w-full">
-          <Link href="/?view=scheduled">Open Scheduled</Link>
-        </Button>
-      ) : (
-        <Button asChild variant="secondary" size="lg" className="h-10 w-full">
-          <Link href="/">Open Builtiz</Link>
-        </Button>
-      )}
+      {/* One way on for every result: a signed-out phone signs in first, then lands on Write. */}
+      <Button asChild variant="secondary" size="lg" className="h-10 w-full">
+        <Link href="/">Open Builtiz</Link>
+      </Button>
     </>,
   );
 }

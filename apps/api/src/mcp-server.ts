@@ -93,7 +93,7 @@ export function createMcpRoutes(deps: {
     (context) => {
       const extra = context.authInfo?.extra as { assistant?: LiveAssistant; caller?: string } | undefined;
       const assistant = extra?.assistant;
-      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, posting: deps.posting, caller: assistant ? `assistant:${assistant.id}` : (extra?.caller ?? ''), ...(assistant ? { assistant } : {}) });
+      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, posting: deps.posting, ...(assistant ? { scopes: context.authInfo?.scopes ?? [] } : {}), caller: assistant ? `assistant:${assistant.id}` : (extra?.caller ?? ''), ...(assistant ? { assistant } : {}) });
     },
     { legacy: 'stateless', maxRequestBodySize: BODY_LIMIT_BYTES },
   );
@@ -219,7 +219,7 @@ export function callsAny(body: string, tools: ReadonlySet<string>): boolean {
 }
 
 /** The sentence when the person allowed posting after the assistant connected with "Drafts only". */
-export const ASK_FOR_MORE = 'This AI assistant needs the person\'s yes to schedule and post. Nothing was changed. Connect Builtiz again in your AI assistant to ask for it.';
+export const ASK_FOR_MORE = 'This AI assistant was connected before it was allowed to schedule and post. Nothing was changed. Connect Builtiz again in your AI assistant to use the new permission.';
 
 /** 403 with the challenge that asks the host to sign in again for the `posts` scope (MCP's step-up). */
 function askForMore(config: SignInConfig): Response {

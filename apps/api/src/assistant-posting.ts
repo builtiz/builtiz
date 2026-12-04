@@ -7,7 +7,7 @@ import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { LiveAssistant } from './assistants.js';
 import { readDraft } from './drafts.js';
 import type { CheckPlace, Refusal } from './networks/schedule-checks.js';
-import { cancel, readPost, refuseTime, schedule, scheduleRefusal, type ScheduledBy } from './posts.js';
+import { cancel, readPost, readPostsOfDraft, refuseTime, schedule, scheduleRefusal, type ScheduledBy } from './posts.js';
 import type { Email, Mailer } from './sign-in/mailer.js';
 
 /**
@@ -149,21 +149,36 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     return refused(`post_now has no time. ${nothing} Use schedule_post to choose a time.`);
   }
 
-  const hash = requestHash(tool, args);
-  // A repeat of a call that already acted: its stored answer, unless the person has since undone it.
+  // The same draft whatever the case of its id, so a repeat is found.
+  const hash = requestHash(tool, { ...args, draftId: args.draftId.toLowerCase() });
+  /**
+   * A repeat of a call that already acted: its stored answer, while every post it wrote still waits or went. If one
+   * was moved back since: by this assistant's own unschedule_post, the call is a new request; by anyone else (the
+   * person's Undo or Unschedule), it is refused, so a host sending it again never posts what the person stopped.
+   */
   const repeat = async (): Promise<ToolAnswer | undefined> => {
     const [before] = await db
-      .select({ answer: assistantActions.answer, postId: assistantActions.postId, status: posts.status })
+      .select({ answer: assistantActions.answer, postId: assistantActions.postId, createdAt: assistantActions.createdAt })
       .from(assistantActions)
-      .leftJoin(posts, eq(posts.id, assistantActions.postId))
       .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.requestHash, hash), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
       .orderBy(desc(assistantActions.createdAt))
       .limit(1);
     if (!before) return undefined;
-    if (before.status === 'canceled' || before.status === null) {
-      return refused(`The person moved this post back to drafts after you ${now ? 'posted' : 'scheduled'} it. ${nothing} Ask the person before you try again.`);
-    }
-    return before.answer as ToolAnswer;
+    const stored = before.answer as ToolAnswer;
+    const ids = ((stored.data?.posts as Array<{ id: string }> | undefined) ?? []).map((one) => one.id);
+    if (ids.length === 0 && before.postId) ids.push(before.postId);
+    const rows = ids.length > 0 ? await db.select({ id: posts.id, status: posts.status }).from(posts).where(inArray(posts.id, ids)) : [];
+    const moved = ids.filter((id) => {
+      const row = rows.find((one) => one.id === id);
+      return !row || row.status === 'canceled';
+    });
+    if (moved.length === 0) return stored;
+    const own = await db
+      .select({ postId: assistantActions.postId })
+      .from(assistantActions)
+      .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.outcome, 'unscheduled'), inArray(assistantActions.postId, moved), gt(assistantActions.createdAt, before.createdAt)));
+    if (moved.every((id) => own.some((row) => row.postId === id))) return undefined;
+    return refused(`This post was moved back to drafts in Builtiz after you asked for it. ${nothing} If the person wants it again, they can schedule it in Builtiz: ${draftLink}`);
   };
   const earlier = await repeat();
   if (earlier) return earlier;
@@ -195,13 +210,18 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       if (!live) return { reason: 'This AI assistant is no longer connected to Builtiz.', more: 'Connect Builtiz again in your AI assistant.' };
       // The draft's lock is held: the stored answer of an identical call that finished first is final now.
       if (!live.canPost) return { reason: `${sentenceName(assistant.name)} can only write drafts.`, more: `The person can schedule the draft in Builtiz: ${draftLink}` };
+      // The 5-minute floor again by the database's clock, after any wait for the locks: the API's clock can run ahead.
+      if (at !== 'now') {
+        const [{ soon } = { soon: false }] = (await tx.execute(sql`select ${at.toISOString()}::timestamptz < clock_timestamp() + make_interval(mins => ${ASSISTANT_POST_NOW_MINUTES}) as soon`)).rows as Array<{ soon: boolean }>;
+        if (soon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes and emails the person a way to undo it.` };
+      }
       const again = await refuseAccounts(tx, assistant, targets, appUrl);
       if (again) return again;
       // The account's row, then the count: two calls at once take turns here. `no key update` leaves the inserts of
       // other rows that name the account (a draft saved meanwhile) free.
       await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, assistant.accountId)).for('no key update');
       if ((await assistantPostsToday(tx, assistant.accountId)) >= ASSISTANT_POSTS_PER_DAY) {
-        return { reason: `Your AI assistants have scheduled ${ASSISTANT_POSTS_PER_DAY} posts today, the most Builtiz allows in one day.`, more: `The person can schedule it in Builtiz: ${draftLink}` };
+        return { reason: `The person's AI assistants have scheduled ${ASSISTANT_POSTS_PER_DAY} posts today, the most Builtiz allows in one day.`, more: `The limit resets tomorrow. The person can schedule it in Builtiz: ${draftLink}` };
       }
       return undefined;
     },
@@ -248,13 +268,15 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       // The same call at the same moment: the first one's answer, now that it is written.
       const first = await repeat();
       if (first) return first;
-      const live = result.posts.filter((post) => post.state === 'scheduled' || post.state === 'on_hold' || post.state === 'posting');
+      // Only the social accounts this call named, and what a network's own check left out.
+      const mine = result.posts.filter((post) => post.socialAccount && targets.includes(post.socialAccount.id));
+      const live = mine.filter((post) => post.state === 'scheduled' || post.state === 'on_hold' || post.state === 'posting');
       const when = live[0] ? cityTime(new Date(live[0].publishAt), timeZone) : undefined;
-      return refused(
-        when
-          ? `This draft is already scheduled for ${when} on ${list(live.map((post) => placeName(post.network, post.socialAccount?.handle)))}. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} To change its time, the person opens it in Builtiz: ${draftLink}`
-          : `This draft was already posted on those social accounts. ${nothing}`,
-      );
+      const left = (result.leftOut ?? []).map((one) => one.reason).join(' ');
+      const already = when
+        ? `This draft is already scheduled for ${when} on ${list(live.map((post) => placeName(post.network, post.socialAccount?.handle)))}. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} To change its time, the person opens it in Builtiz: ${draftLink}`
+        : `This draft was already posted on those social accounts. ${nothing}`;
+      return refused(left ? `${already} ${left}` : already);
     }
     case 'changed_elsewhere':
       return refused(`This draft changed after you read it. ${nothing} Read it again with get_draft, show the person the newest words, and send its revision.`);
@@ -273,16 +295,21 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   const at = new Date(first.publishAt);
   const where = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle)));
   const parts: string[] = [];
+  const draftLink = `${appUrl}/drafts/${first.draftId}`;
   if (going.length > 0) {
+    // Said before the email is sent: "is emailing", never "emailed", and the way to stop it in Builtiz too.
     parts.push(
       now
-        ? `Builtiz will post this on ${where(going)} at ${cityClock(at, timeZone)}. Builtiz emailed the person a link to undo it until then.`
+        ? `Builtiz will post this on ${where(going)} at ${cityClock(at, timeZone)}. Nothing is posted yet. Builtiz is emailing the person a link to undo it, and the person can also unschedule it in Builtiz until then: ${draftLink}`
         : `Scheduled for ${cityTime(at, timeZone)} on ${where(going)}. The person can unschedule it in Builtiz until then.`,
     );
+  } else {
+    parts.push(now ? 'Nothing is posted yet.' : 'Nothing is scheduled to post yet.');
   }
-  if (held.length > 0) {
-    const names = list(held.map((post) => (post.network === 'test' ? 'The test network' : RULES[post.network].name)));
-    parts.push(`${names} ${held.length === 1 ? 'needs' : 'need'} reconnecting. The post is saved and will post once the person reconnects: ${appUrl}/social-accounts`);
+  // Each account on hold by its own name, with what reconnecting does: it posts then, at once if its time has passed.
+  for (const post of held) {
+    const network = post.network === 'test' ? 'This network' : RULES[post.network].name;
+    parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle)} is on hold, because ${network} needs reconnecting. It posts at its time only if the person reconnects it first: ${appUrl}/social-accounts`);
   }
   for (const left of leftOut) parts.push(left.reason);
   return {
@@ -319,16 +346,18 @@ export async function unscheduleForAssistant(deps: PostingDeps, assistant: LiveA
   const { db, appUrl } = deps;
   const id = args.id.toLowerCase();
   if (!assistant.canPost) return refused(`${sentenceName(assistant.name)} can only write drafts, so it can't unschedule posts. Nothing was changed. The person can unschedule it in Builtiz.`);
+  const gone = 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.';
   return inTransaction(db, async ({ db: tx }) => {
     const [live] = await tx
       .select({ canPost: assistants.canPost })
       .from(assistants)
       .where(and(eq(assistants.id, assistant.id), isNull(assistants.disconnectedAt)))
       .for('share');
-    if (!live?.canPost) return refused(`${sentenceName(assistant.name)} can only write drafts, so it can't unschedule posts. Nothing was changed. The person can unschedule it in Builtiz.`);
+    if (!live) return refused(gone);
+    if (!live.canPost) return refused(`${sentenceName(assistant.name)} can only write drafts, so it can't unschedule posts. Nothing was changed. The person can unschedule it in Builtiz.`);
     const post = await readPost(tx, assistant.accountId, id);
     if (!post) return refused("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
-    if (!post.socialAccount) return refused(`${sentenceName(assistant.name)} may not change posts on the test network. Nothing was changed.`);
+    if (!post.socialAccount) return refused(`This post has no social account, so ${assistant.name} can't change it. Nothing was changed. The person can unschedule it in Builtiz.`);
     const [allowed] = await tx
       .select({ id: assistantSocialAccounts.socialAccountId })
       .from(assistantSocialAccounts)
@@ -339,12 +368,15 @@ export async function unscheduleForAssistant(deps: PostingDeps, assistant: LiveA
       case 'not_found':
         return refused("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
       case 'not_yet':
-        return refused('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
+        return refused('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes, or the person can do it in Builtiz.');
       case 'too_late':
         return refused(result.post.state === 'posted' ? 'This post was posted. Nothing was changed.' : 'Builtiz is posting this now. Nothing was changed.');
       case 'done': {
+        // One social account: the same post may still wait on others, and the answer says where.
+        const others = (await readPostsOfDraft(tx, assistant.accountId, result.draftId)).filter((one) => one.state === 'scheduled' || one.state === 'on_hold');
+        const still = others.length > 0 ? ` It is still scheduled on ${list(others.map((one) => placeName(one.network, one.socialAccount?.handle)))}.` : '';
         const answer: ToolAnswer = {
-          sentence: `Unscheduled the post on ${placeName(post.network, post.socialAccount.handle)}. Nothing will post there. Its draft is in Builtiz: ${appUrl}/drafts/${result.draftId}`,
+          sentence: `Unscheduled the post on ${placeName(post.network, post.socialAccount.handle)}. Nothing will post there.${still} Its draft is in Builtiz: ${appUrl}/drafts/${result.draftId}`,
           data: { post: { id, state: 'unscheduled' }, draftId: result.draftId, link: `${appUrl}/drafts/${result.draftId}` },
         };
         await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'unschedule_post', requestHash: requestHash('unschedule_post', args), draftId: result.draftId, postId: id, outcome: 'unscheduled', answer });
@@ -362,27 +394,34 @@ export function hashToken(token: string): string {
  * The email for Post now from an assistant, sent once the posts are written. Builtiz's words first; the assistant's
  * name and the post's words, which come from outside, only on their own lines, never in the subject.
  */
-export function postNowEmail(input: { to: string; assistant: string; posts: Post[]; timeZone: string | null; undoLink: string }): Email {
+export function postNowEmail(input: { to: string; assistant: string; posts: Post[]; timeZone: string | null; undoLink: string; settingsLink: string }): Email {
   const first = input.posts[0]!;
-  const at = cityClock(new Date(first.publishAt), input.timeZone);
+  const at = cityTime(new Date(first.publishAt), input.timeZone);
+  // A network with its own words posts those: the email shows the first, and says when others differ.
+  const ownWords = input.posts.some((post) => post.text !== first.text) ? '\n\nSome networks post their own words. Builtiz shows them in the post.' : '';
+  const held = input.posts.filter((post) => post.state === 'on_hold');
+  const heldWords = held.length > 0 ? ` On ${list(held.map((post) => placeName(post.network, post.socialAccount?.handle)))} it is on hold until you reconnect, and posts at its time only if you reconnect first.` : '';
   const where = list(input.posts.map((post) => placeName(post.network, post.socialAccount?.handle)));
-  const words = first.text.length > 500 ? `${Array.from(first.text).slice(0, 500).join('')}…` : first.text;
+  const words = Array.from(first.text).length > 500 ? `${Array.from(first.text).slice(0, 500).join('')}…` : first.text;
   return {
     to: input.to,
     subject: `An AI assistant will post for you in ${ASSISTANT_POST_NOW_MINUTES} minutes`,
-    text: `An AI assistant asked Builtiz to post now, after you said yes in the chat. Builtiz will post it at ${at} on ${where}.\n\nAssistant: ${input.assistant}\n\nThe words:\n\n${words}\n\nTo stop it, open this link before then and press Undo. You don't need to sign in, and it works once:\n\n${input.undoLink}\n\nIf you do nothing, it posts at ${at}.`,
+    // Builtiz cannot see the chat, so the email never says the person agreed: it is how they find out if they did not.
+    // The Undo link comes before the post's words, which come from outside and could hold a link of their own.
+    text: `An AI assistant asked Builtiz to post this now. Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}\n\nTo stop it, open this link before then and press Undo. You don't need to sign in, and it works once:\n\n${input.undoLink}\n\nIf you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:\n\n${input.settingsLink}\n\nIf you do nothing, it posts at ${at}.\n\nAssistant: ${input.assistant}\n\nThe words:\n\n${words}${ownWords}`,
   };
 }
 
 async function emailPostNow(deps: PostingDeps, assistant: LiveAssistant, written: Post[], undo: { id: string; token: string }, timeZone: string | null): Promise<void> {
-  const going = written.filter((post) => post.state === 'scheduled');
+  // Every post it wrote, those on hold too: one posts at its time if the person reconnects first.
+  const going = written;
   if (going.length === 0) return;
   try {
     const [person] = await deps.db.select({ email: authUsers.email }).from(authUsers).where(eq(authUsers.id, assistant.userId));
     if (!person) return;
-    await deps.mailer.send(postNowEmail({ to: person.email, assistant: assistant.name, posts: going, timeZone, undoLink: `${deps.appUrl}/undo/${undo.id}#${undo.token}` }));
+    await deps.mailer.send(postNowEmail({ to: person.email, assistant: assistant.name, posts: going, timeZone, undoLink: `${deps.appUrl}/undo/${undo.id}#${undo.token}`, settingsLink: settingsLink(deps.appUrl) }));
   } catch (error) {
-    // The post still waits its 5 minutes; the tool's answer says the person can undo it in Builtiz too.
+    // The post still waits its 5 minutes; the tool's answer gave the link to unschedule it in Builtiz too.
     (deps.log ?? console.error)(`The Post now email for ${undo.id} was not sent: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

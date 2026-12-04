@@ -6,7 +6,7 @@ import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { and, asc, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { countApprovals, WAITING_MAX } from './approvals.js';
-import { requestHash, scheduleForAssistant, unscheduleForAssistant, type PostingDeps, type ToolAnswer } from './assistant-posting.js';
+import { REPEAT_MINUTES, requestHash, scheduleForAssistant, unscheduleForAssistant, type PostingDeps, type ToolAnswer } from './assistant-posting.js';
 import type { LiveAssistant } from './assistants.js';
 import { refuseDraftWords } from './draft-input.js';
 import { chooseSocialAccountsIn, countDrafts, decodeCursor as decodeDraftCursor, insertDraft, listDrafts, readDraft, saveDraftIn } from './drafts.js';
@@ -35,8 +35,8 @@ const INSTRUCTIONS =
 /** Tools that answer without sign-in. Every other tool needs a connected assistant. */
 export const FREE_TOOLS: ReadonlySet<string> = new Set(['preview_post', 'find_mastodon_limit']);
 
-/** How long a repeated create_draft gets the same answer instead of a second draft. */
-export const REPEAT_MINUTES = 10;
+/** How long a repeated call gets the same answer instead of acting again (assistant-posting.ts). */
+export { REPEAT_MINUTES };
 
 export { requestHash };
 
@@ -55,8 +55,12 @@ export interface ToolDeps {
   caller?: string;
   /** What schedule_post, post_now and unschedule_post need beyond the database. */
   posting: Omit<PostingDeps, 'db' | 'appUrl'>;
+  /** The scopes the token carries. The posting tools need `posts` (mcp-server.ts asks the host for it first). */
+  scopes?: readonly string[];
 }
 
+const CANNOT_ANSWER = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
+const NO_POSTS_SCOPE = 'This AI assistant was connected before it was allowed to schedule and post. Nothing was changed. Connect Builtiz again in your AI assistant to use the new permission.';
 const NOT_SIGNED_IN = 'Builtiz needs you to connect this AI assistant first. Nothing was changed. Connect Builtiz in your AI assistant, then try again.';
 
 /** A tool's answer: a sentence, then the data as JSON, also given as structured content. */
@@ -83,7 +87,13 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
   const forAssistant = <A>(run: (assistant: LiveAssistant, args: A) => Promise<CallToolResult>) => {
     return async (args: A): Promise<CallToolResult> => {
       if (!deps.assistant) return refuse(NOT_SIGNED_IN);
-      return run(deps.assistant, args);
+      try {
+        return await run(deps.assistant, args);
+      } catch (error) {
+        // A database that did not answer, a lock that timed out: said in words, never the library's text.
+        (deps.posting.log ?? console.error)(`An assistant tool failed: ${error instanceof Error ? error.message : String(error)}`);
+        return refuse(CANNOT_ANSWER);
+      }
     };
   };
 
@@ -269,6 +279,9 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
 
   const posting: PostingDeps = { ...deps.posting, db, appUrl };
   const toResult = (one: ToolAnswer): CallToolResult => (one.refused ? refuse(one.sentence) : answer(one.sentence, one.data));
+  /** The token's ceiling, checked again here: mcp-server.ts answers it with a step-up before a call reaches a tool. */
+  // "Drafts only" is answered in its own words by the tool, so only an assistant allowed to post is held to the scope.
+  const mayPost = (assistant: LiveAssistant) => !assistant.canPost || deps.scopes === undefined || deps.scopes.includes('posts');
   const postingArgs = {
     draftId: z.string().uuid().describe('The draft to post, from create_draft or list_drafts.'),
     revision: z.number().int().min(1).max(2_147_483_647).describe('The revision you showed the person, from get_draft. If the draft changed since, nothing is posted.'),
@@ -284,7 +297,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ ...postingArgs, publishAt: z.string().max(40).describe('When it posts, with its offset, like `2026-12-08T09:05:00-08:00`.') }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Schedule a post' },
     },
-    forAssistant(async (assistant, args: { draftId: string; revision: number; publishAt: string; socialAccountIds?: string[] }) => toResult(await scheduleForAssistant(posting, assistant, args, false))),
+    forAssistant(async (assistant, args: { draftId: string; revision: number; publishAt: string; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, false)) : refuse(NO_POSTS_SCOPE))),
   );
 
   server.registerTool(
@@ -296,7 +309,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object(postingArgs),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Post now' },
     },
-    forAssistant(async (assistant, args: { draftId: string; revision: number; socialAccountIds?: string[] }) => toResult(await scheduleForAssistant(posting, assistant, args, true))),
+    forAssistant(async (assistant, args: { draftId: string; revision: number; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, true)) : refuse(NO_POSTS_SCOPE))),
   );
 
   server.registerTool(
@@ -308,7 +321,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ id: z.string().uuid().describe('The post, from list_posts or get_draft.') }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Unschedule a post' },
     },
-    forAssistant(async (assistant, args: { id: string }) => toResult(await unscheduleForAssistant(posting, assistant, args))),
+    forAssistant(async (assistant, args: { id: string }) => (mayPost(assistant) ? toResult(await unscheduleForAssistant(posting, assistant, args)) : refuse(NO_POSTS_SCOPE))),
   );
 
   server.registerTool(

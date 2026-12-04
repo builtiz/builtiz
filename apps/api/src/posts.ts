@@ -302,8 +302,8 @@ export async function schedule(
       });
       if (due.length === 0) return { kind: 'existing', posts: live };
       if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
-      // An assistant's rules (the account's daily limit) lock the account's row before any post is written: a post's
-      // insert takes a share lock on that row, so locking it after would let two calls wait on each other.
+      // An assistant's rules (the account's daily limit) lock the account's row before any post is written, so the
+      // locks are always taken in one order: the draft, then the account.
       if (by) {
         const refusal = await by.beforeWrite(tx);
         if (refusal) return { kind: 'refused', ...refusal };

@@ -71,7 +71,7 @@ export const CHOICES = [
 export const POSTING_LIMITS = [
   'Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts.',
   "It can't post to a social account you didn't choose.",
-  'It can post at most 10 times a day.',
+  'Your AI assistants together can post at most 10 times a day.',
 ] as const;
 export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
@@ -124,9 +124,15 @@ export function scheduledByLine(posts: ReadonlyArray<{ scheduledBy: string | nul
   return name ? `Scheduled by ${name}` : null;
 }
 
-/** Today's count, shared by every assistant of the account: "3 of 10 assistant posts today". */
-export function postsTodayLine(postsToday: number): string {
-  return `${Math.min(postsToday, ASSISTANT_POSTS_PER_DAY)} of ${ASSISTANT_POSTS_PER_DAY} assistant posts today`;
+/**
+ * Today's count, shared by every assistant of the account, said once under the list; nothing while none may post.
+ * At the limit it says when it resets and that the person's own posts are not limited.
+ */
+export function postsTodayLine(assistants: ReadonlyArray<Pick<Assistant, 'canPost' | 'postsToday'>>): string | null {
+  if (!assistants.some((assistant) => assistant.canPost)) return null;
+  const today = Math.min(assistants[0]?.postsToday ?? 0, ASSISTANT_POSTS_PER_DAY);
+  const line = `Your AI assistants scheduled ${today} of ${ASSISTANT_POSTS_PER_DAY} posts today.`;
+  return today >= ASSISTANT_POSTS_PER_DAY ? `${line} The limit resets tomorrow. You can still schedule posts yourself.` : line;
 }
 
 /**
@@ -136,6 +142,6 @@ export function postsTodayLine(postsToday: number): string {
 export function disconnectedLine(name: string, count: number): string | null {
   if (count <= 0) return null;
   return count === 1
-    ? `1 social account ${name} may post to is disconnected. When you reconnect it, ${name} may post there again.`
-    : `${count} social accounts ${name} may post to are disconnected. When you reconnect one, ${name} may post there again.`;
+    ? `${name} can't post to 1 social account you chose, because it is disconnected. Connect it again in Social accounts, and ${name} may post there again.`
+    : `${name} can't post to ${count} social accounts you chose, because they are disconnected. Connect them again in Social accounts, and ${name} may post there again.`;
 }

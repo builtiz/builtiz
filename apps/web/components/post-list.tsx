@@ -225,7 +225,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                       {changedHere ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
                       {/* One mark and name per account: the post goes to each. Three at most, then "+N"; all are said and on hover. */}
                       <NetworkMarks posts={rows} max={3} named />
-                      {scheduledByLine(rows) ? <span className="text-xs text-ink-secondary">{scheduledByLine(rows)}</span> : null}
+                      {scheduledByLine(rows) ? <span className="max-w-full truncate text-xs text-ink-secondary">{scheduledByLine(rows)}</span> : null}
                     </span>
                     {notes.map((note) => (
                       <span key={note} className="text-xs text-ink-secondary">

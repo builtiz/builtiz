@@ -101,6 +101,8 @@ export function SettingsAssistants() {
                 ))}
               </ul>
             ) : null}
+            {/* Shared by every assistant of the account, so said once, under them all. */}
+            {postsTodayLine(assistants) ? <p className="text-body text-ink-secondary">{postsTodayLine(assistants)}</p> : null}
             <ConnectLine first={assistants.length === 0} />
           </>
         )}
@@ -215,8 +217,6 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
         ) : null}
         <p className="text-xs text-muted-foreground">
           {connectedLine(assistant.connectedAt, now, zone)} · {lastUsedLine(assistant.lastUsedAt, now, zone)}
-          {/* Shared by all assistants of the account, so the same on every row. */}
-          {assistant.canPost ? ` · ${postsTodayLine(assistant.postsToday)}` : null}
         </p>
       </div>
       <div className="flex shrink-0 gap-2">

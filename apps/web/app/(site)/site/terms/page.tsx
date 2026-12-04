@@ -63,10 +63,11 @@ export default function TermsPage() {
             there.
           </P>
           <P>
-            An assistant may post only if you allowed it to, and only to the social accounts you chose for it. It posts only after you say yes in the
-            chat. Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts.
+            An assistant may post only if you allowed it to, and only to the social accounts you chose for it. Builtiz tells every assistant to post
+            only after you say yes in the chat. Builtiz cannot see your chat, so it emails you before an assistant posts now. You can undo anything an
+            assistant schedules before it posts.
           </P>
-          <P>Your AI assistants together may schedule or post at most 10 posts a day. What you schedule yourself has no such limit.</P>
+          <P>Your AI assistants together may schedule or post at most 10 posts a day. This limit does not apply to what you schedule yourself.</P>
           <P>
             You can disconnect an assistant at any time in Settings, under AI assistants. Builtiz may disconnect one that breaks these terms or makes
             Builtiz slow for others, and tells you why.

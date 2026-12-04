@@ -32,33 +32,38 @@ export async function pressUndo(id: string, secret: string): Promise<UndoResult>
   }
 }
 
-/** What the page says: a title, a sentence, and whether it offers Builtiz's Scheduled list. */
-export function undoWords(result: UndoResult): { title: string; words: string; openScheduled: boolean; tryAgain?: boolean } {
-  if (result.kind === 'unreachable') return { title: 'Builtiz did not answer', words: 'Nothing was changed yet. Try again.', openScheduled: false, tryAgain: true };
+/**
+ * What the page says: a title and a sentence. A post that could not be moved back is never said to have posted: it
+ * may be posting, checking, on hold or failed, so the page sends the person to Builtiz to see.
+ */
+export function undoWords(result: UndoResult): { title: string; words: string; tryAgain?: boolean } {
+  if (result.kind === 'unreachable') {
+    return { title: 'Builtiz did not answer', words: "Builtiz didn't answer, so it isn't known yet whether the post was stopped. Try again.", tryAgain: true };
+  }
   const { outcome, moved, kept } = result.answer;
+  const accounts = (n: number) => (n === 1 ? '1 social account' : `${n} social accounts`);
   switch (outcome) {
     case 'undone':
-      return { title: 'Undone', words: "Builtiz won't post it. It is back in your drafts.", openScheduled: false };
+      return { title: 'Stopped', words: 'Nothing was posted. The post is back in your drafts.' };
     case 'partly':
       return {
-        title: 'Partly undone',
-        words: `Builtiz moved ${moved === 1 ? '1 post' : `${moved} posts`} back to your drafts. ${kept === 1 ? '1 post had' : `${kept} posts had`} already started posting, so ${kept === 1 ? 'it' : 'they'} posted.`,
-        openScheduled: true,
+        title: 'Partly stopped',
+        words: `Builtiz stopped this post on ${accounts(moved)}. On ${accounts(kept)} it had already started, so Builtiz could not stop it there. Open Builtiz to see where it posted.`,
       };
     case 'too_late':
-      return { title: 'It already started posting', words: 'Builtiz had started posting it, so nothing was moved back.', openScheduled: true };
+      return { title: 'Too late to stop it', words: 'Builtiz had already started posting it. Nothing was moved back. Open Builtiz to see where it posted.' };
     case 'used':
-      return { title: 'This link was already used', words: 'Nothing else was changed. Open Builtiz to see where the post is.', openScheduled: true };
+      return { title: 'This link was already used', words: 'If you pressed Undo before, Builtiz got it. Open Builtiz to check the post.' };
     case 'ended':
-      return { title: 'This link has ended', words: 'Its time passed, so nothing was changed. Open Builtiz to see the post.', openScheduled: true };
+      return { title: 'This link has ended', words: "It worked until 1 hour after the post's time. Nothing was changed. Open Builtiz to see the post." };
     case 'unknown':
-      return { title: "This link can't be used", words: 'It may have been cut short. Nothing was changed. Open the link from the email again, or unschedule the post in Builtiz.', openScheduled: true };
+      return { title: "This link can't be used", words: 'It may have been cut short. Nothing was changed. Open the link from the email again, or unschedule the post in Builtiz.' };
   }
 }
 
-/** The page before the press, and when the link has no secret. */
+/** The page before the press. */
 export const UNDO_ASK = {
   title: 'Stop this post?',
-  words: 'An AI assistant asked Builtiz to post this for you. Press Undo to move it back to your drafts, so it does not post.',
+  words: 'An AI assistant asked Builtiz to post the words in your email. Press Undo to move them back to your drafts, so they do not post.',
 } as const;
 export const UNDO_NO_SECRET = undoWords({ kind: 'answered', answer: { outcome: 'unknown', moved: 0, kept: 0 } });

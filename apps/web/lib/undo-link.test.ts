@@ -32,9 +32,10 @@ describe('the Undo link', () => {
     expect(await pressUndo('id', 'secret-value-123456789')).toEqual({ kind: 'unreachable' });
   });
 
-  it('says what happened, and how many posted when only some were moved', () => {
-    expect(undoWords({ kind: 'answered', answer: { outcome: 'undone', moved: 2, kept: 0 } }).title).toBe('Undone');
-    expect(undoWords({ kind: 'answered', answer: { outcome: 'partly', moved: 1, kept: 2 } }).words).toBe('Builtiz moved 1 post back to your drafts. 2 posts had already started posting, so they posted.');
+  it('says what happened, and where it could not stop it when only some were moved', () => {
+    expect(undoWords({ kind: 'answered', answer: { outcome: 'undone', moved: 2, kept: 0 } })).toEqual({ title: 'Stopped', words: 'Nothing was posted. The post is back in your drafts.' });
+    // Never "posted" for what could not be stopped: it may still be posting, on hold or failed.
+    expect(undoWords({ kind: 'answered', answer: { outcome: 'partly', moved: 1, kept: 2 } }).words).toBe('Builtiz stopped this post on 1 social account. On 2 social accounts it had already started, so Builtiz could not stop it there. Open Builtiz to see where it posted.');
     expect(undoWords({ kind: 'unreachable' }).tryAgain).toBe(true);
   });
 });
