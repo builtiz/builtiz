@@ -210,7 +210,7 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
       removed,
       'auth_one_time_codes',
       await tx.execute(
-        sql`delete from auth_one_time_codes where value in (${people}) or (value like '{"type":"authorization_code"%' and (value::jsonb ->> 'userId') in (${people}))`,
+        sql`delete from auth_one_time_codes where value in (${people}) or (case when pg_input_is_valid(value, 'jsonb') then value::jsonb ->> 'userId' end) in (${people})`,
       ),
     );
     if (!accountId) count(removed, 'memberships', await tx.execute(sql`delete from memberships where user_id in (${ids})`));

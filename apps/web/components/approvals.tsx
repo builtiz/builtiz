@@ -1,20 +1,24 @@
-"use client";
+'use client';
 
-import type { ApprovalDraft, SocialAccount } from "@builtiz/contracts";
-import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EmptyState } from "@/components/empty-state";
-import { NetworkIcon } from "@/components/network-mark";
-import { ScheduleSheet } from "@/components/schedule-sheet-lazy";
-import { Section, SectionBody, SectionHeader } from "@/components/section";
-import { CardMessage } from "@/components/sign-in/pieces";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { RULES } from '@builtiz/connectors/rules';
+import type { ApprovalDraft, SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EmptyState } from '@/components/empty-state';
+import { NetworkIcon } from '@/components/network-mark';
+import { ScheduleSheet } from '@/components/schedule-sheet-lazy';
+import { Section, SectionBody, SectionHeader } from '@/components/section';
+import { CardMessage } from '@/components/sign-in/pieces';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   approveItems,
   approveLabel,
   cancelMany,
   listApprovals,
+  moreWords,
+  readKept,
+  writeKept,
   nothingReady,
   postsMade,
   resultWords,
@@ -23,18 +27,26 @@ import {
   scheduleMany,
   startingAt,
   undoneWords,
-} from "@/lib/approvals";
-import { rowWords, zoneSentence } from "@/lib/schedule-times";
-import { theSession } from "@/lib/session-store";
-import { shownName } from "@/lib/shown-name";
-import { listSocialAccounts } from "@/lib/social-accounts-api";
-import { ensureZone, useTimeZone } from "@/lib/time-zone";
-import { say } from "@/lib/toasts";
+} from '@/lib/approvals';
+import { rowWords, zoneSentence } from '@/lib/schedule-times';
+import { theSession } from '@/lib/session-store';
+import { shownName } from '@/lib/shown-name';
+import { listSocialAccounts } from '@/lib/social-accounts-api';
+import { ensureZone, useTimeZone } from '@/lib/time-zone';
+import { say } from '@/lib/toasts';
 
-const UNREACHABLE =
-  "Builtiz couldn't do this right now. Nothing was scheduled. Try again in 1 minute.";
+const UNREACHABLE = 'Builtiz did not answer. Some posts may be scheduled. Check Scheduled before you try again.';
 /** How long the Undo of Approve all stays: as long as a post's own Undo. */
 const UNDO_MS = 30_000;
+
+/** The tab's own storage, or nothing where the browser keeps nothing. */
+function tabStorage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Approvals: the drafts AI assistants wrote, each with where it posts and its proposed time, and one button that
@@ -44,9 +56,7 @@ const UNDO_MS = 30_000;
  */
 export function Approvals() {
   const { account, saved, shown: zone } = useTimeZone();
-  const [drafts, setDrafts] = useState<ApprovalDraft[] | null | undefined>(
-    undefined,
-  );
+  const [drafts, setDrafts] = useState<ApprovalDraft[] | null | undefined>(undefined);
   const [total, setTotal] = useState(0);
   const [accounts, setAccounts] = useState<SocialAccount[] | null>(null);
   const [times, setTimes] = useState<Map<string, number | null>>(new Map());
@@ -56,6 +66,11 @@ export function Approvals() {
   const [waiting, setWaiting] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const opener = useRef<HTMLElement | null>(null);
+  const heading = useRef<HTMLDivElement>(null);
+  /** True once this visit approved the last row: the empty screen then says so instead of how drafts arrive. */
+  const [allApproved, setAllApproved] = useState(false);
+  /** What was kept for this tab is read once, when the account is known: Edit and Back keep Skip and chosen times. */
+  const keptRead = useRef(false);
 
   const load = useCallback(async () => {
     const [list, social] = await Promise.all([
@@ -64,8 +79,8 @@ export function Approvals() {
         .then((answer) => answer.accounts)
         .catch(() => null),
     ]);
-    if (list.kind !== "ok") {
-      if (list.kind !== "signed_out") setDrafts(null);
+    if (list.kind !== 'ok') {
+      if (list.kind !== 'signed_out') setDrafts(null);
       return;
     }
     const at = Date.now();
@@ -73,19 +88,16 @@ export function Approvals() {
     setDrafts(list.value.drafts);
     setTotal(list.value.total);
     setAccounts(social);
-    // A time the person already chose here is kept; a new draft starts at the time its assistant proposed.
-    setTimes(
-      (before) =>
-        new Map(
-          list.value.drafts.map((draft) => [
-            draft.id,
-            before.has(draft.id)
-              ? (before.get(draft.id) ?? null)
-              : startingAt(draft, at),
-          ]),
-        ),
-    );
-  }, []);
+    // A time the person already chose here (in this tab, before Edit) is kept; a new draft starts at the time its
+    // assistant proposed.
+    const kept = keptRead.current ? null : readKept(tabStorage(), account);
+    keptRead.current = true;
+    setTimes((before) => {
+      const chosen = kept ? new Map(kept.times) : before;
+      return new Map(list.value.drafts.map((draft) => [draft.id, chosen.has(draft.id) ? (chosen.get(draft.id) ?? null) : startingAt(draft, at)]));
+    });
+    if (kept) setSkipped(new Set(kept.skipped));
+  }, [account]);
   useEffect(() => void load(), [load]);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
   // The clock moves on: a time that passes while the screen is open is caught before the press.
@@ -94,24 +106,23 @@ export function Approvals() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const items = useMemo(
-    () => (drafts ? approveItems(drafts, times, skipped, now) : []),
-    [drafts, times, skipped, now],
-  );
+  // Kept for the tab, so leaving to Edit and coming back loses nothing. Only rows still waiting are kept.
+  useEffect(() => {
+    if (!drafts || !keptRead.current) return;
+    const ids = new Set(drafts.map((draft) => draft.id));
+    writeKept(tabStorage(), account, { times: [...times].filter(([id]) => ids.has(id)), skipped: [...skipped].filter((id) => ids.has(id)) });
+  }, [drafts, times, skipped, account]);
+
+  const refused = useMemo(() => new Set(problems.keys()), [problems]);
+  const items = useMemo(() => (drafts ? approveItems(drafts, times, skipped, now, refused) : []), [drafts, times, skipped, now, refused]);
 
   const approve = async () => {
     if (waiting || !drafts) return;
     const at = Date.now();
     setNow(at);
-    const ready = approveItems(drafts, times, skipped, at);
+    const ready = approveItems(drafts, times, skipped, at, refused);
     if (ready.length === 0) {
-      say(
-        nothingReady(
-          drafts.length,
-          drafts.filter((draft) => skipped.has(draft.id)).length,
-        ),
-        { tone: "first" },
-      );
+      say(nothingReady(drafts.length, drafts.filter((draft) => skipped.has(draft.id)).length), { tone: 'first' });
       return;
     }
     setWaiting(true);
@@ -123,50 +134,47 @@ export function Approvals() {
     }
     const answer = await scheduleMany(ready);
     setWaiting(false);
-    if (answer.kind === "signed_out") return;
-    if (answer.kind !== "ok") {
-      say(answer.kind === "refused" ? answer.message : UNREACHABLE, {
-        tone: "failed",
+    if (answer.kind === 'signed_out') return;
+    if (answer.kind !== 'ok') {
+      say(answer.kind === 'refused' ? answer.message : UNREACHABLE, {
+        tone: 'failed',
       });
       return;
     }
     const results = answer.value.results;
-    const done = new Set(
-      results.filter((one) => one.outcome === "scheduled").map((one) => one.id),
-    );
-    setDrafts((list) => list?.filter((draft) => !done.has(draft.id)) ?? list);
+    const done = new Set(results.filter((one) => one.outcome === 'scheduled').map((one) => one.id));
+    const left = drafts.filter((draft) => !done.has(draft.id));
+    setDrafts(left);
+    // The rows the button was in may be gone: the keyboard goes to the list's heading, never to the page's foot.
+    if (left.length === 0) {
+      setAllApproved(true);
+      window.setTimeout(() => heading.current?.focus(), 0);
+    }
     setTotal((n) => Math.max(0, n - done.size));
     setProblems((before) => {
       const next = new Map(before);
       for (const one of results) {
-        if (one.outcome === "refused") next.set(one.id, one.reason);
+        if (one.outcome === 'refused') next.set(one.id, one.reason);
         else next.delete(one.id);
       }
       return next;
     });
     const made = postsMade(results);
     // Undo only: a second button leaves no room for the words on a phone.
-    say(
-      resultWords(results),
-      made.length > 0
-        ? { undo: () => void undo(made), duration: UNDO_MS }
-        : { tone: "failed" },
-    );
+    say(resultWords(results), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : { tone: 'failed' });
+    // The rows still waiting come back with their newest revision, and any beyond the first 100 appear.
+    void load();
   };
 
   const undo = async (made: ReturnType<typeof postsMade>) => {
     const answer = await cancelMany(made.map((post) => post.id));
-    if (answer.kind === "ok") {
+    if (answer.kind === 'ok') {
       const { canceled, kept } = postsBack(made, answer.value);
-      say(undoneWords(canceled, kept), { tone: "worked" });
+      say(undoneWords(canceled, kept), { tone: 'worked' });
+      setAllApproved(false);
       await load();
-    } else if (answer.kind !== "signed_out") {
-      say(
-        answer.kind === "refused"
-          ? answer.message
-          : "Builtiz couldn't undo this. Your posts are still scheduled. Try again in 1 minute.",
-        { tone: "failed" },
-      );
+    } else if (answer.kind !== 'signed_out') {
+      say(answer.kind === 'refused' ? answer.message : "Builtiz couldn't undo this. Your posts are still scheduled. Open Scheduled to unschedule them.", { tone: 'failed' });
     }
   };
 
@@ -180,17 +188,10 @@ export function Approvals() {
 
   return (
     <>
-      <Section
-        className="w-full max-w-column"
-        aria-labelledby="approvals-heading"
-      >
-        <div id="approvals-heading">
+      <Section className="w-full max-w-column" aria-label="Drafts from your AI assistants">
+        <div ref={heading} tabIndex={-1} className="outline-none">
           <SectionHeader title="Drafts from your AI assistants">
-            {drafts && drafts.length > 0 ? (
-              <span className="text-body text-ink-secondary">
-                {total === 1 ? "1 waits" : `${total} wait`}
-              </span>
-            ) : null}
+            {drafts && drafts.length > 0 ? <span className="text-body text-ink-secondary">{total === 1 ? '1 waits' : `${total} wait`}</span> : null}
           </SectionHeader>
         </div>
         {drafts === undefined ? (
@@ -202,13 +203,22 @@ export function Approvals() {
         ) : drafts === null ? (
           <SectionBody>
             <CardMessage tone="problem">
-              Builtiz couldn't load the drafts that wait for you. Nothing was
-              changed.{" "}
+              Builtiz couldn't load the drafts that wait for you. Nothing was changed.{' '}
               <Button variant="outline" size="sm" onClick={() => void load()}>
                 Try again
               </Button>
             </CardMessage>
           </SectionBody>
+        ) : drafts.length === 0 && allApproved ? (
+          <EmptyState
+            action={
+              <Button variant="secondary" asChild>
+                <Link href="/calendar">Open the Calendar</Link>
+              </Button>
+            }
+          >
+            <p>You approved every draft. They are in the Calendar.</p>
+          </EmptyState>
         ) : drafts.length === 0 ? (
           <EmptyState
             title="Nothing waits for your approval"
@@ -218,20 +228,12 @@ export function Approvals() {
               </Button>
             }
           >
-            <p>
-              When an AI assistant writes drafts for you, they appear here. You
-              approve them all with one press.
-            </p>
+            <p>When an AI assistant writes drafts for you, they appear here. You approve them all with one press.</p>
           </EmptyState>
         ) : (
           <>
-            <p className="px-4 pt-3 text-body text-ink-secondary sm:px-[26px]">
-              {zoneSentence(zone)}
-            </p>
-            <ul
-              className="flex flex-col divide-y px-4 sm:px-[26px]"
-              aria-label="Drafts that wait for your approval"
-            >
+            <p className="px-4 pt-3 text-body text-ink-secondary sm:px-[26px]">{zoneSentence(zone)}</p>
+            <ul className="flex flex-col divide-y px-4 sm:px-[26px]" aria-label="Drafts that wait for your approval">
               {drafts.map((draft) => (
                 <ApprovalRow
                   key={draft.id}
@@ -241,33 +243,37 @@ export function Approvals() {
                   zone={zone}
                   now={now}
                   skipped={skipped.has(draft.id)}
-                  problem={
-                    problems.get(draft.id) ??
-                    rowProblem(draft, times.get(draft.id) ?? null, now)
-                  }
+                  problem={problems.get(draft.id) ?? rowProblem(draft, times.get(draft.id) ?? null, now)}
                   onSkip={() => toggleSkip(draft.id)}
                   onChooseTime={() => {
-                    opener.current =
-                      document.activeElement instanceof HTMLElement
-                        ? document.activeElement
-                        : null;
+                    setProblems((before) => {
+                      const next = new Map(before);
+                      next.delete(draft.id);
+                      return next;
+                    });
+                    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
                     setChoosing(draft);
                   }}
                 />
               ))}
             </ul>
-            {total > drafts.length ? (
-              <p className="px-4 pb-2 text-body text-ink-secondary sm:px-[26px]">{`${total - drafts.length} more wait. They show here once you approve these.`}</p>
-            ) : null}
+            {total > drafts.length ? <p className="px-4 pb-2 text-body text-ink-secondary sm:px-[26px]">{moreWords(total - drafts.length)}</p> : null}
             {/* At the foot of the screen on a phone, in reach of a thumb; under the list on a wide window. */}
-            <div className="sticky bottom-0 z-10 flex flex-col gap-1.5 rounded-b-2xl border-t bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-[26px]">
+            {/* `data-compose-bar`: messages rise above it, and the keyboard's focus is scrolled into view above it. */}
+            <div
+              data-compose-bar
+              data-approve-bar
+              className="sticky bottom-0 z-10 flex flex-col gap-1.5 rounded-b-2xl border-t bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-[26px]"
+            >
+              {/* With nothing ready it stays pressable, quieter, and the press says why. */}
               <Button
                 size="lg"
+                variant={items.length === 0 ? 'secondary' : 'default'}
                 className="h-11 w-full sm:w-auto sm:self-end"
-                aria-disabled={waiting || items.length === 0 || undefined}
+                aria-disabled={waiting || undefined}
                 onClick={() => void approve()}
               >
-                {waiting ? "Scheduling…" : approveLabel(items.length)}
+                {waiting ? 'Scheduling…' : approveLabel(items.length, drafts.length)}
               </Button>
             </div>
           </>
@@ -278,13 +284,9 @@ export function Approvals() {
         <ScheduleSheet
           open
           onOpenChange={(open) => (open ? undefined : setChoosing(null))}
-          mode={
-            choosing && times.get(choosing.id) ? "change_time" : "choose_time"
-          }
+          mode={choosing && times.get(choosing.id) ? 'change_time' : 'choose_time'}
           zone={zone}
-          {...(choosing && times.get(choosing.id)
-            ? { current: times.get(choosing.id)! }
-            : {})}
+          {...(choosing && times.get(choosing.id) ? { current: times.get(choosing.id)! } : {})}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (opener.current?.isConnected) opener.current.focus();
@@ -328,83 +330,52 @@ function ApprovalRow({
   onChooseTime: () => void;
 }) {
   // In the order the draft chose them.
-  const chosen = draft.socialAccountIds.flatMap((id) =>
-    (accounts ?? []).filter((account) => account.id === id),
-  );
-  const heading = draft.title || draft.excerpt || "Untitled draft";
+  const chosen = draft.socialAccountIds.flatMap((id) => (accounts ?? []).filter((account) => account.id === id));
+  const heading = draft.title || draft.excerpt || 'Untitled draft';
   return (
-    <li
-      className={`flex flex-col gap-1.5 py-3.5 ${skipped ? "opacity-60" : ""}`}
-    >
-      <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-        From {draft.writtenBy}
-      </p>
-      <p className="text-body font-semibold [overflow-wrap:anywhere]">
-        {heading}
-      </p>
-      {draft.title && draft.excerpt ? (
-        <p className="line-clamp-3 text-body text-ink-secondary [overflow-wrap:anywhere]">
-          {draft.excerpt}
-        </p>
-      ) : null}
-      {draft.socialAccountIds.length > 0 ? (
-        accounts === null ? (
-          <p className="text-body text-ink-secondary">
-            Builtiz couldn't load its social accounts.
-          </p>
-        ) : (
-          <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-body text-ink-secondary">
-            {chosen.map((account) => (
-              <span
-                key={account.id}
-                className="inline-flex min-w-0 items-center gap-1.5"
-              >
-                <NetworkIcon
-                  network={account.network}
-                  className="size-3.5 shrink-0"
-                />
-                <span className="truncate">{shownName(account)}</span>
-                {account.state !== "connected" ? (
-                  <span>(needs reconnecting)</span>
-                ) : null}
-              </span>
-            ))}
-          </p>
-        )
-      ) : null}
-      <p className="text-body">
-        {at !== null ? rowWords(at, zone, now) : "No time yet"}
-      </p>
-      {problem && !skipped ? (
-        <p className="text-body text-not-posted-foreground">{problem}</p>
-      ) : null}
-      {skipped ? (
-        <p className="text-body text-ink-secondary">
-          Skipped. It stays here for later.
-        </p>
-      ) : null}
+    <li className="flex flex-col gap-1.5 py-3.5">
+      {/* A skipped row dims only its words: the line that says so and its buttons stay full strength. */}
+      <div className={`flex flex-col gap-1.5 ${skipped ? 'opacity-60' : ''}`}>
+        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">From {draft.writtenBy}</p>
+        {draft.title ? <p className="line-clamp-2 text-body font-semibold [overflow-wrap:anywhere]">{draft.title}</p> : null}
+        {/* Every word that will post, never a cut: Approve all posts exactly what is shown here. */}
+        {draft.text.trim() ? <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{draft.text}</p> : null}
+        {Object.entries(draft.versions).map(([network, words]) => (
+          <div key={network} className="flex flex-col gap-0.5 rounded-md bg-secondary px-2.5 py-2">
+            <p className="text-xs font-semibold text-ink-secondary">On {RULES[network as SocialNetwork].name}, instead</p>
+            <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{words}</p>
+          </div>
+        ))}
+        {draft.socialAccountIds.length > 0 ? (
+          accounts === null ? (
+            <p className="text-body text-ink-secondary">Builtiz couldn't load its social accounts.</p>
+          ) : (
+            <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-body text-ink-secondary">
+              {chosen.map((account) => (
+                <span key={account.id} className="inline-flex min-w-0 items-center gap-1.5">
+                  <NetworkIcon network={account.network} className="size-3.5 shrink-0" />
+                  <span className="truncate">{shownName(account)}</span>
+                  {account.state !== 'connected' ? <span>(needs reconnecting)</span> : null}
+                </span>
+              ))}
+            </p>
+          )
+        ) : null}
+        <p className="text-body">{at !== null ? rowWords(at, zone, now) : 'No time yet'}</p>
+      </div>
+      {problem && !skipped ? <p className="text-body text-not-posted-foreground">{problem}</p> : null}
+      {skipped ? <p className="text-body text-ink-secondary">Skipped. It stays here for later.</p> : null}
       <div className="flex flex-wrap gap-2 pt-1">
-        <Button
-          variant="secondary"
-          className="pointer-coarse:h-11"
-          onClick={onChooseTime}
-          aria-label={`${at !== null ? "Change time" : "Choose time"}: ${heading}`}
-        >
-          {at !== null ? "Change time" : "Choose time"}
+        <Button variant="secondary" className="pointer-coarse:h-11" onClick={onChooseTime} aria-label={`${at !== null ? 'Change time' : 'Choose time'}: ${heading}`}>
+          {at !== null ? 'Change time' : 'Choose time'}
         </Button>
         <Button variant="secondary" className="pointer-coarse:h-11" asChild>
           <Link href={`/drafts/${draft.id}`} aria-label={`Edit: ${heading}`}>
             Edit
           </Link>
         </Button>
-        <Button
-          variant="ghost"
-          className="pointer-coarse:h-11"
-          aria-pressed={skipped}
-          onClick={onSkip}
-          aria-label={`${skipped ? "Include" : "Skip"}: ${heading}`}
-        >
-          {skipped ? "Include" : "Skip"}
+        <Button variant="ghost" className="pointer-coarse:h-11" onClick={onSkip} aria-label={`${skipped ? 'Include' : 'Skip'}: ${heading}`}>
+          {skipped ? 'Include' : 'Skip'}
         </Button>
       </div>
     </li>

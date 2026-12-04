@@ -947,7 +947,7 @@ export const assistantActions = pgTable(
   },
   (t) => [
     // The repeat check: this assistant's calls with this hash, newest first.
-    index('assistant_actions_repeat_idx').on(t.assistantId, t.requestHash, t.createdAt.desc()),
+    index('assistant_actions_repeat_idx').on(t.assistantId, t.requestHash, t.createdAt.desc().nullsFirst()),
     index('assistant_actions_account_idx').on(t.accountId, t.createdAt),
     index('assistant_actions_draft_id_idx').on(t.draftId),
     index('assistant_actions_post_id_idx').on(t.postId),

@@ -19,7 +19,7 @@ ALTER TABLE "assistant_actions" ADD CONSTRAINT "assistant_actions_account_id_acc
 ALTER TABLE "assistant_actions" ADD CONSTRAINT "assistant_actions_assistant_id_assistants_id_fk" FOREIGN KEY ("assistant_id") REFERENCES "public"."assistants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "assistant_actions" ADD CONSTRAINT "assistant_actions_draft_id_drafts_id_fk" FOREIGN KEY ("draft_id") REFERENCES "public"."drafts"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "assistant_actions" ADD CONSTRAINT "assistant_actions_post_id_posts_id_fk" FOREIGN KEY ("post_id") REFERENCES "public"."posts"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "assistant_actions_repeat_idx" ON "assistant_actions" USING btree ("assistant_id","request_hash","created_at" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "assistant_actions_repeat_idx" ON "assistant_actions" USING btree ("assistant_id","request_hash","created_at" DESC NULLS FIRST);--> statement-breakpoint
 CREATE INDEX "assistant_actions_account_idx" ON "assistant_actions" USING btree ("account_id","created_at");--> statement-breakpoint
 CREATE INDEX "assistant_actions_draft_id_idx" ON "assistant_actions" USING btree ("draft_id");--> statement-breakpoint
 CREATE INDEX "assistant_actions_post_id_idx" ON "assistant_actions" USING btree ("post_id");--> statement-breakpoint

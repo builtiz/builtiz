@@ -35,6 +35,8 @@ const FREE_CALLS_PER_MINUTE = 600;
 
 /** The answer when a caller made too many calls: in words, never a bare status. */
 export const TOO_MANY_CALLS = 'Builtiz is getting too many requests from this AI assistant. Nothing was changed. Try again in 1 minute.';
+/** The same, for calls without sign-in: one address may be shared by every user of a host. */
+export const TOO_MANY_FREE_CALLS = 'Builtiz is getting too many requests right now. Nothing was changed. Try again in 1 minute.';
 
 /** The sentence a host shows when it must ask the person to connect Builtiz again. */
 export const CONNECT_AGAIN = 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.';
@@ -71,7 +73,6 @@ export function createMcpRoutes(deps: {
   config: SignInConfig;
   /** How Builtiz reaches a Mastodon server for `find_mastodon_limit`. */
   http: Http;
-  localServers?: boolean;
   /** Tests: smaller limits. */
   limits?: { assistantPerMinute?: number; freePerMinute?: number };
 }): McpRoutes {
@@ -89,7 +90,7 @@ export function createMcpRoutes(deps: {
   const server = createMcpHandler(
     (context) => {
       const assistant = (context.authInfo?.extra as { assistant?: LiveAssistant } | undefined)?.assistant;
-      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, ...(deps.localServers ? { localServers: true } : {}), ...(assistant ? { assistant } : {}) });
+      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, ...(assistant ? { assistant } : {}) });
     },
     { legacy: 'stateless', maxRequestBodySize: BODY_LIMIT_BYTES },
   );
@@ -100,7 +101,7 @@ export function createMcpRoutes(deps: {
       const assistant = typeof claims.sub === 'string' && typeof claims.azp === 'string' ? await liveAssistant(db, claims.sub, claims.azp) : undefined;
       if (!assistant) return connectAgain(config);
       const body = await request.text();
-      if (!assistantCalls.take(`assistant:${assistant.id}`)) return tooMany(body);
+      if (!assistantCalls.take(`assistant:${assistant.id}`, messageCount(body))) return tooMany(body);
       const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
       return server.fetch(rebuilt(request, body), { authInfo: { token: '', clientId: claims.azp as string, scopes, extra: { assistant } satisfies { assistant: LiveAssistant } } });
     },
@@ -111,9 +112,10 @@ export function createMcpRoutes(deps: {
     const body = await request.text();
     const call = rebuilt(new Request(config.mcpUrl, { method: request.method, headers: request.headers }), body);
     if (request.headers.has('authorization')) return withToken(call);
-    // No token: only the free tools. A call to any other tool gets the challenge that asks the host to sign in.
+    // No token: counted by the caller's address (an IPv6 caller by its /64, which one machine can fill), then only the
+    // free tools. A call to any other tool gets the challenge that asks the host to sign in.
+    if (!freeCalls.take(`address:${addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '')}`, messageCount(body))) return tooMany(body, TOO_MANY_FREE_CALLS);
     if (!onlyFreeTools(body)) return withToken(call);
-    if (!freeCalls.take(`address:${request.headers.get(CLIENT_ADDRESS_HEADER) ?? ''}`)) return tooMany(body);
     return server.fetch(call);
   });
 
@@ -146,6 +148,26 @@ export function createMcpRoutes(deps: {
   };
 }
 
+/** How many messages a call carries: a batch (the 2025 protocol) counts each. */
+export function messageCount(body: string): number {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return Array.isArray(parsed) ? Math.max(1, parsed.length) : 1;
+  } catch {
+    return 1;
+  }
+}
+
+/** The key a caller's address is counted under: an IPv4 address as it is, an IPv6 address by its first 64 bits. */
+export function addressKey(address: string): string {
+  const plain = address.replace(/^::ffff:(?=\d+\.)/i, '');
+  if (!plain.includes(':')) return plain;
+  const [head = ''] = plain.split('::');
+  const groups = head.split(':').filter(Boolean);
+  const full = plain.includes('::') ? [...groups, '0', '0', '0', '0'].slice(0, 4) : plain.split(':').slice(0, 4);
+  return `${full.map((group) => group.toLowerCase().replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+
 /** The same request with its body read into memory, so it can be looked at before it is answered. */
 function rebuilt(request: Request, body: string): Request {
   return new Request(request.url, { method: request.method, headers: request.headers, ...(body ? { body } : {}) });
@@ -175,7 +197,7 @@ export function onlyFreeTools(body: string): boolean {
  * Too many calls: a tool call gets a tool answer that says so (an assistant reads it and tells the person); any
  * other message gets 429 with the same sentence.
  */
-function tooMany(body: string): Response {
+function tooMany(body: string, sentence = TOO_MANY_CALLS): Response {
   let id: unknown = null;
   let toolCall = false;
   try {
@@ -186,9 +208,9 @@ function tooMany(body: string): Response {
     // Not one message: answered as an error below.
   }
   if (toolCall) {
-    return Response.json({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: TOO_MANY_CALLS }], isError: true } }, { headers: { 'retry-after': '60' } });
+    return Response.json({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: sentence }], isError: true } }, { headers: { 'retry-after': '60' } });
   }
-  return Response.json(rpcError(TOO_MANY_CALLS), { status: 429, headers: { 'retry-after': '60' } });
+  return Response.json(rpcError(sentence), { status: 429, headers: { 'retry-after': '60' } });
 }
 
 function refuseMethod(response: HttpResponse, allowed: string): void {

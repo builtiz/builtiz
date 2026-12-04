@@ -219,7 +219,7 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
       {/* It refuses a second press while it waits, instead of being switched off, so the keyboard keeps its place. */}
       {/* Neutral while the time is refused, so it never looks ready to press. */}
       <Button size="lg" variant={shownRefusal ? 'secondary' : 'default'} className="w-full" aria-disabled={waiting} onClick={() => void confirm()}>
-        {waiting ? (mode === 'schedule' ? 'Scheduling…' : mode === 'choose_time' ? 'Saving…' : 'Changing the time…') : label}
+        {waiting && mode !== 'choose_time' ? (mode === 'schedule' ? 'Scheduling…' : 'Changing the time…') : label}
       </Button>
     </>
   );

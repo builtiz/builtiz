@@ -22,7 +22,7 @@ const TABLES: Record<string, string | null> = {
   auth_sessions: 'select count(*) from auth_sessions where user_id::text = any($2)',
   auth_sign_in_methods: 'select count(*) from auth_sign_in_methods where user_id::text = any($2)',
   // A password-reset link keeps whose it is as the person's id, its purpose hashed.
-  auth_one_time_codes: `select count(*) from auth_one_time_codes where value = any($2) or (value like '{"type":"authorization_code"%' and (value::jsonb ->> 'userId') = any($2))`,
+  auth_one_time_codes: `select count(*) from auth_one_time_codes where value = any($2) or (case when pg_input_is_valid(value, 'jsonb') then value::jsonb ->> 'userId' end) = any($2)`,
   drafts: 'select count(*) from drafts where account_id = $1',
   draft_texts: 'select count(*) from draft_texts t join drafts d on d.id = t.draft_id where d.account_id = $1',
   draft_versions: 'select count(*) from draft_versions v join drafts d on d.id = v.draft_id where d.account_id = $1',

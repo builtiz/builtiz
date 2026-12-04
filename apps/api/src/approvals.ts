@@ -17,6 +17,15 @@ const EXCERPT_CHARACTERS = 140;
 /** The most drafts the screen lists at once. More wait for the next visit; `total` says how many there are. */
 export const APPROVALS_SHOWN = 100;
 
+/** How many drafts wait for approval: what `get_approve_link` says, and the most an assistant may leave waiting. */
+export async function countApprovals(db: Database, accountId: string): Promise<number> {
+  const [total] = await db.select({ n: count() }).from(drafts).where(waiting(accountId));
+  return total?.n ?? 0;
+}
+
+/** The most drafts an account's assistants may leave waiting in Approvals: past it, create_draft is refused. */
+export const WAITING_MAX = 100;
+
 /** A draft an assistant wrote that is not deleted and has no live post. */
 const waiting = (accountId: string) =>
   and(
@@ -33,6 +42,8 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
       id: drafts.id,
       title: drafts.title,
       start: sql<string | null>`left(btrim(regexp_replace(${draftTexts.text}, '\\s+', ' ', 'g')), ${EXCERPT_CHARACTERS + 1})`,
+      text: draftTexts.text,
+      versions: sql<Record<string, string>>`coalesce((select jsonb_object_agg(v.network, v.text) from draft_versions v where v.draft_id = "drafts"."id"), '{}'::jsonb)`,
       revision: drafts.revision,
       proposedPublishAt: drafts.proposedPublishAt,
       writtenBy: assistants.name,
@@ -55,6 +66,8 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
         id: row.id,
         title: row.title,
         excerpt,
+        text: row.text ?? '',
+        versions: row.versions as ApprovalDraft['versions'],
         revision: row.revision,
         socialAccountIds: row.socialAccountIds,
         proposedPublishAt: row.proposedPublishAt?.toISOString() ?? null,
@@ -92,7 +105,14 @@ export async function scheduleMany(
     if (result.kind === 'created' || result.kind === 'existing') {
       results.push({ id: item.id, outcome: 'scheduled', posts: result.posts, leftOut: result.leftOut ?? [] });
     } else {
-      results.push({ id: item.id, outcome: 'refused', reason: scheduleRefusal(result, 'Nothing was scheduled.') });
+      // Said on the Approvals screen, where the next step is on the row itself.
+      const reason =
+        result.kind === 'not_found'
+          ? "Builtiz couldn't find this draft. It may have been deleted. Nothing was scheduled."
+          : result.kind === 'changed_elsewhere'
+            ? 'This draft changed after this page loaded. Nothing was scheduled. Check it, then approve it again.'
+            : scheduleRefusal(result, 'Nothing was scheduled.');
+      results.push({ id: item.id, outcome: 'refused', reason });
     }
   }
   return results;

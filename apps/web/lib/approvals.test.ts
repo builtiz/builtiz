@@ -1,12 +1,14 @@
 import type { ApprovalDraft, Post, ScheduledOne } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { approveItems, approveLabel, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
+import { approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const draft = (id: string, more: Partial<ApprovalDraft> = {}): ApprovalDraft => ({
   id,
   title: '',
   excerpt: 'Shipped it',
+  text: 'Shipped it',
+  versions: {},
   revision: 2,
   socialAccountIds: ['s1'],
   proposedPublishAt: null,
@@ -37,9 +39,25 @@ describe('Approve all', () => {
     expect(rowProblem(rows[0]!, NOW - 1, NOW)).toMatch(/passed/);
   });
 
+  it('leaves out a row refused at the last press, and keeps the choices for the tab, for its own account only', () => {
+    const at = NOW + 3_600_000;
+    expect(approveItems([draft('a')], new Map([['a', at]]), new Set(), NOW, new Set(['a']))).toEqual([]);
+    const kept = new Map<string, string>();
+    const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
+    writeKept(storage, 'acc-1', { times: [['a', at], ['b', null]], skipped: ['c'] });
+    expect(readKept(storage, 'acc-1')).toEqual({ times: [['a', at], ['b', null]], skipped: ['c'] });
+    expect(readKept(storage, 'acc-2')).toEqual({ times: [], skipped: [] });
+    kept.set(keptKey('acc-3'), '{"times":[["a","x"]],"skipped":[1]}');
+    expect(readKept(storage, 'acc-3')).toEqual({ times: [], skipped: [] });
+    expect(readKept(null, 'acc-1')).toEqual({ times: [], skipped: [] });
+  });
+
   it('names its button and says why a press did nothing', () => {
-    expect(approveLabel(1)).toBe('Approve 1');
-    expect(approveLabel(30)).toBe('Approve all 30');
+    expect(approveLabel(1, 1)).toBe('Approve 1');
+    expect(approveLabel(30, 30)).toBe('Approve all 30');
+    expect(approveLabel(2, 5)).toBe('Approve 2');
+    expect(approveLabel(0, 5)).toBe('Approve all');
+    expect(moreWords(1)).toBe('1 more waits. They appear here after you approve these.');
     expect(nothingReady(2, 2)).toBe('You skipped every draft. Nothing was scheduled.');
     expect(nothingReady(2, 0)).toBe('Choose a time and where each post goes first. Nothing was scheduled.');
   });
@@ -53,7 +71,11 @@ describe('Approve all', () => {
     expect(resultWords([refused, refused])).toBe('Nothing was scheduled. 2 posts need you.');
     expect(postsMade([done, refused])).toEqual([{ id: 'p1', draftId: 'a' }]);
     expect(undoneWords(3, 0)).toBe('Moved 3 posts back. They wait here again.');
-    expect(undoneWords(1, 1)).toBe('Moved 1 post back. Builtiz is already posting 1 post, so it stays.');
+    expect(undoneWords(1, 1)).toBe('Moved 1 post back. 1 post was already posting or posted, so it was not moved.');
+    expect(undoneWords(0, 2)).toBe('Nothing was moved back. 2 posts were already posting or posted, so they were not moved.');
+    const held: ScheduledOne = { id: 'c', outcome: 'scheduled', posts: [post('p4', 'on_hold')], leftOut: [] };
+    const left: ScheduledOne = { id: 'd', outcome: 'scheduled', posts: [post('p5')], leftOut: [{ socialAccountId: 's', problem: 'day_full', until: null, reason: 'This X account has no posts left for that day. Choose another day.' } as ScheduledOne extends { leftOut: Array<infer L> } ? L : never] };
+    expect(resultWords([held, left])).toBe('Scheduled 2 posts. 1 post is on hold until you reconnect its social account. This X account has no posts left for that day. Choose another day.');
   });
 
   it('counts the Undo as a person counts posts: one draft on two accounts is one post', () => {

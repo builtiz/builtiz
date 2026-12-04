@@ -76,7 +76,6 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     signIn: deps.signIn,
     config: deps.signInConfig,
     http: deps.networks.base.http,
-    ...(deps.networks.localServers ? { localServers: true } : {}),
     ...(deps.mcpLimits ? { limits: deps.mcpLimits } : {}),
   });
   const secrets = deps.proxySecrets ?? [];

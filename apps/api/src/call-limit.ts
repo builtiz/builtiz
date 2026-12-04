@@ -14,18 +14,19 @@ export class CallLimit {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Counts one call for `key`; false when it is over the limit (the call is not counted then). */
-  take(key: string): boolean {
+  /** Counts `calls` calls for `key` (a batch counts each message); false when they go over the limit (then none is counted). */
+  take(key: string, calls = 1): boolean {
     const now = this.now();
     const seen = this.counts.get(key);
     if (!seen || now - seen.start >= this.windowMs) {
       // A full map holds only spent windows after a minute: clear it rather than grow without end.
       if (!seen && this.counts.size >= 100_000) this.forgetSpent(now);
-      this.counts.set(key, { start: now, calls: 1 });
+      if (calls > this.perWindow) return false;
+      this.counts.set(key, { start: now, calls });
       return true;
     }
-    if (seen.calls >= this.perWindow) return false;
-    seen.calls += 1;
+    if (seen.calls + calls > this.perWindow) return false;
+    seen.calls += calls;
     return true;
   }
 

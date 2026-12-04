@@ -700,6 +700,10 @@ export interface ApprovalDraft {
   title: string;
   /** The start of the text, on one line. */
   excerpt: string;
+  /** All the shared words, as they will post: Approve all posts exactly what the person can read here. */
+  text: string;
+  /** Each network's own words, where it has them. They post on that network instead of `text`. */
+  versions: DraftVersions;
   revision: number;
   /** The social accounts it is set to post to (connected or needing a reconnect), oldest choice first. */
   socialAccountIds: string[];
@@ -722,6 +726,9 @@ export function isApprovalDraft(value: unknown): value is ApprovalDraft {
     isText(value.id) &&
     isText(value.title) &&
     isText(value.excerpt) &&
+    isText(value.text) &&
+    isRecord(value.versions) &&
+    Object.values(value.versions).every(isText) &&
     typeof value.revision === 'number' &&
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
