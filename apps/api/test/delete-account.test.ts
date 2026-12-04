@@ -22,7 +22,7 @@ const TABLES: Record<string, string | null> = {
   auth_sessions: 'select count(*) from auth_sessions where user_id::text = any($2)',
   auth_sign_in_methods: 'select count(*) from auth_sign_in_methods where user_id::text = any($2)',
   // A password-reset link keeps whose it is as the person's id, its purpose hashed.
-  auth_one_time_codes: 'select count(*) from auth_one_time_codes where value = any($2)',
+  auth_one_time_codes: `select count(*) from auth_one_time_codes where value = any($2) or (case when pg_input_is_valid(value, 'jsonb') then value::jsonb ->> 'userId' end) = any($2)`,
   drafts: 'select count(*) from drafts where account_id = $1',
   draft_texts: 'select count(*) from draft_texts t join drafts d on d.id = t.draft_id where d.account_id = $1',
   draft_versions: 'select count(*) from draft_versions v join drafts d on d.id = v.draft_id where d.account_id = $1',
@@ -37,6 +37,7 @@ const TABLES: Record<string, string | null> = {
   // AI assistants: what one may do, and the sign-in library's tokens and yes for it.
   assistants: 'select count(*) from assistants where account_id = $1',
   assistant_social_accounts: 'select count(*) from assistant_social_accounts x join assistants a on a.id = x.assistant_id where a.account_id = $1',
+  assistant_actions: 'select count(*) from assistant_actions where account_id = $1',
   auth_oauth_refresh_tokens: 'select count(*) from auth_oauth_refresh_tokens where user_id::text = any($2)',
   auth_oauth_access_tokens: 'select count(*) from auth_oauth_access_tokens where user_id::text = any($2)',
   auth_oauth_consents: 'select count(*) from auth_oauth_consents where user_id::text = any($2)',
@@ -157,6 +158,10 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   await handle.pool.query(`insert into auth_oauth_consents (client_id, user_id, scopes) values ($1, $2, '{drafts}')`, [clientId, person.userId]);
   const refresh = await handle.pool.query(`insert into auth_oauth_refresh_tokens (token_hash, client_id, user_id, scopes) values ($1, $2, $3, '{drafts}') returning id`, [randomUUID(), clientId, person.userId]);
   await handle.pool.query(`insert into auth_oauth_access_tokens (token_hash, client_id, user_id, refresh_token_id, scopes) values ($1, $2, $3, $4, '{drafts}')`, [randomUUID(), clientId, person.userId, refresh.rows[0].id]);
+  // A draft the assistant wrote, the record of that call, and a sign-in code still waiting to be exchanged.
+  const written = await handle.pool.query(`insert into drafts (account_id, assistant_id, proposed_publish_at) values ($1, $2, now() + interval '1 day') returning id`, [person.accountId, assistant!.id]);
+  await handle.pool.query(`insert into assistant_actions (account_id, assistant_id, tool, request_hash, draft_id, outcome, answer) values ($1, $2, 'create_draft', 'h', $3, 'drafted', '{}')`, [person.accountId, assistant!.id, written.rows[0].id]);
+  await handle.pool.query(`insert into auth_one_time_codes (purpose_and_owner, value, expires_at) values ($1, $2, now() + interval '10 minutes')`, [randomUUID(), JSON.stringify({ type: 'authorization_code', query: {}, userId: person.userId })]);
   // On the launch list too, before the account was made.
   await handle.db.insert(earlyAccessSignups).values({ email: person.email, consentText: 'Builtiz emails you once when it opens.' });
   return person;

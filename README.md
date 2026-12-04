@@ -45,6 +45,15 @@ Mastodon is built, offered and checked on a real server. X is built, offered onc
 - **Mastodon** needs nothing: Builtiz registers itself on each person's server the first time someone from it connects.
 - **Threads** needs a Meta app of your own with Threads added (`THREADS_APP_ID`, `THREADS_APP_SECRET`). Until Meta reviews it, only the people you add as its testers can connect, which is enough to post for yourself.
 
+### AI assistants
+
+An AI assistant that supports MCP (Claude, Claude Code, Codex, VS Code and others) connects to your copy at `APP_URL` plus `/mcp`, through the web app. No new setting is needed. Paste that address into the assistant. It then opens your copy's sign-in and permission screen. `MCP_URL` moves the address, and every connected assistant then signs in again once.
+
+- **What it can do:** with no sign-in, preview a post on every network and read a Mastodon server's character limit. Once connected, it reads your social accounts, drafts and posts, and writes and changes drafts. It schedules nothing. Its drafts wait in Approvals, where you approve them all with one press.
+- **Let the assistant's own server through.** It calls `/mcp`, `/.well-known/…` and `/api/auth/oauth2/…` from its maker's servers, not from a browser. A firewall or bot check in front of the web app must not block these paths.
+- **Limits:** 120 calls a minute per connected assistant, and 600 a minute per caller address without sign-in. The API counts them in its memory, so run one API process. A second process would keep its own count.
+- **Outbound HTTPS:** to read a Mastodon limit, the API calls that Mastodon server, as it does to post there.
+
 ### Public pages
 
 The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_HOST`, builtiz.com), with the app on another (app.builtiz.com). Leave `SITE_HOST` unset on your copy: it is then the app alone, and the pages never answer.

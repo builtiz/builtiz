@@ -20,10 +20,10 @@ const API_DIRS = ['apps/api/src'];
 // Sentences people see that live in plain code: the web app's rules and words (lib/), and the API's emails and
 // refusals. A string counts as a sentence when it has 3 words or more, starts with a capital letter or a
 // placeholder, and ends with ".", "?" or "…". Files whose name holds "email" or "reminder" are emails. In the API
-// only emails and controllers hold words people see; the rest speak to whoever runs the copy (logs, scripts).
+// only emails, controllers and the MCP server's tools and answers hold words people see; the rest speak to whoever runs the copy (logs, scripts).
 // Text given to an Error, `super(…)` or the console is for developers and is not read.
 const SENTENCE_DIRS = ['apps/web/lib', 'apps/api/src'];
-const PEOPLE_FILES = /(^|[\\/])apps[\\/]web[\\/]lib[\\/]|(email|reminder|controller)[^\\/]*\.ts$/;
+const PEOPLE_FILES = /(^|[\\/])apps[\\/]web[\\/]lib[\\/]|(email|reminder|controller)[^\\/]*\.ts$|(assistant-tools|draft-input|approvals|mcp-server)\.ts$/;
 const PROPER_NOUNS = new Set(['Builtiz', 'X', 'LinkedIn', 'Bluesky', 'GitHub']);
 
 const errors = [];

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { assistants, authOauthClients, authOauthConsents, authOauthRefreshTokens, socialAccounts, type DbHandle } from '@builtiz/db';
+import { assistants, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -110,8 +110,10 @@ describe('discovery', () => {
     expect(metadata.body.token_endpoint_auth_methods_supported).toContain('none');
   });
 
-  it('answers a call with no token with the challenge that starts the sign-in', async () => {
-    const answer = await callMcp().expect(401);
+  it('answers an account tool called with no token with the challenge that starts the sign-in', async () => {
+    // Connecting needs no sign-in (the free tools); a tool that needs an account asks for it when it is used.
+    await callMcp().expect(200);
+    const answer = await callMcp(undefined, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } }).expect(401);
     expect(answer.headers['www-authenticate']).toContain('resource_metadata="https://mcp.builtiz.test/.well-known/oauth-protected-resource/mcp"');
   });
 });
@@ -447,11 +449,11 @@ describe('tokens for something else', () => {
     await callMcp('not-a-token').expect(401);
   });
 
-  it('lists no tools yet: an assistant can connect but do nothing', async () => {
+  it('lists the tools to a connected assistant (each one is tested in assistant-tools.test.ts)', async () => {
     const ada = await api.person();
     const { accessToken } = await connect(ada);
     const answer = await callMcp(accessToken, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }).expect(200);
-    expect(answer.text).toContain('"tools":[]');
+    expect(answer.text).toContain('"name":"create_draft"');
   });
 });
 
@@ -490,6 +492,16 @@ describe('Disconnect', () => {
     await callMcp(accessToken).expect(401);
     const refreshes = await handle.db.select().from(authOauthRefreshTokens);
     expect(refreshes.every((token) => token.revoked !== null)).toBe(true);
+  });
+
+  it('a first password (for someone who joined with a network) disconnects every assistant too, and the email says so', async () => {
+    const ada = await api.person();
+    await handle.db.update(authSignInMethods).set({ providerId: 'google', password: null }).where(eq(authSignInMethods.userId, ada.userId));
+    const { accessToken } = await connect(ada);
+    await ada.agent.post('/api/password').send({ password: 'my first password' }).expect(204);
+    await callMcp(accessToken).expect(401);
+    expect((await handle.db.select().from(assistants)).every((row) => row.disconnectedAt !== null)).toBe(true);
+    await waitFor(async () => api.mailer.sent.find((mail) => mail.to === ada.email && mail.text.includes('disconnected your AI assistant')), 5_000);
   });
 
   it('a token that outlives a reconnect speaks for the new assistant only while it is connected', async () => {

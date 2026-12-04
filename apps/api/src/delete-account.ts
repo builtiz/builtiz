@@ -185,6 +185,7 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from saved_choices where account_id = ${accountId}) as saved_choices,
         (select count(*) from assistants where account_id = ${accountId}) as assistants,
         (select count(*) from assistant_social_accounts x join assistants a on a.id = x.assistant_id where a.account_id = ${accountId}) as assistant_social_accounts,
+        (select count(*) from assistant_actions where account_id = ${accountId}) as assistant_actions,
         (select count(*) from memberships where account_id = ${accountId}) as memberships`);
     for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
   }
@@ -203,7 +204,15 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from auth_oauth_consents where user_id in (${ids})) as auth_oauth_consents`);
     for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
     // A waiting password-reset link keeps whose it is as the person's id (its purpose is stored hashed).
-    count(removed, 'auth_one_time_codes', await tx.execute(sql`delete from auth_one_time_codes where value in (${sql.join(userIds.map((id) => sql`${id}`), sql`, `)})`));
+    // An AI assistant's sign-in code that waits to be exchanged (10 minutes) keeps the person's id inside its value.
+    const people = sql.join(userIds.map((id) => sql`${id}`), sql`, `);
+    count(
+      removed,
+      'auth_one_time_codes',
+      await tx.execute(
+        sql`delete from auth_one_time_codes where value in (${people}) or (case when pg_input_is_valid(value, 'jsonb') then value::jsonb ->> 'userId' end) in (${people})`,
+      ),
+    );
     if (!accountId) count(removed, 'memberships', await tx.execute(sql`delete from memberships where user_id in (${ids})`));
     count(removed, 'auth_users', await tx.execute(sql`delete from auth_users where id in (${ids})`));
   }

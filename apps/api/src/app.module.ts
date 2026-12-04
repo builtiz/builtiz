@@ -13,6 +13,7 @@ import type { Networks } from './networks/social-accounts.js';
 import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
 import { readBody } from './request-body.js';
+import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
 import { createMcpRoutes } from './mcp-server.js';
 import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-sign-in.js';
@@ -36,6 +37,8 @@ export interface AppDeps {
   mailer: Mailer;
   /** The networks a social account can be on, and the keys that encrypt their stored sign-ins. */
   networks: Networks;
+  /** Tests: smaller limits on calls to the MCP server. */
+  mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number };
 }
 
 @Module({})
@@ -43,7 +46,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AssistantsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController],
+      controllers: [HealthController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },
@@ -68,7 +71,13 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   // The sign-in library answers its own routes and reads their bodies itself, so it comes before the body reader.
   // It sits outside the guards below, so the proxy's secret is checked for it here.
   const signInRoutes = toNodeHandler(deps.signIn);
-  const mcpRoutes = createMcpRoutes({ db: deps.db, signIn: deps.signIn, config: deps.signInConfig });
+  const mcpRoutes = createMcpRoutes({
+    db: deps.db,
+    signIn: deps.signIn,
+    config: deps.signInConfig,
+    http: deps.networks.base.http,
+    ...(deps.mcpLimits ? { limits: deps.mcpLimits } : {}),
+  });
   const secrets = deps.proxySecrets ?? [];
   const appUrl = deps.signInConfig.appUrl;
   const refuse = (response: Response, status: number, message: string) => {

@@ -1,0 +1,421 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { Http, HttpRequest } from '@builtiz/connectors';
+import { assistantActions, assistants, authOauthClients, drafts, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import request from 'supertest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { addressKey, messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
+import { mastodonHost, readMastodonLimit, requestHash } from '../src/assistant-tools.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+/**
+ * The MCP server's tools (docs/architecture.md, "AI assistants"), called the way an assistant's server calls them,
+ * and Approvals, where the person approves what an assistant drafted. Real Postgres, no mocks of it.
+ */
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+
+/** A stand-in for the internet: Mastodon servers answer from this list. */
+const servers = new Map<string, { status: number; body: unknown }>();
+const fakeHttp: Http = {
+  async request(call: HttpRequest) {
+    const found = servers.get(call.url);
+    if (!found) throw new Error('not reachable');
+    return { status: found.status, headers: {}, body: Buffer.from(JSON.stringify(found.body)) };
+  },
+};
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+});
+beforeEach(async () => {
+  await forgetEveryone(handle);
+  await handle.db.execute(sql`truncate table ${authOauthClients} cascade`);
+  servers.clear();
+  api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { assistantPerMinute: 40, freePerMinute: 40 } });
+});
+afterEach(async () => {
+  await api?.close();
+});
+afterAll(async () => {
+  await queue.stop();
+  await handle.pool.end();
+});
+
+const REDIRECT = 'http://127.0.0.1:33418/callback';
+const server = () => request(api.app.getHttpServer());
+
+async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'x' = 'bluesky'): Promise<string> {
+  const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network, networkAccountId: `id:${handleName}`, handle: handleName }).returning();
+  return row!.id;
+}
+
+/** Registers an app, allows it on the permission screen and exchanges the code, as an assistant's server does. */
+async function connect(person: TestPerson, options: { canPost?: boolean; socialAccountIds?: string[] } = {}) {
+  const registered = await server()
+    .post('/api/auth/oauth2/register')
+    .send({ client_name: 'Claude', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })
+    .expect(201);
+  const clientId = registered.body.client_id as string;
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+  const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+  const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+  const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] }).expect(200);
+  const code = new URL(allowed.body.url as string).searchParams.get('code')!;
+  const tokens = await server()
+    .post('/api/auth/oauth2/token')
+    .type('form')
+    .send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL })
+    .expect(200);
+  return tokens.body.access_token as string;
+}
+
+let nextId = 10;
+
+/** One JSON-RPC call to /mcp. Answers the HTTP status and the message, read from JSON or the event stream. */
+async function rpc(token: string | undefined, method: string, params: object = {}): Promise<{ status: number; message: Record<string, any>; headers: Record<string, string> }> {
+  const call = server().post('/mcp').set('accept', 'application/json, text/event-stream').set('content-type', 'application/json');
+  if (token) call.set('authorization', `Bearer ${token}`);
+  const answer = await call.send({ jsonrpc: '2.0', id: nextId++, method, params });
+  const text = answer.text ?? '';
+  const data = text.split('\n').find((line) => line.startsWith('data: '));
+  const message = data ? JSON.parse(data.slice(6)) : text ? JSON.parse(text) : {};
+  return { status: answer.status, message, headers: answer.headers as Record<string, string> };
+}
+
+/** Calls a tool; answers its result (`text`, `data`, `isError`). */
+async function tool(token: string | undefined, name: string, args: object = {}) {
+  const { status, message } = await rpc(token, 'tools/call', { name, arguments: args });
+  expect(status).toBe(200);
+  const result = message.result as { content: Array<{ text: string }>; structuredContent?: Record<string, any>; isError?: boolean };
+  return { text: result.content[0]!.text, data: result.structuredContent ?? {}, isError: result.isError === true };
+}
+
+const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+describe('the tool list', () => {
+  it('gives every tool a title; read tools say so; no tool that changes something says it is safe to repeat', async () => {
+    const { message } = await rpc(undefined, 'tools/list');
+    const tools = message.result.tools as Array<{ name: string; title?: string; annotations?: Record<string, unknown> }>;
+    expect(tools.map((one) => one.name).sort()).toEqual(
+      ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'preview_post', 'update_draft'].sort(),
+    );
+    const writes = new Set(['create_draft', 'update_draft']);
+    for (const one of tools) {
+      expect(one.title, one.name).toBeTruthy();
+      expect(one.annotations?.readOnlyHint, one.name).toBe(!writes.has(one.name));
+      if (writes.has(one.name)) expect(one.annotations?.idempotentHint, one.name).toBeUndefined();
+    }
+  });
+});
+
+describe('without sign-in', () => {
+  it('previews a post on every network, and says where X cuts one that is too long', async () => {
+    const short = await tool(undefined, 'preview_post', { text: 'Shipped dark mode today.' });
+    expect(short.isError).toBe(false);
+    expect(short.text).toMatch(/^This post fits on every network\. Nothing was saved\./);
+    const long = await tool(undefined, 'preview_post', { text: `${'word '.repeat(60)}end` });
+    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon and Threads\. It is too long for Bluesky and X\. Nothing was saved\./);
+    const x = long.data.networks.find((one: { network: string }) => one.network === 'X');
+    expect(x).toMatchObject({ fits: false, characters: 303, limit: 280 });
+    expect(x.cutAfter).toMatch(/word $/);
+    const links = await tool(undefined, 'preview_post', { text: [1, 2, 3, 4, 5, 6].map((n) => `https://example.com/${n}`).join(' ') });
+    expect(links.text).toContain('It has too many links for Threads.');
+    expect(links.text).not.toMatch(/too long for[^.]*Threads/);
+  });
+
+  it("reads a Mastodon server's limit, from an address on it too, and says so in words when it cannot", async () => {
+    servers.set('https://fosstodon.example/api/v2/instance', { status: 200, body: { configuration: { statuses: { max_characters: 1000 } } } });
+    const found = await tool(undefined, 'find_mastodon_limit', { address: '@ada@Fosstodon.example' });
+    expect(found.text).toBe(`On fosstodon.example, a post can have 1,000 characters. Nothing was saved.\n\n${JSON.stringify({ address: 'fosstodon.example', limit: 1000 }, null, 2)}`);
+    const unknown = await tool(undefined, 'find_mastodon_limit', { address: 'nowhere.example' });
+    expect(unknown).toMatchObject({ isError: true, text: "Builtiz couldn't read the limit of nowhere.example. Nothing was saved. Check the address, or try again in 1 minute." });
+    // Read once, then kept: the server is not called again for 10 minutes.
+    servers.delete('https://fosstodon.example/api/v2/instance');
+    expect((await tool(undefined, 'find_mastodon_limit', { address: 'fosstodon.example' })).data).toEqual({ address: 'fosstodon.example', limit: 1000 });
+    // One caller may have at most 2 lookups in flight: a third, for another host, is told to wait.
+    const slow: Http = { request: () => new Promise((resolve) => setTimeout(() => resolve({ status: 200, headers: {}, body: Buffer.from('{"max_toot_chars":600}') }), 300)) };
+    const [a, b, c] = await Promise.all(['slow-a.example', 'slow-b.example', 'slow-c.example'].map((host) => readMastodonLimit({ http: slow }, host, 'one-caller')));
+    expect([a, b, c].sort()).toEqual([600, 600, 'busy'].sort());
+    const nonsense = await tool(undefined, 'find_mastodon_limit', { address: 'not an address' });
+    expect(nonsense.isError).toBe(true);
+    expect(mastodonHost('https://mastodon.social/@ada')).toBe('mastodon.social');
+    expect(mastodonHost('127.0.0.1')).toBeUndefined();
+  });
+
+  it('asks for sign-in when an account tool is called, also inside a batch, and never treats a bad token as none', async () => {
+    const asked = await rpc(undefined, 'tools/call', { name: 'list_drafts', arguments: {} });
+    expect(asked.status).toBe(401);
+    expect(asked.headers['www-authenticate']).toContain('resource_metadata=');
+    expect(onlyFreeTools(JSON.stringify([{ method: 'tools/call', params: { name: 'preview_post' } }, { method: 'tools/call', params: { name: 'create_draft' } }]))).toBe(false);
+    expect(onlyFreeTools(JSON.stringify({ method: 'tools/list' }))).toBe(true);
+    // A token that is there but not good: 401 even for a free tool, so the host renews it.
+    const bad = await rpc('made-up-token', 'tools/call', { name: 'preview_post', arguments: { text: 'hi' } });
+    expect(bad.status).toBe(401);
+  });
+
+  it('answers too many calls from one address in words', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { freePerMinute: 2 } });
+    await tool(undefined, 'preview_post', { text: 'one' });
+    await tool(undefined, 'preview_post', { text: 'two' });
+    const third = await tool(undefined, 'preview_post', { text: 'three' });
+    expect(third).toMatchObject({ isError: true, text: TOO_MANY_FREE_CALLS });
+  });
+
+  it('counts each message of a batch, and an IPv6 caller by its /64', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { freePerMinute: 2 } });
+    const batch = [1, 2, 3].map((id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'hi' } } }));
+    const answer = await server().post('/mcp').set('accept', 'application/json, text/event-stream').set('content-type', 'application/json').send(batch);
+    expect(answer.status).toBe(429);
+    expect(answer.text).toContain(TOO_MANY_FREE_CALLS);
+    expect(messageCount(JSON.stringify(batch))).toBe(3);
+    expect(addressKey('2001:db8:1:2:aaaa::1')).toBe(addressKey('2001:0db8:1:2:bbbb:cccc:dddd:eeee'));
+    expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(addressKey('2001:db8::5:6:7:8:9')).toBe('2001:db8:0:5::/64');
+    expect(addressKey('203.0.113.7')).toBe('203.0.113.7');
+    expect(addressKey('::ffff:203.0.113.7')).toBe('203.0.113.7');
+  });
+});
+
+describe('drafts from an assistant', () => {
+  it('writes a draft with its accounts and proposed time; it waits in Approvals as written by the assistant', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const at = inHours(26);
+    const made = await tool(token, 'create_draft', { title: 'Dark mode', text: 'Shipped dark mode.', versions: { x: 'Dark mode is here.' }, socialAccountIds: [bluesky], publishAt: at });
+    expect(made.isError).toBe(false);
+    expect(made.text).toMatch(/^Saved the draft\. Nothing was scheduled\. The person approves it in Builtiz: http:\/\/builtiz\.test\/approvals/);
+    const waiting = await ada.agent.get('/api/approvals').expect(200);
+    expect(waiting.body).toEqual({
+      total: 1,
+      drafts: [expect.objectContaining({ id: made.data.draft.id, title: 'Dark mode', excerpt: 'Shipped dark mode.', text: 'Shipped dark mode.', versions: { x: 'Dark mode is here.' }, revision: 1, socialAccountIds: [bluesky], proposedPublishAt: new Date(at).toISOString(), writtenBy: 'Claude' })],
+    });
+    const [row] = await handle.db.select().from(posts);
+    expect(row).toBeUndefined();
+    const read = await tool(token, 'get_draft', { id: made.data.draft.id });
+    expect(read.data.draft).toMatchObject({ text: 'Shipped dark mode.', revision: 1, socialAccountIds: [bluesky] });
+  });
+
+  it('answers the same create_draft sent again within 10 minutes with the first answer, also when both arrive at once', async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    const args = { text: 'Same words', title: 'Once' };
+    const [first, second] = await Promise.all([tool(token, 'create_draft', args), tool(token, 'create_draft', { title: 'Once', text: 'Same words' })]);
+    expect(second.text).toBe(first.text);
+    expect(await handle.db.select().from(drafts)).toHaveLength(1);
+    expect(await handle.db.select().from(assistantActions)).toHaveLength(1);
+    // Ten minutes later by the database clock, the same words are a new request.
+    await handle.db.update(assistantActions).set({ createdAt: sql`now() - interval '10 minutes 1 second'` });
+    const later = await tool(token, 'create_draft', args);
+    expect(later.data.draft.id).not.toBe(first.data.draft.id);
+    expect(await handle.db.select().from(drafts)).toHaveLength(2);
+    // Just inside the window, still the stored answer.
+    await handle.db.update(assistantActions).set({ createdAt: sql`now() - interval '9 minutes 59 seconds'` }).where(eq(assistantActions.draftId, later.data.draft.id));
+    expect((await tool(token, 'create_draft', args)).data.draft.id).toBe(later.data.draft.id);
+    expect(requestHash('t', { a: 1, b: 2 })).toBe(requestHash('t', { b: 2, a: 1 }));
+    // Once the person deleted the draft, the same words make a new one.
+    await ada.agent.delete(`/api/drafts/${later.data.draft.id}`).expect(204);
+    expect((await tool(token, 'create_draft', args)).data.draft.id).not.toBe(later.data.draft.id);
+  });
+
+  it('refuses a new draft while 100 wait for approval, and says where to approve them', async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    await tool(token, 'create_draft', { text: 'first' });
+    const [row] = await handle.db.select().from(assistants);
+    await handle.pool.query(`insert into drafts (account_id, assistant_id) select $1, $2 from generate_series(1, 99)`, [ada.accountId, row!.id]);
+    const refused = await tool(token, 'create_draft', { text: 'one more' });
+    expect(refused).toMatchObject({ isError: true, text: '100 drafts already wait for approval in Builtiz. Nothing was saved. Ask the person to approve or delete some first: http://builtiz.test/approvals' });
+    expect((await tool(token, 'create_draft', { text: '   ' })).text).toBe('The draft had no words in it. Nothing was saved. Send `text`.');
+  });
+
+  it('keeps the cap when many different drafts arrive at the same moment', async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    await tool(token, 'create_draft', { text: 'first' });
+    const [row] = await handle.db.select().from(assistants);
+    await handle.pool.query(`insert into drafts (account_id, assistant_id) select $1, $2 from generate_series(1, 97)`, [ada.accountId, row!.id]);
+    const answers = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => tool(token, 'create_draft', { text: `draft ${n}` })));
+    expect(answers.filter((one) => !one.isError)).toHaveLength(2);
+    const [{ n }] = (await handle.pool.query(`select count(*)::int as n from drafts where assistant_id = $1`, [row!.id])).rows;
+    expect(n).toBe(100);
+  });
+
+  it("removes a network's own words when update_draft sends null", async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    const made = await tool(token, 'create_draft', { text: 'Shared', versions: { x: 'For X' } });
+    await tool(token, 'update_draft', { id: made.data.draft.id, revision: 1, versions: { x: null } });
+    expect((await tool(token, 'get_draft', { id: made.data.draft.id })).data.draft.versions).toEqual({});
+  });
+
+  it('refuses in words, and saves nothing: too long, a time that passed, another person\'s social account', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const beas = await socialAccount(bea, 'bea.test');
+    const token = await connect(ada);
+    const long = await tool(token, 'create_draft', { text: 'a'.repeat(10_001) });
+    expect(long).toMatchObject({ isError: true, text: 'The draft text can have at most 10,000 characters. Nothing was saved.' });
+    const past = await tool(token, 'create_draft', { text: 'hi', publishAt: '2020-01-01T09:00:00Z' });
+    expect(past.isError).toBe(true);
+    expect(past.text).toBe('That time has passed. Nothing was saved. Send a later `publishAt`.');
+    const theirs = await tool(token, 'create_draft', { text: 'hi', socialAccountIds: [beas] });
+    expect(theirs.isError).toBe(true);
+    expect(theirs.text).toContain('Nothing was saved.');
+    const empty = await tool(token, 'create_draft', {});
+    expect(empty).toMatchObject({ isError: true, text: 'The draft had no words in it. Nothing was saved. Send `text`.' });
+    expect(await handle.db.select().from(drafts)).toHaveLength(0);
+    expect(await handle.db.select().from(assistantActions)).toHaveLength(0);
+  });
+
+  it('changes a draft only at the revision it read, and never reaches another account', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const token = await connect(ada);
+    const made = await tool(token, 'create_draft', { text: 'First' });
+    const changed = await tool(token, 'update_draft', { id: made.data.draft.id, revision: 1, text: 'Second' });
+    expect(changed).toMatchObject({ isError: false });
+    expect(changed.text).toMatch(/^Saved the draft\. Nothing was scheduled\./);
+    const stale = await tool(token, 'update_draft', { id: made.data.draft.id, revision: 1, text: 'Third' });
+    expect(stale).toMatchObject({ isError: true, text: 'This draft changed after you read it. Nothing was saved. Read it again with get_draft and send the newest revision.' });
+    const beas = await bea.agent.post('/api/drafts').send({ title: 'Bea', text: 'Private' }).expect(201);
+    expect((await tool(token, 'get_draft', { id: beas.body.id })).text).toContain("couldn't find this draft");
+    expect((await tool(token, 'update_draft', { id: beas.body.id, revision: 1, text: 'x' })).isError).toBe(true);
+    const list = await tool(token, 'list_drafts');
+    expect(list.data.drafts.map((one: { id: string }) => one.id)).toEqual([made.data.draft.id]);
+    const read = await ada.agent.get(`/api/drafts/${made.data.draft.id}`).expect(200);
+    expect(read.body).toMatchObject({ text: 'Second', revision: 2 });
+  });
+
+  it('reads social accounts, posts and the approve link; the person\'s own draft stays out of Approvals', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const other = await socialAccount(ada, 'ada.second');
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const accounts = await tool(token, 'list_social_accounts');
+    expect(accounts.data.socialAccounts).toEqual([
+      expect.objectContaining({ id: bluesky, network: 'Bluesky', mayPost: true }),
+      expect.objectContaining({ id: other, network: 'Bluesky', mayPost: false }),
+    ]);
+    const own = await ada.agent.post('/api/drafts').send({ text: 'My own words' }).expect(201);
+    await ada.agent.post(`/api/drafts/${own.body.id}/schedule`).send({ revision: 1, publishAt: inHours(3), socialAccountIds: [bluesky] }).expect(201);
+    const scheduled = await tool(token, 'list_posts', { view: 'scheduled' });
+    expect(scheduled.data.total).toBe(1);
+    const post = await tool(token, 'get_post', { id: scheduled.data.posts[0].id });
+    expect(post.data.post).toMatchObject({ text: 'My own words', state: 'scheduled', network: 'Bluesky' });
+    const link = await tool(token, 'get_approve_link');
+    expect(link.text).toBe(`No draft waits for approval. Nothing was changed. The person approves drafts here: http://builtiz.test/approvals\n\n${JSON.stringify({ link: 'http://builtiz.test/approvals', waiting: 0 }, null, 2)}`);
+  });
+
+  it('stops answering at once when the assistant is disconnected, and limits calls per assistant in words', async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    await tool(token, 'list_drafts');
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    expect((await rpc(token, 'tools/call', { name: 'list_drafts', arguments: {} })).status).toBe(401);
+
+    await api.close();
+    api = await testApp(handle, queue, { mcpLimits: { assistantPerMinute: 2 } });
+    const bea = await api.person();
+    const beas = await connect(bea);
+    await tool(beas, 'list_drafts');
+    await tool(beas, 'list_drafts');
+    expect(await tool(beas, 'list_drafts')).toMatchObject({ isError: true, text: TOO_MANY_CALLS });
+  });
+});
+
+describe('Approvals', () => {
+  it('a change and Approve all at the same moment: the post has the words of the revision approved, or nothing is scheduled', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      await forgetEveryone(handle);
+      const ada = await api.person();
+      const bluesky = await socialAccount(ada, `race${round}.test`);
+      const token = await connect(ada);
+      const made = await tool(token, 'create_draft', { text: 'Approved words', socialAccountIds: [bluesky] });
+      const id = made.data.draft.id as string;
+      const [approved, changed] = await Promise.all([
+        ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }),
+        tool(token, 'update_draft', { id, revision: 1, text: 'Changed words' }),
+      ]);
+      expect(changed.isError).toBe(false);
+      const rows = await handle.db.select().from(posts);
+      if (approved.body.results[0].outcome === 'scheduled') expect(rows.map((post) => post.text)).toEqual(['Approved words']);
+      else expect(rows).toHaveLength(0);
+    }
+  });
+
+  async function twoDrafts() {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada);
+    const one = await tool(token, 'create_draft', { text: 'One', socialAccountIds: [bluesky], publishAt: inHours(5) });
+    const two = await tool(token, 'create_draft', { text: 'Two', socialAccountIds: [bluesky] });
+    return { ada, bluesky, token, one: one.data.draft.id as string, two: two.data.draft.id as string };
+  }
+
+  it('schedules each draft on its own: one refused does not stop the rest, and pressing twice makes no second post', async () => {
+    const { ada, bluesky, one, two } = await twoDrafts();
+    const items = [
+      { id: one, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] },
+      { id: two, revision: 7, publishAt: inHours(6), socialAccountIds: [bluesky] },
+    ];
+    const first = await ada.agent.post('/api/drafts/schedule-many').send({ items }).expect(200);
+    expect(first.body.results).toEqual([
+      expect.objectContaining({ id: one, outcome: 'scheduled' }),
+      { id: two, outcome: 'refused', reason: 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.' },
+    ]);
+    const again = await ada.agent.post('/api/drafts/schedule-many').send({ items }).expect(200);
+    expect(again.body.results[0].posts.map((post: { id: string }) => post.id)).toEqual(first.body.results[0].posts.map((post: { id: string }) => post.id));
+    expect(await handle.db.select().from(posts)).toHaveLength(1);
+    // The scheduled draft leaves Approvals; the refused one stays.
+    const waiting = await ada.agent.get('/api/approvals').expect(200);
+    expect(waiting.body.drafts.map((draft: { id: string }) => draft.id)).toEqual([two]);
+  });
+
+  it('undoes Approve all: every post still waiting goes back, a second Undo changes nothing more', async () => {
+    const { ada, bluesky, one, two } = await twoDrafts();
+    const items = [one, two].map((id, index) => ({ id, revision: 1, publishAt: inHours(5 + index), socialAccountIds: [bluesky] }));
+    const done = await ada.agent.post('/api/drafts/schedule-many').send({ items }).expect(200);
+    const ids = done.body.results.flatMap((result: { posts: Array<{ id: string }> }) => result.posts.map((post) => post.id));
+    const undone = await ada.agent.post('/api/posts/cancel-many').send({ ids }).expect(200);
+    expect(undone.body).toEqual({ canceled: ids, kept: [] });
+    expect((await ada.agent.post('/api/posts/cancel-many').send({ ids }).expect(200)).body).toEqual({ canceled: ids, kept: [] });
+    expect((await ada.agent.get('/api/approvals').expect(200)).body.total).toBe(2);
+    // A post already posting stays, and says so.
+    const again = await ada.agent.post('/api/drafts/schedule-many').send({ items }).expect(200);
+    const postId = again.body.results[0].posts[0].id as string;
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, postId));
+    const kept = await ada.agent.post('/api/posts/cancel-many').send({ ids: [postId] }).expect(200);
+    expect(kept.body).toEqual({ canceled: [], kept: [{ id: postId, reason: 'Builtiz is posting this now. Nothing was changed.' }] });
+  });
+
+  it("never reaches another person's drafts or posts, and refuses a list it cannot read", async () => {
+    const { bluesky, one } = await twoDrafts();
+    const bea = await api.person();
+    const answer = await bea.agent.post('/api/drafts/schedule-many').send({ items: [{ id: one, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200);
+    expect(answer.body.results[0]).toEqual({ id: one, outcome: 'refused', reason: "Builtiz couldn't find this draft. It may have been deleted. Nothing was scheduled." });
+    expect((await bea.agent.get('/api/approvals').expect(200)).body).toEqual({ drafts: [], total: 0 });
+    const unreadable = await bea.agent.post('/api/drafts/schedule-many').send({ items: [] }).expect(400);
+    expect(unreadable.body.message).toMatch(/^Builtiz couldn't read the drafts to schedule\. Nothing was scheduled\./);
+    expect(await handle.db.select().from(posts)).toHaveLength(0);
+  });
+
+  it('keeps "written by" after the assistant is disconnected', async () => {
+    const { ada } = await twoDrafts();
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    const waiting = await ada.agent.get('/api/approvals').expect(200);
+    expect(waiting.body.drafts.map((draft: { writtenBy: string }) => draft.writtenBy)).toEqual(['Claude', 'Claude']);
+  });
+});
