@@ -52,10 +52,12 @@ export const emails = {
     to,
     subject: 'Your Builtiz password changed',
     text: `Your Builtiz password was changed, and Builtiz signed out your other devices.${
-      assistants === 1 ? ' It also disconnected your AI assistant.' : assistants > 1 ? ` It also disconnected your ${assistants} AI assistants.` : ''
-    }\n\nIf you did not change it, reset your password now from the sign-in screen.${
-      assistants > 0 ? ' To use an assistant again, connect Builtiz again from it.' : ''
-    }`,
+      assistants === 1
+        ? ' It also disconnected your AI assistant. To use it again, connect Builtiz again from it.'
+        : assistants > 1
+          ? ` It also disconnected your ${assistants} AI assistants. To use one again, connect Builtiz again from it.`
+          : ''
+    }\n\nIf you did not change it, reset your password now from the sign-in screen.`,
   }),
   /**
    * A security email, like "your password changed": an AI assistant was connected to the account. The assistant's
@@ -63,10 +65,11 @@ export const emails = {
    */
   assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
     to,
-    subject: 'An AI assistant was connected to your Builtiz account',
-    text: `${input.name} (${input.address}) was connected to your Builtiz account. ${
-      input.canPost ? 'It may schedule or post after you confirm in the chat.' : 'It may write drafts only.'
-    }\n\nIf this was not you, disconnect it now in Settings, then change your password:\n\n${input.settingsLink}`,
+    subject: 'An AI assistant was connected to Builtiz',
+    // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
+    text: `An AI assistant was connected to your Builtiz account, or was allowed to do more.\n\nName: ${input.name}\nConnects through: ${input.address}\n\n${
+      input.canPost ? 'It may write drafts. It may schedule or post one only after you confirm in the chat.' : 'It may write drafts only.'
+    }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nThen sign out of your other devices there, and change your password if you have one.`,
   }),
   alreadyHaveAccount: (to: string, signInLink: string): Email => ({
     to,

@@ -243,17 +243,19 @@ export type AllowRefusal = 'unknown_social_account';
 export async function allowAssistant(
   db: Database,
   input: { accountId: string; userId: string; client: AssistantClient; canPost: boolean; socialAccountIds: string[] },
-): Promise<{ assistant: AssistantView; isNew: boolean } | AllowRefusal> {
+): Promise<{ assistant: AssistantView; isNew: boolean; widened: boolean } | AllowRefusal> {
   const wanted = [...new Set(input.socialAccountIds)];
   return inTransaction(db, async ({ db: tx }) => {
     if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
     // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
     const [live] = await tx
-      .select({ id: assistants.id })
+      .select({ id: assistants.id, canPost: assistants.canPost, address: assistants.clientAddress })
       .from(assistants)
       .where(and(eq(assistants.accountId, input.accountId), eq(assistants.clientId, input.client.clientId), isNull(assistants.disconnectedAt)))
       .for('update');
+    // Allowed to do more than before (posting), or through another place: told to the person like a new connection.
+    const widened = Boolean(live) && ((input.canPost && !live!.canPost) || live!.address !== input.client.address);
     let id: string;
     if (live) {
       id = live.id;
@@ -268,7 +270,7 @@ export async function allowAssistant(
     }
     if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     const [view] = await listAssistants(tx as unknown as Database, input.accountId, id);
-    return { assistant: view!, isNew: !live };
+    return { assistant: view!, isNew: !live, widened };
   });
 }
 

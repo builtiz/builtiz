@@ -355,7 +355,7 @@ Rules, each with a test (`apps/api/test/sign-in.test.ts`, `accounts.test.ts`, an
 - **Drafts written before sign-in existed** belonged to the text `local`. Migration `0003_sign_in` moves them to one account with no owner. In `first-person`, the first person takes that account; on any other setting nobody does.
 - **`posts.account_id` is a link to `accounts`** since migration 0004 (Schedule and approve). Every post route reads and changes only the signed-in person's account's posts.
 
-Email goes through one SMTP path (`mailer.ts`, nodemailer): Resend on the hosted copy, a self-hoster's own mail service elsewhere. The sign-in emails, all plain text: confirm your email, reset your password, your password changed (saying when it also disconnected AI assistants), you already have an account, and an AI assistant was connected (a security email to the owner, sent once per new connection, with the assistant's name only in the body).
+Email goes through one SMTP path (`mailer.ts`, nodemailer): Resend on the hosted copy, a self-hoster's own mail service elsewhere. The sign-in emails, all plain text: confirm your email, reset your password, your password changed (saying when it also disconnected AI assistants), you already have an account, and an AI assistant was connected (a security email to the person, sent for a new connection and when an assistant is allowed to post or connects through another place, with the assistant's name only in the body).
 
 ### In the browser
 

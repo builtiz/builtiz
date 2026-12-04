@@ -68,13 +68,14 @@ export default function PrivacyPage() {
           <H3>AI assistants you connect</H3>
           <P>You can connect an AI assistant to your account. Builtiz then keeps:</P>
           <List>
-            <li>The name the assistant gives itself, and the address its sign-in comes from.</li>
+            <li>The name the assistant gives itself, and the address its sign-in returns to.</li>
             <li>What you allowed it to do, and the social accounts you chose for it.</li>
             <li>When you connected it, and when it last used Builtiz.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
           <P>Builtiz uses what an assistant sends only to do what it asks. It never sends it to the service that counts visits.</P>
-          <P>An assistant registers itself with its name and the addresses its sign-in returns to. Builtiz deletes one that nobody connects within a day.</P>
+          <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
+          <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
 
           {bluesky || linkedin || mastodon || x || threads ? (
             <>
@@ -178,7 +179,7 @@ export default function PrivacyPage() {
           <P>Builtiz uses your data only for these reasons. Each one names the reason privacy law allows it.</P>
           <List>
             <li>
-              To give you the service you asked for: your account, your drafts, and posting at your times. The law calls this a contract with you.
+              To give you the service you asked for: your account, your drafts, posting at your times, and your AI assistants. The law calls this a contract with you.
             </li>
             <li>
               To email you about your account: your address, your password, a network to reconnect, or a newly connected AI assistant. This is
@@ -239,7 +240,7 @@ export default function PrivacyPage() {
           />
           <P>
             The networks you connect get your posts. {signInWith} get only the fact that you signed in to Builtiz with them. An AI assistant you connect gets
-            what it asks for. Each follows its own privacy policy.
+            only what you allowed it to use. Each follows its own privacy policy.
           </P>
           <P>Builtiz shares data with the police or a court only when the law requires it.</P>
           <H3>Data sent outside the EU and the UK</H3>
@@ -261,8 +262,8 @@ export default function PrivacyPage() {
             delete your account.
           </li>
           <li>
-            An AI assistant you connect: until you delete your account. When you disconnect it, its sign-in ends at once. Its name and what it was allowed stay,
-            as the record of what it did.
+            An AI assistant you connect: until you delete your account. When you disconnect it, its sign-in ends at once, and Builtiz deletes the one-way
+            code about 1 day later. Its name, address, times and what it was allowed stay, as the record of what it did.
           </li>
           <li>
             After you ask Builtiz to delete your account: it deletes what came from your networks within 24 hours. It deletes the rest within 7 days.

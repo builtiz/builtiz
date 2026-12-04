@@ -571,15 +571,16 @@ describe('emails', () => {
   it('tells the owner when an assistant is connected, once, never with its name in the subject', async () => {
     const ada = await api.person();
     const first = await connect(ada, { name: 'Claude Code', canPost: false });
-    const mails = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant was connected to your Builtiz account');
+    const mails = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant was connected to Builtiz');
     await waitFor(async () => (mails().length === 1 ? true : undefined), 2000);
-    expect(mails()[0]!.text).toContain('Claude Code (an app on this computer) was connected to your Builtiz account. It may write drafts only.');
-    expect(mails()[0]!.text).toContain(`${api.config.appUrl}/settings`);
-    // Asked again for more by the same app: no second email.
+    expect(mails()[0]!.text).toContain('Name: Claude Code\nConnects through: an app on this computer\n\nIt may write drafts only.');
+    expect(mails()[0]!.text).toContain(`${api.config.appUrl}/settings#ai-assistants`);
+    expect(mails()[0]!.subject.length).toBeLessThanOrEqual(50);
+    // Allowed to post as well: told again.
     const signed = await startSignIn(ada, first.clientId, pkce().challenge, 'offline_access drafts posts');
     await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(mails()).toHaveLength(1);
+    await waitFor(async () => (mails().length === 2 ? true : undefined), 2000);
+    expect(mails()[1]!.text).toContain('It may schedule or post one only after you confirm in the chat.');
   });
 
   it('says in the password-changed email that the assistants were disconnected', async () => {
@@ -587,7 +588,7 @@ describe('emails', () => {
     await connect(ada);
     await ada.agent.post('/api/auth/change-password').send({ currentPassword: TEST_PASSWORD, newPassword: 'another long password' }).expect(200);
     const mail = await waitFor(async () => api.mailer.sent.find((sent) => sent.to === ada.email && sent.subject === 'Your Builtiz password changed'), 2000);
-    expect(mail.text).toContain('It also disconnected your AI assistant.');
+    expect(mail.text).toContain('It also disconnected your AI assistant. To use it again, connect Builtiz again from it.');
   });
 });
 
