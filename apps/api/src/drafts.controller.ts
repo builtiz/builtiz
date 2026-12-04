@@ -21,6 +21,7 @@ import { currentAccount } from './account.js';
 import { SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
 import { refusalSentence } from './networks/schedule-checks.js';
 import { chooseSocialAccounts, countDrafts, createDraft, decodeCursor, deleteDraft, listDrafts, readDraft, restoreDraft, saveDraft } from './drafts.js';
+import { characters, isStorableText } from './draft-input.js';
 import { DB } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,14 +29,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REVISION_MAX = 2_147_483_647;
 const TEXT_MAX_WORDS = DRAFT_TEXT_MAX.toLocaleString('en-US');
 
-/** Text the database can hold as it is: a string, well formed, with no NUL character. */
-function isStorableText(value: unknown): value is string {
-  // With the `u` flag a surrogate matches only when it stands alone, which is half a character.
-  return typeof value === 'string' && !/\p{Surrogate}/u.test(value) && !value.includes('\u0000');
-}
-
-/** Counted as the database counts them, so an emoji is 1 or more, never a half. */
-const characters = (value: string) => Array.from(value).length;
 
 function notFound(): NotFoundException {
   return new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");

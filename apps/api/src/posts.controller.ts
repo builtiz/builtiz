@@ -21,7 +21,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
 import type { Networks } from './networks/social-accounts.js';
-import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, settle, updateDraftPosts, updateText } from './posts.js';
+import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -162,13 +162,12 @@ export class PostsController {
         response.status(200);
         return { posts: result.posts, leftOut: result.leftOut ?? [] };
       case 'not_found':
-        throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
+        throw new NotFoundException(scheduleRefusal(result, nothing));
       case 'changed_elsewhere':
-        throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then schedule it.`);
       case 'not_yet':
-        throw new ConflictException(`Builtiz is still making sure this post was not posted. ${nothing} Try again in 15 minutes.`);
+        throw new ConflictException(scheduleRefusal(result, nothing));
       case 'refused':
-        throw new BadRequestException(refusalSentence(result, nothing));
+        throw new BadRequestException(scheduleRefusal(result, nothing));
     }
   }
 

@@ -99,6 +99,13 @@
       "when": 1796374605548,
       "tag": "0013_assistants",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796388500723,
+      "tag": "0014_assistant_tools",
+      "breakpoints": true
     }
   ]
 }

@@ -147,21 +147,39 @@ export async function createDraft(
   accountId: string,
   input: { id?: string; title?: string; text?: string },
 ): Promise<CreateResult> {
-  return inTransaction(db, async ({ db: tx }) => {
-    const [row] = await tx
-      .insert(drafts)
-      .values({ ...(input.id ? { id: input.id } : {}), accountId, title: input.title ?? '' })
-      .onConflictDoNothing({ target: drafts.id })
-      .returning({ id: drafts.id });
-    if (!row) {
-      const existing = input.id ? await readDraft(tx, accountId, input.id) : undefined;
-      return existing ? { kind: 'existing', draft: existing } : { kind: 'taken' };
-    }
-    await tx.insert(draftTexts).values({ draftId: row.id, networkFamily: 'short', text: input.text ?? '' });
-    const draft = await readDraft(tx, accountId, row.id);
-    if (!draft) throw new Error('The new draft could not be read back.');
-    return { kind: 'created', draft };
-  });
+  return inTransaction(db, async ({ db: tx }) => insertDraft(tx, accountId, input));
+}
+
+/**
+ * `createDraft` inside a transaction the caller holds. An AI assistant's draft also says which assistant wrote it,
+ * the time it proposed, and each network's own words.
+ */
+export async function insertDraft(
+  tx: TxDatabase,
+  accountId: string,
+  input: { id?: string; title?: string; text?: string; versions?: DraftVersions; assistantId?: string; proposedPublishAt?: Date | null },
+): Promise<CreateResult> {
+  const [row] = await tx
+    .insert(drafts)
+    .values({
+      ...(input.id ? { id: input.id } : {}),
+      accountId,
+      title: input.title ?? '',
+      ...(input.assistantId ? { assistantId: input.assistantId } : {}),
+      ...(input.proposedPublishAt ? { proposedPublishAt: input.proposedPublishAt } : {}),
+    })
+    .onConflictDoNothing({ target: drafts.id })
+    .returning({ id: drafts.id });
+  if (!row) {
+    const existing = input.id ? await readDraft(tx, accountId, input.id) : undefined;
+    return existing ? { kind: 'existing', draft: existing } : { kind: 'taken' };
+  }
+  await tx.insert(draftTexts).values({ draftId: row.id, networkFamily: 'short', text: input.text ?? '' });
+  const versions = Object.entries(input.versions ?? {}) as Array<[SocialNetwork, string]>;
+  if (versions.length > 0) await tx.insert(draftVersions).values(versions.map(([network, text]) => ({ draftId: row.id, network, text })));
+  const draft = await readDraft(tx, accountId, row.id);
+  if (!draft) throw new Error('The new draft could not be read back.');
+  return { kind: 'created', draft };
 }
 
 export type SaveResult =
@@ -181,13 +199,29 @@ export async function saveDraft(
   accountId: string,
   id: string,
   /** `versions`: a network's own words; `null` removes them, so the network posts the shared words again. */
-  change: { title?: string; text?: string; versions?: Partial<Record<SocialNetwork, string | null>>; revision: number },
+  change: DraftChange,
 ): Promise<SaveResult> {
-  return inTransaction(db, async ({ db: tx }) => {
+  return inTransaction(db, async ({ db: tx }) => saveDraftIn(tx, accountId, id, change));
+}
+
+/** A change to a draft's words, named by the revision it is made on. */
+export type DraftChange = {
+  title?: string;
+  text?: string;
+  versions?: Partial<Record<SocialNetwork, string | null>>;
+  revision: number;
+  /** An AI assistant's proposed time (`null` removes it). Saved with the words, at the same revision. */
+  proposedPublishAt?: Date | null;
+};
+
+/** `saveDraft` inside a transaction the caller holds. */
+export async function saveDraftIn(tx: TxDatabase, accountId: string, id: string, change: DraftChange): Promise<SaveResult> {
+  {
     const [row] = await tx
       .update(drafts)
       .set({
         ...(change.title !== undefined ? { title: change.title } : {}),
+        ...(change.proposedPublishAt !== undefined ? { proposedPublishAt: change.proposedPublishAt } : {}),
         revision: sql`${drafts.revision} + 1`,
         updatedAt: sql`now()`,
       })
@@ -218,7 +252,7 @@ export async function saveDraft(
     const draft = await readDraft(tx, accountId, id);
     if (!draft) throw new Error('The saved draft could not be read back.');
     return { kind: 'saved', draft };
-  });
+  }
 }
 
 /**
@@ -282,7 +316,12 @@ export type ChooseResult = { kind: 'done'; draft: Draft } | { kind: 'not_found' 
  * account's social accounts that is not disconnected; otherwise nothing changes.
  */
 export async function chooseSocialAccounts(db: Database, accountId: string, id: string, socialAccountIds: string[]): Promise<ChooseResult> {
-  return inTransaction(db, async ({ db: tx }) => {
+  return inTransaction(db, async ({ db: tx }) => chooseSocialAccountsIn(tx, accountId, id, socialAccountIds));
+}
+
+/** `chooseSocialAccounts` inside a transaction the caller holds. */
+export async function chooseSocialAccountsIn(tx: TxDatabase, accountId: string, id: string, socialAccountIds: string[]): Promise<ChooseResult> {
+  {
     const [own] = await tx.select({ id: drafts.id }).from(drafts).where(ownDraft(accountId, id)).for('update');
     if (!own) return { kind: 'not_found' };
     const ids = [...new Set(socialAccountIds)];
@@ -317,5 +356,5 @@ export async function chooseSocialAccounts(db: Database, accountId: string, id: 
     }
     const draft = await readDraft(tx, accountId, id);
     return draft ? { kind: 'done', draft } : { kind: 'not_found' };
-  });
+  }
 }

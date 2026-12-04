@@ -4,7 +4,7 @@ import { linksOver, overLimit, RULES } from '@builtiz/connectors/rules';
 import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { laneOf } from './lane.js';
-import { leftOutReason, overCount, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
+import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 
@@ -212,6 +212,23 @@ export type ScheduleResult =
   | { kind: 'not_yet' }
   /** `more`: what to do, said after "Nothing was scheduled." */
   | { kind: 'refused'; reason: string; more?: string };
+
+/**
+ * The sentence for a Schedule that wrote nothing, said the same way by the route, Approve all and an assistant's
+ * tools. `nothing` is the outcome sentence ("Nothing was scheduled." or "Nothing was posted.").
+ */
+export function scheduleRefusal(result: Exclude<ScheduleResult, { kind: 'created' | 'existing' }>, nothing: string): string {
+  switch (result.kind) {
+    case 'not_found':
+      return "Builtiz couldn't find this draft. It may have been deleted.";
+    case 'changed_elsewhere':
+      return `This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then schedule it.`;
+    case 'not_yet':
+      return `Builtiz is still making sure this post was not posted. ${nothing} Try again in 15 minutes.`;
+    case 'refused':
+      return refusalSentence(result, nothing);
+  }
+}
 
 /**
  * Where Schedule sends a draft. `socialAccountIds`: those social accounts (each connected, or needing a

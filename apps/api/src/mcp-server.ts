@@ -1,10 +1,14 @@
 import { requireMcpAuth } from '@better-auth/mcp';
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider';
 import type { Database } from '@builtiz/db';
-import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
+import type { Http } from '@builtiz/connectors';
+import { createMcpHandler } from '@modelcontextprotocol/server';
 import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request as HttpRequest, Response as HttpResponse } from 'express';
+import { buildMcpServer, FREE_TOOLS } from './assistant-tools.js';
 import { liveAssistant, type LiveAssistant } from './assistants.js';
+import { CallLimit } from './call-limit.js';
+import { CLIENT_ADDRESS_HEADER } from './sign-in/auth.js';
 import type { SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
 
@@ -12,15 +16,25 @@ import type { SignInConfig } from './sign-in/config.js';
  * Builtiz's MCP server, and the addresses an assistant reads before it signs in (docs/architecture.md, "AI
  * assistants"). An assistant's own server calls these, never a browser: no cookie is read and none is set.
  *
- * Pull request 1 of the assistant slice serves the server with no tools yet: an assistant can connect, and its
- * next call after Disconnect is refused. Tools arrive with pull request 2.
+ * A call with a token speaks for one connected assistant; its row is read on every call, so Disconnect refuses the
+ * next one. A call without a token may use only the tools that need no sign-in (`FREE_TOOLS`); any other tool asks
+ * the host to sign in (401). A token that is there but not good is always 401, never read as no token, so the host
+ * renews it instead of losing the account tools.
  */
 
 /** The largest MCP request read, as every other route. */
 const BODY_LIMIT_BYTES = 100_000;
 
-/** The MCP server's name and version, as an assistant shows it. */
-const SERVER_INFO = { name: 'Builtiz', version: '1.0.0' };
+/** Calls a connected assistant may make in a minute. */
+const ASSISTANT_CALLS_PER_MINUTE = 120;
+/**
+ * Calls without sign-in from one address in a minute. High on purpose: every Claude user's calls come from one
+ * address block (docs/research/2026-12-02-ai-assistant/study.md).
+ */
+const FREE_CALLS_PER_MINUTE = 600;
+
+/** The answer when a caller made too many calls: in words, never a bare status. */
+export const TOO_MANY_CALLS = 'Builtiz is getting too many requests from this AI assistant. Nothing was changed. Try again in 1 minute.';
 
 /** The sentence a host shows when it must ask the person to connect Builtiz again. */
 export const CONNECT_AGAIN = 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.';
@@ -51,30 +65,56 @@ export interface McpRoutes {
   handle(request: HttpRequest, response: HttpResponse, next: NextFunction): void;
 }
 
-export function createMcpRoutes(deps: { db: Database; signIn: SignIn; config: SignInConfig }): McpRoutes {
+export function createMcpRoutes(deps: {
+  db: Database;
+  signIn: SignIn;
+  config: SignInConfig;
+  /** How Builtiz reaches a Mastodon server for `find_mastodon_limit`. */
+  http: Http;
+  localServers?: boolean;
+  /** Tests: smaller limits. */
+  limits?: { assistantPerMinute?: number; freePerMinute?: number };
+}): McpRoutes {
   const { db, signIn, config } = deps;
   const paths = assistantPaths(config);
   const signInRoutes = toNodeHandler(signIn);
   const serverMetadata = toNodeHandler(oauthProviderAuthServerMetadata(signIn as never));
   const openIdMetadata = toNodeHandler(oauthProviderOpenIdConfigMetadata(signIn as never));
+  const assistantCalls = new CallLimit(deps.limits?.assistantPerMinute ?? ASSISTANT_CALLS_PER_MINUTE);
+  const freeCalls = new CallLimit(deps.limits?.freePerMinute ?? FREE_CALLS_PER_MINUTE);
 
   // A fresh server for every request: the protocol keeps no state between requests (`legacy: 'stateless'` also
-  // answers hosts still on the 2025 revisions, without sessions).
-  const server = createMcpHandler(() => new McpServer(SERVER_INFO, { capabilities: { tools: {} } }), { legacy: 'stateless', maxRequestBodySize: BODY_LIMIT_BYTES });
+  // answers hosts still on the 2025 revisions, without sessions). The server answers for the assistant the token
+  // speaks for, or for nobody.
+  const server = createMcpHandler(
+    (context) => {
+      const assistant = (context.authInfo?.extra as { assistant?: LiveAssistant } | undefined)?.assistant;
+      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, ...(deps.localServers ? { localServers: true } : {}), ...(assistant ? { assistant } : {}) });
+    },
+    { legacy: 'stateless', maxRequestBodySize: BODY_LIMIT_BYTES },
+  );
 
-  const mcp = requireMcpAuth(
+  const withToken = requireMcpAuth(
     signIn as never,
     async (request, claims) => {
       const assistant = typeof claims.sub === 'string' && typeof claims.azp === 'string' ? await liveAssistant(db, claims.sub, claims.azp) : undefined;
       if (!assistant) return connectAgain(config);
+      const body = await request.text();
+      if (!assistantCalls.take(`assistant:${assistant.id}`)) return tooMany(body);
       const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
-      return server.fetch(request, { authInfo: { token: '', clientId: claims.azp as string, scopes, extra: { assistant } satisfies { assistant: LiveAssistant } } });
+      return server.fetch(rebuilt(request, body), { authInfo: { token: '', clientId: claims.azp as string, scopes, extra: { assistant } satisfies { assistant: LiveAssistant } } });
     },
     { resource: config.mcpUrl, requiredScopes: ['drafts'] },
   );
   const mcpRoutes = toNodeHandler(async (request: Request) => {
     // The address the token and the description name, whatever host the call reached the API on.
-    return mcp(new Request(config.mcpUrl, { method: request.method, headers: request.headers, body: request.body, duplex: 'half' } as RequestInit));
+    const body = await request.text();
+    const call = rebuilt(new Request(config.mcpUrl, { method: request.method, headers: request.headers }), body);
+    if (request.headers.has('authorization')) return withToken(call);
+    // No token: only the free tools. A call to any other tool gets the challenge that asks the host to sign in.
+    if (!onlyFreeTools(body)) return withToken(call);
+    if (!freeCalls.take(`address:${request.headers.get(CLIENT_ADDRESS_HEADER) ?? ''}`)) return tooMany(body);
+    return server.fetch(call);
   });
 
   return {
@@ -104,6 +144,51 @@ export function createMcpRoutes(deps: { db: Database; signIn: SignIn; config: Si
       answer(mcpRoutes);
     },
   };
+}
+
+/** The same request with its body read into memory, so it can be looked at before it is answered. */
+function rebuilt(request: Request, body: string): Request {
+  return new Request(request.url, { method: request.method, headers: request.headers, ...(body ? { body } : {}) });
+}
+
+/**
+ * Whether a call without a token may be answered: everything but a call to a tool outside `FREE_TOOLS` (also inside
+ * a batch). A body that cannot be read is left to the server, which answers it as unreadable.
+ */
+export function onlyFreeTools(body: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return true;
+  }
+  const messages = Array.isArray(parsed) ? parsed : [parsed];
+  return messages.every((message) => {
+    if (typeof message !== 'object' || message === null) return true;
+    const { method, params } = message as { method?: unknown; params?: { name?: unknown } };
+    if (method !== 'tools/call') return true;
+    return typeof params?.name === 'string' && FREE_TOOLS.has(params.name);
+  });
+}
+
+/**
+ * Too many calls: a tool call gets a tool answer that says so (an assistant reads it and tells the person); any
+ * other message gets 429 with the same sentence.
+ */
+function tooMany(body: string): Response {
+  let id: unknown = null;
+  let toolCall = false;
+  try {
+    const parsed = JSON.parse(body) as { id?: unknown; method?: unknown };
+    id = parsed.id ?? null;
+    toolCall = parsed.method === 'tools/call';
+  } catch {
+    // Not one message: answered as an error below.
+  }
+  if (toolCall) {
+    return Response.json({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: TOO_MANY_CALLS }], isError: true } }, { headers: { 'retry-after': '60' } });
+  }
+  return Response.json(rpcError(TOO_MANY_CALLS), { status: 429, headers: { 'retry-after': '60' } });
 }
 
 function refuseMethod(response: HttpResponse, allowed: string): void {

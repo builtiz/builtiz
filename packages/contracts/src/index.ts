@@ -688,3 +688,89 @@ export interface AssistantRedirect {
 export function isAssistantRedirect(value: unknown): value is AssistantRedirect {
   return isRecord(value) && isText(value.url);
 }
+
+// ---- Approvals: drafts an AI assistant wrote, approved on a phone (4 Dec 2026) ----
+
+/** The most drafts one Approve all schedules, and the most posts one Undo of it moves back. */
+export const APPROVE_MANY_MAX = 50;
+
+/** A draft an AI assistant wrote, waiting for the person's approval. */
+export interface ApprovalDraft {
+  id: string;
+  title: string;
+  /** The start of the text, on one line. */
+  excerpt: string;
+  revision: number;
+  /** The social accounts it is set to post to (connected or needing a reconnect), oldest choice first. */
+  socialAccountIds: string[];
+  /** The time the assistant proposed, or null. It may have passed: the screen then asks for a time. */
+  proposedPublishAt: string | null;
+  /** The name of the assistant that wrote it, as the person saw it when allowing it. */
+  writtenBy: string;
+  createdAt: string;
+}
+
+/** The drafts waiting in Approvals, oldest first, and how many there are. */
+export interface Approvals {
+  drafts: ApprovalDraft[];
+  total: number;
+}
+
+export function isApprovalDraft(value: unknown): value is ApprovalDraft {
+  return (
+    isRecord(value) &&
+    isText(value.id) &&
+    isText(value.title) &&
+    isText(value.excerpt) &&
+    typeof value.revision === 'number' &&
+    Array.isArray(value.socialAccountIds) &&
+    value.socialAccountIds.every(isText) &&
+    (value.proposedPublishAt === null || isText(value.proposedPublishAt)) &&
+    isText(value.writtenBy) &&
+    isText(value.createdAt)
+  );
+}
+
+export function isApprovals(value: unknown): value is Approvals {
+  return isRecord(value) && Array.isArray(value.drafts) && value.drafts.every(isApprovalDraft) && typeof value.total === 'number';
+}
+
+/** One draft's answer in Approve all: scheduled (now, or already before), or refused with the sentence that says why. */
+export type ScheduledOne =
+  | { id: string; outcome: 'scheduled'; posts: Post[]; leftOut: ScheduleLeftOut[] }
+  | { id: string; outcome: 'refused'; reason: string };
+
+/** The answer to Approve all: one entry per draft sent, in the order sent. */
+export interface ScheduledMany {
+  results: ScheduledOne[];
+}
+
+export function isScheduledMany(value: unknown): value is ScheduledMany {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.results) &&
+    value.results.every(
+      (one) =>
+        isRecord(one) &&
+        isText(one.id) &&
+        ((one.outcome === 'scheduled' && Array.isArray(one.posts) && one.posts.every(isPost) && Array.isArray(one.leftOut)) ||
+          (one.outcome === 'refused' && isText(one.reason))),
+    )
+  );
+}
+
+/** The answer to the Undo of Approve all: the posts moved back to drafts, and those that had started, with why. */
+export interface CanceledMany {
+  canceled: string[];
+  kept: Array<{ id: string; reason: string }>;
+}
+
+export function isCanceledMany(value: unknown): value is CanceledMany {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.canceled) &&
+    value.canceled.every(isText) &&
+    Array.isArray(value.kept) &&
+    value.kept.every((one) => isRecord(one) && isText(one.id) && isText(one.reason))
+  );
+}

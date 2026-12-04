@@ -1,0 +1,76 @@
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post, Req } from '@nestjs/common';
+import { APPROVE_MANY_MAX, type Approvals, type CanceledMany, type ScheduledMany } from '@builtiz/contracts';
+import type { Database } from '@builtiz/db';
+import type { Queue } from '@builtiz/queue';
+import { currentAccount } from './account.js';
+import { cancelMany, listApprovals, scheduleMany, type ApproveItem } from './approvals.js';
+import { placeChecker, type CheckPlace } from './networks/schedule-checks.js';
+import type { Networks } from './networks/social-accounts.js';
+import { DB, NETWORKS, QUEUE } from './tokens.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REVISION_MAX = 2_147_483_647;
+/** A date and time with its offset or `Z`, as JSON writes it. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** Approvals: the drafts AI assistants wrote, Approve all, and its Undo (approvals.ts). */
+@Controller()
+export class ApprovalsController {
+  private readonly check: CheckPlace;
+
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    @Inject(QUEUE) private readonly queue: Queue,
+    @Inject(NETWORKS) networks: Networks,
+  ) {
+    this.check = placeChecker(networks);
+  }
+
+  @Get('approvals')
+  async list(@Req() request: object): Promise<Approvals> {
+    return listApprovals(this.db, currentAccount(request));
+  }
+
+  /** Approve all: `items`, each a draft's `id`, the `revision` shown, `publishAt` and `socialAccountIds`. */
+  @Post('drafts/schedule-many')
+  @HttpCode(200)
+  async scheduleMany(@Req() request: object, @Body() body: unknown): Promise<ScheduledMany> {
+    const nothing = 'Nothing was scheduled.';
+    const send = `Send \`items\` as a list of at most ${APPROVE_MANY_MAX}, each with \`id\`, \`revision\`, \`publishAt\` and \`socialAccountIds\`.`;
+    const list = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).items : undefined;
+    if (!Array.isArray(list) || list.length === 0 || list.length > APPROVE_MANY_MAX) throw new BadRequestException(`Builtiz couldn't read the drafts to schedule. ${nothing} ${send}`);
+    const items: ApproveItem[] = list.map((value: unknown) => {
+      const one = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+      const { id, revision, publishAt, socialAccountIds } = one;
+      const ok =
+        typeof id === 'string' &&
+        UUID.test(id) &&
+        typeof revision === 'number' &&
+        Number.isInteger(revision) &&
+        revision >= 1 &&
+        revision <= REVISION_MAX &&
+        typeof publishAt === 'string' &&
+        ISO_TIME.test(publishAt) &&
+        !Number.isNaN(Date.parse(publishAt)) &&
+        Array.isArray(socialAccountIds) &&
+        socialAccountIds.length > 0 &&
+        socialAccountIds.length <= 50 &&
+        socialAccountIds.every((s) => typeof s === 'string' && UUID.test(s));
+      if (!ok) throw new BadRequestException(`Builtiz couldn't read one of the drafts to schedule. ${nothing} ${send}`);
+      return { id: (id as string).toLowerCase(), revision: revision as number, publishAt: new Date(publishAt as string), socialAccountIds: (socialAccountIds as string[]).map((s) => s.toLowerCase()) };
+    });
+    if (new Set(items.map((item) => item.id)).size !== items.length) throw new BadRequestException(`The same draft was sent twice. ${nothing} Send each draft once.`);
+    return { results: await scheduleMany(this.db, this.queue, currentAccount(request), items, this.check) };
+  }
+
+  /** The Undo of Approve all: `ids`, the posts it scheduled, each moved back to drafts while it still waits. */
+  @Post('posts/cancel-many')
+  @HttpCode(200)
+  async cancelMany(@Req() request: object, @Body() body: unknown): Promise<CanceledMany> {
+    const ids = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).ids : undefined;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > APPROVE_MANY_MAX * 5 || !ids.every((id) => typeof id === 'string' && UUID.test(id))) {
+      throw new BadRequestException(`Builtiz couldn't read which posts to move back. Nothing was changed. Send \`ids\` as a list of at most ${APPROVE_MANY_MAX * 5} post ids.`);
+    }
+    return cancelMany(this.db, currentAccount(request), (ids as string[]).map((id) => id.toLowerCase()));
+  }
+}

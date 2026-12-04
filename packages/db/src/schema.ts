@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 
 /** Quotes a list of words for a check constraint. The words are ours, never user input. */
 const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '));
@@ -464,8 +464,20 @@ export const drafts = pgTable(
      */
     updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    /**
+     * The AI assistant that wrote the draft, or empty: Approvals lists these, each "From {name}". Kept after the
+     * assistant is disconnected (its row stays), so the draft still says who wrote it.
+     */
+    assistantId: uuid('assistant_id').references((): AnyPgColumn => assistants.id, { onDelete: 'set null' }),
+    /** When the assistant that wrote it proposed to post it, or empty. Approvals offers this time; nothing reads it to post. */
+    proposedPublishAt: timestamp('proposed_publish_at', { withTimezone: true, precision: 3 }),
   },
   (t) => [
+    // Approvals: one account's drafts written by an assistant and not deleted, oldest first, as they were written.
+    index('drafts_account_assistant_idx')
+      .on(t.accountId, t.createdAt, t.id)
+      .where(sql`${t.assistantId} is not null and ${t.deletedAt} is null`),
+    index('drafts_assistant_id_idx').on(t.assistantId),
     check('drafts_title_length_check', sql`char_length(${t.title}) <= ${sql.raw(String(DRAFT_TITLE_MAX))}`),
     // The drafts list: one account's drafts that are not deleted, newest edit first, then by id so no two tie.
     // `nullsFirst` is how Postgres reads a plain `ORDER BY … DESC`, so the list query walks this index and sorts nothing.
@@ -903,3 +915,42 @@ export const assistantSocialAccounts = pgTable(
 ).enableRLS();
 
 export type AssistantRow = typeof assistants.$inferSelect;
+
+/** What an assistant's change ended as. Pull request 2 writes `drafted` and `changed`; posting adds the rest. */
+export const ASSISTANT_ACTION_OUTCOMES = ['drafted', 'changed', 'scheduled', 'posting_soon', 'refused'] as const;
+export type AssistantActionOutcome = (typeof ASSISTANT_ACTION_OUTCOMES)[number];
+
+/**
+ * Each tool call of an assistant that changed something: which tool, a one-way hash of what it sent
+ * (`request_hash`), the draft or post it touched, how it ended, and the answer it got. The same call sent again
+ * within 10 minutes gets the stored answer instead of a second draft. The daily limit and the activity list read it
+ * too. Deleted with the account or the assistant's row.
+ */
+export const assistantActions = pgTable(
+  'assistant_actions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    assistantId: uuid('assistant_id')
+      .notNull()
+      .references(() => assistants.id, { onDelete: 'cascade' }),
+    tool: text('tool').notNull(),
+    requestHash: text('request_hash').notNull(),
+    draftId: uuid('draft_id').references(() => drafts.id, { onDelete: 'set null' }),
+    postId: uuid('post_id').references(() => posts.id, { onDelete: 'set null' }),
+    outcome: text('outcome').$type<AssistantActionOutcome>().notNull(),
+    /** The answer sent, so a repeated call gets the same one. */
+    answer: jsonb('answer').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    // The repeat check: this assistant's calls with this hash, newest first.
+    index('assistant_actions_repeat_idx').on(t.assistantId, t.requestHash, t.createdAt.desc()),
+    index('assistant_actions_account_idx').on(t.accountId, t.createdAt),
+    index('assistant_actions_draft_id_idx').on(t.draftId),
+    index('assistant_actions_post_id_idx').on(t.postId),
+    check('assistant_actions_outcome_check', sql`${t.outcome} in ('drafted', 'changed', 'scheduled', 'posting_soon', 'refused')`),
+  ],
+).enableRLS();

@@ -110,8 +110,10 @@ describe('discovery', () => {
     expect(metadata.body.token_endpoint_auth_methods_supported).toContain('none');
   });
 
-  it('answers a call with no token with the challenge that starts the sign-in', async () => {
-    const answer = await callMcp().expect(401);
+  it('answers an account tool called with no token with the challenge that starts the sign-in', async () => {
+    // Connecting needs no sign-in (the free tools); a tool that needs an account asks for it when it is used.
+    await callMcp().expect(200);
+    const answer = await callMcp(undefined, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } }).expect(401);
     expect(answer.headers['www-authenticate']).toContain('resource_metadata="https://mcp.builtiz.test/.well-known/oauth-protected-resource/mcp"');
   });
 });
@@ -447,11 +449,11 @@ describe('tokens for something else', () => {
     await callMcp('not-a-token').expect(401);
   });
 
-  it('lists no tools yet: an assistant can connect but do nothing', async () => {
+  it('lists the tools to a connected assistant (each one is tested in assistant-tools.test.ts)', async () => {
     const ada = await api.person();
     const { accessToken } = await connect(ada);
     const answer = await callMcp(accessToken, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }).expect(200);
-    expect(answer.text).toContain('"tools":[]');
+    expect(answer.text).toContain('"name":"create_draft"');
   });
 });
 
