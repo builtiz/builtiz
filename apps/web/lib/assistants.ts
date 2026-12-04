@@ -3,7 +3,7 @@
  * words (docs/architecture.md, "AI assistants"). Plain code with tests; the screens only show what this says.
  */
 
-import { isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
+import { ASSISTANT_POSTS_PER_DAY, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
@@ -65,13 +65,13 @@ export const CHOICES = [
 
 /**
  * The limits shown with "Schedule after you confirm in the chat", one whole sentence each (docs/ui-copy.md rule 15).
- * "Drafts only" shows one line instead (`DRAFTS_ONLY_LIMIT`). The cap and the accounts are enforced by the posting
- * tools, which come with them (pull request 3); until then nothing can post at all.
+ * "Drafts only" shows one line instead (`DRAFTS_ONLY_LIMIT`). The posting tools enforce each one
+ * (apps/api/src/assistant-posting.ts). The first is the promise (decided 4 Dec 2026).
  */
 export const POSTING_LIMITS = [
-  'It asks you in the chat before each post, and you can unschedule a post until it posts.',
+  'Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts.',
   "It can't post to a social account you didn't choose.",
-  'It can post at most 10 times a day.',
+  'Your AI assistants together can post at most 10 times a day.',
 ] as const;
 export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
@@ -113,4 +113,40 @@ export function lastUsedLine(lastUsedAt: string | null, now: number, zone: strin
 /** The address people paste into an assistant: this app's own `/mcp`, or the address this copy is given. */
 export function serverAddress(origin: string, configured: string | undefined = process.env.NEXT_PUBLIC_MCP_URL): string {
   return configured?.trim() || `${origin}/mcp`;
+}
+
+/**
+ * "Scheduled by Claude": the AI assistant that scheduled a post, after the person's yes in the chat, or nothing when
+ * the person scheduled it. For a post on several accounts, the first that says one.
+ */
+export function scheduledByLine(posts: ReadonlyArray<{ scheduledBy: string | null }>): string | null {
+  const name = posts.find((post) => post.scheduledBy)?.scheduledBy;
+  return name ? `Scheduled by ${name}` : null;
+}
+
+/** True when every post of a draft was scheduled by the same one (an assistant, or the person): said once, else per account. */
+export function scheduledByAlike(posts: ReadonlyArray<{ scheduledBy: string | null }>): boolean {
+  return posts.every((post) => post.scheduledBy === posts[0]?.scheduledBy);
+}
+
+/**
+ * Today's count, shared by every assistant of the account, said once under the list; nothing while none may post.
+ * At the limit it says when it resets and that the person's own posts are not limited.
+ */
+export function postsTodayLine(assistants: ReadonlyArray<Pick<Assistant, 'canPost' | 'postsToday'>>): string | null {
+  if (!assistants.some((assistant) => assistant.canPost)) return null;
+  const today = Math.min(assistants[0]?.postsToday ?? 0, ASSISTANT_POSTS_PER_DAY);
+  const line = `Your AI assistants scheduled ${today} of ${ASSISTANT_POSTS_PER_DAY} posts today.`;
+  return today >= ASSISTANT_POSTS_PER_DAY ? `${line} The limit resets tomorrow. You can still schedule posts yourself.` : line;
+}
+
+/**
+ * When social accounts it may post to were disconnected: reconnecting one gives the assistant back its permission
+ * there (decided 4 Dec 2026), so the row says so instead of letting the account vanish without a word.
+ */
+export function disconnectedLine(name: string, count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1
+    ? `${name} can't post to 1 social account you chose, because it is disconnected. Connect it again in Social accounts, and ${name} may post there again.`
+    : `${name} can't post to ${count} social accounts you chose, because they are disconnected. Connect them again in Social accounts, and ${name} may post there again.`;
 }

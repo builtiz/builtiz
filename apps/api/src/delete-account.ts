@@ -186,6 +186,7 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from assistants where account_id = ${accountId}) as assistants,
         (select count(*) from assistant_social_accounts x join assistants a on a.id = x.assistant_id where a.account_id = ${accountId}) as assistant_social_accounts,
         (select count(*) from assistant_actions where account_id = ${accountId}) as assistant_actions,
+        (select count(*) from undo_links where account_id = ${accountId}) as undo_links,
         (select count(*) from memberships where account_id = ${accountId}) as memberships`);
     for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
   }

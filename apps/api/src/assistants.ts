@@ -1,3 +1,4 @@
+import { assistantPostsToday } from './assistant-posting.js';
 import {
   assistants,
   assistantSocialAccounts,
@@ -32,6 +33,10 @@ export interface AssistantView {
   connectedAt: string;
   /** When it last called Builtiz, to within an hour, or null if it has not yet. */
   lastUsedAt: string | null;
+  /** Posts the account's assistants, all together, scheduled or posted today. */
+  postsToday: number;
+  /** Social accounts it may post to that are disconnected now; reconnecting one lets it post there again. */
+  disconnectedSocialAccounts: number;
 }
 
 /** The live assistant a token speaks for, or nothing: disconnected, or never allowed on this person's account. */
@@ -299,10 +304,12 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
       lastUsedAt: assistants.lastUsedAt,
       // A social account disconnected since is not one it can post to, so it is not answered (nor sent back).
       socialAccountIds: sql<string[]>`coalesce(array(select x.social_account_id::text from assistant_social_accounts x join social_accounts s on s.id = x.social_account_id where x.assistant_id = "assistants"."id" and s.status <> 'disconnected' order by x.created_at, x.social_account_id), '{}')`,
+      disconnectedSocialAccounts: sql<number>`(select count(*)::int from assistant_social_accounts x join social_accounts s on s.id = x.social_account_id where x.assistant_id = "assistants"."id" and s.status = 'disconnected')`,
     })
     .from(assistants)
     .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), onlyId ? eq(assistants.id, onlyId) : undefined))
     .orderBy(desc(assistants.createdAt), asc(assistants.id));
+  const postsToday = rows.length > 0 ? await assistantPostsToday(db, accountId) : 0;
   return rows.map((row) => ({
     id: row.id,
     name: row.name,
@@ -311,6 +318,8 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
     socialAccountIds: row.socialAccountIds,
     connectedAt: row.createdAt.toISOString(),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    postsToday,
+    disconnectedSocialAccounts: Number(row.disconnectedSocialAccounts),
   }));
 }
 

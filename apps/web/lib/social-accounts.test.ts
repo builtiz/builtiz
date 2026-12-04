@@ -66,6 +66,7 @@ const post = (more: Partial<Post> = {}): Post => ({
   url: null,
   problem: null,
   changed: false,
+  scheduledBy: null,
   ...more,
 });
 

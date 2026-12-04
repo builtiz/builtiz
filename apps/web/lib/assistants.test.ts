@@ -1,8 +1,9 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { scheduledByAlike, scheduledByLine } from './assistants';
 import { accountsShown, allowRequest, choiceLine, connectedLine, describeRequest, disconnectAssistant, lastUsedLine, serverAddress, startingChoice } from './assistants';
 
-const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null };
+const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -93,5 +94,14 @@ describe('calls', () => {
     expect(await describeRequest('a=1')).toEqual({ kind: 'unreachable' });
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('offline'))));
     expect(await describeRequest('a=1')).toEqual({ kind: 'unreachable' });
+  });
+});
+
+describe('Scheduled by', () => {
+  it('is said once when every post has the same one, else per account', () => {
+    expect(scheduledByLine([{ scheduledBy: null }, { scheduledBy: 'Claude' }])).toBe('Scheduled by Claude');
+    expect(scheduledByLine([{ scheduledBy: null }])).toBeNull();
+    expect(scheduledByAlike([{ scheduledBy: 'Claude' }, { scheduledBy: 'Claude' }])).toBe(true);
+    expect(scheduledByAlike([{ scheduledBy: null }, { scheduledBy: 'Claude' }])).toBe(false);
   });
 });

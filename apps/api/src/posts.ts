@@ -1,7 +1,7 @@
 import type { PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
 import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES } from '@builtiz/connectors/rules';
-import { draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
+import { assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { laneOf } from './lane.js';
 import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
@@ -54,6 +54,7 @@ const columns = {
   // The person's newest words for this post's network (its version, else the shared words) differ from the
   // approved ones: they have changes not in the post yet.
   changed: sql<boolean>`coalesce(${draftVersions.text}, ${draftTexts.text}, '') <> ${posts.text}`,
+  scheduledBy: assistants.name,
 };
 
 type Row = {
@@ -72,6 +73,7 @@ type Row = {
   socialName: string | null;
   socialStatus: SocialAccountStatus | null;
   changed: boolean;
+  scheduledBy: string | null;
 };
 
 function toPost(row: Row): Post {
@@ -92,6 +94,7 @@ function toPost(row: Row): Post {
     // Only our own codes are answered. A waiting note that no longer applies (a limit that has passed) is not one.
     problem: (POST_PROBLEMS as readonly string[]).includes(row.problem ?? '') && row.status !== 'posted' ? (row.problem as PostProblem) : null,
     changed: row.changed,
+    scheduledBy: row.scheduledBy,
   };
 }
 
@@ -101,6 +104,7 @@ function selectPosts(db: Reader) {
     .from(posts)
     .innerJoin(drafts, eq(drafts.id, posts.draftId))
     .leftJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
+    .leftJoin(assistants, eq(assistants.id, posts.assistantId))
     .leftJoin(draftTexts, and(eq(draftTexts.draftId, posts.draftId), eq(draftTexts.networkFamily, 'short')))
     .leftJoin(draftVersions, and(eq(draftVersions.draftId, posts.draftId), eq(draftVersions.network, posts.network)));
 }
@@ -261,6 +265,8 @@ export async function schedule(
   input: { revision: number; publishAt: Date | 'now'; socialAccountIds?: string[] | null },
   /** A network's own check before Schedule (an allowance, a daily cap). Left out: no network checks. */
   check?: CheckPlace,
+  /** Scheduled by an AI assistant after the person's yes in the chat (assistant-posting.ts). Left out: the person. */
+  by?: ScheduledBy,
 ): Promise<ScheduleResult> {
   return undoneAs(() =>
     inTransaction(db, async ({ db: tx, executor }): Promise<ScheduleResult> => {
@@ -296,6 +302,12 @@ export async function schedule(
       });
       if (due.length === 0) return { kind: 'existing', posts: live };
       if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
+      // An assistant's rules (the account's daily limit) lock the account's row before any post is written, so the
+      // locks are always taken in one order: the draft, then the account.
+      if (by) {
+        const refusal = await by.beforeWrite(tx);
+        if (refusal) return { kind: 'refused', ...refusal };
+      }
       // One account per post on a network that asks for it (X), counting the accounts that already have a post.
       const twice = refuseTwoOnOne([
         ...places.filter((place) => place !== null),
@@ -318,8 +330,9 @@ export async function schedule(
       // typing, a Calendar drop, Post now on a day that filled up).
       const leftOut: ScheduleLeftOut[] = [];
       let firstRefusal: Refusal | null = null;
+      const waitSeconds = by?.postNowSeconds ?? POST_NOW_SECONDS;
       if (check) {
-        const when = input.publishAt === 'now' ? new Date(Date.now() + POST_NOW_SECONDS * 1000) : input.publishAt;
+        const when = input.publishAt === 'now' ? new Date(Date.now() + waitSeconds * 1000) : input.publishAt;
         for (const place of [...due]) {
           if (!place) continue;
           const row = await readForNewPost(tx, accountId, place.id);
@@ -347,7 +360,8 @@ export async function schedule(
       // The clock is read once, by the first post written; every other account's post takes that post's time, so
       // one press is one time (`clock_timestamp()` in each insert would differ by a few milliseconds per row).
       let publishAt: Date | SQL<Date> =
-        input.publishAt === 'now' ? sql<Date>`date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${POST_NOW_SECONDS})` : input.publishAt;
+        input.publishAt === 'now' ? sql<Date>`date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${waitSeconds})` : input.publishAt;
+      const written: string[] = [];
       for (const place of due) {
         const earlier = postOf(place);
         if (earlier) {
@@ -365,9 +379,10 @@ export async function schedule(
         const hold = waits ? { status: 'on_hold' as const, problem: place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting' } : {};
         const [row] = await tx
           .insert(posts)
-          .values({ accountId, draftId, text: words(place?.network ?? 'test'), publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold })
+          .values({ accountId, draftId, text: words(place?.network ?? 'test'), publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold, ...(by ? { assistantId: by.assistantId } : {}) })
           .returning({ id: posts.id, publishAt: posts.publishAt });
         if (!row) throw new Error('Insert returned no row.');
+        written.push(row.id);
         publishAt = row.publishAt;
         if (!waits) await queue.schedulePublish(row.id, laneOf({ socialAccountId: place?.id ?? null, accountId }), row.publishAt, executor);
       }
@@ -380,9 +395,25 @@ export async function schedule(
           .values(chosen.map((place, index) => ({ draftId, socialAccountId: place.id, createdAt: sql`now() + make_interval(secs => ${index / 1000})` })))
           .onConflictDoNothing();
       }
-      return { kind: 'created', posts: await readPostsOfDraft(tx, accountId, draftId), leftOut };
+      const all = await readPostsOfDraft(tx, accountId, draftId);
+      // The assistant's record of what it did, in the same transaction: the daily limit counts it.
+      if (by) await by.afterWrite(tx, all.filter((post) => written.includes(post.id)), leftOut);
+      return { kind: 'created', posts: all, leftOut };
     }),
   );
+}
+
+/**
+ * Schedule by an AI assistant: the same approval, with the assistant's rules inside the same transaction. The
+ * draft's row is locked first, then `beforeWrite` (which may lock the account's row and refuse), then the posts are
+ * written with `assistant_id`, then `afterWrite` gets only the posts this call wrote. Post now waits
+ * `postNowSeconds` instead of `POST_NOW_SECONDS`.
+ */
+export interface ScheduledBy {
+  assistantId: string;
+  postNowSeconds: number;
+  beforeWrite(tx: TxDatabase): Promise<Refusal | undefined>;
+  afterWrite(tx: TxDatabase, written: Post[], leftOut: ScheduleLeftOut[]): Promise<void>;
 }
 
 /**

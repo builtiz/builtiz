@@ -63,6 +63,12 @@ export const posts = pgTable(
     approvedAt: timestamp('approved_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     /** When it was moved back to drafts or undone. Set with the status `canceled`. */
     canceledAt: timestamp('canceled_at', { withTimezone: true, precision: 3 }),
+    /**
+     * The AI assistant that scheduled it, after the person's yes in the chat, or empty when the person scheduled it in
+     * Builtiz: "Scheduled by Claude". Written only by Schedule; the publishing engine never reads it. Kept after
+     * Disconnect (the row stays), so the post still says who scheduled it.
+     */
+    assistantId: uuid('assistant_id').references((): AnyPgColumn => assistants.id, { onDelete: 'set null' }),
   },
   (t) => [
     check('posts_status_check', sql`${t.status} in (${oneOf(POST_STATUSES)})`),
@@ -82,6 +88,7 @@ export const posts = pgTable(
     // A social account's live posts from a time on: what a check before Schedule counts (X's link posts this month,
     // its posts a day). Walks one account's posts by time and reads no other.
     index('posts_social_account_publish_at_idx').on(t.socialAccountId, t.publishAt).where(sql`${t.socialAccountId} is not null and ${t.status} <> 'canceled'`),
+    index('posts_assistant_id_idx').on(t.assistantId).where(sql`${t.assistantId} is not null`),
   ],
 );
 
@@ -916,8 +923,11 @@ export const assistantSocialAccounts = pgTable(
 
 export type AssistantRow = typeof assistants.$inferSelect;
 
-/** What an assistant's change ended as. Pull request 2 writes `drafted` and `changed`; posting adds the rest. */
-export const ASSISTANT_ACTION_OUTCOMES = ['drafted', 'changed', 'scheduled', 'posting_soon', 'refused'] as const;
+/**
+ * What an assistant's change ended as. `scheduled` and `posting_soon` (Post now, waiting its 5 minutes) are what the
+ * daily limit counts; `unscheduled` is a post it moved back to drafts. `refused` is not written yet.
+ */
+export const ASSISTANT_ACTION_OUTCOMES = ['drafted', 'changed', 'scheduled', 'posting_soon', 'unscheduled', 'refused'] as const;
 export type AssistantActionOutcome = (typeof ASSISTANT_ACTION_OUTCOMES)[number];
 
 /**
@@ -951,6 +961,35 @@ export const assistantActions = pgTable(
     index('assistant_actions_account_idx').on(t.accountId, t.createdAt),
     index('assistant_actions_draft_id_idx').on(t.draftId),
     index('assistant_actions_post_id_idx').on(t.postId),
-    check('assistant_actions_outcome_check', sql`${t.outcome} in ('drafted', 'changed', 'scheduled', 'posting_soon', 'refused')`),
+    check('assistant_actions_outcome_check', sql`${t.outcome} in (${oneOf(ASSISTANT_ACTION_OUTCOMES)})`),
   ],
+).enableRLS();
+
+/**
+ * The Undo in the email Builtiz sends when an AI assistant posts now: one row per Post now, for the posts it wrote
+ * (one per social account). The link carries a secret only its hash is kept of, works without sign-in, and works
+ * once (`used_at`). Pressing it moves those posts back to drafts while they still wait. Kept until a week after
+ * it ends, then deleted by the worker's sweep.
+ */
+export const undoLinks = pgTable(
+  'undo_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** The draft the posts came from. */
+    draftId: uuid('draft_id')
+      .notNull()
+      .references(() => drafts.id, { onDelete: 'cascade' }),
+    /** The posts the Post now wrote. Undo moves back only these, never the draft's other posts. */
+    postIds: uuid('post_ids').array().notNull(),
+    /** SHA-256 of the secret in the link, as hex. The secret itself is only in the email. */
+    tokenHash: text('token_hash').notNull(),
+    /** After this the link answers that it ended. An hour after the posts' time, so a late press can say they posted. */
+    expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true, precision: 3 }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [index('undo_links_account_idx').on(t.accountId), index('undo_links_draft_id_idx').on(t.draftId), index('undo_links_expires_at_idx').on(t.expiresAt)],
 ).enableRLS();

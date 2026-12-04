@@ -19,7 +19,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { accountsShown, changeAssistant, choiceLine, connectedLine, disconnectAssistant, lastUsedLine, listAssistants, serverAddress } from '@/lib/assistants';
+import { accountsShown, changeAssistant, choiceLine, connectedLine, disconnectAssistant, disconnectedLine, lastUsedLine, listAssistants, postsTodayLine, serverAddress } from '@/lib/assistants';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
@@ -101,6 +101,8 @@ export function SettingsAssistants() {
                 ))}
               </ul>
             ) : null}
+            {/* Shared by every assistant of the account, so said once, under them all. */}
+            {postsTodayLine(assistants) ? <p className="text-body text-ink-secondary">{postsTodayLine(assistants)}</p> : null}
             <ConnectLine first={assistants.length === 0} />
           </>
         )}
@@ -209,6 +211,9 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
           ) : (
             <p className="text-body text-ink-secondary">No social accounts chosen yet</p>
           )
+        ) : null}
+        {assistant.canPost && disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts) ? (
+          <p className="text-body text-ink-secondary">{disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts)}</p>
         ) : null}
         <p className="text-xs text-muted-foreground">
           {connectedLine(assistant.connectedAt, now, zone)} · {lastUsedLine(assistant.lastUsedAt, now, zone)}

@@ -23,6 +23,7 @@ import { EmptyState } from './empty-state';
 import { moreName, NetworkMarks } from './network-mark';
 import { Notice } from './notice';
 import { StateBadge } from './post-state';
+import { scheduledByLine } from '@/lib/assistants';
 import { ScheduleSheet } from './schedule-sheet-lazy';
 
 /**
@@ -224,6 +225,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                       {changedHere ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
                       {/* One mark and name per account: the post goes to each. Three at most, then "+N"; all are said and on hover. */}
                       <NetworkMarks posts={rows} max={3} named />
+                      {scheduledByLine(rows) ? <span className="max-w-full truncate text-xs text-ink-secondary">{scheduledByLine(rows)}</span> : null}
                     </span>
                     {notes.map((note) => (
                       <span key={note} className="text-xs text-ink-secondary">

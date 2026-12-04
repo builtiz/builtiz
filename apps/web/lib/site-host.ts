@@ -30,6 +30,7 @@ export const APP_ROUTES = [
   'settings',
   'sign-in',
   'social-accounts',
+  'undo',
   'week',
 ] as const;
 

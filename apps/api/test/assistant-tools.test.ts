@@ -105,9 +105,9 @@ describe('the tool list', () => {
     const { message } = await rpc(undefined, 'tools/list');
     const tools = message.result.tools as Array<{ name: string; title?: string; annotations?: Record<string, unknown> }>;
     expect(tools.map((one) => one.name).sort()).toEqual(
-      ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'preview_post', 'update_draft'].sort(),
+      ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'post_now', 'preview_post', 'schedule_post', 'unschedule_post', 'update_draft'].sort(),
     );
-    const writes = new Set(['create_draft', 'update_draft']);
+    const writes = new Set(['create_draft', 'update_draft', 'schedule_post', 'post_now', 'unschedule_post']);
     for (const one of tools) {
       expect(one.title, one.name).toBeTruthy();
       expect(one.annotations?.readOnlyHint, one.name).toBe(!writes.has(one.name));

@@ -24,6 +24,7 @@ const row = (id: string, minutesAgo: number, more: Partial<PostSummary> = {}): P
   url: null,
   problem: 'needs_reconnecting',
   changed: false,
+  scheduledBy: null,
   ...more,
 });
 const scheduled = (id: string, at: number): PostSummary => row(id, 0, { state: 'scheduled', publishAt: new Date(at).toISOString(), problem: null });

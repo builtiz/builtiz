@@ -43,6 +43,7 @@ const heldPost = (accountId: string, state: 'needs_reconnecting' | 'disconnected
   url: null,
   problem: 'needs_reconnecting',
   changed: false,
+  scheduledBy: null,
 });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
