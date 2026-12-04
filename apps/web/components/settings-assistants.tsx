@@ -19,7 +19,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { changeAssistant, choiceLine, disconnectAssistant, lastUsedLine, listAssistants, serverAddress } from '@/lib/assistants';
+import { changeAssistant, choiceLine, connectedLine, disconnectAssistant, lastUsedLine, listAssistants, serverAddress } from '@/lib/assistants';
+import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
@@ -27,11 +28,6 @@ import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
 const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
-
-/** "Connected Dec 4", in the person's own way of writing dates. */
-function connectedOn(iso: string): string {
-  return `Connected ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(iso))}`;
-}
 
 /**
  * Settings > AI assistants: each connected assistant with what it may do, where it may post and when it was last
@@ -54,7 +50,8 @@ export function SettingsAssistants() {
 
   const disconnect = async (assistant: Assistant) => {
     const answer = await disconnectAssistant(assistant.id);
-    if (answer.kind === 'ok' || (answer.kind === 'refused' && answer.message.includes('already disconnected'))) {
+    // Not found: already disconnected, from another tab or device. Either way it is gone.
+    if (answer.kind === 'ok' || (answer.kind === 'refused' && answer.status === 404)) {
       setAssistants((list) => list?.filter((other) => other.id !== assistant.id) ?? list);
       say(`${assistant.name} is disconnected. It can no longer use Builtiz.`, { tone: 'worked' });
       heading.current?.focus();
@@ -76,19 +73,22 @@ export function SettingsAssistants() {
           </div>
         ) : assistants === null ? (
           <CardMessage tone="problem">
-            Builtiz couldn't load your AI assistants.{' '}
+            Builtiz couldn't load your AI assistants. Nothing was changed.{' '}
             <Button variant="outline" size="sm" onClick={() => void load()}>
               Try again
             </Button>
           </CardMessage>
-        ) : assistants.length === 0 ? (
-          <NoAssistants />
         ) : (
-          <ul className="flex flex-col divide-y" aria-label="Connected AI assistants">
-            {assistants.map((assistant) => (
-              <AssistantRow key={assistant.id} assistant={assistant} socialAccounts={socialAccounts} onChange={() => setChanging(assistant)} onDisconnect={() => setAsking(assistant)} />
-            ))}
-          </ul>
+          <>
+            {assistants.length > 0 ? (
+              <ul className="flex flex-col divide-y" aria-label="Connected AI assistants">
+                {assistants.map((assistant) => (
+                  <AssistantRow key={assistant.id} assistant={assistant} socialAccounts={socialAccounts} onChange={() => setChanging(assistant)} onDisconnect={() => setAsking(assistant)} />
+                ))}
+              </ul>
+            ) : null}
+            <ConnectLine first={assistants.length === 0} />
+          </>
         )}
       </SectionBody>
       {changing ? (
@@ -99,7 +99,7 @@ export function SettingsAssistants() {
           onSaved={(saved) => {
             setAssistants((list) => list?.map((other) => (other.id === saved.id ? saved : other)) ?? list);
             setChanging(null);
-            say(`Saved. ${saved.name} follows this from its next request.`, { tone: 'worked' });
+            say(`Saved. ${saved.name} follows this the next time it uses Builtiz.`, { tone: 'worked' });
           }}
         />
       ) : null}
@@ -109,7 +109,9 @@ export function SettingsAssistants() {
             <>
               <AlertDialogHeader>
                 <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
-                <AlertDialogDescription>It can no longer use Builtiz, from its next request. Its drafts stay. To use it again, connect it from the assistant.</AlertDialogDescription>
+                <AlertDialogDescription>
+                  {asking.name} will no longer be able to use Builtiz. The drafts it wrote stay. To use it again, connect Builtiz again from {asking.name}.
+                </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel className="pointer-coarse:h-11">Keep connected</AlertDialogCancel>
@@ -125,7 +127,7 @@ export function SettingsAssistants() {
   );
 }
 
-function NoAssistants() {
+function ConnectLine({ first }: { first: boolean }) {
   const [address, setAddress] = useState('');
   useEffect(() => setAddress(serverAddress(window.location.origin)), []);
   const copy = async () => {
@@ -133,13 +135,15 @@ function NoAssistants() {
       await navigator.clipboard.writeText(address);
       say('Copied the address.', { tone: 'worked' });
     } catch {
-      say("Builtiz couldn't copy it. Select the address and copy it yourself.", { tone: 'news' });
+      say("Builtiz couldn't copy the address. Select it and copy it.", { tone: 'news' });
     }
   };
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className={first ? 'flex flex-col gap-2.5' : 'flex flex-col gap-2.5 border-t pt-3'}>
       <p className="text-body text-ink-secondary">
-        No AI assistant is connected. To connect one, paste this address where your AI assistant adds other apps. It opens Builtiz to ask you first.
+        {first
+          ? 'No AI assistant is connected yet. To connect one, paste this address into your AI assistant. Your assistant then opens Builtiz, and you choose what it may do.'
+          : 'To connect another AI assistant, paste this address into it.'}
       </p>
       <div className="flex min-w-0 items-center gap-2">
         <code className="min-w-0 flex-1 truncate rounded-md bg-secondary px-2.5 py-2 text-body">{address}</code>
@@ -153,7 +157,10 @@ function NoAssistants() {
 }
 
 function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { assistant: Assistant; socialAccounts: SocialAccount[] | null; onChange: () => void; onDisconnect: () => void }) {
-  const accounts = (socialAccounts ?? []).filter((account) => assistant.socialAccountIds.includes(account.id));
+  const { shown: zone } = useTimeZone();
+  const now = Date.now();
+  // A disconnected social account can no longer be posted to, so it is not listed as one it may post to.
+  const accounts = (socialAccounts ?? []).filter((account) => assistant.socialAccountIds.includes(account.id) && account.state !== 'disconnected');
   return (
     <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -162,7 +169,9 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
         </p>
         <p className="text-body text-ink-secondary">{choiceLine(assistant.canPost)}</p>
         {assistant.canPost ? (
-          accounts.length > 0 ? (
+          socialAccounts === null ? (
+            <p className="text-body text-ink-secondary">Builtiz couldn't load its social accounts.</p>
+          ) : accounts.length > 0 ? (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body text-ink-secondary">
               {accounts.map((account) => (
                 <span key={account.id} className="inline-flex min-w-0 items-center gap-1.5">
@@ -176,7 +185,7 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
           )
         ) : null}
         <p className="text-xs text-muted-foreground">
-          {connectedOn(assistant.connectedAt)} · {lastUsedLine(assistant.lastUsedOn)}
+          {connectedLine(assistant.connectedAt, now, zone)} · {lastUsedLine(assistant.lastUsedAt, now, zone)}
         </p>
       </div>
       <div className="flex shrink-0 gap-2">
@@ -209,8 +218,8 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent closeDisabled={waiting}>
         <DialogHeader>
-          <DialogTitle className="[overflow-wrap:anywhere]">Change {assistant.name}</DialogTitle>
-          <DialogDescription>It follows this from its next request.</DialogDescription>
+          <DialogTitle className="[overflow-wrap:anywhere]">Change what {assistant.name} may do</DialogTitle>
+          <DialogDescription>Your changes apply the next time {assistant.name} uses Builtiz.</DialogDescription>
         </DialogHeader>
         <form
           className="flex flex-col gap-4"
@@ -220,14 +229,14 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
             void save();
           }}
         >
-          <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} />
+          <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" />
           {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={onClose}>
-              Cancel
+              Keep as it is
             </Button>
             <Button type="submit" aria-disabled={waiting || undefined}>
-              {waiting ? 'Saving…' : 'Save'}
+              {waiting ? 'Saving…' : 'Save changes'}
             </Button>
           </DialogFooter>
         </form>

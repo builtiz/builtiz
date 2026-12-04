@@ -16,7 +16,20 @@ export interface Choice {
  * group with a line each, then, for posting, the social accounts it may post to as checkboxes. Native inputs, so the
  * keyboard and screen readers work as everywhere (arrows in the group, Space on a box).
  */
-export function AssistantChoices({ name, value, onChange, socialAccounts }: { name: string; value: Choice; onChange: (choice: Choice) => void; socialAccounts: readonly SocialAccount[] | null }) {
+export function AssistantChoices({
+  name,
+  value,
+  onChange,
+  socialAccounts,
+  place,
+}: {
+  name: string;
+  value: Choice;
+  onChange: (choice: Choice) => void;
+  socialAccounts: readonly SocialAccount[] | null;
+  /** Where it is shown: the permission screen, or Settings' dialog. Only the lines for a failed load or no accounts differ. */
+  place: 'allow' | 'settings';
+}) {
   const id = useId();
   const usable = socialAccounts?.filter((account) => account.state !== 'disconnected') ?? [];
   const toggle = (accountId: string, on: boolean) =>
@@ -49,11 +62,19 @@ export function AssistantChoices({ name, value, onChange, socialAccounts }: { na
       </fieldset>
       {value.canPost ? (
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-body font-semibold">Social accounts it may post to</legend>
+          <legend className="mb-2 text-body font-semibold">Social accounts {name} may post to</legend>
           {socialAccounts === null ? (
-            <p className="text-body text-muted-foreground">Builtiz couldn't load your social accounts. You can choose them later in Settings.</p>
+            <p className="text-body text-muted-foreground">
+              {place === 'allow'
+                ? "Builtiz couldn't load your social accounts. You can choose them later in Settings, under AI assistants."
+                : "Builtiz couldn't load your social accounts. Close this and try again in 1 minute."}
+            </p>
           ) : usable.length === 0 ? (
-            <p className="text-body text-muted-foreground">You have no social accounts connected yet. Once you connect one, you can allow it in Settings.</p>
+            <p className="text-body text-muted-foreground">
+              {place === 'allow'
+                ? 'No social account yet. Once you connect one, you can choose it in Settings, under AI assistants.'
+                : 'No social account yet. Connect one, then choose it here.'}
+            </p>
           ) : (
             usable.map((account) => (
               <label key={account.id} className="flex min-h-9 cursor-pointer items-center gap-3 rounded-md has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">

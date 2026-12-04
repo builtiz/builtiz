@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 /** Quotes a list of words for a check constraint. The words are ours, never user input. */
 const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '));
@@ -865,8 +865,8 @@ export const assistants = pgTable(
     clientAddress: text('client_address').notNull(),
     canPost: boolean('can_post').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
-    /** The last day it called Builtiz, in UTC. Kept to the day: no more is needed, and it is written once a day at most. */
-    lastUsedOn: date('last_used_on'),
+    /** When it last called Builtiz, to within an hour: it is written once an hour at most, not at every call. */
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true, precision: 3 }),
     disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
   },
   (t) => [

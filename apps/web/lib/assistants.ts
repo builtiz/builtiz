@@ -4,6 +4,7 @@
  */
 
 import { isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
+import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
 
@@ -11,8 +12,8 @@ export type Answer<T> =
   | { kind: 'ok'; value: T }
   /** Nobody is signed in: the screen sends the person to sign in and back. */
   | { kind: 'signed_out' }
-  /** The API refused, with its own sentence (a request that expired, an account that is not connected). */
-  | { kind: 'refused'; message: string }
+  /** The API refused, with its own sentence (a request that expired, an account that is not connected) and its status. */
+  | { kind: 'refused'; status: number; message: string }
   /** Builtiz did not answer. */
   | { kind: 'unreachable' };
 
@@ -39,7 +40,7 @@ async function send<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string
   const answer: unknown = response.status === 204 ? null : await response.json().catch(() => undefined);
   if (!response.ok) {
     const message = typeof (answer as { message?: unknown } | undefined)?.message === 'string' ? (answer as { message: string }).message : UNREADABLE;
-    return { kind: 'refused', message };
+    return { kind: 'refused', status: response.status, message };
   }
   return check(answer) ? { kind: 'ok', value: answer } : { kind: 'unreachable' };
 }
@@ -58,16 +59,25 @@ export const denyRequest = (request: string) => send('POST', 'assistants/deny', 
 
 /** The two things an assistant may be allowed, in the order the screen offers them. The first is chosen at first. */
 export const CHOICES = [
-  { canPost: true, label: 'Schedule after you confirm in the chat', hint: 'It writes drafts, and schedules or posts each one only after you say yes in the chat.' },
-  { canPost: false, label: 'Drafts only', hint: 'It writes drafts. You schedule them in Builtiz.' },
+  { canPost: true, label: 'Schedule after you confirm in the chat', hint: 'It may write drafts. It may schedule or post one only after you confirm in the chat.' },
+  { canPost: false, label: 'Drafts only', hint: 'It may write drafts. You schedule them in Builtiz.' },
 ] as const;
 
-/** What an assistant can never do, whatever it is allowed: one line each on the permission screen. */
-export const NEVER = ['Post without your yes', 'Post more than 10 times a day', "Post to social accounts you didn't tick"] as const;
+/**
+ * The limits shown with "Schedule after you confirm in the chat", one whole sentence each (docs/ui-copy.md rule 15).
+ * "Drafts only" shows one line instead (`DRAFTS_ONLY_LIMIT`). The cap and the accounts are enforced by the posting
+ * tools, which come with them (pull request 3); until then nothing can post at all.
+ */
+export const POSTING_LIMITS = [
+  'It asks you in the chat before each post, and you can unschedule a post until it posts.',
+  "It can't post to a social account you didn't choose.",
+  'It can post at most 10 times a day.',
+] as const;
+export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
 /** What a connected assistant may do, in one line for its row in Settings. */
 export function choiceLine(canPost: boolean): string {
-  return canPost ? 'Schedules after you confirm in the chat' : 'Drafts only';
+  return canPost ? 'May schedule after you confirm in the chat' : 'Drafts only';
 }
 
 /**
@@ -79,11 +89,15 @@ export function startingChoice(connected: Assistant | null, socialAccountIds: re
   return { canPost: true, socialAccountIds: [...socialAccountIds] };
 }
 
-/** When an assistant was last used, from its day (UTC) and today's. */
-export function lastUsedLine(lastUsedOn: string | null, today: Date = new Date()): string {
-  if (!lastUsedOn) return 'Not used yet';
-  const day = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  const days = Math.round((day - Date.parse(`${lastUsedOn}T00:00:00Z`)) / 86_400_000);
+/** "Connected Fri, Dec 4", in the account's time zone, with the year only when it is not this year. */
+export function connectedLine(connectedAt: string, now: number, zone: string): string {
+  return `Connected ${dateWords(dayOf(Date.parse(connectedAt), zone), dayOf(now, zone))}`;
+}
+
+/** When an assistant was last used, by the account's days. */
+export function lastUsedLine(lastUsedAt: string | null, now: number, zone: string): string {
+  if (!lastUsedAt) return 'Not used yet';
+  const days = Math.round((Date.parse(`${dayOf(now, zone)}T00:00:00Z`) - Date.parse(`${dayOf(Date.parse(lastUsedAt), zone)}T00:00:00Z`)) / 86_400_000);
   if (days <= 0) return 'Last used today';
   if (days === 1) return 'Last used yesterday';
   return `Last used ${days} days ago`;

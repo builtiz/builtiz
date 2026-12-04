@@ -23,7 +23,7 @@ const BODY_LIMIT_BYTES = 100_000;
 const SERVER_INFO = { name: 'Builtiz', version: '1.0.0' };
 
 /** The sentence a host shows when it must ask the person to connect Builtiz again. */
-export const CONNECT_AGAIN = 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect it again in your assistant to continue.';
+export const CONNECT_AGAIN = 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.';
 
 /**
  * The addresses outside `/api` this module answers: the MCP server, and the descriptions of it and of the sign-in
@@ -119,6 +119,6 @@ function rpcError(message: string): { jsonrpc: '2.0'; error: { code: number; mes
  * that tells the host to sign in again, so it asks the person, as the MCP specification describes.
  */
 function connectAgain(config: SignInConfig): Response {
-  const challenge = `Bearer error="invalid_token", error_description="The assistant is not connected", resource_metadata="${resourceMetadataUrl(config)}"`;
+  const challenge = `Bearer error="invalid_token", error_description="This AI assistant is not connected to Builtiz", resource_metadata="${resourceMetadataUrl(config)}"`;
   return new Response(JSON.stringify(rpcError(CONNECT_AGAIN)), { status: 401, headers: { 'content-type': 'application/json', 'www-authenticate': challenge } });
 }

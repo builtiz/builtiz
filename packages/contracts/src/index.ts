@@ -646,8 +646,8 @@ export interface Assistant {
   /** The social accounts it may post to. */
   socialAccountIds: string[];
   connectedAt: string;
-  /** The last day it used Builtiz (a date, UTC), or null if it has not yet. */
-  lastUsedOn: string | null;
+  /** When it last used Builtiz, to within an hour, or null if it has not yet. */
+  lastUsedAt: string | null;
 }
 
 export function isAssistant(value: unknown): value is Assistant {
@@ -660,7 +660,7 @@ export function isAssistant(value: unknown): value is Assistant {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     isText(value.connectedAt) &&
-    (value.lastUsedOn === null || isText(value.lastUsedOn))
+    (value.lastUsedAt === null || isText(value.lastUsedAt))
   );
 }
 

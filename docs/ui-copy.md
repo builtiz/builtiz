@@ -1,6 +1,6 @@
 # UI copy: how Builtiz talks to people
 
-As of 2 Dec 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
+As of 4 Dec 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
 
 `pnpm check:copy` (`scripts/check-copy.mjs`) checks the rules a script can check. CI runs it on every pull request.
 
@@ -268,6 +268,27 @@ The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same 
 | A network's own count, beside the count (composer and landing card) | On Threads, an emoji counts as more than 1 character. (from `RULES[…].text.countNote`, only while the words hold an emoji, and only under a count that is Threads') |
 | A network's most links (Threads: 5) | Left out: Threads takes at most 5 different links, and this has 6, so this will not post there. · Named: @maya on Threads takes at most 5 different links, and this has 6, so this will not post there. · Press and API: Remove 1 link to post this on Threads. · Remove 2 links to post this on Threads. (then "Nothing was scheduled." or "The post was not changed.") |
 | An account's own limit | Cut 200 characters to post this on Mastodon. (counted to the account's own limit: the count under the words to the shortest chosen account, named when limits differ, "141 over for @sam@small.example") |
+
+## AI assistants (4 Dec 2026)
+
+The permission screen an assistant opens to connect, and Settings > AI assistants. `{name}` is the name the assistant gives itself, cleaned (`this AI assistant` when it gives none); `{address}` is where its sign-in comes from.
+
+| Case | Words |
+|---|---|
+| Permission screen title | Allow {name} to use Builtiz? |
+| Under it | {name} connects through {address}. Allow it only if you asked {name} to connect to Builtiz. |
+| The two choices | Schedule after you confirm in the chat · It may write drafts. It may schedule or post one only after you confirm in the chat. — Drafts only · It may write drafts. You schedule them in Builtiz. |
+| Where it may post | Social accounts {name} may post to (a box per social account, all ticked at first) · No social account yet. Once you connect one, you can choose it in Settings, under AI assistants. |
+| Limits that always apply | With posting: It asks you in the chat before each post, and you can unschedule a post until it posts. · It can't post to a social account you didn't choose. · It can post at most 10 times a day. — Drafts only: It can't schedule or post. — Both: You can change this or disconnect {name} at any time in Settings, under AI assistants. |
+| Buttons | Allow · Not now (while waiting: Allowing… · Going back to {name}…) |
+| A request that can't be used | This request can't be used · This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant. |
+| Settings row | {name} · {address} / May schedule after you confirm in the chat, or Drafts only / its social accounts / Connected Fri, Dec 4 · Last used today (in the account's zone) |
+| Settings, none yet | No AI assistant is connected yet. To connect one, paste this address into your AI assistant. Your assistant then opens Builtiz, and you choose what it may do. [Copy] |
+| Change | Change what {name} may do · Your changes apply the next time {name} uses Builtiz. [Keep as it is] [Save changes] · Saved. {name} follows this the next time it uses Builtiz. |
+| Disconnect | Disconnect {name}? · {name} will no longer be able to use Builtiz. The drafts it wrote stay. To use it again, connect Builtiz again from {name}. [Keep connected] [Disconnect] · {name} is disconnected. It can no longer use Builtiz. |
+| MCP answer to a disconnected assistant | This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant. |
+
+The promise in the first limit is Chintan's 4 Dec decision (the yes typed in the chat counts); its final wording is open with him.
 
 ## Before you open a pull request
 

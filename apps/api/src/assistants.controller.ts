@@ -17,8 +17,8 @@ const SOCIAL_ACCOUNTS_MAX = 50;
 const REQUEST_MAX = 8_000;
 
 const NOT_FOUND = "Builtiz couldn't find this AI assistant. It may already be disconnected.";
-/** The request to connect has passed its 10 minutes, or was changed on the way. */
-const EXPIRED = 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.';
+/** The request to connect has passed its 10 minutes, was used, or was changed on the way. */
+const EXPIRED = 'This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant.';
 
 interface HttpRequest {
   headers: Record<string, string | string[] | undefined>;
@@ -34,7 +34,7 @@ function fields(body: unknown): Record<string, unknown> {
 function readCanPost(value: unknown, required: boolean): boolean | undefined {
   if (value === undefined && !required) return undefined;
   if (typeof value !== 'boolean') {
-    throw new BadRequestException("Builtiz couldn't read what the assistant may do, so nothing was changed. Send `canPost` as true or false.");
+    throw new BadRequestException("Builtiz couldn't read what the AI assistant may do, so nothing was changed. Send `canPost` as true or false.");
   }
   return value;
 }
@@ -42,7 +42,7 @@ function readCanPost(value: unknown, required: boolean): boolean | undefined {
 function readSocialAccountIds(value: unknown, required: boolean): string[] | undefined {
   if (value === undefined && !required) return undefined;
   if (!Array.isArray(value) || value.length > SOCIAL_ACCOUNTS_MAX || !value.every((id) => typeof id === 'string' && UUID.test(id))) {
-    throw new BadRequestException("Builtiz couldn't read which social accounts you chose, so nothing was changed. Send `socialAccountIds` as a list of your social accounts' ids.");
+    throw new BadRequestException("Builtiz couldn't read which social accounts you chose, so nothing was changed. Send `socialAccountIds` as a list of the ids of your social accounts.");
   }
   return [...new Set((value as string[]).map((id) => id.toLowerCase()))];
 }
@@ -97,7 +97,9 @@ export class AssistantsController {
     const client = await this.clientOf(query);
     const url = await this.consent(request, query, true, canPost);
     const allowed = await allowAssistant(this.db, { accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds });
-    if (allowed === 'unknown_social_account') throw new BadRequestException(UNKNOWN_SOCIAL_ACCOUNT);
+    if (allowed === 'unknown_social_account') {
+      throw new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
+    }
     return { url };
   }
 

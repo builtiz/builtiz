@@ -1,8 +1,8 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { allowRequest, choiceLine, describeRequest, disconnectAssistant, lastUsedLine, serverAddress, startingChoice } from './assistants';
+import { allowRequest, choiceLine, connectedLine, describeRequest, disconnectAssistant, lastUsedLine, serverAddress, startingChoice } from './assistants';
 
-const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedOn: null };
+const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -24,18 +24,27 @@ describe('the permission screen\'s starting choice', () => {
 
 describe('words', () => {
   it('says what an assistant may do in one line', () => {
-    expect(choiceLine(true)).toBe('Schedules after you confirm in the chat');
+    expect(choiceLine(true)).toBe('May schedule after you confirm in the chat');
     expect(choiceLine(false)).toBe('Drafts only');
   });
 
-  it('says when it was last used, by its day', () => {
-    const today = new Date('2026-12-04T23:59:59Z');
-    expect(lastUsedLine(null, today)).toBe('Not used yet');
-    expect(lastUsedLine('2026-12-04', today)).toBe('Last used today');
-    expect(lastUsedLine('2026-12-03', today)).toBe('Last used yesterday');
-    expect(lastUsedLine('2026-11-24', today)).toBe('Last used 10 days ago');
-    // Just after midnight UTC, yesterday is still yesterday.
-    expect(lastUsedLine('2026-12-04', new Date('2026-12-05T00:00:01Z'))).toBe('Last used yesterday');
+  it('says when it was last used, by the account\'s days', () => {
+    const LA = 'America/Los_Angeles';
+    // 4 Dec, 3:59 PM in Los Angeles.
+    const now = Date.parse('2026-12-04T23:59:00Z');
+    expect(lastUsedLine(null, now, LA)).toBe('Not used yet');
+    expect(lastUsedLine('2026-12-04T17:00:00Z', now, LA)).toBe('Last used today');
+    // 4 Dec, 4:00 AM UTC is still 3 Dec in Los Angeles.
+    expect(lastUsedLine('2026-12-04T04:00:00Z', now, LA)).toBe('Last used yesterday');
+    expect(lastUsedLine('2026-11-24T20:00:00Z', now, LA)).toBe('Last used 10 days ago');
+    // Just after midnight in Los Angeles, a use at 11 PM the evening before is yesterday.
+    expect(lastUsedLine('2026-12-05T07:00:00Z', Date.parse('2026-12-05T08:00:01Z'), LA)).toBe('Last used yesterday');
+  });
+
+  it('says when it was connected, with the weekday, and the year only when it is not this year', () => {
+    const now = Date.parse('2026-12-04T20:00:00Z');
+    expect(connectedLine('2026-12-04T18:00:00Z', now, 'America/Los_Angeles')).toBe('Connected Fri, Dec 4');
+    expect(connectedLine('2025-12-04T18:00:00Z', now, 'America/Los_Angeles')).toBe('Connected Thu, Dec 4, 2025');
   });
 
   it('gives the address to paste: the one this copy is given, else its own', () => {
@@ -58,7 +67,7 @@ describe('calls', () => {
 
   it('keeps the API\'s own sentence for a refusal', async () => {
     answer(400, { message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
-    expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] })).toEqual({ kind: 'refused', message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
+    expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] })).toEqual({ kind: 'refused', status: 400, message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
   });
 
   it('sends a change with the page header, and reads an empty answer', async () => {

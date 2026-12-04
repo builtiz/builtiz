@@ -15,7 +15,7 @@ CREATE TABLE "assistants" (
 	"client_address" text NOT NULL,
 	"can_post" boolean NOT NULL,
 	"created_at" timestamp (3) with time zone DEFAULT now() NOT NULL,
-	"last_used_on" date,
+	"last_used_at" timestamp (3) with time zone,
 	"disconnected_at" timestamp (3) with time zone,
 	CONSTRAINT "assistants_name_check" CHECK (char_length("assistants"."name") between 1 and 100)
 );

@@ -30,8 +30,8 @@ export interface AssistantView {
   canPost: boolean;
   socialAccountIds: string[];
   connectedAt: string;
-  /** The last day it called Builtiz (UTC), or null if it has not yet. */
-  lastUsedOn: string | null;
+  /** When it last called Builtiz, to within an hour, or null if it has not yet. */
+  lastUsedAt: string | null;
 }
 
 /** The live assistant a token speaks for, or nothing: disconnected, or never allowed on this person's account. */
@@ -45,20 +45,20 @@ export interface LiveAssistant {
 
 /**
  * The assistant a verified token speaks for. A token says who the person is (`sub`) and which app it was given to
- * (`azp`); the answer is the live row for that app on that person's account. One indexed read; on the first call of
- * a day it also writes the day, so Settings can say when it was last used.
+ * (`azp`); the answer is the live row for that app on that person's account. One indexed read; at most once an
+ * hour it also writes when, so Settings can say when it was last used.
  */
 export async function liveAssistant(db: Database, userId: string, clientId: string): Promise<LiveAssistant | undefined> {
   const [row] = await db
-    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost, lastUsedOn: assistants.lastUsedOn })
+    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost })
     .from(assistants)
     .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
     .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
   if (!row) return undefined;
   await db
     .update(assistants)
-    .set({ lastUsedOn: sql`(now() at time zone 'utc')::date` })
-    .where(and(eq(assistants.id, row.id), sql`${assistants.lastUsedOn} is distinct from (now() at time zone 'utc')::date`));
+    .set({ lastUsedAt: sql`now()` })
+    .where(and(eq(assistants.id, row.id), sql`(${assistants.lastUsedAt} is null or ${assistants.lastUsedAt} < now() - interval '1 hour')`));
   return { id: row.id, accountId: row.accountId, userId: row.userId, name: row.name, canPost: row.canPost };
 }
 
@@ -81,7 +81,8 @@ export async function assistantClient(db: Database, clientId: string): Promise<A
     .where(eq(authOauthClients.clientId, clientId));
   if (!row || row.disabled) return undefined;
   const address = hostOf(row.clientId) ?? hostOf(row.redirectUris[0] ?? '') ?? '';
-  const name = cleanName(row.name) || address || 'An AI assistant';
+  // A name that reads well inside a sentence ("Allow this AI assistant to use Builtiz?").
+  const name = cleanName(row.name) || address || 'this AI assistant';
   return { clientId: row.clientId, name, address };
 }
 
@@ -166,7 +167,7 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
       address: assistants.clientAddress,
       canPost: assistants.canPost,
       createdAt: assistants.createdAt,
-      lastUsedOn: assistants.lastUsedOn,
+      lastUsedAt: assistants.lastUsedAt,
       socialAccountIds: sql<string[]>`coalesce(array(select ${assistantSocialAccounts.socialAccountId}::text from ${assistantSocialAccounts} where ${assistantSocialAccounts.assistantId} = "assistants"."id" order by ${assistantSocialAccounts.createdAt}, ${assistantSocialAccounts.socialAccountId}), '{}')`,
     })
     .from(assistants)
@@ -179,7 +180,7 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
     canPost: row.canPost,
     socialAccountIds: row.socialAccountIds,
     connectedAt: row.createdAt.toISOString(),
-    lastUsedOn: row.lastUsedOn,
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
   }));
 }
 

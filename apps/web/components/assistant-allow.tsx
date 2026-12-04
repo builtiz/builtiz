@@ -1,11 +1,11 @@
 'use client';
 
 import type { AssistantRequest, SocialAccount } from '@builtiz/contracts';
-import { Check, X } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
-import { allowRequest, denyRequest, describeRequest, NEVER, startingChoice } from '@/lib/assistants';
+import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { CardLoading, CardMessage, MainButton, SignInCard } from './sign-in/pieces';
 
@@ -61,11 +61,11 @@ export function AssistantAllowScreen() {
   }
   if (loaded === 'expired' || loaded === 'unreachable') {
     return (
-      <SignInCard title={loaded === 'expired' ? 'This request has expired' : 'Builtiz did not answer'}>
+      <SignInCard title={loaded === 'expired' ? "This request can't be used" : 'Builtiz did not answer'}>
         <p className="text-body text-ink-secondary">
           {loaded === 'expired'
-            ? message ?? 'Nothing was connected. Start again from your AI assistant.'
-            : 'Nothing was connected. Reload this page in a minute to try again.'}
+            ? message ?? 'This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant.'
+            : 'Nothing was connected. Reload this page in 1 minute.'}
         </p>
       </SignInCard>
     );
@@ -90,7 +90,12 @@ export function AssistantAllowScreen() {
   return (
     <SignInCard title={`Allow ${name} to use Builtiz?`}>
       <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">
-        The request came from <span className="font-semibold text-foreground">{address}</span>. Allow it only if you asked {name} to connect to Builtiz.
+        {address ? (
+          <>
+            {name} connects through <span className="font-semibold text-foreground">{address}</span>.{' '}
+          </>
+        ) : null}
+        Allow it only if you asked {name} to connect to Builtiz.
       </p>
       <form
         className="flex flex-col gap-4"
@@ -100,29 +105,29 @@ export function AssistantAllowScreen() {
           void answer(true);
         }}
       >
-        <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={loaded.socialAccounts} />
+        <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={loaded.socialAccounts} place="allow" />
         <div className="flex flex-col gap-1.5">
-          <p className="text-body font-semibold">{name} can never</p>
+          <p className="text-body font-semibold">Limits that always apply</p>
           <ul className="flex flex-col gap-1">
-            {NEVER.map((line) => (
-              <li key={line} className="flex items-center gap-2 text-body text-ink-secondary">
-                <X className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            {(choice.canPost ? POSTING_LIMITS : [DRAFTS_ONLY_LIMIT]).map((line) => (
+              <li key={line} className="flex items-start gap-2 text-body text-ink-secondary">
+                <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 {line}
               </li>
             ))}
+            <li className="flex items-start gap-2 text-body text-ink-secondary">
+              <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              You can change this or disconnect {name} at any time in Settings, under AI assistants.
+            </li>
           </ul>
         </div>
-        <p className="flex items-start gap-2 text-body text-ink-secondary">
-          <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          You can change this or disconnect {name} at any time in Settings.
-        </p>
         {message ? <CardMessage tone="problem">{message}</CardMessage> : null}
         {/* The keyboard does not start on Allow: one stray Enter must never let an assistant in. */}
         <MainButton waiting={waiting === 'allow'} waitingWords="Allowing…">
           Allow
         </MainButton>
         <Button type="button" variant="secondary" size="lg" className="h-10 w-full" aria-disabled={waiting !== null || undefined} onClick={() => void answer(false)}>
-          {waiting === 'deny' ? 'Going back…' : 'Not now'}
+          {waiting === 'deny' ? `Going back to ${name}…` : 'Not now'}
         </Button>
       </form>
     </SignInCard>

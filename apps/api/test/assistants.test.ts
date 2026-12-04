@@ -127,8 +127,8 @@ describe('connecting an assistant', () => {
     expect(answer.text).toContain('"name":"Builtiz"');
     const list = await ada.agent.get('/api/assistants').expect(200);
     expect(list.body).toEqual([expect.objectContaining({ name: 'Claude', address: '127.0.0.1:33418', canPost: true, socialAccountIds: [bluesky] })]);
-    // The first call of the day marks the day.
-    expect(list.body[0].lastUsedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // The call marks when it was last used.
+    expect(Date.now() - Date.parse(list.body[0].lastUsedAt)).toBeLessThan(60_000);
   });
 
   it('sends a signed-out person to the permission screen, which works once they sign in', async () => {
@@ -205,7 +205,7 @@ describe('connecting an assistant', () => {
     const signed = await startSignIn(ada, clientId, challenge);
     const changed = signed.replace('state=xyz', 'state=abc');
     const answer = await ada.agent.post('/api/assistants/allow').send({ request: changed, canPost: true, socialAccountIds: [] }).expect(400);
-    expect(answer.body.message).toBe('This request to connect has expired, so nothing was changed. Start again from your AI assistant.');
+    expect(answer.body.message).toBe('This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant.');
   });
 
   it('shows the permission screen the app\'s name and its address', async () => {
