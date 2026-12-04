@@ -11,7 +11,7 @@ import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { CardLoading, CardMessage, MainButton, SignInCard } from './sign-in/pieces';
 
 type Loaded = { request: AssistantRequest; socialAccounts: SocialAccount[] | null; email: string | null };
-type Screen = Loaded | 'expired' | 'unreachable' | { done: string } | undefined;
+type Screen = Loaded | 'expired' | 'unreachable' | { done: string; allowed: boolean } | undefined;
 
 const signInAgain = (request: string) => window.location.replace(`/sign-in?next=${encodeURIComponent(`/assistants/allow?${request}`)}`);
 
@@ -89,7 +89,9 @@ export function AssistantAllowScreen() {
     );
   }
   if ('done' in screen) {
-    return frame(`${screen.done} is connected`, <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">Go back to {screen.done} to continue. You can close this tab.</p>);
+    return screen.allowed
+      ? frame(`${screen.done} is connected`, <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">Return to {screen.done} to continue. You can close this tab.</p>)
+      : frame('Nothing was connected', <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">You can close this tab.</p>);
   }
 
   const { name, address } = screen.request;
@@ -99,10 +101,14 @@ export function AssistantAllowScreen() {
     setMessage(null);
     const result = allow ? await allowRequest(request, choice) : await denyRequest(request);
     if (result.kind === 'ok') {
-      // Back to the assistant. An app on the person's computer opens from its own link and this tab stays: it then
-      // says the connection is made, never "Allowing…" for ever.
+      // Back to the assistant. An app on the person's computer opens from its own link (`cursor://…`) and this tab
+      // stays: it then says what happened, never "Allowing…" for ever. A web address leaves this page, so it says nothing.
+      const appLink = !/^https?:/i.test(result.value.url);
       window.location.assign(result.value.url);
-      if (allow) window.setTimeout(() => setScreen({ done: name }), 1500);
+      if (appLink) {
+        setScreen({ done: name, allowed: allow });
+        document.title = allow ? `${name} is connected · Builtiz` : 'Nothing was connected · Builtiz';
+      }
       return;
     }
     setWaiting(null);

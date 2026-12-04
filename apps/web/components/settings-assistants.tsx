@@ -238,7 +238,11 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
     const change =
       socialAccounts === null
         ? { canPost: choice.canPost }
-        : { canPost: choice.canPost, socialAccountIds: choice.socialAccountIds.filter((id) => socialAccounts.some((account) => account.id === id)) };
+        : {
+            canPost: choice.canPost,
+            // A social account disconnected since has no box to untick: it is left out, never sent to be refused.
+            socialAccountIds: choice.socialAccountIds.filter((id) => socialAccounts.some((account) => account.id === id && account.state !== 'disconnected')),
+          };
     const answer = await changeAssistant(assistant.id, change);
     setWaiting(false);
     if (answer.kind === 'ok') onSaved(answer.value);

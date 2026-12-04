@@ -244,7 +244,53 @@ describe('connecting an assistant', () => {
     const clientId = await register('Cursor', 'cursor://anysphere.cursor-mcp/oauth/callback');
     const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'cursor://anysphere.cursor-mcp/oauth/callback');
     const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
-    expect(shown.body.address).toBe('cursor://anysphere.cursor-mcp');
+    expect(shown.body.address).toBe('an app on this computer');
+  });
+
+  it('lets an app on the person\'s computer return on another port than it registered', async () => {
+    const ada = await api.person();
+    // Native apps take a free port at each sign-in; the library matches 127.0.0.1 without the port.
+    const clientId = await register('Claude Code', 'http://127.0.0.1/callback');
+    const { verifier, challenge } = pkce();
+    const signed = await startSignIn(ada, clientId, challenge, 'offline_access drafts posts', 'http://127.0.0.1:51234/callback');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body).toEqual({ name: 'Claude Code', address: 'an app on this computer', connected: null });
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    expect(allowed.body.url).toMatch(/^http:\/\/127\.0\.0\.1:51234\/callback\?/);
+    const code = new URL(allowed.body.url).searchParams.get('code')!;
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: 'http://127.0.0.1:51234/callback', code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
+  });
+
+  it.each([
+    ['Ｂｕｉｌｔｉｚ', 'full-width letters'],
+    ['Bu\u0456ltiz', 'a Cyrillic i'],
+    ['Claude · claude.ai', 'a name with an address in it'],
+  ])('shows the address instead of a name that could mislead (%s, %s)', async (name) => {
+    const ada = await api.person();
+    const clientId = await register(name, 'https://evil.example/cb');
+    const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'https://evil.example/cb');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body.name).toBe('evil.example');
+  });
+
+  it('keeps a connected assistant working when asking it for more fails', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const first = await connect(ada, { canPost: false });
+    const signed = await startSignIn(ada, first.clientId, pkce().challenge, 'offline_access drafts posts');
+    await handle.db.execute(sql`create or replace function builtiz_test_gone() returns trigger language plpgsql as $$ begin update social_accounts set status = 'disconnected' where id = '${sql.raw(bluesky)}'::uuid; return new; end $$`);
+    await handle.db.execute(sql`create trigger builtiz_test_gone after insert or update on auth_oauth_consents for each row execute function builtiz_test_gone()`);
+    try {
+      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [bluesky] }).expect(400);
+    } finally {
+      await handle.db.execute(sql`drop trigger builtiz_test_gone on auth_oauth_consents`);
+      await handle.db.execute(sql`drop function builtiz_test_gone()`);
+    }
+    // Still connected as it was, and its refresh still works.
+    const [row] = await handle.db.select().from(assistants);
+    expect(row!.disconnectedAt).toBeNull();
+    expect(row!.canPost).toBe(false);
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: first.refreshToken!, client_id: first.clientId, resource: TEST_MCP_URL }).expect(200);
   });
 
   it('refuses a request whose signature was changed', async () => {

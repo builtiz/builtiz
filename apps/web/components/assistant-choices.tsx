@@ -16,8 +16,9 @@ export interface Choice {
 /**
  * What an AI assistant may do, chosen on the permission screen and changed in Settings: the two choices as a radio
  * group with a line each, then, for posting, the social accounts it may post to as checkboxes, by network. Native
- * inputs, so the keyboard and screen readers work as everywhere (arrows in the group, Space on a box). It is never
- * inside a form: Enter on a choice does nothing.
+ * inputs, so the keyboard and screen readers work as everywhere (arrows in the group, Space on a box). On the
+ * permission screen it is not inside a form, so Enter on a choice never lets an assistant in; in Settings' Change
+ * dialog Enter saves, as in any form.
  */
 export function AssistantChoices({
   name,

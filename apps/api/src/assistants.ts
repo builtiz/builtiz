@@ -70,11 +70,12 @@ export interface AssistantClient {
 }
 
 /**
- * The app behind a sign-in request. Its name is its own claim, so the address beside it is one it cannot choose
- * freely: for an app registered by its description, the host of that description's address (its `client_id`, whose
- * return addresses the library keeps on that host); for one that registered itself, the host of the return address
- * in this very request, where the code will go. Never another return address the app registered: an app could list
- * claude.ai first and send the code elsewhere.
+ * The app behind a sign-in request. Its name is its own claim, so the address beside it is where the code goes: the
+ * return address in this very request (signed, and matched by the library to the app's registered ones, a port on
+ * 127.0.0.1 aside), never another one the app registered (it could list claude.ai first and send the code elsewhere).
+ * An app on the person's computer (127.0.0.1, or its own scheme such as `cursor://`) is said in those words, since
+ * the rest of such an address is the app's to choose. A described app's return addresses are kept on its host
+ * (`originBoundFields` in auth.ts), so for it the two agree.
  */
 export async function assistantClient(db: Database, clientId: string, redirectUri: string): Promise<AssistantClient | undefined> {
   const [row] = await db
@@ -82,33 +83,23 @@ export async function assistantClient(db: Database, clientId: string, redirectUr
     .from(authOauthClients)
     .where(eq(authOauthClients.clientId, clientId));
   if (!row || row.disabled) return undefined;
-  if (!row.redirectUris.includes(redirectUri)) return undefined;
-  const address = (isDescribed(row.clientId) ? hostOf(row.clientId) : undefined) ?? addressOf(redirectUri);
-  // A name that reads well inside a sentence ("Allow this AI assistant to use Builtiz?"). An app may not call itself
-  // Builtiz: the screen would read as Builtiz's own.
+  const address = addressOf(redirectUri);
+  // The app's own name, unless it could pass for something else; then its address, or a plain name.
   const own = cleanName(row.name);
-  const name = (own && !/builtiz/i.test(own) ? own : '') || (address.includes('://') || address.startsWith('an app') ? '' : address) || 'this AI assistant';
+  const name = (own && trustworthyName(own) ? own : '') || (address !== ON_THIS_COMPUTER ? address : '') || 'this AI assistant';
   return { clientId: row.clientId, name, address };
-}
-
-/** An app registered by its published description: its id is that description's https address. */
-function isDescribed(clientId: string): boolean {
-  return clientId.startsWith('https://');
 }
 
 /** Where a return address leads, as a person can read it: a host, or an app's own scheme and name (`cursor://anysphere.cursor-mcp`). */
 function addressOf(redirectUri: string): string {
   const host = hostOf(redirectUri);
-  // Every app on the person's computer returns here (Claude Code, VS Code): the address says nothing more than that.
-  if (host && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) return 'an app on this computer';
-  if (host) return host;
-  try {
-    const url = new URL(redirectUri);
-    return `${url.protocol}//${url.host}`.replace(/\/\/$/, '');
-  } catch {
-    return redirectUri.slice(0, 100);
-  }
+  // Every app on the person's computer returns to 127.0.0.1 or to its own scheme: nothing more can be told.
+  if (!host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) return ON_THIS_COMPUTER;
+  return host;
 }
+
+/** The address of an app on the person's computer, as the permission screen and Settings say it. */
+export const ON_THIS_COMPUTER = 'an app on this computer';
 
 function hostOf(value: string): string | undefined {
   try {
@@ -118,6 +109,22 @@ function hostOf(value: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether an app's name can be shown as it is. Not when it could pass for Builtiz (in any width or look-alike
+ * letters, so it is compared after NFKC and with the common Cyrillic and Greek look-alikes folded), when it mixes
+ * scripts, or when it holds what looks like an address or the " · " the screens put between a name and its address.
+ */
+export function trustworthyName(name: string): boolean {
+  const folded = name
+    .normalize('NFKC')
+    .replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0458\u0455\u04cf\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0406\u03bf\u03b9\u039f\u0399]/g, '?')
+    .toLowerCase();
+  if (/b.?u.?i.?l.?t.?i.?z/.test(folded.replace(/\?/g, 'i'))) return false;
+  if (/·|\b[a-z0-9-]+\.(ai|com|dev|io|app|net|org|co)\b/i.test(name)) return false;
+  const scripts = new Set([...name.normalize('NFKC')].map((c) => (/\p{Script=Latin}/u.test(c) ? 'latin' : /\p{Script=Cyrillic}/u.test(c) ? 'cyrillic' : /\p{Script=Greek}/u.test(c) ? 'greek' : /\p{L}/u.test(c) ? 'other' : '')).filter(Boolean));
+  return scripts.size <= 1;
 }
 
 /** An app's own name, on one line, without characters that hide or reorder text, cut to fit. */
@@ -291,8 +298,8 @@ export async function disconnectEveryAssistant(db: Database, userId: string): Pr
  * Takes back the library's yes for one app and person, and the tokens it gave since: run when Builtiz could not keep
  * its own row after Allow, so the app is asked again next time instead of skipping the screen into a refusal.
  */
-export async function forgetYes(db: Database, userId: string, clientId: string): Promise<void> {
-  await db
+export async function forgetYes(db: Database, userId: string, clientId: string, { keepTokens = false } = {}): Promise<void> {
+  if (!keepTokens) await db
     .update(authOauthRefreshTokens)
     .set({ revoked: sql`now()` })
     .where(and(eq(authOauthRefreshTokens.clientId, clientId), eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));

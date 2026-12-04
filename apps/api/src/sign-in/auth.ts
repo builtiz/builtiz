@@ -137,7 +137,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       }),
       // The way the MCP specification registers an app: by the address of its published description, read once
       // through a guard that refuses private addresses.
-      cimd({ fetchClientMetadataResource, metadataProfile: 'mcp-2026-07-28' }),
+      // A described app's return addresses must be on its description's own host (an app on the person's computer
+      // still may use 127.0.0.1 or its own scheme), so the host the permission screen names is where the code goes.
+      cimd({ fetchClientMetadataResource, metadataProfile: 'mcp-2026-07-28', originBoundFields: ['redirect_uris', 'post_logout_redirect_uris'] }),
     ],
     advanced: {
       // The database makes every id, as it does for every other table.

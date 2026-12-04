@@ -100,15 +100,19 @@ export class AssistantsController {
     // Everything that can refuse is checked before the library is given the yes: once given, the app's next sign-in
     // skips this screen.
     if (!(await ownSocialAccounts(this.db, who.accountId, socialAccountIds))) throw notConnected();
+    // Asked again for more (an assistant already connected): if this fails, the assistant keeps working as it was.
+    const already = Boolean(await connectedAssistant(this.db, who.accountId, client.clientId));
     const url = await this.consent(request, query, true, canPost);
     // If Builtiz cannot keep its row now (a social account disconnected this instant, a database failure), the
-    // library's yes is taken back, so the app is asked again rather than given a token every call refuses.
+    // library's yes is taken back, so the app is asked again rather than given a token every call refuses. An
+    // assistant that was already connected keeps its tokens: only this new yes is forgotten.
+    const undo = () => forgetYes(this.db, who.userId, client.clientId, { keepTokens: already });
     const allowed = await allowAssistant(this.db, { accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds }).catch(async (error: unknown) => {
-      await forgetYes(this.db, who.userId, client.clientId).catch(() => undefined);
+      await undo().catch(() => undefined);
       throw error;
     });
     if (allowed === 'unknown_social_account') {
-      await forgetYes(this.db, who.userId, client.clientId);
+      await undo();
       throw notConnected();
     }
     return { url };
