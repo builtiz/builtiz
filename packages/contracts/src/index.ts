@@ -631,3 +631,60 @@ export interface EarlyAccessSaved {
 export function isEarlyAccessSaved(value: unknown): value is EarlyAccessSaved {
   return isRecord(value) && value.saved === true;
 }
+
+// ---- AI assistants (the assistant connection, 4 Dec 2026) ----
+
+/** An AI assistant connected to the account, as Settings > AI assistants shows it. */
+export interface Assistant {
+  id: string;
+  /** The name the assistant gave itself, as the person saw it when allowing it. */
+  name: string;
+  /** Where its sign-in came from (a host such as `claude.ai`), shown beside the name so a look-alike name is visible. */
+  address: string;
+  /** False is "Drafts only". */
+  canPost: boolean;
+  /** The social accounts it may post to. */
+  socialAccountIds: string[];
+  connectedAt: string;
+  /** The last day it used Builtiz (a date, UTC), or null if it has not yet. */
+  lastUsedOn: string | null;
+}
+
+export function isAssistant(value: unknown): value is Assistant {
+  return (
+    isRecord(value) &&
+    isText(value.id) &&
+    isText(value.name) &&
+    isText(value.address) &&
+    typeof value.canPost === 'boolean' &&
+    Array.isArray(value.socialAccountIds) &&
+    value.socialAccountIds.every(isText) &&
+    isText(value.connectedAt) &&
+    (value.lastUsedOn === null || isText(value.lastUsedOn))
+  );
+}
+
+export function isAssistants(value: unknown): value is Assistant[] {
+  return Array.isArray(value) && value.every(isAssistant);
+}
+
+/** What the permission screen shows: the app asking, and whether it is already connected (allowing again changes it). */
+export interface AssistantRequest {
+  name: string;
+  address: string;
+  /** The assistant already connected for this app on the account, if any: its choices are the screen's starting point. */
+  connected: Assistant | null;
+}
+
+export function isAssistantRequest(value: unknown): value is AssistantRequest {
+  return isRecord(value) && isText(value.name) && isText(value.address) && (value.connected === null || isAssistant(value.connected));
+}
+
+/** The answer to Allow or Not now: where the browser goes next (back to the assistant). */
+export interface AssistantRedirect {
+  url: string;
+}
+
+export function isAssistantRedirect(value: unknown): value is AssistantRedirect {
+  return isRecord(value) && isText(value.url);
+}

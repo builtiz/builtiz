@@ -1,7 +1,28 @@
+import { cimd } from '@better-auth/cimd';
+import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { drizzleAdapter } from '@better-auth/drizzle-adapter';
-import { authOneTimeCodes, authRateLimits, authSessions, authSignInMethods, authUsers, type Database } from '@builtiz/db';
+import { mcp } from '@better-auth/mcp';
+import {
+  authOauthAccessTokens,
+  authOauthClientAssertions,
+  authOauthClientResources,
+  authOauthClients,
+  authOauthConsents,
+  authOauthRefreshTokens,
+  authOauthResources,
+  authOneTimeCodes,
+  authRateLimits,
+  authSessions,
+  authSignInMethods,
+  authSigningKeys,
+  authUsers,
+  type Database,
+} from '@builtiz/db';
 import { betterAuth } from 'better-auth';
 import { createAuthMiddleware } from 'better-auth/api';
+import { jwt } from 'better-auth/plugins';
+import { disconnectEveryAssistant } from '../assistants.js';
+import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS } from './assistant-sign-in.js';
 import { ensureAccountFor } from './accounts.js';
 import type { SignInConfig } from './config.js';
 import { cookieFrom, countPeople, forgetUnconfirmedPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
@@ -23,7 +44,7 @@ export const NEEDS_SETUP_CODE = 'needs_setup_code';
 const DAY = 24 * 60 * 60;
 
 /** Better Auth's own addresses this copy never uses. Closed, so there is less to attack. */
-const UNUSED_PATHS = ['/update-user', '/delete-user', '/change-email', '/refresh-token', '/get-access-token', '/account-info'];
+const UNUSED_PATHS = ['/update-user', '/delete-user', '/change-email', '/refresh-token', '/get-access-token', '/account-info', ...CLOSED_ASSISTANT_PATHS];
 
 export interface SignInDeps {
   db: Database;
@@ -69,8 +90,53 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
     logger: { log: (level, message) => log(`[sign-in] ${level}: ${message.split('\n')[0]?.slice(0, 200) ?? ''}`) },
     database: drizzleAdapter(db, {
       provider: 'pg',
-      schema: { user: authUsers, session: authSessions, account: authSignInMethods, verification: authOneTimeCodes, rateLimit: authRateLimits },
+      schema: {
+        user: authUsers,
+        session: authSessions,
+        account: authSignInMethods,
+        verification: authOneTimeCodes,
+        rateLimit: authRateLimits,
+        oauthClient: authOauthClients,
+        oauthResource: authOauthResources,
+        oauthClientResource: authOauthClientResources,
+        oauthRefreshToken: authOauthRefreshTokens,
+        oauthAccessToken: authOauthAccessTokens,
+        oauthConsent: authOauthConsents,
+        oauthClientAssertion: authOauthClientAssertions,
+        jwks: authSigningKeys,
+      },
     }),
+    plugins: [
+      // Signs assistants' access tokens. Its own token route is closed (CLOSED_ASSISTANT_PATHS): a browser's sign-in
+      // never becomes a token, and only the assistant sign-in below gives one out.
+      jwt({ disableSettingJwtHeader: true }),
+      // AI assistants sign in with OAuth (docs/architecture.md, "AI assistants"). Builtiz is the authorization server
+      // and the MCP server is the one place its tokens are for. What an assistant may do is ours, not the token's:
+      // the `assistants` row is read on every call (assistants.ts).
+      mcp({
+        resource: config.mcpUrl,
+        loginPage: `${appUrl}/sign-in`,
+        consentPage: `${appUrl}/assistants/allow`,
+        scopes: [...ASSISTANT_SCOPES],
+        // Apps that register themselves get every scope offered; the person narrows it on the permission screen.
+        clientRegistrationDefaultScopes: [...ASSISTANT_SCOPES],
+        // Most assistants register by description (below); some only by Dynamic Client Registration (Grok Build,
+        // Antigravity's remote agents). Registering lets nothing in: a person still allows it, and one nobody
+        // allowed within a day is deleted (assistant-sign-in.ts).
+        allowDynamicClientRegistration: true,
+        allowUnauthenticatedClientRegistration: true,
+        clientRegistrationRequirePKCE: true,
+        // Claude Code and VS Code sign in through a return address on the person's own computer (127.0.0.1 on any
+        // port) and register without saying they are apps on a computer: such an address makes them one.
+        clientRegistrationDefaultApplicationType: 'infer',
+        // Access lasts 15 minutes. Disconnect does not wait for that: every call reads the assistant's row.
+        accessTokenExpiresIn: 15 * 60,
+        refreshTokenExpiresIn: 30 * DAY,
+      }),
+      // The way the MCP specification registers an app: by the address of its published description, read once
+      // through a guard that refuses private addresses.
+      cimd({ fetchClientMetadataResource, metadataProfile: 'mcp-2026-07-28' }),
+    ],
     advanced: {
       // The database makes every id, as it does for every other table.
       database: { generateId: 'uuid' },
@@ -98,6 +164,8 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => send(emails.resetPassword(user.email, url)),
       onPasswordReset: async ({ user }) => {
+        // As the person's other devices are signed out, so are their AI assistants.
+        await disconnectEveryAssistant(db, user.id);
         if (withMail) send(emails.passwordChanged(user.email));
       },
       onExistingUserSignUp: async ({ user }) => {
@@ -140,6 +208,7 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         '/request-password-reset': { window: 60, max: 3 },
         '/send-verification-email': { window: 60, max: 3 },
         '/change-password': { window: 60, max: 5 },
+        ...ASSISTANT_TOKEN_ROUTES,
       },
     },
     disabledPaths: UNUSED_PATHS,
@@ -195,9 +264,11 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       }),
       after: createAuthMiddleware(async (context) => {
         // A changed password is told to its owner, who may not be the one who changed it.
-        if (context.path === '/change-password' && withMail && !(context.context.returned instanceof Error)) {
-          const email = context.context.session?.user.email;
-          if (email) send(emails.passwordChanged(email));
+        if (context.path === '/change-password' && !(context.context.returned instanceof Error)) {
+          const user = context.context.session?.user;
+          // As the person's other devices are signed out, so are their AI assistants.
+          if (user) await disconnectEveryAssistant(db, user.id);
+          if (withMail && user?.email) send(emails.passwordChanged(user.email));
         }
       }),
     },

@@ -28,11 +28,15 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@better-auth/cimd": "1.7.27",
     "@better-auth/drizzle-adapter": "1.7.27",
+    "@better-auth/mcp": "1.7.27",
+    "@better-auth/oauth-provider": "1.7.27",
     "@builtiz/connectors": "workspace:*",
     "@builtiz/contracts": "workspace:*",
     "@builtiz/db": "workspace:*",
     "@builtiz/queue": "workspace:*",
+    "@modelcontextprotocol/server": "2.4.0",
     "@nestjs/common": "^11.2.11",
     "@nestjs/core": "^11.2.11",
     "@nestjs/platform-express": "^11.2.11",

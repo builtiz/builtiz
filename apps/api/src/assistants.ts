@@ -1,0 +1,291 @@
+import {
+  assistants,
+  assistantSocialAccounts,
+  authOauthClients,
+  authOauthConsents,
+  authOauthRefreshTokens,
+  inTransaction,
+  memberships,
+  socialAccounts,
+  type Database,
+} from '@builtiz/db';
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+
+/**
+ * AI assistants: the one place that says what an assistant a person allowed may do (docs/architecture.md, "AI
+ * assistants"). Every way in (the MCP server, later the command-line tool and the plugin) goes through here, and
+ * none trusts the assistant's token beyond who it is: the row is read on every call, so Disconnect and a change in
+ * Settings take effect at the assistant's next call.
+ */
+
+/** The longest name kept for an assistant. An app's own name can be anything; this is what fits a row in Settings. */
+export const ASSISTANT_NAME_MAX = 100;
+
+/** An assistant as Builtiz answers it: its own written shape, never the row (packages/contracts `Assistant`). */
+export interface AssistantView {
+  id: string;
+  name: string;
+  /** Where its sign-in came from, shown beside the name so a look-alike name is visible. */
+  address: string;
+  canPost: boolean;
+  socialAccountIds: string[];
+  connectedAt: string;
+  /** The last day it called Builtiz (UTC), or null if it has not yet. */
+  lastUsedOn: string | null;
+}
+
+/** The live assistant a token speaks for, or nothing: disconnected, or never allowed on this person's account. */
+export interface LiveAssistant {
+  id: string;
+  accountId: string;
+  userId: string;
+  name: string;
+  canPost: boolean;
+}
+
+/**
+ * The assistant a verified token speaks for. A token says who the person is (`sub`) and which app it was given to
+ * (`azp`); the answer is the live row for that app on that person's account. One indexed read; on the first call of
+ * a day it also writes the day, so Settings can say when it was last used.
+ */
+export async function liveAssistant(db: Database, userId: string, clientId: string): Promise<LiveAssistant | undefined> {
+  const [row] = await db
+    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost, lastUsedOn: assistants.lastUsedOn })
+    .from(assistants)
+    .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
+    .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
+  if (!row) return undefined;
+  await db
+    .update(assistants)
+    .set({ lastUsedOn: sql`(now() at time zone 'utc')::date` })
+    .where(and(eq(assistants.id, row.id), sql`${assistants.lastUsedOn} is distinct from (now() at time zone 'utc')::date`));
+  return { id: row.id, accountId: row.accountId, userId: row.userId, name: row.name, canPost: row.canPost };
+}
+
+/** The app that asks to be let in, as the permission screen shows it. */
+export interface AssistantClient {
+  clientId: string;
+  name: string;
+  address: string;
+}
+
+/**
+ * The app behind a sign-in request. Its name is its own claim, so the address beside it is one it cannot choose
+ * freely: for an app registered by its description, the host of that description's address (its `client_id`); for
+ * one that registered itself, the host its sign-in returns to.
+ */
+export async function assistantClient(db: Database, clientId: string): Promise<AssistantClient | undefined> {
+  const [row] = await db
+    .select({ clientId: authOauthClients.clientId, name: authOauthClients.name, redirectUris: authOauthClients.redirectUris, disabled: authOauthClients.disabled })
+    .from(authOauthClients)
+    .where(eq(authOauthClients.clientId, clientId));
+  if (!row || row.disabled) return undefined;
+  const address = hostOf(row.clientId) ?? hostOf(row.redirectUris[0] ?? '') ?? '';
+  const name = cleanName(row.name) || address || 'An AI assistant';
+  return { clientId: row.clientId, name, address };
+}
+
+function hostOf(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+    return url.host;
+  } catch {
+    return undefined;
+  }
+}
+
+/** An app's own name, on one line, without characters that hide or reorder text, cut to fit. */
+export function cleanName(name: string | null | undefined): string {
+  const plain = (name ?? '')
+    // Control characters, and the ones that change the direction of text or hide (a name must read as it is).
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return [...plain].slice(0, ASSISTANT_NAME_MAX).join('');
+}
+
+export type AllowRefusal = 'unknown_social_account';
+
+/**
+ * Allows an assistant on an account, or changes what an assistant already allowed may do. One live row per account
+ * and app: allowing the same app again updates it, never adds a second. The social accounts must be this account's
+ * and connected or waiting to be reconnected; anything else refuses the whole change.
+ */
+export async function allowAssistant(
+  db: Database,
+  input: { accountId: string; userId: string; client: AssistantClient; canPost: boolean; socialAccountIds: string[] },
+): Promise<{ assistant: AssistantView; isNew: boolean } | AllowRefusal> {
+  const wanted = [...new Set(input.socialAccountIds)];
+  return inTransaction(db, async ({ db: tx }) => {
+    if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
+    // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
+    const [live] = await tx
+      .select({ id: assistants.id })
+      .from(assistants)
+      .where(and(eq(assistants.accountId, input.accountId), eq(assistants.clientId, input.client.clientId), isNull(assistants.disconnectedAt)))
+      .for('update');
+    let id: string;
+    if (live) {
+      id = live.id;
+      await tx.update(assistants).set({ canPost: input.canPost, name: input.client.name, clientAddress: input.client.address, userId: input.userId }).where(eq(assistants.id, id));
+      await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
+    } else {
+      const [made] = await tx
+        .insert(assistants)
+        .values({ accountId: input.accountId, userId: input.userId, clientId: input.client.clientId, name: input.client.name, clientAddress: input.client.address, canPost: input.canPost })
+        .returning({ id: assistants.id });
+      id = made!.id;
+    }
+    if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
+    const [view] = await listAssistants(tx as unknown as Database, input.accountId, id);
+    return { assistant: view!, isNew: !live };
+  });
+}
+
+/** Whether every id is one of the account's social accounts that is connected or waiting to be reconnected. */
+async function ownSocialAccounts(db: Database, accountId: string, ids: string[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  if (ids.some((id) => !UUID.test(id))) return false;
+  const found = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')));
+  return found.length === ids.length;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The account's connected assistants, newest first, or the one named. */
+export async function listAssistants(db: Database, accountId: string, onlyId?: string): Promise<AssistantView[]> {
+  const rows = await db
+    .select({
+      id: assistants.id,
+      name: assistants.name,
+      address: assistants.clientAddress,
+      canPost: assistants.canPost,
+      createdAt: assistants.createdAt,
+      lastUsedOn: assistants.lastUsedOn,
+      socialAccountIds: sql<string[]>`coalesce(array(select ${assistantSocialAccounts.socialAccountId}::text from ${assistantSocialAccounts} where ${assistantSocialAccounts.assistantId} = "assistants"."id" order by ${assistantSocialAccounts.createdAt}, ${assistantSocialAccounts.socialAccountId}), '{}')`,
+    })
+    .from(assistants)
+    .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), onlyId ? eq(assistants.id, onlyId) : undefined))
+    .orderBy(desc(assistants.createdAt), asc(assistants.id));
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    address: row.address,
+    canPost: row.canPost,
+    socialAccountIds: row.socialAccountIds,
+    connectedAt: row.createdAt.toISOString(),
+    lastUsedOn: row.lastUsedOn,
+  }));
+}
+
+/** The assistant connected on the account for one app, if any. */
+export async function connectedAssistant(db: Database, accountId: string, clientId: string): Promise<AssistantView | undefined> {
+  const [live] = await db
+    .select({ id: assistants.id })
+    .from(assistants)
+    .where(and(eq(assistants.accountId, accountId), eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
+  if (!live) return undefined;
+  const [view] = await listAssistants(db, accountId, live.id);
+  return view;
+}
+
+/** Changes what a connected assistant may do. Another account's, or a disconnected one, answers nothing. */
+export async function changeAssistant(
+  db: Database,
+  accountId: string,
+  id: string,
+  change: { canPost?: boolean; socialAccountIds?: string[] },
+): Promise<AssistantView | AllowRefusal | undefined> {
+  if (!UUID.test(id)) return undefined;
+  return inTransaction(db, async ({ db: tx }) => {
+    const [live] = await tx
+      .select({ id: assistants.id })
+      .from(assistants)
+      .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)))
+      .for('update');
+    if (!live) return undefined;
+    if (change.socialAccountIds) {
+      const wanted = [...new Set(change.socialAccountIds)];
+      if (!(await ownSocialAccounts(tx as unknown as Database, accountId, wanted))) return 'unknown_social_account';
+      await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
+      if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
+    }
+    if (change.canPost !== undefined) await tx.update(assistants).set({ canPost: change.canPost }).where(eq(assistants.id, id));
+    const [view] = await listAssistants(tx as unknown as Database, accountId, id);
+    return view;
+  });
+}
+
+/**
+ * Disconnects one assistant: its row is marked at once, so its next call is refused whatever its token says; its
+ * refresh tokens are revoked, so it cannot get a new one; and the person's yes to the app is forgotten, so
+ * connecting it again shows the permission screen. False when it is not this account's or is already disconnected.
+ */
+export async function disconnectAssistant(db: Database, accountId: string, id: string): Promise<boolean> {
+  if (!UUID.test(id)) return false;
+  return inTransaction(db, async ({ db: tx }) => {
+    const [gone] = await tx
+      .update(assistants)
+      .set({ disconnectedAt: sql`now()` })
+      .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)))
+      .returning({ clientId: assistants.clientId });
+    if (!gone) return false;
+    await forgetSignIn(tx as unknown as Database, accountId, gone.clientId);
+    return true;
+  });
+}
+
+/**
+ * Disconnects every assistant on the person's account. Run when the password is changed or reset, as the person's
+ * other devices are signed out then: an assistant someone else connected does not outlive a new password.
+ * Answers how many were connected.
+ */
+export async function disconnectEveryAssistant(db: Database, userId: string): Promise<number> {
+  return inTransaction(db, async ({ db: tx }) => {
+    const [membership] = await tx.select({ accountId: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
+    if (!membership) return 0;
+    const gone = await tx
+      .update(assistants)
+      .set({ disconnectedAt: sql`now()` })
+      .where(and(eq(assistants.accountId, membership.accountId), isNull(assistants.disconnectedAt)))
+      .returning({ clientId: assistants.clientId });
+    for (const { clientId } of gone) await forgetSignIn(tx as unknown as Database, membership.accountId, clientId);
+    // An app the person allowed whose row was already gone still holds the library's tokens: those end too.
+    await tx.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(and(eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));
+    await tx.delete(authOauthConsents).where(eq(authOauthConsents.userId, userId));
+    return gone.length;
+  });
+}
+
+/** Ends the library's hold for one app on an account's people: refresh tokens revoked, the yes forgotten. */
+async function forgetSignIn(db: Database, accountId: string, clientId: string): Promise<void> {
+  const people = db.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, accountId));
+  await db
+    .update(authOauthRefreshTokens)
+    .set({ revoked: sql`now()` })
+    .where(and(eq(authOauthRefreshTokens.clientId, clientId), inArray(authOauthRefreshTokens.userId, people), isNull(authOauthRefreshTokens.revoked)));
+  await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), inArray(authOauthConsents.userId, people)));
+}
+
+/**
+ * Deletes apps that registered themselves and that nobody allowed within a day, so registering cannot fill the
+ * table. An app any assistant row names, live or disconnected, is kept: a post it scheduled still names it.
+ */
+export async function forgetUnallowedClients(db: Database): Promise<number> {
+  const gone = await db
+    .delete(authOauthClients)
+    .where(
+      and(
+        sql`${authOauthClients.createdAt} < now() - interval '1 day'`,
+        sql`not exists (select 1 from ${assistants} where ${assistants.clientId} = "auth_oauth_clients"."client_id")`,
+        sql`not exists (select 1 from ${authOauthConsents} where ${authOauthConsents.clientId} = "auth_oauth_clients"."client_id")`,
+      ),
+    )
+    .returning({ id: authOauthClients.id });
+  return gone.length;
+}

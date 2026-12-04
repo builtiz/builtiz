@@ -34,6 +34,11 @@ export interface SignInConfig {
   mail?: { smtpUrl: string; from: string };
   /** Slows down guessing. Off only in tests that are not about it. */
   rateLimit: boolean;
+  /**
+   * The address AI assistants connect to: Builtiz's MCP server. Every assistant's token names it and is refused
+   * anywhere else, so changing it ends every assistant's connection. `MCP_URL`, or the app's own address plus `/mcp`.
+   */
+  mcpUrl: string;
 }
 
 const SECRET_MIN = 32;
@@ -67,12 +72,30 @@ export function readSignInConfig(env: Record<string, string | undefined>): SignI
   if (Boolean(smtpUrl) !== Boolean(from)) {
     throw new Error('Set both SMTP_URL and MAIL_FROM, or neither.');
   }
+  const mcpUrl = env.MCP_URL ?? `${origin}/mcp`;
+  if (!isMcpUrl(mcpUrl)) {
+    throw new Error('MCP_URL must be an https address ending in /mcp (http only on this computer), such as https://mcp.example.com/mcp.');
+  }
   return {
     appUrl: origin,
+    mcpUrl,
     secret,
     signUps,
     networks,
     ...(smtpUrl && from ? { mail: { smtpUrl, from } } : {}),
     rateLimit: true,
   };
+}
+
+/** An address assistants can be given: https (or http on this computer), no query or fragment, and ending in `/mcp`. */
+export function isMcpUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) return false;
+  return !url.username && !url.password && !value.includes('?') && !value.includes('#') && url.pathname === '/mcp';
 }
