@@ -30,7 +30,7 @@ function isCurrent(path: string, href: string): boolean {
 }
 
 const link =
-  'group/link flex h-9 items-center gap-2.5 rounded-lg px-2.5 whitespace-nowrap text-ink-secondary hover:bg-accent hover:text-foreground';
+  'group/link flex h-9 items-center gap-2.5 rounded-lg px-2.5 whitespace-nowrap max-sm:gap-1.5 max-sm:px-2 text-ink-secondary hover:bg-accent hover:text-foreground';
 
 export function SideMenu() {
   const path = usePathname();
@@ -59,7 +59,8 @@ export function SideMenu() {
         <span aria-hidden="true" className="flex size-6.5 items-center justify-center rounded-md bg-foreground text-lead leading-none font-extrabold text-card">
           b
         </span>
-        Builtiz
+        {/* On a phone the mark alone, so every place fits in the row; the name stays for screen readers. */}
+        <span className="max-sm:sr-only">Builtiz</span>
       </Link>
       <ul ref={list} className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none] md:flex-none md:flex-col md:overflow-visible">
         {ITEMS.map((item) => (
@@ -67,11 +68,13 @@ export function SideMenu() {
             <Link
               href={hrefOf(item.href)}
               data-slot="menu-link"
+              title={item.label}
               aria-current={isCurrent(path, item.href) ? 'page' : undefined}
               className={`${link} transition-colors duration-150 aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-card`}
             >
               <item.Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover/link:text-foreground group-aria-[current=page]/link:text-foreground" />
-              {item.label}
+              {/* On a phone the row holds every place: the others show their icon, and keep their name for screen readers. */}
+              <span className="max-sm:sr-only max-sm:group-aria-[current=page]/link:not-sr-only">{item.label}</span>
               {item.href === '/' && draftCount ? (
                 <span className="text-xs font-normal text-muted-foreground md:ml-auto">
                   {draftCount}

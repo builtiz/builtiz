@@ -250,6 +250,36 @@ describe('schedule_post', () => {
     expect((await tool(claude.token, 'list_drafts')).isError).toBe(false);
   });
 
+  it('a post due within the hour emails the person an Undo; one due later does not', async () => {
+    const { person, claude, draft } = await ready();
+    const soon = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 10 * 60_000).toISOString() });
+    expect(soon.isError, soon.text).toBe(false);
+    expect(soon.text).toMatch(/^Scheduled for .+ on @ada\.test on Bluesky\. Builtiz is emailing the person a link to undo it\. The person can also unschedule it in Builtiz until then\.$/);
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant scheduled a post for you within the hour');
+    expect(mail?.text).toMatch(/^An AI assistant asked Builtiz to schedule this\. Nothing is posted yet\. Builtiz will post it at /);
+    const [, id, token] = mail!.text.match(/\/undo\/(\S+)#(\S+)/)!;
+    const undone = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
+    expect(undone.body).toEqual({ outcome: 'undone', moved: 1, kept: 0 });
+
+    const sentBefore = api.mailer.sent.length;
+    const later = await newDraft(claude.token, [(await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, person.accountId)))[0]!.id], 'Later.');
+    const done = await tool(claude.token, 'schedule_post', { draftId: later.id, revision: later.revision, publishAt: inHours(3) });
+    expect(done.text).toMatch(/The person can unschedule it in Builtiz until then\.$/);
+    expect(api.mailer.sent.length).toBe(sentBefore);
+    expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, later.id))).toHaveLength(0);
+  });
+
+  it('the hour is the edge: 59 minutes away emails, 61 does not', async () => {
+    const { person, claude } = await ready();
+    const social = (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, person.accountId)))[0]!.id;
+    const near = await newDraft(claude.token, [social], 'Near.');
+    const far = await newDraft(claude.token, [social], 'Far.');
+    await tool(claude.token, 'schedule_post', { draftId: near.id, revision: near.revision, publishAt: new Date(Date.now() + 59 * 60_000).toISOString() });
+    await tool(claude.token, 'schedule_post', { draftId: far.id, revision: far.revision, publishAt: new Date(Date.now() + 61 * 60_000).toISOString() });
+    expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, near.id))).toHaveLength(1);
+    expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, far.id))).toHaveLength(0);
+  });
+
   it('a time less than 5 minutes away is refused, pointing to post_now', async () => {
     const { claude, draft } = await ready();
     const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 3 * 60_000).toISOString() });
