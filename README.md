@@ -47,12 +47,12 @@ Mastodon is built, offered and checked on a real server. X is built, offered onc
 
 ### AI assistants
 
-An AI assistant that speaks MCP (Claude, Claude Code, Codex, VS Code and others) connects to your copy at `APP_URL` plus `/mcp`, through the web app, with no new setting. Paste that address into the assistant; it opens your copy's sign-in and permission screen. `MCP_URL` moves the address (every connected assistant then signs in again once).
+An AI assistant that supports MCP (Claude, Claude Code, Codex, VS Code and others) connects to your copy at `APP_URL` plus `/mcp`, through the web app. No new setting is needed. Paste that address into the assistant. It then opens your copy's sign-in and permission screen. `MCP_URL` moves the address, and every connected assistant then signs in again once.
 
-- **What it can do:** preview a post on every network and read a Mastodon server's character limit (both with no sign-in); once connected, read your social accounts, drafts and posts, and write and change drafts. It schedules nothing: its drafts wait in Approvals, where you approve them all with one press.
-- **Your server must let the assistant's own server reach** `/mcp`, `/.well-known/…` and `/api/auth/oauth2/…`. A firewall or bot check in front of the web app must not block them: the calls come from the assistant maker's servers, not a browser.
-- **Limits:** 120 calls a minute per connected assistant, 600 a minute per caller address without sign-in, counted in the API's memory. Run one API process; a second one would count apart.
-- To reach `find_mastodon_limit`, the API needs outbound HTTPS to Mastodon servers, as it does to post there.
+- **What it can do:** with no sign-in, preview a post on every network and read a Mastodon server's character limit. Once connected, it reads your social accounts, drafts and posts, and writes and changes drafts. It schedules nothing. Its drafts wait in Approvals, where you approve them all with one press.
+- **Let the assistant's own server through.** It calls `/mcp`, `/.well-known/…` and `/api/auth/oauth2/…` from its maker's servers, not from a browser. A firewall or bot check in front of the web app must not block these paths.
+- **Limits:** 120 calls a minute per connected assistant, and 600 a minute per caller address without sign-in. The API counts them in its memory, so run one API process. A second process would keep its own count.
+- **Outbound HTTPS:** to read a Mastodon limit, the API calls that Mastodon server, as it does to post there.
 
 ### Public pages
 
