@@ -318,7 +318,7 @@ Builtiz cannot see the chat, so no answer, email or page says the person agreed;
 
 | Case | Words |
 |---|---|
-| Scheduled | Scheduled for {Tue, Dec 8, 9:03 AM (Los Angeles time)} on {@name on Bluesky and @name on Mastodon}. The person can unschedule it in Builtiz until then. — Within the hour: Scheduled for {time} on {places}. Builtiz is emailing the person a link to undo it. The person can also unschedule it in Builtiz until then. |
+| Scheduled | Scheduled for {Tue, Dec 8, 9:03 AM (Los Angeles time)} on {@name on Bluesky and @name on Mastodon}. The person can unschedule it in Builtiz until then. · Within the hour: Scheduled for {time} on {places}. Builtiz is emailing the person a link to undo it. The person can also unschedule it in Builtiz until then. |
 | Post now | Builtiz will post this on {places} at {2:08 PM (Los Angeles time)}. Nothing is posted yet. Builtiz is emailing the person a link to undo it, and the person can also unschedule it in Builtiz until then: {link} ("is emailing", never "emailed": the answer is written before the send) |
 | On hold, left out | Nothing is scheduled to post yet. (when every post is on hold) · The post for {@name on Bluesky} is on hold, because Bluesky needs reconnecting. It posts at its time only if the person reconnects it first: {link} · a network's own left-out sentence |
 | Unscheduled | Unscheduled the post on {place}. Nothing will post there. It is still scheduled on {places}. Its draft is in Builtiz: {link} |

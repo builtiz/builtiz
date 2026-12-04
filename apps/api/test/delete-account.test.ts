@@ -162,7 +162,7 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   // A draft the assistant wrote, the record of that call, and a sign-in code still waiting to be exchanged.
   const written = await handle.pool.query(`insert into drafts (account_id, assistant_id, proposed_publish_at) values ($1, $2, now() + interval '1 day') returning id`, [person.accountId, assistant!.id]);
   await handle.pool.query(`insert into assistant_actions (account_id, assistant_id, tool, request_hash, draft_id, outcome, answer) values ($1, $2, 'create_draft', 'h', $3, 'drafted', '{}')`, [person.accountId, assistant!.id, written.rows[0].id]);
-  // The Undo link a Post now email carries.
+  // The Undo link an assistant's email carries.
   await handle.pool.query(`insert into undo_links (account_id, draft_id, post_ids, token_hash, expires_at) values ($1, $2, '{}', 'h', now() + interval '1 hour')`, [person.accountId, written.rows[0].id]);
   await handle.pool.query(`insert into auth_one_time_codes (purpose_and_owner, value, expires_at) values ($1, $2, now() + interval '10 minutes')`, [randomUUID(), JSON.stringify({ type: 'authorization_code', query: {}, userId: person.userId })]);
   // On the launch list too, before the account was made.

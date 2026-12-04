@@ -798,7 +798,7 @@ export function isCanceledMany(value: unknown): value is CanceledMany {
   );
 }
 
-// ---- The Undo in the email for an AI assistant's Post now (4 Dec 2026) ----
+// ---- The Undo in the email for an AI assistant's post due within 1 hour, Post now included (4 Dec 2026) ----
 
 /**
  * What pressing Undo from the email did. `undone`: every post was moved back to drafts. `partly`: some had started

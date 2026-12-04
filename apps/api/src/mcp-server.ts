@@ -73,7 +73,7 @@ export function createMcpRoutes(deps: {
   config: SignInConfig;
   /** How Builtiz reaches a Mastodon server for `find_mastodon_limit`. */
   http: Http;
-  /** What the tools that schedule or post need: the queue, the mailer for Post now's email, the networks' checks. */
+  /** What the tools that schedule or post need: the queue, the mailer for the email with Undo (Post now, or a post due within 1 hour), the networks' checks. */
   posting: ToolDeps['posting'];
   /** Tests: smaller limits. */
   limits?: { assistantPerMinute?: number; freePerMinute?: number };

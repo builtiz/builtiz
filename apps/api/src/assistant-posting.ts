@@ -21,8 +21,9 @@ import type { Email, Mailer } from './sign-in/mailer.js';
  * - At most `ASSISTANT_POSTS_PER_DAY` a day per account, all assistants together, on the account's calendar day by
  *   the database clock. Counted and recorded under a lock on the account's row, so two calls at the same moment
  *   cannot both take the last one. One post to 3 social accounts counts as 1.
- * - Post now waits `ASSISTANT_POST_NOW_MINUTES`, and Builtiz emails the person at once with an Undo that works
- *   without sign-in. A time sooner than that is refused (use Post now), so every assistant post can be undone first.
+ * - Post now waits `ASSISTANT_POST_NOW_MINUTES`. A time sooner than that is refused (use Post now). Any post due within
+ *   `ASSISTANT_EMAIL_WITHIN_MINUTES`, Post now included, is emailed to the person at once with an Undo that works
+ *   without sign-in, so a post the person may not see coming can be stopped first.
  * - The same call within `REPEAT_MINUTES` gets the same answer and writes nothing more: no second email, no second
  *   count. The posts themselves are protected by the draft's lock and `posts_draft_live_idx`, as Schedule is.
  */
@@ -137,7 +138,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   if (!assistant.canPost) {
     return refused(`${sentenceName(assistant.name)} can only write drafts. ${nothing} The person can schedule the draft in Builtiz: ${draftLink}`);
   }
-  // The time, before anything is read: a time sooner than Post now's wait would skip its email and Undo.
+  // The time, before anything is read: a time sooner than Post now's wait is refused (use Post now).
   let at: Date | 'now' = 'now';
   if (!now) {
     if (args.publishAt === undefined) return refused(`The request had no time in it. ${nothing} Send \`publishAt\`, or use post_now.`);
@@ -227,13 +228,13 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       // The 5-minute floor again by the database's clock, after any wait for the draft's lock: the API's clock can run ahead.
       if (at !== 'now') {
         // The same clock says whether it is due within the hour, so it gets the email and its Undo.
-        const [{ soon, within } = { soon: false, within: false }] = (
+        const [{ tooSoon, within } = { tooSoon: false, within: false }] = (
           await tx.execute(
-            sql`select ${at.toISOString()}::timestamptz < clock_timestamp() + make_interval(mins => ${ASSISTANT_POST_NOW_MINUTES}) as soon, ${at.toISOString()}::timestamptz <= clock_timestamp() + make_interval(mins => ${ASSISTANT_EMAIL_WITHIN_MINUTES}) as within`,
+            sql`select ${at.toISOString()}::timestamptz < clock_timestamp() + make_interval(mins => ${ASSISTANT_POST_NOW_MINUTES}) as "tooSoon", ${at.toISOString()}::timestamptz <= clock_timestamp() + make_interval(mins => ${ASSISTANT_EMAIL_WITHIN_MINUTES}) as within`,
           )
-        ).rows as Array<{ soon: boolean; within: boolean }>;
+        ).rows as Array<{ tooSoon: boolean; within: boolean }>;
         emails = within;
-        if (soon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes and emails the person a way to undo it.` };
+        if (tooSoon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes and emails the person a way to undo it.` };
       }
       const again = await refuseAccounts(tx, assistant, targets, appUrl);
       if (again) return again;
@@ -417,8 +418,8 @@ export function hashToken(token: string): string {
  * written. Builtiz's words first; the assistant's name and the post's words, which come from outside, only on their
  * own lines, never in the subject.
  */
-export function postNowEmail(input: { to: string; assistant: string; posts: Post[]; timeZone: string | null; undoLink: string; settingsLink: string; now?: Date; kind?: 'now' | 'soon' }): Email {
-  const asked = input.kind === 'soon' ? 'An AI assistant asked Builtiz to schedule this.' : 'An AI assistant asked Builtiz to post this now.';
+export function undoEmail(input: { to: string; assistant: string; posts: Post[]; timeZone: string | null; undoLink: string; settingsLink: string; now?: Date; kind?: 'now' | 'scheduled' }): Email {
+  const asked = input.kind === 'scheduled' ? 'An AI assistant asked Builtiz to schedule this.' : 'An AI assistant asked Builtiz to post this now.';
   const first = input.posts[0]!;
   const at = cityTime(new Date(first.publishAt), input.timeZone, input.now);
   // A network with its own words posts those: the email shows the first, and says when others differ.
@@ -452,7 +453,7 @@ async function emailUndo(deps: PostingDeps, assistant: LiveAssistant, written: P
   try {
     const [person] = await deps.db.select({ email: authUsers.email }).from(authUsers).where(eq(authUsers.id, assistant.userId));
     if (!person) return;
-    await deps.mailer.send(postNowEmail({ to: person.email, assistant: assistant.name, posts: going, timeZone, undoLink: `${deps.appUrl}/undo/${undo.id}#${undo.token}`, settingsLink: settingsLink(deps.appUrl), kind: now ? 'now' : 'soon' }));
+    await deps.mailer.send(undoEmail({ to: person.email, assistant: assistant.name, posts: going, timeZone, undoLink: `${deps.appUrl}/undo/${undo.id}#${undo.token}`, settingsLink: settingsLink(deps.appUrl), kind: now ? 'now' : 'scheduled' }));
   } catch (error) {
     // The post still waits for its time; the tool's answer gave the link to unschedule it in Builtiz too.
     (deps.log ?? console.error)(`The email with Undo for ${undo.id} was not sent: ${error instanceof Error ? error.message : String(error)}`);

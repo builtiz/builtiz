@@ -240,7 +240,7 @@ describe('Approvals', () => {
   });
 });
 
-describe('the Undo link from a Post now email', () => {
+describe('the Undo link from an assistant post email', () => {
   it('passes on only a POST to one link, by its id, with the same checks as every change', () => {
     expect(planCall(call('POST', `undo-links/${ID}`))).toEqual({ kind: 'forward', path: `/api/undo-links/${ID}`, hasBody: true, search: 'none' });
     expect(forwarded('GET', `undo-links/${ID}`)).toBe('refused 404');
