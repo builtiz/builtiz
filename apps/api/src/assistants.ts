@@ -84,19 +84,38 @@ export async function assistantClient(db: Database, clientId: string, redirectUr
     .where(eq(authOauthClients.clientId, clientId));
   if (!row || row.disabled) return undefined;
   const address = addressOf(redirectUri);
+  if (address === undefined) return undefined;
   // The app's own name, unless it could pass for something else; then its address, or a plain name.
   const own = cleanName(row.name);
-  const name = (own && trustworthyName(own) ? own : '') || (address !== ON_THIS_COMPUTER ? address : '') || 'this AI assistant';
+  const name = (own && trustworthyName(own) ? own : '') || (address.startsWith('an app ') ? '' : address) || 'this AI assistant';
   return { clientId: row.clientId, name, address };
 }
 
-/** Where a return address leads, as a person can read it: a host, or an app's own scheme and name (`cursor://anysphere.cursor-mcp`). */
-function addressOf(redirectUri: string): string {
+/**
+ * Where a return address leads, as a person can read it, or nothing when Builtiz will not send a code there: a web
+ * host; "an app on this computer" for 127.0.0.1; for an app's own scheme (`cursor://…`), that scheme alone, since the
+ * rest of such an address is the app's to choose. A scheme whose handler fetches from the network (`webcal://`,
+ * `smb://`…) could hand the code to another computer while reading as a local app, so it is refused.
+ */
+function addressOf(redirectUri: string): string | undefined {
   const host = hostOf(redirectUri);
-  // Every app on the person's computer returns to 127.0.0.1 or to its own scheme: nothing more can be told.
-  if (!host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) return ON_THIS_COMPUTER;
-  return host;
+  if (host) return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host) ? ON_THIS_COMPUTER : host;
+  let scheme: string;
+  try {
+    scheme = new URL(redirectUri).protocol.replace(/:$/, '').toLowerCase();
+  } catch {
+    return undefined;
+  }
+  if (NETWORK_SCHEMES.has(scheme) || !/^[a-z][a-z0-9+.-]{0,40}$/.test(scheme)) return undefined;
+  return `an app on this computer that opens ${scheme}: links`;
 }
+
+/** Schemes whose usual handlers reach another computer. Never a return address for an assistant's code. */
+const NETWORK_SCHEMES = new Set([
+  'webcal', 'webcals', 'feed', 'feeds', 'podcast', 'pcast', 'itpc', 'smb', 'cifs', 'nfs', 'afp', 'ssh', 'sftp', 'ftps', 'scp', 'git', 'svn', 'irc',
+  'ircs', 'news', 'nntp', 'snews', 'telnet', 'ldap', 'ldaps', 'rtsp', 'rtmp', 'mms', 'sip', 'sips', 'xmpp', 'gopher', 'dav', 'davs', 'webdav', 'vnc',
+  'rdp', 'ms-rd', 'magnet', 'ed2k', 'tel', 'sms', 'facetime', 'itms', 'itms-services', 'intent', 'market', 'ws', 'wss',
+]);
 
 /** The address of an app on the person's computer, as the permission screen and Settings say it. */
 export const ON_THIS_COMPUTER = 'an app on this computer';
@@ -117,12 +136,31 @@ function hostOf(value: string): string | undefined {
  * scripts, or when it holds what looks like an address or the " · " the screens put between a name and its address.
  */
 export function trustworthyName(name: string): boolean {
-  const folded = name
-    .normalize('NFKC')
-    .replace(/[\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0458\u0455\u04cf\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0406\u03bf\u03b9\u039f\u0399]/g, '?')
-    .toLowerCase();
-  if (/b.?u.?i.?l.?t.?i.?z/.test(folded.replace(/\?/g, 'i'))) return false;
-  if (/·|\b[a-z0-9-]+\.(ai|com|dev|io|app|net|org|co)\b/i.test(name)) return false;
+  // Read as a look-alike would be read: widths and compatibility forms undone, accents dropped, and the letters
+  // that pass for others (Cyrillic and Greek forms, small capitals, digits) folded to them.
+  const plain = name.normalize('NFKC');
+  const folded = plain
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[\u0430]/g, 'a')
+    .replace(/[\u0435\u0451]/g, 'e')
+    .replace(/[\u043e\u03bf0]/g, 'o')
+    .replace(/[\u0440]/g, 'p')
+    .replace(/[\u0441]/g, 'c')
+    .replace(/[\u0443]/g, 'y')
+    .replace(/[\u0445]/g, 'x')
+    .replace(/[\u0456\u0131\u03b9\u0269\u026a1|!]/g, 'i')
+    .replace(/[\u0142\u029f\u04cf]/g, 'l')
+    .replace(/[\u0299]/g, 'b')
+    .replace(/[\u1d1c]/g, 'u')
+    .replace(/[\u1d1b]/g, 't')
+    .replace(/[\u1d22]/g, 'z');
+  // Letters only, so spaces and marks between them do not hide the word; `i` and `l` look alike, so either counts.
+  if (/bu[il][il]t[il]z/.test(folded.replace(/[^\p{L}]/gu, ''))) return false;
+  // Anything shaped like an address, or like the "name · address" the screens print.
+  if (/:\/\/|@|[·•‧∙⋅・･|]|on this computer/i.test(plain)) return false;
+  if (/[\p{L}\p{N}-]+[.\u3002\uff0e\uff61\u2024][\p{L}]{2,}/u.test(plain)) return false;
   const scripts = new Set([...name.normalize('NFKC')].map((c) => (/\p{Script=Latin}/u.test(c) ? 'latin' : /\p{Script=Cyrillic}/u.test(c) ? 'cyrillic' : /\p{Script=Greek}/u.test(c) ? 'greek' : /\p{L}/u.test(c) ? 'other' : '')).filter(Boolean));
   return scripts.size <= 1;
 }
@@ -199,7 +237,8 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
       canPost: assistants.canPost,
       createdAt: assistants.createdAt,
       lastUsedAt: assistants.lastUsedAt,
-      socialAccountIds: sql<string[]>`coalesce(array(select ${assistantSocialAccounts.socialAccountId}::text from ${assistantSocialAccounts} where ${assistantSocialAccounts.assistantId} = "assistants"."id" order by ${assistantSocialAccounts.createdAt}, ${assistantSocialAccounts.socialAccountId}), '{}')`,
+      // A social account disconnected since is not one it can post to, so it is not answered (nor sent back).
+      socialAccountIds: sql<string[]>`coalesce(array(select x.social_account_id::text from assistant_social_accounts x join social_accounts s on s.id = x.social_account_id where x.assistant_id = "assistants"."id" and s.status <> 'disconnected' order by x.created_at, x.social_account_id), '{}')`,
     })
     .from(assistants)
     .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), onlyId ? eq(assistants.id, onlyId) : undefined))

@@ -4,7 +4,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { forgetSpentTokens, forgetUnallowedClients } from '../src/assistants.js';
+import { forgetSpentTokens, forgetUnallowedClients, trustworthyName } from '../src/assistants.js';
 import { CLOSED_ASSISTANT_PATHS } from '../src/sign-in/assistant-sign-in.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_PASSWORD, type TestApp, type TestPerson } from './helpers.js';
 
@@ -239,12 +239,21 @@ describe('connecting an assistant', () => {
     expect(shown.body).toEqual({ name: 'evil.example', address: 'evil.example', connected: null });
   });
 
-  it('shows an app on the person\'s computer by its own scheme', async () => {
+  it('shows an app on the person\'s computer by its scheme alone', async () => {
     const ada = await api.person();
     const clientId = await register('Cursor', 'cursor://anysphere.cursor-mcp/oauth/callback');
     const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'cursor://anysphere.cursor-mcp/oauth/callback');
     const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
-    expect(shown.body.address).toBe('an app on this computer');
+    expect(shown.body.address).toBe('an app on this computer that opens cursor: links');
+  });
+
+  it.each(['webcal://evil.example/cb', 'smb://evil.example/cb', 'feed://evil.example/cb'])('never sends a code to a scheme that reaches another computer (%s)', async (redirect) => {
+    const ada = await api.person();
+    const clientId = await register('Claude', redirect);
+    const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', redirect);
+    await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(400);
+    await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(400);
+    expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
   });
 
   it('lets an app on the person\'s computer return on another port than it registered', async () => {
@@ -265,6 +274,12 @@ describe('connecting an assistant', () => {
     ['Ｂｕｉｌｔｉｚ', 'full-width letters'],
     ['Bu\u0456ltiz', 'a Cyrillic i'],
     ['Claude · claude.ai', 'a name with an address in it'],
+    ['claude.ａｉ', 'a full-width address'],
+    ['Bui1tiz', 'a digit for a letter'],
+    ['Buíltiz', 'an accent'],
+    ['B  u  i  l  t  i  z', 'spaces between letters'],
+    ['ʙᴜɪʟᴛɪᴢ', 'small capitals'],
+    ['Claude @ 127.0.0.1', 'an address after @'],
   ])('shows the address instead of a name that could mislead (%s, %s)', async (name) => {
     const ada = await api.person();
     const clientId = await register(name, 'https://evil.example/cb');
@@ -470,6 +485,13 @@ describe('the sign-in library\'s other addresses', () => {
     const [client] = await handle.db.select().from(authOauthClients).where(eq(authOauthClients.clientId, answer.body.client_id));
     expect(client!.userId).toBeNull();
   });
+});
+
+describe('names', () => {
+  it.each(['Claude', 'Claude Code', 'Visual Studio Code', 'Codex', 'Cursor', 'Grok Build', 'Antigravity', 'ChatGPT', 'Claude Desktop', 'Café Bot', 'GPT-4o', 'Claude 3.5', 'n8n'])(
+    'shows a real assistant\'s name as it is (%s)',
+    (name) => expect(trustworthyName(name)).toBe(true),
+  );
 });
 
 describe('the public signing keys', () => {
