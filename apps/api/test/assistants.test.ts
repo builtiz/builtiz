@@ -219,27 +219,33 @@ describe('connecting an assistant', () => {
     expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
   });
 
-  it.each([
-    [['https://claude.ai/api/mcp/auth_callback', 'https://evil.example/cb'], 'two web hosts'],
-    [['http://127.0.0.1:33418/callback', 'https://evil.example/cb'], 'this computer and a web host'],
-    [['http://127.0.0.1:33418/callback', 'googlechrome://evil.example/cb'], 'a refused app link'],
-  ])('refuses an app that registers return addresses in more than one place (%j, %s)', async (redirects) => {
-    const answer = await server().post('/api/auth/oauth2/register').send({ client_name: 'Claude Code', redirect_uris: redirects, token_endpoint_auth_method: 'none' });
-    expect(answer.status).toBe(400);
-    expect(answer.body.error).toBe('invalid_redirect_uri');
+  it('refuses an app that registers a return address Builtiz will not send codes to, and takes several allowed places', async () => {
+    const refused = await server().post('/api/auth/oauth2/register').send({ client_name: 'Claude Code', redirect_uris: ['http://127.0.0.1:33418/callback', 'googlechrome://evil.example/cb'], token_endpoint_auth_method: 'none' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('invalid_redirect_uri');
+    // VS Code's own list when it registers itself: this computer and its web host.
+    const vscode = await server().post('/api/auth/oauth2/register').send({ client_name: 'Visual Studio Code', redirect_uris: ['http://127.0.0.1:33418/', 'https://vscode.dev/redirect'], token_endpoint_auth_method: 'none' });
+    expect(vscode.status).toBe(201);
   });
 
-  it('shows the screen again when an allowed app signs in through another place', async () => {
+  it('asks again when an allowed app signs in through another place, and one Allow gives the code there', async () => {
     const ada = await api.person();
-    // A described app can list this computer and its own host; allowed through one, the other asks again.
-    const first = await connect(ada);
-    await handle.pool.query(`update auth_oauth_clients set redirect_addresses = array['http://127.0.0.1:33418/callback', 'https://other.example/cb'] where client_id = $1`, [first.clientId]);
-    const again = new URLSearchParams({ response_type: 'code', client_id: first.clientId, redirect_uri: 'https://other.example/cb', code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+    const clientId = await register('Claude Code', ['http://127.0.0.1:33418/callback', 'https://other.example/cb']);
+    await connect(ada, { clientId });
+    const { verifier, challenge } = pkce();
+    const again = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: 'https://other.example/cb', code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
     const answer = await ada.agent.get(`/api/auth/oauth2/authorize?${again}`).expect(302);
     const location = new URL(answer.headers.location as string, api.config.appUrl);
     expect(location.pathname).toBe('/assistants/allow');
-    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(location.search.slice(1))}`).expect(200);
+    const signed = location.search.slice(1);
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
     expect(shown.body.address).toBe('other.example');
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    const back = new URL(allowed.body.url);
+    expect(`${back.origin}${back.pathname}`).toBe('https://other.example/cb');
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: 'https://other.example/cb', code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
+    const [row] = await handle.db.select().from(assistants);
+    expect(row!.clientAddress).toBe('other.example');
   });
 
   it('never shows a name that claims to be Builtiz', async () => {
@@ -274,8 +280,13 @@ describe('connecting an assistant', () => {
     const clientId = await register('Claude', 'http://127.0.0.1:33418/callback');
     await handle.pool.query(`update auth_oauth_clients set redirect_addresses = array[$2] where client_id = $1`, [clientId, redirect]);
     const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect, code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 's', scope: 'drafts', resource: TEST_MCP_URL });
-    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`);
-    expect(opened.status).not.toBe(302);
+    // The browser lands on the permission screen, which says in words why nothing can be connected.
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const location = new URL(opened.headers.location as string, api.config.appUrl);
+    expect(location.pathname).toBe('/assistants/allow');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(location.search.slice(1))}`).expect(400);
+    expect(shown.body.message).toContain("doesn't send a sign-in to the address");
+    await ada.agent.post('/api/assistants/allow').send({ request: location.search.slice(1), canPost: true, socialAccountIds: [] }).expect(400);
     expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
   });
 
@@ -319,6 +330,10 @@ describe('connecting an assistant', () => {
     ['🅱uiltiz', 'an emoji letter'],
     ['Bui١tiz', 'another script\'s digit'],
     ['ᏴᏌᎥᏞᎢᎥᏃ', 'Cherokee letters'],
+    ['The 8uiltiz', 'an 8 inside'],
+    ['Bui/tiz', 'a slash for a letter'],
+    ['Builti2', 'a 2 for a z'],
+    ['Claude \u0307 Anthropic', 'a mark on a space'],
     ['Вuіltіz', 'Cyrillic and Latin'],
   ])('shows the address instead of a name that could mislead (%s, %s)', async (name) => {
     const ada = await api.person();
@@ -528,7 +543,7 @@ describe('the sign-in library\'s other addresses', () => {
 });
 
 describe('names', () => {
-  it.each(['Claude', 'Claude Code', 'Visual Studio Code', 'Codex', 'Cursor', 'Grok Build', 'Antigravity', 'ChatGPT', 'Claude Desktop', 'Café Bot', 'GPT-4o', 'Claude 3.5', 'n8n', 'Node.js helper', 'Mr. Robot', 'Søren Bot', 'Größe AI', 'Łukasz Agent', '日本語アシスタント', 'Ассистент', 'Βοηθός', '도우미'])(
+  it.each(['Claude', 'Claude Code', 'Visual Studio Code', 'Codex', 'Cursor', 'Grok Build', 'Antigravity', 'ChatGPT', 'Claude Desktop', 'Café Bot', 'GPT-4o', 'Claude 3.5', 'n8n', 'Node.js helper', 'Mr. Robot', 'Søren Bot', 'Größe AI', 'Łukasz Agent', '日本語アシスタント', 'Ассистент', 'Βοηθός', '도우미', 'Joe’s Bot', 'Le Chat — Mistral', 'Bot [beta]'])(
     'shows a real assistant\'s name as it is (%s)',
     (name) => expect(trustworthyName(name)).toBe(true),
   );

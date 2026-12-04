@@ -21,7 +21,7 @@ import {
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { jwt } from 'better-auth/plugins';
-import { addressOf, disconnectEveryAssistant, onePlace, samePlaceAsAllowed } from '../assistants.js';
+import { addressOf, allPlacesAllowed, disconnectEveryAssistant, samePlaceAsAllowed } from '../assistants.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS } from './assistant-sign-in.js';
 import { ensureAccountFor } from './accounts.js';
 import type { SignInConfig } from './config.js';
@@ -257,27 +257,29 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         const body = (context.body ?? {}) as Record<string, unknown>;
         // Changing a password always signs out the other devices, whatever the caller asked for.
         if (context.path === '/change-password') return { context: { body: { ...body, revokeOtherSessions: true } } };
-        // An app that registers itself names one place its codes go: a web host, this computer, or its own link in a
-        // form that stays here (assistants.ts `onePlace`). Several places would let a screen that showed one hand the
-        // code to another, since an allowed app's next sign-in skips the screen.
+        // An app that registers itself names only return addresses Builtiz sends codes to: web hosts, this computer,
+        // or its own link in a form that stays here (assistants.ts `addressOf`).
         if (context.path === '/oauth2/register') {
           const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.filter((uri): uri is string => typeof uri === 'string') : [];
-          if (!onePlace(uris)) {
-            throw new APIError('BAD_REQUEST', { error: 'invalid_redirect_uri', error_description: 'Builtiz takes return addresses in one place only: one web host, this computer, or one app link.' });
+          if (!allPlacesAllowed(uris)) {
+            throw new APIError('BAD_REQUEST', { error: 'invalid_redirect_uri', error_description: 'Builtiz sends sign-ins only to web addresses, this computer, or an app link in its standard form.' });
           }
         }
-        // Each sign-in of an app goes back only to a place Builtiz sends codes to, and, for an app already allowed,
-        // to the place the person saw: else the permission screen shows again.
-        if (context.path === '/oauth2/authorize') {
+        // A sign-in link the browser opens goes back without the screen only to the place the person saw and
+        // allowed: a place Builtiz will not send codes to, or another place than the one allowed, shows the
+        // permission screen, which says why or asks again. Only the browser's own request is checked: Allow re-enters
+        // the library's authorize from inside the consent, and that must give the code.
+        const fromBrowser = context.request ? new URL(context.request.url).pathname.endsWith('/oauth2/authorize') : false;
+        if (context.path === '/oauth2/authorize' && fromBrowser) {
           const query = (context.query ?? {}) as Record<string, unknown>;
           const redirect = typeof query.redirect_uri === 'string' ? query.redirect_uri : undefined;
           const clientId = typeof query.client_id === 'string' ? query.client_id : undefined;
-          if (redirect && addressOf(redirect) === undefined) {
-            throw new APIError('BAD_REQUEST', { error: 'invalid_request', error_description: "Builtiz doesn't send a sign-in to this address." });
-          }
           if (redirect && clientId) {
-            const session = await getSessionFromCtx(context).catch(() => null);
-            if (session && !(await samePlaceAsAllowed(db, session.user.id, clientId, redirect))) return { context: { query: { ...query, prompt: 'consent' } } };
+            const refused = addressOf(redirect) === undefined;
+            const session = refused ? null : await getSessionFromCtx(context).catch(() => null);
+            if (refused || (session && !(await samePlaceAsAllowed(db, session.user.id, clientId, redirect)))) {
+              return { context: { query: { ...query, prompt: 'consent' } } };
+            }
           }
         }
         // Where an emailed link leads is ours to say, never the caller's: a stranger must not be able to send a

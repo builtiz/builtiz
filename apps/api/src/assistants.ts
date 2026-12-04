@@ -87,7 +87,9 @@ export async function assistantClient(db: Database, clientId: string, redirectUr
   if (address === undefined) return 'unsafe_return';
   // The app's own name, unless it could pass for something else; then its address, or a plain name. Claude Code
   // names an app after the name the person gave the server ("Claude Code (builtiz)"): that closing part is dropped.
-  const own = cleanName(row.name).replace(/\s*\(\s*builtiz\s*\)\s*$/i, '');
+  const own = cleanName(row.name)
+    .replace(/\s*\(\s*builtiz\s*\)\s*$/i, '')
+    .replace(/[\s\-–—:·,]+$/, '');
   const name = (own && trustworthyName(own) ? own : '') || (address.startsWith('an app ') ? '' : address) || 'this AI assistant';
   return { clientId: row.clientId, name, address };
 }
@@ -120,13 +122,12 @@ export function addressOf(redirectUri: string): string | undefined {
 const APP_SCHEMES = new Map([['cursor', 'anysphere.cursor-mcp']]);
 
 /**
- * Whether one app's return addresses all read as the same place, each one Builtiz sends codes to. The library skips
- * the permission screen for an app already allowed, so an app must not show "an app on this computer" and later
- * take its code at another computer: one place per app, checked at registration and at every sign-in.
+ * Whether every return address an app registers is one Builtiz sends codes to. An app may name several places (VS
+ * Code: this computer and vscode.dev); each sign-in through another place than the one allowed asks again
+ * (`samePlaceAsAllowed`).
  */
-export function onePlace(redirectUris: readonly string[]): boolean {
-  const places = redirectUris.map(addressOf);
-  return places.length > 0 && places.every((place) => place !== undefined) && new Set(places).size === 1;
+export function allPlacesAllowed(redirectUris: readonly string[]): boolean {
+  return redirectUris.length > 0 && redirectUris.every((uri) => addressOf(uri) !== undefined);
 }
 
 /**
@@ -138,7 +139,8 @@ export async function samePlaceAsAllowed(db: Database, userId: string, clientId:
     .select({ address: assistants.clientAddress })
     .from(assistants)
     .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
-    .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
+    // The person who allowed it: another member who allowed another place does not speak for this one.
+    .where(and(eq(assistants.clientId, clientId), eq(assistants.userId, userId), isNull(assistants.disconnectedAt)));
   return !live || live.address === addressOf(redirectUri);
 }
 
@@ -181,11 +183,14 @@ const SCRIPTS: Array<[string, RegExp]> = [
 export function trustworthyName(raw: string): boolean {
   const name = [...raw].slice(0, 200).join('');
   const plain = name.normalize('NFKC');
+  // A mark that encloses, or that sits on anything but a letter, changes how the name reads (a dot over a space
+  // passes for " · "): the name is judged as stripped, so it must read as it is shown.
+  if (/\p{Me}|(^|[^\p{L}\p{M}])\p{M}/u.test(plain.normalize('NFC'))) return false;
   const stripped = plain.normalize('NFKD').replace(/\p{M}/gu, '');
   const scripts = new Set<string>();
   let read = '';
   for (const c of stripped) {
-    if (/[A-Za-z0-9 '\-_.,:;()&+/!?#]/.test(c)) {
+    if (/[A-Za-z0-9 '\-_.,:;()&+/!?#’–—\[\]%]/.test(c)) {
       if (/[A-Za-z]/.test(c)) scripts.add('latin');
       read += c.toLowerCase();
       continue;
@@ -204,7 +209,13 @@ export function trustworthyName(raw: string): boolean {
   }
   if (scripts.size > 1) return false;
   // Never Builtiz, however spaced, with digits or marks for letters.
-  const letters = read.replace(/[1|!]/g, 'i').replace(/0/g, 'o').replace(/^8/, 'b').replace(/[^a-z]/g, '');
+  const letters = read
+    .replace(/13/g, 'b')
+    .replace(/8/g, 'b')
+    .replace(/2/g, 'z')
+    .replace(/[1!:;/]/g, 'i')
+    .replace(/0/g, 'o')
+    .replace(/[^a-z]/g, '');
   if (/bu[il][il]t[il]z/.test(letters)) return false;
   // Anything shaped like an address, or like the "name · address" the screens print.
   if (/:\/\/|@|on this computer|localhost|\d+\.\d+\.\d+\.\d+/i.test(plain)) return false;
