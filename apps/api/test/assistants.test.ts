@@ -247,13 +247,30 @@ describe('connecting an assistant', () => {
     expect(shown.body.address).toBe('an app on this computer that opens cursor: links');
   });
 
-  it.each(['webcal://evil.example/cb', 'smb://evil.example/cb', 'feed://evil.example/cb'])('never sends a code to a scheme that reaches another computer (%s)', async (redirect) => {
+  it.each([
+    'webcal://evil.example/cb',
+    'smb://evil.example/cb',
+    'googlechrome://evil.example/cb',
+    'x-safari-https://evil.example/cb',
+    'web+claude://evil/cb',
+    'steam://openurl/https://evil.example/cb',
+    'claude://evil.example/cb',
+  ])('sends a code to an app\'s own link only in a form that stays on the computer (refuses %s)', async (redirect) => {
     const ada = await api.person();
     const clientId = await register('Claude', redirect);
     const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', redirect);
-    await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(400);
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(400);
+    expect(shown.body.message).toContain("doesn't send a sign-in to the address");
     await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(400);
     expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
+  });
+
+  it('takes the standard form of an app\'s own link (com.example.app:/callback)', async () => {
+    const ada = await api.person();
+    const clientId = await register('Codex', 'com.openai.codex:/oauth/callback');
+    const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'com.openai.codex:/oauth/callback');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body.address).toBe('an app on this computer that opens com.openai.codex: links');
   });
 
   it('lets an app on the person\'s computer return on another port than it registered', async () => {
@@ -280,6 +297,9 @@ describe('connecting an assistant', () => {
     ['B  u  i  l  t  i  z', 'spaces between letters'],
     ['ʙᴜɪʟᴛɪᴢ', 'small capitals'],
     ['Claude @ 127.0.0.1', 'an address after @'],
+    ['Buiǀtiz', 'a Latin click letter'],
+    ['Ƀuiltiz', 'a stroked B'],
+    ['Builtiƶ', 'a stroked z'],
   ])('shows the address instead of a name that could mislead (%s, %s)', async (name) => {
     const ada = await api.person();
     const clientId = await register(name, 'https://evil.example/cb');
@@ -488,10 +508,23 @@ describe('the sign-in library\'s other addresses', () => {
 });
 
 describe('names', () => {
-  it.each(['Claude', 'Claude Code', 'Visual Studio Code', 'Codex', 'Cursor', 'Grok Build', 'Antigravity', 'ChatGPT', 'Claude Desktop', 'Café Bot', 'GPT-4o', 'Claude 3.5', 'n8n'])(
+  it.each(['Claude', 'Claude Code', 'Visual Studio Code', 'Codex', 'Cursor', 'Grok Build', 'Antigravity', 'ChatGPT', 'Claude Desktop', 'Café Bot', 'GPT-4o', 'Claude 3.5', 'n8n', 'Claude Code (builtiz)', 'Node.js helper', 'Mr. Robot'])(
     'shows a real assistant\'s name as it is (%s)',
     (name) => expect(trustworthyName(name)).toBe(true),
   );
+});
+
+describe('a social account disconnected since', () => {
+  it('is not listed as one the assistant may post to, and the list can be sent back as it is', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const linkedin = await socialAccount(ada, 'ada.linkedin');
+    await connect(ada, { socialAccountIds: [bluesky, linkedin] });
+    await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, linkedin));
+    const [listed] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(listed.socialAccountIds).toEqual([bluesky]);
+    await ada.agent.patch(`/api/assistants/${listed.id}`).send({ socialAccountIds: listed.socialAccountIds }).expect(200);
+  });
 });
 
 describe('the public signing keys', () => {
