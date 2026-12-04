@@ -213,11 +213,11 @@ export function Approvals() {
           <EmptyState
             action={
               <Button variant="secondary" asChild>
-                <Link href="/calendar">Open the Calendar</Link>
+                <Link href="/?view=scheduled">Open Scheduled</Link>
               </Button>
             }
           >
-            <p>You approved every draft. They are in the Calendar.</p>
+            <p>You approved every draft. They are in Scheduled.</p>
           </EmptyState>
         ) : drafts.length === 0 ? (
           <EmptyState
@@ -342,7 +342,7 @@ function ApprovalRow({
         {draft.text.trim() ? <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{draft.text}</p> : null}
         {Object.entries(draft.versions).map(([network, words]) => (
           <div key={network} className="flex flex-col gap-0.5 rounded-md bg-secondary px-2.5 py-2">
-            <p className="text-xs font-semibold text-ink-secondary">On {RULES[network as SocialNetwork].name}, instead</p>
+            <p className="text-xs font-semibold text-ink-secondary">{RULES[network as SocialNetwork].name} posts these words instead</p>
             <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{words}</p>
           </div>
         ))}

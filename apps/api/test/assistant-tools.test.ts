@@ -6,7 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addressKey, messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
-import { mastodonHost, requestHash } from '../src/assistant-tools.js';
+import { mastodonHost, readMastodonLimit, requestHash } from '../src/assistant-tools.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
@@ -140,6 +140,10 @@ describe('without sign-in', () => {
     // Read once, then kept: the server is not called again for 10 minutes.
     servers.delete('https://fosstodon.example/api/v2/instance');
     expect((await tool(undefined, 'find_mastodon_limit', { address: 'fosstodon.example' })).data).toEqual({ address: 'fosstodon.example', limit: 1000 });
+    // One caller may have at most 2 lookups in flight: a third, for another host, is told to wait.
+    const slow: Http = { request: () => new Promise((resolve) => setTimeout(() => resolve({ status: 200, headers: {}, body: Buffer.from('{"max_toot_chars":600}') }), 300)) };
+    const [a, b, c] = await Promise.all(['slow-a.example', 'slow-b.example', 'slow-c.example'].map((host) => readMastodonLimit({ http: slow }, host, 'one-caller')));
+    expect([a, b, c].sort()).toEqual([600, 600, 'busy'].sort());
     const nonsense = await tool(undefined, 'find_mastodon_limit', { address: 'not an address' });
     expect(nonsense.isError).toBe(true);
     expect(mastodonHost('https://mastodon.social/@ada')).toBe('mastodon.social');
@@ -176,6 +180,7 @@ describe('without sign-in', () => {
     expect(messageCount(JSON.stringify(batch))).toBe(3);
     expect(addressKey('2001:db8:1:2:aaaa::1')).toBe(addressKey('2001:0db8:1:2:bbbb:cccc:dddd:eeee'));
     expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(addressKey('2001:db8::5:6:7:8:9')).toBe('2001:db8:0:5::/64');
     expect(addressKey('203.0.113.7')).toBe('203.0.113.7');
     expect(addressKey('::ffff:203.0.113.7')).toBe('203.0.113.7');
   });
@@ -232,6 +237,26 @@ describe('drafts from an assistant', () => {
     const refused = await tool(token, 'create_draft', { text: 'one more' });
     expect(refused).toMatchObject({ isError: true, text: '100 drafts already wait for approval in Builtiz. Nothing was saved. Ask the person to approve or delete some first: http://builtiz.test/approvals' });
     expect((await tool(token, 'create_draft', { text: '   ' })).text).toBe('The draft had no words in it. Nothing was saved. Send `text`.');
+  });
+
+  it('keeps the cap when many different drafts arrive at the same moment', async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    await tool(token, 'create_draft', { text: 'first' });
+    const [row] = await handle.db.select().from(assistants);
+    await handle.pool.query(`insert into drafts (account_id, assistant_id) select $1, $2 from generate_series(1, 97)`, [ada.accountId, row!.id]);
+    const answers = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => tool(token, 'create_draft', { text: `draft ${n}` })));
+    expect(answers.filter((one) => !one.isError)).toHaveLength(2);
+    const [{ n }] = (await handle.pool.query(`select count(*)::int as n from drafts where assistant_id = $1`, [row!.id])).rows;
+    expect(n).toBe(100);
+  });
+
+  it("removes a network's own words when update_draft sends null", async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    const made = await tool(token, 'create_draft', { text: 'Shared', versions: { x: 'For X' } });
+    await tool(token, 'update_draft', { id: made.data.draft.id, revision: 1, versions: { x: null } });
+    expect((await tool(token, 'get_draft', { id: made.data.draft.id })).data.draft.versions).toEqual({});
   });
 
   it('refuses in words, and saves nothing: too long, a time that passed, another person\'s social account', async () => {
@@ -348,7 +373,7 @@ describe('Approvals', () => {
     const first = await ada.agent.post('/api/drafts/schedule-many').send({ items }).expect(200);
     expect(first.body.results).toEqual([
       expect.objectContaining({ id: one, outcome: 'scheduled' }),
-      { id: two, outcome: 'refused', reason: 'This draft changed after this page loaded. Nothing was scheduled. Check it, then approve it again.' },
+      { id: two, outcome: 'refused', reason: 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.' },
     ]);
     const again = await ada.agent.post('/api/drafts/schedule-many').send({ items }).expect(200);
     expect(again.body.results[0].posts.map((post: { id: string }) => post.id)).toEqual(first.body.results[0].posts.map((post: { id: string }) => post.id));

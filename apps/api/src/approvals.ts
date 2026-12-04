@@ -110,7 +110,7 @@ export async function scheduleMany(
         result.kind === 'not_found'
           ? "Builtiz couldn't find this draft. It may have been deleted. Nothing was scheduled."
           : result.kind === 'changed_elsewhere'
-            ? 'This draft changed after this page loaded. Nothing was scheduled. Check it, then approve it again.'
+            ? 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.'
             : scheduleRefusal(result, 'Nothing was scheduled.');
       results.push({ id: item.id, outcome: 'refused', reason });
     }

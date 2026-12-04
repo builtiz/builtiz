@@ -89,8 +89,9 @@ export function createMcpRoutes(deps: {
   // speaks for, or for nobody.
   const server = createMcpHandler(
     (context) => {
-      const assistant = (context.authInfo?.extra as { assistant?: LiveAssistant } | undefined)?.assistant;
-      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, ...(assistant ? { assistant } : {}) });
+      const extra = context.authInfo?.extra as { assistant?: LiveAssistant; caller?: string } | undefined;
+      const assistant = extra?.assistant;
+      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, caller: assistant ? `assistant:${assistant.id}` : (extra?.caller ?? ''), ...(assistant ? { assistant } : {}) });
     },
     { legacy: 'stateless', maxRequestBodySize: BODY_LIMIT_BYTES },
   );
@@ -114,9 +115,10 @@ export function createMcpRoutes(deps: {
     if (request.headers.has('authorization')) return withToken(call);
     // No token: counted by the caller's address (an IPv6 caller by its /64, which one machine can fill), then only the
     // free tools. A call to any other tool gets the challenge that asks the host to sign in.
-    if (!freeCalls.take(`address:${addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '')}`, messageCount(body))) return tooMany(body, TOO_MANY_FREE_CALLS);
+    const caller = `address:${addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '')}`;
+    if (!freeCalls.take(caller, messageCount(body))) return tooMany(body, TOO_MANY_FREE_CALLS);
     if (!onlyFreeTools(body)) return withToken(call);
-    return server.fetch(call);
+    return server.fetch(call, { authInfo: { token: '', clientId: '', scopes: [], extra: { caller } } });
   });
 
   return {
@@ -162,10 +164,12 @@ export function messageCount(body: string): number {
 export function addressKey(address: string): string {
   const plain = address.replace(/^::ffff:(?=\d+\.)/i, '');
   if (!plain.includes(':')) return plain;
-  const [head = ''] = plain.split('::');
-  const groups = head.split(':').filter(Boolean);
-  const full = plain.includes('::') ? [...groups, '0', '0', '0', '0'].slice(0, 4) : plain.split(':').slice(0, 4);
-  return `${full.map((group) => group.toLowerCase().replace(/^0+(?=.)/, '')).join(':')}::/64`;
+  // Written out to all 8 groups first: "::" stands for as many zero groups as are missing, wherever it is.
+  const [head = '', tail] = plain.split('::');
+  const before = head.split(':').filter(Boolean);
+  const after = tail === undefined ? [] : tail.split(':').filter(Boolean);
+  const full = tail === undefined ? before : [...before, ...Array<string>(Math.max(0, 8 - before.length - after.length)).fill('0'), ...after];
+  return `${full.slice(0, 4).map((group) => group.toLowerCase().replace(/^0+(?=.)/, '')).join(':')}::/64`;
 }
 
 /** The same request with its body read into memory, so it can be looked at before it is answered. */
