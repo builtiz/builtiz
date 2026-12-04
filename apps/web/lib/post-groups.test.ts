@@ -16,6 +16,7 @@ const row = (id: string, draftId: string, more: Partial<PostSummary> = {}): Post
   url: null,
   problem: null,
   changed: false,
+  scheduledBy: null,
   ...more,
 });
 

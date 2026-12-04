@@ -13,6 +13,17 @@ export const ACCOUNT_HEADER = 'x-builtiz-account';
 /** Routes anyone may call: the host's health checks, what the sign-in screen needs before anyone is signed in, and the public pages' "Email me at launch". */
 export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup', '/api/early-access']);
 
+/**
+ * Open routes with an id in them. The Undo in the email for an AI assistant's Post now works without sign-in (the
+ * person may read the email on a phone where they are signed out); the secret in its link is what allows it, it
+ * works once, and it can only move posts back to drafts (assistant-posting.ts, `undoByLink`).
+ */
+const OPEN_PATTERNS = [/^\/api\/undo-links\/[^/]{1,64}$/];
+
+export function isOpenPath(path: string): boolean {
+  return OPEN_PATHS.has(path) || OPEN_PATTERNS.some((pattern) => pattern.test(path));
+}
+
 interface HttpRequest {
   method: string;
   path: string;
@@ -44,7 +55,7 @@ export class SignedInGuard implements CanActivate {
     if (request.method !== 'GET' && request.method !== 'HEAD' && request.headers.origin !== this.appUrl) {
       throw new ForbiddenException(NOT_THROUGH_THE_APP);
     }
-    if (OPEN_PATHS.has(request.path)) return true;
+    if (isOpenPath(request.path)) return true;
     // If the sign-in library fails instead of answering (a database that does not answer), the caller gets our
     // sentence, never the library's, and is not told they are signed out: their sign-in may be fine.
     const found = await this.signIn.api.getSession({ headers: fromNodeHeaders(request.headers), returnHeaders: true }).catch(() => {

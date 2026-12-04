@@ -23,6 +23,7 @@ const post = (account: PostSocialAccount | null, more: Partial<Post> = {}): Post
   url: null,
   problem: null,
   changed: false,
+  scheduledBy: null,
   ...more,
 });
 

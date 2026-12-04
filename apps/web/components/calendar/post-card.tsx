@@ -13,6 +13,7 @@ import { needsYou, rowNote } from '../../lib/social-accounts';
 import { useUndoFor } from '../../lib/undo-offers';
 import { moreName, NetworkMarks } from '../network-mark';
 import { NEEDS_YOU, StateBadge, STATE_DOT, STATE_FILL, STATE_WORDS, toneOf } from '../post-state';
+import { scheduledByLine } from '@/lib/assistants';
 import { useCalendarActions } from './calendar-actions';
 import { firstShown } from '../../lib/focus';
 import { dragSource, type DragControl } from './drag';
@@ -122,6 +123,8 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
           </span>
           <span className={`min-w-0 [overflow-wrap:break-word] ${long ? 'line-clamp-4' : 'line-clamp-3 text-xs'}`}>{words}</span>
         </span>
+        {/* Who scheduled it, when an AI assistant did: on a wide card; a narrow one says it to screen readers, and the open post shows it. */}
+        {scheduledByLine(rows) ? <span className={long ? 'truncate text-xs text-ink-secondary' : 'sr-only'}>{`${scheduledByLine(rows)}.`}</span> : null}
         {notes.map((note) => (
           <span key={note} className={`text-xs [overflow-wrap:anywhere] ${failed ? 'text-not-posted-foreground' : 'text-needs-you-foreground'}`}>
             {note}

@@ -897,6 +897,7 @@ function postOf(id: string, account: string | null, more: Partial<Post> = {}): P
     url: null,
     problem: null,
     changed: false,
+    scheduledBy: null,
     ...more,
   };
 }

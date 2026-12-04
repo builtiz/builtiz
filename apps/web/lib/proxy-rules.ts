@@ -114,6 +114,11 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   if (area === 'drafts' && rest.length === 1 && rest[0] === 'schedule-many') {
     return method === 'POST' ? { kind: 'forward', path: '/api/drafts/schedule-many', hasBody: true, search: 'none' } : DRAFT_NOT_FOUND;
   }
+  // The Undo in the email for an AI assistant's Post now: open without sign-in; the secret is in the body.
+  if (area === 'undo-links' && rest.length === 1) {
+    if (!UUID.test(rest[0]!)) return NOT_FOUND;
+    return method === 'POST' ? { kind: 'forward', path: `/api/undo-links/${rest[0]!.toLowerCase()}`, hasBody: true, search: 'none' } : NOT_FOUND;
+  }
   if (area === 'posts' && rest.length === 1 && rest[0] === 'cancel-many') {
     return method === 'POST' ? { kind: 'forward', path: '/api/posts/cancel-many', hasBody: true, search: 'none' } : POST_NOT_FOUND;
   }

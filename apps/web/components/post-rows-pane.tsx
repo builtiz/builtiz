@@ -15,6 +15,7 @@ import { needsYou } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
 import { NetworkIcon, NetworkMarks } from './network-mark';
 import { StateBadge } from './post-state';
+import { scheduledByLine } from '@/lib/assistants';
 
 /**
  * The post pane: one row per account (its network's mark, the account's name, its state in words, the reason in the
@@ -77,6 +78,7 @@ export function PostRowsPane({
         <p tabIndex={-1} data-rows-line className={`mx-auto flex w-full max-w-column flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 sm:px-8 ${wide}`}>
           <StateBadge state={posts[0]!.state} needsYou={needsYou(posts[0]!)} />
           <NetworkMarks posts={posts} max={4} named />
+          {scheduledByLine(posts) ? <span className="text-ink-secondary">{scheduledByLine(posts)}</span> : null}
         </p>
       </section>
     );
@@ -145,6 +147,7 @@ function Row({ row, post, zone, now, owner, busy, onTryAgain }: { row: AccountRo
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <AccountName network={row.network} name={row.name} />
         <StateBadge state={post.state} needsYou={needsYou(post)} />
+        {scheduledByLine([post]) ? <span>{scheduledByLine([post])}</span> : null}
         {/* The composer's fields show the first waiting post's time; a row shows its own only when it differs. */}
         {row.ownTime ? <span className="whitespace-nowrap">{whenWithCity(Date.parse(post.publishAt), zone, now)}</span> : null}
         {row.edited ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}

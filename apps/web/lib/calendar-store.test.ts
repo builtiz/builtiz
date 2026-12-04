@@ -32,6 +32,7 @@ const row = (id: string, hoursAhead: number, more: Partial<PostSummary> = {}): P
   url: null,
   problem: null,
   changed: false,
+  scheduledBy: null,
   ...more,
 });
 const flush = () => vi.advanceTimersByTimeAsync(0);

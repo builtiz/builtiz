@@ -10,6 +10,7 @@ import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
 import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.js';
 import { smtpMailer } from './sign-in/mailer.js';
+import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
 import { forgetSpentTokens, forgetUnallowedClients } from './assistants.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
@@ -75,6 +76,7 @@ async function main(): Promise<void> {
     const result = await checkPost(deps, postId);
     console.log(`[worker] check ${postId}: ${result}`);
   });
+  let lastPruned = 0;
   await queue.startSweeper(async () => {
     const result = await sweep(deps);
     await recordRun(db, 'sweep', SWEEP_SECONDS);
@@ -89,6 +91,14 @@ async function main(): Promise<void> {
     if (strays > 0) console.log(`[worker] assistant apps nobody allowed, removed: ${strays}`);
     const spent = await forgetSpentTokens(db);
     if (spent > 0) console.log(`[worker] spent assistant tokens removed: ${spent}`);
+    // Records of what assistants did, past what the daily limit and an activity list read, and ended Undo links.
+    // Once an hour: neither table has an index by time alone, and nothing waits on them.
+    if (Date.now() - lastPruned >= 3_600_000) {
+      lastPruned = Date.now();
+      const old = await forgetOldAssistantActions(db);
+      const ended = await forgetEndedUndoLinks(db);
+      if (old > 0 || ended > 0) console.log(`[worker] old assistant records removed: ${old}, ended undo links: ${ended}`);
+    }
     const reminded = (await remind?.()) ?? 0;
     if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);

@@ -5,7 +5,7 @@ import type { Http } from '@builtiz/connectors';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request as HttpRequest, Response as HttpResponse } from 'express';
-import { buildMcpServer, FREE_TOOLS } from './assistant-tools.js';
+import { buildMcpServer, FREE_TOOLS, POSTING_TOOLS, type ToolDeps } from './assistant-tools.js';
 import { liveAssistant, type LiveAssistant } from './assistants.js';
 import { CallLimit } from './call-limit.js';
 import { CLIENT_ADDRESS_HEADER } from './sign-in/auth.js';
@@ -73,6 +73,8 @@ export function createMcpRoutes(deps: {
   config: SignInConfig;
   /** How Builtiz reaches a Mastodon server for `find_mastodon_limit`. */
   http: Http;
+  /** What the tools that schedule or post need: the queue, the mailer for Post now's email, the networks' checks. */
+  posting: ToolDeps['posting'];
   /** Tests: smaller limits. */
   limits?: { assistantPerMinute?: number; freePerMinute?: number };
 }): McpRoutes {
@@ -91,7 +93,7 @@ export function createMcpRoutes(deps: {
     (context) => {
       const extra = context.authInfo?.extra as { assistant?: LiveAssistant; caller?: string } | undefined;
       const assistant = extra?.assistant;
-      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, caller: assistant ? `assistant:${assistant.id}` : (extra?.caller ?? ''), ...(assistant ? { assistant } : {}) });
+      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, posting: deps.posting, caller: assistant ? `assistant:${assistant.id}` : (extra?.caller ?? ''), ...(assistant ? { assistant } : {}) });
     },
     { legacy: 'stateless', maxRequestBodySize: BODY_LIMIT_BYTES },
   );
@@ -104,6 +106,9 @@ export function createMcpRoutes(deps: {
       const body = await request.text();
       if (!assistantCalls.take(`assistant:${assistant.id}`, messageCount(body))) return tooMany(body);
       const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
+      // Allowed to post in Settings after connecting with "Drafts only": the token's ceiling is lower than the row, so
+      // the host is asked to get the person's yes for more (a step-up). "Drafts only" itself is answered in words.
+      if (assistant.canPost && !scopes.includes('posts') && callsAny(body, POSTING_TOOLS)) return askForMore(config);
       return server.fetch(rebuilt(request, body), { authInfo: { token: '', clientId: claims.azp as string, scopes, extra: { assistant } satisfies { assistant: LiveAssistant } } });
     },
     { resource: config.mcpUrl, requiredScopes: ['drafts'] },
@@ -195,6 +200,31 @@ export function onlyFreeTools(body: string): boolean {
     if (method !== 'tools/call') return true;
     return typeof params?.name === 'string' && FREE_TOOLS.has(params.name);
   });
+}
+
+/** Whether the body calls one of `tools`, also inside a batch. */
+export function callsAny(body: string, tools: ReadonlySet<string>): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const messages = Array.isArray(parsed) ? parsed : [parsed];
+  return messages.some((message) => {
+    if (typeof message !== 'object' || message === null) return false;
+    const { method, params } = message as { method?: unknown; params?: { name?: unknown } };
+    return method === 'tools/call' && typeof params?.name === 'string' && tools.has(params.name);
+  });
+}
+
+/** The sentence when the person allowed posting after the assistant connected with "Drafts only". */
+export const ASK_FOR_MORE = 'This AI assistant needs the person\'s yes to schedule and post. Nothing was changed. Connect Builtiz again in your AI assistant to ask for it.';
+
+/** 403 with the challenge that asks the host to sign in again for the `posts` scope (MCP's step-up). */
+function askForMore(config: SignInConfig): Response {
+  const challenge = `Bearer error="insufficient_scope", scope="drafts posts", resource_metadata="${resourceMetadataUrl(config)}"`;
+  return new Response(JSON.stringify(rpcError(ASK_FOR_MORE)), { status: 403, headers: { 'content-type': 'application/json', 'www-authenticate': challenge } });
 }
 
 /**

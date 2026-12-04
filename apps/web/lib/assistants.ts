@@ -3,7 +3,7 @@
  * words (docs/architecture.md, "AI assistants"). Plain code with tests; the screens only show what this says.
  */
 
-import { isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
+import { ASSISTANT_POSTS_PER_DAY, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
@@ -65,11 +65,11 @@ export const CHOICES = [
 
 /**
  * The limits shown with "Schedule after you confirm in the chat", one whole sentence each (docs/ui-copy.md rule 15).
- * "Drafts only" shows one line instead (`DRAFTS_ONLY_LIMIT`). The cap and the accounts are enforced by the posting
- * tools, which come with them (pull request 3); until then nothing can post at all.
+ * "Drafts only" shows one line instead (`DRAFTS_ONLY_LIMIT`). The posting tools enforce each one
+ * (apps/api/src/assistant-posting.ts). The first is the promise (decided 4 Dec 2026).
  */
 export const POSTING_LIMITS = [
-  'It asks you in the chat before each post, and you can unschedule a post until it posts.',
+  'Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts.',
   "It can't post to a social account you didn't choose.",
   'It can post at most 10 times a day.',
 ] as const;
@@ -113,4 +113,29 @@ export function lastUsedLine(lastUsedAt: string | null, now: number, zone: strin
 /** The address people paste into an assistant: this app's own `/mcp`, or the address this copy is given. */
 export function serverAddress(origin: string, configured: string | undefined = process.env.NEXT_PUBLIC_MCP_URL): string {
   return configured?.trim() || `${origin}/mcp`;
+}
+
+/**
+ * "Scheduled by Claude": the AI assistant that scheduled a post, after the person's yes in the chat, or nothing when
+ * the person scheduled it. For a post on several accounts, the first that says one.
+ */
+export function scheduledByLine(posts: ReadonlyArray<{ scheduledBy: string | null }>): string | null {
+  const name = posts.find((post) => post.scheduledBy)?.scheduledBy;
+  return name ? `Scheduled by ${name}` : null;
+}
+
+/** Today's count, shared by every assistant of the account: "3 of 10 assistant posts today". */
+export function postsTodayLine(postsToday: number): string {
+  return `${Math.min(postsToday, ASSISTANT_POSTS_PER_DAY)} of ${ASSISTANT_POSTS_PER_DAY} assistant posts today`;
+}
+
+/**
+ * When social accounts it may post to were disconnected: reconnecting one gives the assistant back its permission
+ * there (decided 4 Dec 2026), so the row says so instead of letting the account vanish without a word.
+ */
+export function disconnectedLine(name: string, count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1
+    ? `1 social account ${name} may post to is disconnected. When you reconnect it, ${name} may post there again.`
+    : `${count} social accounts ${name} may post to are disconnected. When you reconnect one, ${name} may post there again.`;
 }

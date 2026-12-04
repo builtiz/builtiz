@@ -1,0 +1,508 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
+import { accounts, assistantActions, assistants, authOauthClients, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { and, eq, sql } from 'drizzle-orm';
+import request from 'supertest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, postNowEmail } from '../src/assistant-posting.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, type TestApp, type TestPerson } from './helpers.js';
+
+/**
+ * An AI assistant schedules, posts and unschedules after the person's yes in the chat (docs/architecture.md, "AI
+ * assistants"), called as an assistant's server calls them. Real Postgres; races are real races.
+ */
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+});
+beforeEach(async () => {
+  await forgetEveryone(handle);
+  await handle.db.execute(sql`truncate table ${authOauthClients} cascade`);
+  api = await testApp(handle, queue, { mcpLimits: { assistantPerMinute: 200, freePerMinute: 200 } });
+});
+afterEach(async () => {
+  await api?.close();
+});
+afterAll(async () => {
+  await queue.stop();
+  await handle.pool.end();
+});
+
+const REDIRECT = 'http://127.0.0.1:33418/callback';
+const server = () => request(api.app.getHttpServer());
+
+async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'mastodon' = 'bluesky'): Promise<string> {
+  const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network, networkAccountId: `id:${handleName}`, handle: handleName }).returning();
+  return row!.id;
+}
+
+/** Registers an app, allows it on the permission screen and exchanges the code, as an assistant's server does. */
+async function connect(person: TestPerson, options: { canPost?: boolean; socialAccountIds?: string[]; name?: string } = {}) {
+  const registered = await server()
+    .post('/api/auth/oauth2/register')
+    .send({ client_name: options.name ?? 'Claude', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })
+    .expect(201);
+  const clientId = registered.body.client_id as string;
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+  const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+  const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+  const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] }).expect(200);
+  const code = new URL(allowed.body.url as string).searchParams.get('code')!;
+  const tokens = await server()
+    .post('/api/auth/oauth2/token')
+    .type('form')
+    .send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL })
+    .expect(200);
+  const [row] = await handle.db.select({ id: assistants.id }).from(assistants).where(eq(assistants.clientId, clientId));
+  return { token: tokens.body.access_token as string, id: row!.id };
+}
+
+let nextId = 10;
+
+async function rpc(token: string, method: string, params: object = {}): Promise<{ status: number; message: Record<string, any>; headers: Record<string, string> }> {
+  const answer = await server()
+    .post('/mcp')
+    .set('accept', 'application/json, text/event-stream')
+    .set('content-type', 'application/json')
+    .set('authorization', `Bearer ${token}`)
+    .send({ jsonrpc: '2.0', id: nextId++, method, params });
+  const text = answer.text ?? '';
+  const data = text.split('\n').find((line) => line.startsWith('data: '));
+  const message = data ? JSON.parse(data.slice(6)) : text ? JSON.parse(text) : {};
+  return { status: answer.status, message, headers: answer.headers as Record<string, string> };
+}
+
+async function tool(token: string, name: string, args: object = {}) {
+  const { status, message } = await rpc(token, 'tools/call', { name, arguments: args });
+  expect(status).toBe(200);
+  const result = message.result as { content: Array<{ text: string }>; structuredContent?: Record<string, any>; isError?: boolean };
+  // The sentence; the data after it is `data`.
+  return { text: result.content[0]!.text.split('\n\n')[0]!, data: result.structuredContent ?? {}, isError: result.isError === true };
+}
+
+const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+/** A person with one social account and Claude allowed to post there, and a draft for it. */
+async function ready(options: { canPost?: boolean } = {}) {
+  const person = await api.person();
+  const social = await socialAccount(person);
+  const claude = await connect(person, { socialAccountIds: [social], ...(options.canPost !== undefined ? { canPost: options.canPost } : {}) });
+  const draft = await newDraft(claude.token, [social]);
+  return { person, social, claude, draft };
+}
+
+async function newDraft(token: string, socialAccountIds: string[], text = 'We shipped dark mode.') {
+  const made = await tool(token, 'create_draft', { text, socialAccountIds });
+  expect(made.isError, made.text).toBe(false);
+  return { id: made.data.draft.id as string, revision: made.data.draft.revision as number };
+}
+
+const livePosts = (draftId: string) => handle.db.select().from(posts).where(and(eq(posts.draftId, draftId), sql`${posts.status} <> 'canceled'`));
+
+describe('the tool list', () => {
+  it('lists the three posting tools with titles; schedule and post now are marked destructive; none says it is safe to repeat', async () => {
+    const { claude } = await ready();
+    const { message } = await rpc(claude.token, 'tools/list');
+    const tools = message.result.tools as Array<{ name: string; title?: string; annotations?: Record<string, unknown> }>;
+    const byName = new Map(tools.map((one) => [one.name, one]));
+    for (const name of ['schedule_post', 'post_now', 'unschedule_post']) {
+      expect(byName.get(name)?.title, name).toBeTruthy();
+      expect(byName.get(name)?.annotations?.idempotentHint, name).toBeUndefined();
+      expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(false);
+    }
+    expect(byName.get('schedule_post')?.annotations?.destructiveHint).toBe(true);
+    expect(byName.get('post_now')?.annotations?.destructiveHint).toBe(true);
+  });
+});
+
+describe('schedule_post', () => {
+  it('schedules on an allowed social account, marks the post as Claude\'s, and records it', async () => {
+    const { person, claude, draft } = await ready();
+    const at = inHours(3);
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: at });
+    expect(done.isError, done.text).toBe(false);
+    expect(done.text).toMatch(/^Scheduled for .+ \(universal time\) on @ada\.test on Bluesky\. The person can unschedule it in Builtiz until then\.$/);
+    const written = await livePosts(draft.id);
+    expect(written).toHaveLength(1);
+    expect(written[0]!.assistantId).toBe(claude.id);
+    expect(written[0]!.publishAt.toISOString()).toBe(new Date(at).toISOString());
+    const actions = await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'));
+    expect(actions.map((one) => one.outcome)).toEqual(['scheduled']);
+    // The person sees who scheduled it, in the lists and the open post.
+    const list = await person.agent.get('/api/posts?view=scheduled').expect(200);
+    expect(list.body.posts[0].scheduledBy).toBe('Claude');
+    const one = await person.agent.get(`/api/posts/${written[0]!.id}`).expect(200);
+    expect(one.body.scheduledBy).toBe('Claude');
+  });
+
+  it('a post the person schedules says nobody scheduled it', async () => {
+    const person = await api.person();
+    const social = await socialAccount(person);
+    const made = await person.agent.post('/api/drafts').send({ text: 'By hand.' }).expect(201);
+    await person.agent.post(`/api/drafts/${made.body.id}/schedule`).send({ revision: made.body.revision, publishAt: inHours(2), socialAccountIds: [social] }).expect(201);
+    const list = await person.agent.get('/api/posts?view=scheduled').expect(200);
+    expect(list.body.posts[0].scheduledBy).toBeNull();
+  });
+
+  it('the same call twice makes one post and answers the same', async () => {
+    const { claude, draft } = await ready();
+    const args = { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) };
+    const [first, second] = await Promise.all([tool(claude.token, 'schedule_post', args), tool(claude.token, 'schedule_post', args)]);
+    expect(first.isError).toBe(false);
+    expect(second).toEqual(first);
+    expect(await livePosts(draft.id)).toHaveLength(1);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.outcome, 'scheduled'))).toHaveLength(1);
+  });
+
+  it('post_now after schedule_post on the same draft is refused in words, and sends no email', async () => {
+    const { person, claude, draft } = await ready();
+    await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    const now = await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    expect(now.isError).toBe(true);
+    expect(now.text).toMatch(/^This draft is already scheduled for .+ on @ada\.test on Bluesky\. Nothing else was posted\./);
+    expect(await livePosts(draft.id)).toHaveLength(1);
+    expect(api.mailer.sent.filter((mail) => mail.to === person.email && mail.subject.includes('will post'))).toHaveLength(0);
+  });
+
+  it('two assistants scheduling one draft at once make one post', async () => {
+    const person = await api.person();
+    const social = await socialAccount(person);
+    const claude = await connect(person, { socialAccountIds: [social] });
+    const codex = await connect(person, { socialAccountIds: [social], name: 'Codex' });
+    const draft = await newDraft(claude.token, [social]);
+    const results = await Promise.all([
+      tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) }),
+      tool(codex.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(4) }),
+    ]);
+    expect(results.filter((one) => !one.isError)).toHaveLength(1);
+    expect(results.find((one) => one.isError)?.text).toMatch(/^This draft is already scheduled for/);
+    expect(await livePosts(draft.id)).toHaveLength(1);
+    expect(await assistantPostsToday(handle.db, person.accountId)).toBe(1);
+  });
+
+  it('refuses a social account the person did not allow, naming it, and writes nothing', async () => {
+    const person = await api.person();
+    const allowed = await socialAccount(person, 'ada.test');
+    const other = await socialAccount(person, 'ada', 'mastodon');
+    const claude = await connect(person, { socialAccountIds: [allowed] });
+    const draft = await newDraft(claude.token, [allowed, other]);
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(done.isError).toBe(true);
+    expect(done.text).toBe(`Claude may not post to @ada on Mastodon. Nothing was scheduled. The person can allow it in Builtiz, in Settings, under AI assistants: ${api.config.appUrl}/settings#ai-assistants`);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+  });
+
+  it('refuses another account\'s social account as not connected, without naming it', async () => {
+    const { claude, draft } = await ready();
+    const stranger = await api.person();
+    const theirs = await socialAccount(stranger, 'someone.else');
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3), socialAccountIds: [theirs] });
+    expect(done.isError).toBe(true);
+    expect(done.text).toBe('That social account is not connected. Nothing was scheduled. Read them with list_social_accounts.');
+  });
+
+  it('a draft with no social account is refused; the test network is never chosen for it', async () => {
+    const person = await api.person();
+    const social = await socialAccount(person);
+    const claude = await connect(person, { socialAccountIds: [social] });
+    const draft = await newDraft(claude.token, []);
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(done.isError).toBe(true);
+    expect(done.text).toBe('This draft has no social account to post to. Nothing was scheduled. Send `socialAccountIds` from list_social_accounts.');
+    expect(await livePosts(draft.id)).toHaveLength(0);
+  });
+
+  it('"Drafts only" is answered in words', async () => {
+    const { claude, draft } = await ready({ canPost: false });
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(done.isError).toBe(true);
+    expect(done.text).toBe(`Claude can only write drafts. Nothing was scheduled. The person can schedule the draft in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
+    const unschedule = await tool(claude.token, 'unschedule_post', { id: draft.id });
+    expect(unschedule.text).toMatch(/^Claude can only write drafts, so it can't unschedule posts\. Nothing was changed\./);
+  });
+
+  it('allowed to post in Settings after connecting with "Drafts only": the host is asked for the person\'s yes (step-up)', async () => {
+    const { person, claude, draft } = await ready({ canPost: false });
+    await person.agent.patch(`/api/assistants/${claude.id}`).send({ canPost: true }).expect(200);
+    const answer = await rpc(claude.token, 'tools/call', { name: 'schedule_post', arguments: { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) } });
+    expect(answer.status).toBe(403);
+    expect(answer.headers['www-authenticate']).toContain('error="insufficient_scope"');
+    expect(answer.headers['www-authenticate']).toContain('scope="drafts posts"');
+    // Reading still works with the token it has.
+    expect((await tool(claude.token, 'list_drafts')).isError).toBe(false);
+  });
+
+  it('a time less than 5 minutes away is refused, pointing to post_now', async () => {
+    const { claude, draft } = await ready();
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 3 * 60_000).toISOString() });
+    expect(done.isError).toBe(true);
+    expect(done.text).toMatch(/^That time is less than 5 minutes away\. Nothing was scheduled\. Send a later `publishAt`, or use post_now\./);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+  });
+
+  it('a draft changed after the assistant read it is refused', async () => {
+    const { claude, draft } = await ready();
+    await tool(claude.token, 'update_draft', { id: draft.id, revision: draft.revision, text: 'Newer words.' });
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(done.isError).toBe(true);
+    expect(done.text).toMatch(/^This draft changed after you read it\. Nothing was scheduled\./);
+  });
+
+  it('a social account that needs reconnecting takes the post on hold, and the answer says so', async () => {
+    const { social, claude, draft } = await ready();
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, social));
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(done.isError, done.text).toBe(false);
+    expect(done.text).toBe(`Bluesky needs reconnecting. The post is saved and will post once the person reconnects: ${api.config.appUrl}/social-accounts`);
+    expect((await livePosts(draft.id))[0]!.status).toBe('on_hold');
+  });
+});
+
+describe('the daily limit', () => {
+  async function fill(person: TestPerson, assistantId: string, n: number, at = sql`now()`) {
+    for (let i = 0; i < n; i += 1) {
+      await handle.db.insert(assistantActions).values({ accountId: person.accountId, assistantId, tool: 'schedule_post', requestHash: `fill-${i}-${Math.random()}`, outcome: 'scheduled', answer: {}, createdAt: at as never });
+    }
+  }
+
+  it(`refuses the ${ASSISTANT_POSTS_PER_DAY + 1}th post of the day, across all assistants`, async () => {
+    const { person, claude, draft } = await ready();
+    await fill(person, claude.id, ASSISTANT_POSTS_PER_DAY);
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(done.isError).toBe(true);
+    expect(done.text).toBe(`Your AI assistants have scheduled 10 posts today, the most Builtiz allows in one day. Nothing was scheduled. The person can schedule it in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+    // The person's own Schedule is never limited.
+    await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inHours(3), socialAccountIds: [(await handle.db.select().from(socialAccounts))[0]!.id] }).expect(201);
+  });
+
+  it('two assistants sending the 10th post at the same moment, on two drafts: one is scheduled, one refused', async () => {
+    const person = await api.person();
+    const social = await socialAccount(person);
+    const claude = await connect(person, { socialAccountIds: [social] });
+    const codex = await connect(person, { socialAccountIds: [social], name: 'Codex' });
+    const one = await newDraft(claude.token, [social], 'One.');
+    const two = await newDraft(codex.token, [social], 'Two.');
+    await fill(person, claude.id, ASSISTANT_POSTS_PER_DAY - 1);
+    const results = await Promise.all([
+      tool(claude.token, 'schedule_post', { draftId: one.id, revision: one.revision, publishAt: inHours(3) }),
+      tool(codex.token, 'post_now', { draftId: two.id, revision: two.revision }),
+    ]);
+    expect(results.filter((result) => !result.isError)).toHaveLength(1);
+    expect(results.find((result) => result.isError)?.text).toMatch(/^Your AI assistants have scheduled 10 posts today/);
+    expect(await assistantPostsToday(handle.db, person.accountId)).toBe(ASSISTANT_POSTS_PER_DAY);
+    const written = await handle.db.select().from(posts).where(eq(posts.accountId, person.accountId));
+    expect(written).toHaveLength(1);
+  });
+
+  it('one post to two social accounts counts as 1', async () => {
+    const person = await api.person();
+    const a = await socialAccount(person, 'ada.test');
+    const b = await socialAccount(person, 'ada', 'mastodon');
+    const claude = await connect(person, { socialAccountIds: [a, b] });
+    const draft = await newDraft(claude.token, [a, b]);
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    expect(done.isError, done.text).toBe(false);
+    expect(done.text).toContain('on @ada.test on Bluesky and @ada on Mastodon.');
+    expect(await livePosts(draft.id)).toHaveLength(2);
+    expect(await assistantPostsToday(handle.db, person.accountId)).toBe(1);
+    const settings = await person.agent.get('/api/assistants').expect(200);
+    expect(settings.body[0].postsToday).toBe(1);
+  });
+
+  describe('the day is the account\'s own, by a fixed now', () => {
+    async function at(zone: string | null, records: string[], now: string) {
+      const person = await api.person();
+      const social = await socialAccount(person);
+      const claude = await connect(person, { socialAccountIds: [social] });
+      await handle.db.update(accounts).set({ timeZone: zone }).where(eq(accounts.id, person.accountId));
+      for (const moment of records) await fill(person, claude.id, 1, sql`${moment}::timestamptz`);
+      return assistantPostsToday(handle.db, person.accountId, new Date(now));
+    }
+
+    it('a post at 23:59:59 yesterday does not count; one at 00:00:00 today does (Los Angeles)', async () => {
+      // 8 Dec 2026, Los Angeles is UTC-8: its midnight is 08:00 UTC.
+      expect(await at('America/Los_Angeles', ['2026-12-08T07:59:59.999Z', '2026-12-08T08:00:00.000Z'], '2026-12-08T12:00:00Z')).toBe(1);
+      // Half a second before that midnight, the post at 23:59:59 counts; at midnight a new day starts at 0.
+      expect(await at('America/Los_Angeles', ['2026-12-08T07:59:59.000Z'], '2026-12-08T07:59:59.500Z')).toBe(1);
+      expect(await at('America/Los_Angeles', ['2026-12-08T07:59:59.000Z'], '2026-12-08T08:00:00.000Z')).toBe(0);
+    });
+
+    it('with no time zone yet, the day is UTC\'s', async () => {
+      expect(await at(null, ['2026-12-07T23:59:59Z', '2026-12-08T00:00:00Z'], '2026-12-08T10:00:00Z')).toBe(1);
+    });
+
+    it('on the day the clocks go forward (23 hours) and back (25 hours)', async () => {
+      // 8 Mar 2026: Los Angeles midnight is 08:00 UTC (still PST); the day ends at 07:00 UTC on 9 Mar (PDT).
+      expect(await at('America/Los_Angeles', ['2026-03-08T08:00:00Z', '2026-03-09T06:59:59Z'], '2026-03-09T06:59:59.500Z')).toBe(2);
+      expect(await at('America/Los_Angeles', ['2026-03-08T08:00:00Z'], '2026-03-09T07:00:00Z')).toBe(0);
+      // 1 Nov 2026: midnight is 07:00 UTC (PDT); the day ends at 08:00 UTC on 2 Nov (PST).
+      expect(await at('America/Los_Angeles', ['2026-11-01T07:00:00Z', '2026-11-02T07:59:59Z'], '2026-11-02T07:59:59.500Z')).toBe(2);
+      expect(await at('America/Los_Angeles', ['2026-11-01T07:00:00Z'], '2026-11-02T08:00:00Z')).toBe(0);
+    });
+
+    it('a zone east of UTC: Kolkata\'s midnight is 18:30 UTC the day before', async () => {
+      expect(await at('Asia/Kolkata', ['2026-12-07T18:29:59Z', '2026-12-07T18:30:00Z'], '2026-12-08T03:00:00Z')).toBe(1);
+    });
+  });
+});
+
+describe('post_now', () => {
+  it('waits 5 minutes by the database clock, emails the person an Undo at once, and the Undo works without sign-in, once', async () => {
+    const { person, claude, draft } = await ready();
+    const done = await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    expect(done.isError, done.text).toBe(false);
+    expect(done.text).toMatch(/^Builtiz will post this on @ada\.test on Bluesky at .+ \(universal time\)\. Builtiz emailed the person a link to undo it until then\.$/);
+    const [post] = await livePosts(draft.id);
+    const [{ wait }] = (await handle.db.execute(sql`select extract(epoch from (${post!.publishAt.toISOString()}::timestamptz - clock_timestamp()))::float as wait`)).rows as Array<{ wait: number }>;
+    expect(wait).toBeGreaterThan(290);
+    expect(wait).toBeLessThanOrEqual(300);
+    expect(post!.assistantId).toBe(claude.id);
+    const actions = await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'post_now'));
+    expect(actions.map((one) => one.outcome)).toEqual(['posting_soon']);
+
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant will post for you in 5 minutes');
+    expect(mail).toBeDefined();
+    expect(mail!.text).toContain('Assistant: Claude');
+    expect(mail!.text).toContain('We shipped dark mode.');
+    const link = mail!.text.match(/https?:\/\/\S+\/undo\/(\S+)#(\S+)/)!;
+    const [, id, token] = link;
+    // The secret is kept only as its hash.
+    const [stored] = await handle.db.select().from(undoLinks).where(eq(undoLinks.id, id!));
+    expect(stored!.tokenHash).not.toContain(token!);
+    expect(stored!.postIds).toEqual([post!.id]);
+
+    // A wrong secret does nothing.
+    const wrong = await api.browser().post(`/api/undo-links/${id}`).set('x-builtiz-client', 'web').send({ token: 'x'.repeat(43) }).expect(200);
+    expect(wrong.body).toEqual({ outcome: 'unknown', moved: 0, kept: 0 });
+    // With no cookie at all, from the web app.
+    const undone = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
+    expect(undone.body).toEqual({ outcome: 'undone', moved: 1, kept: 0 });
+    expect(await livePosts(draft.id)).toHaveLength(0);
+    const again = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
+    expect(again.body).toEqual({ outcome: 'used', moved: 0, kept: 0 });
+
+    // The host sending the same post_now again within 10 minutes does not post it again.
+    const repeat = await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    expect(repeat.isError).toBe(true);
+    expect(repeat.text).toBe('The person moved this post back to drafts after you posted it. Nothing was posted. Ask the person before you try again.');
+    expect(await livePosts(draft.id)).toHaveLength(0);
+  });
+
+  it('a link from another site is refused (the browser names where the press came from)', async () => {
+    const { claude, draft } = await ready();
+    await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    const [row] = await handle.db.select().from(undoLinks);
+    await server().post(`/api/undo-links/${row!.id}`).set('origin', 'https://elsewhere.example').send({ token: 'whatever-token-123456789' }).expect(403);
+  });
+
+  it('two presses at the same moment make one Undo', async () => {
+    const { person, claude, draft } = await ready();
+    await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject.includes('will post'))!;
+    const [, id, token] = mail.text.match(/\/undo\/(\S+)#(\S+)/)!;
+    const answers = await Promise.all([api.browser().post(`/api/undo-links/${id}`).send({ token }), api.browser().post(`/api/undo-links/${id}`).send({ token })]);
+    expect(answers.map((one) => one.body.outcome).sort()).toEqual(['undone', 'used']);
+  });
+
+  it('Undo after the claim started keeps the post and says so; an ended link says it ended', async () => {
+    const { person, claude, draft } = await ready();
+    await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject.includes('will post'))!;
+    const [, id, token] = mail.text.match(/\/undo\/(\S+)#(\S+)/)!;
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.draftId, draft.id));
+    const late = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
+    expect(late.body).toEqual({ outcome: 'too_late', moved: 0, kept: 1 });
+    expect((await livePosts(draft.id))[0]!.status).toBe('publishing');
+
+    const other = await newDraft(claude.token, [(await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, person.accountId)))[0]!.id], 'Second.');
+    await tool(claude.token, 'post_now', { draftId: other.id, revision: other.revision });
+    const second = api.mailer.sent.filter((one) => one.to === person.email && one.subject.includes('will post')).at(-1)!;
+    const [, id2, token2] = second.text.match(/\/undo\/(\S+)#(\S+)/)!;
+    await handle.db.update(undoLinks).set({ expiresAt: sql`now() - interval '1 second'` }).where(eq(undoLinks.id, id2!));
+    const ended = await api.browser().post(`/api/undo-links/${id2}`).send({ token: token2 }).expect(200);
+    expect(ended.body).toEqual({ outcome: 'ended', moved: 0, kept: 0 });
+  });
+
+  it('a mail that fails is logged and the post still waits its 5 minutes', async () => {
+    const { claude, draft } = await ready();
+    const send = api.mailer.send;
+    api.mailer.send = async () => {
+      throw new Error('smtp down');
+    };
+    try {
+      const done = await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+      expect(done.isError, done.text).toBe(false);
+      expect((await livePosts(draft.id))[0]!.status).toBe('scheduled');
+    } finally {
+      api.mailer.send = send;
+    }
+  });
+
+  it('the email keeps outside words off the subject line', () => {
+    const mail = postNowEmail({
+      to: 'a@example.com',
+      assistant: 'Claude',
+      posts: [{ id: 'p', draftId: 'd', title: '', text: 'Hi', state: 'scheduled', publishAt: '2026-12-08T22:08:00Z', postedAt: null, network: 'bluesky', socialAccount: { id: 's', network: 'bluesky', handle: 'ada.test', name: '', state: 'connected' }, url: null, problem: null, changed: false, scheduledBy: 'Claude' }],
+      timeZone: 'America/Los_Angeles',
+      undoLink: 'https://app.example/undo/x#y',
+    });
+    expect(mail.subject).toBe('An AI assistant will post for you in 5 minutes');
+    expect(mail.text).toContain('Builtiz will post it at 2:08 PM (Los Angeles time) on @ada.test on Bluesky.');
+  });
+});
+
+describe('unschedule_post', () => {
+  it('moves a waiting post on an allowed account back to drafts, and records it', async () => {
+    const { claude, draft } = await ready();
+    await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    const [post] = await livePosts(draft.id);
+    const done = await tool(claude.token, 'unschedule_post', { id: post!.id });
+    expect(done.isError, done.text).toBe(false);
+    expect(done.text).toBe(`Unscheduled the post on @ada.test on Bluesky. Nothing will post there. Its draft is in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+    const actions = await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'unschedule_post'));
+    expect(actions.map((one) => one.outcome)).toEqual(['unscheduled']);
+    // A second time: already moved.
+    expect((await tool(claude.token, 'unschedule_post', { id: post!.id })).text).toMatch(/^Builtiz couldn't find this post/);
+  });
+
+  it('refuses a post on an account it may not post to, and one that is posting', async () => {
+    const person = await api.person();
+    const allowed = await socialAccount(person, 'ada.test');
+    const other = await socialAccount(person, 'ada', 'mastodon');
+    const claude = await connect(person, { socialAccountIds: [allowed] });
+    const made = await person.agent.post('/api/drafts').send({ text: 'Mine.' }).expect(201);
+    await person.agent.post(`/api/drafts/${made.body.id}/schedule`).send({ revision: made.body.revision, publishAt: inHours(2), socialAccountIds: [other, allowed] }).expect(201);
+    const all = await livePosts(made.body.id);
+    const onOther = all.find((post) => post.socialAccountId === other)!;
+    const onAllowed = all.find((post) => post.socialAccountId === allowed)!;
+    const barred = await tool(claude.token, 'unschedule_post', { id: onOther.id });
+    expect(barred.text).toMatch(/^Claude may not change posts on @ada on Mastodon\. Nothing was changed\./);
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, onAllowed.id));
+    const late = await tool(claude.token, 'unschedule_post', { id: onAllowed.id });
+    expect(late.text).toBe('Builtiz is posting this now. Nothing was changed.');
+    expect(await livePosts(made.body.id)).toHaveLength(2);
+  });
+});
+
+describe('the sweep', () => {
+  it('forgets records past 90 days and Undo links a week past their end, and keeps the rest', async () => {
+    const { person, claude, draft } = await ready();
+    await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    await handle.db.insert(assistantActions).values({ accountId: person.accountId, assistantId: claude.id, tool: 'schedule_post', requestHash: 'old', outcome: 'scheduled', answer: {}, createdAt: sql`now() - interval '91 days'` as never });
+    expect(await forgetOldAssistantActions(handle.db)).toBe(1);
+    expect(await forgetEndedUndoLinks(handle.db)).toBe(0);
+    await handle.db.update(undoLinks).set({ expiresAt: sql`now() - interval '8 days'` });
+    expect(await forgetEndedUndoLinks(handle.db)).toBe(1);
+    expect((await handle.db.select().from(assistantActions)).length).toBeGreaterThan(0);
+  });
+});

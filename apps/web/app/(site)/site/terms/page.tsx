@@ -6,7 +6,7 @@ import { pageMetadata } from '@/lib/site-seo';
 /**
  * The terms of service (builtiz.com/terms), drafted 26 Nov 2026 under the 25 Nov decisions: no personal name, the
  * governing law (its section is the only place the country is named), and Paddle's reseller lines only once
- * plans can be paid for (`FEATURES.billing`). If Paddle's review asks for the legal name, it comes from a server
+ * plans can be paid for (`FEATURES.billing`). The AI assistants section came with posting from the chat (4 Dec 2026). If Paddle's review asks for the legal name, it comes from a server
  * setting, never from the repo.
  */
 export const metadata: Metadata = pageMetadata('/terms');
@@ -49,7 +49,28 @@ export default function TermsPage() {
           <P>
             You let Builtiz store your words, show them to you, and post them on the networks you choose. Builtiz does this only to run the service for you.
           </P>
-          <P>Builtiz posts only what you schedule, or what you post with Post now. You are responsible for what you post.</P>
+          <P>Builtiz posts only what you schedule or post now, and what your AI assistant posts after your yes. You are responsible for what you post.</P>
+        </>
+      ),
+    },
+    {
+      id: 'assistants',
+      title: 'AI assistants',
+      body: (
+        <>
+          <P>
+            You can connect an AI assistant to your account. It acts for you, so you are responsible for what it does in Builtiz, as for anything you do
+            there.
+          </P>
+          <P>
+            An assistant may post only if you allowed it to, and only to the social accounts you chose for it. It posts only after you say yes in the
+            chat. Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts.
+          </P>
+          <P>Your AI assistants together may schedule or post at most 10 posts a day. What you schedule yourself has no such limit.</P>
+          <P>
+            You can disconnect an assistant at any time in Settings, under AI assistants. Builtiz may disconnect one that breaks these terms or makes
+            Builtiz slow for others, and tells you why.
+          </P>
         </>
       ),
     },
@@ -159,12 +180,12 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of service"
-      effective="2026-11-26"
+      effective="2026-12-04"
       summary={{
         title: 'In short',
         body: (
           <List>
-          <li>Your words are yours. Builtiz posts only what you schedule or post now.</li>
+          <li>Your words are yours. Builtiz posts only what you schedule or post now, or what an AI assistant posts after your yes.</li>
           <li>Follow the law and each network's rules.</li>
           <li>You can delete your account at any time.</li>
           </List>

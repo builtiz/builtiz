@@ -45,6 +45,7 @@ const row = (draftId: string, accountId: string, at: string, state: PostSummary[
   url: null,
   problem: null,
   changed: false,
+  scheduledBy: null,
 });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 

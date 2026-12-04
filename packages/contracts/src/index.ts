@@ -102,6 +102,10 @@ export const SCHEDULE_LATEST_DAYS = 366;
 export const UNDO_SECONDS = 30;
 /** Post now: the post is posted this many seconds after the press, and Undo works until then. */
 export const POST_NOW_SECONDS = 15;
+/** Post now from an AI assistant waits this long, and Builtiz emails the person an Undo at once. */
+export const ASSISTANT_POST_NOW_MINUTES = 5;
+/** The most posts AI assistants may schedule or post in one calendar day of the account, all assistants together. */
+export const ASSISTANT_POSTS_PER_DAY = 10;
 
 /**
  * Where a post is, in the words people see (docs/ui-copy.md): Scheduled, Posting now, Posted, Checking, Failed.
@@ -131,6 +135,8 @@ export interface Post {
   problem: PostProblem | null;
   /** True when the draft's words differ from the post's: the person has changes they have not approved yet. */
   changed: boolean;
+  /** The name of the AI assistant that scheduled it ("Scheduled by Claude"), or null when the person did. */
+  scheduledBy: string | null;
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
@@ -278,6 +284,8 @@ export interface PostSummary {
   url: string | null;
   problem: PostProblem | null;
   changed: boolean;
+  /** The name of the AI assistant that scheduled it, or null when the person did. */
+  scheduledBy: string | null;
 }
 
 /** `scheduled`: every post not posted yet, soonest first (Scheduled, Posting now, Checking, Failed). `posted`: posted, newest first. */
@@ -401,7 +409,8 @@ export function isPost(value: unknown): value is Post {
     isText(value.publishAt) &&
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
-    typeof value.changed === 'boolean'
+    typeof value.changed === 'boolean' &&
+    (value.scheduledBy === null || isText(value.scheduledBy))
   );
 }
 
@@ -416,7 +425,8 @@ export function isPostSummary(value: unknown): value is PostSummary {
     isText(value.publishAt) &&
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
-    typeof value.changed === 'boolean'
+    typeof value.changed === 'boolean' &&
+    (value.scheduledBy === null || isText(value.scheduledBy))
   );
 }
 
@@ -648,6 +658,10 @@ export interface Assistant {
   connectedAt: string;
   /** When it last used Builtiz, to within an hour, or null if it has not yet. */
   lastUsedAt: string | null;
+  /** How many posts the account's AI assistants, all of them, scheduled or posted today (of `ASSISTANT_POSTS_PER_DAY`). */
+  postsToday: number;
+  /** Social accounts it may post to that are disconnected now: reconnecting one lets it post there again. */
+  disconnectedSocialAccounts: number;
 }
 
 export function isAssistant(value: unknown): value is Assistant {
@@ -660,7 +674,9 @@ export function isAssistant(value: unknown): value is Assistant {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     isText(value.connectedAt) &&
-    (value.lastUsedAt === null || isText(value.lastUsedAt))
+    (value.lastUsedAt === null || isText(value.lastUsedAt)) &&
+    typeof value.postsToday === 'number' &&
+    typeof value.disconnectedSocialAccounts === 'number'
   );
 }
 
@@ -780,4 +796,26 @@ export function isCanceledMany(value: unknown): value is CanceledMany {
     Array.isArray(value.kept) &&
     value.kept.every((one) => isRecord(one) && isText(one.id) && isText(one.reason))
   );
+}
+
+// ---- The Undo in the email for an AI assistant's Post now (4 Dec 2026) ----
+
+/**
+ * What pressing Undo from the email did. `undone`: every post was moved back to drafts. `partly`: some had started
+ * posting or posted (`kept`). `too_late`: none could be moved. `used`: the link was pressed before. `ended`: its
+ * time is over. `unknown`: no such link, or the secret does not match.
+ */
+export const UNDO_LINK_OUTCOMES = ['undone', 'partly', 'too_late', 'used', 'ended', 'unknown'] as const;
+export type UndoLinkOutcome = (typeof UNDO_LINK_OUTCOMES)[number];
+
+export interface UndoLinkAnswer {
+  outcome: UndoLinkOutcome;
+  /** Posts moved back to drafts by this press. */
+  moved: number;
+  /** Posts that had started posting or posted, so they stayed. */
+  kept: number;
+}
+
+export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
+  return isRecord(value) && (UNDO_LINK_OUTCOMES as readonly unknown[]).includes(value.outcome) && typeof value.moved === 'number' && typeof value.kept === 'number';
 }
