@@ -92,6 +92,7 @@ import { EmptyState } from './empty-state';
 import { Notice } from './notice';
 import { CheckDialog, ScheduleBar, SettledBar } from './schedule-bar';
 import { Badge } from '@/components/ui/badge';
+import { scheduledByLine } from '../lib/assistants';
 import { backOfferedAt, CANCELED, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey } from '../lib/schedule-bar';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
@@ -1690,6 +1691,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           anotherRef={anotherRef}
           keyOffered={backOffered}
           fresh={pressedHere}
+          scheduledBy={scheduledByLine(posts)}
         />
       ) : pane.mode === 'schedule' || pane.mode === 'update' ? (
         <ScheduleBar

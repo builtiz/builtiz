@@ -343,6 +343,7 @@ export function SettledBar({
   anotherRef,
   keyOffered,
   fresh,
+  scheduledBy = null,
 }: {
   settled: Settled;
   zone: string;
@@ -357,6 +358,8 @@ export function SettledBar({
   keyOffered: boolean;
   /** True right after this pane's own press: "Write another" is the blue button then. */
   fresh: boolean;
+  /** "Scheduled by Claude" when an AI assistant scheduled it (lib/assistants.ts `scheduledByLine`). */
+  scheduledBy?: string | null;
 }) {
   // Each second while it counts down; else as the rest of the screen.
   const now = useNow(settled.kind === 'posting' ? 1000 : 30_000);
@@ -409,6 +412,12 @@ export function SettledBar({
             </span>
             <span className="hidden min-w-0 items-center gap-2 text-xs text-muted-foreground @min-compose-split/compose:flex">
               {words.sub ? <span className="truncate">{words.sub}</span> : null}
+              {scheduledBy ? (
+                <>
+                  {words.sub ? <span aria-hidden="true">·</span> : null}
+                  <span className="truncate">{scheduledBy}</span>
+                </>
+              ) : null}
               {retime ? (
                 <>
                   <span aria-hidden="true">·</span>
