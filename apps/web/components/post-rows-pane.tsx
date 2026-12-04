@@ -15,7 +15,7 @@ import { needsYou } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
 import { NetworkIcon, NetworkMarks } from './network-mark';
 import { StateBadge } from './post-state';
-import { scheduledByLine } from '@/lib/assistants';
+import { scheduledByAlike, scheduledByLine } from '@/lib/assistants';
 
 /**
  * The post pane: one row per account (its network's mark, the account's name, its state in words, the reason in the
@@ -93,10 +93,10 @@ export function PostRowsPane({
         </p>
       ) : null}
       {/* Who scheduled it, once for the whole post. */}
-      {scheduledByLine(posts) ? <p className="max-w-full truncate pt-2.5 text-ink-secondary">{scheduledByLine(posts)}</p> : null}
+      {scheduledByAlike(posts) && scheduledByLine(posts) ? <p className="max-w-full truncate pt-2.5 text-ink-secondary">{scheduledByLine(posts)}</p> : null}
       <ul className="flex flex-col">
         {rows.map((row) => (
-          <Row key={row.id} row={row} post={posts.find((post) => post.id === row.id)!} zone={zone} now={now} owner={owner} busy={busy !== null && busy === posts.find((post) => post.id === row.id)?.socialAccount?.id} onTryAgain={onTryAgain} />
+          <Row key={row.id} row={row} post={posts.find((post) => post.id === row.id)!} byHere={!scheduledByAlike(posts)} zone={zone} now={now} owner={owner} busy={busy !== null && busy === posts.find((post) => post.id === row.id)?.socialAccount?.id} onTryAgain={onTryAgain} />
         ))}
         {addable.map((account) => {
           const add = addRow(posts, account.network, now);
@@ -127,7 +127,7 @@ function AccountName({ network, name }: { network: Post['network']; name: string
   );
 }
 
-function Row({ row, post, zone, now, owner, busy, onTryAgain }: { row: AccountRow; post: Post; zone: string; now: number; owner: string | null; busy: boolean; onTryAgain: (post: Post) => void }) {
+function Row({ row, post, byHere, zone, now, owner, busy, onTryAgain }: { row: AccountRow; post: Post; byHere: boolean; zone: string; now: number; owner: string | null; busy: boolean; onTryAgain: (post: Post) => void }) {
   const [settling, setSettling] = useState(false);
   const going = useLeaving() && signsInOnItsPage(post.network);
   const rowRef = useRef<HTMLLIElement>(null);
@@ -149,6 +149,8 @@ function Row({ row, post, zone, now, owner, busy, onTryAgain }: { row: AccountRo
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <AccountName network={row.network} name={row.name} />
         <StateBadge state={post.state} needsYou={needsYou(post)} />
+        {/* Who scheduled this account's post, when the post's accounts differ (the person one, an assistant another). */}
+        {byHere && scheduledByLine([post]) ? <span className="max-w-full truncate">{scheduledByLine([post])}</span> : null}
         {/* The composer's fields show the first waiting post's time; a row shows its own only when it differs. */}
         {row.ownTime ? <span className="whitespace-nowrap">{whenWithCity(Date.parse(post.publishAt), zone, now)}</span> : null}
         {row.edited ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}

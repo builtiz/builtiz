@@ -37,5 +37,7 @@ describe('the Undo link', () => {
     // Never "posted" for what could not be stopped: it may still be posting, on hold or failed.
     expect(undoWords({ kind: 'answered', answer: { outcome: 'partly', moved: 1, kept: 2 } }).words).toBe('Builtiz stopped this post on 1 social account. On 2 social accounts it had already started, so Builtiz could not stop it there. Open Builtiz to see where it posted.');
     expect(undoWords({ kind: 'unreachable' }).tryAgain).toBe(true);
+    // Nothing left to move is not "back in your drafts" by this press.
+    expect(undoWords({ kind: 'answered', answer: { outcome: 'undone', moved: 0, kept: 0 } }).words).toBe('Nothing was moved. The post was already back in your drafts, or changed in Builtiz.');
   });
 });

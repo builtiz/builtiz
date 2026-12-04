@@ -105,6 +105,16 @@ async function newDraft(token: string, socialAccountIds: string[], text = 'We sh
   return { id: made.data.draft.id as string, revision: made.data.draft.revision as number };
 }
 
+/** Waits until another connection is waiting on a lock: the call under test has reached it, so a race is real. */
+async function untilWaitingOnALock(): Promise<void> {
+  for (let i = 0; i < 100; i += 1) {
+    const { rows } = await handle.pool.query(`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`);
+    if (rows[0].n > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('No connection waited on a lock.');
+}
+
 const livePosts = (draftId: string) => handle.db.select().from(posts).where(and(eq(posts.draftId, draftId), sql`${posts.status} <> 'canceled'`));
 
 describe('the tool list', () => {
@@ -456,8 +466,9 @@ describe('post_now', () => {
     const { person, social, claude, draft } = await ready();
     await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, social));
     await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
-    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject.includes('will post'));
-    expect(mail?.text).toContain('On @ada.test on Bluesky it is on hold until you reconnect');
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant asked to post for you');
+    expect(mail?.text).toContain('It is on hold on @ada.test on Bluesky until you reconnect');
+    expect(mail?.text).toMatch(/\/undo\/\S+#\S+/);
   });
 
   it('an Undo where one post already started moves the rest and says partly', async () => {
@@ -489,6 +500,18 @@ describe('post_now', () => {
     expect(mail.text).toContain('Nothing is posted yet. Builtiz will post it at Wed, Dec 8, 2027, 2:08 PM (Los Angeles time) on @ada.test on Bluesky.');
     expect(mail.text).toContain('If you did not say yes to this in the chat, press Undo.');
     expect(mail.text).not.toContain('after you said yes');
+  });
+
+  it('the email names the year only for another year, by a given now', () => {
+    const post = { id: 'p', draftId: 'd', title: '', text: 'Hi', state: 'scheduled' as const, publishAt: '2026-12-08T22:08:00Z', postedAt: null, network: 'bluesky' as const, socialAccount: { id: 's', network: 'bluesky' as const, handle: 'ada.test', name: '', state: 'connected' as const }, url: null, problem: null, changed: false, scheduledBy: 'Claude' };
+    const base = { to: 'a@example.com', assistant: 'Claude', timeZone: 'America/Los_Angeles', undoLink: 'u', settingsLink: 's' };
+    expect(postNowEmail({ ...base, posts: [post], now: new Date('2026-12-08T20:00:00Z') }).text).toContain('at Tue, Dec 8, 2:08 PM (Los Angeles time)');
+    // Every account on hold: nothing says it will post.
+    const held = postNowEmail({ ...base, posts: [{ ...post, state: 'on_hold' }], now: new Date('2026-12-08T20:00:00Z') });
+    expect(held.subject).toBe('An AI assistant asked to post for you');
+    expect(held.text).toContain('It is on hold on @ada.test on Bluesky until you reconnect, and posts at Tue, Dec 8, 2:08 PM (Los Angeles time) only if you reconnect first.');
+    expect(held.text).toContain('If you do nothing and do not reconnect, it does not post.');
+    expect(held.text).not.toContain('Builtiz will post it at');
   });
 });
 
@@ -535,7 +558,7 @@ describe('races with Disconnect and repeats', () => {
       await client.query('select id from assistants where id = $1 for update', [claude.id]);
       const call = tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
       // The call waits on the row; then Disconnect writes and lets go.
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await untilWaitingOnALock();
       await client.query('update assistants set disconnected_at = now() where id = $1', [claude.id]);
       await client.query('commit');
       const done = await call;
@@ -556,6 +579,63 @@ describe('races with Disconnect and repeats', () => {
     const again = await tool(claude.token, 'schedule_post', args);
     expect(again.isError, again.text).toBe(false);
     expect(await livePosts(draft.id)).toHaveLength(1);
+  });
+
+  it('the 5 minutes are checked again by the database clock after waiting for the draft', async () => {
+    const { claude, draft } = await ready();
+    const client = await handle.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('select id from drafts where id = $1 for update', [draft.id]);
+      // Just over 5 minutes away when sent; under 5 minutes once the draft is free.
+      const call = tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 5 * 60_000 + 1_000).toISOString() });
+      await untilWaitingOnALock();
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await client.query('commit');
+      const done = await call;
+      expect(done.isError).toBe(true);
+      expect(done.text).toMatch(/^That time is less than 5 minutes away\. Nothing was scheduled\./);
+      expect(await livePosts(draft.id)).toHaveLength(0);
+    } finally {
+      client.release();
+    }
+  });
+
+  it('a repeat is refused when the person moved back only the second of two posts', async () => {
+    const person = await api.person();
+    const a = await socialAccount(person, 'ada.test');
+    const b = await socialAccount(person, 'ada', 'mastodon');
+    const claude = await connect(person, { socialAccountIds: [a, b] });
+    const draft = await newDraft(claude.token, [a, b]);
+    const args = { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) };
+    await tool(claude.token, 'schedule_post', args);
+    const second = (await livePosts(draft.id)).find((post) => post.socialAccountId === b)!;
+    await person.agent.post(`/api/posts/${second.id}/cancel`).set('x-builtiz-client', 'web').expect((answer) => expect(answer.status).toBeLessThan(300));
+    const again = await tool(claude.token, 'schedule_post', args);
+    expect(again.text).toMatch(/^This post was moved back to drafts in Builtiz after you asked for it\./);
+    expect(await livePosts(draft.id)).toHaveLength(1);
+  });
+
+  it('a repeat after the post went out says so, never "nothing is posted yet"', async () => {
+    const { claude, draft } = await ready();
+    const args = { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) };
+    await tool(claude.token, 'schedule_post', args);
+    await handle.db.update(posts).set({ status: 'posted' }).where(eq(posts.draftId, draft.id));
+    const again = await tool(claude.token, 'schedule_post', args);
+    expect(again.text).toMatch(/^You already asked for this, and Builtiz did it\. Nothing else was scheduled\./);
+  });
+
+  it('"already scheduled" names only the social accounts sent', async () => {
+    const person = await api.person();
+    const a = await socialAccount(person, 'ada.test');
+    const b = await socialAccount(person, 'ada', 'mastodon');
+    const claude = await connect(person, { socialAccountIds: [a, b] });
+    const made = await person.agent.post('/api/drafts').send({ text: 'Mine.' }).expect(201);
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, b));
+    await person.agent.post(`/api/drafts/${made.body.id}/schedule`).send({ revision: made.body.revision, publishAt: inHours(30), socialAccountIds: [a, b] }).expect(201);
+    const done = await tool(claude.token, 'schedule_post', { draftId: made.body.id, revision: made.body.revision, publishAt: inHours(3), socialAccountIds: [b] });
+    expect(done.text).toMatch(/^This draft is already scheduled for .+ on @ada on Mastodon\. Nothing else was scheduled\./);
+    expect(done.text).not.toContain('@ada.test');
   });
 
   it('the same id in capitals is the same call', async () => {

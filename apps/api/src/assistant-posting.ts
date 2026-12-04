@@ -149,8 +149,12 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     return refused(`post_now has no time. ${nothing} Use schedule_post to choose a time.`);
   }
 
-  // The same draft whatever the case of its id, so a repeat is found.
-  const hash = requestHash(tool, { ...args, draftId: args.draftId.toLowerCase() });
+  // The same draft and social accounts whatever the case or order of their ids, so a repeat is found.
+  const hash = requestHash(tool, {
+    ...args,
+    draftId: args.draftId.toLowerCase(),
+    ...(args.socialAccountIds ? { socialAccountIds: [...new Set(args.socialAccountIds.map((id) => id.toLowerCase()))].sort() } : {}),
+  });
   /**
    * A repeat of a call that already acted: its stored answer, while every post it wrote still waits or went. If one
    * was moved back since: by this assistant's own unschedule_post, the call is a new request; by anyone else (the
@@ -172,7 +176,11 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       const row = rows.find((one) => one.id === id);
       return !row || row.status === 'canceled';
     });
-    if (moved.length === 0) return stored;
+    if (moved.length === 0) {
+      // Still as answered: the stored words. Once one started, posted or failed, its state now, never "not posted yet".
+      if (rows.every((row) => row.status === 'scheduled' || row.status === 'on_hold')) return stored;
+      return refused(`You already asked for this, and Builtiz did it. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} Its post may be posting or posted now: read it with get_draft, or the person can see it in Builtiz: ${draftLink}`);
+    }
     const own = await db
       .select({ postId: assistantActions.postId })
       .from(assistantActions)
@@ -208,9 +216,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         .where(and(eq(assistants.id, assistant.id), isNull(assistants.disconnectedAt)))
         .for('share');
       if (!live) return { reason: 'This AI assistant is no longer connected to Builtiz.', more: 'Connect Builtiz again in your AI assistant.' };
-      // The draft's lock is held: the stored answer of an identical call that finished first is final now.
       if (!live.canPost) return { reason: `${sentenceName(assistant.name)} can only write drafts.`, more: `The person can schedule the draft in Builtiz: ${draftLink}` };
-      // The 5-minute floor again by the database's clock, after any wait for the locks: the API's clock can run ahead.
+      // The 5-minute floor again by the database's clock, after any wait for the draft's lock: the API's clock can run ahead.
       if (at !== 'now') {
         const [{ soon } = { soon: false }] = (await tx.execute(sql`select ${at.toISOString()}::timestamptz < clock_timestamp() + make_interval(mins => ${ASSISTANT_POST_NOW_MINUTES}) as soon`)).rows as Array<{ soon: boolean }>;
         if (soon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes and emails the person a way to undo it.` };
@@ -270,7 +277,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       if (first) return first;
       // Only the social accounts this call named, and what a network's own check left out.
       const mine = result.posts.filter((post) => post.socialAccount && targets.includes(post.socialAccount.id));
-      const live = mine.filter((post) => post.state === 'scheduled' || post.state === 'on_hold' || post.state === 'posting');
+      const live = mine.filter((post) => post.state === 'scheduled' || post.state === 'on_hold' || post.state === 'posting' || post.state === 'checking');
       const when = live[0] ? cityTime(new Date(live[0].publishAt), timeZone) : undefined;
       const left = (result.leftOut ?? []).map((one) => one.reason).join(' ');
       const already = when
@@ -306,7 +313,7 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   } else {
     parts.push(now ? 'Nothing is posted yet.' : 'Nothing is scheduled to post yet.');
   }
-  // Each account on hold by its own name, with what reconnecting does: it posts then, at once if its time has passed.
+  // Each account on hold by its own name, with what reconnecting does: it posts at its time only if that is still ahead.
   for (const post of held) {
     const network = post.network === 'test' ? 'This network' : RULES[post.network].name;
     parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle)} is on hold, because ${network} needs reconnecting. It posts at its time only if the person reconnects it first: ${appUrl}/social-accounts`);
@@ -394,21 +401,29 @@ export function hashToken(token: string): string {
  * The email for Post now from an assistant, sent once the posts are written. Builtiz's words first; the assistant's
  * name and the post's words, which come from outside, only on their own lines, never in the subject.
  */
-export function postNowEmail(input: { to: string; assistant: string; posts: Post[]; timeZone: string | null; undoLink: string; settingsLink: string }): Email {
+export function postNowEmail(input: { to: string; assistant: string; posts: Post[]; timeZone: string | null; undoLink: string; settingsLink: string; now?: Date }): Email {
   const first = input.posts[0]!;
-  const at = cityTime(new Date(first.publishAt), input.timeZone);
+  const at = cityTime(new Date(first.publishAt), input.timeZone, input.now);
   // A network with its own words posts those: the email shows the first, and says when others differ.
   const ownWords = input.posts.some((post) => post.text !== first.text) ? '\n\nSome networks post their own words. Builtiz shows them in the post.' : '';
   const held = input.posts.filter((post) => post.state === 'on_hold');
-  const heldWords = held.length > 0 ? ` On ${list(held.map((post) => placeName(post.network, post.socialAccount?.handle)))} it is on hold until you reconnect, and posts at its time only if you reconnect first.` : '';
-  const where = list(input.posts.map((post) => placeName(post.network, post.socialAccount?.handle)));
+  const going = input.posts.filter((post) => post.state !== 'on_hold');
+  const heldWhere = list(held.map((post) => placeName(post.network, post.socialAccount?.handle)));
+  const heldWords = held.length > 0 ? ` On ${heldWhere} it is on hold until you reconnect, and posts at its time only if you reconnect first.` : '';
+  const where = list(going.map((post) => placeName(post.network, post.socialAccount?.handle)));
+  // Every account on hold: nothing posts at the time unless the person reconnects first, and the email says so.
+  const posting = going.length > 0;
+  const opening = posting
+    ? `An AI assistant asked Builtiz to post this now. Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}`
+    : `An AI assistant asked Builtiz to post this now. Nothing is posted yet. It is on hold on ${heldWhere} until you reconnect, and posts at ${at} only if you reconnect first.`;
+  const closing = posting ? `If you do nothing, it posts at ${at}.` : 'If you do nothing and do not reconnect, it does not post.';
   const words = Array.from(first.text).length > 500 ? `${Array.from(first.text).slice(0, 500).join('')}…` : first.text;
   return {
     to: input.to,
-    subject: `An AI assistant will post for you in ${ASSISTANT_POST_NOW_MINUTES} minutes`,
+    subject: posting ? `An AI assistant will post for you in ${ASSISTANT_POST_NOW_MINUTES} minutes` : 'An AI assistant asked to post for you',
     // Builtiz cannot see the chat, so the email never says the person agreed: it is how they find out if they did not.
     // The Undo link comes before the post's words, which come from outside and could hold a link of their own.
-    text: `An AI assistant asked Builtiz to post this now. Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}\n\nTo stop it, open this link before then and press Undo. You don't need to sign in, and it works once:\n\n${input.undoLink}\n\nIf you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:\n\n${input.settingsLink}\n\nIf you do nothing, it posts at ${at}.\n\nAssistant: ${input.assistant}\n\nThe words:\n\n${words}${ownWords}`,
+    text: `${opening}\n\nTo stop it, open this link before then and press Undo. You don't need to sign in, and it works once:\n\n${input.undoLink}\n\nIf you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:\n\n${input.settingsLink}\n\n${closing}\n\nAssistant: ${input.assistant}\n\nThe words:\n\n${words}${ownWords}`,
   };
 }
 

@@ -79,9 +79,14 @@ export function UndoLinkScreen({ id }: { id: string }) {
         {shown.words}
       </p>
       {shown.tryAgain ? (
-        <MainButton waiting={waiting} waitingWords="Undoing…" onClick={() => void press()}>
-          Try again
-        </MainButton>
+        <>
+          <MainButton waiting={waiting} waitingWords="Undoing…" onClick={() => void press()}>
+            Try again
+          </MainButton>
+          <span role="status" className="sr-only">
+            {waiting ? 'Undoing…' : ''}
+          </span>
+        </>
       ) : null}
       {/* One way on for every result: a signed-out phone signs in first, then lands on Write. */}
       <Button asChild variant="secondary" size="lg" className="h-10 w-full">

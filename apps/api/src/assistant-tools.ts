@@ -59,7 +59,7 @@ export interface ToolDeps {
   scopes?: readonly string[];
 }
 
-const CANNOT_ANSWER = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
+const CANNOT_ANSWER = "Builtiz couldn't confirm whether this worked. Read it again with get_draft or list_posts before you try again, or the person can check in Builtiz.";
 const NO_POSTS_SCOPE = 'This AI assistant was connected before it was allowed to schedule and post. Nothing was changed. Connect Builtiz again in your AI assistant to use the new permission.';
 const NOT_SIGNED_IN = 'Builtiz needs you to connect this AI assistant first. Nothing was changed. Connect Builtiz in your AI assistant, then try again.';
 
@@ -91,7 +91,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         return await run(deps.assistant, args);
       } catch (error) {
         // A database that did not answer, a lock that timed out: said in words, never the library's text.
-        (deps.posting.log ?? console.error)(`An assistant tool failed: ${error instanceof Error ? error.message : String(error)}`);
+        (deps.posting.log ?? console.error)(`An assistant tool failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
         return refuse(CANNOT_ANSWER);
       }
     };

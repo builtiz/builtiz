@@ -124,6 +124,11 @@ export function scheduledByLine(posts: ReadonlyArray<{ scheduledBy: string | nul
   return name ? `Scheduled by ${name}` : null;
 }
 
+/** True when every post of a draft was scheduled by the same one (an assistant, or the person): said once, else per account. */
+export function scheduledByAlike(posts: ReadonlyArray<{ scheduledBy: string | null }>): boolean {
+  return posts.every((post) => post.scheduledBy === posts[0]?.scheduledBy);
+}
+
 /**
  * Today's count, shared by every assistant of the account, said once under the list; nothing while none may post.
  * At the limit it says when it resets and that the person's own posts are not limited.

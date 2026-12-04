@@ -44,6 +44,8 @@ export function undoWords(result: UndoResult): { title: string; words: string; t
   const accounts = (n: number) => (n === 1 ? '1 social account' : `${n} social accounts`);
   switch (outcome) {
     case 'undone':
+      // Nothing left to move: already moved back, or changed in Builtiz since.
+      if (moved === 0) return { title: 'Stopped', words: 'Nothing was moved. The post was already back in your drafts, or changed in Builtiz.' };
       return { title: 'Stopped', words: 'Nothing was posted. The post is back in your drafts.' };
     case 'partly':
       return {
@@ -55,7 +57,7 @@ export function undoWords(result: UndoResult): { title: string; words: string; t
     case 'used':
       return { title: 'This link was already used', words: 'If you pressed Undo before, Builtiz got it. Open Builtiz to check the post.' };
     case 'ended':
-      return { title: 'This link has ended', words: "It worked until 1 hour after the post's time. Nothing was changed. Open Builtiz to see the post." };
+      return { title: 'This link has ended', words: 'Nothing was changed. Open Builtiz to see the post.' };
     case 'unknown':
       return { title: "This link can't be used", words: 'It may have been cut short. Nothing was changed. Open the link from the email again, or unschedule the post in Builtiz.' };
   }
