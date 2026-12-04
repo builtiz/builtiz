@@ -362,7 +362,7 @@ describe('post_now', () => {
     expect(done.isError, done.text).toBe(false);
     expect(done.text).toMatch(/^Builtiz will post this on @ada\.test on Bluesky at .+ \(universal time\)\. Builtiz emailed the person a link to undo it until then\.$/);
     const [post] = await livePosts(draft.id);
-    const [{ wait }] = (await handle.db.execute(sql`select extract(epoch from (${post!.publishAt.toISOString()}::timestamptz - clock_timestamp()))::float as wait`)).rows as Array<{ wait: number }>;
+    const wait = ((await handle.db.execute(sql`select extract(epoch from (${post!.publishAt.toISOString()}::timestamptz - clock_timestamp()))::float as wait`)).rows as Array<{ wait: number }>)[0]!.wait;
     expect(wait).toBeGreaterThan(290);
     expect(wait).toBeLessThanOrEqual(300);
     expect(post!.assistantId).toBe(claude.id);

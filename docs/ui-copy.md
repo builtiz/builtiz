@@ -279,7 +279,7 @@ The permission screen an assistant opens to connect, and Settings > AI assistant
 | Under it | Signed in as {email}. · {name} connects through {address}. Allow it only if you asked {name} to connect to Builtiz. (`{address}` is a host, "an app on this computer" for 127.0.0.1, or "an app on this computer that opens cursor: links" for an app's own scheme) |
 | The two choices | Schedule after you confirm in the chat · It may write drafts. It may schedule or post one only after you confirm in the chat. — Drafts only · It may write drafts. You schedule them in Builtiz. |
 | Where it may post | Social accounts {name} may post to (a box per social account, all ticked at first; "Needs reconnecting" beside one that does) · No social account yet. Once you connect one, you can choose it in Settings, under AI assistants. · Builtiz couldn't load your social accounts. You can choose them later in Settings, under AI assistants. · In Change: No social account yet. Connect one, then choose it here. · Builtiz couldn't load your social accounts, so they stay as they are. Close this and try again in 1 minute. |
-| Limits that always apply | With posting and none chosen, added: It can't post until you choose a social account for it. — With posting: It asks you in the chat before each post, and you can unschedule a post until it posts. · It can't post to a social account you didn't choose. · It can post at most 10 times a day. — Drafts only: It can't schedule or post. — Both: You can change this or disconnect {name} at any time in Settings, under AI assistants. |
+| Limits that always apply | With posting and none chosen, added: It can't post until you choose a social account for it. — With posting: Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts. · It can't post to a social account you didn't choose. · It can post at most 10 times a day. — Drafts only: It can't schedule or post. — Both: You can change this or disconnect {name} at any time in Settings, under AI assistants. |
 | Buttons | Allow · Not now (while waiting: Allowing… · Going back to {name}…) |
 | After Allow or Not now, when the browser stays (an app's own link) | {name} is connected · Return to {name} to continue. You can close this tab. — Nothing was connected · You can close this tab. |
 | A request that can't be used | This request can't be used · This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant. |
@@ -310,7 +310,22 @@ The permission screen an assistant opens to connect, and Settings > AI assistant
 
 The MCP tools' titles and descriptions are read by the assistant and shown by some hosts, so they follow these rules too; `pnpm check:copy` reads `assistant-tools.ts`, `approvals.ts`, `draft-input.ts` and `mcp-server.ts`. A Mastodon server is "a Mastodon address, or only its end" there, as on screen.
 
-The promise in the first limit is Chintan's 4 Dec decision (the yes typed in the chat counts); its final wording is open with him.
+The promise in the first limit is Chintan's 4 Dec decision (the yes typed in the chat counts). "goes out" is a refused word, so it ends "before it posts"; it is said the same on the permission screen, in the terms and in the MCP server's instructions.
+
+### Posting from the chat (4 Dec 2026, pull request 3)
+
+| Case | Words |
+|---|---|
+| Scheduled | Scheduled for {Tue, Dec 8, 9:03 AM (Los Angeles time)} on {@name on Bluesky and @name on Mastodon}. The person can unschedule it in Builtiz until then. |
+| Post now | Builtiz will post this on {places} at {2:08 PM (Los Angeles time)}. Builtiz emailed the person a link to undo it until then. |
+| On hold, left out | {Bluesky} needs reconnecting. The post is saved and will post once the person reconnects: {link} · a network's own left-out sentence |
+| Unscheduled | Unscheduled the post on {place}. Nothing will post there. Its draft is in Builtiz: {link} |
+| Refusals | {Name} can only write drafts. Nothing was scheduled. The person can schedule the draft in Builtiz: {link} · {Name} may not post to {@name on Mastodon}. Nothing was scheduled. The person can allow it in Builtiz, in Settings, under AI assistants: {link} · Your AI assistants have scheduled 10 posts today, the most Builtiz allows in one day. Nothing was scheduled. The person can schedule it in Builtiz: {link} · That time is less than 5 minutes away. Nothing was scheduled. Send a later `publishAt`, or use post_now. It waits 5 minutes and emails the person a way to undo it. · This draft is already scheduled for {time} on {places}. Nothing else was scheduled. … · The person moved this post back to drafts after you scheduled it. Nothing was scheduled. Ask the person before you try again. · This draft has no social account to post to. Nothing was scheduled. Send `socialAccountIds` from list_social_accounts. |
+| Step-up (403) | This AI assistant needs the person's yes to schedule and post. Nothing was changed. Connect Builtiz again in your AI assistant to ask for it. |
+| Email: Post now | Subject: An AI assistant will post for you in 5 minutes · Body: An AI assistant asked Builtiz to post now, after you said yes in the chat. Builtiz will post it at {time} on {places}. / Assistant: {name} / The words: … / To stop it, open this link before then and press Undo. You don't need to sign in, and it works once: {link} / If you do nothing, it posts at {time}. |
+| Undo page | Stop this post? · An AI assistant asked Builtiz to post this for you. Press Undo to move it back to your drafts, so it does not post. [Undo] (Undoing…) — Undone · Builtiz won't post it. It is back in your drafts. — Partly undone · Builtiz moved 1 post back to your drafts. 2 posts had already started posting, so they posted. — It already started posting · This link was already used · This link has ended · This link can't be used · Builtiz did not answer [Try again] — [Open Scheduled] or [Open Builtiz] |
+| "Scheduled by" | Scheduled by {name} (the post list, a wide Calendar card, the open post; said to screen readers on a narrow card) |
+| Settings row | … · 3 of 10 assistant posts today (with posting) · 1 social account {name} may post to is disconnected. When you reconnect it, {name} may post there again. |
 
 ## Before you open a pull request
 
