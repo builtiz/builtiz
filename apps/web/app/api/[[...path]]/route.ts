@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server';
-import { CLIENT_HEADER, clientAddress, isJson, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { forwardAssistantCall } from '../../../lib/assistant-forward';
 import { readSiteSettings } from '../../../lib/site-host';
 
 /**
@@ -58,6 +59,9 @@ function answer(status: number, message: string): Response {
 }
 
 async function forward(request: NextRequest, context: { params: Promise<{ path?: string[] }> }): Promise<Response> {
+  // An AI assistant's own server: the sign-in's token, registration and hand-back, with no browser and no cookie.
+  const assistantAnswer = await forwardAssistantCall(request);
+  if (assistantAnswer) return assistantAnswer;
   const { path = [] } = await context.params;
   const plan = planCall({
     method: request.method,
@@ -81,6 +85,10 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  // How the browser made the call, in a header of our own: Node's fetch always sends `sec-fetch-mode: cors`, and the
+  // sign-in library answers a `cors` call to an assistant's sign-in link with JSON instead of sending the browser on.
+  // The API puts the browser's word back (app.module.ts). A browser that says nothing (an older Safari) opens a page.
+  headers.set(FETCH_MODE_HEADER, request.headers.get('sec-fetch-mode') ?? 'navigate');
   // The site's own calls come from the site host; planCall has checked that page is this app's own.
   const origin = originPassedOn({ path: plan.path, origin: request.headers.get('origin'), ...site });
   if (origin) headers.set('origin', origin);
@@ -90,7 +98,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
 
   const target = new URL(plan.path, base);
   if (plan.search === 'all') target.search = request.nextUrl.search;
-  if (plan.search === 'drafts-list' || plan.search === 'posts-list' || plan.search === 'connect-return' || plan.search === 'link-preview') {
+  if (plan.search === 'drafts-list' || plan.search === 'posts-list' || plan.search === 'connect-return' || plan.search === 'link-preview' || plan.search === 'assistant-request') {
     // A list takes only the named parts of the address (lib/proxy-rules.ts, `SEARCH_NAMES`). Nothing else is passed on.
     for (const name of SEARCH_NAMES[plan.search]) {
       const value = request.nextUrl.searchParams.get(name);

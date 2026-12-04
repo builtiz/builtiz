@@ -1,0 +1,92 @@
+import type { NextRequest } from 'next/server';
+import { clientAddress, isAssistantAnswer, planAssistantCall } from './proxy-rules';
+
+/**
+ * Passes an AI assistant's server calls on to the API, as `lib/proxy-rules.ts` `planAssistantCall` says: the MCP
+ * server (`/mcp`), the descriptions read before signing in (`/.well-known/…`), and the sign-in's token,
+ * registration and hand-back. Server code only; the browser's own calls go through `app/api/[[...path]]/route.ts`.
+ */
+
+const TIMEOUT_MS = 15_000;
+/** The largest body passed on: the API reads no more than this. */
+const BODY_MAX_BYTES = 100_000;
+
+function answer(status: number, message: string): Response {
+  return Response.json({ message }, { status, headers: { 'cache-control': 'no-store' } });
+}
+
+/** Reads a body and stops the moment it passes the limit; the size a caller states is not believed. */
+async function readUpTo(stream: ReadableStream<Uint8Array> | null, limit: number): Promise<string | undefined> {
+  if (!stream) return '';
+  const reader = stream.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return undefined;
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts).toString('utf8');
+}
+
+/** Answers an assistant call, or `null` when the request is not one (the caller then applies the browser's rules). */
+export async function forwardAssistantCall(request: NextRequest): Promise<Response | null> {
+  const plan = planAssistantCall({ method: request.method, pathname: request.nextUrl.pathname, contentType: request.headers.get('content-type') });
+  if (!plan) return null;
+  if (plan.kind === 'refuse') return answer(plan.status, plan.message);
+  const base = process.env.API_URL ?? (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : undefined);
+  if (!base) return answer(503, 'This copy of Builtiz is not turned on yet. Nothing was changed.');
+
+  const headers = new Headers();
+  const secret = process.env.PROXY_SECRET;
+  if (secret) headers.set('x-builtiz-proxy-secret', secret);
+  for (const name of plan.passOn) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  if (plan.hasBody) headers.set('content-type', request.headers.get('content-type') ?? 'application/json');
+  const address = clientAddress(request.headers.get('x-forwarded-for'), Number(process.env.TRUSTED_PROXY_HOPS ?? 0));
+  if (address) headers.set('x-builtiz-client-ip', address);
+
+  let body: string | undefined;
+  if (plan.hasBody) {
+    body = await readUpTo(request.body, BODY_MAX_BYTES);
+    if (body === undefined) return answer(413, 'The request is too large, so nothing was changed. Send less than 100 KB.');
+  }
+
+  try {
+    const upstream = await fetch(new URL(plan.path, base), {
+      method: request.method,
+      headers,
+      ...(body !== undefined ? { body } : {}),
+      cache: 'no-store',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const passed = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    // The challenge that tells an assistant to sign in, and the MCP server's version.
+    for (const name of ['www-authenticate', 'mcp-protocol-version', 'allow', 'retry-after']) {
+      const value = upstream.headers.get(name);
+      if (value) passed.set(name, value);
+    }
+    // Descriptions may be read by any site's code: they are public, and the MCP specification expects it.
+    if (plan.path.includes('/.well-known/')) passed.set('access-control-allow-origin', '*');
+    if (upstream.status === 202 || upstream.status === 204 || request.method === 'HEAD') return new Response(null, { status: upstream.status, headers: passed });
+    const type = upstream.headers.get('content-type');
+    if (!isAssistantAnswer(type, plan.answers)) return answer(502, 'Builtiz gave an answer this app cannot read. Try again in 1 minute.');
+    passed.set('content-type', type!);
+    return new Response(await upstream.text(), { status: upstream.status, headers: passed });
+  } catch {
+    return answer(502, 'Builtiz did not answer in time. Try again in 1 minute.');
+  }
+}
+
+/** The route handler for addresses that hold only assistant calls (`/mcp`, `/.well-known/…`). */
+export async function assistantRoute(request: NextRequest): Promise<Response> {
+  return (await forwardAssistantCall(request)) ?? answer(404, "Builtiz couldn't find this address, so nothing was changed.");
+}

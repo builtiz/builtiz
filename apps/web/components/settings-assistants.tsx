@@ -1,0 +1,281 @@
+'use client';
+
+import type { Assistant, SocialAccount } from '@builtiz/contracts';
+import { Copy } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AssistantChoices, type Choice } from '@/components/assistant-choices';
+import { NetworkIcon } from '@/components/network-mark';
+import { Section, SectionBody, SectionHeader } from '@/components/section';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Skeleton } from '@/components/ui/skeleton';
+import { accountsShown, changeAssistant, choiceLine, connectedLine, disconnectAssistant, lastUsedLine, listAssistants, serverAddress } from '@/lib/assistants';
+import { useTimeZone } from '@/lib/time-zone';
+import { theSession } from '@/lib/session-store';
+import { shownName } from '@/lib/shown-name';
+import { listSocialAccounts } from '@/lib/social-accounts-api';
+import { say } from '@/lib/toasts';
+import { CardMessage } from './sign-in/pieces';
+
+const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
+
+/**
+ * Settings > AI assistants: each connected assistant with what it may do, where it may post and when it was last
+ * used, with Change and Disconnect. With none, the address to paste into an assistant.
+ */
+export function SettingsAssistants() {
+  const [assistants, setAssistants] = useState<Assistant[] | null | undefined>(undefined);
+  const [socialAccounts, setSocialAccounts] = useState<SocialAccount[] | null>(null);
+  const [changing, setChanging] = useState<Assistant | null>(null);
+  const [asking, setAsking] = useState<Assistant | null>(null);
+  const heading = useRef<HTMLDivElement>(null);
+  // The button that opened a dialog, so the keyboard goes back to it when the dialog closes.
+  const opener = useRef<HTMLElement | null>(null);
+  // After the dialog's own focus handling, which runs as it unmounts and would leave the keyboard on the page.
+  const backToOpener = () => window.setTimeout(() => opener.current?.isConnected && opener.current.focus(), 50);
+  const open = (then: () => void) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    then();
+  };
+
+  const load = useCallback(async () => {
+    const [list, accounts] = await Promise.all([listAssistants(), listSocialAccounts().then((answer) => answer.accounts).catch(() => null)]);
+    setAssistants(list.kind === 'ok' ? list.value : null);
+    setSocialAccounts(accounts);
+  }, []);
+  useEffect(() => void load(), [load]);
+  useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
+
+  const disconnect = async (assistant: Assistant) => {
+    const answer = await disconnectAssistant(assistant.id);
+    // Not found: already disconnected, from another tab or device. Either way it is gone.
+    if (answer.kind === 'ok' || (answer.kind === 'refused' && answer.status === 404)) {
+      setAssistants((list) => list?.filter((other) => other.id !== assistant.id) ?? list);
+      say(`${assistant.name} is disconnected. It can no longer use Builtiz.`, { tone: 'worked' });
+      heading.current?.focus();
+      return;
+    }
+    if (answer.kind !== 'signed_out') say(answer.kind === 'refused' ? answer.message : UNREACHABLE, { tone: 'failed' });
+  };
+
+  return (
+    <Section className="w-full max-w-column" aria-labelledby="ai-assistants">
+      <div ref={heading} tabIndex={-1} id="ai-assistants" className="outline-none">
+        <SectionHeader title="AI assistants" />
+      </div>
+      <SectionBody>
+        {assistants === undefined ? (
+          <div aria-hidden="true" className="flex flex-col gap-2">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-4 w-64" />
+          </div>
+        ) : assistants === null ? (
+          <CardMessage tone="problem">
+            Builtiz couldn't load your AI assistants. Nothing was changed.{' '}
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              Try again
+            </Button>
+          </CardMessage>
+        ) : (
+          <>
+            {assistants.length > 0 ? (
+              <ul className="flex flex-col divide-y" aria-label="Connected AI assistants">
+                {assistants.map((assistant) => (
+                  <AssistantRow
+                    key={assistant.id}
+                    assistant={assistant}
+                    socialAccounts={socialAccounts}
+                    onChange={() => open(() => setChanging(assistant))}
+                    onDisconnect={() => open(() => setAsking(assistant))}
+                  />
+                ))}
+              </ul>
+            ) : null}
+            <ConnectLine first={assistants.length === 0} />
+          </>
+        )}
+      </SectionBody>
+      {changing ? (
+        <ChangeDialog
+          assistant={changing}
+          socialAccounts={socialAccounts}
+          onClose={() => {
+            setChanging(null);
+            backToOpener();
+          }}
+          onSaved={(saved) => {
+            setAssistants((list) => list?.map((other) => (other.id === saved.id ? saved : other)) ?? list);
+            setChanging(null);
+            backToOpener();
+            say(`Saved. ${saved.name} follows this the next time it uses Builtiz.`, { tone: 'worked' });
+          }}
+        />
+      ) : null}
+      <AlertDialog open={asking !== null} onOpenChange={(isOpen) => (isOpen ? undefined : setAsking(null))}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // After Keep connected or Escape, back to the row's Disconnect; after Disconnect the row is gone and the
+            // keyboard goes to the section's heading (`disconnect`).
+            event.preventDefault();
+            if (opener.current?.isConnected) opener.current.focus();
+          }}
+        >
+          {asking ? (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {asking.name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. To use it again, connect Builtiz again from {asking.name}.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel className="pointer-coarse:h-11">Keep connected</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" className="pointer-coarse:h-11" onClick={() => void disconnect(asking)}>
+                  Disconnect
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </>
+          ) : null}
+        </AlertDialogContent>
+      </AlertDialog>
+    </Section>
+  );
+}
+
+function ConnectLine({ first }: { first: boolean }) {
+  const [address, setAddress] = useState('');
+  useEffect(() => setAddress(serverAddress(window.location.origin)), []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      say('Copied the address.', { tone: 'worked' });
+    } catch {
+      say("Builtiz couldn't copy the address. Select it and copy it.", { tone: 'news' });
+    }
+  };
+  return (
+    <div className={first ? 'flex flex-col gap-2.5' : 'flex flex-col gap-2.5 border-t pt-3'}>
+      <p className="text-body text-ink-secondary">
+        {first
+          ? 'No AI assistant is connected yet. To connect one, paste this address into your AI assistant. Your assistant then opens Builtiz, and you choose what it may do.'
+          : 'To connect another AI assistant, paste this address into it.'}
+      </p>
+      <div className="flex min-w-0 items-center gap-2">
+        <code className="min-w-0 flex-1 truncate rounded-md bg-secondary px-2.5 py-2 text-body">{address}</code>
+        <Button variant="secondary" onClick={() => void copy()} aria-label="Copy the address">
+          <Copy className="size-4" aria-hidden="true" />
+          Copy
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { assistant: Assistant; socialAccounts: SocialAccount[] | null; onChange: () => void; onDisconnect: () => void }) {
+  const { shown: zone } = useTimeZone();
+  const now = Date.now();
+  // A disconnected social account can no longer be posted to, so it is not listed as one it may post to.
+  const accounts = (socialAccounts ?? []).filter((account) => assistant.socialAccountIds.includes(account.id) && account.state !== 'disconnected');
+  return (
+    <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <p className="text-body [overflow-wrap:anywhere]">
+          <span className="font-semibold">{assistant.name}</span> <span className="text-muted-foreground">· {assistant.address}</span>
+        </p>
+        <p className="text-body text-ink-secondary">{choiceLine(assistant.canPost)}</p>
+        {assistant.canPost ? (
+          socialAccounts === null ? (
+            <p className="text-body text-ink-secondary">Builtiz couldn't load its social accounts.</p>
+          ) : accounts.length > 0 ? (
+            <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-body text-ink-secondary">
+              {accountsShown(accounts).shown.map((account) => (
+                <span key={account.id} className="inline-flex min-w-0 items-center gap-1.5">
+                  <NetworkIcon network={account.network} className="size-3.5 shrink-0" />
+                  <span className="truncate">{shownName(account)}</span>
+                </span>
+              ))}
+              {accountsShown(accounts).more > 0 ? <span>and {accountsShown(accounts).more} more</span> : null}
+            </p>
+          ) : (
+            <p className="text-body text-ink-secondary">No social accounts chosen yet</p>
+          )
+        ) : null}
+        <p className="text-xs text-muted-foreground">
+          {connectedLine(assistant.connectedAt, now, zone)} · {lastUsedLine(assistant.lastUsedAt, now, zone)}
+        </p>
+      </div>
+      <div className="flex shrink-0 gap-2">
+        <Button variant="secondary" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
+          Change
+        </Button>
+        <Button variant="secondary" onClick={onDisconnect} aria-label={`Disconnect ${assistant.name}`}>
+          Disconnect
+        </Button>
+      </div>
+    </li>
+  );
+}
+
+function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assistant: Assistant; socialAccounts: SocialAccount[] | null; onClose: () => void; onSaved: (saved: Assistant) => void }) {
+  const [choice, setChoice] = useState<Choice>({ canPost: assistant.canPost, socialAccountIds: assistant.socialAccountIds });
+  const [waiting, setWaiting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = async () => {
+    if (waiting) return;
+    setWaiting(true);
+    setProblem(null);
+    // Social accounts that could not be read are left as they are: only what the person saw is sent.
+    const change =
+      socialAccounts === null
+        ? { canPost: choice.canPost }
+        : {
+            canPost: choice.canPost,
+            // A social account disconnected since has no box to untick: it is left out, never sent to be refused.
+            socialAccountIds: choice.socialAccountIds.filter((id) => socialAccounts.some((account) => account.id === id && account.state !== 'disconnected')),
+          };
+    const answer = await changeAssistant(assistant.id, change);
+    setWaiting(false);
+    if (answer.kind === 'ok') onSaved(answer.value);
+    else if (answer.kind !== 'signed_out') setProblem(answer.kind === 'refused' ? answer.message : UNREACHABLE);
+  };
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      {/* Taller than the window with many social accounts: it scrolls inside, so its buttons stay reachable. */}
+      <DialogContent closeDisabled={waiting} className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="[overflow-wrap:anywhere]">Change what {assistant.name} may do</DialogTitle>
+          <DialogDescription>Your changes apply the next time {assistant.name} uses Builtiz.</DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex min-w-0 flex-col gap-4"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} />
+          {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={onClose}>
+              Keep as it is
+            </Button>
+            <Button type="submit" aria-disabled={waiting || undefined}>
+              {waiting ? 'Saving…' : 'Save changes'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

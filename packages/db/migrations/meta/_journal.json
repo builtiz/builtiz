@@ -92,6 +92,13 @@
       "when": 1795738736855,
       "tag": "0012_deleted_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796374605548,
+      "tag": "0013_assistants",
+      "breakpoints": true
     }
   ]
 }

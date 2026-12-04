@@ -1,0 +1,449 @@
+import {
+  assistants,
+  assistantSocialAccounts,
+  authOauthClients,
+  authOauthConsents,
+  authOauthRefreshTokens,
+  inTransaction,
+  memberships,
+  socialAccounts,
+  type Database,
+} from '@builtiz/db';
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+
+/**
+ * AI assistants: the one place that says what an assistant a person allowed may do (docs/architecture.md, "AI
+ * assistants"). Every way in (the MCP server, later the command-line tool and the plugin) goes through here, and
+ * none trusts the assistant's token beyond who it is: the row is read on every call, so Disconnect and a change in
+ * Settings take effect at the assistant's next call.
+ */
+
+/** The longest name kept for an assistant. An app's own name can be anything; this is what fits a row in Settings. */
+export const ASSISTANT_NAME_MAX = 100;
+
+/** An assistant as Builtiz answers it: its own written shape, never the row (packages/contracts `Assistant`). */
+export interface AssistantView {
+  id: string;
+  name: string;
+  /** Where its sign-in came from, shown beside the name so a look-alike name is visible. */
+  address: string;
+  canPost: boolean;
+  socialAccountIds: string[];
+  connectedAt: string;
+  /** When it last called Builtiz, to within an hour, or null if it has not yet. */
+  lastUsedAt: string | null;
+}
+
+/** The live assistant a token speaks for, or nothing: disconnected, or never allowed on this person's account. */
+export interface LiveAssistant {
+  id: string;
+  accountId: string;
+  userId: string;
+  name: string;
+  canPost: boolean;
+}
+
+/**
+ * The assistant a verified token speaks for. A token says who the person is (`sub`) and which app it was given to
+ * (`azp`); the answer is the live row for that app on that person's account. One indexed read; at most once an
+ * hour it also writes when, so Settings can say when it was last used.
+ */
+export async function liveAssistant(db: Database, userId: string, clientId: string): Promise<LiveAssistant | undefined> {
+  const [row] = await db
+    .select({ id: assistants.id, accountId: assistants.accountId, userId: assistants.userId, name: assistants.name, canPost: assistants.canPost })
+    .from(assistants)
+    .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
+    .where(and(eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
+  if (!row) return undefined;
+  await db
+    .update(assistants)
+    .set({ lastUsedAt: sql`now()` })
+    .where(and(eq(assistants.id, row.id), sql`(${assistants.lastUsedAt} is null or ${assistants.lastUsedAt} < now() - interval '1 hour')`));
+  return { id: row.id, accountId: row.accountId, userId: row.userId, name: row.name, canPost: row.canPost };
+}
+
+/** The app that asks to be let in, as the permission screen shows it. */
+export interface AssistantClient {
+  clientId: string;
+  name: string;
+  address: string;
+}
+
+/**
+ * The app behind a sign-in request. Its name is its own claim, so the address beside it is where the code goes: the
+ * return address in this very request (signed, and matched by the library to the app's registered ones, a port on
+ * 127.0.0.1 aside), never another one the app registered (it could list claude.ai first and send the code elsewhere).
+ * An app on the person's computer (127.0.0.1, or its own scheme such as `cursor://`) is said in those words, since
+ * the rest of such an address is the app's to choose. A described app's return addresses are kept on its host
+ * (`originBoundFields` in auth.ts), so for it the two agree.
+ */
+export async function assistantClient(db: Database, clientId: string, redirectUri: string): Promise<AssistantClient | 'unsafe_return' | undefined> {
+  const [row] = await db
+    .select({ clientId: authOauthClients.clientId, name: authOauthClients.name, redirectUris: authOauthClients.redirectUris, disabled: authOauthClients.disabled })
+    .from(authOauthClients)
+    .where(eq(authOauthClients.clientId, clientId));
+  if (!row || row.disabled) return undefined;
+  const address = addressOf(redirectUri);
+  if (address === undefined) return 'unsafe_return';
+  // The app's own name, unless it could pass for something else; then its address, or a plain name. Claude Code
+  // names an app after the name the person gave the server ("Claude Code (builtiz)"): that closing part is dropped.
+  const own = cleanName(row.name)
+    .replace(/\s*\(\s*builtiz\s*\)\s*$/i, '')
+    .replace(/[\s\-–—:·,]+$/, '');
+  const name = (own && trustworthyName(own) ? own : '') || (address.startsWith('an app ') ? '' : address) || 'this AI assistant';
+  return { clientId: row.clientId, name, address };
+}
+
+/**
+ * Where a return address leads, as a person can read it, or nothing when Builtiz will not send a code there: a web
+ * host; "an app on this computer" for 127.0.0.1; an app's own link only in a form that cannot reach another
+ * computer. Any other scheme is refused: too many open a browser or fetch from the network (`googlechrome://`,
+ * `webcal://`), so only an allowlist holds.
+ *   - The private-use form of RFC 8252 (a reverse-domain scheme with no host, `com.example.app:/callback`).
+ *   - A few apps' own schemes with a host, by name (`APP_SCHEMES`: Cursor's `cursor://anysphere.cursor-mcp/…`).
+ */
+export function addressOf(redirectUri: string): string | undefined {
+  const host = hostOf(redirectUri);
+  if (host) return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host) ? ON_THIS_COMPUTER : host;
+  let url: URL;
+  try {
+    url = new URL(redirectUri);
+  } catch {
+    return undefined;
+  }
+  const scheme = url.protocol.replace(/:$/, '').toLowerCase();
+  const privateUse = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/.test(scheme) && scheme.length <= 100 && url.host === '' && !redirectUri.slice(scheme.length + 1).startsWith('//');
+  const named = APP_SCHEMES.get(scheme);
+  if (!privateUse && !(named && url.host === named)) return undefined;
+  return `an app on this computer that opens ${scheme}: links`;
+}
+
+/** Apps' own schemes that carry a host, allowed by name with the one host checked for each (Cursor's sign-in return). */
+const APP_SCHEMES = new Map([['cursor', 'anysphere.cursor-mcp']]);
+
+/**
+ * Whether every return address an app registers is one Builtiz sends codes to. An app may name several places (VS
+ * Code: this computer and vscode.dev); each sign-in through another place than the one allowed asks again
+ * (`samePlaceAsAllowed`).
+ */
+export function allPlacesAllowed(redirectUris: readonly string[]): boolean {
+  return redirectUris.length > 0 && redirectUris.every((uri) => addressOf(uri) !== undefined);
+}
+
+/**
+ * Whether an app already connected on this person's account is signing in again through the place the person saw
+ * and allowed. When it is not, the permission screen must show again (`prompt=consent`).
+ */
+export async function samePlaceAsAllowed(db: Database, userId: string, clientId: string, redirectUri: string): Promise<boolean> {
+  const [live] = await db
+    .select({ address: assistants.clientAddress })
+    .from(assistants)
+    .innerJoin(memberships, and(eq(memberships.accountId, assistants.accountId), eq(memberships.userId, userId)))
+    // The person who allowed it: another member who allowed another place does not speak for this one.
+    .where(and(eq(assistants.clientId, clientId), eq(assistants.userId, userId), isNull(assistants.disconnectedAt)));
+  return !live || live.address === addressOf(redirectUri);
+}
+
+/** The address of an app on the person's computer, as the permission screen and Settings say it. */
+export const ON_THIS_COMPUTER = 'an app on this computer';
+
+function hostOf(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+    return url.host;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Latin letters outside ASCII that accents do not explain, read as the ASCII letter they pass for. */
+const LATIN_FOLD: Record<string, string> = { ł: 'l', ƚ: 'l', ǀ: 'l', ı: 'i', ɨ: 'i', ø: 'o', đ: 'd', ð: 'd', ß: 'ss', æ: 'ae', œ: 'oe', þ: 'th', ƀ: 'b', ŧ: 't', ʉ: 'u', ƶ: 'z', ħ: 'h' };
+/** Cyrillic and Greek letters that pass for Latin ones. */
+const SCRIPT_FOLD: Record<string, string> = { а: 'a', в: 'b', е: 'e', з: 'z', і: 'i', ї: 'i', ј: 'j', к: 'k', л: 'l', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', у: 'y', х: 'x', ь: 'b', β: 'b', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p', τ: 't', υ: 'u', χ: 'x', ζ: 'z' };
+/** Scripts a name may be written in, alone; Han and the two kana count as one, as Japanese mixes them. */
+const SCRIPTS: Array<[string, RegExp]> = [
+  ['latin', /\p{Script=Latin}/u],
+  ['cyrillic', /\p{Script=Cyrillic}/u],
+  ['greek', /\p{Script=Greek}/u],
+  ['cjk', /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/u],
+  ['hangul', /\p{Script=Hangul}/u],
+  ['arabic', /\p{Script=Arabic}/u],
+  ['hebrew', /\p{Script=Hebrew}/u],
+  ['devanagari', /\p{Script=Devanagari}/u],
+  ['thai', /\p{Script=Thai}/u],
+];
+
+/**
+ * Whether an app's name can be shown as it is. It must be made only of letters of one allowed script (Latin read
+ * through accents and `LATIN_FOLD`), ASCII digits, spaces and plain ASCII punctuation; it must not read as Builtiz
+ * once look-alikes are folded; and it must not hold an address or the " · " the screens put between a name and its
+ * address. Anything else falls back to the address, which is always shown beside the name.
+ */
+export function trustworthyName(raw: string): boolean {
+  const name = [...raw].slice(0, 200).join('');
+  const plain = name.normalize('NFKC');
+  // A mark that encloses, or that sits on anything but a letter, changes how the name reads (a dot over a space
+  // passes for " · "): the name is judged as stripped, so it must read as it is shown.
+  if (/\p{Me}|(^|[^\p{L}\p{M}])\p{M}/u.test(plain.normalize('NFC'))) return false;
+  const stripped = plain.normalize('NFKD').replace(/\p{M}/gu, '');
+  const scripts = new Set<string>();
+  let read = '';
+  for (const c of stripped) {
+    if (/[A-Za-z0-9 '\-_.,:;()&+/!?#’–—\[\]%]/.test(c)) {
+      if (/[A-Za-z]/.test(c)) scripts.add('latin');
+      read += c.toLowerCase();
+      continue;
+    }
+    const lower = c.toLowerCase();
+    if (LATIN_FOLD[lower]) {
+      scripts.add('latin');
+      read += LATIN_FOLD[lower];
+      continue;
+    }
+    const script = SCRIPTS.find(([, test]) => test.test(c))?.[0];
+    // A symbol, another script's digit, or a script not on the list: not shown.
+    if (!script || script === 'latin') return false;
+    scripts.add(script);
+    read += SCRIPT_FOLD[lower] ?? '';
+  }
+  if (scripts.size > 1) return false;
+  // Never Builtiz, however spaced, with digits or marks for letters.
+  const letters = read
+    .replace(/13/g, 'b')
+    .replace(/8/g, 'b')
+    .replace(/2/g, 'z')
+    .replace(/[1!:;/]/g, 'i')
+    .replace(/0/g, 'o')
+    .replace(/[^a-z]/g, '');
+  if (/bu[il][il]t[il]z/.test(letters)) return false;
+  // Anything shaped like an address, or like the "name · address" the screens print.
+  if (/:\/\/|@|on this computer|localhost|\d+\.\d+\.\d+\.\d+/i.test(plain)) return false;
+  if (/[\p{L}\p{N}-]{1,64}[.\u3002\uff0e\uff61\u2024](ai|com|net|org|io|dev|app|co|so|sh|xyz|me|example|test)\b/iu.test(plain)) return false;
+  return true;
+}
+
+/** An app's own name, on one line, without characters that hide or reorder text, cut to fit. */
+export function cleanName(name: string | null | undefined): string {
+  const plain = (name ?? '')
+    // Control characters, and the ones that change the direction of text or hide (a name must read as it is).
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return [...plain].slice(0, ASSISTANT_NAME_MAX).join('');
+}
+
+export type AllowRefusal = 'unknown_social_account';
+
+/**
+ * Allows an assistant on an account, or changes what an assistant already allowed may do. One live row per account
+ * and app: allowing the same app again updates it, never adds a second. The social accounts must be this account's
+ * and connected or waiting to be reconnected; anything else refuses the whole change.
+ */
+export async function allowAssistant(
+  db: Database,
+  input: { accountId: string; userId: string; client: AssistantClient; canPost: boolean; socialAccountIds: string[] },
+): Promise<{ assistant: AssistantView; isNew: boolean; widened: boolean } | AllowRefusal> {
+  const wanted = [...new Set(input.socialAccountIds)];
+  return inTransaction(db, async ({ db: tx }) => {
+    if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
+    // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
+    const [live] = await tx
+      .select({ id: assistants.id, canPost: assistants.canPost, address: assistants.clientAddress })
+      .from(assistants)
+      .where(and(eq(assistants.accountId, input.accountId), eq(assistants.clientId, input.client.clientId), isNull(assistants.disconnectedAt)))
+      .for('update');
+    // Allowed to do more than before (posting), or through another place: told to the person like a new connection.
+    const widened = Boolean(live) && ((input.canPost && !live!.canPost) || live!.address !== input.client.address);
+    let id: string;
+    if (live) {
+      id = live.id;
+      await tx.update(assistants).set({ canPost: input.canPost, name: input.client.name, clientAddress: input.client.address, userId: input.userId }).where(eq(assistants.id, id));
+      await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
+    } else {
+      const [made] = await tx
+        .insert(assistants)
+        .values({ accountId: input.accountId, userId: input.userId, clientId: input.client.clientId, name: input.client.name, clientAddress: input.client.address, canPost: input.canPost })
+        .returning({ id: assistants.id });
+      id = made!.id;
+    }
+    if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
+    const [view] = await listAssistants(tx as unknown as Database, input.accountId, id);
+    return { assistant: view!, isNew: !live, widened };
+  });
+}
+
+/** Whether every id is one of the account's social accounts that is connected or waiting to be reconnected. */
+export async function ownSocialAccounts(db: Database, accountId: string, ids: string[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  if (ids.some((id) => !UUID.test(id))) return false;
+  const found = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')));
+  return found.length === ids.length;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The account's connected assistants, newest first, or the one named. */
+export async function listAssistants(db: Database, accountId: string, onlyId?: string): Promise<AssistantView[]> {
+  const rows = await db
+    .select({
+      id: assistants.id,
+      name: assistants.name,
+      address: assistants.clientAddress,
+      canPost: assistants.canPost,
+      createdAt: assistants.createdAt,
+      lastUsedAt: assistants.lastUsedAt,
+      // A social account disconnected since is not one it can post to, so it is not answered (nor sent back).
+      socialAccountIds: sql<string[]>`coalesce(array(select x.social_account_id::text from assistant_social_accounts x join social_accounts s on s.id = x.social_account_id where x.assistant_id = "assistants"."id" and s.status <> 'disconnected' order by x.created_at, x.social_account_id), '{}')`,
+    })
+    .from(assistants)
+    .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), onlyId ? eq(assistants.id, onlyId) : undefined))
+    .orderBy(desc(assistants.createdAt), asc(assistants.id));
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    address: row.address,
+    canPost: row.canPost,
+    socialAccountIds: row.socialAccountIds,
+    connectedAt: row.createdAt.toISOString(),
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+  }));
+}
+
+/** The assistant connected on the account for one app, if any. */
+export async function connectedAssistant(db: Database, accountId: string, clientId: string): Promise<AssistantView | undefined> {
+  const [live] = await db
+    .select({ id: assistants.id })
+    .from(assistants)
+    .where(and(eq(assistants.accountId, accountId), eq(assistants.clientId, clientId), isNull(assistants.disconnectedAt)));
+  if (!live) return undefined;
+  const [view] = await listAssistants(db, accountId, live.id);
+  return view;
+}
+
+/** Changes what a connected assistant may do. Another account's, or a disconnected one, answers nothing. */
+export async function changeAssistant(
+  db: Database,
+  accountId: string,
+  id: string,
+  change: { canPost?: boolean; socialAccountIds?: string[] },
+): Promise<AssistantView | AllowRefusal | undefined> {
+  if (!UUID.test(id)) return undefined;
+  return inTransaction(db, async ({ db: tx }) => {
+    const [live] = await tx
+      .select({ id: assistants.id })
+      .from(assistants)
+      .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)))
+      .for('update');
+    if (!live) return undefined;
+    if (change.socialAccountIds) {
+      const wanted = [...new Set(change.socialAccountIds)];
+      if (!(await ownSocialAccounts(tx as unknown as Database, accountId, wanted))) return 'unknown_social_account';
+      await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
+      if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
+    }
+    if (change.canPost !== undefined) await tx.update(assistants).set({ canPost: change.canPost }).where(eq(assistants.id, id));
+    const [view] = await listAssistants(tx as unknown as Database, accountId, id);
+    return view;
+  });
+}
+
+/**
+ * Disconnects one assistant: its row is marked at once, so its next call is refused whatever its token says; its
+ * refresh tokens are revoked, so it cannot get a new one; and the person's yes to the app is forgotten, so
+ * connecting it again shows the permission screen. False when it is not this account's or is already disconnected.
+ */
+export async function disconnectAssistant(db: Database, accountId: string, id: string): Promise<boolean> {
+  if (!UUID.test(id)) return false;
+  return inTransaction(db, async ({ db: tx }) => {
+    const [gone] = await tx
+      .update(assistants)
+      .set({ disconnectedAt: sql`now()` })
+      .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)))
+      .returning({ clientId: assistants.clientId });
+    if (!gone) return false;
+    await forgetSignIn(tx as unknown as Database, accountId, gone.clientId);
+    return true;
+  });
+}
+
+/**
+ * Disconnects every assistant on the person's account. Run when the password is changed or reset, as the person's
+ * other devices are signed out then: an assistant someone else connected does not outlive a new password.
+ * Answers how many were connected.
+ */
+export async function disconnectEveryAssistant(db: Database, userId: string): Promise<number> {
+  return inTransaction(db, async ({ db: tx }) => {
+    const [membership] = await tx.select({ accountId: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
+    if (!membership) return 0;
+    const gone = await tx
+      .update(assistants)
+      .set({ disconnectedAt: sql`now()` })
+      .where(and(eq(assistants.accountId, membership.accountId), isNull(assistants.disconnectedAt)))
+      .returning({ clientId: assistants.clientId });
+    for (const { clientId } of gone) await forgetSignIn(tx as unknown as Database, membership.accountId, clientId);
+    // An app the person allowed whose row was already gone still holds the library's tokens: those end too.
+    await tx.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(and(eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));
+    await tx.delete(authOauthConsents).where(eq(authOauthConsents.userId, userId));
+    return gone.length;
+  });
+}
+
+/**
+ * Takes back the library's yes for one app and person, and the tokens it gave since: run when Builtiz could not keep
+ * its own row after Allow, so the app is asked again next time instead of skipping the screen into a refusal.
+ */
+export async function forgetYes(db: Database, userId: string, clientId: string, { keepTokens = false } = {}): Promise<void> {
+  if (!keepTokens) await db
+    .update(authOauthRefreshTokens)
+    .set({ revoked: sql`now()` })
+    .where(and(eq(authOauthRefreshTokens.clientId, clientId), eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));
+  await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), eq(authOauthConsents.userId, userId)));
+}
+
+/** Ends the library's hold for one app on an account's people: refresh tokens revoked, the yes forgotten. */
+async function forgetSignIn(db: Database, accountId: string, clientId: string): Promise<void> {
+  const people = db.select({ userId: memberships.userId }).from(memberships).where(eq(memberships.accountId, accountId));
+  await db
+    .update(authOauthRefreshTokens)
+    .set({ revoked: sql`now()` })
+    .where(and(eq(authOauthRefreshTokens.clientId, clientId), inArray(authOauthRefreshTokens.userId, people), isNull(authOauthRefreshTokens.revoked)));
+  await db.delete(authOauthConsents).where(and(eq(authOauthConsents.clientId, clientId), inArray(authOauthConsents.userId, people)));
+}
+
+/**
+ * Deletes the library's rows that can no longer do anything: refresh tokens a day past their end or their
+ * revocation, access tokens past their end, and used client proofs past theirs. Without this, an assistant that
+ * refreshes every 15 minutes adds about 96 rows a day. Answers how many went.
+ */
+export async function forgetSpentTokens(db: Database): Promise<number> {
+  const access = await db.execute(sql`delete from auth_oauth_access_tokens where expires_at < now() - interval '1 day'`);
+  const refresh = await db.execute(
+    sql`delete from auth_oauth_refresh_tokens r where (r.expires_at < now() - interval '1 day' or r.revoked_at < now() - interval '1 day')
+        and not exists (select 1 from auth_oauth_access_tokens a where a.refresh_token_id = r.id)`,
+  );
+  const proofs = await db.execute(sql`delete from auth_oauth_client_assertions where expires_at < now()`);
+  return (access.rowCount ?? 0) + (refresh.rowCount ?? 0) + (proofs.rowCount ?? 0);
+}
+
+/**
+ * Deletes apps that registered themselves and that nobody allowed within a day, so registering cannot fill the
+ * table. An app any assistant row names, live or disconnected, is kept: a post it scheduled still names it.
+ */
+export async function forgetUnallowedClients(db: Database): Promise<number> {
+  const gone = await db
+    .delete(authOauthClients)
+    .where(
+      and(
+        sql`${authOauthClients.createdAt} < now() - interval '1 day'`,
+        sql`not exists (select 1 from ${assistants} where ${assistants.clientId} = "auth_oauth_clients"."client_id")`,
+        sql`not exists (select 1 from ${authOauthConsents} where ${authOauthConsents.clientId} = "auth_oauth_clients"."client_id")`,
+      ),
+    )
+    .returning({ id: authOauthClients.id });
+  return gone.length;
+}

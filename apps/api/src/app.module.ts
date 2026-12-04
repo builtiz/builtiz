@@ -13,6 +13,9 @@ import type { Networks } from './networks/social-accounts.js';
 import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
 import { readBody } from './request-body.js';
+import { AssistantsController } from './assistants.controller.js';
+import { createMcpRoutes } from './mcp-server.js';
+import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-sign-in.js';
 import { CLIENT_ADDRESS_HEADER, type SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { SignInController } from './sign-in/sign-in.controller.js';
@@ -40,7 +43,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController],
+      controllers: [HealthController, AssistantsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },
@@ -55,6 +58,8 @@ export class AppModule {
 
 /** The largest body the sign-in routes take, the same as every other route. */
 const BODY_LIMIT_BYTES = 100_000;
+/** The header in which the web app's proxy names how the browser made the call (its `sec-fetch-mode`). */
+const FETCH_MODE_HEADER = 'x-builtiz-fetch-mode';
 
 /** Builds the HTTP app. Shared by main.ts and the tests. */
 export async function createApp(deps: AppDeps): Promise<INestApplication> {
@@ -63,6 +68,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   // The sign-in library answers its own routes and reads their bodies itself, so it comes before the body reader.
   // It sits outside the guards below, so the proxy's secret is checked for it here.
   const signInRoutes = toNodeHandler(deps.signIn);
+  const mcpRoutes = createMcpRoutes({ db: deps.db, signIn: deps.signIn, config: deps.signInConfig });
   const secrets = deps.proxySecrets ?? [];
   const appUrl = deps.signInConfig.appUrl;
   const refuse = (response: Response, status: number, message: string) => {
@@ -73,9 +79,30 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     // A header a caller sent is overwritten, so the limits on guessing cannot be dodged by making addresses up.
     // Behind the proxy, a call with no address named is counted by the connection's address as well.
     if (secrets.length === 0 || !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
+    if (!request.path.startsWith('/api/')) {
+      // The MCP server and the descriptions assistants read before signing in (mcp-server.ts). Behind the proxy, like the rest.
+      if (secrets.length > 0 && !hasProxySecret(secrets, request.headers)) return refuse(response, 403, NOT_THROUGH_THE_APP);
+      return mcpRoutes.handle(request, response, next);
+    }
     if (!request.path.startsWith('/api/auth/')) return next();
     if (secrets.length > 0 && !hasProxySecret(secrets, request.headers)) return refuse(response, 403, NOT_THROUGH_THE_APP);
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
+    // How the browser made the call, as the web app's proxy saw it: the proxy's own fetch always says `cors`. The
+    // library sends a browser that opened an assistant's sign-in link on to the permission screen only for a page load.
+    const fetchMode = request.headers[FETCH_MODE_HEADER];
+    if (typeof fetchMode === 'string' && /^(navigate|cors|no-cors|same-origin)$/.test(fetchMode)) request.headers['sec-fetch-mode'] = fetchMode;
+    if (request.path === SIGNING_KEYS_PATH) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') return refuse(response, 405, 'This address takes only GET. Nothing was changed.');
+      delete request.headers.cookie;
+    } else if (ASSISTANT_SERVER_PATHS.has(request.path)) {
+      // An assistant's own server calls these, with no browser: no `origin`, and a form body as OAuth sends it. They
+      // are protected by the OAuth rules instead (PKCE, single-use codes, the token's audience). No cookie counts here,
+      // so a browser's sign-in can never be turned into an assistant's token or app.
+      delete request.headers.cookie;
+      const size = request.headers['content-length'];
+      if (request.method !== 'POST' || request.headers['transfer-encoding'] !== undefined || Number(size ?? 0) > BODY_LIMIT_BYTES) {
+        return refuse(response, 400, 'Send this as one POST of less than 100 KB that says its size. Nothing was changed.');
+      }
+    } else if (request.method !== 'GET' && request.method !== 'HEAD') {
       // The same rules as our own routes, checked here because the library checks where a call came from only
       // when it carries a cookie: a call that changes something names the web app as its origin, is JSON, and is small.
       if (request.headers.origin !== appUrl) return refuse(response, 403, NOT_THROUGH_THE_APP);

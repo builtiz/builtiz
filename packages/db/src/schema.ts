@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
 /** Quotes a list of words for a check constraint. The words are ours, never user input. */
 const oneOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '));
@@ -634,3 +634,272 @@ export const deletedAccounts = pgTable('deleted_accounts', {
   accountId: uuid('account_id').primaryKey(),
   deletedAt: timestamp('deleted_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 }).enableRLS();
+
+/**
+ * AI assistants (the assistant connection, 4 Dec 2026). An assistant such as Claude signs in with OAuth: the sign-in
+ * library is the authorization server, and the tables below whose names start with `auth_oauth_` are its own, with
+ * the library's property names and our column names (as for the `auth_` tables above). What an assistant may do is
+ * ours: `assistants` and `assistant_social_accounts`, read on every call, so Disconnect works at the assistant's
+ * next call, whatever its token says.
+ */
+
+/**
+ * An app that may ask a person to let it in: registered by the app itself, from its published description (a
+ * Client ID Metadata Document, whose address is its `client_id`) or by Dynamic Client Registration. Registering
+ * lets nothing in by itself; a person allows it on the permission screen. One nobody allowed within 24 hours is deleted.
+ */
+export const authOauthClients = pgTable(
+  'auth_oauth_clients',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** The app's public id: the address of its description for a described app, or a random id for a registered one. */
+    clientId: text('client_id').notNull().unique('auth_oauth_clients_client_id_unique'),
+    /** Only an app that keeps a secret has one, stored hashed. Assistants are public apps and have none. */
+    clientSecret: text('client_secret_hash'),
+    clientDiscoveryId: text('discovery_id'),
+    disabled: boolean('disabled').default(false),
+    skipConsent: boolean('skip_consent'),
+    enableEndSession: boolean('enable_end_session'),
+    subjectType: text('subject_type'),
+    scopes: text('scopes').array(),
+    clientCredentialsScopes: text('client_credentials_scopes').array(),
+    /** The person who made it, for an app made by a signed-in person. Registered assistants have none. */
+    userId: uuid('user_id').references(() => authUsers.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).defaultNow(),
+    /** The name the app gives itself. Never trusted alone: the permission screen shows its address beside it. */
+    name: text('name'),
+    uri: text('home_address'),
+    icon: text('icon_address'),
+    contacts: text('contacts').array(),
+    tos: text('terms_address'),
+    policy: text('privacy_address'),
+    softwareId: text('software_id'),
+    softwareVersion: text('software_version'),
+    softwareStatement: text('software_statement'),
+    /** Where the app's sign-in may return. The permission screen shows the first one's host beside the name. */
+    redirectUris: text('redirect_addresses').array().notNull(),
+    postLogoutRedirectUris: text('sign_out_redirect_addresses').array(),
+    backchannelLogoutUri: text('backchannel_sign_out_address'),
+    backchannelLogoutSessionRequired: boolean('backchannel_sign_out_session_required'),
+    tokenEndpointAuthMethod: text('token_auth_method'),
+    applicationType: text('application_type'),
+    jwks: text('public_keys'),
+    jwksUri: text('public_keys_address'),
+    grantTypes: text('grant_types').array(),
+    responseTypes: text('response_types').array(),
+    requirePKCE: boolean('require_pkce'),
+    dpopBoundAccessTokens: boolean('dpop_bound_access_tokens'),
+    referenceId: text('reference_id'),
+    metadata: jsonb('metadata'),
+  },
+  (t) => [index('auth_oauth_clients_user_id_idx').on(t.userId), index('auth_oauth_clients_created_at_idx').on(t.createdAt)],
+).enableRLS();
+
+/** What tokens are for: the one address of Builtiz's MCP server. Tokens name it, and are refused anywhere else. */
+export const authOauthResources = pgTable('auth_oauth_resources', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  identifier: text('address').notNull().unique('auth_oauth_resources_address_unique'),
+  name: text('name').notNull(),
+  accessTokenTtl: integer('access_token_seconds'),
+  refreshTokenTtl: integer('refresh_token_seconds'),
+  signingAlgorithm: text('signing_algorithm'),
+  signingKeyId: text('signing_key_id'),
+  allowedScopes: text('allowed_scopes').array(),
+  customClaims: jsonb('custom_claims'),
+  dpopBoundAccessTokensRequired: boolean('dpop_bound_access_tokens_required'),
+  disabled: boolean('disabled'),
+  createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).defaultNow(),
+  policyVersion: integer('policy_version'),
+  metadata: jsonb('metadata'),
+}).enableRLS();
+
+/** Which app may ask for tokens for which address. */
+export const authOauthClientResources = pgTable(
+  'auth_oauth_client_resources',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => authOauthClients.clientId, { onDelete: 'cascade' }),
+    resourceId: text('resource_address')
+      .notNull()
+      .references(() => authOauthResources.identifier, { onDelete: 'cascade' }),
+    metadata: jsonb('metadata'),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow(),
+  },
+  (t) => [index('auth_oauth_client_resources_client_id_idx').on(t.clientId), index('auth_oauth_client_resources_resource_address_idx').on(t.resourceId)],
+).enableRLS();
+
+/**
+ * What lets an assistant get new access without the person: rotated on every use, and a used one shown again
+ * revokes the whole line. Stored hashed. Disconnect marks them revoked.
+ */
+export const authOauthRefreshTokens = pgTable(
+  'auth_oauth_refresh_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    token: text('token_hash').notNull().unique('auth_oauth_refresh_tokens_token_hash_unique'),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => authOauthClients.clientId, { onDelete: 'cascade' }),
+    sessionId: uuid('session_id').references(() => authSessions.id, { onDelete: 'set null' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsers.id, { onDelete: 'cascade' }),
+    referenceId: text('reference_id'),
+    authorizationCodeId: text('authorization_code_id'),
+    resources: text('resources').array(),
+    requestedUserInfoClaims: text('requested_user_info_claims').array(),
+    expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow(),
+    revoked: timestamp('revoked_at', { withTimezone: true, precision: 3 }),
+    rotatedAt: timestamp('rotated_at', { withTimezone: true, precision: 3 }),
+    rotationReplayResponse: text('rotation_replay_answer'),
+    rotationReplayExpiresAt: timestamp('rotation_replay_expires_at', { withTimezone: true, precision: 3 }),
+    authTime: timestamp('signed_in_at', { withTimezone: true, precision: 3 }),
+    confirmation: jsonb('confirmation'),
+    scopes: text('scopes').array().notNull(),
+  },
+  (t) => [
+    index('auth_oauth_refresh_tokens_client_id_idx').on(t.clientId),
+    index('auth_oauth_refresh_tokens_session_id_idx').on(t.sessionId),
+    index('auth_oauth_refresh_tokens_user_id_idx').on(t.userId),
+    index('auth_oauth_refresh_tokens_authorization_code_id_idx').on(t.authorizationCodeId),
+    // The sweep deletes spent tokens by these (forgetSpentTokens).
+    index('auth_oauth_refresh_tokens_expires_at_idx').on(t.expiresAt),
+    index('auth_oauth_refresh_tokens_revoked_at_idx').on(t.revoked),
+  ],
+).enableRLS();
+
+/**
+ * Opaque access tokens, only when one is asked for without an address. Assistants get signed tokens for the MCP
+ * server instead, which are not stored; this table stays for the library.
+ */
+export const authOauthAccessTokens = pgTable(
+  'auth_oauth_access_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    token: text('token_hash').unique('auth_oauth_access_tokens_token_hash_unique'),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => authOauthClients.clientId, { onDelete: 'cascade' }),
+    sessionId: uuid('session_id').references(() => authSessions.id, { onDelete: 'set null' }),
+    userId: uuid('user_id').references(() => authUsers.id, { onDelete: 'cascade' }),
+    referenceId: text('reference_id'),
+    authorizationCodeId: text('authorization_code_id'),
+    resources: text('resources').array(),
+    requestedUserInfoClaims: text('requested_user_info_claims').array(),
+    refreshId: uuid('refresh_token_id').references(() => authOauthRefreshTokens.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow(),
+    revoked: timestamp('revoked_at', { withTimezone: true, precision: 3 }),
+    confirmation: jsonb('confirmation'),
+    scopes: text('scopes').array().notNull(),
+  },
+  (t) => [
+    index('auth_oauth_access_tokens_client_id_idx').on(t.clientId),
+    index('auth_oauth_access_tokens_session_id_idx').on(t.sessionId),
+    index('auth_oauth_access_tokens_user_id_idx').on(t.userId),
+    index('auth_oauth_access_tokens_authorization_code_id_idx').on(t.authorizationCodeId),
+    index('auth_oauth_access_tokens_refresh_token_id_idx').on(t.refreshId),
+    index('auth_oauth_access_tokens_expires_at_idx').on(t.expiresAt),
+  ],
+).enableRLS();
+
+/** A person's yes to an app, as the library keeps it. Disconnect deletes it, so connecting again asks again. */
+export const authOauthConsents = pgTable(
+  'auth_oauth_consents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => authOauthClients.clientId, { onDelete: 'cascade' }),
+    userId: uuid('user_id').references(() => authUsers.id, { onDelete: 'cascade' }),
+    referenceId: text('reference_id'),
+    resources: text('resources').array(),
+    requestedUserInfoClaims: text('requested_user_info_claims').array(),
+    scopes: text('scopes').array().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).defaultNow(),
+  },
+  (t) => [index('auth_oauth_consents_client_id_idx').on(t.clientId), index('auth_oauth_consents_user_id_idx').on(t.userId)],
+).enableRLS();
+
+/** A signed proof an app already used, kept until it expires so it cannot be used twice. */
+export const authOauthClientAssertions = pgTable('auth_oauth_client_assertions', {
+  id: text('id').primaryKey(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
+}).enableRLS();
+
+/** The keys that sign assistants' access tokens. The private half is stored encrypted with the sign-in secret. */
+export const authSigningKeys = pgTable('auth_signing_keys', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  publicKey: text('public_key').notNull(),
+  privateKey: text('private_key_encrypted').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }),
+  alg: text('algorithm'),
+  crv: text('curve'),
+}).enableRLS();
+
+/**
+ * An AI assistant a person allowed on an account. The name is the one the person saw on the permission screen,
+ * kept as it was, and `client_address` is where the app's sign-in returns, shown beside the name so a look-alike
+ * name is visible. `can_post` false is "Drafts only". Disconnect sets `disconnected_at`; the row stays, so a post
+ * it scheduled can still say which assistant scheduled it. Connecting the same app again makes a new row.
+ */
+export const assistants = pgTable(
+  'assistants',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    /** Who allowed it. */
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => authUsers.id, { onDelete: 'cascade' }),
+    /** Its sign-in app. Not deleted while an assistant names it. */
+    clientId: text('client_id')
+      .notNull()
+      .references(() => authOauthClients.clientId),
+    name: text('name').notNull(),
+    clientAddress: text('client_address').notNull(),
+    canPost: boolean('can_post').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    /** When it last called Builtiz, to within an hour: it is written once an hour at most, not at every call. */
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true, precision: 3 }),
+    disconnectedAt: timestamp('disconnected_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    // One live assistant per account and app: allowing it again changes the live row, never adds a second.
+    uniqueIndex('assistants_live_idx').on(t.accountId, t.clientId).where(sql`${t.disconnectedAt} is null`),
+    index('assistants_account_idx').on(t.accountId, t.createdAt),
+    index('assistants_client_id_idx').on(t.clientId),
+    index('assistants_user_id_idx').on(t.userId),
+    check('assistants_name_check', sql`char_length(${t.name}) between 1 and 100`),
+  ],
+).enableRLS();
+
+/**
+ * The social accounts an assistant may post to: ticked on the permission screen or in Settings. Reached only
+ * through its assistant, which carries the account; deleted with either side. A social account that is
+ * disconnected stays listed but cannot be posted to, as everywhere else.
+ */
+export const assistantSocialAccounts = pgTable(
+  'assistant_social_accounts',
+  {
+    assistantId: uuid('assistant_id')
+      .notNull()
+      .references(() => assistants.id, { onDelete: 'cascade' }),
+    socialAccountId: uuid('social_account_id')
+      .notNull()
+      .references(() => socialAccounts.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.assistantId, t.socialAccountId] }), index('assistant_social_accounts_social_account_idx').on(t.socialAccountId)],
+).enableRLS();
+
+export type AssistantRow = typeof assistants.$inferSelect;

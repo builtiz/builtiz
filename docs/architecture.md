@@ -1,10 +1,10 @@
 # Architecture
 
-As of 2 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
+As of 4 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
 - **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Load test
 - **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks)
-- **Sign-in and safety:** Sign-in · Access (what the web proxy passes on) · Request bodies · Speed
+- **Sign-in and safety:** Sign-in · AI assistants (how they sign in, what they may do) · Access (what the web proxy passes on) · Request bodies · Speed
 - **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch, the legal pages, deleting an account) · Hosting
 - **Known gaps,** at the end, by area, each with the date it was last confirmed. The dated records (`docs/security.md`, `docs/load-test.md`, `docs/backup-and-restore.md`) hold no open item that is not there.
 
@@ -314,7 +314,7 @@ TLS: when `DATABASE_CA_FILE` names a certificate file (the hosted copy, with Sup
 
 ## Sign-in
 
-Sign-in is built on Better Auth (1.7.27, pinned, core only), which runs inside the API (`apps/api/src/sign-in/`). It was built on 20 Nov 2026 after comparing about 20 libraries and services: every one that needs less code is a hosted service or a separate server, and a self-hosted copy must need only the app container and Postgres.
+Sign-in is built on Better Auth (1.7.27, pinned; with its `mcp`, `cimd` and `oauth-provider` packages at the same version for AI assistants, below), which runs inside the API (`apps/api/src/sign-in/`). It was built on 20 Nov 2026 after comparing about 20 libraries and services: every one that needs less code is a hosted service or a separate server, and a self-hosted copy must need only the app container and Postgres.
 
 | Table | Holds |
 |---|---|
@@ -330,7 +330,7 @@ The `auth_` tables are Better Auth's. In `packages/db/src/schema.ts` their prope
 
 | Route | Does |
 |---|---|
-| `/api/auth/…` | Better Auth's own routes: sign in and out, create an account, confirm an email, reset or change a password, the signed-in devices, the networks. Six it has that Builtiz does not use are turned off (`UNUSED_PATHS`) |
+| `/api/auth/…` | Better Auth's own routes: sign in and out, create an account, confirm an email, reset or change a password, the signed-in devices, the networks. Six it has that Builtiz does not use are turned off (`UNUSED_PATHS`), and every OAuth address assistants do not use (`CLOSED_ASSISTANT_PATHS`) |
 | `GET /api/me` | Who is signed in and their account: `{ user: { id, email, name }, accountId }` |
 | `GET /api/sign-in-options` | What the sign-in screen shows: `signUps` (`open`, `set_up`, `closed`), `networks`, `email`. Open to anyone |
 | `POST /api/setup {code}` | Checks the first-person code and gives the browser 15 minutes to create the first account. Open to anyone |
@@ -350,12 +350,12 @@ Rules, each with a test (`apps/api/test/sign-in.test.ts`, `accounts.test.ts`, an
 - **A call that changes something must name the web app as where it came from.** Every route that is not a read refuses a call whose `origin` is not `APP_URL` (kept the way a browser writes it): `SignedInGuard` for our own routes, and the same rule in front of Better Auth's routes (`app.module.ts`), because the library itself checks only calls that carry a cookie. Better Auth's own check stays on as well (said out loud in `auth.ts`, because the library turns it off under a test runner). So a page on another site, a sibling address or another port cannot act as the person, with or without the proxy in front. Only JSON bodies are read, on every route, the library's included, and none over 100 KB; a form is never taken for a draft, a post, a password or a sign-in.
 - **A failure inside the sign-in library is caught** and answered in our words (503), on its own routes and when a route of ours asks it who is signed in. Its log lines are cut to their own message, because they would otherwise carry a session's cookie value or an email. Left alone, one request it cannot read, or a database that does not answer, would stop the API.
 - **Where an emailed link leads is ours to say.** A reset link opens `/new-password` and a confirmation link returns to `/sign-in`, whatever the caller asked for.
-- **Changing a password always signs out the other devices,** whatever the caller asks for, and so does a reset.
+- **Changing a password always signs out the other devices,** whatever the caller asks for, and so does a reset or a first password. Each also disconnects every AI assistant on the account. Signing out one device or every other device leaves assistants connected: they are not browsers.
 - **Guessing is slowed down** in Postgres (`auth_rate_limits`), so both API copies share the count: 5 sign-ins, 5 sign-ups and 5 password changes a minute, 3 reset or confirmation emails a minute, per caller's address. The address comes from one header that the API fills itself: behind the proxy from the proxy (taken only with the proxy's secret), otherwise from the connection. A header a caller sends is overwritten. Callers who share an address share a count: on a self-hosted copy with the web app in front and no proxy secret, that is everyone, so 5 wrong sign-ins a minute from anyone make everyone wait a minute.
 - **Drafts written before sign-in existed** belonged to the text `local`. Migration `0003_sign_in` moves them to one account with no owner. In `first-person`, the first person takes that account; on any other setting nobody does.
 - **`posts.account_id` is a link to `accounts`** since migration 0004 (Schedule and approve). Every post route reads and changes only the signed-in person's account's posts.
 
-Email goes through one SMTP path (`mailer.ts`, nodemailer): Resend on the hosted copy, a self-hoster's own mail service elsewhere. Four emails exist, all plain text: confirm your email, reset your password, your password changed, you already have an account.
+Email goes through one SMTP path (`mailer.ts`, nodemailer): Resend on the hosted copy, a self-hoster's own mail service elsewhere. The sign-in emails, all plain text: confirm your email, reset your password, your password changed (saying when it also disconnected AI assistants), you already have an account, and an AI assistant was connected (a security email to the person, sent for a new connection and when an assistant is allowed to post or connects through another place, with the assistant's name only in the body).
 
 ### In the browser
 
@@ -387,6 +387,42 @@ The rules are plain code with tests (`lib/social-accounts.ts`, `social-account-c
 - **A connect whose answer was lost is not called failed.** The list is read again: if the account is now connected it is a success; otherwise the form says Builtiz could not tell.
 - **A timer never waits longer than a browser allows** (about 24 days): a post further ahead re-arms it, and keeps its date and time fields.
 
+## AI assistants
+
+Built 4 Dec 2026 (the assistant slice, pull request 1 of 4: the sign-in base). An AI assistant (Claude, Claude Code, Codex, Grok Build, VS Code, Antigravity) connects with OAuth 2.1, as the MCP specification (2026-07-28) asks. Better Auth's `mcp()` makes the API the authorization server, `jwt()` signs the access tokens, and `cimd()` reads an app's published description (a Client ID Metadata Document, through `@better-auth/cimd/node`, which refuses private addresses). Apps may also register themselves (Dynamic Client Registration), which Grok Build and Antigravity's remote agents need. The MCP server (`@modelcontextprotocol/server` 2.4.0, `legacy: 'stateless'` so hosts on the 2025 revisions work) answers `POST /mcp` with no tools yet; tools come in pull request 2.
+
+| Table | Holds |
+|---|---|
+| `assistants` | An assistant a person allowed on an account: `account_id`, `user_id` (who allowed it), `client_id` (its app), `name` (as the person saw it, cleaned of characters that hide or turn text), `client_address` (the host of the return address in the very request the person allowed, where the code goes, or "an app on this computer" for 127.0.0.1 on any port, or "an app on this computer that opens cursor: links" for an app's own link, allowed only in RFC 8252's private-use form (`com.example.app:/callback`) or by name (`APP_SCHEMES`: `cursor`); every other scheme is refused, since many open a browser or the network; a described app's return addresses must be on its own host, `originBoundFields`: shown beside the name), `can_post` (false is "Drafts only"), `created_at`, `last_used_at` (written at most once an hour), `disconnected_at`. One live row per account and app (`assistants_live_idx`) |
+| `assistant_social_accounts` | The social accounts it may post to. Reached through its assistant |
+| `auth_oauth_clients`, `auth_oauth_resources`, `auth_oauth_client_resources`, `auth_oauth_refresh_tokens` (hashed), `auth_oauth_access_tokens` (hashed; unused while every token names the MCP server), `auth_oauth_consents`, `auth_oauth_client_assertions`, `auth_signing_keys` (the private half encrypted with the sign-in secret) | The library's, with our column names |
+
+| Route | Does |
+|---|---|
+| `GET /.well-known/oauth-protected-resource/mcp` | What the MCP server is and who signs it in (RFC 9728) |
+| `GET /.well-known/oauth-authorization-server/api/auth` (and `openid-configuration`) | The sign-in server's description (RFC 8414). Says it reads app descriptions and takes apps with no secret, which Claude needs before it uses them |
+| `GET /api/auth/oauth2/authorize` | Where the assistant sends the browser. Signed out or not yet allowed: to `/assistants/allow` with the signed request |
+| `POST /api/auth/oauth2/token`, `/register`, `/revoke` | Called by the assistant's server: no `origin`, a form body, no cookie read (`ASSISTANT_SERVER_PATHS`) |
+| `POST /mcp` | The MCP server. A bearer token, never a cookie |
+| `GET /api/assistants/allow?request=` | The permission screen: the app's name, its address, and the assistant already connected for it |
+| `POST /api/assistants/allow {request, canPost, socialAccountIds}`, `POST /api/assistants/deny {request}` | Allow and Not now. Answer `{ url }`, back to the assistant |
+| `GET /api/assistants`, `PATCH /api/assistants/:id {canPost?, socialAccountIds?}`, `DELETE /api/assistants/:id` | Settings > AI assistants, and Disconnect |
+
+Rules, each with a test (`apps/api/test/assistants.test.ts`):
+
+- **Every call reads the assistant's row.** The token says who the person is (`sub`) and which app (`azp`); `/mcp` answers only while a live row for that app is on that person's account, so Disconnect and a password change refuse the next call, whatever the token says (401 with the challenge that makes the host ask the person). Access tokens last 15 minutes; refresh tokens rotate, and Disconnect revokes them and forgets the person's yes, so connecting again shows the permission screen.
+- **The row is the setting; the scope is its ceiling.** "Schedule after you confirm in the chat" grants `drafts posts`, "Drafts only" grants `drafts`. A token asked for another address than `MCP_URL` is refused (audience).
+- **Allow checks everything that can refuse, gives the library its yes, then keeps Builtiz's row.** If keeping the row still fails, the library's yes and its tokens are taken back (`forgetYes`), so the app is asked again next time instead of skipping the screen into a refusal. Two Allows at once leave one row (an advisory lock per account and app). A signed request is not tied to who opened it: whoever allows it connects their own account, after seeing the app's name and where the code goes.
+- **One screen signs in and asks.** The library's login page and consent page are both `/assistants/allow`; signed out, the app's signed-out rule sends the person to sign in and back with the signed request (it expires after 10 minutes).
+- **The place the person saw.** An app that registers itself may name only return addresses Builtiz sends codes to (`allPlacesAllowed`), and may name several (VS Code: this computer and vscode.dev). When the browser opens an app's sign-in link for a place Builtiz will not send codes to, or for another place than the one the person allowed, the permission screen shows (`prompt=consent`), saying why or asking again (`samePlaceAsAllowed`, per person); the library would otherwise skip it for an app already allowed. Only the browser's own request is checked, so Allow gives the code in one press. An app that switches between two places is asked again at each switch.
+- **An app's name is never trusted alone:** the screen and Settings show its address beside it, and a name is shown only when it is made of one allowed script's letters (Latin read through accents), ASCII digits and plain punctuation, does not read as Builtiz once look-alikes are folded, and holds no address; otherwise the address is (`trustworthyName`). A closing "(builtiz)", which Claude Code adds from the person's own server name, is dropped from the name shown. If asking a connected assistant for more fails, it keeps working as it was (`forgetYes` keeps its tokens).
+- **The library's other addresses are closed** (`CLOSED_ASSISTANT_PATHS`, each tested): its consent and continue routes (Allow goes through Builtiz's own route), introspect, userinfo, end-session, client and consent management, and its own token route. The description still names userinfo, introspection and end-session (the library cannot leave them out); they answer 404. The public signing keys (`GET /api/auth/jwks`) are open, read with no cookie.
+- **Limits per caller address:** registering 10 a minute, the token 600 (every Claude user calls from one address block), authorizing 60. Apps that registered themselves and that nobody allowed within a day are deleted by the worker's sweep, and so are tokens a day past their end or their revocation (`forgetSpentTokens`).
+- **`MCP_URL`** (default `APP_URL` + `/mcp`) is the one address every token names. Moving it (to `https://mcp.builtiz.com/mcp`, decided 4 Dec) ends every assistant's connection once.
+- **Deleting an account** deletes its assistants and the library's tokens and yes for its people (`delete-account.ts`).
+
+On the web app, `/mcp` and `/.well-known/…` are route files (`app/mcp`, `app/.well-known`, `SERVER_ROUTES` in `lib/site-host.ts`) that pass on through `lib/assistant-forward.ts`, as `planAssistantCall` in `lib/proxy-rules.ts` says: the token and the MCP headers, never a cookie or `origin`; JSON back, and the event stream from `/mcp` only, with `www-authenticate`. Node's own `fetch` says `sec-fetch-mode: cors` unless told, and the library then answers the browser's sign-in link with JSON instead of a redirect, and Node's fetch will not send another value; so the API proxy carries the browser's own in `x-builtiz-fetch-mode` (`navigate` when it says none), and the API puts it back before the library reads it.
+
 ## Access
 
 When `PROXY_SECRETS` is set (the hosted copy), the API answers only requests carrying the web app proxy's secret header `x-builtiz-proxy-secret`, except `/api/healthz`, `/api/readyz` and `/api/status`, which the host and the uptime check call directly. Better Auth's routes are behind it too. It takes up to two values, so a rotation drops no request. A self-hosted copy may leave it unset; the limits on guessing then count by the connection's address, which is the web app's own when the web app sits in front.
@@ -399,7 +435,8 @@ The web app's proxy is the route `apps/web/app/api/[[...path]]/route.ts`, and wh
 - **Saved choices:** the list, and one by id (save or replace, delete). **Link previews:** `GET` with the one `url`.
 - **Email me at launch:** `POST /api/early-access`, only while the privacy page exists (`emailListOpen()`).
 - **The account and the person:** `PATCH /api/account`, `/api/me`, `/api/sign-in-options`, `/api/setup`, `/api/password`, `/api/devices` (the list, and signing one device out).
-- **Better Auth:** the calls this app uses, by name (`SIGN_IN_POSTS`, `SIGN_IN_GETS`, the network `callback` and the `reset-password` link).
+- **Better Auth:** the calls this app uses, by name (`SIGN_IN_POSTS`, `SIGN_IN_GETS` with an assistant's sign-in link `oauth2/authorize`, the network `callback` and the `reset-password` link).
+- **AI assistants:** Settings' list, change and Disconnect, and the permission screen's request, Allow and Not now. An assistant's own server calls (`/mcp`, the descriptions, the token, registering, the hand-back) have their own rules ("AI assistants" above).
 
 Nothing else under `/api` can be reached through it. It passes the cookie, the `origin`, the browser's description of itself (for the devices list), the account a call is meant for (`x-builtiz-account`) and the caller's address (the one the outermost trusted proxy added to `x-forwarded-for`, never one the caller wrote; `TRUSTED_PROXY_HOPS` says how many proxies stand in front; the default is 0, which believes no address, and the hosted web app sets 1); it passes back only JSON answers, redirects and cookies; a call whose `origin` is another site is refused; a call that changes something must also carry the header `x-builtiz-client: web`, which a form on another site cannot add, and must not be marked cross-site by the browser; only JSON bodies are passed on. It adds the secret header from `PROXY_SECRET` and gives up after 15 seconds. `API_URL` says where the API answers: in development it defaults to `http://localhost:3000`, and anywhere else the proxy answers "not turned on" until it is set.
 
@@ -437,6 +474,7 @@ Decided 25 Nov 2026: one web app, split by host. `apps/web/proxy.ts` (Next 16's 
 | On `SITE_HOST`, `/api/early-access` (`siteApiPaths()`, by its exact address) | Passed to the web app's API proxy, as on the app's host: the site's one call ("Email me at launch"). Only while the privacy page exists (`emailListOpen()`, open since 26 Nov); without it, the site's not-found |
 | On `SITE_HOST`, `/robots.txt` and `/sitemap.xml` | Read inside `/site` like a page: route handlers in `app/(site)/site/robots.txt` and `app/(site)/site/sitemap.xml`, static, from `lib/site-crawl.ts`. The app has none at its root, so on the app's host both answer 404 with `noindex`. Added 2 Dec |
 | On `SITE_HOST`, any other `/api/…` or any other address | The site's own not-found, 404. No other call reaches the API from the site host |
+| Any host that serves the app, `/mcp` and `/.well-known/oauth-…` (`SERVER_ROUTES`) | An AI assistant's own server calls, passed on to the API (`lib/assistant-forward.ts`). On `SITE_HOST` these are not found. A host of their own (`mcp.builtiz.com`, decided 4 Dec) waits for its DNS record and Vercel domain; until then `MCP_URL` names the app's host. Added 4 Dec |
 | `www.` before `SITE_HOST` | 308 to the same path on `SITE_HOST`: www never serves the app, even if the platform does not redirect it |
 | Any other host while `SITE_HOST` is set (app.builtiz.com, the vercel.app address, previews) | The app, with `x-robots-tag: noindex`. `/site`: not found |
 | Any host that serves the app, a whole page load of a signed-in route (`SIGNED_IN_ROUTES`: `/`, calendar, drafts…) with no sign-in cookie | 307 to `/sign-in?next=<path and query>` (`/` goes to `/sign-in`), `cache-control: no-store` (`lib/signed-out.ts`). Added 26 Nov |

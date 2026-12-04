@@ -1,0 +1,166 @@
+'use client';
+
+import type { AssistantRequest, SocialAccount } from '@builtiz/contracts';
+import { Check } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AssistantChoices, type Choice } from '@/components/assistant-choices';
+import { Button } from '@/components/ui/button';
+import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
+import { fetchMe } from '@/lib/sign-in-api';
+import { listSocialAccounts } from '@/lib/social-accounts-api';
+import { CardLoading, CardMessage, MainButton, SignInCard } from './sign-in/pieces';
+
+type Loaded = { request: AssistantRequest; socialAccounts: SocialAccount[] | null; email: string | null };
+type Screen = Loaded | 'expired' | 'unreachable' | { done: string; allowed: boolean } | undefined;
+
+const signInAgain = (request: string) => window.location.replace(`/sign-in?next=${encodeURIComponent(`/assistants/allow?${request}`)}`);
+
+/**
+ * The permission screen an AI assistant opens when it connects: "Allow Claude to use Builtiz?", who is signed in,
+ * where the code goes, what it may do and where it may post, the limits, Allow and Not now. A signed-out person is
+ * sent to sign in and comes back here with the same request. Nothing on the screen but Allow lets the assistant in:
+ * Enter in a choice never sends anything (there is no form).
+ */
+export function AssistantAllowScreen() {
+  const [request, setRequest] = useState<string | null>(null);
+  const [screen, setScreen] = useState<Screen>(undefined);
+  const [message, setMessage] = useState<string | null>(null);
+  const [choice, setChoice] = useState<Choice>({ canPost: true, socialAccountIds: [] });
+  const [waiting, setWaiting] = useState<'allow' | 'deny' | null>(null);
+  const card = useRef<HTMLDivElement>(null);
+
+  const load = async (search: string) => {
+    setScreen(undefined);
+    const described = await describeRequest(search);
+    if (described.kind === 'signed_out') return signInAgain(search);
+    if (described.kind === 'refused') {
+      setMessage(described.message);
+      return setScreen('expired');
+    }
+    if (described.kind === 'unreachable') return setScreen('unreachable');
+    const [socialAccounts, me] = await Promise.all([
+      listSocialAccounts().then((answer) => answer.accounts).catch(() => null),
+      fetchMe().catch(() => null),
+    ]);
+    const usable = socialAccounts === null ? null : socialAccounts.filter((account) => account.state !== 'disconnected').map((account) => account.id);
+    setChoice(startingChoice(described.value.connected, usable));
+    setScreen({ request: described.value, socialAccounts, email: me?.user.email ?? null });
+  };
+
+  useEffect(() => {
+    const search = window.location.search.slice(1);
+    setRequest(search);
+    if (!search) setScreen('expired');
+    else void load(search);
+  }, []);
+
+  // When the card changes (the question arrives, or it can't be used), the keyboard and a screen reader go to its
+  // heading, and the tab says what is asked.
+  useEffect(() => {
+    const heading = card.current?.querySelector<HTMLElement>('h1');
+    if (!heading || screen === undefined) return;
+    heading.tabIndex = -1;
+    heading.focus();
+    if (typeof screen === 'object' && 'request' in screen) document.title = `Allow ${screen.request.name} to use Builtiz? · Builtiz`;
+  }, [screen]);
+
+  const frame = (title: string, body: ReactNode) => (
+    <div ref={card} className="min-w-0 [&_h1]:outline-none [&_h1]:[overflow-wrap:anywhere]">
+      <SignInCard title={title}>{body}</SignInCard>
+    </div>
+  );
+
+  if (screen === undefined) return frame('Connect an AI assistant', <CardLoading />);
+  if (screen === 'expired') {
+    return frame(
+      "This request can't be used",
+      <p className="text-body text-ink-secondary">{message ?? 'This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant.'}</p>,
+    );
+  }
+  if (screen === 'unreachable') {
+    return frame(
+      'Builtiz did not answer',
+      <>
+        <p className="text-body text-ink-secondary">Nothing was connected. Try again in 1 minute.</p>
+        <Button variant="secondary" size="lg" className="h-10 w-full" onClick={() => request && void load(request)}>
+          Try again
+        </Button>
+      </>,
+    );
+  }
+  if ('done' in screen) {
+    return screen.allowed
+      ? frame(`${screen.done} is connected`, <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">Return to {screen.done} to continue. You can close this tab.</p>)
+      : frame('Nothing was connected', <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">You can close this tab.</p>);
+  }
+
+  const { name, address } = screen.request;
+  const answer = async (allow: boolean) => {
+    if (!request || waiting) return;
+    setWaiting(allow ? 'allow' : 'deny');
+    setMessage(null);
+    const result = allow ? await allowRequest(request, choice) : await denyRequest(request);
+    if (result.kind === 'ok') {
+      // Back to the assistant. An app on the person's computer opens from its own link (`cursor://…`) and this tab
+      // stays: it then says what happened, never "Allowing…" for ever. A web address leaves this page, so it says nothing.
+      const appLink = !/^https?:/i.test(result.value.url);
+      window.location.assign(result.value.url);
+      if (appLink) {
+        setScreen({ done: name, allowed: allow });
+        document.title = allow ? `${name} is connected · Builtiz` : 'Nothing was connected · Builtiz';
+      }
+      return;
+    }
+    setWaiting(null);
+    if (result.kind === 'signed_out') signInAgain(request);
+    else setMessage(result.kind === 'refused' ? result.message : "Builtiz couldn't do this right now. Nothing was connected. Try again in 1 minute.");
+  };
+  const noAccountChosen = choice.canPost && screen.socialAccounts !== null && choice.socialAccountIds.length === 0;
+
+  return frame(
+    `Allow ${name} to use Builtiz?`,
+    <>
+      {screen.email ? <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">Signed in as {screen.email}.</p> : null}
+      <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">
+        {address ? (
+          <>
+            {name} connects through <span className="font-semibold text-foreground">{address}</span>.{' '}
+          </>
+        ) : null}
+        Allow it only if you asked {name} to connect to Builtiz.
+      </p>
+      {/* Not a form: Enter on a choice must never press Allow. */}
+      <div className="flex min-w-0 flex-col gap-4">
+        <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} />
+        <div className="flex flex-col gap-1.5">
+          <p className="text-body font-semibold">Limits that always apply</p>
+          <ul className="flex flex-col gap-1">
+            {(choice.canPost ? POSTING_LIMITS : [DRAFTS_ONLY_LIMIT]).map((line) => (
+              <li key={line} className="flex items-start gap-2 text-body text-ink-secondary">
+                <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                {line}
+              </li>
+            ))}
+            {noAccountChosen ? (
+              <li className="flex items-start gap-2 text-body text-ink-secondary">
+                <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                It can't post until you choose a social account for it.
+              </li>
+            ) : null}
+            <li className="flex items-start gap-2 text-body text-ink-secondary [overflow-wrap:anywhere]">
+              <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              You can change this or disconnect {name} at any time in Settings, under AI assistants.
+            </li>
+          </ul>
+        </div>
+        {message ? <CardMessage tone="problem">{message}</CardMessage> : null}
+        <MainButton type="button" waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
+          Allow
+        </MainButton>
+        <Button type="button" variant="secondary" size="lg" className="h-10 w-full" aria-disabled={waiting !== null || undefined} onClick={() => void answer(false)}>
+          {waiting === 'deny' ? `Going back to ${name}…` : 'Not now'}
+        </Button>
+      </div>
+    </>,
+  );
+}

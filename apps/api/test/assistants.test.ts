@@ -1,0 +1,639 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { assistants, authOauthClients, authOauthConsents, authOauthRefreshTokens, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import request from 'supertest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { forgetSpentTokens, forgetUnallowedClients, trustworthyName } from '../src/assistants.js';
+import { CLOSED_ASSISTANT_PATHS } from '../src/sign-in/assistant-sign-in.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_PASSWORD, waitFor, type TestApp, type TestPerson } from './helpers.js';
+
+/**
+ * AI assistants connect the way their own servers do: no browser, no cookie, no `origin` (docs/architecture.md,
+ * "AI assistants"). These tests act as an assistant's server for its part, and as the person's browser for theirs.
+ */
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+});
+beforeEach(async () => {
+  await forgetEveryone(handle);
+  await handle.db.execute(sql`truncate table ${authOauthClients} cascade`);
+  api = await testApp(handle, queue);
+});
+afterEach(async () => {
+  await api?.close();
+});
+afterAll(async () => {
+  await queue.stop();
+  await handle.pool.end();
+});
+
+const REDIRECT = 'http://127.0.0.1:33418/callback';
+
+/** An assistant's server: calls with no cookie and no `origin`. */
+const server = () => request(api.app.getHttpServer());
+
+function pkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString('base64url');
+  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
+}
+
+/** Registers an app the way Grok Build does (Dynamic Client Registration). Answers its client id. */
+async function register(name = 'Claude', redirect: string | string[] = REDIRECT): Promise<string> {
+  const answer = await server()
+    .post('/api/auth/oauth2/register')
+    .send({ client_name: name, redirect_uris: Array.isArray(redirect) ? redirect : [redirect], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] });
+  if (answer.status !== 201) throw new Error(`register ${answer.status} ${JSON.stringify(answer.body)}`);
+  return answer.body.client_id as string;
+}
+
+async function socialAccount(person: TestPerson, handleName = 'ada.test'): Promise<string> {
+  const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network: 'bluesky', networkAccountId: `did:plc:${handleName}`, handle: handleName }).returning();
+  return row!.id;
+}
+
+/** The person's browser opens the assistant's sign-in link. Answers the signed request the permission screen gets. */
+async function startSignIn(person: TestPerson, clientId: string, challenge: string, scope = 'offline_access drafts posts', redirect = REDIRECT): Promise<string> {
+  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope, resource: TEST_MCP_URL });
+  const answer = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+  const location = new URL(answer.headers.location as string, api.config.appUrl);
+  expect(location.pathname).toBe('/assistants/allow');
+  return location.search.slice(1);
+}
+
+/** Allows the assistant on the permission screen and exchanges the code, as the assistant's server does. */
+async function connect(person: TestPerson, options: { name?: string; canPost?: boolean; socialAccountIds?: string[]; clientId?: string } = {}) {
+  const clientId = options.clientId ?? (await register(options.name));
+  const { verifier, challenge } = pkce();
+  const signed = await startSignIn(person, clientId, challenge);
+  const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] }).expect(200);
+  const back = new URL(allowed.body.url as string);
+  expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
+  expect(back.searchParams.get('state')).toBe('xyz');
+  const tokens = await server()
+    .post('/api/auth/oauth2/token')
+    .type('form')
+    .send({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL })
+    .expect(200);
+  return { clientId, accessToken: tokens.body.access_token as string, refreshToken: tokens.body.refresh_token as string | undefined, scope: tokens.body.scope as string };
+}
+
+const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } };
+
+function callMcp(token?: string, body: object = initialize) {
+  const call = server().post('/mcp').set('accept', 'application/json, text/event-stream').set('content-type', 'application/json');
+  if (token) call.set('authorization', `Bearer ${token}`);
+  return call.send(body);
+}
+
+describe('discovery', () => {
+  it('describes the MCP server and the sign-in server at the addresses the specifications name', async () => {
+    const resource = await server().get('/.well-known/oauth-protected-resource/mcp').expect(200);
+    expect(resource.body.resource).toBe(TEST_MCP_URL);
+    expect(resource.body.authorization_servers).toEqual([`${api.config.appUrl}/api/auth`]);
+    expect(resource.body.scopes_supported).toEqual(['drafts', 'posts']);
+    const issuerPath = new URL(resource.body.authorization_servers[0]).pathname;
+    const metadata = await server().get(`/.well-known/oauth-authorization-server${issuerPath}`).expect(200);
+    expect(metadata.body.issuer).toBe(`${api.config.appUrl}/api/auth`);
+    expect(metadata.body.authorization_endpoint).toBe(`${api.config.appUrl}/api/auth/oauth2/authorize`);
+    expect(metadata.body.token_endpoint).toBe(`${api.config.appUrl}/api/auth/oauth2/token`);
+    expect(metadata.body.registration_endpoint).toBe(`${api.config.appUrl}/api/auth/oauth2/register`);
+    expect(metadata.body.code_challenge_methods_supported).toContain('S256');
+    // Claude uses a published description only when the server says it reads them and takes apps with no secret.
+    expect(metadata.body.client_id_metadata_document_supported).toBe(true);
+    expect(metadata.body.token_endpoint_auth_methods_supported).toContain('none');
+  });
+
+  it('answers a call with no token with the challenge that starts the sign-in', async () => {
+    const answer = await callMcp().expect(401);
+    expect(answer.headers['www-authenticate']).toContain('resource_metadata="https://mcp.builtiz.test/.well-known/oauth-protected-resource/mcp"');
+  });
+});
+
+describe('connecting an assistant', () => {
+  it('connects in one Allow, and the assistant reaches the MCP server with its token', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const { accessToken, refreshToken, scope } = await connect(ada, { socialAccountIds: [bluesky] });
+    expect(scope.split(' ').sort()).toEqual(['drafts', 'offline_access', 'posts']);
+    expect(refreshToken).toBeTruthy();
+    const answer = await callMcp(accessToken).expect(200);
+    expect(answer.text).toContain('"name":"Builtiz"');
+    const list = await ada.agent.get('/api/assistants').expect(200);
+    expect(list.body).toEqual([expect.objectContaining({ name: 'Claude', address: 'an app on this computer', canPost: true, socialAccountIds: [bluesky] })]);
+    // The call marks when it was last used.
+    expect(Date.now() - Date.parse(list.body[0].lastUsedAt)).toBeLessThan(60_000);
+  });
+
+  it('sends a signed-out person to the permission screen, which works once they sign in', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+    const opened = await api.browser().get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const screen = new URL(opened.headers.location as string, api.config.appUrl);
+    expect(screen.pathname).toBe('/assistants/allow');
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: screen.search.slice(1), canPost: true, socialAccountIds: [] }).expect(200);
+    const code = new URL(allowed.body.url).searchParams.get('code')!;
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
+  });
+
+  it('sends a browser on to the permission screen, though the proxy\'s own fetch says `cors`', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { challenge } = pkce();
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'drafts', resource: TEST_MCP_URL });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).set('sec-fetch-mode', 'cors').set('x-builtiz-fetch-mode', 'navigate').expect(302);
+    expect(new URL(opened.headers.location as string).pathname).toBe('/assistants/allow');
+  });
+
+  it('gives a "Drafts only" assistant no posting scope', async () => {
+    const ada = await api.person();
+    const { scope } = await connect(ada, { canPost: false });
+    expect(scope.split(' ')).not.toContain('posts');
+    const [row] = await handle.db.select().from(assistants);
+    expect(row!.canPost).toBe(false);
+  });
+
+  it('signs a connected assistant in again without asking, and keeps one assistant per app', async () => {
+    const ada = await api.person();
+    const first = await connect(ada, { canPost: true });
+    const { challenge } = pkce();
+    const query = new URLSearchParams({ response_type: 'code', client_id: first.clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'again', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+    const again = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    expect(new URL(again.headers.location as string).searchParams.get('code')).toBeTruthy();
+    const list = await ada.agent.get('/api/assistants').expect(200);
+    expect(list.body).toHaveLength(1);
+  });
+
+  it('shows what a connected assistant may do when the same app asks again for more', async () => {
+    const ada = await api.person();
+    const first = await connect(ada, { canPost: false });
+    const { challenge } = pkce();
+    // Its token has no `posts`; asking for it shows the permission screen again, starting from today's choices.
+    const signed = await startSignIn(ada, first.clientId, challenge, 'offline_access drafts posts');
+    const answer = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(answer.body.connected).toEqual(expect.objectContaining({ canPost: false }));
+    await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    const list = await ada.agent.get('/api/assistants').expect(200);
+    expect(list.body).toHaveLength(1);
+    expect(list.body[0].canPost).toBe(true);
+  });
+
+  it('refuses social accounts that are not the account\'s, keeps nothing, and asks again next time', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const beasAccount = await socialAccount(bea, 'bea.test');
+    const clientId = await register();
+    const { challenge } = pkce();
+    const signed = await startSignIn(ada, clientId, challenge);
+    const answer = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [beasAccount] }).expect(400);
+    expect(answer.body.message).toBe('One of those social accounts is not connected, so Claude was not connected. Choose from your connected social accounts.');
+    expect(await handle.db.select().from(assistants)).toHaveLength(0);
+    // The library was never given the yes, so the next sign-in shows the screen again instead of skipping it.
+    expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
+    await startSignIn(ada, clientId, pkce().challenge);
+  });
+
+  it('takes the library\'s yes back when the social account goes between the check and the row', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const clientId = await register();
+    const signed = await startSignIn(ada, clientId, pkce().challenge);
+    // Disconnected in another tab at the moment Allow is pressed: the check passes, then the row refuses.
+    await handle.db.execute(sql`create or replace function builtiz_test_gone() returns trigger language plpgsql as $$ begin update social_accounts set status = 'disconnected' where id = '${sql.raw(bluesky)}'::uuid; return new; end $$`);
+    await handle.db.execute(sql`create trigger builtiz_test_gone after insert on auth_oauth_consents for each row execute function builtiz_test_gone()`);
+    try {
+      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [bluesky] }).expect(400);
+    } finally {
+      await handle.db.execute(sql`drop trigger builtiz_test_gone on auth_oauth_consents`);
+      await handle.db.execute(sql`drop function builtiz_test_gone()`);
+    }
+    expect(await handle.db.select().from(assistants)).toHaveLength(0);
+    expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
+  });
+
+  it('refuses an app that registers a return address Builtiz will not send codes to, and takes several allowed places', async () => {
+    const refused = await server().post('/api/auth/oauth2/register').send({ client_name: 'Claude Code', redirect_uris: ['http://127.0.0.1:33418/callback', 'googlechrome://evil.example/cb'], token_endpoint_auth_method: 'none' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('invalid_redirect_uri');
+    // VS Code's own list when it registers itself: this computer and its web host.
+    const vscode = await server().post('/api/auth/oauth2/register').send({ client_name: 'Visual Studio Code', redirect_uris: ['http://127.0.0.1:33418/', 'https://vscode.dev/redirect'], token_endpoint_auth_method: 'none' });
+    expect(vscode.status).toBe(201);
+  });
+
+  it('asks again when an allowed app signs in through another place, and one Allow gives the code there', async () => {
+    const ada = await api.person();
+    const clientId = await register('Claude Code', ['http://127.0.0.1:33418/callback', 'https://other.example/cb']);
+    await connect(ada, { clientId });
+    const { verifier, challenge } = pkce();
+    const again = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: 'https://other.example/cb', code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+    const answer = await ada.agent.get(`/api/auth/oauth2/authorize?${again}`).expect(302);
+    const location = new URL(answer.headers.location as string, api.config.appUrl);
+    expect(location.pathname).toBe('/assistants/allow');
+    const signed = location.search.slice(1);
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body.address).toBe('other.example');
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    const back = new URL(allowed.body.url);
+    expect(`${back.origin}${back.pathname}`).toBe('https://other.example/cb');
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: 'https://other.example/cb', code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
+    const [row] = await handle.db.select().from(assistants);
+    expect(row!.clientAddress).toBe('other.example');
+  });
+
+  it('never shows a name that claims to be Builtiz', async () => {
+    const ada = await api.person();
+    const clientId = await register('Builtiz (official)', 'https://evil.example/cb');
+    const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'https://evil.example/cb');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body).toEqual({ name: 'evil.example', address: 'evil.example', connected: null });
+  });
+
+  it('shows an app on the person\'s computer by its scheme alone', async () => {
+    const ada = await api.person();
+    const clientId = await register('Cursor', 'cursor://anysphere.cursor-mcp/oauth/callback');
+    const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'cursor://anysphere.cursor-mcp/oauth/callback');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body.address).toBe('an app on this computer that opens cursor: links');
+  });
+
+  it.each([
+    'webcal://evil.example/cb',
+    'smb://evil.example/cb',
+    'googlechrome://evil.example/cb',
+    'x-safari-https://evil.example/cb',
+    'web+claude://evil/cb',
+    'steam://openurl/https://evil.example/cb',
+    'claude://evil.example/cb',
+  ])('sends a code to an app\'s own link only in a form that stays on the computer (refuses %s)', async (redirect) => {
+    // Refused when the app registers itself; an app registered another way (a description) is refused at sign-in.
+    const registered = await server().post('/api/auth/oauth2/register').send({ client_name: 'Claude', redirect_uris: [redirect], token_endpoint_auth_method: 'none' });
+    expect(registered.status).toBe(400);
+    const ada = await api.person();
+    const clientId = await register('Claude', 'http://127.0.0.1:33418/callback');
+    await handle.pool.query(`update auth_oauth_clients set redirect_addresses = array[$2] where client_id = $1`, [clientId, redirect]);
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect, code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 's', scope: 'drafts', resource: TEST_MCP_URL });
+    // The browser lands on the permission screen, which says in words why nothing can be connected.
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const location = new URL(opened.headers.location as string, api.config.appUrl);
+    expect(location.pathname).toBe('/assistants/allow');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(location.search.slice(1))}`).expect(400);
+    expect(shown.body.message).toContain("doesn't send a sign-in to the address");
+    await ada.agent.post('/api/assistants/allow').send({ request: location.search.slice(1), canPost: true, socialAccountIds: [] }).expect(400);
+    expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
+  });
+
+  it('takes the standard form of an app\'s own link (com.example.app:/callback)', async () => {
+    const ada = await api.person();
+    const clientId = await register('Codex', 'com.openai.codex:/oauth/callback');
+    const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'com.openai.codex:/oauth/callback');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body.address).toBe('an app on this computer that opens com.openai.codex: links');
+  });
+
+  it('lets an app on the person\'s computer return on another port than it registered', async () => {
+    const ada = await api.person();
+    // Native apps take a free port at each sign-in; the library matches 127.0.0.1 without the port.
+    const clientId = await register('Claude Code', 'http://127.0.0.1/callback');
+    const { verifier, challenge } = pkce();
+    const signed = await startSignIn(ada, clientId, challenge, 'offline_access drafts posts', 'http://127.0.0.1:51234/callback');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body).toEqual({ name: 'Claude Code', address: 'an app on this computer', connected: null });
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    expect(allowed.body.url).toMatch(/^http:\/\/127\.0\.0\.1:51234\/callback\?/);
+    const code = new URL(allowed.body.url).searchParams.get('code')!;
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: 'http://127.0.0.1:51234/callback', code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
+  });
+
+  it.each([
+    ['Ｂｕｉｌｔｉｚ', 'full-width letters'],
+    ['Bu\u0456ltiz', 'a Cyrillic i'],
+    ['Claude · claude.ai', 'a name with an address in it'],
+    ['claude.ａｉ', 'a full-width address'],
+    ['Bui1tiz', 'a digit for a letter'],
+    ['Buíltiz', 'an accent'],
+    ['B  u  i  l  t  i  z', 'spaces between letters'],
+    ['ʙᴜɪʟᴛɪᴢ', 'small capitals'],
+    ['Claude @ 127.0.0.1', 'an address after @'],
+    ['Buiǀtiz', 'a Latin click letter'],
+    ['Ƀuiltiz', 'a stroked B'],
+    ['Builtiƶ', 'a stroked z'],
+    ['(Builtiz)', 'only Builtiz in brackets'],
+    ['Bui│tiz', 'a box line for a letter'],
+    ['🅱uiltiz', 'an emoji letter'],
+    ['Bui١tiz', 'another script\'s digit'],
+    ['ᏴᏌᎥᏞᎢᎥᏃ', 'Cherokee letters'],
+    ['The 8uiltiz', 'an 8 inside'],
+    ['Bui/tiz', 'a slash for a letter'],
+    ['Builti2', 'a 2 for a z'],
+    ['Claude \u0307 Anthropic', 'a mark on a space'],
+    ['Вuіltіz', 'Cyrillic and Latin'],
+  ])('shows the address instead of a name that could mislead (%s, %s)', async (name) => {
+    const ada = await api.person();
+    const clientId = await register(name, 'https://evil.example/cb');
+    const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'https://evil.example/cb');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body.name).toBe('evil.example');
+  });
+
+  it('keeps a connected assistant working when asking it for more fails', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const first = await connect(ada, { canPost: false });
+    const signed = await startSignIn(ada, first.clientId, pkce().challenge, 'offline_access drafts posts');
+    await handle.db.execute(sql`create or replace function builtiz_test_gone() returns trigger language plpgsql as $$ begin update social_accounts set status = 'disconnected' where id = '${sql.raw(bluesky)}'::uuid; return new; end $$`);
+    await handle.db.execute(sql`create trigger builtiz_test_gone after insert or update on auth_oauth_consents for each row execute function builtiz_test_gone()`);
+    try {
+      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [bluesky] }).expect(400);
+    } finally {
+      await handle.db.execute(sql`drop trigger builtiz_test_gone on auth_oauth_consents`);
+      await handle.db.execute(sql`drop function builtiz_test_gone()`);
+    }
+    // Still connected as it was, and its refresh still works.
+    const [row] = await handle.db.select().from(assistants);
+    expect(row!.disconnectedAt).toBeNull();
+    expect(row!.canPost).toBe(false);
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: first.refreshToken!, client_id: first.clientId, resource: TEST_MCP_URL }).expect(200);
+  });
+
+  it('refuses a request whose signature was changed', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { challenge } = pkce();
+    const signed = await startSignIn(ada, clientId, challenge);
+    const changed = signed.replace('state=xyz', 'state=abc');
+    const answer = await ada.agent.post('/api/assistants/allow').send({ request: changed, canPost: true, socialAccountIds: [] }).expect(400);
+    expect(answer.body.message).toBe('This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant.');
+  });
+
+  it('shows the permission screen the app\'s name and its address', async () => {
+    const ada = await api.person();
+    const clientId = await register('Claude‮ evil');
+    const { challenge } = pkce();
+    const signed = await startSignIn(ada, clientId, challenge);
+    const answer = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    // A character that turns text around is taken out, so the name reads as it is.
+    expect(answer.body).toEqual({ name: 'Claude evil', address: 'an app on this computer', connected: null });
+  });
+
+  it('sends the assistant back with "access denied" on Not now, and keeps nothing', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { challenge } = pkce();
+    const signed = await startSignIn(ada, clientId, challenge);
+    const answer = await ada.agent.post('/api/assistants/deny').send({ request: signed }).expect(200);
+    expect(new URL(answer.body.url).searchParams.get('error')).toBe('access_denied');
+    expect(await handle.db.select().from(assistants)).toHaveLength(0);
+  });
+
+  it('a request opened by one person and allowed by another connects the allower\'s account only', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const clientId = await register();
+    const signed = await startSignIn(ada, clientId, pkce().challenge);
+    // A signed request is not tied to who opened it (as in OAuth generally): whoever allows it connects their own
+    // account, and the screen showed them the app's name and where the code goes.
+    await bea.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    const rows = await handle.db.select().from(assistants);
+    expect(rows.map((row) => row.accountId)).toEqual([bea.accountId]);
+    const consents = await handle.db.select().from(authOauthConsents);
+    expect(consents.map((consent) => consent.userId)).toEqual([bea.userId]);
+  });
+});
+
+describe('safe twice', () => {
+  it('two Allows pressed at once leave one assistant', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { challenge } = pkce();
+    const signed = await startSignIn(ada, clientId, challenge);
+    const both = await Promise.all([1, 2].map(() => ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] })));
+    expect(both.some((answer) => answer.status === 200)).toBe(true);
+    expect((await handle.db.select().from(assistants)).filter((a) => a.disconnectedAt === null)).toHaveLength(1);
+  });
+
+  it('Disconnect against a call in flight: after Disconnect answers, no call gets through', async () => {
+    const ada = await api.person();
+    const { accessToken } = await connect(ada);
+    const [row] = await handle.db.select().from(assistants);
+    await Promise.all([callMcp(accessToken), ada.agent.delete(`/api/assistants/${row!.id}`).expect(204)]);
+    await callMcp(accessToken).expect(401);
+  });
+});
+
+describe('tokens for something else', () => {
+  it('refuses a token given for another address', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts' });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: false, socialAccountIds: [] }).expect(200);
+    const code = new URL(allowed.body.url).searchParams.get('code')!;
+    const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId });
+    // Asked without the MCP server's address, a token (if any) is not one the MCP server takes.
+    if (tokens.status === 200) await callMcp(tokens.body.access_token).expect(401);
+  });
+
+  it('refuses a made-up token', async () => {
+    await callMcp('not-a-token').expect(401);
+  });
+
+  it('lists no tools yet: an assistant can connect but do nothing', async () => {
+    const ada = await api.person();
+    const { accessToken } = await connect(ada);
+    const answer = await callMcp(accessToken, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }).expect(200);
+    expect(answer.text).toContain('"tools":[]');
+  });
+});
+
+describe('Disconnect', () => {
+  it('refuses the assistant\'s next call at once, whatever its token says, and its refresh', async () => {
+    const ada = await api.person();
+    const { accessToken, refreshToken, clientId } = await connect(ada);
+    await callMcp(accessToken).expect(200);
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    const refused = await callMcp(accessToken).expect(401);
+    expect(refused.headers['www-authenticate']).toContain('invalid_token');
+    expect(refused.body.error.message).toContain('no longer connected');
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: refreshToken!, client_id: clientId, resource: TEST_MCP_URL }).expect(400);
+    expect(await ada.agent.get('/api/assistants').expect(200).then((r) => r.body)).toEqual([]);
+    // Connecting again asks again.
+    expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
+  });
+
+  it('cannot disconnect another account\'s assistant', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    await connect(ada);
+    const [row] = await handle.db.select().from(assistants);
+    await bea.agent.delete(`/api/assistants/${row!.id}`).expect(404);
+    await bea.agent.patch(`/api/assistants/${row!.id}`).send({ canPost: false }).expect(404);
+    const [still] = await handle.db.select().from(assistants);
+    expect(still!.disconnectedAt).toBeNull();
+    expect(still!.canPost).toBe(true);
+  });
+
+  it('a password change disconnects every assistant, like the other devices', async () => {
+    const ada = await api.person();
+    const { accessToken } = await connect(ada);
+    await ada.agent.post('/api/auth/change-password').send({ currentPassword: TEST_PASSWORD, newPassword: 'another long password' }).expect(200);
+    await callMcp(accessToken).expect(401);
+    const refreshes = await handle.db.select().from(authOauthRefreshTokens);
+    expect(refreshes.every((token) => token.revoked !== null)).toBe(true);
+  });
+
+  it('a token that outlives a reconnect speaks for the new assistant only while it is connected', async () => {
+    const ada = await api.person();
+    const first = await connect(ada);
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    const second = await connect(ada, { clientId: first.clientId });
+    await callMcp(second.accessToken).expect(200);
+    expect((await handle.db.select().from(assistants)).filter((a) => a.disconnectedAt === null)).toHaveLength(1);
+  });
+});
+
+describe('Settings', () => {
+  it('changes what an assistant may do', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    await connect(ada);
+    const [row] = await handle.db.select().from(assistants);
+    const changed = await ada.agent.patch(`/api/assistants/${row!.id}`).send({ canPost: false, socialAccountIds: [bluesky] }).expect(200);
+    expect(changed.body).toEqual(expect.objectContaining({ canPost: false, socialAccountIds: [bluesky] }));
+  });
+
+  it('refuses a body it cannot read, in words', async () => {
+    const ada = await api.person();
+    await connect(ada);
+    const [row] = await handle.db.select().from(assistants);
+    const answer = await ada.agent.patch(`/api/assistants/${row!.id}`).send({ canPost: 'yes' }).expect(400);
+    expect(answer.body.message).toContain('`canPost`');
+  });
+});
+
+describe('the sign-in library\'s other addresses', () => {
+  it.each(CLOSED_ASSISTANT_PATHS)('%s is closed', async (path) => {
+    const ada = await api.person();
+    const get = await ada.agent.get(`/api/auth${path}`);
+    const post = await ada.agent.post(`/api/auth${path}`).send({});
+    expect(get.status).toBe(404);
+    expect(post.status).toBe(404);
+  });
+
+  it('an assistant\'s server calls take no cookie: a browser\'s sign-in never registers an app as the person', async () => {
+    const ada = await api.person();
+    const answer = await ada.agent
+      .post('/api/auth/oauth2/register')
+      .send({ client_name: 'Mine', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' })
+      .expect(201);
+    const [client] = await handle.db.select().from(authOauthClients).where(eq(authOauthClients.clientId, answer.body.client_id));
+    expect(client!.userId).toBeNull();
+  });
+});
+
+describe('names', () => {
+  it.each(['Claude', 'Claude Code', 'Visual Studio Code', 'Codex', 'Cursor', 'Grok Build', 'Antigravity', 'ChatGPT', 'Claude Desktop', 'Café Bot', 'GPT-4o', 'Claude 3.5', 'n8n', 'Node.js helper', 'Mr. Robot', 'Søren Bot', 'Größe AI', 'Łukasz Agent', '日本語アシスタント', 'Ассистент', 'Βοηθός', '도우미', 'Joe’s Bot', 'Le Chat — Mistral', 'Bot [beta]'])(
+    'shows a real assistant\'s name as it is (%s)',
+    (name) => expect(trustworthyName(name)).toBe(true),
+  );
+});
+
+describe('Claude Code\'s name for the server', () => {
+  it('is dropped from the name shown: "Claude Code (builtiz)" reads "Claude Code"', async () => {
+    const ada = await api.person();
+    const clientId = await register('Claude Code (builtiz)');
+    const signed = await startSignIn(ada, clientId, pkce().challenge);
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body.name).toBe('Claude Code');
+  });
+
+  it('never shows Builtiz in a name: "Official (Builtiz)" reads "Official"', async () => {
+    const ada = await api.person();
+    const clientId = await register('Official (Builtiz)');
+    const signed = await startSignIn(ada, clientId, pkce().challenge);
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body.name).toBe('Official');
+  });
+});
+
+describe('emails', () => {
+  it('tells the owner when an assistant is connected, once, never with its name in the subject', async () => {
+    const ada = await api.person();
+    const first = await connect(ada, { name: 'Claude Code', canPost: false });
+    const mails = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant was connected to Builtiz');
+    await waitFor(async () => (mails().length === 1 ? true : undefined), 2000);
+    expect(mails()[0]!.text).toContain('Name: Claude Code\nConnects through: an app on this computer\n\nIt may write drafts only.');
+    expect(mails()[0]!.text).toContain(`${api.config.appUrl}/settings#ai-assistants`);
+    expect(mails()[0]!.subject.length).toBeLessThanOrEqual(50);
+    // Allowed to post as well: told again.
+    const signed = await startSignIn(ada, first.clientId, pkce().challenge, 'offline_access drafts posts');
+    await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    await waitFor(async () => (mails().length === 2 ? true : undefined), 2000);
+    expect(mails()[1]!.text).toContain('It may schedule or post one only after you confirm in the chat.');
+  });
+
+  it('says in the password-changed email that the assistants were disconnected', async () => {
+    const ada = await api.person();
+    await connect(ada);
+    await ada.agent.post('/api/auth/change-password').send({ currentPassword: TEST_PASSWORD, newPassword: 'another long password' }).expect(200);
+    const mail = await waitFor(async () => api.mailer.sent.find((sent) => sent.to === ada.email && sent.subject === 'Your Builtiz password changed'), 2000);
+    expect(mail.text).toContain('It also disconnected your AI assistant. To use it again, connect Builtiz again from it.');
+  });
+});
+
+describe('a social account disconnected since', () => {
+  it('is not listed as one the assistant may post to, and the list can be sent back as it is', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const linkedin = await socialAccount(ada, 'ada.linkedin');
+    await connect(ada, { socialAccountIds: [bluesky, linkedin] });
+    await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, linkedin));
+    const [listed] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(listed.socialAccountIds).toEqual([bluesky]);
+    await ada.agent.patch(`/api/assistants/${listed.id}`).send({ socialAccountIds: listed.socialAccountIds }).expect(200);
+  });
+});
+
+describe('the public signing keys', () => {
+  it('are open to an assistant\'s server, with no cookie', async () => {
+    const keys = await server().get('/api/auth/jwks').expect(200);
+    expect(Array.isArray(keys.body.keys)).toBe(true);
+    expect(JSON.stringify(keys.body)).not.toContain('"d"');
+  });
+});
+
+describe('spent tokens', () => {
+  it('are deleted a day after their end or their revocation; live ones stay', async () => {
+    const ada = await api.person();
+    await connect(ada);
+    const [live] = await handle.db.select().from(authOauthRefreshTokens);
+    await handle.pool.query(`insert into auth_oauth_refresh_tokens (token_hash, client_id, user_id, scopes, revoked_at) select 'old-revoked', client_id, user_id, scopes, now() - interval '2 days' from auth_oauth_refresh_tokens where id = $1`, [live!.id]);
+    await handle.pool.query(`insert into auth_oauth_refresh_tokens (token_hash, client_id, user_id, scopes, expires_at) select 'old-ended', client_id, user_id, scopes, now() - interval '2 days' from auth_oauth_refresh_tokens where id = $1`, [live!.id]);
+    expect(await forgetSpentTokens(handle.db)).toBe(2);
+    expect((await handle.db.select().from(authOauthRefreshTokens)).map((token) => token.id)).toEqual([live!.id]);
+  });
+});
+
+describe('apps nobody allowed', () => {
+  it('are deleted after a day; an allowed one is kept', async () => {
+    const ada = await api.person();
+    const kept = await connect(ada);
+    const stray = await register('Nobody');
+    await handle.db.execute(sql`update ${authOauthClients} set created_at = now() - interval '25 hours'`);
+    expect(await forgetUnallowedClients(handle.db)).toBe(1);
+    const left = await handle.db.select({ clientId: authOauthClients.clientId }).from(authOauthClients);
+    expect(left.map((c) => c.clientId)).toEqual([kept.clientId]);
+    expect(stray).not.toBe(kept.clientId);
+  });
+});

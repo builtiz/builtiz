@@ -82,6 +82,8 @@ export async function queuedJobs(handle: DbHandle, queue: string, postId: string
 
 export const TEST_APP_URL = 'http://builtiz.test';
 export const TEST_PASSWORD = 'correct horse battery';
+/** The MCP server's address in tests: a host of its own, as on the hosted copy (mcp.builtiz.com). */
+export const TEST_MCP_URL = 'https://mcp.builtiz.test/mcp';
 
 export interface TestPerson {
   /** Keeps this person's cookie, like their browser does. */
@@ -125,6 +127,7 @@ export async function testApp(
     networks: {},
     mail: { smtpUrl: 'smtp://unused.test', from: 'Builtiz <hello@builtiz.test>' },
     rateLimit: false,
+    mcpUrl: TEST_MCP_URL,
     ...options.signIn,
   };
   const mailer = memoryMailer();

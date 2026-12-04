@@ -1,5 +1,5 @@
 import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
-import { accounts, authUsers, createDb, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, assistants, assistantSocialAccounts, authUsers, createDb, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -34,6 +34,19 @@ const TABLES: Record<string, string | null> = {
   connect_starts: 'select count(*) from connect_starts where account_id = $1',
   saved_choices: 'select count(*) from saved_choices where account_id = $1',
   early_access_signups: 'select count(*) from early_access_signups where email = $3',
+  // AI assistants: what one may do, and the sign-in library's tokens and yes for it.
+  assistants: 'select count(*) from assistants where account_id = $1',
+  assistant_social_accounts: 'select count(*) from assistant_social_accounts x join assistants a on a.id = x.assistant_id where a.account_id = $1',
+  auth_oauth_refresh_tokens: 'select count(*) from auth_oauth_refresh_tokens where user_id::text = any($2)',
+  auth_oauth_access_tokens: 'select count(*) from auth_oauth_access_tokens where user_id::text = any($2)',
+  auth_oauth_consents: 'select count(*) from auth_oauth_consents where user_id::text = any($2)',
+  // An assistant's own description of itself (shared by everyone who connects it), what tokens are for, used client
+  // proofs, and the keys that sign tokens: none names a person. Registered apps nobody allowed go after a day.
+  auth_oauth_clients: null,
+  auth_oauth_resources: null,
+  auth_oauth_client_resources: null,
+  auth_oauth_client_assertions: null,
+  auth_signing_keys: null,
   // Counted apart: the log of deletions holds the deleted account's id on purpose.
   deleted_accounts: null,
   // A caller's tries: `auth_rate_limits` keyed by the raw IP address and the sign-in page (the sign-in library's; it
@@ -136,6 +149,14 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome) values ($1, 'done', 'posted')`, [post!.id]);
   await handle.db.insert(savedChoices).values({ id: randomUUID(), accountId: person.accountId, name: 'Everywhere', socialAccountIds: [socialAccountId] });
   await handle.db.insert(connectStarts).values({ accountId: person.accountId, network: 'linkedin', stateHash: randomUUID() });
+  // An AI assistant allowed on the account, with its tokens, as the library keeps them.
+  const clientId = `https://assistant-${randomUUID()}.test/client.json`;
+  await handle.pool.query(`insert into auth_oauth_clients (client_id, redirect_addresses) values ($1, '{https://assistant.test/cb}')`, [clientId]);
+  const [assistant] = await handle.db.insert(assistants).values({ accountId: person.accountId, userId: person.userId, clientId, name: 'Claude', clientAddress: 'assistant.test', canPost: true }).returning();
+  await handle.db.insert(assistantSocialAccounts).values({ assistantId: assistant!.id, socialAccountId });
+  await handle.pool.query(`insert into auth_oauth_consents (client_id, user_id, scopes) values ($1, $2, '{drafts}')`, [clientId, person.userId]);
+  const refresh = await handle.pool.query(`insert into auth_oauth_refresh_tokens (token_hash, client_id, user_id, scopes) values ($1, $2, $3, '{drafts}') returning id`, [randomUUID(), clientId, person.userId]);
+  await handle.pool.query(`insert into auth_oauth_access_tokens (token_hash, client_id, user_id, refresh_token_id, scopes) values ($1, $2, $3, $4, '{drafts}')`, [randomUUID(), clientId, person.userId, refresh.rows[0].id]);
   // On the launch list too, before the account was made.
   await handle.db.insert(earlyAccessSignups).values({ email: person.email, consentText: 'Builtiz emails you once when it opens.' });
   return person;
