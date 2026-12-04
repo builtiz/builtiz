@@ -252,11 +252,18 @@ describe('schedule_post', () => {
 
   it('a post due within the hour emails the person an Undo; one due later does not', async () => {
     const { person, claude, draft } = await ready();
-    const soon = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 10 * 60_000).toISOString() });
+    const at = new Date(Date.now() + 10 * 60_000).toISOString();
+    const soon = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: at });
     expect(soon.isError, soon.text).toBe(false);
     expect(soon.text).toMatch(/^Scheduled for .+ on @ada\.test on Bluesky\. Builtiz is emailing the person a link to undo it\. The person can also unschedule it in Builtiz until then\.$/);
-    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant scheduled a post for you within the hour');
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant will post for you soon');
     expect(mail?.text).toMatch(/^An AI assistant asked Builtiz to schedule this\. Nothing is posted yet\. Builtiz will post it at /);
+    expect(mail!.text).not.toContain('5 minutes');
+    expect(mail!.subject).not.toMatch(/minute/);
+    // The same call again within 10 minutes sends no second email.
+    const mailsBefore = api.mailer.sent.length;
+    expect(await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: at })).toEqual(soon);
+    expect(api.mailer.sent.length).toBe(mailsBefore);
     const [, id, token] = mail!.text.match(/\/undo\/(\S+)#(\S+)/)!;
     const undone = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
     expect(undone.body).toEqual({ outcome: 'undone', moved: 1, kept: 0 });
@@ -409,7 +416,7 @@ describe('post_now', () => {
     const actions = await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'post_now'));
     expect(actions.map((one) => one.outcome)).toEqual(['posting_soon']);
 
-    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant will post for you in 5 minutes');
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant will post for you soon');
     expect(mail).toBeDefined();
     expect(mail!.text).toContain('Assistant: Claude');
     expect(mail!.text).toContain('We shipped dark mode.');
@@ -526,7 +533,7 @@ describe('post_now', () => {
       undoLink: 'https://app.example/undo/x#y',
       settingsLink: 'https://app.example/settings#ai-assistants',
     });
-    expect(mail.subject).toBe('An AI assistant will post for you in 5 minutes');
+    expect(mail.subject).toBe('An AI assistant will post for you soon');
     expect(mail.text).toContain('Nothing is posted yet. Builtiz will post it at Wed, Dec 8, 2027, 2:08 PM (Los Angeles time) on @ada.test on Bluesky.');
     expect(mail.text).toContain('If you did not say yes to this in the chat, press Undo.');
     expect(mail.text).not.toContain('after you said yes');

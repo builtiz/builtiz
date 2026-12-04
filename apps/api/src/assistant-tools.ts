@@ -293,7 +293,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Schedule a post',
       description:
-        'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, the social accounts and the time. Call it only after they say yes in the chat. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. A post due within an hour is emailed to the person with a link to undo it. The person can unschedule it in Builtiz until it posts.',
+        'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, the social accounts and the time. Call it only after they say yes in the chat. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. Builtiz also emails the person a link to undo a post due within 1 hour. The person can unschedule it in Builtiz until it posts.',
       inputSchema: z.object({ ...postingArgs, publishAt: z.string().max(40).describe('When it posts, with its offset, like `2026-12-08T09:05:00-08:00`.') }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Schedule a post' },
     },

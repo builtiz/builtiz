@@ -155,8 +155,6 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   }
 
   // The same draft and social accounts whatever the case or order of their ids, so a repeat is found.
-  // Post now, or a time within the hour: the person is emailed at once with an Undo.
-  const emails = now || (at !== 'now' && at.getTime() <= Date.now() + ASSISTANT_EMAIL_WITHIN_MINUTES * 60_000);
   const hash = requestHash(tool, {
     ...args,
     draftId: args.draftId.toLowerCase(),
@@ -210,6 +208,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   const [account] = await db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, assistant.accountId));
   const timeZone = account?.timeZone ?? null;
   let undo: { id: string; token: string } | undefined;
+  // Post now, or a time within the hour by the database clock (read in `beforeWrite`): the person is emailed at once with an Undo.
+  let emails = now;
   let stored: ToolAnswer | undefined;
   let writtenPosts: Post[] = [];
   const by: ScheduledBy = {
@@ -226,7 +226,13 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       if (!live.canPost) return { reason: `${sentenceName(assistant.name)} can only write drafts.`, more: `The person can schedule the draft in Builtiz: ${draftLink}` };
       // The 5-minute floor again by the database's clock, after any wait for the draft's lock: the API's clock can run ahead.
       if (at !== 'now') {
-        const [{ soon } = { soon: false }] = (await tx.execute(sql`select ${at.toISOString()}::timestamptz < clock_timestamp() + make_interval(mins => ${ASSISTANT_POST_NOW_MINUTES}) as soon`)).rows as Array<{ soon: boolean }>;
+        // The same clock says whether it is due within the hour, so it gets the email and its Undo.
+        const [{ soon, within } = { soon: false, within: false }] = (
+          await tx.execute(
+            sql`select ${at.toISOString()}::timestamptz < clock_timestamp() + make_interval(mins => ${ASSISTANT_POST_NOW_MINUTES}) as soon, ${at.toISOString()}::timestamptz <= clock_timestamp() + make_interval(mins => ${ASSISTANT_EMAIL_WITHIN_MINUTES}) as within`,
+          )
+        ).rows as Array<{ soon: boolean; within: boolean }>;
+        emails = within;
         if (soon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes and emails the person a way to undo it.` };
       }
       const again = await refuseAccounts(tx, assistant, targets, appUrl);
@@ -431,7 +437,8 @@ export function postNowEmail(input: { to: string; assistant: string; posts: Post
   const words = Array.from(first.text).length > 500 ? `${Array.from(first.text).slice(0, 500).join('')}…` : first.text;
   return {
     to: input.to,
-    subject: !posting ? 'An AI assistant asked to post for you' : input.kind === 'soon' ? 'An AI assistant scheduled a post for you within the hour' : `An AI assistant will post for you in ${ASSISTANT_POST_NOW_MINUTES} minutes`,
+    // At most 50 characters and no time: the body gives the time with its city (docs/ui-copy.md, "Email").
+    subject: posting ? 'An AI assistant will post for you soon' : 'An AI assistant asked to post for you',
     // Builtiz cannot see the chat, so the email never says the person agreed: it is how they find out if they did not.
     // The Undo link comes before the post's words, which come from outside and could hold a link of their own.
     text: `${opening}\n\nTo stop it, open this link before then and press Undo. You don't need to sign in, and it works once:\n\n${input.undoLink}\n\nIf you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:\n\n${input.settingsLink}\n\n${closing}\n\nAssistant: ${input.assistant}\n\nThe words:\n\n${words}${ownWords}`,
