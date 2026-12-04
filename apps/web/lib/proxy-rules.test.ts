@@ -218,6 +218,28 @@ describe('what the proxy passes on', () => {
   });
 });
 
+describe('Approvals', () => {
+  it('passes on the list, Approve all and its Undo, each by its one method', () => {
+    expect(planCall(call('GET', 'approvals'))).toEqual({ kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' });
+    expect(planCall(call('POST', 'drafts/schedule-many'))).toEqual({ kind: 'forward', path: '/api/drafts/schedule-many', hasBody: true, search: 'none' });
+    expect(planCall(call('POST', 'posts/cancel-many'))).toEqual({ kind: 'forward', path: '/api/posts/cancel-many', hasBody: true, search: 'none' });
+    expect(forwarded('POST', 'approvals')).toBe('refused 404');
+    expect(forwarded('GET', 'approvals/more')).toBe('refused 404');
+    expect(forwarded('GET', 'drafts/schedule-many')).toBe('refused 404');
+    expect(forwarded('GET', 'posts/cancel-many')).toBe('refused 404');
+    expect(forwarded('POST', 'drafts/schedule-many/more')).toBe('refused 404');
+  });
+
+  it('has the same checks as every other call that changes something', () => {
+    for (const path of ['drafts/schedule-many', 'posts/cancel-many']) {
+      expect(forwarded('POST', path, { clientHeader: null })).toBe('refused 403');
+      expect(forwarded('POST', path, { fetchSite: 'cross-site' })).toBe('refused 403');
+      expect(forwarded('POST', path, { origin: 'https://evil.example' })).toBe('refused 403');
+      expect(forwarded('POST', path, { contentType: 'text/plain' })).toBe('refused 415');
+    }
+  });
+});
+
 describe('the Undo of a move of posts to a social account', () => {
   const path = `social-accounts/${ID}/test-network-posts/undo`;
 

@@ -109,6 +109,14 @@ const SIGN_IN_GETS = new Set(['list-accounts', 'verify-email', 'oauth2/authorize
 /** Which API address a call may reach, if any. */
 function route(method: string, path: string[], emailList: boolean): Plan {
   const [area, ...rest] = path;
+  // Approvals: the drafts AI assistants wrote, Approve all, and its Undo (docs/architecture.md, "AI assistants").
+  if (area === 'approvals' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' } : NOT_FOUND;
+  if (area === 'drafts' && rest.length === 1 && rest[0] === 'schedule-many') {
+    return method === 'POST' ? { kind: 'forward', path: '/api/drafts/schedule-many', hasBody: true, search: 'none' } : DRAFT_NOT_FOUND;
+  }
+  if (area === 'posts' && rest.length === 1 && rest[0] === 'cancel-many') {
+    return method === 'POST' ? { kind: 'forward', path: '/api/posts/cancel-many', hasBody: true, search: 'none' } : POST_NOT_FOUND;
+  }
   if (area === 'drafts') {
     const [id, action, ...more] = rest;
     // A whole post's calls, each by its one method: Schedule, Undo of a delete, Move to drafts, Update post, and

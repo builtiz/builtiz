@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { assistants, authOauthClients, authOauthConsents, authOauthRefreshTokens, socialAccounts, type DbHandle } from '@builtiz/db';
+import { assistants, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -492,6 +492,16 @@ describe('Disconnect', () => {
     await callMcp(accessToken).expect(401);
     const refreshes = await handle.db.select().from(authOauthRefreshTokens);
     expect(refreshes.every((token) => token.revoked !== null)).toBe(true);
+  });
+
+  it('a first password (for someone who joined with a network) disconnects every assistant too, and the email says so', async () => {
+    const ada = await api.person();
+    await handle.db.update(authSignInMethods).set({ providerId: 'google', password: null }).where(eq(authSignInMethods.userId, ada.userId));
+    const { accessToken } = await connect(ada);
+    await ada.agent.post('/api/password').send({ password: 'my first password' }).expect(204);
+    await callMcp(accessToken).expect(401);
+    expect((await handle.db.select().from(assistants)).every((row) => row.disconnectedAt !== null)).toBe(true);
+    await waitFor(async () => api.mailer.sent.find((mail) => mail.to === ada.email && mail.text.includes('disconnected your AI assistant')), 5_000);
   });
 
   it('a token that outlives a reconnect speaks for the new assistant only while it is connected', async () => {

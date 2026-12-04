@@ -19,7 +19,7 @@ export type Answer<T> =
 
 const UNREADABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
 
-async function send<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, check: (value: unknown) => value is T, body?: object, quietSignedOut = false): Promise<Answer<T>> {
+export async function send<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, check: (value: unknown) => value is T, body?: object, quietSignedOut = false): Promise<Answer<T>> {
   let response: Response;
   try {
     response = await fetch(`/api/${path}`, {

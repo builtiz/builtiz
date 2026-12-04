@@ -32,7 +32,8 @@ export function ScheduleSheet({
   note?: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  mode: 'schedule' | 'change_time';
+  /** `choose_time`: a time for a post that has none yet (Approvals), saved only when the person approves it. */
+  mode: 'schedule' | 'change_time' | 'choose_time';
   zone: string;
   /** The post's time, for Change time. */
   current?: number;
@@ -62,7 +63,7 @@ export function ScheduleSheet({
   );
 }
 
-function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'schedule' | 'change_time'; zone: string; note: string | null; current?: number; onConfirm: (at: number) => Promise<string | null>; onDone: () => void }) {
+function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'schedule' | 'change_time' | 'choose_time'; zone: string; note: string | null; current?: number; onConfirm: (at: number) => Promise<string | null>; onDone: () => void }) {
   const [now, setNow] = useState(() => Date.now());
   const [choice, setChoice] = useState<LocalTime>(() => toLocal(startingTime(Date.now(), zone, current), zone));
   const [problem, setProblem] = useState<string | null>(null);
@@ -131,14 +132,14 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
   };
 
   const words = at === null ? null : whenWords(at, zone, now);
-  const label = mode === 'schedule' ? (words ? `Schedule for ${words}` : 'Schedule') : words ? `Change to ${words}` : 'Change time';
+  const label = mode === 'schedule' ? (words ? `Schedule for ${words}` : 'Schedule') : mode === 'choose_time' ? (words ? `Use ${words}` : 'Use this time') : words ? `Change to ${words}` : 'Change time';
   const minDate = toLocal(earliestTime(now), zone).date;
   const maxDate = toLocal(latestTime(now), zone).date;
 
   return (
     <>
       <div className="flex flex-col gap-1.5 pr-8 pointer-coarse:pr-12">
-        <DialogTitle className="text-title font-bold">{mode === 'schedule' ? 'Schedule post' : 'Change time'}</DialogTitle>
+        <DialogTitle className="text-title font-bold">{mode === 'schedule' ? 'Schedule post' : mode === 'choose_time' ? 'Choose time' : 'Change time'}</DialogTitle>
         <DialogDescription className="text-body text-ink-secondary">{zoneSentence(zone)}</DialogDescription>
       </div>
 
@@ -218,7 +219,7 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
       {/* It refuses a second press while it waits, instead of being switched off, so the keyboard keeps its place. */}
       {/* Neutral while the time is refused, so it never looks ready to press. */}
       <Button size="lg" variant={shownRefusal ? 'secondary' : 'default'} className="w-full" aria-disabled={waiting} onClick={() => void confirm()}>
-        {waiting ? (mode === 'schedule' ? 'Scheduling…' : 'Changing the time…') : label}
+        {waiting ? (mode === 'schedule' ? 'Scheduling…' : mode === 'choose_time' ? 'Saving…' : 'Changing the time…') : label}
       </Button>
     </>
   );

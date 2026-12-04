@@ -1,7 +1,14 @@
-import { NotReady } from '@/components/not-ready';
+import type { Metadata } from 'next';
+import { Approvals } from '@/components/approvals';
+import { TopBar } from '@/components/top-bar';
 
-export const metadata = { title: 'Approvals' };
+export const metadata: Metadata = { title: 'Approvals' };
 
-export default function Approvals() {
-  return <NotReady title="Approvals">Here you will approve drafts and give them a time.</NotReady>;
+export default function ApprovalsPage() {
+  return (
+    <>
+      <TopBar title="Approvals" />
+      <Approvals />
+    </>
+  );
 }
