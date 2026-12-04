@@ -7,7 +7,7 @@ import { pressUndo, secretOf, UNDO_ASK, UNDO_NO_SECRET, undoWords, type UndoResu
 import { CardLoading, MainButton, SignInCard } from './sign-in/pieces';
 
 /**
- * The page the Undo link in a Post now email opens. One button; opening the page changes nothing. Works signed out,
+ * The page the Undo link in the email for an assistant's post due within 1 hour opens. One button; opening the page changes nothing. Works signed out,
  * on a phone. The secret is read from the address's end, which only the browser sees.
  */
 export function UndoLinkScreen({ id }: { id: string }) {

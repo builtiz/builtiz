@@ -5,7 +5,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, postNowEmail } from '../src/assistant-posting.js';
+import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, undoEmail } from '../src/assistant-posting.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, type TestApp, type TestPerson } from './helpers.js';
 
 /**
@@ -250,6 +250,46 @@ describe('schedule_post', () => {
     expect((await tool(claude.token, 'list_drafts')).isError).toBe(false);
   });
 
+  it('a post due within the hour emails the person an Undo; one due later does not', async () => {
+    const { person, claude, draft } = await ready();
+    const at = new Date(Date.now() + 10 * 60_000).toISOString();
+    const soon = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: at });
+    expect(soon.isError, soon.text).toBe(false);
+    expect(soon.text).toMatch(/^Scheduled for .+ on @ada\.test on Bluesky\. Builtiz is emailing the person a link to undo it\. The person can also unschedule it in Builtiz until then\.$/);
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant will post for you soon');
+    expect(mail?.text).toMatch(/^An AI assistant asked Builtiz to schedule this\. Nothing is posted yet\. Builtiz will post it at /);
+    expect(mail!.text).not.toContain('5 minutes');
+    expect(mail!.subject).not.toMatch(/minute/);
+    // The same call again within 10 minutes sends no second email.
+    const mailsBefore = api.mailer.sent.length;
+    expect(await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: at })).toEqual(soon);
+    expect(api.mailer.sent.length).toBe(mailsBefore);
+    const [, id, token] = mail!.text.match(/\/undo\/(\S+)#(\S+)/)!;
+    // The link ends an hour after the post's time.
+    const [link] = await handle.db.select().from(undoLinks).where(eq(undoLinks.id, id!));
+    expect(link!.expiresAt.getTime()).toBe(new Date(at).getTime() + 60 * 60_000);
+    const undone = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
+    expect(undone.body).toEqual({ outcome: 'undone', moved: 1, kept: 0 });
+
+    const sentBefore = api.mailer.sent.length;
+    const later = await newDraft(claude.token, [(await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, person.accountId)))[0]!.id], 'Later.');
+    const done = await tool(claude.token, 'schedule_post', { draftId: later.id, revision: later.revision, publishAt: inHours(3) });
+    expect(done.text).toMatch(/The person can unschedule it in Builtiz until then\.$/);
+    expect(api.mailer.sent.length).toBe(sentBefore);
+    expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, later.id))).toHaveLength(0);
+  });
+
+  it('the hour is the edge: 59 minutes away emails, 61 does not', async () => {
+    const { person, claude } = await ready();
+    const social = (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, person.accountId)))[0]!.id;
+    const near = await newDraft(claude.token, [social], 'Near.');
+    const far = await newDraft(claude.token, [social], 'Far.');
+    await tool(claude.token, 'schedule_post', { draftId: near.id, revision: near.revision, publishAt: new Date(Date.now() + 59 * 60_000).toISOString() });
+    await tool(claude.token, 'schedule_post', { draftId: far.id, revision: far.revision, publishAt: new Date(Date.now() + 61 * 60_000).toISOString() });
+    expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, near.id))).toHaveLength(1);
+    expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, far.id))).toHaveLength(0);
+  });
+
   it('a time less than 5 minutes away is refused, pointing to post_now', async () => {
     const { claude, draft } = await ready();
     const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 3 * 60_000).toISOString() });
@@ -379,7 +419,7 @@ describe('post_now', () => {
     const actions = await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'post_now'));
     expect(actions.map((one) => one.outcome)).toEqual(['posting_soon']);
 
-    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant will post for you in 5 minutes');
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject === 'An AI assistant will post for you soon');
     expect(mail).toBeDefined();
     expect(mail!.text).toContain('Assistant: Claude');
     expect(mail!.text).toContain('We shipped dark mode.');
@@ -488,7 +528,7 @@ describe('post_now', () => {
   });
 
   it('the email keeps outside words off the subject line, and never says the person agreed', () => {
-    const mail = postNowEmail({
+    const mail = undoEmail({
       to: 'a@example.com',
       assistant: 'Claude',
       posts: [{ id: 'p', draftId: 'd', title: '', text: 'Hi', state: 'scheduled', publishAt: '2027-12-08T22:08:00Z', postedAt: null, network: 'bluesky', socialAccount: { id: 's', network: 'bluesky', handle: 'ada.test', name: '', state: 'connected' }, url: null, problem: null, changed: false, scheduledBy: 'Claude' }],
@@ -496,7 +536,7 @@ describe('post_now', () => {
       undoLink: 'https://app.example/undo/x#y',
       settingsLink: 'https://app.example/settings#ai-assistants',
     });
-    expect(mail.subject).toBe('An AI assistant will post for you in 5 minutes');
+    expect(mail.subject).toBe('An AI assistant will post for you soon');
     expect(mail.text).toContain('Nothing is posted yet. Builtiz will post it at Wed, Dec 8, 2027, 2:08 PM (Los Angeles time) on @ada.test on Bluesky.');
     expect(mail.text).toContain('If you did not say yes to this in the chat, press Undo.');
     expect(mail.text).not.toContain('after you said yes');
@@ -505,13 +545,22 @@ describe('post_now', () => {
   it('the email names the year only for another year, by a given now', () => {
     const post = { id: 'p', draftId: 'd', title: '', text: 'Hi', state: 'scheduled' as const, publishAt: '2026-12-08T22:08:00Z', postedAt: null, network: 'bluesky' as const, socialAccount: { id: 's', network: 'bluesky' as const, handle: 'ada.test', name: '', state: 'connected' as const }, url: null, problem: null, changed: false, scheduledBy: 'Claude' };
     const base = { to: 'a@example.com', assistant: 'Claude', timeZone: 'America/Los_Angeles', undoLink: 'u', settingsLink: 's' };
-    expect(postNowEmail({ ...base, posts: [post], now: new Date('2026-12-08T20:00:00Z') }).text).toContain('at Tue, Dec 8, 2:08 PM (Los Angeles time)');
+    expect(undoEmail({ ...base, posts: [post], now: new Date('2026-12-08T20:00:00Z') }).text).toContain('at Tue, Dec 8, 2:08 PM (Los Angeles time)');
     // Every account on hold: nothing says it will post.
-    const held = postNowEmail({ ...base, posts: [{ ...post, state: 'on_hold' }], now: new Date('2026-12-08T20:00:00Z') });
+    const held = undoEmail({ ...base, posts: [{ ...post, state: 'on_hold' }], now: new Date('2026-12-08T20:00:00Z') });
     expect(held.subject).toBe('An AI assistant asked to post for you');
     expect(held.text).toContain('It is on hold on @ada.test on Bluesky until you reconnect, and posts at Tue, Dec 8, 2:08 PM (Los Angeles time) only if you reconnect first.');
     expect(held.text).toContain('If you do nothing and do not reconnect, it does not post.');
     expect(held.text).not.toContain('Builtiz will post it at');
+    // A post an assistant scheduled within the hour: the same email, saying it was scheduled.
+    const scheduled = undoEmail({ ...base, kind: 'scheduled', posts: [post], now: new Date('2026-12-08T20:00:00Z') });
+    expect(scheduled.subject).toBe('An AI assistant will post for you soon');
+    expect(scheduled.text).toMatch(/^An AI assistant asked Builtiz to schedule this\. Nothing is posted yet\. Builtiz will post it at Tue, Dec 8, 2:08 PM \(Los Angeles time\) on @ada\.test on Bluesky\./);
+    expect(scheduled.text).toContain('If you do nothing, it posts at Tue, Dec 8, 2:08 PM (Los Angeles time).');
+    const scheduledHeld = undoEmail({ ...base, kind: 'scheduled', posts: [{ ...post, state: 'on_hold' }], now: new Date('2026-12-08T20:00:00Z') });
+    expect(scheduledHeld.subject).toBe('An AI assistant asked to post for you');
+    expect(scheduledHeld.text).toMatch(/^An AI assistant asked Builtiz to schedule this\. Nothing is posted yet\. It is on hold on @ada\.test on Bluesky until you reconnect/);
+    expect(scheduledHeld.text).toContain('If you do nothing and do not reconnect, it does not post.');
   });
 });
 

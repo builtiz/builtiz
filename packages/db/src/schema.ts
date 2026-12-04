@@ -966,7 +966,8 @@ export const assistantActions = pgTable(
 ).enableRLS();
 
 /**
- * The Undo in the email Builtiz sends when an AI assistant posts now: one row per Post now, for the posts it wrote
+ * The Undo in the email Builtiz sends for an AI assistant's post due within 1 hour (Post now, or schedule_post that
+ * soon): one row per such call, for the posts it wrote
  * (one per social account). The link carries a secret only its hash is kept of, works without sign-in, and works
  * once (`used_at`). Pressing it moves those posts back to drafts while they still wait. Kept until a week after
  * it ends, then deleted by the worker's sweep.
@@ -982,7 +983,7 @@ export const undoLinks = pgTable(
     draftId: uuid('draft_id')
       .notNull()
       .references(() => drafts.id, { onDelete: 'cascade' }),
-    /** The posts the Post now wrote. Undo moves back only these, never the draft's other posts. */
+    /** The posts that call wrote. Undo moves back only these, never the draft's other posts. */
     postIds: uuid('post_ids').array().notNull(),
     /** SHA-256 of the secret in the link, as hex. The secret itself is only in the email. */
     tokenHash: text('token_hash').notNull(),
