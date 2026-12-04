@@ -84,9 +84,16 @@ export function choiceLine(canPost: boolean): string {
  * Where to start the permission screen's choices: what the assistant may do today when it is already connected
  * (asking again shows the same choices), else "Schedule after you confirm" with every connected social account ticked.
  */
-export function startingChoice(connected: Assistant | null, socialAccountIds: readonly string[]): { canPost: boolean; socialAccountIds: string[] } {
+export function startingChoice(connected: Assistant | null, socialAccountIds: readonly string[] | null): { canPost: boolean; socialAccountIds: string[] } {
+  // The social accounts could not be read: a connected assistant keeps the ones it has, never loses them unseen.
+  if (socialAccountIds === null) return { canPost: connected?.canPost ?? true, socialAccountIds: connected ? [...connected.socialAccountIds] : [] };
   if (connected) return { canPost: connected.canPost, socialAccountIds: connected.socialAccountIds.filter((id) => socialAccountIds.includes(id)) };
   return { canPost: true, socialAccountIds: [...socialAccountIds] };
+}
+
+/** The social accounts a Settings row names: up to 3, then how many more. */
+export function accountsShown<T>(accounts: readonly T[], max = 3): { shown: T[]; more: number } {
+  return { shown: accounts.slice(0, max), more: Math.max(0, accounts.length - max) };
 }
 
 /** "Connected Fri, Dec 4", in the account's time zone, with the year only when it is not this year. */

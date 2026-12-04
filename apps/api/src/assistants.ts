@@ -84,8 +84,10 @@ export async function assistantClient(db: Database, clientId: string, redirectUr
   if (!row || row.disabled) return undefined;
   if (!row.redirectUris.includes(redirectUri)) return undefined;
   const address = (isDescribed(row.clientId) ? hostOf(row.clientId) : undefined) ?? addressOf(redirectUri);
-  // A name that reads well inside a sentence ("Allow this AI assistant to use Builtiz?").
-  const name = cleanName(row.name) || address || 'this AI assistant';
+  // A name that reads well inside a sentence ("Allow this AI assistant to use Builtiz?"). An app may not call itself
+  // Builtiz: the screen would read as Builtiz's own.
+  const own = cleanName(row.name);
+  const name = (own && !/builtiz/i.test(own) ? own : '') || (address.includes('://') || address.startsWith('an app') ? '' : address) || 'this AI assistant';
   return { clientId: row.clientId, name, address };
 }
 
@@ -97,6 +99,8 @@ function isDescribed(clientId: string): boolean {
 /** Where a return address leads, as a person can read it: a host, or an app's own scheme and name (`cursor://anysphere.cursor-mcp`). */
 function addressOf(redirectUri: string): string {
   const host = hostOf(redirectUri);
+  // Every app on the person's computer returns here (Claude Code, VS Code): the address says nothing more than that.
+  if (host && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) return 'an app on this computer';
   if (host) return host;
   try {
     const url = new URL(redirectUri);

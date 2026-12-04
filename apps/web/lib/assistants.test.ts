@@ -1,6 +1,6 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { allowRequest, choiceLine, connectedLine, describeRequest, disconnectAssistant, lastUsedLine, serverAddress, startingChoice } from './assistants';
+import { accountsShown, allowRequest, choiceLine, connectedLine, describeRequest, disconnectAssistant, lastUsedLine, serverAddress, startingChoice } from './assistants';
 
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null };
 
@@ -19,6 +19,16 @@ describe('the permission screen\'s starting choice', () => {
 
   it('starts a connected one on what it may do today, without accounts that are gone', () => {
     expect(startingChoice(ASSISTANT, ['s1', 's2'])).toEqual({ canPost: false, socialAccountIds: ['s1'] });
+  });
+
+  it('keeps a connected one\'s accounts when the list could not be read', () => {
+    expect(startingChoice(ASSISTANT, null)).toEqual({ canPost: false, socialAccountIds: ['s1', 'gone'] });
+    expect(startingChoice(null, null)).toEqual({ canPost: true, socialAccountIds: [] });
+  });
+
+  it('names up to 3 accounts in a row, then how many more', () => {
+    expect(accountsShown([1, 2])).toEqual({ shown: [1, 2], more: 0 });
+    expect(accountsShown([1, 2, 3, 4, 5])).toEqual({ shown: [1, 2, 3], more: 2 });
   });
 });
 

@@ -19,7 +19,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { changeAssistant, choiceLine, connectedLine, disconnectAssistant, lastUsedLine, listAssistants, serverAddress } from '@/lib/assistants';
+import { accountsShown, changeAssistant, choiceLine, connectedLine, disconnectAssistant, lastUsedLine, listAssistants, serverAddress } from '@/lib/assistants';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
@@ -39,6 +39,14 @@ export function SettingsAssistants() {
   const [changing, setChanging] = useState<Assistant | null>(null);
   const [asking, setAsking] = useState<Assistant | null>(null);
   const heading = useRef<HTMLDivElement>(null);
+  // The button that opened a dialog, so the keyboard goes back to it when the dialog closes.
+  const opener = useRef<HTMLElement | null>(null);
+  // After the dialog's own focus handling, which runs as it unmounts and would leave the keyboard on the page.
+  const backToOpener = () => window.setTimeout(() => opener.current?.isConnected && opener.current.focus(), 50);
+  const open = (then: () => void) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    then();
+  };
 
   const load = useCallback(async () => {
     const [list, accounts] = await Promise.all([listAssistants(), listSocialAccounts().then((answer) => answer.accounts).catch(() => null)]);
@@ -83,7 +91,13 @@ export function SettingsAssistants() {
             {assistants.length > 0 ? (
               <ul className="flex flex-col divide-y" aria-label="Connected AI assistants">
                 {assistants.map((assistant) => (
-                  <AssistantRow key={assistant.id} assistant={assistant} socialAccounts={socialAccounts} onChange={() => setChanging(assistant)} onDisconnect={() => setAsking(assistant)} />
+                  <AssistantRow
+                    key={assistant.id}
+                    assistant={assistant}
+                    socialAccounts={socialAccounts}
+                    onChange={() => open(() => setChanging(assistant))}
+                    onDisconnect={() => open(() => setAsking(assistant))}
+                  />
                 ))}
               </ul>
             ) : null}
@@ -95,22 +109,33 @@ export function SettingsAssistants() {
         <ChangeDialog
           assistant={changing}
           socialAccounts={socialAccounts}
-          onClose={() => setChanging(null)}
+          onClose={() => {
+            setChanging(null);
+            backToOpener();
+          }}
           onSaved={(saved) => {
             setAssistants((list) => list?.map((other) => (other.id === saved.id ? saved : other)) ?? list);
             setChanging(null);
+            backToOpener();
             say(`Saved. ${saved.name} follows this the next time it uses Builtiz.`, { tone: 'worked' });
           }}
         />
       ) : null}
-      <AlertDialog open={asking !== null} onOpenChange={(open) => (open ? undefined : setAsking(null))}>
-        <AlertDialogContent>
+      <AlertDialog open={asking !== null} onOpenChange={(isOpen) => (isOpen ? undefined : setAsking(null))}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // After Keep connected or Escape, back to the row's Disconnect; after Disconnect the row is gone and the
+            // keyboard goes to the section's heading (`disconnect`).
+            event.preventDefault();
+            if (opener.current?.isConnected) opener.current.focus();
+          }}
+        >
           {asking ? (
             <>
               <AlertDialogHeader>
                 <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {asking.name} will no longer be able to use Builtiz. The drafts it wrote stay. To use it again, connect Builtiz again from {asking.name}.
+                  {asking.name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. To use it again, connect Builtiz again from {asking.name}.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -172,13 +197,14 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
           socialAccounts === null ? (
             <p className="text-body text-ink-secondary">Builtiz couldn't load its social accounts.</p>
           ) : accounts.length > 0 ? (
-            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body text-ink-secondary">
-              {accounts.map((account) => (
+            <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-body text-ink-secondary">
+              {accountsShown(accounts).shown.map((account) => (
                 <span key={account.id} className="inline-flex min-w-0 items-center gap-1.5">
                   <NetworkIcon network={account.network} className="size-3.5 shrink-0" />
                   <span className="truncate">{shownName(account)}</span>
                 </span>
               ))}
+              {accountsShown(accounts).more > 0 ? <span>and {accountsShown(accounts).more} more</span> : null}
             </p>
           ) : (
             <p className="text-body text-ink-secondary">No social accounts chosen yet</p>
@@ -208,28 +234,33 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
     if (waiting) return;
     setWaiting(true);
     setProblem(null);
-    const usable = new Set((socialAccounts ?? []).map((account) => account.id));
-    const answer = await changeAssistant(assistant.id, { canPost: choice.canPost, socialAccountIds: choice.socialAccountIds.filter((id) => usable.has(id)) });
+    // Social accounts that could not be read are left as they are: only what the person saw is sent.
+    const change =
+      socialAccounts === null
+        ? { canPost: choice.canPost }
+        : { canPost: choice.canPost, socialAccountIds: choice.socialAccountIds.filter((id) => socialAccounts.some((account) => account.id === id)) };
+    const answer = await changeAssistant(assistant.id, change);
     setWaiting(false);
     if (answer.kind === 'ok') onSaved(answer.value);
     else if (answer.kind !== 'signed_out') setProblem(answer.kind === 'refused' ? answer.message : UNREACHABLE);
   };
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent closeDisabled={waiting}>
+      {/* Taller than the window with many social accounts: it scrolls inside, so its buttons stay reachable. */}
+      <DialogContent closeDisabled={waiting} className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="[overflow-wrap:anywhere]">Change what {assistant.name} may do</DialogTitle>
           <DialogDescription>Your changes apply the next time {assistant.name} uses Builtiz.</DialogDescription>
         </DialogHeader>
         <form
-          className="flex flex-col gap-4"
+          className="flex min-w-0 flex-col gap-4"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
             void save();
           }}
         >
-          <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" />
+          <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} />
           {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={onClose}>

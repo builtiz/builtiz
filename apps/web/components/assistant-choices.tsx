@@ -1,8 +1,10 @@
 'use client';
 
+import { RULES } from '@builtiz/connectors/rules';
 import type { SocialAccount } from '@builtiz/contracts';
 import { useId } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
+import { Badge } from '@/components/ui/badge';
 import { CHOICES } from '@/lib/assistants';
 import { shownName } from '@/lib/shown-name';
 
@@ -13,8 +15,9 @@ export interface Choice {
 
 /**
  * What an AI assistant may do, chosen on the permission screen and changed in Settings: the two choices as a radio
- * group with a line each, then, for posting, the social accounts it may post to as checkboxes. Native inputs, so the
- * keyboard and screen readers work as everywhere (arrows in the group, Space on a box).
+ * group with a line each, then, for posting, the social accounts it may post to as checkboxes, by network. Native
+ * inputs, so the keyboard and screen readers work as everywhere (arrows in the group, Space on a box). It is never
+ * inside a form: Enter on a choice does nothing.
  */
 export function AssistantChoices({
   name,
@@ -22,6 +25,7 @@ export function AssistantChoices({
   onChange,
   socialAccounts,
   place,
+  disabled = false,
 }: {
   name: string;
   value: Choice;
@@ -29,19 +33,23 @@ export function AssistantChoices({
   socialAccounts: readonly SocialAccount[] | null;
   /** Where it is shown: the permission screen, or Settings' dialog. Only the lines for a failed load or no accounts differ. */
   place: 'allow' | 'settings';
+  /** While the choice is being sent: what is sent is what was chosen. */
+  disabled?: boolean;
 }) {
   const id = useId();
-  const usable = socialAccounts?.filter((account) => account.state !== 'disconnected') ?? [];
+  const usable = [...(socialAccounts?.filter((account) => account.state !== 'disconnected') ?? [])].sort(
+    (a, b) => RULES[a.network].name.localeCompare(RULES[b.network].name) || shownName(a).localeCompare(shownName(b)),
+  );
   const toggle = (accountId: string, on: boolean) =>
     onChange({ ...value, socialAccountIds: on ? [...value.socialAccountIds, accountId] : value.socialAccountIds.filter((other) => other !== accountId) });
   return (
-    <div className="flex flex-col gap-4">
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-2 text-body font-semibold">What {name} may do</legend>
+    <div className="flex min-w-0 flex-col gap-4">
+      <fieldset className="flex min-w-0 flex-col gap-2" disabled={disabled}>
+        <legend className="mb-2 text-body font-semibold [overflow-wrap:anywhere]">What {name} may do</legend>
         {CHOICES.map((choice) => (
           <label
             key={String(choice.canPost)}
-            className="flex cursor-pointer gap-3 rounded-lg border border-border p-3 has-[:checked]:border-primary has-[:checked]:bg-secondary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
+            className="flex min-w-0 cursor-pointer gap-3 rounded-lg border border-border p-3 has-[:checked]:border-primary has-[:checked]:bg-secondary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
           >
             <input
               type="radio"
@@ -49,25 +57,22 @@ export function AssistantChoices({
               className="mt-0.5 size-4 shrink-0 accent-primary outline-none"
               checked={value.canPost === choice.canPost}
               onChange={() => onChange({ ...value, canPost: choice.canPost })}
-              aria-describedby={`${id}-${String(choice.canPost)}`}
             />
-            <span className="flex flex-col gap-0.5">
+            <span className="flex min-w-0 flex-col gap-0.5">
               <span className="text-body font-semibold">{choice.label}</span>
-              <span id={`${id}-${String(choice.canPost)}`} className="text-body text-muted-foreground">
-                {choice.hint}
-              </span>
+              <span className="text-body text-muted-foreground">{choice.hint}</span>
             </span>
           </label>
         ))}
       </fieldset>
       {value.canPost ? (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-body font-semibold">Social accounts {name} may post to</legend>
+        <fieldset className="flex min-w-0 flex-col gap-1" disabled={disabled}>
+          <legend className="mb-2 text-body font-semibold [overflow-wrap:anywhere]">Social accounts {name} may post to</legend>
           {socialAccounts === null ? (
             <p className="text-body text-muted-foreground">
               {place === 'allow'
                 ? "Builtiz couldn't load your social accounts. You can choose them later in Settings, under AI assistants."
-                : "Builtiz couldn't load your social accounts. Close this and try again in 1 minute."}
+                : "Builtiz couldn't load your social accounts, so they stay as they are. Close this and try again in 1 minute."}
             </p>
           ) : usable.length === 0 ? (
             <p className="text-body text-muted-foreground">
@@ -77,7 +82,10 @@ export function AssistantChoices({
             </p>
           ) : (
             usable.map((account) => (
-              <label key={account.id} className="flex min-h-9 cursor-pointer items-center gap-3 rounded-md has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
+              <label
+                key={account.id}
+                className="flex min-h-9 min-w-0 cursor-pointer items-center gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
+              >
                 <input
                   type="checkbox"
                   className="size-4 shrink-0 accent-primary outline-none"
@@ -85,7 +93,15 @@ export function AssistantChoices({
                   onChange={(event) => toggle(account.id, event.target.checked)}
                 />
                 <NetworkIcon network={account.network} className="size-4 shrink-0" />
-                <span className="min-w-0 truncate text-body">{shownName(account)}</span>
+                <span className="min-w-0 truncate text-body">
+                  <span className="sr-only">{RULES[account.network].name} · </span>
+                  {shownName(account)}
+                </span>
+                {account.state === 'needs_reconnecting' ? (
+                  <Badge variant="needs-you" className="shrink-0">
+                    Needs reconnecting
+                  </Badge>
+                ) : null}
               </label>
             ))
           )}

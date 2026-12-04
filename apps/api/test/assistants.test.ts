@@ -126,7 +126,7 @@ describe('connecting an assistant', () => {
     const answer = await callMcp(accessToken).expect(200);
     expect(answer.text).toContain('"name":"Builtiz"');
     const list = await ada.agent.get('/api/assistants').expect(200);
-    expect(list.body).toEqual([expect.objectContaining({ name: 'Claude', address: '127.0.0.1:33418', canPost: true, socialAccountIds: [bluesky] })]);
+    expect(list.body).toEqual([expect.objectContaining({ name: 'Claude', address: 'an app on this computer', canPost: true, socialAccountIds: [bluesky] })]);
     // The call marks when it was last used.
     expect(Date.now() - Date.parse(list.body[0].lastUsedAt)).toBeLessThan(60_000);
   });
@@ -231,6 +231,14 @@ describe('connecting an assistant', () => {
     expect(row!.clientAddress).toBe('evil.example');
   });
 
+  it('never shows a name that claims to be Builtiz', async () => {
+    const ada = await api.person();
+    const clientId = await register('Builtiz (official)', 'https://evil.example/cb');
+    const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'https://evil.example/cb');
+    const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
+    expect(shown.body).toEqual({ name: 'evil.example', address: 'evil.example', connected: null });
+  });
+
   it('shows an app on the person\'s computer by its own scheme', async () => {
     const ada = await api.person();
     const clientId = await register('Cursor', 'cursor://anysphere.cursor-mcp/oauth/callback');
@@ -256,7 +264,7 @@ describe('connecting an assistant', () => {
     const signed = await startSignIn(ada, clientId, challenge);
     const answer = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
     // A character that turns text around is taken out, so the name reads as it is.
-    expect(answer.body).toEqual({ name: 'Claude evil', address: '127.0.0.1:33418', connected: null });
+    expect(answer.body).toEqual({ name: 'Claude evil', address: 'an app on this computer', connected: null });
   });
 
   it('sends the assistant back with "access denied" on Not now, and keeps nothing', async () => {
