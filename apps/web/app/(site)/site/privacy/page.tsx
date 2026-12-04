@@ -71,6 +71,7 @@ export default function PrivacyPage() {
             <li>The name the assistant gives itself, and the address its sign-in returns to.</li>
             <li>What you allowed it to do, and the social accounts you chose for it.</li>
             <li>When you connected it, and when it last used Builtiz.</li>
+            <li>A record of each change it made: what it did, to which draft, and when.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
           <P>Builtiz uses what an assistant sends only to do what it asks. It never sends it to the service that counts visits.</P>
