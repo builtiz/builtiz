@@ -293,6 +293,23 @@ The permission screen an assistant opens to connect, and Settings > AI assistant
 | Email: password changed, with assistants | … and Builtiz signed out your other devices. It also disconnected your AI assistant. To use it again, connect Builtiz again from it. (or: your 2 AI assistants. To use one again, …) |
 | MCP answer to a disconnected assistant | This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant. |
 
+### Approvals and the MCP tools (4 Dec 2026, pull request 2)
+
+| Case | Words |
+|---|---|
+| Approvals, top | Approvals · Drafts from your AI assistants · {n} wait · Times are in {city} time. |
+| A row | From {name} / the title, or the start of the words / its social accounts ("(needs reconnecting)" beside one) / Tomorrow, 9:00 AM, or No time yet · [Change time] or [Choose time] · [Edit] · [Skip], then "Skipped. It stays here for later." and [Include] |
+| A row that cannot go yet | Choose a time for this post. · Choose where this posts. Open it to choose. · the API's own sentence after a refused Approve all |
+| The main button | Approve all {n} · Approve 1 · while waiting: Scheduling… · pressed with nothing ready: Choose a time and where each post goes first. Nothing was scheduled. (or: You skipped every draft. Nothing was scheduled.) |
+| After Approve all | Scheduled {n} posts. · Scheduled {n} posts. 2 posts need you. · Nothing was scheduled. 1 post needs you. [Undo] (30 seconds) — a post on two social accounts counts as 1 |
+| After Undo | Moved {n} posts back. They wait here again. · Moved 2 posts back. Builtiz is already posting 1 post, so it stays. |
+| Time sheet for a row with no time | Choose time · [Use Sat, Dec 5, 9:00 AM] |
+| Empty, failed | Nothing waits for your approval · When an AI assistant writes drafts for you, they appear here. You approve them all with one press. [Connect an AI assistant] — Builtiz couldn't load the drafts that wait for you. Nothing was changed. [Try again] |
+| MCP answers | Saved the draft. Nothing was scheduled. The person approves it in Builtiz: {link} · Saved the draft. Its scheduled post keeps its earlier words until the person presses Update post in Builtiz. · This draft changed after you read it. Nothing was saved. Read it again with get_draft and send the newest revision. · This post fits on {networks}. It is too long for {networks}. Nothing was saved. · On {address end}, a post can have {n} characters. Nothing was saved. · {n} drafts wait for approval. Nothing was scheduled. The person approves them here: {link} |
+| MCP refusals | Builtiz needs you to connect this AI assistant first. Nothing was changed. Connect Builtiz in your AI assistant, then try again. · Builtiz is getting too many requests from this AI assistant. Nothing was changed. Try again in 1 minute. · The draft had no words in it. Nothing was saved. Send `text`. |
+
+The MCP tools' titles and descriptions are read by the assistant and shown by some hosts, so they follow these rules too; `pnpm check:copy` reads `assistant-tools.ts`, `approvals.ts`, `draft-input.ts` and `mcp-server.ts`. A Mastodon server is "a Mastodon address, or only its end" there, as on screen.
+
 The promise in the first limit is Chintan's 4 Dec decision (the yes typed in the chat counts); its final wording is open with him.
 
 ## Before you open a pull request

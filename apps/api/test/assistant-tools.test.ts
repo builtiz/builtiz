@@ -130,11 +130,11 @@ describe('without sign-in', () => {
 
   it("reads a Mastodon server's limit, from an address on it too, and says so in words when it cannot", async () => {
     servers.set('https://fosstodon.example/api/v2/instance', { status: 200, body: { configuration: { statuses: { max_characters: 1000 } } } });
-    const found = await tool(undefined, 'find_mastodon_limit', { server: '@ada@Fosstodon.example' });
+    const found = await tool(undefined, 'find_mastodon_limit', { address: '@ada@Fosstodon.example' });
     expect(found.text).toBe(`On fosstodon.example, a post can have 1,000 characters. Nothing was saved.\n\n${JSON.stringify({ server: 'fosstodon.example', limit: 1000 }, null, 2)}`);
-    const unknown = await tool(undefined, 'find_mastodon_limit', { server: 'nowhere.example' });
-    expect(unknown).toMatchObject({ isError: true, text: "Builtiz couldn't read the limit of nowhere.example. Nothing was saved. Check the server's name, or try again in 1 minute." });
-    const nonsense = await tool(undefined, 'find_mastodon_limit', { server: 'not a server' });
+    const unknown = await tool(undefined, 'find_mastodon_limit', { address: 'nowhere.example' });
+    expect(unknown).toMatchObject({ isError: true, text: "Builtiz couldn't read the limit of nowhere.example. Nothing was saved. Check the address, or try again in 1 minute." });
+    const nonsense = await tool(undefined, 'find_mastodon_limit', { address: 'not an address' });
     expect(nonsense.isError).toBe(true);
     expect(mastodonHost('https://mastodon.social/@ada')).toBe('mastodon.social');
     expect(mastodonHost('127.0.0.1')).toBeUndefined();

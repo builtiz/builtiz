@@ -84,10 +84,10 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Preview a post on every network',
       description:
-        'Counts a post the way each network counts it (Bluesky, LinkedIn, Mastodon, X and Threads) and says where it fits, how many characters it uses, and where a network would cut it. Needs no sign-in and saves nothing.',
+        'Counts a post the way Bluesky, LinkedIn, Mastodon, X and Threads count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. It needs no sign-in and saves nothing.',
       inputSchema: z.object({
         text: z.string().max(100_000).describe('The words of the post.'),
-        mastodonLimit: z.number().int().min(1).max(100_000).optional().describe('A Mastodon server\'s own limit, from find_mastodon_limit. Mastodon\'s usual limit is 500.'),
+        mastodonLimit: z.number().int().min(1).max(100_000).optional().describe('The limit of one Mastodon address, from find_mastodon_limit. Mastodon\'s usual limit is 500.'),
       }),
       annotations: { ...READ, title: 'Preview a post on every network' },
     },
@@ -108,17 +108,17 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
   server.registerTool(
     'find_mastodon_limit',
     {
-      title: 'Find a Mastodon server\'s character limit',
+      title: 'Find a Mastodon character limit',
       description:
-        'Reads how many characters a post may have on one Mastodon server. Give the server (mastodon.social) or an address on it (@name@mastodon.social). Needs no sign-in and saves nothing.',
-      inputSchema: z.object({ server: z.string().min(1).max(300).describe('A Mastodon server, like mastodon.social, or an address on it, like @name@mastodon.social.') }),
-      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true, title: 'Find a Mastodon server\'s character limit' },
+        'Reads how many characters a post may have on Mastodon at one address. Give the address (@name@mastodon.social) or only its end (mastodon.social). It needs no sign-in and saves nothing.',
+      inputSchema: z.object({ address: z.string().min(1).max(300).describe('A Mastodon address, like @name@mastodon.social, or only its end, like mastodon.social.') }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true, title: 'Find a Mastodon character limit' },
     },
-    async ({ server: typed }) => {
+    async ({ address: typed }) => {
       const host = mastodonHost(typed);
-      if (!host) return refuse('Builtiz couldn\'t read that server. Nothing was saved. Send a server like `mastodon.social`, or an address like `@name@mastodon.social`.');
+      if (!host) return refuse('Builtiz couldn\'t read that Mastodon address. Nothing was saved. Send an address like `@name@mastodon.social`, or only its end, like `mastodon.social`.');
       const limit = await readMastodonLimit(deps, host);
-      if (limit === undefined) return refuse(`Builtiz couldn't read the limit of ${host}. Nothing was saved. Check the server's name, or try again in 1 minute.`);
+      if (limit === undefined) return refuse(`Builtiz couldn't read the limit of ${host}. Nothing was saved. Check the address, or try again in 1 minute.`);
       return answer(`On ${host}, a post can have ${limit.toLocaleString('en-US')} characters. Nothing was saved.`, { server: host, limit });
     },
   );
@@ -128,7 +128,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'List social accounts',
       description:
-        'Lists the social accounts connected to Builtiz, each with its network and @name. `mayPost` says whether this AI assistant may post to it once the person approves; drafts may be set to any of them.',
+        'Lists the social accounts connected to Builtiz, each with its network and @name. `mayPost` says whether this AI assistant may post to it. A draft may be set to any of them.',
       inputSchema: z.object({}),
       annotations: { ...READ, title: 'List social accounts' },
     },
@@ -175,7 +175,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     'get_draft',
     {
       title: 'Read a draft',
-      description: "Reads one draft: its title, its words, each network's own words, its social accounts, its revision (send it to update_draft) and its posts.",
+      description: "Reads one draft: its title, its words, each network's own words, its social accounts and its posts. Send its revision to update_draft.",
       inputSchema: z.object({ id: z.string().uuid() }),
       annotations: { ...READ, title: 'Read a draft' },
     },
@@ -244,7 +244,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     'get_post',
     {
       title: 'Read a post',
-      description: 'Reads one post: its words, its network and social account, its time, and whether it is scheduled, posting now, posted, checking, on hold or failed.',
+      description: 'Reads one post: its words, its social account and its time. It also says if the post is scheduled, posting now, posted, checking, on hold or failed.',
       inputSchema: z.object({ id: z.string().uuid() }),
       annotations: { ...READ, title: 'Read a post' },
     },
@@ -259,7 +259,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     'get_approve_link',
     {
       title: 'Get the link to approve drafts',
-      description: 'Gives the link where the person approves the drafts AI assistants wrote, on a phone or a computer, and how many wait. Give the person this link after writing drafts.',
+      description: 'Gives the link where the person approves drafts from AI assistants, on a phone or a computer. It also says how many wait. Give the person this link after writing drafts.',
       inputSchema: z.object({}),
       annotations: { ...READ, title: 'Get the link to approve drafts' },
     },
