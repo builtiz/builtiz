@@ -113,6 +113,13 @@
       "when": 1796391610088,
       "tag": "0015_assistant_posting",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796441562004,
+      "tag": "0016_assistant_post_emails",
+      "breakpoints": true
     }
   ]
 }

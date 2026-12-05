@@ -6,7 +6,7 @@ import { pageMetadata } from '@/lib/site-seo';
 /**
  * The terms of service (builtiz.com/terms), drafted 26 Nov 2026 under the 25 Nov decisions: no personal name, the
  * governing law (its section is the only place the country is named), and Paddle's reseller lines only once
- * plans can be paid for (`FEATURES.billing`). The AI assistants section came with posting from the chat (4 Dec 2026). If Paddle's review asks for the legal name, it comes from a server
+ * plans can be paid for (`FEATURES.billing`). The AI assistants section came with posting from the chat (4 Dec 2026); its email notices sentence changed 5 Dec 2026. If Paddle's review asks for the legal name, it comes from a server
  * setting, never from the repo.
  */
 export const metadata: Metadata = pageMetadata('/terms');
@@ -64,8 +64,8 @@ export default function TermsPage() {
           </P>
           <P>
             An assistant may post only if you allowed it to, and only to the social accounts you chose for it. Builtiz tells every assistant to post
-            only after you say yes in the chat. Builtiz cannot see your chat, so it emails you before an assistant posts now. You can undo anything an
-            assistant schedules before it posts.
+            only after you say yes in the chat. Builtiz cannot see your chat. If you keep email notices on, Builtiz emails you before an assistant
+            posts now or within the hour. You can undo anything an assistant schedules before it posts.
           </P>
           <P>Your AI assistants together may schedule or post at most 10 posts a day. This limit does not apply to what you schedule yourself.</P>
           <P>
@@ -181,7 +181,7 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of service"
-      effective="2026-12-04"
+      effective="2026-12-05"
       summary={{
         title: 'In short',
         body: (

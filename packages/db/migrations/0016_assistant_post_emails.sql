@@ -1,0 +1,1 @@
+ALTER TABLE "accounts" ADD COLUMN "assistant_post_emails" boolean DEFAULT true NOT NULL;

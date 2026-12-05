@@ -487,6 +487,29 @@ export interface Me {
   accountId: string;
   /** The account's time zone as a city name (`America/Los_Angeles`). Null until the first post is scheduled. */
   timeZone: string | null;
+  /**
+   * Email notices before an AI assistant posts now or schedules a post due within the hour. Missing only from an API
+   * older than 5 Dec 2026, which always emailed: read it as on (`assistantPostEmailsOf`).
+   */
+  assistantPostEmails?: boolean;
+}
+
+/** The account's own settings, as `PATCH /api/account` answers them. */
+export interface AccountSettings {
+  timeZone: string | null;
+  assistantPostEmails: boolean;
+}
+
+/**
+ * Whether the account is emailed before an AI assistant posts, or null when it isn't known: the answer could not be
+ * read, or came from an API older than the setting, which cannot save it. A screen shows its control only when known.
+ */
+export function assistantPostEmailsOf(value: { assistantPostEmails?: boolean } | null | undefined): boolean | null {
+  return typeof value?.assistantPostEmails === 'boolean' ? value.assistantPostEmails : null;
+}
+
+export function isAccountSettings(value: unknown): value is AccountSettings {
+  return isRecord(value) && (value.timeZone === null || isText(value.timeZone)) && typeof value.assistantPostEmails === 'boolean';
 }
 
 /** The networks a person can sign in with. X is `twitter`, the sign-in library's name for it. */
@@ -504,7 +527,7 @@ export interface SignInOptions {
 }
 
 export function isMe(value: unknown): value is Me {
-  return isRecord(value) && isRecord(value.user) && isText(value.user.id) && isText(value.user.email) && isText(value.user.name) && isText(value.accountId) && (value.timeZone === null || isText(value.timeZone));
+  return isRecord(value) && isRecord(value.user) && isText(value.user.id) && isText(value.user.email) && isText(value.user.name) && isText(value.accountId) && (value.timeZone === null || isText(value.timeZone)) && (value.assistantPostEmails === undefined || typeof value.assistantPostEmails === 'boolean');
 }
 
 export function isSignInOptions(value: unknown): value is SignInOptions {

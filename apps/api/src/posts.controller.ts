@@ -14,8 +14,8 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { POST_VIEWS, RANGE_LATEST_DAYS, type ScheduleCheckAnswer, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
-import { accounts, type Database } from '@builtiz/db';
+import { POST_VIEWS, RANGE_LATEST_DAYS, type AccountSettings, type ScheduleCheckAnswer, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { accounts, inTransaction, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
@@ -345,22 +345,35 @@ export class PostsController {
     throw new ConflictException("Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again.");
   }
 
-  /** The account's own settings. Today only its time zone, as a city name such as `America/Los_Angeles`. */
+  /**
+   * The account's own settings: its time zone, as a city name such as `America/Los_Angeles`, and whether the person
+   * is emailed before an AI assistant posts (`assistantPostEmails`). Either or both; the answer holds both.
+   */
   @Patch('account')
-  async account(@Req() request: object, @Body() body: unknown): Promise<{ timeZone: string | null }> {
-    const { timeZone, ifUnset } = fields(body, 'The request had no settings in it, so nothing was saved. Send `timeZone` as a JSON object.');
-    if (typeof timeZone !== 'string' || !isTimeZone(timeZone)) {
+  async account(@Req() request: object, @Body() body: unknown): Promise<AccountSettings> {
+    const { timeZone, ifUnset, assistantPostEmails } = fields(body, NO_SETTINGS);
+    if (timeZone === undefined && assistantPostEmails === undefined) throw new BadRequestException(NO_SETTINGS);
+    if (timeZone !== undefined && (typeof timeZone !== 'string' || !isTimeZone(timeZone))) {
       throw new BadRequestException("Builtiz doesn't know that time zone, so nothing was saved. Send `timeZone` as a city name, like `America/Los_Angeles`.");
     }
+    if (assistantPostEmails !== undefined && typeof assistantPostEmails !== 'boolean') {
+      throw new BadRequestException("Builtiz couldn't read the email setting, so nothing was saved. Send `assistantPostEmails` as true or false.");
+    }
     const account = currentAccount(request);
-    // `ifUnset` is the first Schedule saving the browser's zone: a zone the person already chose (in another tab) stays.
-    const mine = ifUnset === true ? and(eq(accounts.id, account), isNull(accounts.timeZone)) : eq(accounts.id, account);
-    await this.db.update(accounts).set({ timeZone }).where(mine);
-    const [row] = await this.db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, account));
-    return { timeZone: row?.timeZone ?? null };
+    await inTransaction(this.db, async ({ db: tx }) => {
+      if (assistantPostEmails !== undefined) await tx.update(accounts).set({ assistantPostEmails }).where(eq(accounts.id, account));
+      if (timeZone !== undefined) {
+        // `ifUnset` is the first Schedule saving the browser's zone: a zone the person already chose (in another tab) stays.
+        const mine = ifUnset === true ? and(eq(accounts.id, account), isNull(accounts.timeZone)) : eq(accounts.id, account);
+        await tx.update(accounts).set({ timeZone }).where(mine);
+      }
+    });
+    const [row] = await this.db.select({ timeZone: accounts.timeZone, assistantPostEmails: accounts.assistantPostEmails }).from(accounts).where(eq(accounts.id, account));
+    return { timeZone: row?.timeZone ?? null, assistantPostEmails: row?.assistantPostEmails ?? true };
   }
 }
 
+const NO_SETTINGS = 'The request had no settings in it, so nothing was saved. Send `timeZone` or `assistantPostEmails` in a JSON object.';
 const ZONES = new Set(Intl.supportedValuesOf('timeZone'));
 
 /** A time zone this computer knows by a city name, or UTC. */

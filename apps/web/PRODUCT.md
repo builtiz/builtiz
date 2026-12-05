@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Solo builders: one person who has shipped an app, a tool or a side project and now has to tell people about it. They post on Bluesky, Mastodon, LinkedIn, X and, soon, Threads, and many already work beside an AI assistant (Claude, Claude Code, Codex, Cursor). Their job is to get one piece of news out on every network without rewriting it by hand for each one, at a time people will see it, and without it going out twice or not at all.
+Solo builders: one person who has shipped an app, a tool or a side project and now has to tell people about it. They post on Bluesky, Mastodon, LinkedIn, X and, soon, Threads, and many already work beside an AI assistant (Claude, Claude Code, Codex, Cursor). Their job is to get one piece of news out on every network without rewriting it by hand for each one, at a time people will see it, and without it posting twice or not at all.
 
 ## Product Purpose
 
@@ -27,7 +27,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 - Networks live today: Bluesky, LinkedIn, Mastodon (since 28 Nov 2026) and X (since 29 Nov 2026). Threads is built, shown as soon on the landing page, and covered by the privacy policy and the deletion page. A page names only networks that are live, through `lib/site-claims.ts`; the privacy policy and the deletion page also cover a network built and connectable before it opens (`BUILT_NOT_OPEN`).
 - Before launch, sign-ups are closed; the site offers "Email me at launch" and keeps only the email address.
 - Plans, decided 2 Dec 2026 and shown only once billing is live: Free (no X; 15 posts a month on the other networks; 1 account per network; the assistant connection), Builder $29 a month or $290 a year, Pro $59 a month or $590 a year. Plans differ by how much you post; on the paid plans, only X has a monthly limit. About half in India and Brazil. Founding members get 20% off their first year.
-- The AI assistant connection, decided 2 Dec 2026, on the app since 4 Dec (connect, drafts, Approvals, and posting from the chat; the plugin, the command-line tool and the assistant pages come next): drafting and posting are separate permissions; an assistant schedules or posts only after the person's yes in the chat, only to the accounts allowed for it, at most 10 posts a day, and Post now from an assistant waits 5 minutes; any assistant post due within 1 hour gets an email with Undo. The promise, in the app and the terms: "Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts." The public pages say it once the assistant pages ship.
+- The AI assistant connection, decided 2 Dec 2026, on the app since 4 Dec (connect, drafts, Approvals, and posting from the chat; the plugin, the command-line tool and the assistant pages come next): drafting and posting are separate permissions; an assistant schedules or posts only after the person's yes in the chat, only to the accounts allowed for it, at most 10 posts a day, and Post now from an assistant waits 5 minutes; any assistant post due within 1 hour gets an email with Undo, unless the person turns these email notices off (on the permission screen or in Settings, decided 5 Dec 2026); in-app Unschedule stays. The promise, in the app and the terms: "Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts." The public pages say it once the assistant pages ship.
 - The launch list's sentence (2 Dec 2026): new addresses read "Builtiz emails you when it opens, and may ask you up to 3 short questions before then." Addresses already on the list keep the sentence they agreed to (it is stored with each address).
 - Public pages, decided 2 Dec 2026: a page per live network, two free tools, a page per tested assistant, all hand-written (`docs/site-guide.md`). No translation before launch.
 - AI drafting is not built. The second headline ("Posts from what you shipped, in your voice.") switches on by a setting once it is.
@@ -52,7 +52,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 1. Show the product doing its job; never claim what it does not do yet.
 2. Fewest clicks for the person's job.
 3. Calm and exact over loud: the words a person writes are the hero.
-4. Exactly once: a post goes out once or is marked failed, never twice.
+4. Exactly once: a post posts once or is marked failed, never twice.
 5. One product, one look, from the shared components.
 
 ## Never

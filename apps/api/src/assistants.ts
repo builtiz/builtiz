@@ -1,5 +1,6 @@
 import { assistantPostsToday } from './assistant-posting.js';
 import {
+  accounts,
   assistants,
   assistantSocialAccounts,
   authOauthClients,
@@ -247,7 +248,7 @@ export type AllowRefusal = 'unknown_social_account';
  */
 export async function allowAssistant(
   db: Database,
-  input: { accountId: string; userId: string; client: AssistantClient; canPost: boolean; socialAccountIds: string[] },
+  input: { accountId: string; userId: string; client: AssistantClient; canPost: boolean; socialAccountIds: string[]; assistantPostEmails?: boolean },
 ): Promise<{ assistant: AssistantView; isNew: boolean; widened: boolean } | AllowRefusal> {
   const wanted = [...new Set(input.socialAccountIds)];
   return inTransaction(db, async ({ db: tx }) => {
@@ -274,6 +275,8 @@ export async function allowAssistant(
       id = made!.id;
     }
     if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
+    // The screen's email box is the account's setting, kept with the yes or not at all.
+    if (input.assistantPostEmails !== undefined) await tx.update(accounts).set({ assistantPostEmails: input.assistantPostEmails }).where(eq(accounts.id, input.accountId));
     const [view] = await listAssistants(tx as unknown as Database, input.accountId, id);
     return { assistant: view!, isNew: !live, widened };
   });

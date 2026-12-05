@@ -148,6 +148,11 @@ export const accounts = pgTable('accounts', {
   id: uuid('id').primaryKey().defaultRandom(),
   /** The account's time zone, as a city name such as `America/Los_Angeles`. Empty until the first post is scheduled, when the browser's zone is taken. */
   timeZone: text('time_zone'),
+  /**
+   * Email notices before an AI assistant posts: the email with Undo when an assistant posts now or schedules a post due
+   * within the hour. On unless the person turns it off, on the permission screen or in Settings (decided 5 Dec 2026).
+   */
+  assistantPostEmails: boolean('assistant_post_emails').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 

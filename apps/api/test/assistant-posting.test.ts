@@ -43,7 +43,7 @@ async function socialAccount(person: TestPerson, handleName = 'ada.test', networ
 }
 
 /** Registers an app, allows it on the permission screen and exchanges the code, as an assistant's server does. */
-async function connect(person: TestPerson, options: { canPost?: boolean; socialAccountIds?: string[]; name?: string } = {}) {
+async function connect(person: TestPerson, options: { canPost?: boolean; socialAccountIds?: string[]; name?: string; assistantPostEmails?: boolean } = {}) {
   const registered = await server()
     .post('/api/auth/oauth2/register')
     .send({ client_name: options.name ?? 'Claude', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })
@@ -54,7 +54,7 @@ async function connect(person: TestPerson, options: { canPost?: boolean; socialA
   const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
   const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
   const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-  const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] }).expect(200);
+  const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [], ...(options.assistantPostEmails !== undefined ? { assistantPostEmails: options.assistantPostEmails } : {}) }).expect(200);
   const code = new URL(allowed.body.url as string).searchParams.get('code')!;
   const tokens = await server()
     .post('/api/auth/oauth2/token')
@@ -561,6 +561,110 @@ describe('post_now', () => {
     expect(scheduledHeld.subject).toBe('An AI assistant asked to post for you');
     expect(scheduledHeld.text).toMatch(/^An AI assistant asked Builtiz to schedule this\. Nothing is posted yet\. It is on hold on @ada\.test on Bluesky until you reconnect/);
     expect(scheduledHeld.text).toContain('If you do nothing and do not reconnect, it does not post.');
+  });
+});
+
+describe('email notices off (the account\'s setting)', () => {
+  const willPost = (email: string) => api.mailer.sent.filter((mail) => mail.to === email && mail.subject === 'An AI assistant will post for you soon');
+
+  it('is on for a new account, and Settings turns it off and on again', async () => {
+    const person = await api.person();
+    expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(true);
+    const off = await person.agent.patch('/api/account').send({ assistantPostEmails: false }).expect(200);
+    expect(off.body.assistantPostEmails).toBe(false);
+    expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(false);
+    // Saving the time zone leaves it as it is.
+    const zone = await person.agent.patch('/api/account').send({ timeZone: 'America/Los_Angeles' }).expect(200);
+    expect(zone.body).toEqual({ timeZone: 'America/Los_Angeles', assistantPostEmails: false });
+    expect((await person.agent.patch('/api/account').send({ assistantPostEmails: true }).expect(200)).body.assistantPostEmails).toBe(true);
+    const refused = await person.agent.patch('/api/account').send({ assistantPostEmails: 'no' }).expect(400);
+    expect(refused.body.message).toBe("Builtiz couldn't read the email setting, so nothing was saved. Send `assistantPostEmails` as true or false.");
+    expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(true);
+    // Nothing to save is refused; both at once save both; `ifUnset` keeps a chosen zone and still saves the setting.
+    const empty = await person.agent.patch('/api/account').send({}).expect(400);
+    expect(empty.body.message).toBe('The request had no settings in it, so nothing was saved. Send `timeZone` or `assistantPostEmails` in a JSON object.');
+    const both = await person.agent.patch('/api/account').send({ timeZone: 'Asia/Kolkata', assistantPostEmails: false }).expect(200);
+    expect(both.body).toEqual({ timeZone: 'Asia/Kolkata', assistantPostEmails: false });
+    const unset = await person.agent.patch('/api/account').send({ timeZone: 'Europe/Paris', ifUnset: true, assistantPostEmails: true }).expect(200);
+    expect(unset.body).toEqual({ timeZone: 'Asia/Kolkata', assistantPostEmails: true });
+    // Another account's setting is its own.
+    const other = await api.person();
+    await person.agent.patch('/api/account').send({ assistantPostEmails: false }).expect(200);
+    expect((await other.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(true);
+  });
+
+  it('Post now sends no email and writes no Undo link, still waits 5 minutes, and the person can still unschedule it in Builtiz', async () => {
+    const { person, claude, draft } = await ready();
+    await person.agent.patch('/api/account').send({ assistantPostEmails: false }).expect(200);
+    const done = await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    expect(done.isError, done.text).toBe(false);
+    expect(done.text).toBe(`Builtiz will post this on @ada.test on Bluesky at ${done.text.match(/at (.+ \(universal time\))/)![1]}. Nothing is posted yet. The person can unschedule it in Builtiz until then: ${api.config.appUrl}/drafts/${draft.id}`);
+    expect(done.text).not.toMatch(/email/i);
+    expect(willPost(person.email)).toHaveLength(0);
+    expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, draft.id))).toHaveLength(0);
+    // The host sending it again gets the same answer, and still no email.
+    expect(await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision })).toEqual(done);
+    expect(willPost(person.email)).toHaveLength(0);
+    const [post] = await livePosts(draft.id);
+    const wait = ((await handle.db.execute(sql`select extract(epoch from (${post!.publishAt.toISOString()}::timestamptz - clock_timestamp()))::float as wait`)).rows as Array<{ wait: number }>)[0]!.wait;
+    expect(wait).toBeGreaterThan(290);
+    expect(wait).toBeLessThanOrEqual(300);
+    // The app's own way to stop it does not need the email's link.
+    await person.agent.post(`/api/posts/${post!.id}/cancel`).expect(200);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+  });
+
+  it('a post due within the hour sends no email and writes no Undo link', async () => {
+    const { person, claude, draft } = await ready();
+    await person.agent.patch('/api/account').send({ assistantPostEmails: false }).expect(200);
+    const soon = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: new Date(Date.now() + 10 * 60_000).toISOString() });
+    expect(soon.isError, soon.text).toBe(false);
+    expect(soon.text).toMatch(/^Scheduled for .+ on @ada\.test on Bluesky\. The person can unschedule it in Builtiz until then\.$/);
+    expect(willPost(person.email)).toHaveLength(0);
+    expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, draft.id))).toHaveLength(0);
+    expect(await livePosts(draft.id)).toHaveLength(1);
+  });
+
+  it('turned on again, the next Post now emails its Undo', async () => {
+    const { person, claude, draft } = await ready();
+    await person.agent.patch('/api/account').send({ assistantPostEmails: false }).expect(200);
+    await person.agent.patch('/api/account').send({ assistantPostEmails: true }).expect(200);
+    await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    expect(willPost(person.email)).toHaveLength(1);
+    expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, draft.id))).toHaveLength(1);
+  });
+
+  it('unticked on the permission screen, Allow turns it off; the email that an assistant was connected is sent as before', async () => {
+    const person = await api.person();
+    const social = await socialAccount(person);
+    const claude = await connect(person, { socialAccountIds: [social], assistantPostEmails: false });
+    expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(false);
+    expect(api.mailer.sent.filter((mail) => mail.to === person.email && mail.subject === 'An AI assistant was connected to Builtiz')).toHaveLength(1);
+    const draft = await newDraft(claude.token, [social]);
+    await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    expect(willPost(person.email)).toHaveLength(0);
+    // A second assistant allowed without the field leaves the setting as it is; ticked, it turns it on.
+    await connect(person, { socialAccountIds: [social], name: 'Cursor' });
+    expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(false);
+    await connect(person, { socialAccountIds: [social], name: 'Codex', assistantPostEmails: true });
+    expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(true);
+    // With "Drafts only" the screen shows no box, so a value sent with it is not kept.
+    await connect(person, { canPost: false, name: 'Gemini', assistantPostEmails: false });
+    expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(true);
+  });
+
+  it('an Allow whose email setting cannot be read is refused in words and connects nothing', async () => {
+    const person = await api.person();
+    const registered = await server()
+      .post('/api/auth/oauth2/register')
+      .send({ client_name: 'Claude', redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] })
+      .expect(201);
+    const query = new URLSearchParams({ response_type: 'code', client_id: registered.body.client_id, redirect_uri: REDIRECT, code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+    const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const refused = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [], assistantPostEmails: 'yes' }).expect(400);
+    expect(refused.body.message).toBe("Builtiz couldn't read the email setting, so nothing was connected. Send `assistantPostEmails` as true or false.");
+    expect(await handle.db.select().from(assistants).where(eq(assistants.accountId, person.accountId))).toHaveLength(0);
   });
 });
 

@@ -1,11 +1,11 @@
 'use client';
 
-import type { AssistantRequest, SocialAccount } from '@builtiz/contracts';
+import { assistantPostEmailsOf, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
 import { Check } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
-import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
+import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_BOX_LABEL, emailBoxHint, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
 import { fetchMe } from '@/lib/sign-in-api';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { CardLoading, CardMessage, MainButton, SignInCard } from './sign-in/pieces';
@@ -26,6 +26,9 @@ export function AssistantAllowScreen() {
   const [screen, setScreen] = useState<Screen>(undefined);
   const [message, setMessage] = useState<string | null>(null);
   const [choice, setChoice] = useState<Choice>({ canPost: true, socialAccountIds: [] });
+  // "Email me before this assistant posts": the account's setting, ticked while it is on. Null when it couldn't be read
+  // (or the API can't save it): no box, and Allow leaves the setting as it is.
+  const [emails, setEmails] = useState<boolean | null>(null);
   const [waiting, setWaiting] = useState<'allow' | 'deny' | null>(null);
   const card = useRef<HTMLDivElement>(null);
 
@@ -44,6 +47,7 @@ export function AssistantAllowScreen() {
     ]);
     const usable = socialAccounts === null ? null : socialAccounts.filter((account) => account.state !== 'disconnected').map((account) => account.id);
     setChoice(startingChoice(described.value.connected, usable));
+    setEmails(assistantPostEmailsOf(me));
     setScreen({ request: described.value, socialAccounts, email: me?.user.email ?? null });
   };
 
@@ -99,7 +103,7 @@ export function AssistantAllowScreen() {
     if (!request || waiting) return;
     setWaiting(allow ? 'allow' : 'deny');
     setMessage(null);
-    const result = allow ? await allowRequest(request, choice) : await denyRequest(request);
+    const result = allow ? await allowRequest(request, choice, emails) : await denyRequest(request);
     if (result.kind === 'ok') {
       // Back to the assistant. An app on the person's computer opens from its own link (`cursor://…`) and this tab
       // stays: it then says what happened, never "Allowing…" for ever. A web address leaves this page, so it says nothing.
@@ -132,6 +136,23 @@ export function AssistantAllowScreen() {
       {/* Not a form: Enter on a choice must never press Allow. */}
       <div className="flex min-w-0 flex-col gap-4">
         <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} />
+        {choice.canPost && emails !== null ? (
+          <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-primary outline-none pointer-coarse:mt-0"
+              checked={emails}
+              disabled={waiting !== null}
+              onChange={(event) => setEmails(event.target.checked)}
+            />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-body font-semibold">{EMAIL_BOX_LABEL}</span>
+              <span className="text-body text-muted-foreground [overflow-wrap:anywhere]">
+                {emailBoxHint(name)}
+              </span>
+            </span>
+          </label>
+        ) : null}
         <div className="flex flex-col gap-1.5">
           <p className="text-body font-semibold">Limits that always apply</p>
           <ul className="flex flex-col gap-1">

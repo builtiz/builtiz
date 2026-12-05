@@ -3,7 +3,7 @@
  * words (docs/architecture.md, "AI assistants"). Plain code with tests; the screens only show what this says.
  */
 
-import { ASSISTANT_POSTS_PER_DAY, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
+import { ASSISTANT_POSTS_PER_DAY, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
@@ -53,8 +53,30 @@ export const disconnectAssistant = (id: string) => send('DELETE', `assistants/${
 
 /** What the permission screen asks about: the signed request the sign-in put in its address. */
 export const describeRequest = (request: string) => send<AssistantRequest>('GET', `assistants/allow?request=${encodeURIComponent(request)}`, isAssistantRequest, undefined, true);
-export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }) =>
-  send('POST', 'assistants/allow', isAssistantRedirect, { request, ...choice }, true);
+/**
+ * Allow, with what the assistant may do. The email box is sent only with posting chosen and only when the screen
+ * read the account's setting (`emailsBeforePosts` not null): it is the account's setting, and "Drafts only", or a
+ * setting that couldn't be read, leaves it as it is.
+ */
+export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, emailsBeforePosts: boolean | null) =>
+  send('POST', 'assistants/allow', isAssistantRedirect, { request, ...choice, ...(choice.canPost && emailsBeforePosts !== null ? { assistantPostEmails: emailsBeforePosts } : {}) }, true);
+/** Settings' switch: email notices before an AI assistant posts, for the whole account. */
+export const saveEmailsBeforePosts = (on: boolean) => send('PATCH', 'account', isAccountSettings, { assistantPostEmails: on });
+
+/** The permission screen's box, ticked while the account keeps email notices on. One setting for every assistant. */
+export const EMAIL_BOX_LABEL = 'Email me before this assistant posts';
+export function emailBoxHint(name: string): string {
+  return `Before ${name} posts now or within the hour, Builtiz emails you a link to undo it. This applies to all your AI assistants.`;
+}
+/** Settings' switch, beside today's count. */
+export const EMAIL_SWITCH_LABEL = 'Email me before an AI assistant posts';
+export const EMAIL_SWITCH_HINT = 'Before an AI assistant posts now or within the hour, Builtiz emails you a link to undo it.';
+/** The message after the switch is saved: what Builtiz does now, and, when off, how to stop a post without the email. */
+export function emailsSavedLine(on: boolean): string {
+  return on
+    ? 'Saved. Builtiz emails you before an AI assistant posts.'
+    : "Saved. Builtiz won't email you before an AI assistant posts. You can still unschedule its posts in Builtiz.";
+}
 export const denyRequest = (request: string) => send('POST', 'assistants/deny', isAssistantRedirect, { request }, true);
 
 /** The two things an assistant may be allowed, in the order the screen offers them. The first is chosen at first. */
