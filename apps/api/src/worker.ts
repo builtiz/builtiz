@@ -73,13 +73,16 @@ async function main(): Promise<void> {
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const deps: PublisherDeps = { db, network, queue, paused: () => paused };
+  // Set once a stop begins: what the stop itself ends is not reported as an error.
+  let stopping = false;
+  const isStopping = () => stopping;
 
   await queue.startPublishWorker(async ({ postId }, signal) => {
-    const result = await reportedJob('publish', () => publishPost(deps, postId, signal), signal);
+    const result = await reportedJob('publish', () => publishPost(deps, postId, signal), isStopping);
     if (result !== 'posted' && result !== 'skipped') console.log(`[worker] ${postId}: ${result}`);
   });
   await queue.startCheckWorker(async ({ postId }) => {
-    const result = await reportedJob('check', () => checkPost(deps, postId));
+    const result = await reportedJob('check', () => checkPost(deps, postId), isStopping);
     console.log(`[worker] check ${postId}: ${result}`);
   });
   let lastPruned = 0;
@@ -109,13 +112,14 @@ async function main(): Promise<void> {
     if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
   };
-  await queue.startSweeper(() => reportedJob('sweep', sweepOnce));
+  await queue.startSweeper(() => reportedJob('sweep', sweepOnce, isStopping));
   // The status check reads this heartbeat to tell that the worker is alive.
   const stopHeartbeat = startHeartbeat(db);
   console.log(`[worker] started: ${concurrency} at once${paused ? ', publishing paused' : ''}`);
 
   const shutdown = async (signal: string) => {
     console.log(`[worker] ${signal} received, finishing posts in flight`);
+    stopping = true;
     stopHeartbeat();
     await queue.stop();
     // An email to the owner about a hold, sent beside its post: finished before the database closes, or its claim is kept and no email ever goes.

@@ -189,9 +189,9 @@ export default function PrivacyPage() {
             Sentry nothing.
           </P>
           <P>
-            A report says what broke, its code, and where: the part of Builtiz, and the screen or the request. It never holds what you
-            write or the fault’s own words. Nor the page’s address, your account, your email address, or your browser’s details. On the app’s
-            screens your browser sends the report itself. So Sentry sees your IP address as it arrives, and Builtiz asks Sentry not to keep it. The
+            A report says what broke, its code, and where: the part of Builtiz, and the screen or the request. It never holds what you write or the
+            fault’s own words. Nor the page’s address, your account or your email address. On the app’s screens your browser sends the report itself.
+            Sentry then sees your IP address and which browser you use, as with any request. Builtiz asks Sentry not to keep your IP address. The
             public pages at builtiz.com send Sentry nothing.
           </P>
 

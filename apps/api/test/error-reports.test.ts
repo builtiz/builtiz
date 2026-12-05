@@ -5,7 +5,7 @@ import type { ErrorEvent } from '@sentry/nestjs';
 import { sql } from 'drizzle-orm';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { closeErrorReports, errorReportsOn, reportedJob, scrubEvent, startErrorReports } from '../src/error-reports.js';
+import { closeErrorReports, errorReportsOn, framesOf, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -22,6 +22,11 @@ import { startSentryStandIn, type Envelope, type SentryStandIn } from './sentry-
 
 const CANARY = `BUILTIZ-CANARY-${Math.random().toString(36).slice(2, 10)}`;
 const APP_PASSWORD = 'cana-ryap-ppas-swrd';
+/**
+ * Words a post could hold that Sentry's own stack parser reads as frames once they are in an error's message (as in
+ * a Drizzle error's params): " at " in a line, an address with a query and a port, and a line shaped as V8's own.
+ */
+const WORDS = `Launch day at ${CANARY}, meet me at the Blue Door\nlaunch at https://example.com/x?token=${CANARY}:8080:1\n    at ${CANARY} (/app/${CANARY}.js:1:2)`;
 
 let handle: DbHandle;
 let queue: Queue;
@@ -74,7 +79,7 @@ describe('error reports', () => {
       // The canary in the query, a header, the body, and the log just before.
       console.log(`about to fail ${CANARY}`);
       const send = async (agent: typeof person.agent) => {
-        const answer = await agent.post(`/api/drafts?words=${CANARY}`).set('x-note', CANARY).send({ title: `Title ${CANARY}`, text: `Words ${CANARY}` });
+        const answer = await agent.post(`/api/drafts?words=${CANARY}`).set('x-note', CANARY).send({ title: `Title ${CANARY}`, text: WORDS });
         return { status: answer.status, text: answer.text, type: answer.headers['content-type'] as string | undefined };
       };
       answers = [await send(other.agent), await send(person.agent)];
@@ -136,13 +141,23 @@ describe('error reports', () => {
     for (const event of events) expect(event.exception!.values!.map((value) => [value.type, value.value])).toEqual([['NonError', '']]);
   });
 
-  it('does not report a job stopped for shutdown', async () => {
+  it('does not report a job while the worker is stopping, and reports one the queue ended at its time limit', async () => {
     sentry.envelopes.length = 0;
-    const stopped = new AbortController();
-    stopped.abort();
-    await expect(reportedJob('publish', () => Promise.reject(new Error(CANARY)), stopped.signal)).rejects.toThrow(CANARY);
+    await expect(reportedJob('publish', () => Promise.reject(new Error(CANARY)), () => true)).rejects.toThrow(CANARY);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(sentry.envelopes).toEqual([]);
+    await expect(reportedJob('publish', () => Promise.reject(Object.assign(new Error(CANARY), { name: 'AbortError' })), () => false)).rejects.toThrow(CANARY);
+    const [event] = expectClean(await sentry.waitFor(1));
+    expect(event!.tags).toEqual({ where: 'worker', route: 'publish' });
+  });
+
+  it('sends at most 10 a minute from one place, and counts the rest in the log', async () => {
+    sentry.envelopes.length = 0;
+    for (let i = 0; i < 14; i += 1) reportError(new Error(`${CANARY} ${i}`), { where: 'api', route: 'GET /api/burst' });
+    reportError(new Error(CANARY), { where: 'api', route: 'GET /api/other' });
+    await sentry.waitFor(11);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(expectClean(sentry.envelopes).map((event) => event.tags?.route)).toEqual([...Array<string>(10).fill('GET /api/burst'), 'GET /api/other']);
   });
 
   it('adds no header to the calls Builtiz makes to a network, and the post goes out once', async () => {
@@ -163,6 +178,7 @@ describe('error reports', () => {
 describe('the allowlist', () => {
   it('keeps the type, code, place and frames, and drops everything else', () => {
     const cause = Object.assign(new Error(`detail ${CANARY}`), { code: '23505', detail: CANARY });
+    cause.stack = `Error: detail ${CANARY}\n    at ${CANARY} (/app/${CANARY}?x:1:2)`;
     const error = new Error(`Failed query: ${CANARY}`, { cause });
     const event = {
       event_id: 'abc',
@@ -207,10 +223,30 @@ describe('the allowlist', () => {
       exception: {
         values: [
           { type: 'Error', value: 'code 23505' },
-          { type: 'Error', value: '', mechanism: { type: 'generic', handled: true }, stacktrace: { frames: [{ filename: '/app/x.js', function: 'run', lineno: 3, colno: 4, in_app: true }] } },
+          { type: 'Error', value: '', mechanism: { type: 'generic', handled: true }, stacktrace: { frames: framesOf(error) } },
         ],
       },
     });
+  });
+
+  it("reads frames from the error's own stack, never from the words of its message", () => {
+    const error = new Error(`Failed query: insert\nparams: ${WORDS}`);
+    const frames = framesOf(error)!;
+    expect(frames.length).toBeGreaterThan(0);
+    expect(JSON.stringify(frames)).not.toContain(CANARY);
+    expect(JSON.stringify(frames)).not.toContain('Blue Door');
+    // The newest frame (last, as Sentry lists them) is this test's own line.
+    expect(frames.at(-1)!.filename).toMatch(/error-reports\.test\.ts$/);
+    // A stack that does not start with its message gives no frames at all.
+    const odd = new Error(CANARY);
+    odd.stack = `    at ${CANARY} (/app/x.js:1:2)`;
+    expect(framesOf(odd)).toBeUndefined();
+  });
+
+  it('refuses to start with a DSN Sentry cannot read', async () => {
+    await closeErrorReports();
+    await expect(startErrorReports({ SENTRY_DSN: 'not-a-dsn' }, 'api')).rejects.toThrow('cannot read');
+    expect(errorReportsOn()).toBe(false);
   });
 
   it('is off without SENTRY_DSN', async () => {
@@ -227,7 +263,7 @@ describe('the allowlist', () => {
     const files = readdirSync(source, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts'));
     for (const name of files) {
       const text = readFileSync(new URL(name, source), 'utf8');
-      const named = text.split('\n').filter((line) => line.includes("'@sentry/"));
+      const named = text.split('\n').filter((line) => line.includes('@sentry/'));
       if (name === 'error-reports.ts') {
         expect(named.every((line) => /^import type .* from '@sentry\/nestjs';$/.test(line) || /^type Sentry = typeof import\('@sentry\/nestjs'\);$/.test(line) || /await import\('@sentry\/nestjs'\)/.test(line))).toBe(true);
       } else expect(named, name).toEqual([]);

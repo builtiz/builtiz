@@ -1,12 +1,12 @@
-import { Suspense, type ReactNode } from "react";
-import { ConnectDialogHost } from "@/components/connect-dialog-host";
-import { LeavingAnnouncer } from "@/components/leaving-announcer";
-import { NetworkReturn } from "@/components/network-return";
-import { ReconnectBanner } from "@/components/reconnect-banner";
-import { SessionGate } from "@/components/session-gate";
-import { SideMenu } from "@/components/side-menu";
-import { AppToaster } from "@/components/app-toaster";
-import { ErrorReports } from "@/components/error-reports";
+import { Suspense, type ReactNode } from 'react';
+import { ConnectDialogHost } from '@/components/connect-dialog-host';
+import { LeavingAnnouncer } from '@/components/leaving-announcer';
+import { NetworkReturn } from '@/components/network-return';
+import { ReconnectBanner } from '@/components/reconnect-banner';
+import { SessionGate } from '@/components/session-gate';
+import { SideMenu } from '@/components/side-menu';
+import { AppToaster } from '@/components/app-toaster';
+import { ErrorReports } from '@/components/error-reports';
 
 /** The frame of every place in the app: the menu, and the place beside it. The sign-in screens have no menu. */
 export default function AppLayout({ children }: { children: ReactNode }) {

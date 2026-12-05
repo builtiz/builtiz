@@ -83,6 +83,7 @@ async function loadReporter(dsn: string): Promise<Reporter | undefined> {
       defaultIntegrations: false,
       integrations: [sentry.linkedErrorsIntegration(), sentry.dedupeIntegration()],
       sendClientReports: false,
+      tracesSampleRate: 0,
       maxBreadcrumbs: 0,
       dataCollection: {
         userInfo: false,
@@ -101,7 +102,7 @@ async function loadReporter(dsn: string): Promise<Reporter | undefined> {
       beforeSend: (event, hint) => scrubBrowserEvent(event, hint),
       beforeBreadcrumb: () => null,
     });
-    if (!client) return undefined;
+    if (!client?.getDsn()) return undefined;
     return {
       capture(error, place, screen) {
         sentry.captureException(error, { tags: { where: 'browser', place, screen } });
@@ -115,6 +116,8 @@ async function loadReporter(dsn: string): Promise<Reporter | undefined> {
 const TYPE_NAME = /^[A-Za-z_$][\w$]{0,79}$/;
 /** A script the app serves (its chunks), named without a query; any other file (the page itself) as `page`. */
 const SCRIPT = /^(?:https?:\/\/[^/?#]+)?\/_next\/static\/[\w./~-]+\.js/;
+/** A function's name as a browser writes it (`save`, `Object.onClick`, `async *`); anything else is left out. */
+const FUNCTION = /^(?:async |new )?[\w$.<>[\]*/]{1,200}$/;
 const TAG_VALUE: Record<string, RegExp> = {
   where: /^browser$/,
   place: /^(?:screen|page|promise)$/,
@@ -128,8 +131,12 @@ const TAG_VALUE: Record<string, RegExp> = {
  */
 export function scrubBrowserEvent(event: ErrorEvent, hint: EventHint): ErrorEvent {
   const thrown = hint.originalException;
+  // A message of more than one line can be read as frames by Sentry's parser (Chrome puts the message in the stack):
+  // such an error is sent with no frames.
+  let wordy = false;
+  for (let at: unknown = thrown, depth = 0; at instanceof Error && depth < 5; at = at.cause, depth += 1) wordy ||= /[\n\r]/.test(at.message);
   const values = (event.exception?.values ?? []).map((value, index, all) => {
-    const frames = value.stacktrace?.frames?.map(scrubFrame);
+    const frames = wordy ? undefined : value.stacktrace?.frames?.map(scrubFrame);
     const nonError = index === all.length - 1 && thrown !== undefined && !(thrown instanceof Error);
     return {
       type: nonError ? 'NonError' : TYPE_NAME.test(value.type ?? '') ? value.type : 'Error',
@@ -161,7 +168,7 @@ function scrubFrame(frame: StackFrame): StackFrame {
   const kept: StackFrame = {};
   const script = frame.filename?.match(SCRIPT)?.[0];
   if (frame.filename) kept.filename = script ?? 'page';
-  if (frame.function) kept.function = frame.function.slice(0, 200);
+  if (frame.function && FUNCTION.test(frame.function)) kept.function = frame.function;
   if (frame.lineno !== undefined) kept.lineno = frame.lineno;
   if (frame.colno !== undefined) kept.colno = frame.colno;
   if (frame.in_app !== undefined) kept.in_app = frame.in_app;

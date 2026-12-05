@@ -23,6 +23,8 @@ export interface ErrorPlace {
 type Sentry = typeof import('@sentry/nestjs');
 
 let sentry: Sentry | undefined;
+const PER_MINUTE = 10;
+const recent = new Map<string, { since: number; count: number; dropped: number }>();
 
 /** True once `startErrorReports` has started Sentry (`SENTRY_DSN` is set). */
 export function errorReportsOn(): boolean {
@@ -31,7 +33,7 @@ export function errorReportsOn(): boolean {
 
 /**
  * Starts Sentry when `SENTRY_DSN` is set; does nothing otherwise. Call once, first thing in `main`.
- * A DSN Sentry cannot read stops the start, as any other bad setting does.
+ * A DSN Sentry cannot read stops the start, as any other bad setting does (Sentry itself would start and send nothing).
  */
 export async function startErrorReports(env: NodeJS.ProcessEnv, where: ErrorPlace['where']): Promise<void> {
   const dsn = env.SENTRY_DSN?.trim();
@@ -44,6 +46,10 @@ export async function startErrorReports(env: NodeJS.ProcessEnv, where: ErrorPlac
     defaultIntegrations: false,
     integrations: [loaded.linkedErrorsIntegration(), loaded.dedupeIntegration()],
     sendClientReports: false,
+    // No traces or local debugging tools, whatever the environment says (Sentry reads SENTRY_TRACES_SAMPLE_RATE and
+    // SENTRY_SPOTLIGHT when these are not given).
+    tracesSampleRate: 0,
+    spotlight: false,
     // Every field set: Sentry's defaults collect much of this, local variables included.
     dataCollection: {
       userInfo: false,
@@ -66,7 +72,10 @@ export async function startErrorReports(env: NodeJS.ProcessEnv, where: ErrorPlac
     beforeSend: (event, hint) => scrubEvent(event, hint),
     beforeBreadcrumb: () => null,
   });
-  if (!client) throw new Error('SENTRY_DSN is set but Sentry did not start. Check the value, or unset it.');
+  if (!client?.getDsn()) {
+    await loaded.close(0).catch(() => undefined);
+    throw new Error('SENTRY_DSN is set but Sentry cannot read it. Check the value, or unset it.');
+  }
   sentry = loaded;
   console.log(`[errors] reporting errors from the ${where} to Sentry`);
 }
@@ -77,11 +86,24 @@ export async function startErrorReports(env: NodeJS.ProcessEnv, where: ErrorPlac
  */
 export function reportError(error: unknown, place: ErrorPlace): void {
   if (!sentry) return;
+  // At most this many a minute from one place, so a burst (a database outage, a caller sending what fails) cannot
+  // spend Sentry's quota. The rest are counted in the log.
+  const key = `${place.where} ${place.route ?? ''}`;
+  const now = Date.now();
+  const window = recent.get(key);
+  if (window && now - window.since < 60_000 && window.count >= PER_MINUTE) {
+    window.dropped += 1;
+    return;
+  }
+  if (!window || now - window.since >= 60_000) {
+    if (window?.dropped) console.error(`[errors] ${key.trim()}: ${window.dropped} more not reported in the last minute`);
+    recent.set(key, { since: now, count: 1, dropped: 0 });
+  } else window.count += 1;
   try {
     const tags: Record<string, string> = { where: place.where };
     if (place.route) tags.route = place.route;
     const id = sentry.captureException(error, { tags });
-    console.error(`[errors] ${place.where}${place.route ? ` ${place.route}` : ''}: ${typeOf(error)}${codeLabel(codesOf(error)[0])} reported as ${id}`);
+    console.error(`[errors] ${key.trim()}: ${typeOf(error)}${codeLabel(codesOf(error)[0])} sent to Sentry as ${id}`);
   } catch {
     // Reporting is never a reason for anything else to fail.
   }
@@ -89,13 +111,14 @@ export function reportError(error: unknown, place: ErrorPlace): void {
 
 /**
  * Runs one of the worker's jobs and reports an error it did not expect, then throws it on as before, so the queue
- * handles the job exactly as it did without reports. An error from a job stopped for shutdown is not reported.
+ * handles the job exactly as it did without reports. An error while the worker is stopping is not reported: the
+ * stop itself ends jobs. (A job the queue ends at its time limit is reported.)
  */
-export async function reportedJob<T>(job: 'publish' | 'check' | 'sweep', run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+export async function reportedJob<T>(job: 'publish' | 'check' | 'sweep', run: () => Promise<T>, stopping: () => boolean = () => false): Promise<T> {
   try {
     return await run();
   } catch (error) {
-    if (!signal?.aborted) reportError(error, { where: 'worker', route: job });
+    if (!stopping()) reportError(error, { where: 'worker', route: job });
     throw error;
   }
 }
@@ -127,7 +150,8 @@ const TAG_VALUE: Record<string, RegExp> = {
 /**
  * The event Sentry sends, rebuilt from an allowlist. Exported for its tests.
  * Kept: the event's id, time, level, platform, environment, release and SDK; each error's type and code, and how
- * it was caught; each stack frame's file, function, module and position; our `where` and `route` tags.
+ * it was caught; each stack frame's file, function and position, read again from the error's own stack; our `where`
+ * and `route` tags.
  * Everything else is left out: messages, requests, the person, variables, contexts, breadcrumbs, extra data.
  */
 export function scrubEvent(event: ErrorEvent, hint: EventHint): ErrorEvent {
@@ -137,9 +161,11 @@ export function scrubEvent(event: ErrorEvent, hint: EventHint): ErrorEvent {
     // Sentry lists the deepest cause first and the error thrown last, as `errorChain` does in reverse.
     const original = values.length === chain.length ? chain[chain.length - 1 - index] : index === values.length - 1 ? chain[0] : undefined;
     const code = codeOf(original);
-    const frames = value.stacktrace?.frames?.map(scrubFrame);
+    // Frames are read again from the error's own stack, after its message: Sentry's parser also reads the message's
+    // lines, and a database error's message holds the row (a line of a post with " at " in it reads as a frame).
+    const frames = framesOf(original);
     return {
-      type: original !== undefined && !(original instanceof Error) ? 'NonError' : TYPE_NAME.test(value.type ?? '') ? value.type : 'Error',
+      type: original === undefined ? 'Error' : original instanceof Error ? typeOf(original) : 'NonError',
       value: code ? `code ${code}` : '',
       ...(value.mechanism ? { mechanism: { type: String(value.mechanism.type).slice(0, 80), handled: value.mechanism.handled ?? true } } : {}),
       ...(frames ? { stacktrace: { frames } } : {}),
@@ -165,15 +191,38 @@ export function scrubEvent(event: ErrorEvent, hint: EventHint): ErrorEvent {
   return scrubbed;
 }
 
-function scrubFrame(frame: StackFrame): StackFrame {
-  const kept: StackFrame = {};
-  if (frame.filename) kept.filename = frame.filename.replace(/[?#].*$/, '');
-  if (frame.module) kept.module = frame.module;
-  if (frame.function) kept.function = frame.function.slice(0, 200);
-  if (frame.lineno !== undefined) kept.lineno = frame.lineno;
-  if (frame.colno !== undefined) kept.colno = frame.colno;
-  if (frame.in_app !== undefined) kept.in_app = frame.in_app;
-  return kept;
+/** One line of V8's stack: `    at fn (file:line:col)` or `    at file:line:col`. */
+const FRAME_LINE = /^ {4}at (?:(.+) \((.+):(\d+):(\d+)\)|(.+):(\d+):(\d+))$/;
+/** A file of the code: a path, a `file://` address or one of Node's own. */
+const FILE = /^(?:node:[\w/.-]{1,200}|file:\/\/\/[\w@.+/-]{1,300}|\/[\w@.+/-]{1,300})$/;
+/** A function's name as V8 writes it (`publishPost`, `async Promise.all`, `Object.<anonymous>`, `new Pool`). */
+const FUNCTION = /^(?:async |new )?[\w$.<>[\]]{1,200}$/;
+
+/**
+ * The frames of an error, read from its own stack after its first line and its message, oldest first as Sentry
+ * lists them. None when the stack does not start as expected: no frame is better than a frame made of words.
+ */
+export function framesOf(error: unknown): StackFrame[] | undefined {
+  if (!(error instanceof Error) || typeof error.stack !== 'string') return undefined;
+  const { stack, message } = error;
+  let rest: string;
+  if (message) {
+    const at = stack.indexOf(message);
+    if (at < 0 || !/^[\w$.]{0,80}(?:: )?$/.test(stack.slice(0, at))) return undefined;
+    rest = stack.slice(at + message.length);
+  } else rest = stack.slice(stack.indexOf('\n') + 1 || stack.length);
+  const frames: StackFrame[] = [];
+  for (const line of rest.split('\n')) {
+    const match = FRAME_LINE.exec(line);
+    if (!match) continue;
+    const [, name, file = match[5], lineno = match[6], colno = match[7]] = match;
+    if (!file || !FILE.test(file)) continue;
+    const frame: StackFrame = { filename: file, lineno: Number(lineno), colno: Number(colno), in_app: !file.startsWith('node:') && !file.includes('/node_modules/') };
+    if (name && FUNCTION.test(name)) frame.function = name;
+    frames.push(frame);
+    if (frames.length >= 50) break;
+  }
+  return frames.length > 0 ? frames.reverse() : undefined;
 }
 
 /** The error and its causes, the thrown one first, at most 5. */
@@ -199,7 +248,7 @@ function codesOf(error: unknown): string[] {
 
 function typeOf(error: unknown): string {
   if (!(error instanceof Error)) return 'NonError';
-  const name = error.constructor?.name ?? error.name;
+  const name = error.constructor?.name && error.constructor.name !== 'Error' ? error.constructor.name : error.name;
   return TYPE_NAME.test(name) ? name : 'Error';
 }
 
