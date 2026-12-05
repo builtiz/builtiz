@@ -1,3 +1,4 @@
+import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
 import { assistantActions, assistants, authOauthClients, drafts, posts, socialAccounts, type DbHandle } from '@builtiz/db';
@@ -417,5 +418,82 @@ describe('Approvals', () => {
     await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
     const waiting = await ada.agent.get('/api/approvals').expect(200);
     expect(waiting.body.drafts.map((draft: { writtenBy: string }) => draft.writtenBy)).toEqual(['Claude', 'Claude']);
+  });
+});
+
+describe('analytics', () => {
+  const CANARY = `BUILTIZ-CANARY-${Math.random().toString(36).slice(2, 10)}`;
+  let transport: FakeTransport;
+  let analytics: Analytics;
+  let before: Analytics;
+  beforeEach(() => {
+    transport = fakeTransport();
+    analytics = createAnalytics({ transport, log: () => undefined });
+    before = useAnalytics(analytics);
+  });
+  afterEach(() => {
+    useAnalytics(before);
+  });
+  const named = (name: string) => transport.events.filter((e) => e.event === name);
+
+  it('names every account tool in the catalogue, and only those', async () => {
+    const { message } = await rpc(undefined, 'tools/list');
+    const names = (message.result.tools as Array<{ name: string }>).map((one) => one.name).filter((name) => !['preview_post', 'find_mastodon_limit'].includes(name));
+    expect(names.sort()).toEqual([...ASSISTANT_TOOLS].sort());
+  });
+
+  it('counts a connect, each tool call with what it did, Approve all and a disconnect: never the words, a name or an argument', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada, `${CANARY}.test`);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { title: `Title ${CANARY}`, text: `Words ${CANARY}`, socialAccountIds: [bluesky], publishAt: inHours(5) });
+    expect(made.isError).toBe(false);
+    const id = made.data.draft.id as string;
+    await tool(token, 'list_drafts', { search: CANARY });
+    await tool(token, 'get_draft', { id: '00000000-0000-4000-8000-000000000000' });
+    await ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200);
+    // Pressed again: the draft is already scheduled, so it is not counted again.
+    await ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200);
+    const [assistant] = await handle.db.select().from(assistants).where(eq(assistants.accountId, ada.accountId));
+    await ada.agent.delete(`/api/assistants/${assistant!.id}`).expect(204);
+    await analytics.shutdown(5_000);
+
+    expect(named('assistant_connected')).toMatchObject([{ distinctId: ada.accountId, properties: { assistant: 'claude', can_post: true }, uuid: eventId('assistant_connected', assistant!.id) }]);
+    expect(named('assistant_tool_called').map((e) => e.properties)).toEqual([
+      { assistant: 'claude', tool: 'create_draft', outcome: 'drafted', duration: 'under_1s' },
+      { assistant: 'claude', tool: 'list_drafts', outcome: 'read', duration: 'under_1s' },
+      { assistant: 'claude', tool: 'get_draft', outcome: 'refused', duration: 'under_1s' },
+    ]);
+    expect(named('assistant_drafts_approved').map((e) => e.properties)).toEqual([{ count: 1 }]);
+    expect(named('assistant_disconnected').map((e) => e.properties)).toEqual([{ assistant: 'claude' }]);
+    const everything = JSON.stringify({ events: transport.events, persons: transport.persons });
+    expect(everything).not.toContain(CANARY);
+    expect(everything).not.toContain('Claude');
+  });
+
+  it('counts a post an assistant scheduled as made by an assistant', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { title: '', text: `Words ${CANARY}`, socialAccountIds: [bluesky] });
+    const scheduled = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: 1, publishAt: inHours(5) });
+    expect(scheduled.isError, scheduled.text).toBe(false);
+    await analytics.shutdown(5_000);
+    expect(named('post_scheduled')).toMatchObject([{ properties: { network: 'bluesky', made_by: 'assistant', post_now: false, lead_time: '1h_to_24h' } }]);
+    expect(named('assistant_tool_called').map((e) => [e.properties.tool, e.properties.outcome])).toEqual([
+      ['create_draft', 'drafted'],
+      ['schedule_post', 'scheduled'],
+    ]);
+  });
+
+  it('says which assistant from its name, and other for any it does not know', () => {
+    expect(assistantKind('Claude')).toBe('claude');
+    expect(assistantKind('Claude Code')).toBe('claude_code');
+    expect(assistantKind('OpenAI Codex')).toBe('codex');
+    expect(assistantKind('Grok Build')).toBe('grok_build');
+    expect(assistantKind('Visual Studio Code')).toBe('vscode');
+    expect(assistantKind('Antigravity')).toBe('antigravity');
+    expect(assistantKind('Builtiz CLI')).toBe('cli');
+    expect(assistantKind(`My own ${CANARY}`)).toBe('other');
   });
 });

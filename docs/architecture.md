@@ -527,7 +527,12 @@ What accounts do is counted at PostHog (EU Cloud), from the API and the worker, 
 | `post_unconfirmed` | Worker, sweeper | The answer was lost after sending |
 | `post_on_hold` | Worker or API | The sign-in was refused; Disconnect or a needed reconnect put scheduled posts on hold; or a post was scheduled on an account that needs reconnecting |
 
-Posts on Builtiz's test network send nothing.
+| `assistant_connected` | API | A person allowed a new AI assistant (`assistant`: its kind from its name, never the name; `can_post`). Also refreshes `assistants_connected` |
+| `assistant_disconnected` | API | Disconnect in Settings, or a password change that disconnects them all |
+| `assistant_tool_called` | API (`forAssistant` in `assistant-tools.ts`) | Each account tool call: which tool, what it did (`read`, or the assistant record's outcome; `refused`), how long. Never its arguments or answer |
+| `assistant_drafts_approved` | API | Approve all scheduled drafts (`count`; a draft already scheduled is not counted again) |
+
+Posts on Builtiz's test network send nothing. The free tools (`preview_post`, `find_mastodon_limit`) send nothing: they have no account.
 
 ## Load test
 

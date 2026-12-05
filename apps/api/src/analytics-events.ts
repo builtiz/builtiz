@@ -1,6 +1,7 @@
-import { analyticsOn, delayOf, leadTimeOf, sendEvent, setPerson, TEST_NETWORK } from '@builtiz/analytics';
+import { analyticsOn, assistantKind, delayOf, durationOf, leadTimeOf, sendEvent, setPerson, TEST_NETWORK, type AssistantTool, type ToolOutcome } from '@builtiz/analytics';
+import { randomUUID } from 'node:crypto';
 import type { Problem } from '@builtiz/connectors';
-import { accounts, socialAccounts, type Database, type SocialNetwork } from '@builtiz/db';
+import { accounts, assistants, socialAccounts, type Database, type SocialNetwork } from '@builtiz/db';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 
 /**
@@ -123,4 +124,71 @@ export function reportSettled(
   } else {
     sendEvent(db, accountId, 'post_failed', { post_id: row.id, network: countedNetwork(row.network), reason: 'not_on_network', retryable: true }, { seed: `settle:${row.id}`, at });
   }
+}
+
+/** What each account tool does when it is not refused. `schedule_post` counts as scheduled even when due within the hour. */
+const TOOL_DONE: Record<AssistantTool, ToolOutcome> = {
+  list_social_accounts: 'read',
+  list_drafts: 'read',
+  get_draft: 'read',
+  create_draft: 'drafted',
+  update_draft: 'changed',
+  list_posts: 'read',
+  get_post: 'read',
+  schedule_post: 'scheduled',
+  post_now: 'posting_soon',
+  unschedule_post: 'unscheduled',
+  get_approve_link: 'read',
+};
+
+/**
+ * `assistant_tool_called`: which assistant (its kind, never its name), which tool, what it did and how long it took.
+ * Never the call's arguments or its answer. Each call is its own, so its id is random.
+ */
+export function reportToolCalled(db: Database, assistant: { accountId: string; name: string }, tool: AssistantTool, refused: boolean, ms: number): void {
+  afterCommit(() =>
+    sendEvent(
+      db,
+      assistant.accountId,
+      'assistant_tool_called',
+      { assistant: assistantKind(assistant.name), tool, outcome: refused ? 'refused' : TOOL_DONE[tool], duration: durationOf(ms) },
+      { seed: randomUUID(), at: new Date() },
+    ),
+  );
+}
+
+/** `assistant_connected` for a newly allowed assistant, once (its row), and the count on the person. */
+export function reportAssistantConnected(db: Database, accountId: string, assistant: { id: string; name: string; canPost: boolean }): void {
+  afterCommit(() => sendEvent(db, accountId, 'assistant_connected', { assistant: assistantKind(assistant.name), can_post: assistant.canPost }, { seed: assistant.id, at: new Date() }));
+  refreshAssistantsConnected(db, accountId);
+}
+
+/** `assistant_disconnected` for each assistant a change disconnected, and the count on the person. */
+export function reportAssistantsDisconnected(db: Database, accountId: string, gone: Array<{ id: string; name: string; disconnectedAt: Date | null }>): void {
+  afterCommit(() => {
+    for (const assistant of gone) {
+      const at = assistant.disconnectedAt ?? new Date();
+      sendEvent(db, accountId, 'assistant_disconnected', { assistant: assistantKind(assistant.name) }, { seed: `${assistant.id}:${seedTime(at)}`, at });
+    }
+  });
+  if (gone.length > 0) refreshAssistantsConnected(db, accountId);
+}
+
+/** `assistant_drafts_approved`: one Approve all that scheduled `count` drafts. Each press is its own, so its id is random. */
+export function reportDraftsApproved(db: Database, accountId: string, count: number): void {
+  if (count > 0) afterCommit(() => sendEvent(db, accountId, 'assistant_drafts_approved', { count }, { seed: randomUUID(), at: new Date() }));
+}
+
+/** The person property `assistants_connected`, read in the background for an account that shares, as `networks_connected`. */
+function refreshAssistantsConnected(db: Database, accountId: string): void {
+  if (!analyticsOn()) return;
+  void (async () => {
+    const [sharing] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), isNull(accounts.analyticsOffAt)));
+    if (!sharing) return;
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(assistants)
+      .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)));
+    setPerson(db, accountId, { assistants_connected: row?.count ?? 0 });
+  })().catch(() => undefined);
 }

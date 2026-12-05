@@ -1,3 +1,4 @@
+import { reportDraftsApproved } from './analytics-events.js';
 import type { ApprovalDraft, Approvals, CanceledMany, ScheduledOne } from '@builtiz/contracts';
 import { assistants, draftTexts, drafts, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
@@ -100,8 +101,10 @@ export async function scheduleMany(
   check?: CheckPlace,
 ): Promise<ScheduledOne[]> {
   const results: ScheduledOne[] = [];
+  let approved = 0;
   for (const item of items) {
     const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check);
+    if (result.kind === 'created') approved += 1;
     if (result.kind === 'created' || result.kind === 'existing') {
       results.push({ id: item.id, outcome: 'scheduled', posts: result.posts, leftOut: result.leftOut ?? [] });
     } else {
@@ -115,6 +118,8 @@ export async function scheduleMany(
       results.push({ id: item.id, outcome: 'refused', reason });
     }
   }
+  // Drafts this press scheduled; one pressed again (already scheduled) is not counted twice.
+  reportDraftsApproved(db, accountId, approved);
   return results;
 }
 

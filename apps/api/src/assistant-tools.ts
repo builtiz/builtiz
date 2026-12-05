@@ -1,3 +1,5 @@
+import type { AssistantTool } from '@builtiz/analytics';
+import { reportToolCalled } from './analytics-events.js';
 import type { Http } from '@builtiz/connectors';
 import { NETWORKS, RULES, countText, linksOver, overLimit, textMaxOf } from '@builtiz/connectors/rules';
 import { POST_VIEWS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
@@ -84,16 +86,21 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
   const { db, appUrl } = deps;
   const draftLink = (id: string) => `${appUrl}/drafts/${id}`;
   /** Runs an account tool for the connected assistant; without one, asks the person to connect it. */
-  const forAssistant = <A>(run: (assistant: LiveAssistant, args: A) => Promise<CallToolResult>) => {
+  const forAssistant = <A>(tool: AssistantTool, run: (assistant: LiveAssistant, args: A) => Promise<CallToolResult>) => {
     return async (args: A): Promise<CallToolResult> => {
       if (!deps.assistant) return refuse(NOT_SIGNED_IN);
+      const started = performance.now();
+      let result: CallToolResult;
       try {
-        return await run(deps.assistant, args);
+        result = await run(deps.assistant, args);
       } catch (error) {
         // A database that did not answer, a lock that timed out: said in words, never the library's text.
         (deps.posting.log ?? console.error)(`An assistant tool failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
-        return refuse(CANNOT_ANSWER);
+        result = refuse(CANNOT_ANSWER);
       }
+      // Which tool, what it did and how long it took: never its arguments or its answer, which hold the person's words.
+      reportToolCalled(db, deps.assistant, tool, result.isError === true, performance.now() - started);
+      return result;
     };
   };
 
@@ -154,7 +161,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({}),
       annotations: { ...READ, title: 'List social accounts' },
     },
-    forAssistant(async (assistant) => {
+    forAssistant('list_social_accounts', async (assistant) => {
       const rows = await db
         .select({ id: socialAccounts.id, network: socialAccounts.network, handle: socialAccounts.handle, name: socialAccounts.name, status: socialAccounts.status })
         .from(socialAccounts)
@@ -184,7 +191,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ search: z.string().max(100).optional(), after: z.string().max(200).optional() }),
       annotations: { ...READ, title: 'List drafts' },
     },
-    forAssistant(async (assistant, { search, after }: { search?: string; after?: string }) => {
+    forAssistant('list_drafts', async (assistant, { search, after }: { search?: string; after?: string }) => {
       const cursor = after ? decodeDraftCursor(after) : undefined;
       if (after && !cursor) return refuse("Builtiz couldn't read where the last page ended. Nothing was changed. Send `after` as the `next` value from the page before.");
       const [page, total] = await Promise.all([listDrafts(db, assistant.accountId, { search: search ?? '', ...(cursor ? { after: cursor } : {}) }), countDrafts(db, assistant.accountId)]);
@@ -201,7 +208,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ id: z.string().uuid() }),
       annotations: { ...READ, title: 'Read a draft' },
     },
-    forAssistant(async (assistant, { id }: { id: string }) => {
+    forAssistant('get_draft', async (assistant, { id }: { id: string }) => {
       const draft = await readDraft(db, assistant.accountId, id.toLowerCase());
       if (!draft) return refuse("Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.");
       return answer(`Here is the draft. Nothing was changed.`, { draft: draftData(draft, draftLink(draft.id)) });
@@ -228,7 +235,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object(words),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Write a draft' },
     },
-    forAssistant(async (assistant, args: DraftArgs) => createDraftFor(db, appUrl, assistant, args)),
+    forAssistant('create_draft', async (assistant, args: DraftArgs) => createDraftFor(db, appUrl, assistant, args)),
   );
 
   server.registerTool(
@@ -240,7 +247,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ id: z.string().uuid(), revision: z.number().int().min(1).max(2_147_483_647), ...words }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Change a draft' },
     },
-    forAssistant(async (assistant, args: DraftArgs & { id: string; revision: number }) => updateDraftFor(db, appUrl, assistant, args)),
+    forAssistant('update_draft', async (assistant, args: DraftArgs & { id: string; revision: number }) => updateDraftFor(db, appUrl, assistant, args)),
   );
 
   server.registerTool(
@@ -252,7 +259,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ view: z.enum(POST_VIEWS), search: z.string().max(100).optional(), after: z.string().max(200).optional() }),
       annotations: { ...READ, title: 'List posts' },
     },
-    forAssistant(async (assistant, { view, search, after }: { view: (typeof POST_VIEWS)[number]; search?: string; after?: string }) => {
+    forAssistant('list_posts', async (assistant, { view, search, after }: { view: (typeof POST_VIEWS)[number]; search?: string; after?: string }) => {
       const cursor = after ? decodePostCursor(after) : undefined;
       if (after && !cursor) return refuse("Builtiz couldn't read where the last page ended. Nothing was changed. Send `after` as the `next` value from the page before.");
       const page = await listPosts(db, assistant.accountId, view, cursor, search ?? '');
@@ -270,7 +277,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ id: z.string().uuid() }),
       annotations: { ...READ, title: 'Read a post' },
     },
-    forAssistant(async (assistant, { id }: { id: string }) => {
+    forAssistant('get_post', async (assistant, { id }: { id: string }) => {
       const post = await readPost(db, assistant.accountId, id.toLowerCase());
       if (!post) return refuse("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
       return answer('Here is the post. Nothing was changed.', { post: postData(post, `${appUrl}/drafts/${post.draftId}`) });
@@ -297,7 +304,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ ...postingArgs, publishAt: z.string().max(40).describe('When it posts, with its offset, like `2026-12-08T09:05:00-08:00`.') }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Schedule a post' },
     },
-    forAssistant(async (assistant, args: { draftId: string; revision: number; publishAt: string; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, false)) : refuse(NO_POSTS_SCOPE))),
+    forAssistant('schedule_post', async (assistant, args: { draftId: string; revision: number; publishAt: string; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, false)) : refuse(NO_POSTS_SCOPE))),
   );
 
   server.registerTool(
@@ -309,7 +316,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object(postingArgs),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Post now' },
     },
-    forAssistant(async (assistant, args: { draftId: string; revision: number; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, true)) : refuse(NO_POSTS_SCOPE))),
+    forAssistant('post_now', async (assistant, args: { draftId: string; revision: number; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, true)) : refuse(NO_POSTS_SCOPE))),
   );
 
   server.registerTool(
@@ -321,7 +328,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ id: z.string().uuid().describe('The post, from list_posts or get_draft.') }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Unschedule a post' },
     },
-    forAssistant(async (assistant, args: { id: string }) => (mayPost(assistant) ? toResult(await unscheduleForAssistant(posting, assistant, args)) : refuse(NO_POSTS_SCOPE))),
+    forAssistant('unschedule_post', async (assistant, args: { id: string }) => (mayPost(assistant) ? toResult(await unscheduleForAssistant(posting, assistant, args)) : refuse(NO_POSTS_SCOPE))),
   );
 
   server.registerTool(
@@ -332,7 +339,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({}),
       annotations: { ...READ, title: 'Get the link to approve drafts' },
     },
-    forAssistant(async (assistant) => {
+    forAssistant('get_approve_link', async (assistant) => {
       const total = await countApprovals(db, assistant.accountId);
       const link = `${appUrl}/approvals`;
       const sentence = total === 0 ? `No draft waits for approval. Nothing was changed. The person approves drafts here: ${link}` : `${count(total, 'draft waits', 'drafts wait')} for approval. Nothing was scheduled. The person approves them here: ${link}`;
