@@ -19,5 +19,6 @@ export {
   type AnalyticsOptions,
   type EventSource,
 } from './send.js';
-export { POSTHOG_HOST, posthogTransport, type OutgoingEvent, type Transport } from './transport.js';
+export { deleterFromEnv, DELETE_BATCH, POSTHOG_API_HOST, posthogDeleter, type DeleterOptions, type DeleterSetup, type PersonDeleter } from './person.js';
+export { IN_FLIGHT_MS, POSTHOG_HOST, posthogTransport, type OutgoingEvent, type Transport } from './transport.js';
 export { fakeTransport, type FakeTransport } from './fake.js';

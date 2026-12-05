@@ -3,6 +3,20 @@ import { PostHog, type PostHogOptions } from 'posthog-node';
 /** PostHog's EU Cloud, where the data is stored (Frankfurt). Fixed, as on the site: the region is decided, not a setting. */
 export const POSTHOG_HOST = 'https://eu.i.posthog.com';
 
+/** How often queued events leave, how long one request may take, and how often a failed one is tried again. */
+export const FLUSH_INTERVAL_MS = 5_000;
+export const REQUEST_TIMEOUT_MS = 10_000;
+export const RETRIES = 3;
+export const RETRY_DELAY_MS = 3_000;
+
+/**
+ * How long after an account's rows are deleted an event already on its way can still reach PostHog: queued just
+ * before the commit, sent at the next flush, and tried again after every timeout. A deletion at PostHog waits this
+ * long first, since PostHog deletes only the events it holds when the request arrives. The last 6 seconds cover a
+ * gate read and a slow start.
+ */
+export const IN_FLIGHT_MS = FLUSH_INTERVAL_MS + (RETRIES + 1) * REQUEST_TIMEOUT_MS + RETRIES * RETRY_DELAY_MS + 6_000;
+
 /** One event, checked and ready to leave. */
 export interface OutgoingEvent {
   distinctId: string;
@@ -37,9 +51,11 @@ export function posthogTransport(key: string, options: { fetch?: PostHogOptions[
     captureTracingHeaders: false,
     preloadFeatureFlags: false,
     flushAt: 20,
-    flushInterval: 5_000,
+    flushInterval: FLUSH_INTERVAL_MS,
     maxQueueSize: 10_000,
-    requestTimeout: 10_000,
+    requestTimeout: REQUEST_TIMEOUT_MS,
+    fetchRetryCount: RETRIES,
+    fetchRetryDelay: RETRY_DELAY_MS,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
   const transport: Transport = {

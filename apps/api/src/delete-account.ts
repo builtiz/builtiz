@@ -1,3 +1,4 @@
+import { DELETE_BATCH, IN_FLIGHT_MS, type DeleterSetup } from '@builtiz/analytics';
 import { inTransaction, socialAccounts, socialAccountSecrets, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
 import { eq, sql } from 'drizzle-orm';
 import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
@@ -20,6 +21,10 @@ import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
  *    sign-in methods and waiting links, and the address on the launch list.
  * 3. The account's id and the time go in `deleted_accounts`, so a restore from an older backup deletes it again.
  * After the commit each network is asked to end its sign-in, as Disconnect does. Its answer changes nothing.
+ * Then `deleteAnalytics` deletes what PostHog holds for the account (the command calls it): it waits until no event
+ * sent before the commit can still be on its way, then asks PostHog, and records PostHog's yes in
+ * `deleted_accounts.analytics_deleted_at`. Where `POSTHOG_KEY` is set without the personal key that deletes there,
+ * the command refuses before deleting anything, in the dry run too.
  * A lock held past the transaction's lock timeout, or a deadlock, answers `busy`: nothing was deleted.
  *
  * Without `confirm` the same transaction runs, counts, and is rolled back: the dry run cannot differ from the
@@ -43,7 +48,15 @@ export type DeletionReport =
   /** More than one person signs in with this address in different capitals: nothing is deleted on a guess. */
   | { kind: 'ambiguous' }
   /** The account has network sign-ins, and `TOKEN_KEYS` is not set here, so they could not be ended. Nothing was deleted. */
-  | { kind: 'no_keys'; accountId: string | null };
+  | { kind: 'no_keys'; accountId: string | null }
+  /** `POSTHOG_KEY` is set here without what deletes at PostHog (`names`), so the account's analytics could not be deleted. Nothing was deleted. */
+  | { kind: 'no_analytics_keys'; names: string[] };
+
+/** What the deletion needs from analytics: how this process deletes at PostHog (`deleterFromEnv`). */
+export interface DeletionOptions {
+  confirm: boolean;
+  analytics?: DeleterSetup;
+}
 
 /** The address as the sign-in library and the launch list store it. */
 export function storedEmail(email: string): string {
@@ -57,7 +70,8 @@ class DryRun extends Error {
 }
 
 /** Deletes the account a person signs in with by this address, or, with `confirm: false`, says what it would delete. */
-export async function deleteAccount(db: Database, networks: Networks, email: string, options: { confirm: boolean }): Promise<DeletionReport> {
+export async function deleteAccount(db: Database, networks: Networks, email: string, options: DeletionOptions): Promise<DeletionReport> {
+  if (options.analytics?.kind === 'missing') return { kind: 'no_analytics_keys', names: options.analytics.names };
   const address = storedEmail(email);
   return run(db, networks, options.confirm, async (tx) => {
     const people = await tx.execute<{ id: string; account_id: string | null; members: number }>(
@@ -80,9 +94,11 @@ export async function deleteAccount(db: Database, networks: Networks, email: str
  * After a restore: deletes again every account in `deleted_accounts` that the backup brought back, with its people.
  * Safe to run any number of times.
  */
-export async function deleteAgain(db: Database, networks: Networks, options: { confirm: boolean }): Promise<{ found: number; deleted: number; busy: number; refused: number; failed: number }> {
+export async function deleteAgain(db: Database, networks: Networks, options: DeletionOptions): Promise<{ found: number; deleted: number; busy: number; refused: number; failed: number }> {
   const back = await db.execute<{ account_id: string }>(sql`select d.account_id from deleted_accounts d join accounts a on a.id = d.account_id order by d.deleted_at`);
   const tally = { found: back.rows.length, deleted: 0, busy: 0, refused: 0, failed: 0 };
+  // Without the key that deletes at PostHog, what the restored accounts sent since the backup could not be deleted there.
+  if (options.analytics?.kind === 'missing') return { ...tally, refused: tally.found };
   for (const { account_id: accountId } of back.rows) {
     // One account at a time, each in its own transaction: a failure on one never hides what was done to the others.
     const report = await run(db, networks, options.confirm, async (tx) => {
@@ -221,11 +237,82 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
   if (accountId) {
     // The cascade takes everything that hangs on the account.
     count(removed, 'accounts', await tx.execute(sql`delete from accounts where id = ${accountId}`));
-    await tx.execute(sql`insert into deleted_accounts (account_id) values (${accountId}) on conflict (account_id) do nothing`);
+    // Deleted again after a restore: the account may have sent events since the backup, so PostHog is asked again.
+    await tx.execute(
+      sql`insert into deleted_accounts (account_id) values (${accountId}) on conflict (account_id) do update set analytics_deleted_at = null`,
+    );
   }
   for (const address of addresses) count(removed, 'early_access_signups', await tx.execute(sql`delete from early_access_signups where email = ${storedEmail(address)}`));
 
   return { report: { kind: 'deleted', accountId, removed, signIns: signIns.length, signedOut: 0 }, signIns };
+}
+
+/** What `deleteAnalytics` did. */
+export type AnalyticsDeletion =
+  /** No `POSTHOG_KEY` here: nothing was sent to PostHog from this copy, and nothing was asked of it. */
+  | { kind: 'off' }
+  /** `POSTHOG_KEY` is set without what deletes at PostHog. Nothing was asked. */
+  | { kind: 'missing'; names: string[] }
+  /** The dry run: `waiting` deleted accounts still wait for PostHog. Nothing was asked. */
+  | { kind: 'would_delete'; waiting: number }
+  /**
+   * PostHog was asked about `waiting` accounts and accepted `deleted`; `failed` were not deleted, for the reason in
+   * `failure`. `waitedMs` is how long it first waited for events still on their way.
+   */
+  | { kind: 'done'; waiting: number; deleted: number; failed: number; failure: string | null; waitedMs: number };
+
+/**
+ * Deletes at PostHog what it holds for deleted accounts: those named, or with none named every account in
+ * `deleted_accounts` still waiting for it (`delete-account --analytics`). It first waits until `waitMs` (by default
+ * `IN_FLIGHT_MS`) has passed since the latest of their deletions, since PostHog deletes only the events it holds
+ * when asked, and an event sent just before the commit may still be on its way. Accepted rows get
+ * `analytics_deleted_at`; a failure leaves it empty, for `--analytics` to try again. Without `confirm` it only
+ * counts, and asks PostHog nothing. Accounts a restore brought back wait for `--again` first.
+ */
+export async function deleteAnalytics(
+  db: Database,
+  setup: DeleterSetup,
+  options: { confirm: boolean; accountIds?: string[]; waitMs?: number; sleep?: (ms: number) => Promise<void> },
+): Promise<AnalyticsDeletion> {
+  if (setup.kind === 'off') return { kind: 'off' };
+  if (setup.kind === 'missing') return { kind: 'missing', names: setup.names };
+  const named = options.accountIds;
+  if (named && named.length === 0) {
+    return options.confirm ? { kind: 'done', waiting: 0, deleted: 0, failed: 0, failure: null, waitedMs: 0 } : { kind: 'would_delete', waiting: 0 };
+  }
+  const ids = named ? sql.join(named.map((id) => sql`${id}::uuid`), sql`, `) : null;
+  // The age by the database's clock, which wrote `deleted_at`, so the host's clock cannot shorten the wait.
+  const rows = await db.execute<{ account_id: string; age_ms: number }>(sql`
+    select d.account_id, (extract(epoch from (now() - d.deleted_at)) * 1000)::float8 as age_ms
+    from deleted_accounts d
+    where d.analytics_deleted_at is null
+      and not exists (select 1 from accounts a where a.id = d.account_id)
+      ${ids ? sql`and d.account_id in (${ids})` : sql``}
+    order by d.deleted_at`);
+  const waiting = rows.rows.map((row) => row.account_id);
+  if (!options.confirm) return { kind: 'would_delete', waiting: waiting.length };
+
+  const waitMs = options.waitMs ?? IN_FLIGHT_MS;
+  const youngest = Math.min(...rows.rows.map((row) => Number(row.age_ms)));
+  const waitedMs = waiting.length > 0 ? Math.max(0, Math.ceil(waitMs - youngest)) : 0;
+  if (waitedMs > 0) await (options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(waitedMs);
+
+  let deleted = 0;
+  let failed = 0;
+  let failure: string | null = null;
+  for (let at = 0; at < waiting.length; at += DELETE_BATCH) {
+    const batch = waiting.slice(at, at + DELETE_BATCH);
+    const result = await setup.deleter.deletePersons(batch);
+    if (!result.deleted) {
+      failed += batch.length;
+      failure = result.kind;
+      continue;
+    }
+    const batchIds = sql.join(batch.map((id) => sql`${id}::uuid`), sql`, `);
+    await db.execute(sql`update deleted_accounts set analytics_deleted_at = now() where account_id in (${batchIds}) and analytics_deleted_at is null`);
+    deleted += batch.length;
+  }
+  return { kind: 'done', waiting: waiting.length, deleted, failed, failure, waitedMs };
 }
 
 function count(removed: Removed, table: string, result: { rowCount: number | null }): void {
