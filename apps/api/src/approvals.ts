@@ -102,24 +102,27 @@ export async function scheduleMany(
 ): Promise<ScheduledOne[]> {
   const results: ScheduledOne[] = [];
   let approved = 0;
-  for (const item of items) {
-    const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check);
-    if (result.kind === 'created') approved += 1;
-    if (result.kind === 'created' || result.kind === 'existing') {
-      results.push({ id: item.id, outcome: 'scheduled', posts: result.posts, leftOut: result.leftOut ?? [] });
-    } else {
-      // Said on the Approvals screen, where the next step is on the row itself.
-      const reason =
-        result.kind === 'not_found'
-          ? "Builtiz couldn't find this draft. It may have been deleted. Nothing was scheduled."
-          : result.kind === 'changed_elsewhere'
-            ? 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.'
-            : scheduleRefusal(result, 'Nothing was scheduled.');
-      results.push({ id: item.id, outcome: 'refused', reason });
+  try {
+    for (const item of items) {
+      const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check);
+      if (result.kind === 'created') approved += 1;
+      if (result.kind === 'created' || result.kind === 'existing') {
+        results.push({ id: item.id, outcome: 'scheduled', posts: result.posts, leftOut: result.leftOut ?? [] });
+      } else {
+        // Said on the Approvals screen, where the next step is on the row itself.
+        const reason =
+          result.kind === 'not_found'
+            ? "Builtiz couldn't find this draft. It may have been deleted. Nothing was scheduled."
+            : result.kind === 'changed_elsewhere'
+              ? 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.'
+              : scheduleRefusal(result, 'Nothing was scheduled.');
+        results.push({ id: item.id, outcome: 'refused', reason });
+      }
     }
+  } finally {
+    // Drafts this press scheduled, also when a later one failed; one pressed again (already scheduled) is not counted twice.
+    reportDraftsApproved(db, accountId, approved);
   }
-  // Drafts this press scheduled; one pressed again (already scheduled) is not counted twice.
-  reportDraftsApproved(db, accountId, approved);
   return results;
 }
 

@@ -57,8 +57,11 @@ export const ASSISTANT_TOOLS = [
 ] as const;
 export type AssistantTool = (typeof ASSISTANT_TOOLS)[number];
 
-/** What a tool call did: `read`, or what the assistant's record says it did (`assistant_actions.outcome`). */
-export const TOOL_OUTCOMES = ['read', ...ASSISTANT_ACTION_OUTCOMES] as const;
+/**
+ * What a tool call did: `read`, what the assistant's record says it did (`assistant_actions.outcome`), or `failed`
+ * when Builtiz could not answer (a database that did not answer), apart from a refusal.
+ */
+export const TOOL_OUTCOMES = ['read', ...ASSISTANT_ACTION_OUTCOMES, 'failed'] as const;
 export type ToolOutcome = (typeof TOOL_OUTCOMES)[number];
 
 /** How long a tool call took. */
@@ -159,6 +162,6 @@ export function assistantKind(name: string): AssistantKind {
   if (/grok/.test(n)) return 'grok_build';
   if (/visual studio code|vs\s*code|vscode/.test(n)) return 'vscode';
   if (/antigravity/.test(n)) return 'antigravity';
-  if (/builtiz\s*(cli|command)/.test(n)) return 'cli';
+  // `cli` waits for Builtiz's command-line tool, which will be known by its sign-in app, not its name.
   return 'other';
 }

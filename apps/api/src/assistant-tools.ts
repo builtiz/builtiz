@@ -91,15 +91,17 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       if (!deps.assistant) return refuse(NOT_SIGNED_IN);
       const started = performance.now();
       let result: CallToolResult;
+      let failed = false;
       try {
         result = await run(deps.assistant, args);
       } catch (error) {
         // A database that did not answer, a lock that timed out: said in words, never the library's text.
         (deps.posting.log ?? console.error)(`An assistant tool failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
         result = refuse(CANNOT_ANSWER);
+        failed = true;
       }
       // Which tool, what it did and how long it took: never its arguments or its answer, which hold the person's words.
-      reportToolCalled(db, deps.assistant, tool, result.isError === true, performance.now() - started);
+      reportToolCalled(db, deps.assistant, tool, failed ? 'failed' : result.isError === true ? 'refused' : 'done', performance.now() - started);
       return result;
     };
   };

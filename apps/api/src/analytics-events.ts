@@ -143,15 +143,16 @@ const TOOL_DONE: Record<AssistantTool, ToolOutcome> = {
 
 /**
  * `assistant_tool_called`: which assistant (its kind, never its name), which tool, what it did and how long it took.
- * Never the call's arguments or its answer. Each call is its own, so its id is random.
+ * Never the call's arguments or its answer. It counts calls: each is its own, so its id is random, and a call the
+ * assistant sends again (answered from the stored record) counts again.
  */
-export function reportToolCalled(db: Database, assistant: { accountId: string; name: string }, tool: AssistantTool, refused: boolean, ms: number): void {
+export function reportToolCalled(db: Database, assistant: { accountId: string; name: string }, tool: AssistantTool, ended: 'done' | 'refused' | 'failed', ms: number): void {
   afterCommit(() =>
     sendEvent(
       db,
       assistant.accountId,
       'assistant_tool_called',
-      { assistant: assistantKind(assistant.name), tool, outcome: refused ? 'refused' : TOOL_DONE[tool], duration: durationOf(ms) },
+      { assistant: assistantKind(assistant.name), tool, outcome: ended === 'done' ? TOOL_DONE[tool] : ended, duration: durationOf(ms) },
       { seed: randomUUID(), at: new Date() },
     ),
   );

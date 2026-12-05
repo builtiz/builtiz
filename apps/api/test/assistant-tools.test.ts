@@ -1,13 +1,14 @@
 import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
-import { assistantActions, assistants, authOauthClients, drafts, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, drafts, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressKey, messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
 import { mastodonHost, readMastodonLimit, requestHash } from '../src/assistant-tools.js';
+import { disconnectEveryAssistant } from '../src/assistants.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
@@ -486,6 +487,29 @@ describe('analytics', () => {
     ]);
   });
 
+  it('counts each assistant a password change disconnects, keeps the count on the person, and sends nothing for an account not sharing', async () => {
+    const ada = await api.person();
+    await connect(ada);
+    await vi.waitFor(() => expect(transport.persons.filter((p) => 'assistants_connected' in p.properties)).toHaveLength(1));
+    const [assistant] = await handle.db.select().from(assistants).where(eq(assistants.accountId, ada.accountId));
+    await disconnectEveryAssistant(handle.db, ada.userId);
+    await vi.waitFor(() => expect(transport.persons.filter((p) => 'assistants_connected' in p.properties)).toHaveLength(2));
+    const [gone] = await handle.db.select().from(assistants).where(eq(assistants.id, assistant!.id));
+    await analytics.shutdown(5_000);
+    expect(named('assistant_disconnected')).toMatchObject([{ properties: { assistant: 'claude' }, uuid: eventId('assistant_disconnected', `${assistant!.id}:${gone!.disconnectedAt!.toISOString()}`) }]);
+    expect(transport.persons.map((p) => p.properties.assistants_connected).filter((n) => n !== undefined)).toEqual([1, 0]);
+
+    const quiet = await api.person();
+    await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, quiet.accountId));
+    const fresh = createAnalytics({ transport: (transport = fakeTransport()), log: () => undefined });
+    useAnalytics(fresh);
+    const token = await connect(quiet);
+    await tool(token, 'list_drafts', {});
+    await fresh.shutdown(5_000);
+    expect(transport.events.filter((e) => e.distinctId === quiet.accountId)).toEqual([]);
+    expect(transport.persons).toEqual([]);
+  });
+
   it('says which assistant from its name, and other for any it does not know', () => {
     expect(assistantKind('Claude')).toBe('claude');
     expect(assistantKind('Claude Code')).toBe('claude_code');
@@ -493,7 +517,6 @@ describe('analytics', () => {
     expect(assistantKind('Grok Build')).toBe('grok_build');
     expect(assistantKind('Visual Studio Code')).toBe('vscode');
     expect(assistantKind('Antigravity')).toBe('antigravity');
-    expect(assistantKind('Builtiz CLI')).toBe('cli');
     expect(assistantKind(`My own ${CANARY}`)).toBe('other');
   });
 });
