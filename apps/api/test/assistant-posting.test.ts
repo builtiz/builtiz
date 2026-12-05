@@ -624,7 +624,7 @@ describe('email notices off (the account\'s setting)', () => {
     expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, draft.id))).toHaveLength(1);
   });
 
-  it('unticked on the permission screen, Allow turns it off; the email that an assistant was connected is still sent', async () => {
+  it('unticked on the permission screen, Allow turns it off; the email that an assistant was connected is sent as before', async () => {
     const person = await api.person();
     const social = await socialAccount(person);
     const claude = await connect(person, { socialAccountIds: [social], assistantPostEmails: false });

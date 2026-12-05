@@ -64,8 +64,8 @@ export default function TermsPage() {
           </P>
           <P>
             An assistant may post only if you allowed it to, and only to the social accounts you chose for it. Builtiz tells every assistant to post
-            only after you say yes in the chat. Builtiz cannot see your chat, so, if you keep email notices on, it emails you before an assistant posts
-            now or schedules a post due within the hour. You can undo anything an assistant schedules before it posts.
+            only after you say yes in the chat. Builtiz cannot see your chat. If you keep email notices on, Builtiz emails you before an assistant
+            posts now or within the hour. You can undo anything an assistant schedules before it posts.
           </P>
           <P>Your AI assistants together may schedule or post at most 10 posts a day. This limit does not apply to what you schedule yourself.</P>
           <P>

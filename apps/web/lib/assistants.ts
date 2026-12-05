@@ -69,8 +69,7 @@ export function emailBoxHint(name: string): string {
 }
 /** Settings' switch, beside today's count. */
 export const EMAIL_SWITCH_LABEL = 'Email me before an AI assistant posts';
-export const EMAIL_SWITCH_HINT =
-  'Before an AI assistant posts now or within the hour, Builtiz emails you a link to undo it. Builtiz always emails you when an assistant is connected.';
+export const EMAIL_SWITCH_HINT = 'Before an AI assistant posts now or within the hour, Builtiz emails you a link to undo it.';
 /** The message after the switch is saved: what Builtiz does now, and, when off, how to stop a post without the email. */
 export function emailsSavedLine(on: boolean): string {
   return on
