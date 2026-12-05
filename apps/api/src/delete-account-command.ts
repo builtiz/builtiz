@@ -1,6 +1,7 @@
+import { deleterFromEnv } from '@builtiz/analytics';
 import { createDb } from '@builtiz/db';
 import { requireEnv } from './config.js';
-import { codeOf, deleteAccount, deleteAgain, type Removed } from './delete-account.js';
+import { codeOf, deleteAccount, deleteAgain, deleteAnalytics, type AnalyticsDeletion, type Removed } from './delete-account.js';
 import { loadNetworks } from './networks/networks.js';
 
 /**
@@ -10,20 +11,25 @@ import { loadNetworks } from './networks/networks.js';
  *   pnpm --filter @builtiz/api delete-account -- --email <address> --confirm   deletes it
  *   pnpm --filter @builtiz/api delete-account -- --again [--confirm]           after a restore: deletes again every
  *                                                                               account in deleted_accounts
+ *   pnpm --filter @builtiz/api delete-account -- --analytics [--confirm]       asks PostHog again for every deleted
+ *                                                                               account it has not accepted, or
+ *                                                                               accepted within the last week
  *
  * It prints counts by table, never an address or any content. Exit code 0 when done or nothing to do, 1 on
- * wrong use or a refusal, 2 when a post of the account is being sent (run it again in a minute).
+ * wrong use, a refusal or a deletion PostHog did not accept, 2 when a post of the account is being sent (run it
+ * again in a minute).
  */
 const args = process.argv.slice(2).filter((arg) => arg !== '--');
 const confirm = args.includes('--confirm');
 const again = args.includes('--again');
+const analyticsOnly = args.includes('--analytics');
 const emailAt = args.indexOf('--email');
 const email = emailAt >= 0 ? args[emailAt + 1] : undefined;
-const known = new Set(['--confirm', '--again', '--email', ...(email ? [email] : [])]);
+const known = new Set(['--confirm', '--again', '--analytics', '--email', ...(email ? [email] : [])]);
 const unknown = args.filter((arg) => !known.has(arg));
 
-if (unknown.length > 0 || again === Boolean(email) || (emailAt >= 0 && (!email || email.startsWith('--')))) {
-  console.error('[delete-account] Use --email <address> or --again, and add --confirm to delete. Nothing was deleted.');
+if (unknown.length > 0 || [again, analyticsOnly, Boolean(email)].filter(Boolean).length !== 1 || (emailAt >= 0 && (!email || email.startsWith('--')))) {
+  console.error('[delete-account] Use --email <address>, --again or --analytics, and add --confirm to delete. Nothing was deleted.');
   process.exit(1);
 }
 
@@ -33,19 +39,55 @@ const show = (removed: Removed) => {
   for (const [table, count] of tables) console.log(`[delete-account]   ${table}: ${count}`);
 };
 
+const analytics = deleterFromEnv(process.env);
+if (analytics.kind === 'missing') {
+  console.error(
+    `[delete-account] POSTHOG_KEY is set here, but ${analytics.names.join(' and ')} ${analytics.names.length > 1 ? 'are' : 'is'} not, so what PostHog holds could not be deleted. Nothing was deleted. Run it on the API's host, where they are set.`,
+  );
+  process.exit(1);
+}
+
+/** Says what happened at PostHog, and sets the exit code when it did not accept a deletion. */
+const showAnalytics = (result: AnalyticsDeletion) => {
+  if (result.kind === 'off') {
+    console.log('[delete-account] PostHog: not set up here (no POSTHOG_KEY), so nothing was asked of it.');
+  } else if (result.kind === 'would_delete') {
+    console.log(`[delete-account] PostHog: would ask about ${result.waiting} deleted accounts it has not accepted, and again about ${result.again} it accepted this week. Dry run: nothing was asked of it.`);
+  } else if (result.kind === 'done') {
+    const waited = result.waitedMs > 0 ? `, after waiting ${Math.round(result.waitedMs / 1000)} seconds for events still on their way` : '';
+    const asked = result.waiting + result.again;
+    if (asked === 0) console.log('[delete-account] PostHog: no deleted account waits for it.');
+    else console.log(`[delete-account] PostHog: deleted for ${result.deleted} of ${asked} accounts${result.again > 0 ? ` (${result.again} asked again)` : ''}${waited}.`);
+    if (result.failed > 0) {
+      console.log(`[delete-account] PostHog: not deleted for ${result.failed} (${result.failure}). Run --analytics --confirm again later.`);
+      process.exitCode = 1;
+    }
+  }
+};
+
 const { db, pool } = createDb(process.env.DIRECT_DATABASE_URL || requireEnv('DATABASE_URL'), 2, 'builtiz-delete-account');
 try {
-  const networks = await loadNetworks(process.env);
-  if (again) {
-    const tally = await deleteAgain(db, networks, { confirm });
+  if (analyticsOnly) {
+    const result = await deleteAnalytics(db, analytics, { confirm });
+    showAnalytics(result);
+    // Asked for PostHog in a shell that cannot reach it: the work is not done.
+    if (result.kind === 'off') process.exitCode = 1;
+  } else if (again) {
+    const networks = await loadNetworks(process.env);
+    const tally = await deleteAgain(db, networks, { confirm, analytics });
     console.log(
       `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.refused}. Failed: ${tally.failed}.`,
     );
     if (!confirm && tally.found > 0) console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete them.');
     if (tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
     else if (tally.busy > 0) process.exitCode = 2;
+    if (confirm && tally.deleted > 0) {
+      console.log('[delete-account] Now asking PostHog to delete what the accounts sent since the backup.');
+      showAnalytics(await deleteAnalytics(db, analytics, { confirm }));
+    }
   } else {
-    const report = await deleteAccount(db, networks, email!, { confirm });
+    const networks = await loadNetworks(process.env);
+    const report = await deleteAccount(db, networks, email!, { confirm, analytics });
     if (report.kind === 'busy') {
       console.log('[delete-account] A post of this account is being sent, or another change holds its rows. Nothing was deleted. Run this again in 1 minute.');
       process.exitCode = 2;
@@ -58,6 +100,10 @@ try {
     } else if (report.kind === 'no_keys') {
       console.log('[delete-account] This account has network sign-ins, and TOKEN_KEYS is not set here, so they could not be ended. Nothing was deleted. Run it where TOKEN_KEYS is set (the API host).');
       process.exitCode = 1;
+    } else if (report.kind === 'no_analytics_keys') {
+      // Checked above already; kept so a direct caller is refused the same way.
+      console.log(`[delete-account] ${report.names.join(' and ')} ${report.names.length > 1 ? 'are' : 'is'} not set here. Nothing was deleted.`);
+      process.exitCode = 1;
     } else if (report.kind === 'no_account') {
       console.log(`[delete-account] No account signs in with this address.${confirm ? ' Removed' : ' Would remove'}:`);
       show(report.removed);
@@ -65,11 +111,16 @@ try {
     } else if (report.kind === 'would_delete') {
       console.log(`[delete-account] Would delete account ${report.accountId ?? '(none yet)'}, and end ${report.signIns} network sign-ins:`);
       show(report.removed);
+      if (report.accountId && analytics.kind === 'on') console.log('[delete-account] Would then ask PostHog to delete what it holds for the account.');
       console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete.');
     } else {
       console.log(`[delete-account] Deleted account ${report.accountId ?? '(none yet)'}. Network sign-ins ended at their network: ${report.signedOut} of ${report.signIns}. Removed:`);
       show(report.removed);
       if (report.signedOut < report.signIns) console.log('[delete-account] A network did not end every sign-in: tell the person where to remove Builtiz on that network (docs/account-deletion.md).');
+      if (report.accountId) {
+        if (analytics.kind === 'on') console.log('[delete-account] Waiting for events still on their way, then asking PostHog to delete what it holds for the account (about a minute).');
+        showAnalytics(await deleteAnalytics(db, analytics, { confirm: true, accountIds: [report.accountId] }));
+      }
     }
   }
 } catch (error) {

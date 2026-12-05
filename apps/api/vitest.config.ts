@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     // Tests run against package sources, so no build step is needed first.
     alias: {
+      '@builtiz/analytics/testing': fromRoot('../../packages/analytics/src/testing.ts'),
       '@builtiz/analytics': fromRoot('../../packages/analytics/src/index.ts'),
       '@builtiz/connectors/testing': fromRoot('../../packages/connectors/src/testing/index.ts'),
       '@builtiz/connectors/rules': fromRoot('../../packages/connectors/src/rules.ts'),

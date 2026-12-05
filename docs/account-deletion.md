@@ -1,6 +1,6 @@
 # Deleting an account on request
 
-As of 26 Nov 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once, so one run meets both clocks.
+As of 5 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once, so one run meets both clocks.
 
 ## Who runs it, and when
 
@@ -26,7 +26,9 @@ node apps/api/dist/delete-account-command.js --email person@example.com
 node apps/api/dist/delete-account-command.js --email person@example.com --confirm
 ```
 
-On a machine with the repo, `pnpm --filter @builtiz/api delete-account -- --email … [--confirm]` does the same. The command uses `DIRECT_DATABASE_URL` when it is set, else `DATABASE_URL`, and `TOKEN_KEYS` to end each network sign-in.
+On a machine with the repo, `pnpm --filter @builtiz/api delete-account -- --email … [--confirm]` does the same. The command uses `DIRECT_DATABASE_URL` when it is set, else `DATABASE_URL`, `TOKEN_KEYS` to end each network sign-in, and, where `POSTHOG_KEY` is set, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID` to delete what PostHog holds.
+
+**PostHog.** After the account is deleted, the command waits about a minute, so an event sent just before the deletion has reached PostHog (PostHog deletes only the events it holds when asked), then asks PostHog to delete the account's person, its events and any recordings, and prints how long it waited. If PostHog could not be reached for a while, an event can arrive later still, so **the next day, run `--analytics --confirm`** (below): it asks PostHog again for every deletion PostHog accepted in the past 7 days. PostHog deletes the person within minutes and the events at a quiet time (weekends); copies in its backups expire within 30 days. The dry run never asks PostHog anything.
 
 What it prints, and what to do:
 
@@ -40,17 +42,33 @@ What it prints, and what to do:
 | `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
 | `… has more than one person.` | Another person shares the account (not possible today: one person per account) | Nothing was deleted. Decide with the founder |
 | `More than one person signs in with this address…` | Two people's addresses differ only in capitals | Nothing was deleted. Find the right one with the founder |
+| `PostHog: deleted for 1 of 1 accounts, after waiting 60 seconds…` | PostHog accepted the deletion | Run `--analytics --confirm` the next day |
+| `PostHog: would ask about N deleted accounts it has not accepted, and again about M…` | The `--analytics` dry run | Add `--confirm` |
+| `PostHog: not deleted for N (<reason>)` (exit code 1) | The account is deleted here, but PostHog did not accept, or did not answer; `deleted again meanwhile` means a restore and `--again` deleted it again while it waited | Run `--analytics --confirm` later (below) until it says deleted |
+| `PostHog: not set up here (no POSTHOG_KEY)…` | This shell does not send analytics (a self-hosted copy, or the wrong shell) | On the hosted copy, run `--analytics --confirm` on the API's host |
+| `POSTHOG_KEY is set here, but POSTHOG_PERSONAL_API_KEY … is not` | The shell has the key that sends events, not the one that deletes them | Nothing was deleted. Run it on the API's host, where both are set |
 | `Failed: <kind>, code <code>` | The database refused or timed out. Only the error's kind and code are printed, never an address | Run it again; if it fails twice, look at the database's status |
 
 It prints counts by table and the account's id, never an address or any content. It is safe to run twice: the second run finds no account. The dry run takes the same locks and rolls back, so the worker may wait on it for a moment.
 
 **What it deletes, in one transaction:** the account and everything on it (drafts, their texts and each network's words, posts and their tries, social accounts and their stored sign-ins, saved lists, sign-in starts), the people in it with their signed-in devices, sign-in methods and waiting reset links, and the address on the launch list. It then writes the account's id and the time to `deleted_accounts`. After the commit it asks each network to end its sign-in, the same as Disconnect (Bluesky ends the session; LinkedIn offers no way, so the reply tells the person where to remove Builtiz there).
 
-**What it leaves:** posts already on a network, the emails of the request, and the daily backups, which age out within 7 days. Jobs already queued for a deleted post stay in the queue holding only the post's id, and find nothing to post when they run.
+Then, where analytics is on, it asks PostHog to delete the account's person, events and recordings, and records PostHog's yes in `deleted_accounts.analytics_deleted_at`.
+
+**What it leaves:** posts already on a network, the emails of the request, the daily backups, which age out within 7 days, and copies in PostHog's backups, which expire within 30 days. Jobs already queued for a deleted post stay in the queue holding only the post's id, and find nothing to post when they run.
 
 ## Reply
 
-> Builtiz deleted your account and everything in it on {date}. Posts already on your networks stay there: delete them on each network. To remove Builtiz on LinkedIn too, open LinkedIn's settings, then "Data privacy", then "Permitted services". Backups that held your data are gone within 7 days.
+> Builtiz deleted your account and everything in it on {date}. Posts already on your networks stay there: delete them on each network. To remove Builtiz on LinkedIn too, open LinkedIn's settings, then "Data privacy", then "Permitted services". Backups that held your data are gone within 7 days, and copies in PostHog's backups within 30 days.
+
+## When PostHog did not accept a deletion
+
+```sh
+node apps/api/dist/delete-account-command.js --analytics            # how many deleted accounts PostHog would be asked about
+node apps/api/dist/delete-account-command.js --analytics --confirm  # ask PostHog again for all of them
+```
+
+It asks again for every deleted account whose `analytics_deleted_at` is empty, and for every one PostHog accepted within the last 7 days (an event can reach PostHog after its yes), at most 1,000 in one call. It exits 1 while any is still refused. Asking twice does no harm. Run it the day after each deletion, and whenever a deletion printed `PostHog: not deleted`.
 
 ## After a restore from a backup
 
@@ -61,7 +79,7 @@ node apps/api/dist/delete-account-command.js --again            # how many came 
 node apps/api/dist/delete-account-command.js --again --confirm  # delete them again
 ```
 
-It deletes every account in `deleted_accounts` that exists again, with its people, and only those. It prints how many came back, were deleted again, were busy, were refused (no `TOKEN_KEYS`) and failed, each account in its own transaction; it exits 1 on any refusal or failure, 2 when only busy ones are left. Do this as step 4 of a real restore (`docs/backup-and-restore.md`), with the rows exported from the damaged database in step 2 added back to `deleted_accounts` first, and **with the worker still suspended** until it reports 0 found: a restored account's scheduled posts would otherwise be posted.
+It deletes every account in `deleted_accounts` that exists again, with its people, and only those, then asks PostHog again for each, since a restored account may have sent events since the backup. It prints how many came back, were deleted again, were busy, were refused (no `TOKEN_KEYS`) and failed, each account in its own transaction; it exits 1 on any refusal or failure, 2 when only busy ones are left. Do this as step 4 of a real restore (`docs/backup-and-restore.md`), with the rows exported from the damaged database in step 2 added back to `deleted_accounts` first, and **with the worker still suspended** until it reports 0 found: a restored account's scheduled posts would otherwise be posted.
 
 The log holds account ids only, so a request that removed only an address (a launch-list address, or a person with no account yet) is not in it. After a restore, run `--email … --confirm` again for each such request from the last 7 days, taken from the privacy@ inbox.
 
@@ -72,4 +90,5 @@ The log holds account ids only, so a request that removed only an address (a lau
 - A second account's rows in every table are counted before and after, and never change.
 - A table added to the database fails the test until its rows are accounted for, so the command cannot miss a new table.
 - The dry run changes nothing. A post being sent stops the deletion, including a claim caught between its update and its commit. After a deletion the worker finds nothing to claim.
+- What PostHog holds (against a stand-in PostHog): one call with the account's id, its events and recordings; a refusal leaves `analytics_deleted_at` empty and `--analytics` asks again; the dry run asks nothing; a missing personal key refuses before deleting anything; an event sent just before the deletion reaches PostHog before the delete, and one sent after is dropped; `--analytics` asks again for 7 days after a yes, keeping its time; a deletion repeated while one waits is not marked by the earlier ask; the wait after `--again` counts from the new deletion.
 - Running it twice changes nothing more. An address only on the launch list is removed. `--again` deletes only accounts the log names.

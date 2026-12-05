@@ -655,7 +655,7 @@ export const earlyAccessLimits = pgTable(
 ).enableRLS();
 
 /**
- * Every account deleted on a person's request: its id and when, and nothing else about it, so no address or name
+ * Every account deleted on a person's request: its id and when it was last deleted (`--again` renews the time), and nothing else about it, so no address or name
  * outlives the deletion. A restore from a backup made before the deletion brings the account back; the
  * `delete-account` command reads this log and deletes it again (docs/account-deletion.md). No link to `accounts`,
  * since the row it names is gone.

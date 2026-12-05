@@ -6,6 +6,7 @@
     "noEmit": true,
     // Typecheck against package sources, like the tests, so no build is needed first.
     "paths": {
+      "@builtiz/analytics/testing": ["../../packages/analytics/src/testing.ts"],
       "@builtiz/analytics": ["../../packages/analytics/src/index.ts"],
       "@builtiz/connectors/testing": ["../../packages/connectors/src/testing/index.ts"],
       "@builtiz/connectors/rules": ["../../packages/connectors/src/rules.ts"],

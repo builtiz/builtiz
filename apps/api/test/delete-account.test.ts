@@ -1,10 +1,12 @@
+import { createAnalytics, posthogDeleter, posthogTransport, sendEvent, useAnalytics, type DeleterSetup } from '@builtiz/analytics';
+import { startPostHogStandIn, type PostHogStandIn } from '@builtiz/analytics/testing';
 import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
 import { accounts, assistants, assistantSocialAccounts, authUsers, createDb, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deleteAccount, deleteAgain } from '../src/delete-account.js';
+import { deleteAccount, deleteAgain, deleteAnalytics } from '../src/delete-account.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { forgetEveryone, freshDb, schedulePost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -394,7 +396,7 @@ describe('delete-account', () => {
     expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 1, deleted: 1, busy: 0, refused: 0, failed: 0 });
     for (const [table, count] of Object.entries(await rowsOf(ownerOf(ada)))) expect(count, table).toBe(0);
     expect(await rowsOf(ownerOf(bo))).toEqual(boBefore);
-    // Still one line in the log: the deletion is the same one.
+    // Still one line in the log: the same account, with the time of its latest deletion.
     expect(await handle.db.select().from(deletedAccounts)).toHaveLength(1);
 
     // Without TOKEN_KEYS a restored account with a network sign-in is refused, and stays as it is.
@@ -408,5 +410,214 @@ describe('delete-account', () => {
 
     // With nothing brought back, it finds nothing.
     expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 0, deleted: 0, busy: 0, refused: 0, failed: 0 });
+  });
+});
+
+/**
+ * What PostHog holds goes with the account (stress cases 12 and 13), against a stand-in PostHog over real HTTP. The
+ * keys are made up and shaped like no real one.
+ */
+describe('delete-account and PostHog', () => {
+  let posthog: PostHogStandIn;
+  let setup: DeleterSetup;
+  const noWait = { waitMs: 0 };
+
+  beforeAll(async () => {
+    posthog = await startPostHogStandIn();
+    setup = { kind: 'on', deleter: posthogDeleter({ key: 'test-personal-key', projectId: '7', apiHost: posthog.url }) };
+  });
+  afterAll(async () => {
+    await posthog.close();
+  });
+  beforeEach(() => {
+    posthog.received.length = 0;
+    posthog.deleteAnswer = { status: 202 };
+  });
+
+  const deletions = () => posthog.received.filter((call) => call.kind === 'delete');
+  const analyticsDeletedAt = async (accountId: string) =>
+    (await handle.db.select({ at: deletedAccounts.analyticsDeletedAt }).from(deletedAccounts).where(eq(deletedAccounts.accountId, accountId)))[0]?.at;
+
+  it("asks PostHog once, after the commit, for the account's person, events and recordings, and records its yes", async () => {
+    const ada = await api.person();
+    const bo = await api.person();
+    const report = await deleteAccount(handle.db, networks, ada.email, { confirm: true, analytics: setup });
+    expect(report.kind).toBe('deleted');
+    expect(deletions()).toEqual([]);
+    expect(await analyticsDeletedAt(ada.accountId)).toBeNull();
+
+    const result = await deleteAnalytics(handle.db, setup, { confirm: true, accountIds: [ada.accountId], ...noWait });
+    expect(result).toEqual({ kind: 'done', waiting: 1, again: 0, deleted: 1, failed: 0, failure: null, waitedMs: 0 });
+    expect(deletions()).toEqual([{ kind: 'delete', projectId: '7', distinctIds: [ada.accountId], deleteEvents: true, deleteRecordings: true, authorization: 'Bearer test-personal-key' }]);
+    expect(await analyticsDeletedAt(ada.accountId)).toBeInstanceOf(Date);
+    expect(deletions().flatMap((call) => call.distinctIds)).not.toContain(bo.accountId);
+
+    // Asked again, nothing waits.
+    expect(await deleteAnalytics(handle.db, setup, { confirm: true, accountIds: [ada.accountId], ...noWait })).toMatchObject({ waiting: 0 });
+    expect(deletions()).toHaveLength(1);
+  });
+
+  it('leaves the row waiting when PostHog refuses, and --analytics asks again for every row still waiting', async () => {
+    const ada = await api.person();
+    const bo = await api.person();
+    await deleteAccount(handle.db, networks, ada.email, { confirm: true, analytics: setup });
+    await deleteAccount(handle.db, networks, bo.email, { confirm: true, analytics: setup });
+    posthog.deleteAnswer = { status: 503 };
+    expect(await deleteAnalytics(handle.db, setup, { confirm: true, accountIds: [ada.accountId], ...noWait })).toEqual({
+      kind: 'done',
+      waiting: 1,
+      again: 0,
+      deleted: 0,
+      failed: 1,
+      failure: 'HTTP 503',
+      waitedMs: 0,
+    });
+    expect(await analyticsDeletedAt(ada.accountId)).toBeNull();
+
+    // `--analytics` without --confirm only counts.
+    posthog.deleteAnswer = { status: 202 };
+    posthog.received.length = 0;
+    expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toEqual({ kind: 'would_delete', waiting: 2, again: 0 });
+    expect(posthog.received).toEqual([]);
+
+    // `--analytics --confirm`: both, in one call.
+    expect(await deleteAnalytics(handle.db, setup, { confirm: true, ...noWait })).toMatchObject({ kind: 'done', waiting: 2, deleted: 2, failed: 0 });
+    expect(deletions()).toHaveLength(1);
+    expect(deletions()[0]!.distinctIds.sort()).toEqual([ada.accountId, bo.accountId].sort());
+    expect(await analyticsDeletedAt(ada.accountId)).toBeInstanceOf(Date);
+    expect(await analyticsDeletedAt(bo.accountId)).toBeInstanceOf(Date);
+  });
+
+  it('asks PostHog nothing in a dry run', async () => {
+    const ada = await api.person();
+    expect((await deleteAccount(handle.db, networks, ada.email, { confirm: false, analytics: setup })).kind).toBe('would_delete');
+    expect(await deleteAnalytics(handle.db, setup, { confirm: false, accountIds: [ada.accountId] })).toEqual({ kind: 'would_delete', waiting: 0, again: 0 });
+    expect(posthog.received).toEqual([]);
+  });
+
+  it('deletes nothing, in the dry run too, where POSTHOG_KEY is set without the key that deletes there', async () => {
+    const ada = await api.person();
+    const missing: DeleterSetup = { kind: 'missing', names: ['POSTHOG_PERSONAL_API_KEY'] };
+    for (const confirm of [false, true]) {
+      expect(await deleteAccount(handle.db, networks, ada.email, { confirm, analytics: missing })).toEqual({ kind: 'no_analytics_keys', names: ['POSTHOG_PERSONAL_API_KEY'] });
+    }
+    expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
+    expect(await deleteAnalytics(handle.db, missing, { confirm: true })).toEqual({ kind: 'missing', names: ['POSTHOG_PERSONAL_API_KEY'] });
+    expect(posthog.received).toEqual([]);
+  });
+
+  it('asks nothing without POSTHOG_KEY, and leaves the row for a host that has it', async () => {
+    const ada = await api.person();
+    await deleteAccount(handle.db, networks, ada.email, { confirm: true, analytics: { kind: 'off' } });
+    expect(await deleteAnalytics(handle.db, { kind: 'off' }, { confirm: true, accountIds: [ada.accountId] })).toEqual({ kind: 'off' });
+    expect(posthog.received).toEqual([]);
+    expect(await analyticsDeletedAt(ada.accountId)).toBeNull();
+  });
+
+  it('waits out what may still be on its way since the deletion, by the database clock, and not again for an old one', async () => {
+    const ada = await api.person();
+    await deleteAccount(handle.db, networks, ada.email, { confirm: true, analytics: setup });
+    const slept: number[] = [];
+    const sleep = async (ms: number) => void slept.push(ms);
+    await deleteAnalytics(handle.db, setup, { confirm: true, accountIds: [ada.accountId], waitMs: 60_000, sleep });
+    expect(slept).toHaveLength(1);
+    expect(slept[0]).toBeGreaterThan(50_000);
+    expect(slept[0]).toBeLessThanOrEqual(60_000);
+
+    const bo = await api.person();
+    await deleteAccount(handle.db, networks, bo.email, { confirm: true, analytics: setup });
+    await handle.pool.query(`update deleted_accounts set deleted_at = now() - interval '2 minutes' where account_id = $1`, [bo.accountId]);
+    slept.length = 0;
+    await deleteAnalytics(handle.db, setup, { confirm: true, accountIds: [bo.accountId], waitMs: 60_000, sleep });
+    expect(slept).toEqual([]);
+  });
+
+  it('asks again after a restore brought the account back and it was deleted again', async () => {
+    const ada = await api.person();
+    await deleteAccount(handle.db, networks, ada.email, { confirm: true, analytics: setup });
+    await deleteAnalytics(handle.db, setup, { confirm: true, accountIds: [ada.accountId], ...noWait });
+    expect(await analyticsDeletedAt(ada.accountId)).toBeInstanceOf(Date);
+    // A restored account waits for --again, not for PostHog.
+    await handle.db.insert(accounts).values({ id: ada.accountId });
+    expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toEqual({ kind: 'would_delete', waiting: 0, again: 0 });
+    await handle.pool.query(`update deleted_accounts set deleted_at = now() - interval '3 days' where account_id = $1`, [ada.accountId]);
+    expect(await deleteAgain(handle.db, networks, { confirm: true, analytics: setup })).toMatchObject({ found: 1, deleted: 1 });
+    expect(await analyticsDeletedAt(ada.accountId)).toBeNull();
+    // Deleted again just now: the wait counts from the new deletion, not the first one, days ago.
+    const slept: number[] = [];
+    expect(await deleteAnalytics(handle.db, setup, { confirm: true, waitMs: 60_000, sleep: async (ms) => void slept.push(ms) })).toMatchObject({ waiting: 1, deleted: 1 });
+    expect(slept[0]).toBeGreaterThan(50_000);
+    // Without the deleting key, --again refuses every account it found.
+    await handle.db.insert(accounts).values({ id: ada.accountId });
+    expect(await deleteAgain(handle.db, networks, { confirm: true, analytics: { kind: 'missing', names: ['POSTHOG_PROJECT_ID'] } })).toMatchObject({ found: 1, deleted: 0, refused: 1 });
+    await handle.db.delete(accounts).where(eq(accounts.id, ada.accountId));
+  });
+
+  it('marks only the deletion PostHog was asked about: one deleted again meanwhile keeps waiting', async () => {
+    const ada = await api.person();
+    await deleteAccount(handle.db, networks, ada.email, { confirm: true, analytics: setup });
+    // While it waits, a restore brings the account back and --again deletes it again.
+    const sleep = async () => {
+      await handle.db.insert(accounts).values({ id: ada.accountId });
+      await deleteAgain(handle.db, networks, { confirm: true, analytics: setup });
+    };
+    const result = await deleteAnalytics(handle.db, setup, { confirm: true, accountIds: [ada.accountId], waitMs: 60_000, sleep });
+    expect(result).toMatchObject({ waiting: 1, deleted: 0, failed: 1, failure: 'deleted again meanwhile' });
+    expect(await analyticsDeletedAt(ada.accountId)).toBeNull();
+    expect(await deleteAnalytics(handle.db, setup, { confirm: true, ...noWait })).toMatchObject({ waiting: 1, deleted: 1 });
+  });
+
+  it('asks again for a week after PostHog said yes, without stretching the week, and not after', async () => {
+    const ada = await api.person();
+    const bo = await api.person();
+    await deleteAccount(handle.db, networks, ada.email, { confirm: true, analytics: setup });
+    await deleteAccount(handle.db, networks, bo.email, { confirm: true, analytics: setup });
+    await deleteAnalytics(handle.db, setup, { confirm: true, ...noWait });
+    const yes = await analyticsDeletedAt(ada.accountId);
+    await handle.pool.query(`update deleted_accounts set analytics_deleted_at = now() - interval '8 days' where account_id = $1`, [bo.accountId]);
+    posthog.received.length = 0;
+
+    expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toEqual({ kind: 'would_delete', waiting: 0, again: 1 });
+    expect(await deleteAnalytics(handle.db, setup, { confirm: true, ...noWait })).toMatchObject({ waiting: 0, again: 1, deleted: 1, failed: 0 });
+    expect(deletions().flatMap((call) => call.distinctIds)).toEqual([ada.accountId]);
+    expect(await analyticsDeletedAt(ada.accountId)).toEqual(yes);
+  });
+
+  it('records each batch PostHog accepts, even when a later one is refused', async () => {
+    const rows = Array.from({ length: 1_001 }, () => randomUUID());
+    await handle.pool.query(`insert into deleted_accounts (account_id, deleted_at) select unnest($1::uuid[]), now() - interval '1 hour'`, [rows]);
+    let calls = 0;
+    const halfway: DeleterSetup = {
+      kind: 'on',
+      deleter: { deletePersons: async () => (++calls === 1 ? { deleted: true } : { deleted: false, kind: 'HTTP 500' }) },
+    };
+    expect(await deleteAnalytics(handle.db, halfway, { confirm: true, ...noWait })).toMatchObject({ waiting: 1_001, deleted: 1_000, failed: 1, failure: 'HTTP 500' });
+    const left = await handle.pool.query(`select count(*)::int as n from deleted_accounts where analytics_deleted_at is null`);
+    expect(left.rows[0].n).toBe(1);
+  });
+
+  it('lets an event sent just before the deletion reach PostHog before the delete, and drops one sent after', async () => {
+    const analytics = createAnalytics({ transport: posthogTransport('test-project-key', { fetch: posthog.fetch }) });
+    const before = useAnalytics(analytics);
+    try {
+      const ada = await api.person();
+      sendEvent(handle.db, ada.accountId, 'social_account_disconnected', { network: 'bluesky' }, { seed: `${ada.accountId}:1`, at: new Date() });
+      // Its gate (one read of the account) is done before the deletion starts, as for an event sent a moment earlier.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await deleteAccount(handle.db, networks, ada.email, { confirm: true, analytics: setup });
+      sendEvent(handle.db, ada.accountId, 'social_account_disconnected', { network: 'bluesky' }, { seed: `${ada.accountId}:2`, at: new Date() });
+      // The flush interval and a little more: what the full wait covers, without its retries.
+      await deleteAnalytics(handle.db, setup, { confirm: true, accountIds: [ada.accountId], waitMs: 6_500 });
+      await analytics.shutdown(2_000);
+      // The sign-up sends its own events too; these two are the disconnects.
+      const disconnects = posthog.received.map((call, at) => ({ at, n: call.kind === 'events' ? call.events.filter((e) => e === 'social_account_disconnected').length : 0 }));
+      const deleteAt = posthog.received.findIndex((call) => call.kind === 'delete');
+      expect(deleteAt).toBeGreaterThan(0);
+      expect(disconnects.filter((d) => d.at < deleteAt).reduce((sum, d) => sum + d.n, 0)).toBe(1);
+      expect(disconnects.filter((d) => d.at > deleteAt).reduce((sum, d) => sum + d.n, 0)).toBe(0);
+      expect(posthog.received.slice(deleteAt + 1)).toEqual([]);
+    } finally {
+      useAnalytics(before);
+    }
   });
 });
