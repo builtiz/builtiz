@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { NetworkIcon } from '@/components/network-mark';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
+import { SettingSwitch } from '@/components/setting-switch';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -188,54 +189,17 @@ export function SettingsAssistants() {
  * that fails puts the switch back and says nothing was changed.
  */
 function EmailsSwitch({ on, onSaved }: { on: boolean; onSaved: (on: boolean) => void }) {
-  const [shown, setShown] = useState(on);
-  const [waiting, setWaiting] = useState(false);
-  useEffect(() => setShown(on), [on]);
-  const toggle = async () => {
-    if (waiting) return;
-    const next = !shown;
-    setShown(next);
-    setWaiting(true);
-    const answer = await saveEmailsBeforePosts(next);
-    setWaiting(false);
-    if (answer.kind === 'ok') {
-      onSaved(answer.value.assistantPostEmails);
-      setShown(answer.value.assistantPostEmails);
-      say(emailsSavedLine(answer.value.assistantPostEmails), { tone: 'worked' });
-      return;
-    }
-    setShown(!next);
-    if (answer.kind !== 'signed_out') say(answer.kind === 'refused' ? answer.message : UNREACHABLE, { tone: 'failed' });
-  };
   return (
-    <div className="flex min-w-0 items-start justify-between gap-4">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        {/* A label, so pressing the words presses the switch too. */}
-        <label id="emails-switch-label" htmlFor="emails-switch" className="cursor-pointer text-body font-semibold">
-          {EMAIL_SWITCH_LABEL}
-        </label>
-        <span id="emails-switch-hint" className="text-body text-muted-foreground">
-          {EMAIL_SWITCH_HINT}
-        </span>
-      </div>
-      {/* A switch, not a box: it saves at once. It refuses a second press while it saves, keeping the keyboard's place. */}
-      <button
-        id="emails-switch"
-        type="button"
-        role="switch"
-        aria-checked={shown}
-        aria-labelledby="emails-switch-label"
-        aria-describedby="emails-switch-hint"
-        aria-disabled={waiting || undefined}
-        onClick={() => void toggle()}
-        className={cn(
-          'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-disabled:cursor-wait pointer-coarse:after:absolute pointer-coarse:after:-inset-3',
-          shown ? 'bg-primary' : 'bg-input-edge',
-        )}
-      >
-        <span className={cn('pointer-events-none block size-4 rounded-full bg-card shadow-sm transition-transform', shown ? 'translate-x-[18px]' : 'translate-x-0.5')} />
-      </button>
-    </div>
+    <SettingSwitch
+      id="emails-switch"
+      label={EMAIL_SWITCH_LABEL}
+      hint={EMAIL_SWITCH_HINT}
+      on={on}
+      save={saveEmailsBeforePosts}
+      onOf={(value) => value.assistantPostEmails}
+      savedLine={emailsSavedLine}
+      onSaved={onSaved}
+    />
   );
 }
 

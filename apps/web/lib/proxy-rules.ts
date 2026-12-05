@@ -215,6 +215,11 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   if (area === 'early-access' && rest.length === 0 && emailList) {
     return method === 'POST' ? { kind: 'forward', path: '/api/early-access', hasBody: true, search: 'none' } : NOT_FOUND;
   }
+  // Settings > Privacy: "Share how I use Builtiz".
+  if (area === 'analytics' && rest.length === 0) {
+    if (method === 'GET') return { kind: 'forward', path: '/api/analytics', hasBody: false, search: 'none' };
+    return method === 'PATCH' ? { kind: 'forward', path: '/api/analytics', hasBody: true, search: 'none' } : NOT_FOUND;
+  }
   if (area === 'account' && rest.length === 0) {
     return method === 'PATCH' ? { kind: 'forward', path: '/api/account', hasBody: true, search: 'none' } : NOT_FOUND;
   }

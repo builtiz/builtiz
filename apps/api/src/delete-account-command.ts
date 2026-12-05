@@ -52,12 +52,15 @@ const showAnalytics = (result: AnalyticsDeletion) => {
   if (result.kind === 'off') {
     console.log('[delete-account] PostHog: not set up here (no POSTHOG_KEY), so nothing was asked of it.');
   } else if (result.kind === 'would_delete') {
-    console.log(`[delete-account] PostHog: would ask about ${result.waiting} deleted accounts it has not accepted, and again about ${result.again} it accepted this week. Dry run: nothing was asked of it.`);
+    console.log(
+      `[delete-account] PostHog: would ask about ${result.waiting} deleted accounts it has not accepted, again about ${result.again} it accepted this week, and about ${result.off} accounts that turned sharing off this week. Dry run: nothing was asked of it.`,
+    );
   } else if (result.kind === 'done') {
     const waited = result.waitedMs > 0 ? `, after waiting ${Math.round(result.waitedMs / 1000)} seconds for events still on their way` : '';
     const asked = result.waiting + result.again;
-    if (asked === 0) console.log('[delete-account] PostHog: no deleted account waits for it.');
-    else console.log(`[delete-account] PostHog: deleted for ${result.deleted} of ${asked} accounts${result.again > 0 ? ` (${result.again} asked again)` : ''}${waited}.`);
+    if (asked + result.off === 0) console.log('[delete-account] PostHog: no account waits for it.');
+    if (asked > 0) console.log(`[delete-account] PostHog: deleted for ${result.deleted} of ${asked} deleted accounts${result.again > 0 ? ` (${result.again} asked again)` : ''}${waited}.`);
+    if (result.off > 0) console.log(`[delete-account] PostHog: deleted for ${result.offDeleted} of ${result.off} accounts that turned sharing off this week.`);
     if (result.failed > 0) {
       console.log(`[delete-account] PostHog: not deleted for ${result.failed} (${result.failure}). Run --analytics --confirm again later.`);
       process.exitCode = 1;

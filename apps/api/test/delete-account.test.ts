@@ -447,7 +447,7 @@ describe('delete-account and PostHog', () => {
     expect(await analyticsDeletedAt(ada.accountId)).toBeNull();
 
     const result = await deleteAnalytics(handle.db, setup, { confirm: true, accountIds: [ada.accountId], ...noWait });
-    expect(result).toEqual({ kind: 'done', waiting: 1, again: 0, deleted: 1, failed: 0, failure: null, waitedMs: 0 });
+    expect(result).toEqual({ kind: 'done', waiting: 1, again: 0, off: 0, deleted: 1, offDeleted: 0, failed: 0, failure: null, waitedMs: 0 });
     expect(deletions()).toEqual([{ kind: 'delete', projectId: '7', distinctIds: [ada.accountId], deleteEvents: true, deleteRecordings: true, authorization: 'Bearer test-personal-key' }]);
     expect(await analyticsDeletedAt(ada.accountId)).toBeInstanceOf(Date);
     expect(deletions().flatMap((call) => call.distinctIds)).not.toContain(bo.accountId);
@@ -467,7 +467,9 @@ describe('delete-account and PostHog', () => {
       kind: 'done',
       waiting: 1,
       again: 0,
+      off: 0,
       deleted: 0,
+      offDeleted: 0,
       failed: 1,
       failure: 'HTTP 503',
       waitedMs: 0,
@@ -477,7 +479,7 @@ describe('delete-account and PostHog', () => {
     // `--analytics` without --confirm only counts.
     posthog.deleteAnswer = { status: 202 };
     posthog.received.length = 0;
-    expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toEqual({ kind: 'would_delete', waiting: 2, again: 0 });
+    expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toEqual({ kind: 'would_delete', waiting: 2, again: 0, off: 0 });
     expect(posthog.received).toEqual([]);
 
     // `--analytics --confirm`: both, in one call.
@@ -491,7 +493,7 @@ describe('delete-account and PostHog', () => {
   it('asks PostHog nothing in a dry run', async () => {
     const ada = await api.person();
     expect((await deleteAccount(handle.db, networks, ada.email, { confirm: false, analytics: setup })).kind).toBe('would_delete');
-    expect(await deleteAnalytics(handle.db, setup, { confirm: false, accountIds: [ada.accountId] })).toEqual({ kind: 'would_delete', waiting: 0, again: 0 });
+    expect(await deleteAnalytics(handle.db, setup, { confirm: false, accountIds: [ada.accountId] })).toEqual({ kind: 'would_delete', waiting: 0, again: 0, off: 0 });
     expect(posthog.received).toEqual([]);
   });
 
@@ -539,7 +541,7 @@ describe('delete-account and PostHog', () => {
     expect(await analyticsDeletedAt(ada.accountId)).toBeInstanceOf(Date);
     // A restored account waits for --again, not for PostHog.
     await handle.db.insert(accounts).values({ id: ada.accountId });
-    expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toEqual({ kind: 'would_delete', waiting: 0, again: 0 });
+    expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toEqual({ kind: 'would_delete', waiting: 0, again: 0, off: 0 });
     await handle.pool.query(`update deleted_accounts set deleted_at = now() - interval '3 days' where account_id = $1`, [ada.accountId]);
     expect(await deleteAgain(handle.db, networks, { confirm: true, analytics: setup })).toMatchObject({ found: 1, deleted: 1 });
     expect(await analyticsDeletedAt(ada.accountId)).toBeNull();
@@ -577,7 +579,7 @@ describe('delete-account and PostHog', () => {
     await handle.pool.query(`update deleted_accounts set analytics_deleted_at = now() - interval '8 days' where account_id = $1`, [bo.accountId]);
     posthog.received.length = 0;
 
-    expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toEqual({ kind: 'would_delete', waiting: 0, again: 1 });
+    expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toEqual({ kind: 'would_delete', waiting: 0, again: 1, off: 0 });
     expect(await deleteAnalytics(handle.db, setup, { confirm: true, ...noWait })).toMatchObject({ waiting: 0, again: 1, deleted: 1, failed: 0 });
     expect(deletions().flatMap((call) => call.distinctIds)).toEqual([ada.accountId]);
     expect(await analyticsDeletedAt(ada.accountId)).toEqual(yes);

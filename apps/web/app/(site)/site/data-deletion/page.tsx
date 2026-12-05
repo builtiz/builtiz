@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { Button } from '@/components/ui/button';
-import { HOSTED_NETWORKS, PRIVACY_EMAIL } from '@/lib/site-claims';
+import { COUNTING_LINES, HOSTED_NETWORKS, PRIVACY_EMAIL } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN } from '@/lib/site-demo';
 import { pageMetadata } from '@/lib/site-seo';
 
@@ -69,7 +69,7 @@ export default function DataDeletionPage() {
             <li>Within 24 hours: everything that came from your networks. That is each network sign-in, and your name, handle, picture and account ID on each network.</li>
             <li>Within 7 days: the rest of your account. That is your drafts, posts, times, saved lists, signed-in devices, AI assistants, and your email address.</li>
             <li>Within 7 days: your email address on the launch email list, if it is there.</li>
-            <li>With your account: what PostHog holds about how you used the app, once Builtiz counts what people do there.</li>
+            <li>{COUNTING_LINES.deleted}</li>
           </List>
         </>
       ),
@@ -81,7 +81,7 @@ export default function DataDeletionPage() {
         <List>
           <li>Posts already on a network. Builtiz cannot delete them for you. Delete them on the network.</li>
           <li>Backups. Builtiz keeps daily backups for 7 days, so the last one with your data is gone within 7 more days.</li>
-          <li>Copies in PostHog's backups, which expire within 30 days.</li>
+          <li>{COUNTING_LINES.backups}</li>
           <li>Emails you wrote to Builtiz about the deletion, with your email address on them. Builtiz keeps them 12 months, as the record that it was done.</li>
           <li>A note that an account was deleted, and when, kept for good so a restored backup deletes it again. It holds no name, address or post.</li>
         </List>

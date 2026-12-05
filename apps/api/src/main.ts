@@ -1,4 +1,4 @@
-import { analyticsFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
+import { analyticsFromEnv, deleterFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
@@ -25,7 +25,9 @@ async function main(): Promise<void> {
   // With no mail settings nothing asks for an email to be sent, so the mailer that only keeps them is never used.
   const mailer = signInConfig.mail ? smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from) : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer });
-  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks });
+  const deleter = deleterFromEnv(process.env);
+  if (deleter.kind === 'missing') console.warn(`[analytics] POSTHOG_KEY is set without ${deleter.names.join(' and ')}: turning sharing off cannot delete at PostHog.`);
+  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks, analytics: { deleter } });
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
   setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();
