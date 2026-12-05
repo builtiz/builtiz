@@ -7,7 +7,7 @@ import { E2E } from '../ports.mjs';
 import { expect, isOwn, isPostHog, test, watchErrors } from './traffic.ts';
 
 /**
- * Every screen of the app, signed in. A screen added under apps/web/app/(app) fails the first test until it is
+ * Every signed-in screen of the app (the sign-in screens are not walked yet). A screen added under apps/web/app/(app) fails the first test until it is
  * listed here, so no screen goes unchecked.
  */
 const ROUTES: Record<string, string> = {
@@ -94,9 +94,9 @@ for (const [route, landsOn] of Object.entries(ROUTES)) {
     await expect(page.getByText('Something went wrong')).toHaveCount(0);
     expect(errors).toEqual([]);
 
-    // The app loads no PostHog code and makes no request outside its own address.
-    expect(traffic.sent.filter(isPostHog)).toEqual([]);
-    expect(traffic.sent.filter((sent) => !isOwn(sent)).map((sent) => sent.url)).toEqual([]);
+    // The app sends nothing to PostHog and nothing outside its own address (checked again after axe, a second later).
+    const outside = () => traffic.sent.filter((sent) => isPostHog(sent) || !isOwn(sent)).map((sent) => sent.url);
+    expect(outside()).toEqual([]);
 
     const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
     const found = axe.violations.flatMap((violation) =>
@@ -105,10 +105,13 @@ for (const [route, landsOn] of Object.entries(ROUTES)) {
         .map((node) => `${violation.id}: ${node.target.join(' ')}`),
     );
     expect(found).toEqual([]);
+    expect(outside()).toEqual([]);
   });
 }
 
 test('the public pages do count visits, so the check above can fail', async ({ page, traffic }) => {
   await page.goto(`${E2E.siteUrl}/`);
-  await expect.poll(() => traffic.sent.filter(isPostHog).length, { timeout: 20_000 }).toBeGreaterThan(0);
+  // A page view sent with the build's key: PostHog's code loaded, started and was not stopped as an automated browser.
+  const pageViews = () => traffic.sent.filter((sent) => isPostHog(sent) && sent.body.includes('$pageview') && sent.body.includes(E2E.posthogKey)).length;
+  await expect.poll(pageViews, { timeout: 20_000 }).toBeGreaterThan(0);
 });

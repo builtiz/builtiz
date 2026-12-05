@@ -7,7 +7,6 @@ export declare const E2E: Readonly<{
   siteHost: string;
   siteUrl: string;
   posthogKey: string;
-  posthogHost: string;
   sentryHost: string;
   sentryDsn: string;
 }>;

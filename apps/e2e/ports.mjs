@@ -14,8 +14,6 @@ export const E2E = Object.freeze({
   siteHost: 'builtiz.com',
   siteUrl: 'http://builtiz.com',
   posthogKey: 'phc_e2eFakeKeyNotForUse',
-  /** PostHog's EU Cloud, fixed in apps/web/lib/site-analytics.ts. */
-  posthogHost: 'eu.i.posthog.com',
   /** Nothing listens here: the tests answer Sentry's requests in the browser. */
   sentryHost: '127.0.0.1:3109',
   sentryDsn: 'http://public@127.0.0.1:3109/1',

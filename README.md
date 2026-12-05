@@ -25,7 +25,7 @@ pnpm test
 
 The web app (`pnpm --filter @builtiz/web dev`, on :3001) calls the API at `API_URL`.
 
-Browser tests (Playwright): `pnpm e2e`, after `pnpm build`. They need Postgres on localhost:5432 and use their own database, `builtiz_e2e`, which each run drops and makes again, and ports 3100 and 3101. The first time, install the browser: `pnpm --filter @builtiz/e2e exec playwright install chromium`. The run builds the web app into `apps/web/.next` with test settings, so run `pnpm build` again before starting the web app for anything else.
+Browser tests (Playwright): `pnpm e2e`, after `pnpm build`. They need Postgres on localhost:5432 and use their own database, `builtiz_e2e`, which each run drops and makes again, and ports 3100 and 3101. The first time, install the browser: `pnpm --filter @builtiz/e2e exec playwright install chromium`. It needs the `psql` client on the PATH. The run builds the web app into `apps/web/.next` with test settings, so run `pnpm build` again before starting the web app for anything else.
 
 ### The first account
 
@@ -61,7 +61,7 @@ An AI assistant that supports MCP (Claude, Claude Code, Codex, VS Code and other
 
 A self-hosted copy counts nothing, reports nothing and sends nothing anywhere: each part is off until its key is set, and with no key its code is never loaded. Leave all of these unset:
 
-- `POSTHOG_KEY`, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID` (API and worker): what accounts do. Unset, nothing is counted, and Settings shows no Privacy section, since there is nothing to share.
+- `POSTHOG_KEY` (API and worker), and `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID` (API): what accounts do. Unset, nothing is counted, and Settings shows no Privacy section, since there is nothing to share.
 - `NEXT_PUBLIC_POSTHOG_KEY` (web build): visits to the public pages, which a self-hosted copy does not serve anyway.
 - `SENTRY_DSN` (API and worker) and `NEXT_PUBLIC_SENTRY_DSN` (web build): error reports. Unset, errors stay in your own logs.
 

@@ -95,12 +95,17 @@ Step 5. The PostHog keys, all three together on the API.
      one that says POSTHOG_KEY is set without the other two means a key is missing.
   g. Sign in to app.builtiz.com and open Settings. Report whether a "Privacy" section shows
      "Share how I use Builtiz". It shows only when all three keys are set on the API.
+  h. Open vercel.com, the Builtiz project, Settings > Environment Variables. Check that
+     NEXT_PUBLIC_POSTHOG_KEY (the same project key) is set for Production only; it counts visits to the
+     public pages. If it is missing, add it (Production only; I paste), ask for my "yes", and redeploy
+     Production, since the value is read at build.
 
 Step 6. The six dashboards.
   Build them in the PostHog project from the tile list in docs/architecture.md, section "Dashboards"
   (in the Builtiz repository, on the dev branch): acquisition, activation, retention, posting health,
   AI assistants, revenue. One dashboard each, one insight per tile, named as the tile is.
-  First add a cohort or filter "internal is not true" and use it on every tile. Then, on my own and test
+  First add a cohort or filter "internal is not true" and use it on every tile built on app events
+  (the site's tiles carry no person, so the filter does not apply to them). Then, on my own and test
   accounts' persons, set the person property internal = true (I will name the accounts).
   The revenue tiles name events that are not built yet: create the dashboard with a text card saying
   "Not built yet: comes with billing", and no insights.
@@ -117,17 +122,17 @@ Step 8. PostHog's backup copies.
 
 ## 2. The notice email (draft)
 
-To every person who has an account today. Sent by the owner from Builtiz's own address, one email to each, never a list anyone can see. Send it once step 5 is done, so Settings shows the switch the email names. Step 3 waits 30 days after it is sent. Replace `<date>` with the day 30 days after sending.
+To every person who has an account today. Sent by the owner from Builtiz's own address, one email to each, never a list anyone can see. Send it once step 5 is done, so Settings shows the switch the email names. Step 3 waits 30 days after it is sent. Replace `<date>` with the day 30 days after sending, with its weekday ("Monday 11 January 2027"). The email names PostHog and Sentry, as the privacy policy does: a notice about where data goes is the one place outside that page where a service is named.
 
-> **Subject:** Builtiz will count how the app is used, if you say yes
+> **Subject:** Two changes to Builtiz: counting, if you say yes, and reports when something breaks
 >
 > Hi,
 >
 > You have an account on Builtiz, so here is a change before it happens.
 >
-> **Counting how the app is used.** Builtiz can now count what people do in the app, like connecting a social account or scheduling a post, so it can see what works and what breaks. It never counts what you write: not your posts, drafts, titles, links, handles or names. The counts go to PostHog, in the European Union, and are kept up to 1 year.
+> **Counting how the app is used.** Builtiz can now count what people do in the app, like connecting a social account or scheduling a post. That shows what works and what breaks. It never counts what you write: not your posts, drafts, titles, links, handles or names. The counts go to PostHog, in the European Union, and are kept up to 1 year.
 >
-> Your account was made before this, so it is not counted unless you turn it on. To turn it on: open Settings, then Privacy, and switch on "Share how I use Builtiz". You can turn it off there at any time, and Builtiz then deletes what it counted.
+> Your account was made before this, so it is not counted unless you turn it on. To turn it on, open Settings, then Privacy, and turn on "Share how I use Builtiz". You can turn it off there at any time, and Builtiz then deletes what it counted.
 >
 > **Reports when something breaks.** From `<date>`, when a screen of the app stops working, your browser sends a report to Sentry, in the European Union. A report says what broke and where. It never holds what you write, the page's address, your account or your email address. Sentry sees your IP address and which browser you use, as with any request, and Builtiz asks it not to keep your IP address.
 >
@@ -142,7 +147,7 @@ To every person who has an account today. Sent by the owner from Builtiz's own a
 The day after each account is deleted (`delete-account`, `docs/account-deletion.md`), run:
 
 ```sh
-pnpm --filter @builtiz/api run delete-account -- --analytics --confirm
+node apps/api/dist/delete-account-command.js --analytics --confirm
 ```
 
-It asks PostHog again to delete what it holds for every deleted account that PostHog has not confirmed yet, and for every account that turned "Share how I use Builtiz" off in the last 7 days. It needs the same `DATABASE_URL`, `POSTHOG_KEY`, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID` as the API.
+Run it where the API runs (its shell on Render), as `docs/account-deletion.md` does: it needs the API's `DATABASE_URL`, `POSTHOG_KEY`, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID`. It asks PostHog again to delete what it holds for every deleted account PostHog has not confirmed, and for those it confirmed in the last 7 days, and for every account that turned "Share how I use Builtiz" off in the last 7 days.

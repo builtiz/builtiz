@@ -537,7 +537,7 @@ Posts on Builtiz's test network send nothing. The free tools (`preview_post`, `f
 
 ### Dashboards
 
-Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition, activation, retention, posting health, AI assistants and revenue. Each tile names its one source, so a number is never counted from two places, and the dashboards can be rebuilt from this list (steps in `docs/measurement-setup.md`). Every tile filters out accounts whose person property `internal` is true (set by hand in PostHog on Builtiz's own and test accounts). Builtiz's test network sends nothing, so no filter is needed for it.
+Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition, activation, retention, posting health, AI assistants and revenue. Each tile names its one source, so a number is never counted from two places, and the dashboards can be rebuilt from this list (steps in `docs/measurement-setup.md`). Every tile built on app events filters out accounts whose person property `internal` is true (set by hand in PostHog on Builtiz's own and test accounts); the site's events carry no person, so their tiles cannot. A funnel or retention tile names the event of its own step; `account_created` is its start. Builtiz's test network sends nothing, so no filter is needed for it.
 
 **Acquisition.** Site counts are cookieless and a lower bound (ad blockers stop some), and cannot be joined to accounts: they sit beside `account_created` by day, in aggregate.
 
@@ -565,7 +565,7 @@ Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition
 | Tile | Source | How |
 |---|---|---|
 | Weekly retention | `post_scheduled` | Retention: start `account_created`, return `post_scheduled`, by week, 8 weeks |
-| Accounts posting each week | `post_scheduled` | Trend, unique accounts per week |
+| Accounts scheduling each week | `post_scheduled` | Trend, unique accounts per week |
 | Accounts deleted by week | Table `deleted_accounts` (`deleted_at`) | Counted in the database, never in PostHog: an event after a deletion would make the person again |
 
 **Posting health.**
@@ -622,9 +622,9 @@ Errors nobody expected go to Sentry from the API, the worker and the app's scree
 `apps/e2e` runs Playwright (with axe) against a production build of the web app and the API: `pnpm e2e`, and the `e2e` job in CI. `scripts/run.mjs` drops and makes its own database, `builtiz_e2e` (never any other database), starts the API on port 3100 with sign-ups at their default and reads the set-up code from its log, builds the web app as the hosted copy is built (`SITE_HOST=builtiz.com`, a made-up PostHog key and a Sentry address on 127.0.0.1), and starts it on 3101. Chromium maps builtiz.com to it. The browser leaves the machine for nothing: PostHog's and Sentry's hosts are answered in the browser and recorded, and any other outside host is refused (`tests/traffic.ts`).
 
 - **Sign-in:** the first account is made through the set-up screen with the code, as a new copy's owner does, and its cookie is kept for the other tests.
-- **Every screen:** each route under `apps/web/app/(app)` opens signed in (not sent to sign-in, no error screen, no error in the console), sends nothing to PostHog and nothing outside its own address, and passes axe (WCAG 2.2 AA tags). A route added later fails until it is listed. Two axe findings are known and listed by rule and element, for their screens to fix: the account menu's name, and the Write list's group headings inside its list.
-- **The controls:** the public pages do send a page view to PostHog, so the app's silence is a real result. The browser is started as a person's would be (`navigator.webdriver` off): PostHog drops events from an automated browser, which would make silence prove nothing.
-- **Error reports:** a canary in the address, the post being written and two errors' messages; the app sends at least one report to Sentry, and none holds the canary in its address, headers or body. The public pages send none, even after an error.
+- **Every signed-in screen:** each route under `apps/web/app/(app)` opens signed in (not sent to sign-in, no error screen, no error in the console), sends nothing to PostHog and nothing outside its own address, and passes axe (WCAG 2.2 AA tags). A route added later fails until it is listed. Two axe findings are known and listed by rule and element, for their screens to fix: the account menu's name, and the Write list's group headings inside its list.
+- **The controls:** the public pages do send a page view to PostHog with the build's key, so the app's silence is a real result. The browser is started as a person's would be (`navigator.webdriver` off): PostHog drops events from an automated browser, which would make silence prove nothing.
+- **Error reports:** a canary in the address (held there when the errors happen), the post being written and three errors' messages (one from a script in the page, so a frame's file is the page's address); all three reach Sentry, by type, and no report holds the canary, the person's email or a cookie's value, in its address, headers or body (gzipped bodies are read unzipped). The public pages send none, even after an error. The sign-in screens are not walked yet.
 
 ## Load test
 
@@ -702,7 +702,8 @@ The landing page's demo runs in the browser on the composer's rules (`lib/site-d
 | Resend | Email, through `SMTP_URL` | United States (the privacy policy) |
 | Cloudflare R2 | Media files, once media uploads are built | Unknown: the repo says nothing yet |
 | PostHog | App events from the API and the worker, and the public pages' visits | EU Cloud, Germany (`eu.i.posthog.com`, fixed in code) |
-| Sentry | Error reports, and the uptime monitor on `/api/status` | EU, Germany (the privacy policy); the organisation's region is checked in `docs/measurement-setup.md`, step 1. Uptime results are kept in every region |
+| Sentry | Error reports, and the uptime monitor on `/api/status` | EU, Germany (the privacy policy); the organisation's region is checked in `docs/measurement-setup.md`, step 1 |
+| Google Workspace | Email people write to Builtiz | United States and other countries (the privacy policy) |
 
 
 Which branch deploys where (rules in `CLAUDE.md`, "Branches and deploys"):

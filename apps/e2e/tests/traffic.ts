@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib';
 import { test as base, type BrowserContext, type Page, type Request } from '@playwright/test';
 import { E2E } from '../ports.mjs';
 
@@ -8,7 +9,19 @@ export interface Sent {
   /** The page that was open when it left, by its address's path. */
   from: string;
   headers: Record<string, string>;
+  /** The body as text, unzipped when it was sent gzipped (PostHog's code does that). */
   body: string;
+}
+
+/** A body as text: gzip is unzipped, so a check of its words reads what the service would read. */
+function bodyText(bytes: Buffer | null): string {
+  if (!bytes) return '';
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    try {
+      return gunzipSync(bytes).toString('utf8');
+    } catch {}
+  }
+  return bytes.toString('utf8');
 }
 
 /** The hosts the browser may reach: the web app (the app and, as builtiz.com, the public pages). */
@@ -51,18 +64,12 @@ export class Traffic {
     } catch {}
     const entry: Sent = { url: request.url(), method: request.method(), from, headers: {}, body: '' };
     this.sent.push(entry);
-    entry.body = request.postData() ?? '';
+    entry.body = bodyText(request.postDataBuffer());
     try {
       entry.headers = await request.allHeaders();
     } catch {
       entry.headers = request.headers();
     }
-  }
-
-  /** What was sent from now on, for the steps that follow. */
-  mark(): () => Sent[] {
-    const start = this.sent.length;
-    return () => this.sent.slice(start);
   }
 }
 

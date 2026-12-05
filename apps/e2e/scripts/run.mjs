@@ -9,7 +9,8 @@
  *      address that the tests catch in the browser, so nothing reaches either service), and starts it on port 3101;
  *   4. runs Playwright, then stops both.
  *
- * It needs Postgres on localhost:5432 (`docker compose up -d`) and a build of the API (`pnpm build`).
+ * It needs Postgres on localhost:5432 (`docker compose up -d`), the `psql` client on the PATH, and a build of the API
+ * (`pnpm build`).
  * `E2E_POSTGRES_URL` is the server without a database name (default postgresql://postgres:postgres@localhost:5432).
  * `E2E_SKIP_BUILD=1` reuses the web app's last e2e build. Arguments are passed on to Playwright.
  *
@@ -38,9 +39,14 @@ const stopAll = () => {
 process.on('exit', stopAll);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130));
 
-/** This process's environment with `over` on top. A key set to null is removed, so the child sees it unset. */
+/**
+ * The environment for the API and the web app: only what a process needs to run (from this shell) and `over`. Nothing
+ * else from the shell reaches them, so a developer's own keys and settings never change the run. A key set to null
+ * is left out.
+ */
+const KEPT = /^(PATH|HOME|USER|LANG|LC_\w+|TZ|TMPDIR|TEMP|TMP|SHELL|NODE_OPTIONS|NODE_EXTRA_CA_CERTS|COREPACK_\w+|PNPM_\w+|CI)$/;
 function envWith(over) {
-  const env = { ...process.env };
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => KEPT.test(key)));
   for (const [key, value] of Object.entries(over)) {
     if (value === null) delete env[key];
     else env[key] = value;
@@ -151,10 +157,8 @@ const next = join(web, 'node_modules', '.bin', 'next');
 if (process.env.E2E_SKIP_BUILD !== '1') run(next, ['build'], { cwd: web, env: envWith(webEnv) });
 const built = readFileSync(join(web, '.next', 'BUILD_ID'), 'utf8').trim();
 console.log(`[e2e] web build ${built}`);
-start('web', next, ['start', '--port', String(E2E.webPort)], { cwd: web, env: webEnv, ready: /Ready|started server|Local:/ }).catch((error) => {
-  console.error(`[e2e] ${error.message}`);
-  process.exit(1);
-});
+// Waited for, so a stale server already on the port cannot answer in its place.
+await start('web', next, ['start', '--port', String(E2E.webPort)], { cwd: web, env: webEnv, ready: /Ready in/ });
 await waitFor(`${E2E.appUrl}/sign-in`);
 
 // 4. The tests.
@@ -162,6 +166,7 @@ const playwright = join(here, '..', 'node_modules', '.bin', 'playwright');
 const tests = spawn(playwright, ['test', '--trace', 'off', ...process.argv.slice(2)], {
   cwd: join(here, '..'),
   stdio: 'inherit',
-  env: { ...process.env, E2E_SETUP_CODE: setupCode, E2E_DATABASE_URL: databaseUrl },
+  env: { ...process.env, E2E_SETUP_CODE: setupCode },
 });
+children.push(tests);
 tests.on('exit', (code) => process.exit(code ?? 1));

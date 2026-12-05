@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { PERSON } from './person.ts';
 
-export const PERSON = { email: 'first-person@example.com', password: 'e2e-password-not-secret' };
 
 /**
  * The first account on a new copy, made as its owner makes it: the set-up screen asks for the code the API wrote to
