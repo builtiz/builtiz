@@ -2,10 +2,10 @@
 
 As of 5 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
-- **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics · Error reports · Load test
+- **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics (with the dashboards' tiles) · Error reports · Browser tests · Load test
 - **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks)
 - **Sign-in and safety:** Sign-in · AI assistants (how they sign in, what they may do) · Access (what the web proxy passes on) · Request bodies · Speed
-- **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch, the legal pages, deleting an account) · Hosting
+- **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch, the legal pages, deleting an account) · Hosting (where each service runs)
 - **Known gaps,** at the end, by area, each with the date it was last confirmed. The dated records (`docs/security.md`, `docs/load-test.md`, `docs/backup-and-restore.md`) hold no open item that is not there.
 
 ## Pieces
@@ -535,6 +535,76 @@ What accounts do is counted at PostHog (EU Cloud), from the API and the worker, 
 
 Posts on Builtiz's test network send nothing. The free tools (`preview_post`, `find_mastodon_limit`) send nothing: they have no account.
 
+### Dashboards
+
+Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition, activation, retention, posting health, AI assistants and revenue. Each tile names its one source, so a number is never counted from two places, and the dashboards can be rebuilt from this list (steps in `docs/measurement-setup.md`). Every tile filters out accounts whose person property `internal` is true (set by hand in PostHog on Builtiz's own and test accounts). Builtiz's test network sends nothing, so no filter is needed for it.
+
+**Acquisition.** Site counts are cookieless and a lower bound (ad blockers stop some), and cannot be joined to accounts: they sit beside `account_created` by day, in aggregate.
+
+| Tile | Source | How |
+|---|---|---|
+| Site visits by day | `$pageview` (the public pages) | Trend, unique visitors per day, by `$pathname` |
+| Where visits come from | `$pageview` | Trend by `$referring_domain` and `utm_source` |
+| Demo tried | `site_demo_typed` | Trend per day |
+| "Email me at launch" pressed | `site_launch_clicked` | Trend per day |
+| Launch-list sign-ups | `site_launch_joined` | Trend per day |
+| Accounts made by day | `account_created` | Trend per day, by `sign_in_method` |
+
+**Activation.** The hypothesis to test against week-4 retention: a post posted within 7 days of the account.
+
+| Tile | Source | How |
+|---|---|---|
+| Accounts made by week | `account_created` | Trend per week |
+| Connected a social account | `social_account_connected` | Funnel step after `account_created`, within 7 days, by `network` |
+| Scheduled a first post | `post_scheduled` | Funnel step after the one above, within 7 days |
+| Activated: a first post posted | `post_posted` | Funnel step after the one above, within 7 days of `account_created` |
+| Connects refused | `social_account_connect_failed` | Trend by `network` and `reason` |
+
+**Retention.**
+
+| Tile | Source | How |
+|---|---|---|
+| Weekly retention | `post_scheduled` | Retention: start `account_created`, return `post_scheduled`, by week, 8 weeks |
+| Accounts posting each week | `post_scheduled` | Trend, unique accounts per week |
+| Accounts deleted by week | Table `deleted_accounts` (`deleted_at`) | Counted in the database, never in PostHog: an event after a deletion would make the person again |
+
+**Posting health.**
+
+| Tile | Source | How |
+|---|---|---|
+| Posts posted by day | `post_posted` | Trend by `network` |
+| Posts failed | `post_failed` | Trend by `network`, `reason` and `retryable` |
+| How late posts go out | `post_posted` | Breakdown by `delay` |
+| Posts that needed more than one try | `post_posted` | Trend where `attempts` is over 1 |
+| Answers lost after sending | `post_unconfirmed` | Trend by `network` |
+| Posts on hold | `post_on_hold` | Trend by `reason` |
+| Accounts needing a reconnect | `social_account_needs_reconnecting` | Trend by `network` and `reason` |
+| Is posting working | Sentry's uptime monitor on `/api/status` | Not in PostHog: Sentry emails when it fails ("Status check") |
+
+**AI assistants.**
+
+| Tile | Source | How |
+|---|---|---|
+| Assistants connected | `assistant_connected` | Trend by `assistant` and `can_post` |
+| Assistants disconnected | `assistant_disconnected` | Trend by `assistant` |
+| Tool calls | `assistant_tool_called` | Trend by `tool` and `outcome` |
+| Refused or failed calls | `assistant_tool_called` | Trend where `outcome` is `refused` or `failed`, by `tool` |
+| Slow calls | `assistant_tool_called` | Breakdown by `duration` |
+| Drafts approved with Approve all | `assistant_drafts_approved` | Sum of `count` per week |
+| Posts scheduled by assistants | `post_scheduled` | Trend where `made_by` is `assistant` |
+
+**Revenue: not built yet.** Its events come with the billing slice, sent from the payment webhook after each provider `event_id` is recorded. Monthly recurring revenue comes from the payment provider's own figures, never summed from events.
+
+| Tile | Source | How |
+|---|---|---|
+| Checkouts started | `checkout_started` (not built yet) | Trend by `plan` and `interval` |
+| New subscriptions | `subscription_started` (not built yet) | Trend by `plan`; sum of `revenue` |
+| Plan changes | `subscription_changed` (not built yet) | Trend by `from_plan` and `plan` |
+| Cancellations | `subscription_canceled` (not built yet) | Trend by `plan`; median `tenure_days` |
+| Refunds | `payment_refunded` (not built yet) | Sum of `revenue` (negative) |
+| Plan limits reached | `plan_limit_reached` (not built yet) | Trend by `limit` |
+| Monthly recurring revenue | The payment provider's dashboard (not built yet) | Read there, not in PostHog |
+
 ## Error reports
 
 Errors nobody expected go to Sentry from the API, the worker and the app's screens (decided 2 Dec 2026 with the measurement slice; built 5 Dec, measurement pull request 6). A report says what broke and where, never what anyone wrote.
@@ -546,6 +616,15 @@ Errors nobody expected go to Sentry from the API, the worker and the app's scree
 - **Stopping:** the API and the worker give Sentry at most 2 seconds after analytics, even when it does not answer, before closing the database.
 - **Speed:** measured 5 Dec on a production build (Write, signed in, scripts fetched by the load event, gzip): 279 KB before, 282 KB with no address and 282 KB with one. Sentry's browser code (179 KB gzip) is fetched only after a first error on a screen.
 - **Tests:** `apps/api/test/error-reports.test.ts` runs a stand-in Sentry and puts a canary in the request's address, header and body, the log, a Drizzle error's message and params and Postgres's detail: no envelope holds it, and each holds one `event` item. The post's words also hold " at ", an address with a query and a port, and a line shaped as a frame. It also checks the 500 is unchanged, refusals are not reported, a job's error is thrown on, 10 a minute from one place, no header is added to a network call, a DSN Sentry cannot read, and stopping takes at most its limit when Sentry hangs. `apps/web/lib/error-reports.test.ts` checks the browser allowlist, each of the three gates (no address, a frame that did not allow it, the site's address), Sentry's start options, and that only `lib/error-reports.ts` names Sentry and only the app's and the sign-in frames mount `ErrorReports`. The whole API suite passed with Sentry started (5 Dec).
+
+## Browser tests
+
+`apps/e2e` runs Playwright (with axe) against a production build of the web app and the API: `pnpm e2e`, and the `e2e` job in CI. `scripts/run.mjs` drops and makes its own database, `builtiz_e2e` (never any other database), starts the API on port 3100 with sign-ups at their default and reads the set-up code from its log, builds the web app as the hosted copy is built (`SITE_HOST=builtiz.com`, a made-up PostHog key and a Sentry address on 127.0.0.1), and starts it on 3101. Chromium maps builtiz.com to it. The browser leaves the machine for nothing: PostHog's and Sentry's hosts are answered in the browser and recorded, and any other outside host is refused (`tests/traffic.ts`).
+
+- **Sign-in:** the first account is made through the set-up screen with the code, as a new copy's owner does, and its cookie is kept for the other tests.
+- **Every screen:** each route under `apps/web/app/(app)` opens signed in (not sent to sign-in, no error screen, no error in the console), sends nothing to PostHog and nothing outside its own address, and passes axe (WCAG 2.2 AA tags). A route added later fails until it is listed. Two axe findings are known and listed by rule and element, for their screens to fix: the account menu's name, and the Write list's group headings inside its list.
+- **The controls:** the public pages do send a page view to PostHog, so the app's silence is a real result. The browser is started as a person's would be (`navigator.webdriver` off): PostHog drops events from an automated browser, which would make silence prove nothing.
+- **Error reports:** a canary in the address, the post being written and two errors' messages; the app sends at least one report to Sentry, and none holds the canary in its address, headers or body. The public pages send none, even after an error.
 
 ## Load test
 
@@ -615,6 +694,17 @@ The landing page's demo runs in the browser on the composer's rules (`lib/site-d
 
 `render.yaml` defines the API (web service) and worker (background worker) from one `Dockerfile`, in the database's region. The worker gets 90 seconds to finish posts it is sending when a deploy stops it. Backups and the restore drill: `docs/backup-and-restore.md`. Security pass: `docs/security.md`. Self-hosting needs the same image plus Postgres (`docker-compose.yml` has Postgres for local use).
 
+| Service | What runs there | Region |
+|---|---|---|
+| Render | The API (web service) and the worker (background worker), from one image | Oregon, United States (`render.yaml`) |
+| Supabase | Postgres 17 | United States (Oregon), the same region as Render (the privacy policy) |
+| Vercel | The web app: the app and the public pages | United States, and the edge near the visitor (the privacy policy) |
+| Resend | Email, through `SMTP_URL` | United States (the privacy policy) |
+| Cloudflare R2 | Media files, once media uploads are built | Unknown: the repo says nothing yet |
+| PostHog | App events from the API and the worker, and the public pages' visits | EU Cloud, Germany (`eu.i.posthog.com`, fixed in code) |
+| Sentry | Error reports, and the uptime monitor on `/api/status` | EU, Germany (the privacy policy); the organisation's region is checked in `docs/measurement-setup.md`, step 1. Uptime results are kept in every region |
+
+
 Which branch deploys where (rules in `CLAUDE.md`, "Branches and deploys"):
 
 | Until launch | From launch |
@@ -637,7 +727,7 @@ Everything still open, by area. The date is when it was last confirmed true: 27 
 - **The queue's jobs are fetched in the order they were created,** not the order they are due (`docs/load-test.md`, pg-boss facts, 19 Nov): in a backlog a post due earlier but scheduled later waits behind earlier-scheduled ones. Not seen to matter at 500 posts a minute.
 - **Not covered by the load test** (19 Nov): a slow database that still answers, lost packets, a freeze on the network's side, months of data (pg-boss keeps finished jobs 7 days), the API and web app under load, and clocks on different machines.
 - **The hosted copy has not had the load test repeated** (27 Nov): `burst`, `drop`, `overlap` and a 24-hour `soak` on the worker at Render, with the connection budget checked against the session pooler's 15-connection default and a deploy that runs two workers at once. Before sign-ups open.
-- **Nothing calls `/api/status` yet** (27 Nov): the uptime check with an alert (Better Stack's free plan, one monitor, email, every 3 minutes, decided 20 Nov) is set up with sign-ups, and the app's "posting has stopped" banner and the container health check come with their own pieces.
+- **Nothing calls `/api/status` yet** (5 Dec): Sentry's uptime monitor will, with an email alert, once its keys are set (decided 4 Dec 2026, in place of Better Stack; `docs/measurement-setup.md`, step 4). A 503 fails the check. The app's "posting has stopped" banner and the container health check come with their own pieces.
 
 ### Error reports
 
