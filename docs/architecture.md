@@ -593,7 +593,7 @@ Visits to the public pages are counted with PostHog (`posthog-js`, EU Cloud), on
 
 | Table | What it holds |
 |---|---|
-| `deleted_accounts` | `account_id` (the key; no link to `accounts`, since that row is gone), `deleted_at`, `analytics_deleted_at` (when PostHog accepted the deletion; empty means `--analytics` asks again). Nothing else about the person. Row-level security on. Read by `delete-account --again` after a restore |
+| `deleted_accounts` | `account_id` (the key; no link to `accounts`, since that row is gone), `deleted_at` (the latest deletion; `--again` renews it), `analytics_deleted_at` (when PostHog accepted the deletion; empty means `--analytics` asks again). Nothing else about the person. Row-level security on. Read by `delete-account --again` after a restore |
 
 The landing page's demo runs in the browser on the composer's rules (`lib/site-demo.ts`): nothing typed is sent or kept, and it makes no request.
 

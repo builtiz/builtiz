@@ -28,7 +28,7 @@ node apps/api/dist/delete-account-command.js --email person@example.com --confir
 
 On a machine with the repo, `pnpm --filter @builtiz/api delete-account -- --email … [--confirm]` does the same. The command uses `DIRECT_DATABASE_URL` when it is set, else `DATABASE_URL`, `TOKEN_KEYS` to end each network sign-in, and, where `POSTHOG_KEY` is set, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID` to delete what PostHog holds.
 
-**PostHog.** After the account is deleted, the command waits about a minute, so an event sent just before the deletion has reached PostHog (PostHog deletes only the events it holds when asked), then asks PostHog to delete the account's person, its events and any recordings, and prints how long it waited. If PostHog could not be reached for a while, an event can arrive later still, so **the next day, run `--analytics --confirm`** (below): it asks PostHog again for every deletion of the past week. PostHog deletes the person within minutes and the events at a quiet time (weekends); copies in its backups expire within 30 days. The dry run never asks PostHog anything.
+**PostHog.** After the account is deleted, the command waits about a minute, so an event sent just before the deletion has reached PostHog (PostHog deletes only the events it holds when asked), then asks PostHog to delete the account's person, its events and any recordings, and prints how long it waited. If PostHog could not be reached for a while, an event can arrive later still, so **the next day, run `--analytics --confirm`** (below): it asks PostHog again for every deletion PostHog accepted in the past 7 days. PostHog deletes the person within minutes and the events at a quiet time (weekends); copies in its backups expire within 30 days. The dry run never asks PostHog anything.
 
 What it prints, and what to do:
 
@@ -42,8 +42,9 @@ What it prints, and what to do:
 | `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
 | `… has more than one person.` | Another person shares the account (not possible today: one person per account) | Nothing was deleted. Decide with the founder |
 | `More than one person signs in with this address…` | Two people's addresses differ only in capitals | Nothing was deleted. Find the right one with the founder |
-| `PostHog: deleted for 1 of 1 accounts, after waiting 60 seconds…` | PostHog accepted the deletion | Nothing more |
-| `PostHog: not deleted for N (<reason>)` (exit code 1) | The account is deleted here, but PostHog did not accept, or did not answer | Run `--analytics --confirm` later (below) until it says deleted |
+| `PostHog: deleted for 1 of 1 accounts, after waiting 60 seconds…` | PostHog accepted the deletion | Run `--analytics --confirm` the next day |
+| `PostHog: would ask about N deleted accounts it has not accepted, and again about M…` | The `--analytics` dry run | Add `--confirm` |
+| `PostHog: not deleted for N (<reason>)` (exit code 1) | The account is deleted here, but PostHog did not accept, or did not answer; `deleted again meanwhile` means a restore and `--again` deleted it again while it waited | Run `--analytics --confirm` later (below) until it says deleted |
 | `PostHog: not set up here (no POSTHOG_KEY)…` | This shell does not send analytics (a self-hosted copy, or the wrong shell) | On the hosted copy, run `--analytics --confirm` on the API's host |
 | `POSTHOG_KEY is set here, but POSTHOG_PERSONAL_API_KEY … is not` | The shell has the key that sends events, not the one that deletes them | Nothing was deleted. Run it on the API's host, where both are set |
 | `Failed: <kind>, code <code>` | The database refused or timed out. Only the error's kind and code are printed, never an address | Run it again; if it fails twice, look at the database's status |
@@ -63,7 +64,7 @@ Then, where analytics is on, it asks PostHog to delete the account's person, eve
 ## When PostHog did not accept a deletion
 
 ```sh
-node apps/api/dist/delete-account-command.js --analytics            # how many deleted accounts still wait for PostHog
+node apps/api/dist/delete-account-command.js --analytics            # how many deleted accounts PostHog would be asked about
 node apps/api/dist/delete-account-command.js --analytics --confirm  # ask PostHog again for all of them
 ```
 
@@ -89,5 +90,5 @@ The log holds account ids only, so a request that removed only an address (a lau
 - A second account's rows in every table are counted before and after, and never change.
 - A table added to the database fails the test until its rows are accounted for, so the command cannot miss a new table.
 - The dry run changes nothing. A post being sent stops the deletion, including a claim caught between its update and its commit. After a deletion the worker finds nothing to claim.
-- What PostHog holds (against a stand-in PostHog): one call with the account's id, its events and recordings; a refusal leaves `analytics_deleted_at` empty and `--analytics` asks again; the dry run asks nothing; a missing personal key refuses before deleting anything; an event sent just before the deletion reaches PostHog before the delete, and one sent after is dropped.
+- What PostHog holds (against a stand-in PostHog): one call with the account's id, its events and recordings; a refusal leaves `analytics_deleted_at` empty and `--analytics` asks again; the dry run asks nothing; a missing personal key refuses before deleting anything; an event sent just before the deletion reaches PostHog before the delete, and one sent after is dropped; `--analytics` asks again for 7 days after a yes, keeping its time; a deletion repeated while one waits is not marked by the earlier ask; the wait after `--again` counts from the new deletion.
 - Running it twice changes nothing more. An address only on the launch list is removed. `--again` deletes only accounts the log names.

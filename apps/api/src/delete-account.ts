@@ -322,7 +322,7 @@ export async function deleteAnalytics(
     const result = await setup.deleter.deletePersons(batch.map((row) => row.account_id));
     if (!result.deleted) {
       failed += batch.length;
-      failure = result.kind;
+      failure ??= result.kind;
       continue;
     }
     // Only the deletion PostHog was asked about: one deleted again meanwhile has a newer `deleted_at`, and waits.

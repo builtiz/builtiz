@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DELETE_BATCH, deleterFromEnv, posthogDeleter } from '../src/index.js';
+import { DELETE_BATCH, deleterFromEnv, IN_FLIGHT_MS, posthogDeleter } from '../src/index.js';
 import { startPostHogStandIn, type PostHogStandIn } from '../src/testing.js';
 
 /**
@@ -92,3 +92,9 @@ describe('posthogDeleter', () => {
   });
 });
 
+
+describe('IN_FLIGHT_MS', () => {
+  it('is the 60 seconds the runbook and the architecture say', () => {
+    expect(IN_FLIGHT_MS).toBe(60_000);
+  });
+});

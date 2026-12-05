@@ -396,7 +396,7 @@ describe('delete-account', () => {
     expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 1, deleted: 1, busy: 0, refused: 0, failed: 0 });
     for (const [table, count] of Object.entries(await rowsOf(ownerOf(ada)))) expect(count, table).toBe(0);
     expect(await rowsOf(ownerOf(bo))).toEqual(boBefore);
-    // Still one line in the log: the deletion is the same one.
+    // Still one line in the log: the same account, with the time of its latest deletion.
     expect(await handle.db.select().from(deletedAccounts)).toHaveLength(1);
 
     // Without TOKEN_KEYS a restored account with a network sign-in is refused, and stays as it is.
