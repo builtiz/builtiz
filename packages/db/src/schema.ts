@@ -153,6 +153,12 @@ export const accounts = pgTable('accounts', {
    * within the hour. On unless the person turns it off, on the permission screen or in Settings (decided 5 Dec 2026).
    */
   assistantPostEmails: boolean('assistant_post_emails').notNull().default(true),
+  /**
+   * When "Share how I use Builtiz" was turned off; empty means what the account does is counted (PostHog, keyed by
+   * this account's id; never what it writes). On for accounts made after app analytics start; migration 0017 set it
+   * on every account that existed then, so nothing about them is sent until the person turns it on (decided 4 Dec 2026).
+   */
+  analyticsOffAt: timestamp('analytics_off_at', { withTimezone: true, precision: 3 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 
@@ -657,6 +663,11 @@ export const earlyAccessLimits = pgTable(
 export const deletedAccounts = pgTable('deleted_accounts', {
   accountId: uuid('account_id').primaryKey(),
   deletedAt: timestamp('deleted_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  /**
+   * When PostHog accepted the deletion of what it held for the account; empty means `delete-account --analytics`
+   * asks again. Migration 0017 filled it with `deleted_at` on rows that existed then: nothing was ever sent for them.
+   */
+  analyticsDeletedAt: timestamp('analytics_deleted_at', { withTimezone: true, precision: 3 }),
 }).enableRLS();
 
 /**
