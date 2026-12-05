@@ -1,4 +1,4 @@
-import { refreshNetworksConnected } from '../analytics-events.js';
+import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
 import { sendEvent } from '@builtiz/analytics';
 import {
   ConnectRefused,
@@ -158,13 +158,13 @@ export async function saveConnection(
     await keepOtherSignIn(db, networks, accountId, network, connection);
     return { kind: 'refused', problem: 'other_account' };
   }
+  // Whether this network account was here before (a reconnect, or connecting it again), for the event sent once the
+  // connect has committed. Read before the transaction, so analytics adds nothing inside it.
+  const [before] = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, account.networkAccountId)));
   const result = await inTransaction(db, async ({ db: tx, executor }) => {
-    // Whether this network account was connected here before (a reconnect, or connecting it again), and the time
-    // of this connect, for the event sent once it has committed.
-    const [before] = await tx
-      .select({ id: socialAccounts.id })
-      .from(socialAccounts)
-      .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, account.networkAccountId)));
     const values = {
       handle: account.handle,
       name: account.name,
@@ -222,14 +222,12 @@ export async function saveConnection(
       .from(posts)
       .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold')));
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
-    const clock = await tx.execute<{ at: Date }>(sql`select now() as at`);
-    const at = new Date(clock.rows[0]?.at ?? Date.now());
-    return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0, reconnected: before !== undefined, at };
+    return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0 };
   });
-  const { reconnected, at, ...connected } = result;
-  sendEvent(db, accountId, 'social_account_connected', { network, reconnected }, { seed: `${connected.row.id}:${at.toISOString()}`, at });
+  const at = new Date();
+  afterCommit(() => sendEvent(db, accountId, 'social_account_connected', { network, reconnected: before !== undefined }, { seed: `${result.row.id}:${seedTime(at)}`, at }));
   refreshNetworksConnected(db, accountId);
-  return connected;
+  return result;
 }
 
 /**
@@ -250,8 +248,10 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
   });
   if (!result) return { kind: 'not_found' };
   const at = result.row.disconnectedAt ?? new Date();
-  sendEvent(db, accountId, 'social_account_disconnected', { network: result.row.network }, { seed: `${id}:${at.toISOString()}`, at });
-  reportHeld(db, result.held, 'disconnected');
+  afterCommit(() => {
+    sendEvent(db, accountId, 'social_account_disconnected', { network: result.row.network }, { seed: `${id}:${seedTime(at)}`, at });
+    reportHeld(db, result.held, 'disconnected');
+  });
   refreshNetworksConnected(db, accountId);
   if (result.stored) await signOutAtNetwork(db, networks, result.row, result.stored);
   return { kind: 'done', onHold: result.onHold };
@@ -294,7 +294,7 @@ async function holdScheduled(tx: TxDatabase, socialAccountId: string, problem: P
 /** `post_on_hold` for each post a change put on hold, once that change has committed. */
 function reportHeld(db: Database, held: HeldPost[], reason: Problem): void {
   for (const post of held) {
-    sendEvent(db, post.accountId, 'post_on_hold', { post_id: post.id, network: post.network, reason }, { seed: `${post.id}:${post.at.toISOString()}`, at: post.at });
+    sendEvent(db, post.accountId, 'post_on_hold', { post_id: post.id, network: post.network, reason }, { seed: `${post.id}:${seedTime(post.at)}`, at: post.at });
   }
 }
 
@@ -332,8 +332,10 @@ export async function markNeedsReconnecting(
   });
   if (typeof result === 'object') {
     const { row, held } = result;
-    sendEvent(db, row.accountId, 'social_account_needs_reconnecting', { network: row.network, reason: problem }, { seed: `${row.id}:${row.at.toISOString()}`, at: row.at });
-    reportHeld(db, held, problem);
+    afterCommit(() => {
+      sendEvent(db, row.accountId, 'social_account_needs_reconnecting', { network: row.network, reason: problem }, { seed: `${row.id}:${seedTime(row.at)}`, at: row.at });
+      reportHeld(db, held, problem);
+    });
     try {
       onMarked?.(socialAccountId);
     } catch {

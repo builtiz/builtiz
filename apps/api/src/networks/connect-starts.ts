@@ -154,8 +154,10 @@ export async function finishConnect(
   network: Network,
   query: ReturnQuery,
   returnTo: string,
-): Promise<{ result: ConnectResult; returnPath: string }> {
-  const refused = (problem: ConnectRefused['problem'], returnPath = DEFAULT_RETURN) => ({ result: { kind: 'refused' as const, problem }, returnPath });
+): Promise<{ result: ConnectResult; returnPath: string; startId?: string }> {
+  // The start this return finishes, once found: it names a refusal for analytics, so a reload is not a second try.
+  let startId: string | undefined;
+  const refused = (problem: ConnectRefused['problem'], returnPath = DEFAULT_RETURN) => ({ result: { kind: 'refused' as const, problem }, returnPath, ...(startId ? { startId } : {}) });
   if (!networks.keys) return { result: { kind: 'turned_off' }, returnPath: DEFAULT_RETURN };
   if (typeof query.state !== 'string' || query.state.length < 20 || query.state.length > 200) return refused('took_too_long');
   // Used once: the row is taken away as it is read, so a second return with the same state finds nothing. A state
@@ -172,6 +174,7 @@ export async function finishConnect(
       fresh: sql<boolean>`${connectStarts.createdAt} > now() - make_interval(mins => ${CONNECT_START_MINUTES})`,
     });
   if (!start) return refused('took_too_long');
+  startId = start.stateHash;
   const back = start.returnPath;
   if (!start.fresh) return refused('took_too_long', back);
   if (query.error) {

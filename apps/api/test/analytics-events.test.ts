@@ -209,6 +209,33 @@ describe('events', () => {
     expect(named('post_unconfirmed')).toMatchObject([{ distinctId: person.accountId, properties: { post_id: stuck, network: 'bluesky' }, uuid: eventId('post_unconfirmed', attempt!.id) }]);
   });
 
+  it('counts the person\'s answer for an unclear post, either way', async () => {
+    const person = await api.person();
+    const id = await connectBluesky(person);
+    const unclear = async () => {
+      const postId = await duePost(person, id);
+      await handle.db.update(posts).set({ status: 'unconfirmed', problem: 'unclear' }).where(eq(posts.id, postId));
+      return postId;
+    };
+    const there = await unclear();
+    const gone = await unclear();
+    await person.agent.post(`/api/posts/${there}/settle`).send({ posted: true });
+    await person.agent.post(`/api/posts/${gone}/settle`).send({ posted: false });
+    await sent();
+    expect(named('post_posted')).toMatchObject([{ properties: { post_id: there }, uuid: eventId('post_posted', `settle:${there}`) }]);
+    expect(named('post_failed')).toMatchObject([{ properties: { post_id: gone, reason: 'not_on_network', retryable: true }, uuid: eventId('post_failed', `settle:${gone}`) }]);
+  });
+
+  it('counts a post scheduled on an account that needs reconnecting as on hold too', async () => {
+    const person = await api.person();
+    const id = await connectBluesky(person);
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting', problem: 'needs_reconnecting' }).where(eq(socialAccounts.id, id));
+    const held = await scheduleWithCanary(person);
+    await sent();
+    expect(named('post_scheduled').map((e) => e.properties.post_id)).toEqual([held]);
+    expect(named('post_on_hold').map((e) => e.properties)).toEqual([{ post_id: held, network: 'bluesky', reason: 'needs_reconnecting' }]);
+  });
+
   it('counts an account that needs reconnecting once, with its posts put on hold', async () => {
     const person = await api.person();
     const id = await connectBluesky(person);

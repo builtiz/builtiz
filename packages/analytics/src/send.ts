@@ -56,7 +56,7 @@ const SUMMARY_EVERY_MS = 60_000;
  * Gate reads at once: a burst (a disconnect that puts 500 posts on hold) waits its turn in memory instead of taking
  * the pool's connections from requests and posts.
  */
-export const GATE_READS = 4;
+export const GATE_READS = 2;
 /** Events allowed to wait for a gate. Past this (a database stuck for minutes), events are dropped and counted. */
 export const MAX_WAITING = 10_000;
 /** How long shutdown waits by default: the worker's stop leaves this to analytics after its posts are settled. */

@@ -253,8 +253,9 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
       // A person's first way to sign in (a password, or a network) is how their account was made: counted once.
       account: {
         create: {
+          // Not awaited: a slow read for analytics never delays a sign-up. It never throws.
           after: async (method) => {
-            await reportAccountCreated(db, method.userId, method.providerId);
+            void reportAccountCreated(db, method.userId, method.providerId);
           },
         },
       },

@@ -1,6 +1,6 @@
 import { sendEvent } from '@builtiz/analytics';
 import type { Problem } from '@builtiz/connectors';
-import { countedNetwork, reportPosted, retryable } from './analytics-events.js';
+import { afterCommit, countedNetwork, reportPosted, retryable } from './analytics-events.js';
 import { publishLane } from './lane.js';
 import { inTransaction, logText, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
@@ -154,7 +154,7 @@ async function record(
     if (phase === 'preparing' && closed.length === 0) return 'abandoned';
 
     switch (outcome) {
-      case 'posted':
+      case 'posted': {
         // A confirmed success wins even if the sweeper or a check moved the post meanwhile.
         const [posted] = await db
           .update(posts)
@@ -164,6 +164,7 @@ async function record(
           .returning({ postedAt: posts.postedAt });
         if (posted?.postedAt) report = () => reportPosted(deps.db, claimed.post, posted.postedAt!, claimed.attemptId);
         return 'posted';
+      }
       case 'not_sent': {
         const minutes = BACKOFF_MINUTES[Math.min(claimed.post.attempts, BACKOFF_MINUTES.length) - 1] ?? 60;
         const [back] = await db
@@ -242,7 +243,7 @@ async function record(
       }
     }
   });
-  report?.();
+  afterCommit(report);
   return result;
 }
 
@@ -291,7 +292,7 @@ export async function checkPost(
       .set({ status: 'posted', postedAt: sql`coalesce(${posts.postedAt}, now())`, problem: null, lastError: null, ...where })
       .where(and(eq(posts.id, postId), inArray(posts.status, allowed)))
       .returning({ postedAt: posts.postedAt });
-    if (posted?.postedAt) reportPosted(deps.db, post, posted.postedAt, `check:${postId}`);
+    if (posted?.postedAt) afterCommit(() => reportPosted(deps.db, post, posted.postedAt!, `check:${postId}`));
     return 'posted';
   }
   if (post.status !== 'unconfirmed') return 'skipped';

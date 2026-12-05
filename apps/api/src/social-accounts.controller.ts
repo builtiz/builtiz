@@ -218,7 +218,8 @@ export class SocialAccountsController {
     if (result.kind === 'connected') {
       return back(returnPath, { network, connected: result.row.id, again: String(result.scheduledAgain), held: String(result.stillOnHold) });
     }
-    if (result.kind === 'refused') reportConnectFailed(this.db, accountId, network as SocialNetwork, result.problem);
+    // Only a return that finished a start counts: a reload of the same address finds no start and is not a new try.
+    if (result.kind === 'refused' && finished.startId) reportConnectFailed(this.db, accountId, network as SocialNetwork, result.problem, finished.startId);
     return back(returnPath, { network, problem: result.kind === 'refused' ? result.problem : 'network_unreachable' });
   }
 
@@ -288,8 +289,9 @@ function openUndo(keys: TokenKeys, accountId: string, socialAccountId: string, s
 
 /**
  * `social_account_connect_failed`: a network, or its server, refused a connect. Form checks before any network
- * is asked (a handle's shape, too many tries) are not counted. Each refusal is its own try, so its id is random.
+ * is asked (a handle's shape, too many tries) are not counted. A return from a network's page is seeded by its start;
+ * a typed connect is its own try, so its id is random.
  */
-function reportConnectFailed(db: Database, accountId: string, network: SocialNetwork, problem: ConnectProblem): void {
-  sendEvent(db, accountId, 'social_account_connect_failed', { network, reason: problem }, { seed: randomUUID(), at: new Date() });
+function reportConnectFailed(db: Database, accountId: string, network: SocialNetwork, problem: ConnectProblem, startId?: string): void {
+  sendEvent(db, accountId, 'social_account_connect_failed', { network, reason: problem }, { seed: startId ?? randomUUID(), at: new Date() });
 }

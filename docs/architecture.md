@@ -509,9 +509,9 @@ What accounts do is counted at PostHog (EU Cloud), from the API and the worker, 
 
 - **Off without `POSTHOG_KEY`** (set only on the hosted copy's API and worker, in production): nothing is read or sent.
 - **The catalogue** (`packages/analytics/src/events.ts`): each event's fields are enums, numbers, booleans or our own ids, so words cannot be sent. A test types a canary into every text field and walks connect, schedule, publish, fail, hold and disconnect; no event holds it (`apps/api/test/analytics-events.test.ts`).
-- **The gate:** every event reads `accounts.analytics_off_at` first. Off ("Share how I use Builtiz", or every account made before app analytics started) or gone: nothing is sent. At most 4 gate reads run at once; the rest wait in memory (up to 10,000). 500 events in one burst: all sent in 67 to 119 ms, using 4 connections (measured 5 Dec, local Postgres).
+- **The gate:** every event reads `accounts.analytics_off_at` first. Off ("Share how I use Builtiz", or every account made before app analytics started) or gone: nothing is sent. At most 2 gate reads run at once; the rest wait in memory (up to 10,000). 500 events in one burst: all sent in 77 to 199 ms, using 2 connections (measured 5 Dec, local Postgres).
 - **After the commit, never inside it:** each event is sent once its change has committed. `sendEvent` returns at once and never throws; a PostHog that throws or hangs never changes a post (a test posts 10 posts, each delivered twice, under each failure: each posts once).
-- **Ids and times from the row:** an event's id is a UUID version 5 of its name and its row (the attempt for the worker's outcomes), and its time the row's.
+- **Ids and times from the row:** an event's id is a UUID version 5 of its name and its row (the attempt for the worker's outcomes), and its time the row's. The id guards against a send made twice; an event lost between the commit and the send (a crash) is not sent again.
 - **Stopping:** the worker settles its posts, then gives analytics at most 5 seconds, then closes the database; the API the same after its requests. Events still waiting are dropped and counted in the log.
 
 | Event | Sent from | When |
@@ -522,10 +522,10 @@ What accounts do is counted at PostHog (EU Cloud), from the API and the worker, 
 | `social_account_needs_reconnecting` | API or worker | An account went from connected to needing a reconnect |
 | `social_account_disconnected` | API | Disconnect. Also refreshes `networks_connected` |
 | `post_scheduled` | API | Schedule, an assistant's schedule or Approve all wrote a post (`made_by`, `post_now`, `lead_time`). Update post is not a new schedule |
-| `post_posted` | Worker | The network took the post, or a check found it |
-| `post_failed` | Worker | The network refused it, or a check found it missing (`retryable`: false for too long, a duplicate, an account that cannot post) |
+| `post_posted` | Worker, API | The network took the post, a check found it, or the person said an unclear post is there |
+| `post_failed` | Worker, API | The network refused it, a check found it missing, or the person said an unclear post is not there (`retryable`: false for too long, a duplicate, an account that cannot post) |
 | `post_unconfirmed` | Worker, sweeper | The answer was lost after sending |
-| `post_on_hold` | Worker or API | The sign-in was refused, or Disconnect or a needed reconnect put scheduled posts on hold |
+| `post_on_hold` | Worker or API | The sign-in was refused; Disconnect or a needed reconnect put scheduled posts on hold; or a post was scheduled on an account that needs reconnecting |
 
 Posts on Builtiz's test network send nothing.
 
