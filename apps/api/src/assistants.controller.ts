@@ -48,6 +48,15 @@ function readSocialAccountIds(value: unknown, required: boolean): string[] | und
   return [...new Set((value as string[]).map((id) => id.toLowerCase()))];
 }
 
+/** The permission screen's "Email me before this assistant posts", sent only with posting chosen; the account's setting. */
+function readAssistantPostEmails(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') {
+    throw new BadRequestException("Builtiz couldn't read the email setting, so nothing was connected. Send `assistantPostEmails` as true or false.");
+  }
+  return value;
+}
+
 function readRequest(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > REQUEST_MAX || value.includes('\u0000')) throw new BadRequestException(EXPIRED);
   return value.startsWith('?') ? value.slice(1) : value;
@@ -96,6 +105,7 @@ export class AssistantsController {
     const query = readRequest(input.request);
     const canPost = readCanPost(input.canPost, true)!;
     const socialAccountIds = readSocialAccountIds(input.socialAccountIds, true)!;
+    const assistantPostEmails = readAssistantPostEmails(input.assistantPostEmails);
     const client = await this.clientOf(query);
     const notConnected = () =>
       new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
@@ -109,7 +119,7 @@ export class AssistantsController {
     // library's yes is taken back, so the app is asked again rather than given a token every call refuses. An
     // assistant that was already connected keeps its tokens: only this new yes is forgotten.
     const undo = () => forgetYes(this.db, who.userId, client.clientId, { keepTokens: already });
-    const allowed = await allowAssistant(this.db, { accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds }).catch(async (error: unknown) => {
+    const allowed = await allowAssistant(this.db, { accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds, assistantPostEmails }).catch(async (error: unknown) => {
       await undo().catch(() => undefined);
       throw error;
     });

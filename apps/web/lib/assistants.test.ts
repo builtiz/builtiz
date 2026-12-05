@@ -1,7 +1,8 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scheduledByAlike, scheduledByLine } from './assistants';
-import { accountsShown, allowRequest, choiceLine, connectedLine, describeRequest, disconnectAssistant, lastUsedLine, serverAddress, startingChoice } from './assistants';
+import { accountsShown, allowRequest, choiceLine, connectedLine, describeRequest, disconnectAssistant, emailsSavedLine, lastUsedLine, saveEmailsBeforePosts, serverAddress, startingChoice } from './assistants';
+import { assistantPostEmailsOf } from '@builtiz/contracts';
 
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
 
@@ -78,7 +79,25 @@ describe('calls', () => {
 
   it('keeps the API\'s own sentence for a refusal', async () => {
     answer(400, { message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
-    expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] })).toEqual({ kind: 'refused', status: 400, message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
+    expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, true)).toEqual({ kind: 'refused', status: 400, message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
+  });
+
+  it('sends the email box with Allow only when posting is chosen: "Drafts only" leaves the setting as it is', async () => {
+    const fetch = answer(200, { url: 'https://claude.ai/back' });
+    await allowRequest('a=1', { canPost: true, socialAccountIds: ['s1'] }, false);
+    await allowRequest('a=1', { canPost: false, socialAccountIds: [] }, false);
+    const bodies = fetch.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)));
+    expect(bodies[0]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: ['s1'], assistantPostEmails: false });
+    expect(bodies[1]).toEqual({ request: 'a=1', canPost: false, socialAccountIds: [] });
+  });
+
+  it('saves the switch as the account\'s setting, and reads its answer', async () => {
+    const fetch = answer(200, { timeZone: null, assistantPostEmails: false });
+    expect(await saveEmailsBeforePosts(false)).toEqual({ kind: 'ok', value: { timeZone: null, assistantPostEmails: false } });
+    expect(fetch.mock.calls[0]![0]).toBe('/api/account');
+    const init = fetch.mock.calls[0]![1] as RequestInit;
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(String(init.body))).toEqual({ assistantPostEmails: false });
   });
 
   it('sends a change with the page header, and reads an empty answer', async () => {
@@ -103,5 +122,19 @@ describe('Scheduled by', () => {
     expect(scheduledByLine([{ scheduledBy: null }])).toBeNull();
     expect(scheduledByAlike([{ scheduledBy: 'Claude' }, { scheduledBy: 'Claude' }])).toBe(true);
     expect(scheduledByAlike([{ scheduledBy: null }, { scheduledBy: 'Claude' }])).toBe(false);
+  });
+});
+
+describe('email notices before an assistant posts', () => {
+  it('are on unless the account says off; an API older than the setting reads as on', () => {
+    expect(assistantPostEmailsOf({ assistantPostEmails: false })).toBe(false);
+    expect(assistantPostEmailsOf({ assistantPostEmails: true })).toBe(true);
+    expect(assistantPostEmailsOf({})).toBe(true);
+    expect(assistantPostEmailsOf(null)).toBe(true);
+  });
+
+  it('say what Builtiz does once saved, and how to stop a post without the email', () => {
+    expect(emailsSavedLine(true)).toBe('Saved. Builtiz emails you before an AI assistant posts.');
+    expect(emailsSavedLine(false)).toBe("Saved. Builtiz won't email you before an AI assistant posts. You can still unschedule its posts in Builtiz.");
   });
 });

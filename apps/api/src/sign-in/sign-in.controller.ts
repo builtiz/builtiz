@@ -38,8 +38,8 @@ export class SignInController {
   @Get('me')
   async me(@Req() request: object): Promise<Me> {
     const who = signedIn(request);
-    const [account] = await this.db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, who.accountId));
-    return { user: { id: who.userId, email: who.email, name: who.name }, accountId: who.accountId, timeZone: account?.timeZone ?? null };
+    const [account] = await this.db.select({ timeZone: accounts.timeZone, assistantPostEmails: accounts.assistantPostEmails }).from(accounts).where(eq(accounts.id, who.accountId));
+    return { user: { id: who.userId, email: who.email, name: who.name }, accountId: who.accountId, timeZone: account?.timeZone ?? null, assistantPostEmails: account?.assistantPostEmails ?? true };
   }
 
   /** The browsers this person is signed in on. */

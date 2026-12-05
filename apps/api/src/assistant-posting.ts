@@ -23,7 +23,8 @@ import type { Email, Mailer } from './sign-in/mailer.js';
  *   cannot both take the last one. One post to 3 social accounts counts as 1.
  * - Post now waits `ASSISTANT_POST_NOW_MINUTES`. A time sooner than that is refused (use Post now). Any post due within
  *   `ASSISTANT_EMAIL_WITHIN_MINUTES`, Post now included, is emailed to the person at once with an Undo that works
- *   without sign-in, so a post the person may not see coming can be stopped first.
+ *   without sign-in, so a post the person may not see coming can be stopped first. An account that turned these
+ *   email notices off (`accounts.assistant_post_emails`, decided 5 Dec 2026) gets no email and no Undo link.
  * - The same call within `REPEAT_MINUTES` gets the same answer and writes nothing more: no second email, no second
  *   count. The posts themselves are protected by the draft's lock and `posts_draft_live_idx`, as Schedule is.
  */
@@ -149,7 +150,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     const reason = refuseTime(at);
     if (reason) return refused(reason.startsWith('That time has passed') ? `That time has passed. ${nothing} Send a later \`publishAt\`, or use post_now.` : `That time is more than a year away. ${nothing} Send a time within a year.`);
     if (at.getTime() < Date.now() + ASSISTANT_POST_NOW_MINUTES * 60_000) {
-      return refused(`That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away. ${nothing} Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes and emails the person a way to undo it.`);
+      return refused(`That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away. ${nothing} Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes, and the person can undo it until then.`);
     }
   } else if (args.publishAt !== undefined) {
     return refused(`post_now has no time. ${nothing} Use schedule_post to choose a time.`);
@@ -209,7 +210,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   const [account] = await db.select({ timeZone: accounts.timeZone }).from(accounts).where(eq(accounts.id, assistant.accountId));
   const timeZone = account?.timeZone ?? null;
   let undo: { id: string; token: string } | undefined;
-  // Post now, or a time within the hour by the database clock (read in `beforeWrite`): the person is emailed at once with an Undo.
+  // Post now, or a time within the hour by the database clock (read in `beforeWrite`): the person is emailed at once
+  // with an Undo, unless the account turned these email notices off (also read there, under the account's lock).
   let emails = now;
   let stored: ToolAnswer | undefined;
   let writtenPosts: Post[] = [];
@@ -234,13 +236,16 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
           )
         ).rows as Array<{ tooSoon: boolean; within: boolean }>;
         emails = within;
-        if (tooSoon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes and emails the person a way to undo it.` };
+        if (tooSoon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes, and the person can undo it until then.` };
       }
       const again = await refuseAccounts(tx, assistant, targets, appUrl);
       if (again) return again;
       // The account's row, then the count: two calls at once take turns here. `no key update` leaves the inserts of
       // other rows that name the account (a draft saved meanwhile) free.
-      await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, assistant.accountId)).for('no key update');
+      const [settings] = await tx.select({ assistantPostEmails: accounts.assistantPostEmails }).from(accounts).where(eq(accounts.id, assistant.accountId)).for('no key update');
+      // Email notices off (the account's setting): no email and no Undo link, whose secret lives only in the email.
+      // The wait, "Scheduled by" and the app's own Unschedule stay.
+      if (settings && !settings.assistantPostEmails) emails = false;
       if ((await assistantPostsToday(tx, assistant.accountId)) >= ASSISTANT_POSTS_PER_DAY) {
         return { reason: `The person's AI assistants have scheduled ${ASSISTANT_POSTS_PER_DAY} posts today, the most Builtiz allows in one day.`, more: `The limit resets tomorrow. The person can schedule it in Builtiz: ${draftLink}` };
       }
@@ -321,7 +326,9 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
     // Said before the email is sent: "is emailing", never "emailed", and the way to stop it in Builtiz too.
     parts.push(
       now
-        ? `Builtiz will post this on ${where(going)} at ${cityClock(at, timeZone)}. Nothing is posted yet. Builtiz is emailing the person a link to undo it, and the person can also unschedule it in Builtiz until then: ${draftLink}`
+        ? emails
+          ? `Builtiz will post this on ${where(going)} at ${cityClock(at, timeZone)}. Nothing is posted yet. Builtiz is emailing the person a link to undo it, and the person can also unschedule it in Builtiz until then: ${draftLink}`
+          : `Builtiz will post this on ${where(going)} at ${cityClock(at, timeZone)}. Nothing is posted yet. The person can unschedule it in Builtiz until then: ${draftLink}`
         : emails
           ? `Scheduled for ${cityTime(at, timeZone)} on ${where(going)}. Builtiz is emailing the person a link to undo it. The person can also unschedule it in Builtiz until then.`
           : `Scheduled for ${cityTime(at, timeZone)} on ${where(going)}. The person can unschedule it in Builtiz until then.`,

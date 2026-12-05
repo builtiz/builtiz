@@ -1,6 +1,6 @@
 'use client';
 
-import type { Assistant, SocialAccount } from '@builtiz/contracts';
+import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@builtiz/contracts';
 import { Copy } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
@@ -19,12 +19,29 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { accountsShown, changeAssistant, choiceLine, connectedLine, disconnectAssistant, disconnectedLine, lastUsedLine, listAssistants, postsTodayLine, serverAddress } from '@/lib/assistants';
+import {
+  accountsShown,
+  changeAssistant,
+  choiceLine,
+  connectedLine,
+  disconnectAssistant,
+  disconnectedLine,
+  EMAIL_SWITCH_HINT,
+  EMAIL_SWITCH_LABEL,
+  emailsSavedLine,
+  lastUsedLine,
+  listAssistants,
+  postsTodayLine,
+  saveEmailsBeforePosts,
+  serverAddress,
+} from '@/lib/assistants';
+import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { say } from '@/lib/toasts';
+import { cn } from '@/lib/utils';
 import { CardMessage } from './sign-in/pieces';
 
 const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
@@ -36,6 +53,8 @@ const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Tr
 export function SettingsAssistants() {
   const [assistants, setAssistants] = useState<Assistant[] | null | undefined>(undefined);
   const [socialAccounts, setSocialAccounts] = useState<SocialAccount[] | null>(null);
+  // Email notices before an assistant posts, the account's setting; null when it couldn't be read (no switch then).
+  const [emails, setEmails] = useState<boolean | null>(null);
   const [changing, setChanging] = useState<Assistant | null>(null);
   const [asking, setAsking] = useState<Assistant | null>(null);
   const heading = useRef<HTMLDivElement>(null);
@@ -49,9 +68,14 @@ export function SettingsAssistants() {
   };
 
   const load = useCallback(async () => {
-    const [list, accounts] = await Promise.all([listAssistants(), listSocialAccounts().then((answer) => answer.accounts).catch(() => null)]);
+    const [list, accounts, me] = await Promise.all([
+      listAssistants(),
+      listSocialAccounts().then((answer) => answer.accounts).catch(() => null),
+      fetchMe().catch(() => null),
+    ]);
     setAssistants(list.kind === 'ok' ? list.value : null);
     setSocialAccounts(accounts);
+    setEmails(me ? assistantPostEmailsOf(me) : null);
   }, []);
   useEffect(() => void load(), [load]);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
@@ -102,7 +126,12 @@ export function SettingsAssistants() {
               </ul>
             ) : null}
             {/* Shared by every assistant of the account, so said once, under them all. */}
-            {postsTodayLine(assistants) ? <p className="text-body text-ink-secondary">{postsTodayLine(assistants)}</p> : null}
+            {postsTodayLine(assistants) ? (
+              <div className="flex flex-col gap-3">
+                <p className="text-body text-ink-secondary">{postsTodayLine(assistants)}</p>
+                {emails !== null ? <EmailsSwitch on={emails} onSaved={setEmails} /> : null}
+              </div>
+            ) : null}
             <ConnectLine first={assistants.length === 0} />
           </>
         )}
@@ -151,6 +180,60 @@ export function SettingsAssistants() {
         </AlertDialogContent>
       </AlertDialog>
     </Section>
+  );
+}
+
+/**
+ * "Email me before an AI assistant posts": the account's setting, shared by every assistant. Saved at once; a save
+ * that fails puts the switch back and says nothing was changed.
+ */
+function EmailsSwitch({ on, onSaved }: { on: boolean; onSaved: (on: boolean) => void }) {
+  const [shown, setShown] = useState(on);
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => setShown(on), [on]);
+  const toggle = async () => {
+    if (waiting) return;
+    const next = !shown;
+    setShown(next);
+    setWaiting(true);
+    const answer = await saveEmailsBeforePosts(next);
+    setWaiting(false);
+    if (answer.kind === 'ok') {
+      onSaved(answer.value.assistantPostEmails);
+      setShown(answer.value.assistantPostEmails);
+      say(emailsSavedLine(answer.value.assistantPostEmails), { tone: 'worked' });
+      return;
+    }
+    setShown(!next);
+    if (answer.kind !== 'signed_out') say(answer.kind === 'refused' ? answer.message : UNREACHABLE, { tone: 'failed' });
+  };
+  return (
+    <div className="flex min-w-0 items-start justify-between gap-4">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span id="emails-switch-label" className="text-body font-semibold">
+          {EMAIL_SWITCH_LABEL}
+        </span>
+        <span id="emails-switch-hint" className="text-body text-muted-foreground">
+          {EMAIL_SWITCH_HINT}
+        </span>
+      </div>
+      {/* A switch, not a box: it saves at once. It refuses a second press while it saves, keeping the keyboard's place. */}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={shown}
+        aria-labelledby="emails-switch-label"
+        aria-describedby="emails-switch-hint"
+        aria-disabled={waiting || undefined}
+        onClick={() => void toggle()}
+        className={cn(
+          'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-disabled:cursor-wait pointer-coarse:after:absolute pointer-coarse:after:-inset-3',
+          shown ? 'bg-primary' : 'bg-input-edge',
+        )}
+      >
+        <span className={cn('pointer-events-none block size-4 rounded-full bg-card shadow-sm transition-transform', shown ? 'translate-x-[18px]' : 'translate-x-0.5')} />
+      </button>
+    </div>
   );
 }
 

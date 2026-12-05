@@ -293,7 +293,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Schedule a post',
       description:
-        'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, the social accounts and the time. Call it only after they say yes in the chat. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. Builtiz also emails the person a link to undo a post due within 1 hour. The person can unschedule it in Builtiz until it posts.',
+        'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, the social accounts and the time. Call it only after they say yes in the chat. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. If the person keeps email notices on, Builtiz emails a link to undo a post due within 1 hour. The person can unschedule it in Builtiz until it posts.',
       inputSchema: z.object({ ...postingArgs, publishAt: z.string().max(40).describe('When it posts, with its offset, like `2026-12-08T09:05:00-08:00`.') }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Schedule a post' },
     },
@@ -305,7 +305,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Post now',
       description:
-        'Posts a draft in 5 minutes. Builtiz emails the person at once with a link to undo it until then. First show the person the exact words and the social accounts. Call it only after they say yes in the chat. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day.',
+        'Posts a draft in 5 minutes. The person can unschedule it in Builtiz until then. If they keep email notices on, Builtiz emails them a link to undo it. First show the person the exact words and the social accounts. Call it only after they say yes in the chat. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day.',
       inputSchema: z.object(postingArgs),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Post now' },
     },
