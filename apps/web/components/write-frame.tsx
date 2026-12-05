@@ -245,7 +245,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                     const startsGroup = !before || ageGroup(before.updatedAt, now) !== group;
                     // The heading sits inside the group's first row, so the list holds only rows.
                     return (
-                      <li key={draft.id} className="flex flex-col">
+                      <li key={draft.id} className="flex flex-col gap-0.5">
                         {startsGroup ? (
                           <p className={`px-3 pb-1 text-xs font-semibold text-ink-secondary ${index === 0 ? 'pt-1' : 'pt-2.5'}`}>{group}</p>
                         ) : null}

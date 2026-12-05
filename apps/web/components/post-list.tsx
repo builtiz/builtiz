@@ -194,7 +194,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
               const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
               // The heading sits inside the group's first row, so the list holds only rows.
               return (
-                <li key={item.key} className="flex flex-col">
+                <li key={item.key} className="flex flex-col gap-0.5">
                   {startsGroup ? (
                     <p className={`flex items-baseline justify-between gap-3 px-3 pb-1 text-xs font-semibold text-ink-secondary ${index === 0 ? 'pt-1' : 'pt-2.5'}`}>
                       {group}
