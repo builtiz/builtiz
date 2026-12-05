@@ -75,7 +75,7 @@ export function SettingsAssistants() {
     ]);
     setAssistants(list.kind === 'ok' ? list.value : null);
     setSocialAccounts(accounts);
-    setEmails(me ? assistantPostEmailsOf(me) : null);
+    setEmails(assistantPostEmailsOf(me));
   }, []);
   useEffect(() => void load(), [load]);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
@@ -210,15 +210,17 @@ function EmailsSwitch({ on, onSaved }: { on: boolean; onSaved: (on: boolean) => 
   return (
     <div className="flex min-w-0 items-start justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span id="emails-switch-label" className="text-body font-semibold">
+        {/* A label, so pressing the words presses the switch too. */}
+        <label id="emails-switch-label" htmlFor="emails-switch" className="cursor-pointer text-body font-semibold">
           {EMAIL_SWITCH_LABEL}
-        </span>
+        </label>
         <span id="emails-switch-hint" className="text-body text-muted-foreground">
           {EMAIL_SWITCH_HINT}
         </span>
       </div>
       {/* A switch, not a box: it saves at once. It refuses a second press while it saves, keeping the keyboard's place. */}
       <button
+        id="emails-switch"
         type="button"
         role="switch"
         aria-checked={shown}

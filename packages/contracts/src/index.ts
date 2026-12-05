@@ -500,9 +500,12 @@ export interface AccountSettings {
   assistantPostEmails: boolean;
 }
 
-/** Whether the account is emailed before an AI assistant posts: on unless it says off. */
-export function assistantPostEmailsOf(value: { assistantPostEmails?: boolean } | null | undefined): boolean {
-  return value?.assistantPostEmails !== false;
+/**
+ * Whether the account is emailed before an AI assistant posts, or null when it isn't known: the answer could not be
+ * read, or came from an API older than the setting, which cannot save it. A screen shows its control only when known.
+ */
+export function assistantPostEmailsOf(value: { assistantPostEmails?: boolean } | null | undefined): boolean | null {
+  return typeof value?.assistantPostEmails === 'boolean' ? value.assistantPostEmails : null;
 }
 
 export function isAccountSettings(value: unknown): value is AccountSettings {

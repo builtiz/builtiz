@@ -54,11 +54,12 @@ export const disconnectAssistant = (id: string) => send('DELETE', `assistants/${
 /** What the permission screen asks about: the signed request the sign-in put in its address. */
 export const describeRequest = (request: string) => send<AssistantRequest>('GET', `assistants/allow?request=${encodeURIComponent(request)}`, isAssistantRequest, undefined, true);
 /**
- * Allow, with what the assistant may do. The email box is sent only with posting chosen: it is the account's setting
- * (`emailsBeforePosts`), and "Drafts only" leaves it as it is.
+ * Allow, with what the assistant may do. The email box is sent only with posting chosen and only when the screen
+ * read the account's setting (`emailsBeforePosts` not null): it is the account's setting, and "Drafts only", or a
+ * setting that couldn't be read, leaves it as it is.
  */
-export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, emailsBeforePosts: boolean) =>
-  send('POST', 'assistants/allow', isAssistantRedirect, { request, ...choice, ...(choice.canPost ? { assistantPostEmails: emailsBeforePosts } : {}) }, true);
+export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, emailsBeforePosts: boolean | null) =>
+  send('POST', 'assistants/allow', isAssistantRedirect, { request, ...choice, ...(choice.canPost && emailsBeforePosts !== null ? { assistantPostEmails: emailsBeforePosts } : {}) }, true);
 /** Settings' switch: email notices before an AI assistant posts, for the whole account. */
 export const saveEmailsBeforePosts = (on: boolean) => send('PATCH', 'account', isAccountSettings, { assistantPostEmails: on });
 

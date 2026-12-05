@@ -580,6 +580,13 @@ describe('email notices off (the account\'s setting)', () => {
     const refused = await person.agent.patch('/api/account').send({ assistantPostEmails: 'no' }).expect(400);
     expect(refused.body.message).toBe("Builtiz couldn't read the email setting, so nothing was saved. Send `assistantPostEmails` as true or false.");
     expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(true);
+    // Nothing to save is refused; both at once save both; `ifUnset` keeps a chosen zone and still saves the setting.
+    const empty = await person.agent.patch('/api/account').send({}).expect(400);
+    expect(empty.body.message).toBe('The request had no settings in it, so nothing was saved. Send `timeZone` or `assistantPostEmails` in a JSON object.');
+    const both = await person.agent.patch('/api/account').send({ timeZone: 'Asia/Kolkata', assistantPostEmails: false }).expect(200);
+    expect(both.body).toEqual({ timeZone: 'Asia/Kolkata', assistantPostEmails: false });
+    const unset = await person.agent.patch('/api/account').send({ timeZone: 'Europe/Paris', ifUnset: true, assistantPostEmails: true }).expect(200);
+    expect(unset.body).toEqual({ timeZone: 'Asia/Kolkata', assistantPostEmails: true });
     // Another account's setting is its own.
     const other = await api.person();
     await person.agent.patch('/api/account').send({ assistantPostEmails: false }).expect(200);
@@ -595,6 +602,9 @@ describe('email notices off (the account\'s setting)', () => {
     expect(done.text).not.toMatch(/email/i);
     expect(willPost(person.email)).toHaveLength(0);
     expect(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, draft.id))).toHaveLength(0);
+    // The host sending it again gets the same answer, and still no email.
+    expect(await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision })).toEqual(done);
+    expect(willPost(person.email)).toHaveLength(0);
     const [post] = await livePosts(draft.id);
     const wait = ((await handle.db.execute(sql`select extract(epoch from (${post!.publishAt.toISOString()}::timestamptz - clock_timestamp()))::float as wait`)).rows as Array<{ wait: number }>)[0]!.wait;
     expect(wait).toBeGreaterThan(290);
@@ -637,6 +647,9 @@ describe('email notices off (the account\'s setting)', () => {
     await connect(person, { socialAccountIds: [social], name: 'Cursor' });
     expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(false);
     await connect(person, { socialAccountIds: [social], name: 'Codex', assistantPostEmails: true });
+    expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(true);
+    // With "Drafts only" the screen shows no box, so a value sent with it is not kept.
+    await connect(person, { canPost: false, name: 'Gemini', assistantPostEmails: false });
     expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(true);
   });
 

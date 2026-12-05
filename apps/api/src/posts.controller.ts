@@ -351,10 +351,8 @@ export class PostsController {
    */
   @Patch('account')
   async account(@Req() request: object, @Body() body: unknown): Promise<AccountSettings> {
-    const { timeZone, ifUnset, assistantPostEmails } = fields(body, 'The request had no settings in it, so nothing was saved. Send `timeZone` or `assistantPostEmails` in a JSON object.');
-    if (timeZone === undefined && assistantPostEmails === undefined) {
-      throw new BadRequestException('The request had no settings in it, so nothing was saved. Send `timeZone` or `assistantPostEmails` in a JSON object.');
-    }
+    const { timeZone, ifUnset, assistantPostEmails } = fields(body, NO_SETTINGS);
+    if (timeZone === undefined && assistantPostEmails === undefined) throw new BadRequestException(NO_SETTINGS);
     if (timeZone !== undefined && (typeof timeZone !== 'string' || !isTimeZone(timeZone))) {
       throw new BadRequestException("Builtiz doesn't know that time zone, so nothing was saved. Send `timeZone` as a city name, like `America/Los_Angeles`.");
     }
@@ -375,6 +373,7 @@ export class PostsController {
   }
 }
 
+const NO_SETTINGS = 'The request had no settings in it, so nothing was saved. Send `timeZone` or `assistantPostEmails` in a JSON object.';
 const ZONES = new Set(Intl.supportedValuesOf('timeZone'));
 
 /** A time zone this computer knows by a city name, or UTC. */

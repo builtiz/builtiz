@@ -26,8 +26,9 @@ export function AssistantAllowScreen() {
   const [screen, setScreen] = useState<Screen>(undefined);
   const [message, setMessage] = useState<string | null>(null);
   const [choice, setChoice] = useState<Choice>({ canPost: true, socialAccountIds: [] });
-  // "Email me before this assistant posts": the account's setting, ticked while it is on (and when it can't be read).
-  const [emails, setEmails] = useState(true);
+  // "Email me before this assistant posts": the account's setting, ticked while it is on. Null when it couldn't be read
+  // (or the API can't save it): no box, and Allow leaves the setting as it is.
+  const [emails, setEmails] = useState<boolean | null>(null);
   const [waiting, setWaiting] = useState<'allow' | 'deny' | null>(null);
   const card = useRef<HTMLDivElement>(null);
 
@@ -135,19 +136,18 @@ export function AssistantAllowScreen() {
       {/* Not a form: Enter on a choice must never press Allow. */}
       <div className="flex min-w-0 flex-col gap-4">
         <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} />
-        {choice.canPost ? (
-          <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
+        {choice.canPost && emails !== null ? (
+          <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
             <input
               type="checkbox"
               className="mt-0.5 size-4 shrink-0 accent-primary outline-none pointer-coarse:mt-0"
               checked={emails}
               disabled={waiting !== null}
-              aria-describedby="email-box-hint"
               onChange={(event) => setEmails(event.target.checked)}
             />
             <span className="flex min-w-0 flex-col gap-0.5">
               <span className="text-body font-semibold">{EMAIL_BOX_LABEL}</span>
-              <span id="email-box-hint" className="text-body text-muted-foreground [overflow-wrap:anywhere]">
+              <span className="text-body text-muted-foreground [overflow-wrap:anywhere]">
                 {emailBoxHint(name)}
               </span>
             </span>

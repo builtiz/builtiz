@@ -2,7 +2,7 @@ import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scheduledByAlike, scheduledByLine } from './assistants';
 import { accountsShown, allowRequest, choiceLine, connectedLine, describeRequest, disconnectAssistant, emailsSavedLine, lastUsedLine, saveEmailsBeforePosts, serverAddress, startingChoice } from './assistants';
-import { assistantPostEmailsOf } from '@builtiz/contracts';
+import { assistantPostEmailsOf, isAccountSettings, isMe } from '@builtiz/contracts';
 
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
 
@@ -86,9 +86,12 @@ describe('calls', () => {
     const fetch = answer(200, { url: 'https://claude.ai/back' });
     await allowRequest('a=1', { canPost: true, socialAccountIds: ['s1'] }, false);
     await allowRequest('a=1', { canPost: false, socialAccountIds: [] }, false);
+    // A setting the screen couldn't read is never sent, so Allow can't turn emails back on by mistake.
+    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, null);
     const bodies = fetch.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)));
     expect(bodies[0]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: ['s1'], assistantPostEmails: false });
     expect(bodies[1]).toEqual({ request: 'a=1', canPost: false, socialAccountIds: [] });
+    expect(bodies[2]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: [] });
   });
 
   it('saves the switch as the account\'s setting, and reads its answer', async () => {
@@ -126,11 +129,21 @@ describe('Scheduled by', () => {
 });
 
 describe('email notices before an assistant posts', () => {
-  it('are on unless the account says off; an API older than the setting reads as on', () => {
+  it('are known only when the API says them: an older API, or no answer, shows no control', () => {
     expect(assistantPostEmailsOf({ assistantPostEmails: false })).toBe(false);
     expect(assistantPostEmailsOf({ assistantPostEmails: true })).toBe(true);
-    expect(assistantPostEmailsOf({})).toBe(true);
-    expect(assistantPostEmailsOf(null)).toBe(true);
+    expect(assistantPostEmailsOf({})).toBeNull();
+    expect(assistantPostEmailsOf(null)).toBeNull();
+  });
+
+  it('a setting with another type is not an answer the app reads', () => {
+    const me = { user: { id: 'u', email: 'a@b.c', name: '' }, accountId: 'a', timeZone: null };
+    expect(isMe(me)).toBe(true);
+    expect(isMe({ ...me, assistantPostEmails: false })).toBe(true);
+    expect(isMe({ ...me, assistantPostEmails: 'no' })).toBe(false);
+    expect(isAccountSettings({ timeZone: null, assistantPostEmails: true })).toBe(true);
+    expect(isAccountSettings({ timeZone: null })).toBe(false);
+    expect(isAccountSettings({ timeZone: null, assistantPostEmails: 1 })).toBe(false);
   });
 
   it('say what Builtiz does once saved, and how to stop a post without the email', () => {

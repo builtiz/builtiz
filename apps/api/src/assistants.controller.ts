@@ -105,6 +105,7 @@ export class AssistantsController {
     const query = readRequest(input.request);
     const canPost = readCanPost(input.canPost, true)!;
     const socialAccountIds = readSocialAccountIds(input.socialAccountIds, true)!;
+    // Kept only with posting chosen, the only time the screen shows the box; "Drafts only" leaves the setting as it is.
     const assistantPostEmails = readAssistantPostEmails(input.assistantPostEmails);
     const client = await this.clientOf(query);
     const notConnected = () =>
@@ -119,7 +120,7 @@ export class AssistantsController {
     // library's yes is taken back, so the app is asked again rather than given a token every call refuses. An
     // assistant that was already connected keeps its tokens: only this new yes is forgotten.
     const undo = () => forgetYes(this.db, who.userId, client.clientId, { keepTokens: already });
-    const allowed = await allowAssistant(this.db, { accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds, assistantPostEmails }).catch(async (error: unknown) => {
+    const allowed = await allowAssistant(this.db, { accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds, ...(canPost ? { assistantPostEmails } : {}) }).catch(async (error: unknown) => {
       await undo().catch(() => undefined);
       throw error;
     });
