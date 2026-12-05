@@ -8,6 +8,7 @@ import type { NextFunction, Request as HttpRequest, Response as HttpResponse } f
 import { buildMcpServer, FREE_TOOLS, POSTING_TOOLS, type ToolDeps } from './assistant-tools.js';
 import { liveAssistant, type LiveAssistant } from './assistants.js';
 import { CallLimit } from './call-limit.js';
+import { reportError } from './error-reports.js';
 import { CLIENT_ADDRESS_HEADER } from './sign-in/auth.js';
 import type { SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
@@ -133,7 +134,8 @@ export function createMcpRoutes(deps: {
       const answer = (handler: (req: HttpRequest, res: HttpResponse) => Promise<void>) => {
         Promise.resolve()
           .then(() => handler(request, response))
-          .catch(() => {
+          .catch((error: unknown) => {
+            reportError(error, { where: 'api', route: `${request.method} ${path}` });
             if (!response.headersSent) response.status(503).json({ message: 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.' });
           });
       };

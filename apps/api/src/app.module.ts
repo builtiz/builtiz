@@ -28,6 +28,8 @@ import { SignedInGuard } from './sign-in/signed-in.guard.js';
 import type { Mailer } from './sign-in/mailer.js';
 import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
 import { AnalyticsController } from './analytics.controller.js';
+import { ReportingExceptionFilter } from './error-filter.js';
+import { errorReportsOn, reportError } from './error-reports.js';
 import type { SwitchDeps } from './analytics-switch.js';
 
 export interface AppDeps {
@@ -136,10 +138,15 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     // answer), the failure is caught here: left alone it would stop the whole API.
     Promise.resolve()
       .then(() => signInRoutes(request, response))
-      .catch(() => refuse(response, 503, 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.'));
+      .catch((error: unknown) => {
+        reportError(error, { where: 'api', route: `${request.method} /api/auth` });
+        refuse(response, 503, 'Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+      });
   });
   app.use(readBody());
   app.setGlobalPrefix('api');
+  // An error a route did not expect goes to Sentry too, only when error reports are on; the answer is the same.
+  if (errorReportsOn()) app.useGlobalFilters(new ReportingExceptionFilter(app.getHttpAdapter()));
   // The proxy's secret first, then the signed-in person: every route but the open ones needs both.
   if (secrets.length > 0) app.useGlobalGuards(new ProxySecretGuard(secrets));
   app.useGlobalGuards(new SignedInGuard(deps.signIn, deps.db, deps.signInConfig.appUrl));

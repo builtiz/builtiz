@@ -19,6 +19,7 @@
     "@lexical/link": "0.53.0",
     "@lexical/overflow": "0.53.0",
     "@lexical/react": "0.53.0",
+    "@sentry/nextjs": "11.23.0",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lexical": "0.53.0",

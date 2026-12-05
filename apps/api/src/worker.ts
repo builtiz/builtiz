@@ -2,6 +2,7 @@ import { analyticsFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/anal
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
+import { closeErrorReports, reportedJob, startErrorReports } from './error-reports.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
@@ -31,6 +32,8 @@ async function main(): Promise<void> {
   const concurrency = Number(process.env.PUBLISH_CONCURRENCY ?? 10);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('PUBLISH_CONCURRENCY must be a whole number of 1 or more.');
   const paused = process.env.PUBLISHING_PAUSED === 'true';
+  // Errors no job expected, reported to Sentry, only with SENTRY_DSN (the hosted copy's production); off otherwise.
+  await startErrorReports(process.env, 'worker');
   // What posting does, counted at PostHog, only with POSTHOG_KEY (the hosted copy's production); off otherwise.
   useAnalytics(analyticsFromEnv());
 
@@ -70,17 +73,21 @@ async function main(): Promise<void> {
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const deps: PublisherDeps = { db, network, queue, paused: () => paused };
+  // Set once a stop begins: what the stop itself ends is not reported as an error.
+  let stopping = false;
+  const isStopping = () => stopping;
 
   await queue.startPublishWorker(async ({ postId }, signal) => {
-    const result = await publishPost(deps, postId, signal);
+    // Only a publish the stop itself ended goes unreported; one that failed for its own reason meanwhile is reported.
+    const result = await reportedJob('publish', () => publishPost(deps, postId, signal), () => stopping && signal.aborted);
     if (result !== 'posted' && result !== 'skipped') console.log(`[worker] ${postId}: ${result}`);
   });
   await queue.startCheckWorker(async ({ postId }) => {
-    const result = await checkPost(deps, postId);
+    const result = await reportedJob('check', () => checkPost(deps, postId), isStopping);
     console.log(`[worker] check ${postId}: ${result}`);
   });
   let lastPruned = 0;
-  await queue.startSweeper(async () => {
+  const sweepOnce = async () => {
     const result = await sweep(deps);
     await recordRun(db, 'sweep', SWEEP_SECONDS);
     // Sign-ins nobody used for 30 days are renewed here, so they never run out.
@@ -105,13 +112,15 @@ async function main(): Promise<void> {
     const reminded = (await remind?.()) ?? 0;
     if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
-  });
+  };
+  await queue.startSweeper(() => reportedJob('sweep', sweepOnce, isStopping));
   // The status check reads this heartbeat to tell that the worker is alive.
   const stopHeartbeat = startHeartbeat(db);
   console.log(`[worker] started: ${concurrency} at once${paused ? ', publishing paused' : ''}`);
 
   const shutdown = async (signal: string) => {
     console.log(`[worker] ${signal} received, finishing posts in flight`);
+    stopping = true;
     stopHeartbeat();
     await queue.stop();
     // An email to the owner about a hold, sent beside its post: finished before the database closes, or its claim is kept and no email ever goes.
@@ -119,6 +128,8 @@ async function main(): Promise<void> {
     // The events of the posts just settled, last: posts first, then at most 5 seconds for analytics, before the
     // database closes (their gates read it). What is left after that is dropped and counted in the log.
     await shutdownAnalytics();
+    // Error reports still waiting: at most 2 seconds, even when Sentry does not answer.
+    await closeErrorReports();
     await pool.end();
     process.exit(0);
   };

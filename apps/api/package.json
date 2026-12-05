@@ -41,6 +41,7 @@
     "@nestjs/common": "^11.2.11",
     "@nestjs/core": "^11.2.11",
     "@nestjs/platform-express": "^11.2.11",
+    "@sentry/nestjs": "11.23.0",
     "better-auth": "1.7.27",
     "drizzle-orm": "^0.45.4",
     "express": "^5.2.1",

@@ -59,6 +59,8 @@ An AI assistant that supports MCP (Claude, Claude Code, Codex, VS Code and other
 
 A self-hosted copy counts nothing and sends nothing anywhere. Leave `POSTHOG_KEY` unset. The hosted copy sets it to count what accounts do, such as connecting an account or scheduling a post, never what anyone writes, with a switch in Settings for each account.
 
+It reports no errors anywhere either. Leave `SENTRY_DSN` and `NEXT_PUBLIC_SENTRY_DSN` unset; errors stay in your own logs.
+
 ### Public pages
 
 The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_HOST`, builtiz.com), with the app on another (app.builtiz.com). Leave `SITE_HOST` unset on your copy: it is then the app alone, and the pages never answer.

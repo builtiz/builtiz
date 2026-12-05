@@ -183,6 +183,18 @@ export default function PrivacyPage() {
             your account.
           </P>
 
+          <H3>When something breaks</H3>
+          <P>
+            When part of Builtiz stops working, Builtiz can send a report to Sentry, in the European Union. Until Builtiz turns this on, it sends
+            Sentry nothing.
+          </P>
+          <P>
+            A report says what broke, its code, and where: the part of Builtiz, and the screen or the request. It never holds what you write or the
+            fault’s own words. Nor the page’s address, your account or your email address. On the app’s screens your browser sends the report itself.
+            Sentry then sees your IP address and which browser you use, as with any request. Builtiz asks Sentry not to keep your IP address. The
+            public pages at builtiz.com send Sentry nothing.
+          </P>
+
           <H3>Emails you send</H3>
           <P>When you write to Builtiz, it keeps your message and its answer. That way it can help you, and remember what you asked.</P>
 
@@ -271,6 +283,7 @@ export default function PrivacyPage() {
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
               ['PostHog', 'Counts visits to the public pages and use of the app, once Builtiz starts counting', 'European Union (Germany)'],
+              ['Sentry', 'Receives reports when part of Builtiz stops working, with none of your words, once Builtiz turns them on', 'European Union (Germany)'],
             ]}
           />
           <P>
@@ -308,6 +321,7 @@ export default function PrivacyPage() {
           <li>Emails you write to Builtiz: 12 months. Emails about a deletion: 12 months, as the record that it was done.</li>
           <li>The note that an account was deleted, and when: for good, so a restored backup deletes the account again. It holds no name, address or post.</li>
           <li>Logs: up to 30 days.</li>
+          <li>Reports of what broke: up to 90 days.</li>
           <li>Details of visits to the public pages: up to 1 year.</li>
           <li>
             What Builtiz counts in the app: up to 1 year. When you turn off “Share how I use Builtiz” or delete your account, Builtiz asks PostHog
