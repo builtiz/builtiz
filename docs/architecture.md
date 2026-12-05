@@ -20,6 +20,7 @@ As of 5 Dec 2026. The decision and costs are in the Decision Register and Bluepr
 | Shared shapes | `packages/contracts` | The shapes and limits the API answers in and the web app reads, written once, with checks the web app runs on every answer. |
 | Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky, LinkedIn and Mastodon are live; X and Threads are built, each offered once its app values are set. Never touches the database or the queue (`docs/connectors.md`). |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
+| Analytics | `packages/analytics` (posthog-node) | The only place that touches PostHog's server library. A catalogue of events whose fields are enums, numbers, booleans or our own ids, so no person's words can be sent; one gate that reads the account before every send (`accounts.analytics_off_at`, "Share how I use Builtiz"); off without `POSTHOG_KEY`. Nothing calls it yet: the measurement slice wires it in its next pull requests. |
 
 ## How a post goes out
 

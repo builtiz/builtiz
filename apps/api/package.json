@@ -32,6 +32,7 @@
     "@better-auth/drizzle-adapter": "1.7.27",
     "@better-auth/mcp": "1.7.27",
     "@better-auth/oauth-provider": "1.7.27",
+    "@builtiz/analytics": "workspace:*",
     "@builtiz/connectors": "workspace:*",
     "@builtiz/contracts": "workspace:*",
     "@builtiz/db": "workspace:*",

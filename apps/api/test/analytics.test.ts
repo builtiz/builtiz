@@ -1,0 +1,177 @@
+import { createAnalytics, eventId, fakeTransport, type FakeTransport } from '@builtiz/analytics';
+import { accounts, createDb, deletedAccounts, migrationsFolder, type DbHandle } from '@builtiz/db';
+import { eq } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { freshDb, testDatabaseUrl } from './helpers.js';
+
+/**
+ * The analytics gate on real Postgres (decided 2 Dec 2026; stress cases 13, 16, 17, 19, 20, 24 and 25 in
+ * docs/research/2026-12-04-measurement/stress-cases.md). PostHog is the fake transport; the database is real.
+ */
+
+let handle: DbHandle;
+let transport: FakeTransport;
+let lines: string[];
+
+beforeAll(async () => {
+  handle = await freshDb();
+});
+
+afterAll(async () => {
+  await handle.pool.end();
+});
+
+beforeEach(() => {
+  transport = fakeTransport();
+  lines = [];
+});
+
+async function newAccount(values: { analyticsOffAt?: Date | null } = {}): Promise<string> {
+  const [row] = await handle.db.insert(accounts).values(values).returning({ id: accounts.id });
+  return row!.id;
+}
+
+const at = new Date('2026-12-05T10:00:00.123Z');
+
+describe('the gate', () => {
+  it('sends an event for an account that shares, keyed by its id, with a fixed id and the row\'s time', async () => {
+    const accountId = await newAccount();
+    const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
+    const seed = 'a1b2c3d4-0000-4000-8000-000000000001';
+    analytics.sendEvent(handle.db, accountId, 'social_account_connected', { network: 'mastodon', reconnected: false }, { seed, at });
+    await analytics.shutdown();
+    expect(transport.events).toEqual([
+      { distinctId: accountId, event: 'social_account_connected', properties: { network: 'mastodon', reconnected: false }, uuid: eventId('social_account_connected', seed), timestamp: at },
+    ]);
+    expect(lines).toEqual([]);
+  });
+
+  it('sends nothing for an account that turned sharing off, or one that is gone', async () => {
+    const off = await newAccount({ analyticsOffAt: new Date() });
+    const analytics = createAnalytics({ transport });
+    analytics.sendEvent(handle.db, off, 'social_account_disconnected', { network: 'x' }, { seed: off, at });
+    analytics.setPerson(handle.db, off, { networks_connected: 1 });
+    analytics.sendEvent(handle.db, '00000000-0000-4000-8000-0000000000ff', 'social_account_disconnected', { network: 'x' }, { seed: off, at });
+    await analytics.shutdown();
+    expect(transport.events).toEqual([]);
+    expect(transport.persons).toEqual([]);
+  });
+
+  it('reads the account on every send, so turning sharing off stops the very next event', async () => {
+    const accountId = await newAccount();
+    const analytics = createAnalytics({ transport });
+    const send = (n: number) =>
+      analytics.sendEvent(handle.db, accountId, 'social_account_disconnected', { network: 'bluesky' }, { seed: `${accountId}:${n}`, at });
+    send(1);
+    await analytics.shutdown();
+    await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, accountId));
+    send(2);
+    await analytics.shutdown();
+    expect(transport.events.map((e) => e.uuid)).toEqual([eventId('social_account_disconnected', `${accountId}:1`)]);
+  });
+
+  it('sets person properties through the same gate', async () => {
+    const accountId = await newAccount();
+    const analytics = createAnalytics({ transport });
+    analytics.setPerson(handle.db, accountId, { signed_up_on: '2026-12-05', sign_in_method: 'email', networks_connected: 2 });
+    await analytics.shutdown();
+    expect(transport.persons).toEqual([{ distinctId: accountId, properties: { signed_up_on: '2026-12-05', sign_in_method: 'email', networks_connected: 2 } }]);
+  });
+});
+
+describe('never in the way', () => {
+  it('returns before the gate is read, and never throws when PostHog fails', async () => {
+    const accountId = await newAccount();
+    transport.failing = true;
+    const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
+    const started = performance.now();
+    for (let n = 0; n < 50; n += 1) {
+      expect(() =>
+        analytics.sendEvent(handle.db, accountId, 'social_account_disconnected', { network: 'x' }, { seed: `${n}`, at }),
+      ).not.toThrow();
+    }
+    // 50 sends queue without waiting on 50 database reads.
+    expect(performance.now() - started).toBeLessThan(50);
+    await analytics.shutdown();
+    expect(transport.events).toEqual([]);
+    expect(lines.join('\n')).toMatch(/\[analytics\] \d+ events not sent/);
+  });
+
+  it('stops waiting when PostHog hangs at shutdown', async () => {
+    const accountId = await newAccount();
+    transport.hanging = true;
+    const analytics = createAnalytics({ transport });
+    analytics.sendEvent(handle.db, accountId, 'social_account_disconnected', { network: 'x' }, { seed: accountId, at });
+    const started = performance.now();
+    await analytics.shutdown(300);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it('never throws when the database cannot be reached', async () => {
+    const closed = createDb(testDatabaseUrl(), 1, 'analytics-closed');
+    await closed.pool.end();
+    const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
+    expect(() =>
+      analytics.sendEvent(closed.db, '00000000-0000-4000-8000-000000000001', 'social_account_disconnected', { network: 'x' }, { seed: 's', at }),
+    ).not.toThrow();
+    await analytics.shutdown();
+    expect(transport.events).toEqual([]);
+    expect(lines.join('\n')).toContain('events not sent');
+  });
+});
+
+describe('migration 0017', () => {
+  const name = `builtiz_migration17_${Date.now()}`;
+  let url: string;
+  let folder: string;
+
+  beforeAll(async () => {
+    const admin = createDb(testDatabaseUrl(), 1, 'migration-test-admin');
+    await admin.pool.query(`create database ${name}`);
+    await admin.pool.end();
+    const target = new URL(testDatabaseUrl());
+    target.pathname = `/${name}`;
+    url = target.toString();
+    // The migrations as they stood before 0017.
+    folder = mkdtempSync(join(tmpdir(), 'builtiz-migrations-'));
+    cpSync(migrationsFolder, folder, { recursive: true });
+    const journalPath = join(folder, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: Array<{ idx: number }> };
+    journal.entries = journal.entries.filter((entry) => entry.idx < 17);
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const { db, pool } = createDb(url, 1, 'migration-test');
+    await migrate(db, { migrationsFolder: folder });
+    await pool.end();
+  });
+
+  afterAll(async () => {
+    rmSync(folder, { recursive: true, force: true });
+    const admin = createDb(testDatabaseUrl(), 1, 'migration-test-admin');
+    await admin.pool.query(`drop database if exists ${name} with (force)`);
+    await admin.pool.end();
+  });
+
+  it('turns sharing off for every account that exists, leaves it on for new ones, and marks old deletions done', async () => {
+    const { db, pool } = createDb(url, 1, 'migration-test');
+    try {
+      const [{ id: existing }] = (await pool.query(`insert into accounts default values returning id`)).rows;
+      const deletedAt = new Date('2026-11-30T08:00:00.000Z');
+      await pool.query(`insert into deleted_accounts (account_id, deleted_at) values ('00000000-0000-4000-8000-0000000000aa', $1)`, [deletedAt]);
+
+      await migrate(db, { migrationsFolder });
+
+      const [before] = await db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, existing));
+      expect(before!.offAt).toBeInstanceOf(Date);
+      const [fresh] = await db.insert(accounts).values({}).returning({ offAt: accounts.analyticsOffAt });
+      expect(fresh!.offAt).toBeNull();
+      const [gone] = await db.select().from(deletedAccounts);
+      expect(gone!.analyticsDeletedAt).toEqual(deletedAt);
+    } finally {
+      await pool.end();
+    }
+  });
+});

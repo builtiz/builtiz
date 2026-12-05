@@ -212,10 +212,10 @@ describe('delete-account', () => {
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(signOut.mock.calls[0]![0].networkAccountId).toBe(adaDid);
 
-    // The log holds the account's id and when, nothing else.
+    // The log holds the account's id and when, and when PostHog's copy went: nothing else.
     const log = await handle.pool.query('select * from deleted_accounts');
     expect(log.rows).toHaveLength(1);
-    expect(Object.keys(log.rows[0]).sort()).toEqual(['account_id', 'deleted_at']);
+    expect(Object.keys(log.rows[0]).sort()).toEqual(['account_id', 'analytics_deleted_at', 'deleted_at']);
     expect(log.rows[0].account_id).toBe(ada.accountId);
 
     // Ada's browser is signed out; Bo's still works, with Bo's post.
