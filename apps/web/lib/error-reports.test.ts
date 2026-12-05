@@ -181,6 +181,24 @@ describe('a message of several lines', () => {
     expect(scrubBrowserEvent(event, { originalException: new Error('outer', { cause }) })).toEqual({ exception: { values: [{ type: 'Error', value: '' }] } });
   });
 
+  it("is checked in an AggregateError's own errors, deep causes, and an error with no name", () => {
+    const frames = { frames: [{ filename: 'https://app.builtiz.com/_next/static/chunks/a.js', function: 'Alice', lineno: 1234 }] };
+    const event = (n: number) => ({ exception: { values: Array.from({ length: n }, () => ({ type: 'Error', value: '', stacktrace: frames })) } }) as unknown as ErrorEvent;
+    const wordy = new Error(`could not save\n  at Alice (call 555:1234)`);
+    const sentWithout = (thrown: unknown, n: number) => scrubBrowserEvent(event(n), { originalException: thrown }).exception!.values!.every((value) => value.stacktrace === undefined);
+    expect(sentWithout(new AggregateError([wordy], 'one line'), 2)).toBe(true);
+    let deep: Error = wordy;
+    for (let i = 0; i < 5; i += 1) deep = new Error(`level ${i}`, { cause: deep });
+    expect(sentWithout(deep, 6)).toBe(true);
+    const nameless = new Error(`at home with Alice (BlueDoor:12:34)`);
+    nameless.name = '';
+    expect(sentWithout(nameless, 1)).toBe(true);
+    // More errors listed than were checked: none get frames.
+    expect(sentWithout(new Error('one line'), 2)).toBe(true);
+    // The plain case keeps them.
+    expect(sentWithout(new Error('one line'), 1)).toBe(false);
+  });
+
   it('keeps no function name that is not code', () => {
     const event = { exception: { values: [{ type: 'Error', value: '', stacktrace: { frames: [{ filename: 'x', function: `Alice Smith told me ${CANARY}`, lineno: 1 }, { filename: 'x', function: 'Object.save', lineno: 2 }] } }] } } as unknown as ErrorEvent;
     expect(scrubBrowserEvent(event, { originalException: new Error('one line') }).exception!.values![0]!.stacktrace!.frames).toEqual([

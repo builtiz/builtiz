@@ -78,7 +78,8 @@ async function main(): Promise<void> {
   const isStopping = () => stopping;
 
   await queue.startPublishWorker(async ({ postId }, signal) => {
-    const result = await reportedJob('publish', () => publishPost(deps, postId, signal), isStopping);
+    // Only a publish the stop itself ended goes unreported; one that failed for its own reason meanwhile is reported.
+    const result = await reportedJob('publish', () => publishPost(deps, postId, signal), () => stopping && signal.aborted);
     if (result !== 'posted' && result !== 'skipped') console.log(`[worker] ${postId}: ${result}`);
   });
   await queue.startCheckWorker(async ({ postId }) => {

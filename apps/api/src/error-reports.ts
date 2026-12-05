@@ -33,7 +33,8 @@ export function errorReportsOn(): boolean {
 
 /**
  * Starts Sentry when `SENTRY_DSN` is set; does nothing otherwise. Call once, first thing in `main`.
- * A DSN Sentry cannot read stops the start, as any other bad setting does (Sentry itself would start and send nothing).
+ * A DSN Sentry cannot read leaves reports off and says so in the log (Sentry itself would start and send nothing);
+ * it never stops the start.
  */
 export async function startErrorReports(env: NodeJS.ProcessEnv, where: ErrorPlace['where']): Promise<void> {
   const dsn = env.SENTRY_DSN?.trim();
@@ -73,8 +74,10 @@ export async function startErrorReports(env: NodeJS.ProcessEnv, where: ErrorPlac
     beforeBreadcrumb: () => null,
   });
   if (!client?.getDsn()) {
+    // Reports are never a reason not to start (the worker would stop posting): off, and said once, loudly.
     await loaded.close(0).catch(() => undefined);
-    throw new Error('SENTRY_DSN is set but Sentry cannot read it. Check the value, or unset it.');
+    console.error('[errors] SENTRY_DSN is set but Sentry cannot read it, so no errors are reported. Check the value, or unset it.');
+    return;
   }
   sentry = loaded;
   console.log(`[errors] reporting errors from the ${where} to Sentry`);
@@ -128,6 +131,8 @@ export async function closeErrorReports(timeoutMs = 2_000): Promise<void> {
   const loaded = sentry;
   if (!loaded) return;
   sentry = undefined;
+  for (const [key, window] of recent) if (window.dropped) console.error(`[errors] ${key.trim()}: ${window.dropped} more not reported in the last minute`);
+  recent.clear();
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, timeoutMs);
@@ -158,18 +163,25 @@ export function scrubEvent(event: ErrorEvent, hint: EventHint): ErrorEvent {
   const chain = errorChain(hint.originalException);
   const values = event.exception?.values ?? [];
   const exceptionValues = values.map((value, index) => {
-    // Sentry lists the deepest cause first and the error thrown last, as `errorChain` does in reverse.
-    const original = values.length === chain.length ? chain[chain.length - 1 - index] : index === values.length - 1 ? chain[0] : undefined;
-    const code = codeOf(original);
-    // Frames are read again from the error's own stack, after its message: Sentry's parser also reads the message's
-    // lines, and a database error's message holds the row (a line of a post with " at " in it reads as a frame).
-    const frames = framesOf(original);
-    return {
-      type: original === undefined ? 'Error' : original instanceof Error ? typeOf(original) : 'NonError',
-      value: code ? `code ${code}` : '',
-      ...(value.mechanism ? { mechanism: { type: String(value.mechanism.type).slice(0, 80), handled: value.mechanism.handled ?? true } } : {}),
-      ...(frames ? { stacktrace: { frames } } : {}),
-    };
+    const mechanism = value.mechanism ? { mechanism: { type: String(value.mechanism.type).slice(0, 80), handled: value.mechanism.handled ?? true } } : {};
+    try {
+      // Sentry lists the deepest cause first and the error thrown last, as `errorChain` does in reverse. When the two
+      // differ (an AggregateError's own errors), only the thrown error is paired; the rest go as bare `Error`.
+      const original = values.length === chain.length ? chain[chain.length - 1 - index] : index === values.length - 1 ? chain[0] : undefined;
+      const code = codeOf(original) ?? firstChildCode(original);
+      // Frames are read again from the error's own stack, after its message: Sentry's parser also reads the message's
+      // lines, and a database error's message holds the row (a line of a post with " at " in it reads as a frame).
+      const frames = framesOf(original);
+      return {
+        type: original === undefined ? 'Error' : original instanceof Error ? typeOf(original) : 'NonError',
+        value: code ? `code ${code}` : '',
+        ...mechanism,
+        ...(frames ? { stacktrace: { frames } } : {}),
+      };
+    } catch {
+      // An error whose own fields throw when read: its kind is unknown, and nothing of it is sent.
+      return { type: 'Error', value: '', ...mechanism };
+    }
   });
   const tags: Record<string, string> = {};
   for (const [name, pattern] of Object.entries(TAG_VALUE)) {
@@ -193,8 +205,12 @@ export function scrubEvent(event: ErrorEvent, hint: EventHint): ErrorEvent {
 
 /** One line of V8's stack: `    at fn (file:line:col)` or `    at file:line:col`. */
 const FRAME_LINE = /^ {4}at (?:(.+) \((.+):(\d+):(\d+)\)|(.+):(\d+):(\d+))$/;
-/** A file of the code: a path, a `file://` address or one of Node's own. */
+/** A file of the code: one of Node's own, or a file under the folder that holds the code (as a path or a `file://` address). */
 const FILE = /^(?:node:[\w/.-]{1,200}|file:\/\/\/[\w@.+/-]{1,300}|\/[\w@.+/-]{1,300})$/;
+const CODE_ROOT = new URL('../../../', import.meta.url).pathname;
+const ownFile = (file: string) => file.startsWith('node:') || file.startsWith(CODE_ROOT) || file.startsWith(`file://${CODE_ROOT}`);
+/** What comes before an error's message on its stack's first line: `Error: `, `DrizzleQueryError: `, `TypeError [ERR_X]: `. */
+const HEADER = /^[\w$.]{0,80}(?: \[[A-Z][A-Z0-9_]{1,59}\])?(?:: )?$/;
 /** A function's name as V8 writes it (`publishPost`, `async Promise.all`, `Object.<anonymous>`, `new Pool`). */
 const FUNCTION = /^(?:async |new )?[\w$.<>[\]]{1,200}$/;
 
@@ -203,20 +219,31 @@ const FUNCTION = /^(?:async |new )?[\w$.<>[\]]{1,200}$/;
  * lists them. None when the stack does not start as expected: no frame is better than a frame made of words.
  */
 export function framesOf(error: unknown): StackFrame[] | undefined {
-  if (!(error instanceof Error) || typeof error.stack !== 'string') return undefined;
+  if (!(error instanceof Error)) return undefined;
   const { stack, message } = error;
+  if (typeof stack !== 'string' || typeof message !== 'string') return undefined;
   let rest: string;
   if (message) {
     const at = stack.indexOf(message);
-    if (at < 0 || !/^[\w$.]{0,80}(?:: )?$/.test(stack.slice(0, at))) return undefined;
+    if (at < 0 || !HEADER.test(stack.slice(0, at))) return undefined;
     rest = stack.slice(at + message.length);
-  } else rest = stack.slice(stack.indexOf('\n') + 1 || stack.length);
+    // The message must end its line: a stack written for a longer message holds words past it.
+    if (rest !== '' && !rest.startsWith('\n')) return undefined;
+  } else {
+    const first = stack.indexOf('\n');
+    if (!HEADER.test(first < 0 ? stack : stack.slice(0, first))) return undefined;
+    rest = first < 0 ? '' : stack.slice(first);
+  }
+  const lines = rest.split('\n').filter((line) => line !== '');
+  // Every line after the message must be a frame; anything else (another error's stack added on, a message changed
+  // after the stack was read) means the stack is not this error's alone.
+  if (!lines.every((line) => line.startsWith('    at '))) return undefined;
   const frames: StackFrame[] = [];
-  for (const line of rest.split('\n')) {
+  for (const line of lines) {
     const match = FRAME_LINE.exec(line);
     if (!match) continue;
     const [, name, file = match[5], lineno = match[6], colno = match[7]] = match;
-    if (!file || !FILE.test(file)) continue;
+    if (!file || !FILE.test(file) || !ownFile(file)) continue;
     const frame: StackFrame = { filename: file, lineno: Number(lineno), colno: Number(colno), in_app: !file.startsWith('node:') && !file.includes('/node_modules/') };
     if (name && FUNCTION.test(name)) frame.function = name;
     frames.push(frame);
@@ -233,6 +260,16 @@ function errorChain(error: unknown): unknown[] {
     if (!(at instanceof Error)) break;
   }
   return chain;
+}
+
+/** The first code among an AggregateError's own errors (a connection tried on several addresses), if any. */
+function firstChildCode(error: unknown): string | undefined {
+  if (!(error instanceof AggregateError) || !Array.isArray(error.errors)) return undefined;
+  for (const child of error.errors.slice(0, 10)) {
+    const code = codeOf(child);
+    if (code) return code;
+  }
+  return undefined;
 }
 
 /** An error's own code when it has the form of a Postgres or system code; never its message. */

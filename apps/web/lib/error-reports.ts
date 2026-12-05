@@ -131,12 +131,13 @@ const TAG_VALUE: Record<string, RegExp> = {
  */
 export function scrubBrowserEvent(event: ErrorEvent, hint: EventHint): ErrorEvent {
   const thrown = hint.originalException;
-  // A message of more than one line can be read as frames by Sentry's parser (Chrome puts the message in the stack):
-  // such an error is sent with no frames.
-  let wordy = false;
-  for (let at: unknown = thrown, depth = 0; at instanceof Error && depth < 5; at = at.cause, depth += 1) wordy ||= /[\n\r]/.test(at.message);
+  // Frames only when every error Sentry lists was checked: a message of more than one line, or a stack that starts
+  // with the message itself (no name), can be read as frames by Sentry's parser (Chrome puts the message in the
+  // stack). Sentry lists the error, its causes and an AggregateError's own errors; any it lists that were not checked,
+  // or any that fails, and the whole report goes with no frames.
+  const framed = (event.exception?.values?.length ?? 0) <= checkedErrors(thrown);
   const values = (event.exception?.values ?? []).map((value, index, all) => {
-    const frames = wordy ? undefined : value.stacktrace?.frames?.map(scrubFrame);
+    const frames = framed ? value.stacktrace?.frames?.map(scrubFrame) : undefined;
     const nonError = index === all.length - 1 && thrown !== undefined && !(thrown instanceof Error);
     return {
       type: nonError ? 'NonError' : TYPE_NAME.test(value.type ?? '') ? value.type : 'Error',
@@ -162,6 +163,28 @@ export function scrubBrowserEvent(event: ErrorEvent, hint: EventHint): ErrorEven
   if (Object.keys(tags).length > 0) scrubbed.tags = tags;
   delete scrubbed.type;
   return scrubbed;
+}
+
+/**
+ * How many errors in this error, its causes and an AggregateError's own errors have a one-line message and a name.
+ * 0 when any of them does not: then no frame is sent.
+ */
+function checkedErrors(thrown: unknown): number {
+  const queue: unknown[] = [thrown];
+  let count = 0;
+  try {
+    while (queue.length > 0 && count < 20) {
+      const at = queue.shift() as { name?: unknown; message?: unknown; cause?: unknown; errors?: unknown } | null;
+      if (!at || typeof at !== 'object') return 0;
+      if (typeof at.message !== 'string' || /[\n\r]/.test(at.message) || typeof at.name !== 'string' || at.name === '') return 0;
+      count += 1;
+      if (at.cause !== undefined) queue.push(at.cause);
+      if (Array.isArray(at.errors)) queue.push(...at.errors);
+    }
+    return queue.length > 0 ? 0 : count;
+  } catch {
+    return 0;
+  }
 }
 
 function scrubFrame(frame: StackFrame): StackFrame {

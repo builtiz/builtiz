@@ -212,6 +212,8 @@ describe('the allowlist', () => {
     } as unknown as ErrorEvent;
     const scrubbed = scrubEvent(event, { originalException: error });
     expect(JSON.stringify(scrubbed)).not.toContain(CANARY);
+    // The thrown error's frames are this test's own, newest last.
+    expect(scrubbed.exception!.values![1]!.stacktrace!.frames!.at(-1)!.filename).toMatch(/error-reports\.test\.ts$/);
     expect(scrubbed).toEqual({
       event_id: 'abc',
       timestamp: 1,
@@ -223,7 +225,7 @@ describe('the allowlist', () => {
       exception: {
         values: [
           { type: 'Error', value: 'code 23505' },
-          { type: 'Error', value: '', mechanism: { type: 'generic', handled: true }, stacktrace: { frames: framesOf(error) } },
+          { type: 'Error', value: '', mechanism: { type: 'generic', handled: true }, stacktrace: { frames: expect.any(Array) } },
         ],
       },
     });
@@ -243,9 +245,46 @@ describe('the allowlist', () => {
     expect(framesOf(odd)).toBeUndefined();
   });
 
-  it('refuses to start with a DSN Sentry cannot read', async () => {
+  it('gives no frames when the stack holds more than this error: a message changed after it was read, or a cause added on', () => {
+    // Cut inside a line. (Cut exactly at a line's end, with every line after it shaped as a frame of this code, it
+    // cannot be told from a real stack: a known limit, reached by no library Builtiz uses.)
+    const shortened = new Error(`first line at ${CANARY}\n    at ${CANARY} (${process.cwd()}/${CANARY}.js:555:1234)`);
+    void shortened.stack;
+    shortened.message = 'first line';
+    expect(framesOf(shortened)).toBeUndefined();
+    const emptied = new Error(`    at ${CANARY} (${process.cwd()}/x.js:1:2)`);
+    void emptied.stack;
+    emptied.message = '';
+    expect(framesOf(emptied)).toBeUndefined();
+    const outer = new Error('outer');
+    outer.stack += `\nCaused by: ${new Error(`inner\n    at ${CANARY} (${process.cwd()}/x.js:1:2)`).stack}`;
+    expect(framesOf(outer)).toBeUndefined();
+    // A frame outside the code's own folder (a made-up path in the words) is never kept.
+    const odd = new Error('one line');
+    odd.stack = `Error: one line\n    at ${CANARY} (/elsewhere/${CANARY}.js:1:2)`;
+    expect(framesOf(odd)).toBeUndefined();
+  });
+
+  it("keeps the frames of Node's own coded errors, and an AggregateError's first code", () => {
+    // Node writes its coded errors' first line as `RangeError [ERR_OUT_OF_RANGE]: …` (the test runner rewrites it, so set here).
+    const coded = Object.assign(new RangeError('The value of "size" is out of range.'), { code: 'ERR_OUT_OF_RANGE' });
+    coded.stack = coded.stack!.replace(/^RangeError: /, 'RangeError [ERR_OUT_OF_RANGE]: ');
+    expect(framesOf(coded)?.length).toBeGreaterThan(0);
+    const both = new AggregateError([Object.assign(new Error('a'), { code: 'ECONNREFUSED' })], CANARY);
+    const event = { exception: { values: [{ type: 'AggregateError', value: CANARY }] } } as unknown as ErrorEvent;
+    expect(scrubEvent(event, { originalException: both }).exception!.values![0]!.value).toBe('code ECONNREFUSED');
+  });
+
+  it('sends nothing of an error whose fields throw when read', () => {
+    const hostile = new Error('x');
+    Object.defineProperty(hostile, 'stack', { get: () => { throw new Error(CANARY); } });
+    const event = { exception: { values: [{ type: 'Error', value: CANARY }] } } as unknown as ErrorEvent;
+    expect(scrubEvent(event, { originalException: hostile }).exception).toEqual({ values: [{ type: 'Error', value: '' }] });
+  });
+
+  it('stays off, and says so, with a DSN Sentry cannot read: reports never stop the start', async () => {
     await closeErrorReports();
-    await expect(startErrorReports({ SENTRY_DSN: 'not-a-dsn' }, 'api')).rejects.toThrow('cannot read');
+    await startErrorReports({ SENTRY_DSN: 'not-a-dsn' }, 'worker');
     expect(errorReportsOn()).toBe(false);
   });
 
