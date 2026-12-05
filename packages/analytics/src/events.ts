@@ -1,6 +1,6 @@
 import { PROBLEMS } from '@builtiz/connectors';
 import { CONNECT_PROBLEMS } from '@builtiz/contracts';
-import { SOCIAL_NETWORKS } from '@builtiz/db';
+import { ASSISTANT_ACTION_OUTCOMES, SOCIAL_NETWORKS } from '@builtiz/db';
 import { z } from 'zod';
 
 /**
@@ -34,6 +34,40 @@ export type LeadTime = (typeof LEAD_TIMES)[number];
 export const DELAYS = ['under_1m', '1m_to_5m', '5m_to_30m', 'over_30m'] as const;
 export type Delay = (typeof DELAYS)[number];
 
+/**
+ * Which AI assistant, as far as its name tells (`assistantKind`). The name itself is the assistant's own text and
+ * is never sent.
+ */
+export const ASSISTANT_KINDS = ['claude', 'claude_code', 'codex', 'grok_build', 'vscode', 'antigravity', 'cli', 'other'] as const;
+export type AssistantKind = (typeof ASSISTANT_KINDS)[number];
+
+/** The tools a connected assistant calls on an account (`apps/api/src/assistant-tools.ts`; a test there checks they agree). */
+export const ASSISTANT_TOOLS = [
+  'list_social_accounts',
+  'list_drafts',
+  'get_draft',
+  'create_draft',
+  'update_draft',
+  'list_posts',
+  'get_post',
+  'schedule_post',
+  'post_now',
+  'unschedule_post',
+  'get_approve_link',
+] as const;
+export type AssistantTool = (typeof ASSISTANT_TOOLS)[number];
+
+/**
+ * What a tool call did: `read`, what the assistant's record says it did (`assistant_actions.outcome`), or `failed`
+ * when Builtiz could not answer (a database that did not answer), apart from a refusal.
+ */
+export const TOOL_OUTCOMES = ['read', ...ASSISTANT_ACTION_OUTCOMES, 'failed'] as const;
+export type ToolOutcome = (typeof TOOL_OUTCOMES)[number];
+
+/** How long a tool call took. */
+export const DURATIONS = ['under_1s', '1s_to_5s', 'over_5s'] as const;
+export type Duration = (typeof DURATIONS)[number];
+
 const id = z.uuid();
 const problem = z.enum(PROBLEMS);
 
@@ -61,6 +95,15 @@ export const EVENTS = {
   post_failed: z.strictObject({ post_id: id, network, reason: problem, retryable: z.boolean() }),
   post_unconfirmed: z.strictObject({ post_id: id, network }),
   post_on_hold: z.strictObject({ post_id: id, network, reason: problem }),
+  assistant_connected: z.strictObject({ assistant: z.enum(ASSISTANT_KINDS), can_post: z.boolean() }),
+  assistant_disconnected: z.strictObject({ assistant: z.enum(ASSISTANT_KINDS) }),
+  assistant_tool_called: z.strictObject({
+    assistant: z.enum(ASSISTANT_KINDS),
+    tool: z.enum(ASSISTANT_TOOLS),
+    outcome: z.enum(TOOL_OUTCOMES),
+    duration: z.enum(DURATIONS),
+  }),
+  assistant_drafts_approved: z.strictObject({ count: z.int().min(1).max(10_000) }),
 } as const;
 
 export type EventName = keyof typeof EVENTS;
@@ -98,4 +141,27 @@ export function delayOf(publishAt: Date, postedAt: Date): Delay {
   if (ms < 5 * MINUTE) return '1m_to_5m';
   if (ms < 30 * MINUTE) return '5m_to_30m';
   return 'over_30m';
+}
+
+/** The duration's bucket. */
+export function durationOf(ms: number): Duration {
+  if (ms < 1_000) return 'under_1s';
+  if (ms < 5_000) return '1s_to_5s';
+  return 'over_5s';
+}
+
+/**
+ * Which assistant a name stands for. The name is the assistant's own (from its sign-in app's description), so only
+ * the kind it matches leaves Builtiz; anything else is `other`.
+ */
+export function assistantKind(name: string): AssistantKind {
+  const n = name.toLowerCase();
+  if (/claude\s*code/.test(n)) return 'claude_code';
+  if (/claude/.test(n)) return 'claude';
+  if (/codex/.test(n)) return 'codex';
+  if (/grok/.test(n)) return 'grok_build';
+  if (/visual studio code|vs\s*code|vscode/.test(n)) return 'vscode';
+  if (/antigravity/.test(n)) return 'antigravity';
+  // `cli` waits for Builtiz's command-line tool, which will be known by its sign-in app, not its name.
+  return 'other';
 }

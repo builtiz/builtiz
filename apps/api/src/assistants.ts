@@ -1,3 +1,4 @@
+import { reportAssistantConnected, reportAssistantsDisconnected } from './analytics-events.js';
 import { assistantPostsToday } from './assistant-posting.js';
 import {
   accounts,
@@ -251,7 +252,7 @@ export async function allowAssistant(
   input: { accountId: string; userId: string; client: AssistantClient; canPost: boolean; socialAccountIds: string[]; assistantPostEmails?: boolean },
 ): Promise<{ assistant: AssistantView; isNew: boolean; widened: boolean } | AllowRefusal> {
   const wanted = [...new Set(input.socialAccountIds)];
-  return inTransaction(db, async ({ db: tx }) => {
+  const result = await inTransaction(db, async ({ db: tx }): Promise<{ assistant: AssistantView; isNew: boolean; widened: boolean } | AllowRefusal> => {
     if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
     // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
@@ -280,6 +281,8 @@ export async function allowAssistant(
     const [view] = await listAssistants(tx as unknown as Database, input.accountId, id);
     return { assistant: view!, isNew: !live, widened };
   });
+  if (typeof result === 'object' && result.isNew) reportAssistantConnected(db, input.accountId, { id: result.assistant.id, name: input.client.name, canPost: input.canPost });
+  return result;
 }
 
 /** Whether every id is one of the account's social accounts that is connected or waiting to be reconnected. */
@@ -371,16 +374,19 @@ export async function changeAssistant(
  */
 export async function disconnectAssistant(db: Database, accountId: string, id: string): Promise<boolean> {
   if (!UUID.test(id)) return false;
-  return inTransaction(db, async ({ db: tx }) => {
-    const [gone] = await tx
+  const gone = await inTransaction(db, async ({ db: tx }) => {
+    const [row] = await tx
       .update(assistants)
       .set({ disconnectedAt: sql`now()` })
       .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)))
-      .returning({ clientId: assistants.clientId });
-    if (!gone) return false;
-    await forgetSignIn(tx as unknown as Database, accountId, gone.clientId);
-    return true;
+      .returning({ id: assistants.id, clientId: assistants.clientId, name: assistants.name, disconnectedAt: assistants.disconnectedAt });
+    if (!row) return undefined;
+    await forgetSignIn(tx as unknown as Database, accountId, row.clientId);
+    return row;
   });
+  if (!gone) return false;
+  reportAssistantsDisconnected(db, accountId, [gone]);
+  return true;
 }
 
 /**
@@ -389,20 +395,23 @@ export async function disconnectAssistant(db: Database, accountId: string, id: s
  * Answers how many were connected.
  */
 export async function disconnectEveryAssistant(db: Database, userId: string): Promise<number> {
-  return inTransaction(db, async ({ db: tx }) => {
+  const done = await inTransaction(db, async ({ db: tx }) => {
     const [membership] = await tx.select({ accountId: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
-    if (!membership) return 0;
+    if (!membership) return undefined;
     const gone = await tx
       .update(assistants)
       .set({ disconnectedAt: sql`now()` })
       .where(and(eq(assistants.accountId, membership.accountId), isNull(assistants.disconnectedAt)))
-      .returning({ clientId: assistants.clientId });
+      .returning({ id: assistants.id, clientId: assistants.clientId, name: assistants.name, disconnectedAt: assistants.disconnectedAt });
     for (const { clientId } of gone) await forgetSignIn(tx as unknown as Database, membership.accountId, clientId);
     // An app the person allowed whose row was already gone still holds the library's tokens: those end too.
     await tx.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(and(eq(authOauthRefreshTokens.userId, userId), isNull(authOauthRefreshTokens.revoked)));
     await tx.delete(authOauthConsents).where(eq(authOauthConsents.userId, userId));
-    return gone.length;
+    return { accountId: membership.accountId, gone };
   });
+  if (!done) return 0;
+  reportAssistantsDisconnected(db, done.accountId, done.gone);
+  return done.gone.length;
 }
 
 /**
