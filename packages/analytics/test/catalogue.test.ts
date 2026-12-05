@@ -139,6 +139,8 @@ describe('a refused event', () => {
 
 describe('the PostHog transport', () => {
   type Sent = { url: string; body: Record<string, unknown> };
+  // The stub answers `{}`, which PostHog's library reads as an unparseable answer and reports as lost; no test here
+  // relies on "nothing lost" from it.
   const stubFetch = (sent: Sent[], hang = false) =>
     (async (url: string, options: { body?: unknown; headers?: Record<string, string> }) => {
       if (hang) return new Promise(() => {});

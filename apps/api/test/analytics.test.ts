@@ -154,7 +154,6 @@ describe('never in the way', () => {
     const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
     await analytics.shutdown();
     analytics.sendEvent(handle.db, accountId, 'social_account_disconnected', { network: 'x' }, { seed: accountId, at });
-    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(transport.events).toEqual([]);
     expect(lines.join('\n')).toContain('after shutdown');
   });

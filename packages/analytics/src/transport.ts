@@ -47,7 +47,8 @@ export function posthogTransport(key: string, options: { fetch?: PostHogOptions[
     setPerson: (distinctId, properties) => client.setPersonProperties({ distinctId, properties }),
     shutdown: (limitMs) => client.shutdown(limitMs),
   };
-  // The library's error names the events it lost by id; only how many, and the error's kind, are kept.
+  // The library's error names the events it lost by id; only how many, and the error's kind, are kept. A lower bound:
+  // for events dropped from a full queue the library lists only a sample.
   client.on('error', (error: unknown) => {
     const lost = error as { name?: unknown; drops?: unknown[]; retryExhausted?: unknown[] };
     const count = (Array.isArray(lost.drops) ? lost.drops.length : 0) + (Array.isArray(lost.retryExhausted) ? lost.retryExhausted.length : 0);

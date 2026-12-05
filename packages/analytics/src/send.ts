@@ -63,6 +63,8 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
   if (!transport) return off;
 
   const pending = new Set<Promise<void>>();
+  /** Gates still waiting when shutdown gave up: already counted, so a late answer is not counted again. */
+  const abandoned = new Set<Promise<void>>();
   let closed = false;
   let notSent = 0;
   let lastKind = '';
@@ -83,14 +85,19 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
   const afterGate = (db: Database, accountId: string, what: string, work: () => void): void => {
     if (closed) return countNotSent(`${what}: after shutdown`);
     if (pending.size >= MAX_PENDING) return countNotSent(`${what}: too many waiting`);
-    const run = (async () => {
+    // Read only after the first await below, by which time it is set.
+    let run!: Promise<void>;
+    run = (async () => {
       try {
         const [row] = await db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, accountId)).limit(1);
         if (!row || row.offAt !== null) return;
-        if (closed) return countNotSent(`${what}: after shutdown`);
+        if (closed) {
+          if (!abandoned.has(run)) countNotSent(`${what}: after shutdown`);
+          return;
+        }
         work();
       } catch (error) {
-        countNotSent(`${what}: ${error instanceof Error ? error.name : 'unknown'}`);
+        if (!abandoned.has(run)) countNotSent(`${what}: ${error instanceof Error ? error.name : 'unknown'}`);
       }
     })();
     pending.add(run);
@@ -138,6 +145,8 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
       const left = () => Math.max(0, deadline - Date.now());
       await Promise.race([Promise.allSettled([...pending]), sleep(left())]);
       closed = true;
+      // An upper bound: a gate still waiting might have found sharing off and sent nothing anyway.
+      for (const run of pending) abandoned.add(run);
       if (pending.size > 0) countNotSent('gate: still waiting at shutdown', pending.size);
       try {
         await Promise.race([transport.shutdown(left()), sleep(left())]);
@@ -167,6 +176,10 @@ export function analyticsFromEnv(env: NodeJS.ProcessEnv = process.env, log?: (li
   return createAnalytics({ transport: posthogTransport(key), ...(log ? { log } : {}) });
 }
 
+/**
+ * Unref'd, so a wait here never keeps a stopping process alive on its own. A real stuck socket (Postgres, PostHog)
+ * keeps it alive until the limit; with nothing else pending, Node may exit before `shutdown()` returns.
+ */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms).unref());
 }
