@@ -104,6 +104,7 @@ Every message about a post uses one of these, word for word:
 | Delete key, Disconnect | End a key, end an assistant's access | revoke |
 | Sign in, Sign out | The verbs. "Sign-in" is the noun | log in, log out |
 | Confirm your email | Show that the address works | verify |
+| Share how I use Builtiz, count | Builtiz counting what an account does (connecting, scheduling, posting), never what it writes; the setting in Settings > Privacy | analytics, tracking, telemetry, usage data |
 
 ## Where a technical word may appear
 

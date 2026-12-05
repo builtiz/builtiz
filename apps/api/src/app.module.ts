@@ -26,7 +26,9 @@ import { SavedChoicesController } from './saved-choices.controller.js';
 import { SocialAccountsController } from './social-accounts.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
 import type { Mailer } from './sign-in/mailer.js';
-import { DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
+import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
+import { AnalyticsController } from './analytics.controller.js';
+import type { SwitchDeps } from './analytics-switch.js';
 
 export interface AppDeps {
   db: Database;
@@ -39,6 +41,8 @@ export interface AppDeps {
   mailer: Mailer;
   /** The networks a social account can be on, and the keys that encrypt their stored sign-ins. */
   networks: Networks;
+  /** "Share how I use Builtiz": how a turned-off account's data is deleted at PostHog. None: nothing is deleted there. */
+  analytics?: SwitchDeps;
   /** Tests: smaller limits on calls to the MCP server. */
   mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number };
 }
@@ -48,7 +52,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController, UndoLinksController],
+      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController, UndoLinksController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },
@@ -56,6 +60,7 @@ export class AppModule {
         { provide: SIGN_IN_CONFIG, useValue: deps.signInConfig },
         { provide: MAILER, useValue: deps.mailer },
         { provide: NETWORKS, useValue: deps.networks },
+        { provide: ANALYTICS_SWITCH, useValue: deps.analytics ?? { deleter: { kind: 'off' } } },
       ],
     };
   }

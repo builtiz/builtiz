@@ -42,8 +42,10 @@ What it prints, and what to do:
 | `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
 | `… has more than one person.` | Another person shares the account (not possible today: one person per account) | Nothing was deleted. Decide with the founder |
 | `More than one person signs in with this address…` | Two people's addresses differ only in capitals | Nothing was deleted. Find the right one with the founder |
-| `PostHog: deleted for 1 of 1 accounts, after waiting 60 seconds…` | PostHog accepted the deletion | Run `--analytics --confirm` the next day |
-| `PostHog: would ask about N deleted accounts it has not accepted, and again about M…` | The `--analytics` dry run | Add `--confirm` |
+| `PostHog: deleted for 1 of 1 deleted accounts, after waiting 60 seconds…` | PostHog accepted the deletion | Run `--analytics --confirm` the next day |
+| `PostHog: deleted for N of M accounts that turned sharing off this week.` | `--analytics` also asked about accounts that turned off "Share how I use Builtiz" in Settings | Nothing more. In the week after migration 0018 every account made before it is listed too: it was turned off then, and nothing was ever sent for it |
+| `PostHog: no account waits for it.` | Nothing to ask | Nothing more |
+| `PostHog: would ask about N deleted accounts it has not accepted, again about M…, and about K accounts that turned sharing off this week.` | The `--analytics` dry run | Add `--confirm` |
 | `PostHog: not deleted for N (<reason>)` (exit code 1) | The account is deleted here, but PostHog did not accept, or did not answer; `deleted again meanwhile` means a restore and `--again` deleted it again while it waited | Run `--analytics --confirm` later (below) until it says deleted |
 | `PostHog: not set up here (no POSTHOG_KEY)…` | This shell does not send analytics (a self-hosted copy, or the wrong shell) | On the hosted copy, run `--analytics --confirm` on the API's host |
 | `POSTHOG_KEY is set here, but POSTHOG_PERSONAL_API_KEY … is not` | The shell has the key that sends events, not the one that deletes them | Nothing was deleted. Run it on the API's host, where both are set |
@@ -68,7 +70,7 @@ node apps/api/dist/delete-account-command.js --analytics            # how many d
 node apps/api/dist/delete-account-command.js --analytics --confirm  # ask PostHog again for all of them
 ```
 
-It asks again for every deleted account whose `analytics_deleted_at` is empty, and for every one PostHog accepted within the last 7 days (an event can reach PostHog after its yes), at most 1,000 in one call. It exits 1 while any is still refused. Asking twice does no harm. Run it the day after each deletion, and whenever a deletion printed `PostHog: not deleted`.
+It asks again for every deleted account whose `analytics_deleted_at` is empty, for every one PostHog accepted within the last 7 days (an event can reach PostHog after its yes), and for every account that turned "Share how I use Builtiz" off in the last 7 days and is still off (the API deletes those itself, a minute after the switch and again in its hourly sweep for 3 hours; this covers an API that was down longer), at most 1,000 in one call. It exits 1 while any is still refused. Asking twice does no harm. Run it the day after each deletion, and whenever a deletion printed `PostHog: not deleted`.
 
 ## After a restore from a backup
 

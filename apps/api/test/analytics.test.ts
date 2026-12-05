@@ -233,3 +233,55 @@ describe('migration 0017', () => {
     }
   });
 });
+
+describe('migration 0018', () => {
+  const name = `builtiz_migration18_${Date.now()}`;
+  let url: string;
+  let folder: string;
+
+  beforeAll(async () => {
+    const admin = createDb(testDatabaseUrl(), 1, 'migration-test-admin');
+    await admin.pool.query(`create database ${name}`);
+    await admin.pool.end();
+    const target = new URL(testDatabaseUrl());
+    target.pathname = `/${name}`;
+    url = target.toString();
+    // The migrations as they stood before 0018.
+    folder = mkdtempSync(join(tmpdir(), 'builtiz-migrations-'));
+    cpSync(migrationsFolder, folder, { recursive: true });
+    const journalPath = join(folder, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: Array<{ idx: number }> };
+    journal.entries = journal.entries.filter((entry) => entry.idx < 18);
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const { db, pool } = createDb(url, 1, 'migration-test');
+    await migrate(db, { migrationsFolder: folder });
+    await pool.end();
+  });
+
+  afterAll(async () => {
+    rmSync(folder, { recursive: true, force: true });
+    const admin = createDb(testDatabaseUrl(), 1, 'migration-test-admin');
+    await admin.pool.query(`drop database if exists ${name} with (force)`);
+    await admin.pool.end();
+  });
+
+  it('turns sharing off for accounts made since 0017, keeps an earlier choice, and leaves it on for new ones', async () => {
+    const { db, pool } = createDb(url, 1, 'migration-test');
+    try {
+      const [{ id: since }] = (await pool.query(`insert into accounts default values returning id`)).rows;
+      const offAt = new Date('2026-12-05T09:00:00.000Z');
+      const [{ id: chose }] = (await pool.query(`insert into accounts (analytics_off_at) values ($1) returning id`, [offAt])).rows;
+
+      await migrate(db, { migrationsFolder });
+
+      const [made] = await db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, since));
+      expect(made!.offAt).toBeInstanceOf(Date);
+      const [kept] = await db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, chose));
+      expect(kept!.offAt).toEqual(offAt);
+      const [fresh] = await db.insert(accounts).values({}).returning({ offAt: accounts.analyticsOffAt });
+      expect(fresh!.offAt).toBeNull();
+    } finally {
+      await pool.end();
+    }
+  });
+});

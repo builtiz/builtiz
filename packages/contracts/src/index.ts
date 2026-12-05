@@ -512,6 +512,18 @@ export function isAccountSettings(value: unknown): value is AccountSettings {
   return isRecord(value) && (value.timeZone === null || isText(value.timeZone)) && typeof value.assistantPostEmails === 'boolean';
 }
 
+/** "Share how I use Builtiz", as `GET` and `PATCH /api/analytics` answer it. */
+export interface AnalyticsSharing {
+  /** True while Builtiz may count what the account does (`accounts.analytics_off_at` empty). */
+  on: boolean;
+  /** True when this copy counts at all (`POSTHOG_KEY` is set). Settings shows the switch only then. */
+  available: boolean;
+}
+
+export function isAnalyticsSharing(value: unknown): value is AnalyticsSharing {
+  return isRecord(value) && typeof value.on === 'boolean' && typeof value.available === 'boolean';
+}
+
 /** The networks a person can sign in with. X is `twitter`, the sign-in library's name for it. */
 export const SIGN_IN_NETWORKS = ['google', 'github', 'microsoft', 'twitter', 'linkedin'] as const;
 export type SignInNetwork = (typeof SIGN_IN_NETWORKS)[number];

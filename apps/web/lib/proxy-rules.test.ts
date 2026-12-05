@@ -184,6 +184,14 @@ describe('what the proxy passes on', () => {
     expect(forwarded('PATCH', 'account/other')).toBe('refused 404');
   });
 
+  it('passes on Settings > Privacy as GET and PATCH only', () => {
+    expect(forwarded('GET', 'analytics')).toBe('/api/analytics');
+    expect(forwarded('PATCH', 'analytics')).toBe('/api/analytics');
+    expect(forwarded('POST', 'analytics')).toBe('refused 404');
+    expect(forwarded('PATCH', 'analytics/other')).toBe('refused 404');
+    expect(forwarded('PATCH', 'analytics', { clientHeader: null })).toBe('refused 403');
+  });
+
   it('refuses a change to posts or the account without the page header or as a form', () => {
     expect(forwarded('POST', `posts/${ID}/cancel`, { clientHeader: null })).toBe('refused 403');
     expect(forwarded('PATCH', 'account', { clientHeader: null })).toBe('refused 403');

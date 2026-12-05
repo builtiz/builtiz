@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { A, H3, LegalPage, LegalTable, List, P, type LegalSection } from '@/components/site/legal-page';
-import { CONTACT_EMAIL, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
+import { CONTACT_EMAIL, COUNTING_LINES, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
 import { BUILT_NOT_OPEN } from '@/lib/site-demo';
 import { pageMetadata } from '@/lib/site-seo';
 
@@ -74,7 +74,7 @@ export default function PrivacyPage() {
             <li>A record of each change it made: what it did, to which draft, and when.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
-          <P>Builtiz uses what an assistant sends only to do what it asks. It never sends it to the service that counts visits.</P>
+          <P>Builtiz uses what an assistant sends only to do what it asks. It never sends those words to PostHog. PostHog gets only what “How you use the app” lists.</P>
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
 
@@ -153,6 +153,36 @@ export default function PrivacyPage() {
             pages send PostHog nothing.
           </P>
 
+          <H3>How you use the app</H3>
+          <P>
+            Builtiz can count what you do in the app with PostHog, in the European Union. Until Builtiz starts counting, it sends PostHog nothing
+            about the app.
+          </P>
+          <P>Once Builtiz starts counting, it sends PostHog only these details:</P>
+          <List>
+            <li>What you did, such as connecting a social account, scheduling a post, or a post that posted or failed.</li>
+            <li>Whether you or an AI assistant made a post, whether it was Post now, and how many tries it took.</li>
+            <li>Whether a connection was a reconnect, and whether a failed post can be tried again as it is.</li>
+            <li>The network, and the post’s ID, a code that holds none of its words.</li>
+            <li>Why a post or a connection failed, as one reason from a fixed list.</li>
+            <li>How far ahead a post was scheduled, and how late it posted, as ranges such as “1 to 5 minutes”.</li>
+            <li>What an AI assistant you connected did: which tool it used, how that ended, and how long it took.</li>
+            <li>Whether you let an assistant post, and how many of its drafts you approved at once.</li>
+            <li>Which kind of assistant it is, from a fixed list of names. Never the name it gives itself.</li>
+            <li>How many social accounts and AI assistants you have connected.</li>
+            <li>The day you signed up, and how you sign in.</li>
+            <li>The time, and your account’s ID, a code. PostHog cannot tell who you are from it.</li>
+          </List>
+          <P>
+            {COUNTING_LINES.never} Builtiz sends them from its own systems. The app loads no counting code in your browser. PostHog keeps one record for
+            your account, with only these details.
+          </P>
+          <P>
+            Accounts made under this policy start with counting on. Accounts made before it start with it off, until you turn it on. Once counting starts,
+            you can turn it off in Settings, under Privacy: “Share how I use Builtiz”. Builtiz then stops counting, and deletes what PostHog holds for
+            your account.
+          </P>
+
           <H3>Emails you send</H3>
           <P>When you write to Builtiz, it keeps your message and its answer. That way it can help you, and remember what you asked.</P>
 
@@ -198,6 +228,10 @@ export default function PrivacyPage() {
               To count visits to the public pages, so Builtiz knows which pages people read. The law calls this a legitimate interest. You can object to it at
               any time.
             </li>
+            <li>
+              To count how the app is used, so Builtiz knows what helps people post. The law calls this a legitimate interest. To object, turn off
+              “Share how I use Builtiz” in Settings.
+            </li>
             <li>To follow the law, when it asks Builtiz to keep or share something.</li>
           </List>
           <P>
@@ -236,7 +270,7 @@ export default function PrivacyPage() {
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
-              ['PostHog', 'Counts visits to the public pages, once Builtiz starts counting', 'European Union (Germany)'],
+              ['PostHog', 'Counts visits to the public pages and use of the app, once Builtiz starts counting', 'European Union (Germany)'],
             ]}
           />
           <P>
@@ -275,6 +309,10 @@ export default function PrivacyPage() {
           <li>The note that an account was deleted, and when: for good, so a restored backup deletes the account again. It holds no name, address or post.</li>
           <li>Logs: up to 30 days.</li>
           <li>Details of visits to the public pages: up to 1 year.</li>
+          <li>
+            What Builtiz counts in the app: up to 1 year. When you turn off “Share how I use Builtiz” or delete your account, Builtiz asks PostHog
+            to delete it. It asks again over the next few hours. Copies in PostHog’s backups expire within 30 days.
+          </li>
         </List>
       ),
     },
@@ -309,6 +347,7 @@ export default function PrivacyPage() {
             <strong className="font-semibold">You can also object</strong> to Builtiz using your data to keep the service safe. Builtiz then stops, unless it
             has a strong reason the law accepts.
           </P>
+          <P>You can also object to counting: turn off “Share how I use Builtiz” in Settings, or write to {mail}.</P>
           <P>
             Write to {mail}. Builtiz answers within 30 days. If you write from another address, Builtiz first writes to the address you sign in with.
           </P>
@@ -357,12 +396,13 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-04"
+      effective="2026-12-05"
       summary={{
         title: 'In short',
         body: (
           <List>
           <li>Builtiz keeps what it needs to schedule and post for you, and nothing more.</li>
+          <li>It can count what you do in the app, never what you write. Once it does, you can turn that off in Settings.</li>
           <li>It never sells your data, never shows ads, and posts only what you schedule or post now.</li>
           <li>Delete everything at any time: write to {mail}.</li>
           </List>
