@@ -74,7 +74,7 @@ export default function PrivacyPage() {
             <li>A record of each change it made: what it did, to which draft, and when.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
-          <P>Builtiz uses what an assistant sends only to do what it asks. It never sends those words to PostHog. PostHog gets only which tool the assistant used, as “How you use the app” says.</P>
+          <P>Builtiz uses what an assistant sends only to do what it asks. It never sends those words to PostHog. PostHog gets only what “How you use the app” lists.</P>
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
 
@@ -161,10 +161,13 @@ export default function PrivacyPage() {
           <P>Once Builtiz starts counting, it sends PostHog only these details:</P>
           <List>
             <li>What you did, such as connecting a social account, scheduling a post, or a post that posted or failed.</li>
+            <li>Whether you or an AI assistant made a post, whether it was Post now, and how many tries it took.</li>
+            <li>Whether a connection was a reconnect, and whether a failed post can be tried again as it is.</li>
             <li>The network, and the post’s ID, a code that holds none of its words.</li>
             <li>Why a post or a connection failed, as one reason from a fixed list.</li>
             <li>How far ahead a post was scheduled, and how late it posted, as ranges such as “1 to 5 minutes”.</li>
-            <li>What an AI assistant you connected did: which of its tools it used, and how long it took.</li>
+            <li>What an AI assistant you connected did: which tool it used, how that ended, and how long it took.</li>
+            <li>Whether you let an assistant post, and how many of its drafts you approved at once.</li>
             <li>Which kind of assistant it is, from a fixed list of names. Never the name it gives itself.</li>
             <li>How many social accounts and AI assistants you have connected.</li>
             <li>The day you signed up, and how you sign in.</li>
@@ -308,7 +311,7 @@ export default function PrivacyPage() {
           <li>Details of visits to the public pages: up to 1 year.</li>
           <li>
             What Builtiz counts in the app: up to 1 year. When you turn off “Share how I use Builtiz” or delete your account, Builtiz asks PostHog
-            to delete it. It asks again over the next 7 days. Copies in PostHog’s backups expire within 30 days.
+            to delete it. It asks again over the next few hours. Copies in PostHog’s backups expire within 30 days.
           </li>
         </List>
       ),
@@ -399,7 +402,7 @@ export default function PrivacyPage() {
         body: (
           <List>
           <li>Builtiz keeps what it needs to schedule and post for you, and nothing more.</li>
-          <li>It counts what you do in the app, never what you write. You can turn that off in Settings.</li>
+          <li>It can count what you do in the app, never what you write. Once it does, you can turn that off in Settings.</li>
           <li>It never sells your data, never shows ads, and posts only what you schedule or post now.</li>
           <li>Delete everything at any time: write to {mail}.</li>
           </List>

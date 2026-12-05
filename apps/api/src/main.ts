@@ -27,9 +27,13 @@ async function main(): Promise<void> {
   const mailer = signInConfig.mail ? smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from) : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer });
   const deleter = deleterFromEnv(process.env);
-  if (deleter.kind === 'missing') console.warn(`[analytics] POSTHOG_KEY is set without ${deleter.names.join(' and ')}: turning sharing off cannot delete at PostHog.`);
+  if (deleter.kind === 'missing') {
+    console.warn(`[analytics] POSTHOG_KEY is set without ${deleter.names.join(' and ')}: accounts are counted, Settings shows no switch, so nobody can turn it off. Set them, or unset POSTHOG_KEY on the API and the worker.`);
+  }
   const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks, analytics: { deleter } });
   // Accounts turned off whose deletion a restart may have lost (Settings > Privacy).
+  // Once soon after start, so deploys an hour apart cannot skip it, then hourly.
+  setTimeout(() => void sweepTurnedOff(db, { deleter }), 2 * 60 * 1000).unref();
   setInterval(() => void sweepTurnedOff(db, { deleter }), 60 * 60 * 1000).unref();
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.

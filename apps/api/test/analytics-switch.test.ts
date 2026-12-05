@@ -149,14 +149,15 @@ describe('PATCH /api/analytics', () => {
   it('turned on: tells PostHog the sign-up day and how the person signs in, with account_created from the account', async () => {
     const ada = await api.person();
     // The sign-up's own events, through the gate, before the account is turned off.
-    await expect.poll(() => transport.events.some((event) => event.distinctId === ada.accountId)).toBe(true);
+    await expect.poll(() => transport.events.some((event) => event.distinctId === ada.accountId), { timeout: 5_000 }).toBe(true);
+    await expect.poll(() => transport.persons.some((person) => person.distinctId === ada.accountId), { timeout: 5_000 }).toBe(true);
     await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, ada.accountId));
     transport.events.length = 0;
     transport.persons.length = 0;
 
     expect((await ada.agent.patch('/api/analytics').send({ on: true }).expect(200)).body).toEqual({ on: true, available: true });
-    await expect.poll(() => transport.events.length).toBe(1);
-    await expect.poll(() => transport.persons.length).toBe(1);
+    await expect.poll(() => transport.events.length, { timeout: 5_000 }).toBe(1);
+    await expect.poll(() => transport.persons.length, { timeout: 5_000 }).toBe(1);
     const [account] = await handle.db.select({ createdAt: accounts.createdAt }).from(accounts).where(eq(accounts.id, ada.accountId));
     expect(transport.persons).toEqual([{ distinctId: ada.accountId, properties: { signed_up_on: account!.createdAt.toISOString().slice(0, 10), sign_in_method: 'email' } }]);
     expect(transport.events).toEqual([

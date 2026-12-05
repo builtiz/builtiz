@@ -94,8 +94,8 @@ function deleteLater(db: Database, accountId: string, offAt: Date, deps: SwitchD
     try {
       const [row] = await db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, accountId));
       // Gone (deletion asks PostHog itself), turned on again, or off again later: not this switch's to delete. A
-      // turn back on in the milliseconds between this read and the call is caught by `account_created` being sent
-      // again by the next turn on; the person's properties come back with the next event.
+      // turn back on in the milliseconds between this read and the call loses the person that turn on just set: an
+      // accepted limit.
       if (!row || row.offAt === null || row.offAt.getTime() !== offAt.getTime()) return;
       const result = await deleter.deleter.deletePersons([accountId]);
       if (!result.deleted) log(`[analytics] sharing turned off, PostHog did not delete: ${result.kind}. The hourly sweep asks again.`);
@@ -130,7 +130,7 @@ export async function sweepTurnedOff(db: Database, deps: SwitchDeps): Promise<{ 
       .where(
         and(
           isNotNull(accounts.analyticsOffAt),
-          sql`${accounts.analyticsOffAt} > now() - make_interval(hours => ${SWEEP_HOURS})`,
+          sql`${accounts.analyticsOffAt} > clock_timestamp() - make_interval(hours => ${SWEEP_HOURS})`,
           sql`${accounts.analyticsOffAt} <= clock_timestamp() - make_interval(secs => ${waitMs / 1000})`,
         ),
       );
