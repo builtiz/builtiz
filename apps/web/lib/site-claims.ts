@@ -88,7 +88,7 @@ export const FEATURES = {
  * Settings (decided 2 Dec 2026; the deletion words 4 Dec 2026). Counting runs only where `POSTHOG_KEY` is set.
  */
 export const COUNTING_LINES = {
-  never: 'Counts never include what you write: no drafts, posts, titles, links, handles or names. Nor your email address.',
+  never: 'What Builtiz counts never includes what you write: no drafts, posts, titles, links, handles or names. Nor your email address, IP address, browser or device.',
   deleted: 'With your account: what PostHog holds about how you used the app.',
   backups: "Copies in PostHog's backups, which expire within 30 days.",
 } as const;

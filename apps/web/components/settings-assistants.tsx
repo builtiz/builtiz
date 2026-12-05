@@ -42,7 +42,6 @@ import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { say } from '@/lib/toasts';
-import { cn } from '@/lib/utils';
 import { CardMessage } from './sign-in/pieces';
 
 const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";

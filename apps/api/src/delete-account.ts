@@ -315,19 +315,26 @@ export async function deleteAnalytics(
   const waiting = found.filter((row) => !row.accepted).length;
   const again = found.length - waiting;
   // Turned off, and still off: the account's own row says so; its age counts from the switch.
-  const turnedOff = ids
-    ? []
-    : (
-        await db.execute<{ id: string; age_ms: number }>(sql`
-          select id, (extract(epoch from (clock_timestamp() - analytics_off_at)) * 1000)::float8 as age_ms
-          from accounts where analytics_off_at > now() - make_interval(days => ${ASK_AGAIN_DAYS})`)
-      ).rows;
+  const readTurnedOff = async () =>
+    ids
+      ? []
+      : (
+          await db.execute<{ id: string; off_at: string; age_ms: number }>(sql`
+            select id, analytics_off_at::text as off_at, (extract(epoch from (clock_timestamp() - analytics_off_at)) * 1000)::float8 as age_ms
+            from accounts where analytics_off_at > now() - make_interval(days => ${ASK_AGAIN_DAYS})`)
+        ).rows;
+  let turnedOff = await readTurnedOff();
   if (!options.confirm) return { kind: 'would_delete', waiting, again, off: turnedOff.length };
 
   const waitMs = options.waitMs ?? IN_FLIGHT_MS;
   const youngest = [...found, ...turnedOff].reduce((least, row) => Math.min(least, Number(row.age_ms)), Number.POSITIVE_INFINITY);
   const waitedMs = Number.isFinite(youngest) ? Math.max(0, Math.ceil(waitMs - youngest)) : 0;
   if (waitedMs > 0) await (options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(waitedMs);
+  if (turnedOff.length > 0) {
+    // Read again after the wait: an account turned on again meanwhile is counted now, and must keep its person.
+    const still = new Set((await readTurnedOff()).map((row) => `${row.id} ${row.off_at}`));
+    turnedOff = turnedOff.filter((row) => still.has(`${row.id} ${row.off_at}`));
+  }
 
   let deleted = 0;
   let failed = 0;

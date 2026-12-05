@@ -9,11 +9,12 @@ export const readSharing = () => send('GET', 'analytics', isAnalyticsSharing);
 export const saveSharing = (on: boolean) => send('PATCH', 'analytics', isAnalyticsSharing, { on });
 
 export const SHARING_LABEL = 'Share how I use Builtiz';
-export const SHARING_HINT = 'Builtiz counts what you do, like connecting an account or scheduling a post, never what you write.';
+export const SHARING_HINT =
+  'Builtiz counts what you do, like connecting a social account or scheduling a post, never what you write. If you turn this off, Builtiz deletes what it counted.';
 
 /** The message after the switch is saved: what Builtiz does now. */
 export function sharingSavedLine(on: boolean): string {
   return on
     ? 'Builtiz counts what you do from now on, never what you write.'
-    : 'Builtiz stopped counting what you do, and deletes what it counted.';
+    : 'Builtiz stopped counting what you do. It is deleting what it counted.';
 }

@@ -2,6 +2,7 @@ import { analyticsFromEnv, deleterFromEnv, shutdownAnalytics, useAnalytics } fro
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
+import { sweepTurnedOff } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
 import { loadNetworks } from './networks/networks.js';
 import { parseProxySecrets } from './proxy-secret.js';
@@ -28,6 +29,8 @@ async function main(): Promise<void> {
   const deleter = deleterFromEnv(process.env);
   if (deleter.kind === 'missing') console.warn(`[analytics] POSTHOG_KEY is set without ${deleter.names.join(' and ')}: turning sharing off cannot delete at PostHog.`);
   const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks, analytics: { deleter } });
+  // Accounts turned off whose deletion a restart may have lost (Settings > Privacy).
+  setInterval(() => void sweepTurnedOff(db, { deleter }), 60 * 60 * 1000).unref();
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
   setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();

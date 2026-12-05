@@ -15,7 +15,7 @@ export class AnalyticsController {
 
   @Get('analytics')
   async read(@Req() request: object): Promise<AnalyticsSharing> {
-    return readSharing(this.db, currentAccount(request));
+    return readSharing(this.db, currentAccount(request), this.deps);
   }
 
   /** `{ "on": true }` counts again; `{ "on": false }` stops counting and deletes what PostHog holds for the account. */

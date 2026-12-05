@@ -73,11 +73,11 @@ export function SettingSwitch<T>({
         aria-disabled={waiting || undefined}
         onClick={() => void toggle()}
         className={cn(
-          'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-disabled:cursor-wait pointer-coarse:after:absolute pointer-coarse:after:-inset-3',
+          'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 aria-disabled:cursor-wait aria-disabled:opacity-60 pointer-coarse:after:absolute pointer-coarse:after:-inset-3 forced-colors:border forced-colors:border-[ButtonText]',
           shown ? 'bg-primary' : 'bg-input-edge',
         )}
       >
-        <span className={cn('pointer-events-none block size-4 rounded-full bg-card shadow-sm transition-transform', shown ? 'translate-x-[18px]' : 'translate-x-0.5')} />
+        <span className={cn('pointer-events-none block size-4 rounded-full bg-card shadow-sm transition-transform forced-colors:bg-[ButtonText]', shown ? 'translate-x-[18px] forced-colors:bg-[Highlight]' : 'translate-x-0.5')} />
       </button>
     </div>
   );
