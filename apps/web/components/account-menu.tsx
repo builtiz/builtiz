@@ -64,9 +64,12 @@ export function AccountMenu() {
           aria-disabled={signingOut || undefined}
           className="flex h-9 max-w-full shrink-0 items-center gap-2 rounded-lg px-1.5 text-left text-ink-secondary outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-disabled:opacity-70 md:mt-auto md:ml-0 md:px-2"
         >
-          <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-foreground uppercase">
-            {email.slice(0, 1)}
-          </span>
+          {/* The first letter is drawn by CSS, not written in the button, so the button's visible words stay the email its name holds. */}
+          <span
+            aria-hidden="true"
+            data-initial={email.slice(0, 1)}
+            className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-foreground uppercase before:content-[attr(data-initial)]"
+          />
           <span className="hidden min-w-0 truncate text-body md:block">{signingOut ? 'Signing out…' : email}</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" side="top" className="min-w-52">

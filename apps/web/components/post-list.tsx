@@ -192,18 +192,19 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
               const actions = rowActions(post.state);
               const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
               const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
-              return [
-                startsGroup ? (
-                  <li key={`group-${group}`} role="presentation" className="flex items-baseline justify-between gap-3 px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
-                    {group}
-                    {/* Which zone the times are in, once, at the end of the first heading: the Calendar's words. */}
-                    {index === 0 ? <span className="font-normal text-muted-foreground">{timesInWords(zone.shown)}</span> : null}
-                  </li>
-                ) : null,
-                <li
-                  key={item.key}
-                  className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
-                >
+              // The heading sits inside the group's first row, so the list holds only rows.
+              return (
+                <li key={item.key} className="flex flex-col gap-0.5">
+                  {startsGroup ? (
+                    <p className={`flex items-baseline justify-between gap-3 px-3 pb-1 text-xs font-semibold text-ink-secondary ${index === 0 ? 'pt-1' : 'pt-2.5'}`}>
+                      {group}
+                      {/* Which zone the times are in, once, at the end of the first heading: the Calendar's words. */}
+                      {index === 0 ? <span className="font-normal text-muted-foreground">{timesInWords(zone.shown)}</span> : null}
+                    </p>
+                  ) : null}
+                  <div
+                    className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
+                  >
                   <Link
                     href={`/drafts/${post.draftId}?view=${view}`}
                     data-row={item.key}
@@ -266,8 +267,9 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                       </DropdownMenuContent>
                     </DropdownMenu>
                   ) : null}
-                </li>,
-              ];
+                  </div>
+                </li>
+              );
             })}
             {next !== null ? (
               <li className="p-1.5">

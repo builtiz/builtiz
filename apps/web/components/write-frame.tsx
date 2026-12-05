@@ -243,16 +243,15 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                     const group = ageGroup(draft.updatedAt, now);
                     const before = drafts[index - 1];
                     const startsGroup = !before || ageGroup(before.updatedAt, now) !== group;
-                    return [
-                      startsGroup ? (
-                        <li key={`group-${group}`} role="presentation" className="px-3 pt-2.5 pb-1 text-xs font-semibold text-ink-secondary first:pt-1">
-                          {group}
-                        </li>
-                      ) : null,
-                      <li
-                        key={draft.id}
-                        className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
-                      >
+                    // The heading sits inside the group's first row, so the list holds only rows.
+                    return (
+                      <li key={draft.id} className="flex flex-col gap-0.5">
+                        {startsGroup ? (
+                          <p className={`px-3 pb-1 text-xs font-semibold text-ink-secondary ${index === 0 ? 'pt-1' : 'pt-2.5'}`}>{group}</p>
+                        ) : null}
+                        <div
+                          className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
+                        >
                         <Link
                           href={`/drafts/${draft.id}`}
                           data-row={draft.id}
@@ -285,8 +284,9 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
-                      </li>,
-                    ];
+                        </div>
+                      </li>
+                    );
                   })}
                   {next !== null ? (
                     <li className="p-1.5">
