@@ -4,6 +4,6 @@
  */
 export * from './events.js';
 export { eventId, uuidV5 } from './seed.js';
-export { analyticsFromEnv, createAnalytics, type Analytics, type AnalyticsOptions, type EventSource } from './send.js';
-export { POSTHOG_HOST, type OutgoingEvent, type Transport } from './transport.js';
+export { analyticsFromEnv, createAnalytics, MAX_PENDING, SHUTDOWN_LIMIT_MS, type Analytics, type AnalyticsOptions, type EventSource } from './send.js';
+export { POSTHOG_HOST, posthogTransport, type OutgoingEvent, type Transport } from './transport.js';
 export { fakeTransport, type FakeTransport } from './fake.js';

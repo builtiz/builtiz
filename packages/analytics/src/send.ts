@@ -13,11 +13,14 @@ import { posthogTransport, type Transport } from './transport.js';
  *   is gone, or whose "Share how I use Builtiz" is off, sends nothing. So turning sharing off stops the next event,
  *   whichever process sends it.
  * - **Never in the way.** A send returns at once and never throws. It is called after the change it reports has
- *   committed, never inside a transaction (the handle it takes is the pool's, not a transaction's). A failure in
- *   it, PostHog's included, never changes a claim, an attempt or a post.
+ *   committed, never inside a transaction (the handle it takes is the pool's, not a transaction's). At most
+ *   `MAX_PENDING` gate reads wait at once, so a slow database never fills the pool with them; past that, events
+ *   are dropped and counted. A failure in it, PostHog's included, never changes a claim, an attempt or a post.
  * - **Only the catalogue.** Every event is checked against `events.ts`; one that fails is refused and logged by
  *   name, never with its values.
  * - **The same row, the same event.** The event's id is made from its seed (`seed.ts`), its time from the row.
+ * - **Counted when lost.** Every event not sent (a gate that failed, too many waiting, PostHog down) is counted in
+ *   one tally, logged at most once a minute and in full at shutdown.
  */
 
 /** When the event happened (the row's time) and the row it comes from (the seed of its id). */
@@ -33,7 +36,10 @@ export interface Analytics {
   sendEvent<E extends EventName>(db: Database, accountId: string, event: E, properties: EventProperties<E>, source: EventSource): void;
   /** Updates what PostHog keeps about the account, after the gate. Returns at once; never throws. */
   setPerson(db: Database, accountId: string, properties: PersonProperties): void;
-  /** Waits for the gates already started, then sends what is queued, waiting at most `limitMs` (5 seconds by default). */
+  /**
+   * Waits for the gates already started, then sends what is queued, all within `limitMs` (5 seconds by default).
+   * A send after this is dropped and counted.
+   */
   shutdown(limitMs?: number): Promise<void>;
 }
 
@@ -44,8 +50,12 @@ export interface AnalyticsOptions {
   log?: (line: string) => void;
 }
 
-/** A summary of events PostHog did not take is logged at most once a minute, so an outage does not flood the log. */
+/** A summary of events not sent is logged at most once a minute, so an outage does not flood the log. */
 const SUMMARY_EVERY_MS = 60_000;
+/** Gate reads allowed to wait at once. A burst past this, on a slow database, is dropped rather than queued on the pool. */
+export const MAX_PENDING = 200;
+/** How long shutdown waits by default: the worker's stop leaves this to analytics after its posts are settled. */
+export const SHUTDOWN_LIMIT_MS = 5_000;
 
 export function createAnalytics(options: AnalyticsOptions): Analytics {
   const { transport } = options;
@@ -53,12 +63,13 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
   if (!transport) return off;
 
   const pending = new Set<Promise<void>>();
+  let closed = false;
   let notSent = 0;
   let lastKind = '';
   let summarizedAt = 0;
 
-  const countNotSent = (kind: string): void => {
-    notSent += 1;
+  const countNotSent = (kind: string, count = 1): void => {
+    notSent += count;
     lastKind = kind;
     const now = Date.now();
     if (now - summarizedAt >= SUMMARY_EVERY_MS) {
@@ -66,13 +77,17 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
       log(`[analytics] ${notSent} events not sent so far (last: ${lastKind}).`);
     }
   };
+  transport.onNotSent = (kind, count) => countNotSent(`PostHog: ${kind}`, count);
 
   /** Runs `work` after the gate, in the background. Nothing it does reaches the caller. */
   const afterGate = (db: Database, accountId: string, what: string, work: () => void): void => {
+    if (closed) return countNotSent(`${what}: after shutdown`);
+    if (pending.size >= MAX_PENDING) return countNotSent(`${what}: too many waiting`);
     const run = (async () => {
       try {
         const [row] = await db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, accountId)).limit(1);
         if (!row || row.offAt !== null) return;
+        if (closed) return countNotSent(`${what}: after shutdown`);
         work();
       } catch (error) {
         countNotSent(`${what}: ${error instanceof Error ? error.name : 'unknown'}`);
@@ -88,14 +103,15 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
     sendEvent(db, accountId, event, properties, source) {
       try {
         const checked = EVENTS[event]?.safeParse(properties);
-        if (!checked?.success) {
-          log(`[analytics] refused ${String(event)}: its fields do not match the catalogue.`);
+        const at = source.at instanceof Date ? source.at.getTime() : Number.NaN;
+        if (!checked?.success || Number.isNaN(at) || typeof source.seed !== 'string' || source.seed === '') {
+          log(`[analytics] refused ${String(event)}: it does not match the catalogue.`);
           return;
         }
         const fields = checked.data as Record<string, string | number | boolean>;
         if (fields.network === TEST_NETWORK) return;
         const uuid = eventId(event, source.seed);
-        const timestamp = new Date(source.at.getTime());
+        const timestamp = new Date(at);
         afterGate(db, accountId, event, () => transport.capture({ distinctId: accountId, event, properties: fields, uuid, timestamp }));
       } catch (error) {
         countNotSent(`${String(event)}: ${error instanceof Error ? error.name : 'unknown'}`);
@@ -110,18 +126,21 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
           return;
         }
         const fields = checked.data as Record<string, string | number>;
+        if (Object.keys(fields).length === 0) return;
         afterGate(db, accountId, 'person', () => transport.setPerson(accountId, fields));
       } catch (error) {
         countNotSent(`person: ${error instanceof Error ? error.name : 'unknown'}`);
       }
     },
 
-    async shutdown(limitMs = 5_000) {
+    async shutdown(limitMs = SHUTDOWN_LIMIT_MS) {
       const deadline = Date.now() + limitMs;
-      const gates = Promise.allSettled([...pending]);
-      await Promise.race([gates, sleep(limitMs)]);
+      const left = () => Math.max(0, deadline - Date.now());
+      await Promise.race([Promise.allSettled([...pending]), sleep(left())]);
+      closed = true;
+      if (pending.size > 0) countNotSent('gate: still waiting at shutdown', pending.size);
       try {
-        await Promise.race([transport.shutdown(Math.max(0, deadline - Date.now())), sleep(Math.max(0, deadline - Date.now()))]);
+        await Promise.race([transport.shutdown(left()), sleep(left())]);
       } catch (error) {
         countNotSent(`shutdown: ${error instanceof Error ? error.name : 'unknown'}`);
       }
@@ -145,17 +164,7 @@ const off: Analytics = {
 export function analyticsFromEnv(env: NodeJS.ProcessEnv = process.env, log?: (line: string) => void): Analytics {
   const key = env.POSTHOG_KEY?.trim();
   if (!key) return off;
-  const report = log ?? ((line: string) => console.warn(line));
-  let notSent = 0;
-  let summarizedAt = 0;
-  const transport = posthogTransport(key, (kind) => {
-    notSent += 1;
-    if (Date.now() - summarizedAt >= SUMMARY_EVERY_MS) {
-      summarizedAt = Date.now();
-      report(`[analytics] PostHog did not take ${notSent} sends so far (last: ${kind}).`);
-    }
-  });
-  return createAnalytics({ transport, log: report });
+  return createAnalytics({ transport: posthogTransport(key), ...(log ? { log } : {}) });
 }
 
 function sleep(ms: number): Promise<void> {

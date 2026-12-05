@@ -1,11 +1,11 @@
-import { createAnalytics, eventId, fakeTransport, type FakeTransport } from '@builtiz/analytics';
-import { accounts, createDb, deletedAccounts, migrationsFolder, type DbHandle } from '@builtiz/db';
+import { createAnalytics, eventId, fakeTransport, MAX_PENDING, SHUTDOWN_LIMIT_MS, type FakeTransport } from '@builtiz/analytics';
+import { accounts, createDb, deletedAccounts, migrationsFolder, type Database, type DbHandle } from '@builtiz/db';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshDb, testDatabaseUrl } from './helpers.js';
 
 /**
@@ -37,6 +37,15 @@ async function newAccount(values: { analyticsOffAt?: Date | null } = {}): Promis
 
 const at = new Date('2026-12-05T10:00:00.123Z');
 
+/** A database whose reads never answer, as a stuck Postgres would. Counts the reads begun. */
+let readsStarted = 0;
+const hangingDb = {
+  select: () => ({ from: () => ({ where: () => ({ limit: () => { readsStarted += 1; return new Promise(() => {}); } }) }) }),
+} as unknown as Database;
+beforeEach(() => {
+  readsStarted = 0;
+});
+
 describe('the gate', () => {
   it('sends an event for an account that shares, keyed by its id, with a fixed id and the row\'s time', async () => {
     const accountId = await newAccount();
@@ -67,11 +76,12 @@ describe('the gate', () => {
     const send = (n: number) =>
       analytics.sendEvent(handle.db, accountId, 'social_account_disconnected', { network: 'bluesky' }, { seed: `${accountId}:${n}`, at });
     send(1);
-    await analytics.shutdown();
+    await vi.waitFor(() => expect(transport.events).toHaveLength(1));
     await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, accountId));
     send(2);
     await analytics.shutdown();
     expect(transport.events.map((e) => e.uuid)).toEqual([eventId('social_account_disconnected', `${accountId}:1`)]);
+    expect(lines).toEqual([]);
   });
 
   it('sets person properties through the same gate', async () => {
@@ -88,14 +98,13 @@ describe('never in the way', () => {
     const accountId = await newAccount();
     transport.failing = true;
     const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
-    const started = performance.now();
     for (let n = 0; n < 50; n += 1) {
       expect(() =>
         analytics.sendEvent(handle.db, accountId, 'social_account_disconnected', { network: 'x' }, { seed: `${n}`, at }),
       ).not.toThrow();
     }
-    // 50 sends queue without waiting on 50 database reads.
-    expect(performance.now() - started).toBeLessThan(50);
+    // Every send returned before its gate was read: nothing has reached PostHog yet.
+    expect(transport.events).toEqual([]);
     await analytics.shutdown();
     expect(transport.events).toEqual([]);
     expect(lines.join('\n')).toMatch(/\[analytics\] \d+ events not sent/);
@@ -106,9 +115,48 @@ describe('never in the way', () => {
     transport.hanging = true;
     const analytics = createAnalytics({ transport });
     analytics.sendEvent(handle.db, accountId, 'social_account_disconnected', { network: 'x' }, { seed: accountId, at });
-    const started = performance.now();
+    const started = Date.now();
     await analytics.shutdown(300);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('stops waiting when the database hangs at shutdown, 5 seconds by default, and counts what it lost', async () => {
+    vi.useFakeTimers();
+    try {
+      const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
+      analytics.sendEvent(hangingDb, '00000000-0000-4000-8000-000000000001', 'social_account_disconnected', { network: 'x' }, { seed: 's', at });
+      let done = false;
+      const stopping = analytics.shutdown().then(() => { done = true; });
+      await vi.advanceTimersByTimeAsync(SHUTDOWN_LIMIT_MS - 10);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(20);
+      await stopping;
+      expect(done).toBe(true);
+      expect(SHUTDOWN_LIMIT_MS).toBe(5_000);
+      expect(lines.join('\n')).toContain('1 events not sent in all');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops and counts sends past the limit of gate reads waiting, rather than filling the pool', async () => {
+    const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
+    for (let n = 0; n < MAX_PENDING + 25; n += 1) {
+      analytics.sendEvent(hangingDb, '00000000-0000-4000-8000-000000000001', 'social_account_disconnected', { network: 'x' }, { seed: `${n}`, at });
+    }
+    expect(readsStarted).toBe(MAX_PENDING);
+    await analytics.shutdown(50);
+    expect(lines.join('\n')).toContain(`${MAX_PENDING + 25} events not sent in all`);
+  });
+
+  it('drops and counts a send after shutdown', async () => {
+    const accountId = await newAccount();
+    const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
+    await analytics.shutdown();
+    analytics.sendEvent(handle.db, accountId, 'social_account_disconnected', { network: 'x' }, { seed: accountId, at });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(transport.events).toEqual([]);
+    expect(lines.join('\n')).toContain('after shutdown');
   });
 
   it('never throws when the database cannot be reached', async () => {

@@ -1,6 +1,7 @@
 import type { Database } from '@builtiz/db';
 import { describe, expect, it } from 'vitest';
-import { analyticsFromEnv, createAnalytics, delayOf, eventId, EVENTS, fakeTransport, leadTimeOf, PERSON, uuidV5 } from '../src/index.js';
+import { gunzipSync } from 'node:zlib';
+import { analyticsFromEnv, createAnalytics, delayOf, eventId, EVENTS, fakeTransport, leadTimeOf, PERSON, posthogTransport, uuidV5 } from '../src/index.js';
 
 /** The catalogue, the event id and the off switch, with no database: a database a test touches here is a failure. */
 
@@ -46,17 +47,21 @@ describe('the catalogue', () => {
   });
 
   it('holds no field that takes free text, in any event or in the person', () => {
-    const canaryEverywhere = (shape: Record<string, unknown>) => Object.fromEntries(Object.keys(shape).map((field) => [field, CANARY]));
-    for (const [name, schema] of Object.entries(EVENTS)) {
-      for (const field of Object.keys(schema.shape)) {
-        const one = schema.shape[field as keyof typeof schema.shape] as { safeParse(v: unknown): { success: boolean } };
-        expect(one.safeParse(CANARY).success, `${name}.${field} took free text`).toBe(false);
+    // Every field is an enum, a number, a boolean, one of our UUIDs or a date, possibly optional: never a string of
+    // its own, however short or checked. A canary is refused by each, as a second proof.
+    type Def = { type: string; format?: string; innerType?: { _zod: { def: Def } } };
+    const kindOf = (field: unknown): string => {
+      const def = (field as { _zod: { def: Def } })._zod.def;
+      if (def.type === 'optional') return kindOf(def.innerType);
+      return def.type === 'string' ? `string:${def.format ?? 'free'}` : def.type;
+    };
+    const allowed = new Set(['enum', 'number', 'boolean', 'string:uuid', 'string:date']);
+    const shapes: Array<[string, Record<string, unknown>]> = [...Object.entries(EVENTS).map(([name, schema]) => [name, schema.shape] as [string, Record<string, unknown>]), ['person', PERSON.shape]];
+    for (const [name, shape] of shapes) {
+      for (const [field, schema] of Object.entries(shape)) {
+        expect(allowed.has(kindOf(schema)), `${name}.${field} is ${kindOf(schema)}`).toBe(true);
+        expect((schema as { safeParse(v: unknown): { success: boolean } }).safeParse(CANARY).success, `${name}.${field} took free text`).toBe(false);
       }
-      expect(schema.safeParse(canaryEverywhere(schema.shape)).success).toBe(false);
-    }
-    for (const field of Object.keys(PERSON.shape)) {
-      const one = PERSON.shape[field as keyof typeof PERSON.shape] as { safeParse(v: unknown): { success: boolean } };
-      expect(one.safeParse(CANARY).success, `person.${field} took free text`).toBe(false);
     }
   });
 
@@ -129,5 +134,50 @@ describe('a refused event', () => {
     analytics.sendEvent(untouchable, ACCOUNT, 'post_unconfirmed', { post_id: POST, network: 'fake' }, { seed: POST, at: new Date() });
     expect(transport.events).toEqual([]);
     expect(lines).toEqual([]);
+  });
+});
+
+describe('the PostHog transport', () => {
+  type Sent = { url: string; body: Record<string, unknown> };
+  const stubFetch = (sent: Sent[], hang = false) =>
+    (async (url: string, options: { body?: unknown; headers?: Record<string, string> }) => {
+      if (hang) return new Promise(() => {});
+      const raw = options.body instanceof Uint8Array || Buffer.isBuffer(options.body) ? Buffer.from(options.body as Uint8Array) : Buffer.from(String(options.body ?? ''));
+      const text = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw).toString('utf8') : raw.toString('utf8');
+      sent.push({ url, body: JSON.parse(text) as Record<string, unknown> });
+      return { status: 200, text: async () => '{}', json: async () => ({}), headers: { get: () => null } };
+    }) as never;
+
+  it('makes no request when it is made, and sends to the EU with our id, our time, our fields and no GeoIP', async () => {
+    const sent: Sent[] = [];
+    const transport = posthogTransport('phc_test', { fetch: stubFetch(sent) });
+    expect(sent).toEqual([]);
+    const timestamp = new Date('2026-12-05T10:00:00.123Z');
+    const uuid = eventId('post_unconfirmed', POST);
+    transport.capture({ distinctId: ACCOUNT, event: 'post_unconfirmed', properties: { post_id: POST, network: 'x' }, uuid, timestamp });
+    await transport.shutdown(2_000);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(new URL(sent[0]!.url).host).toBe('eu.i.posthog.com');
+    const batch = (sent[0]!.body.batch ?? [sent[0]!.body]) as Array<Record<string, unknown>>;
+    const event = batch.find((e) => e.event === 'post_unconfirmed')!;
+    expect(event.uuid).toBe(uuid);
+    expect(new Date(event.timestamp as string).toISOString()).toBe(timestamp.toISOString());
+    expect(event.distinct_id).toBe(ACCOUNT);
+    const properties = event.properties as Record<string, unknown>;
+    expect(properties.$geoip_disable).toBe(true);
+    expect(properties.post_id).toBe(POST);
+    // Only our fields and the library's own markers.
+    expect(Object.keys(properties).filter((k) => !k.startsWith('$')).sort()).toEqual(['network', 'post_id']);
+  });
+
+  it('stops waiting at its limit when PostHog never answers, and reports what it lost', async () => {
+    const lost: number[] = [];
+    const transport = posthogTransport('phc_test', { fetch: stubFetch([], true) });
+    transport.onNotSent = (_kind, count) => lost.push(count);
+    transport.capture({ distinctId: ACCOUNT, event: 'post_unconfirmed', properties: { post_id: POST, network: 'x' }, uuid: eventId('post_unconfirmed', POST), timestamp: new Date() });
+    const started = Date.now();
+    await transport.shutdown(300);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(lost.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1);
   });
 });

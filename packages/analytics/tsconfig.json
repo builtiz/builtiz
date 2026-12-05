@@ -1,5 +1,14 @@
 {
   "extends": "./tsconfig.build.json",
-  "compilerOptions": { "rootDir": ".", "noEmit": true },
-  "include": ["src", "test"]
+  "compilerOptions": {
+    "rootDir": "../..",
+    "noEmit": true,
+    // Typecheck against package sources, like the tests, so no build is needed first (CI typechecks before it builds).
+    "paths": {
+      "@builtiz/connectors": ["../connectors/src/index.ts"],
+      "@builtiz/contracts": ["../contracts/src/index.ts"],
+      "@builtiz/db": ["../db/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "vitest.config.ts"]
 }
