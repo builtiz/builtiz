@@ -2,7 +2,7 @@
 
 As of 5 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
-- **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Load test
+- **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics · Load test
 - **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks)
 - **Sign-in and safety:** Sign-in · AI assistants (how they sign in, what they may do) · Access (what the web proxy passes on) · Request bodies · Speed
 - **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch, the legal pages, deleting an account) · Hosting
@@ -20,7 +20,7 @@ As of 5 Dec 2026. The decision and costs are in the Decision Register and Bluepr
 | Shared shapes | `packages/contracts` | The shapes and limits the API answers in and the web app reads, written once, with checks the web app runs on every answer. |
 | Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky, LinkedIn and Mastodon are live; X and Threads are built, each offered once its app values are set. Never touches the database or the queue (`docs/connectors.md`). |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
-| Analytics | `packages/analytics` (posthog-node) | The only place that touches PostHog's server library. A catalogue of events whose fields are enums, numbers, booleans or our own ids, so no person's words can be sent; one gate that reads the account before every send (`accounts.analytics_off_at`, "Share how I use Builtiz"); off without `POSTHOG_KEY`. Nothing calls it yet: the measurement slice wires it in its next pull requests. |
+| Analytics | `packages/analytics` (posthog-node) | The only place that touches PostHog's server library. A catalogue of events whose fields are enums, numbers, booleans or our own ids, so no person's words can be sent; one gate that reads the account before every send (`accounts.analytics_off_at`, "Share how I use Builtiz"); off without `POSTHOG_KEY`. The API and the worker send the app's events through it ("Analytics"). |
 
 ## How a post goes out
 
@@ -502,6 +502,32 @@ The web app, from a production build (gzip): about 200 KB of JavaScript on any s
 ## Request bodies
 
 The API reads JSON bodies only (`request-body.ts`, 100 KB at most; a form is never taken for a body), so a body it cannot read, or one that is too large, is answered with a Builtiz sentence in the usual shape, for every route.
+
+## Analytics
+
+What accounts do is counted at PostHog (EU Cloud), from the API and the worker, keyed by account id; never what anyone writes (decided 2 Dec 2026, refined 4 Dec). The web app loads no PostHog code; the public pages count visits on their own ("Search fields and counting visits").
+
+- **Off without `POSTHOG_KEY`** (set only on the hosted copy's API and worker, in production): nothing is read or sent.
+- **The catalogue** (`packages/analytics/src/events.ts`): each event's fields are enums, numbers, booleans or our own ids, so words cannot be sent. A test types a canary into every text field and walks connect, schedule, publish, fail, hold and disconnect; no event holds it (`apps/api/test/analytics-events.test.ts`).
+- **The gate:** every event reads `accounts.analytics_off_at` first. Off ("Share how I use Builtiz", or every account made before app analytics started) or gone: nothing is sent. At most 2 gate reads run at once; the rest wait in memory (up to 10,000). 500 events in one burst: all sent in 77 to 199 ms, using 2 connections (measured 5 Dec, local Postgres).
+- **After the commit, never inside it:** each event is sent once its change has committed. `sendEvent` returns at once and never throws; a PostHog that throws or hangs never changes a post (a test posts 10 posts, each delivered twice, under each failure: each posts once).
+- **Ids and times from the row:** an event's id is a UUID version 5 of its name and its row (the attempt for the worker's outcomes), and its time the row's. The id guards against a send made twice; an event lost between the commit and the send (a crash) is not sent again.
+- **Stopping:** the worker settles its posts, then gives analytics at most 5 seconds, then closes the database; the API the same after its requests. Events still waiting are dropped and counted in the log.
+
+| Event | Sent from | When |
+|---|---|---|
+| `account_created` | API (the sign-in library's hook) | A person's first way to sign in is saved. Also sets `signed_up_on` and `sign_in_method` on the person |
+| `social_account_connected` | API | A connect or reconnect is saved (`reconnected`: the account was here before). Also refreshes `networks_connected` |
+| `social_account_connect_failed` | API | A network or its server refused a connect (not a form check) |
+| `social_account_needs_reconnecting` | API or worker | An account went from connected to needing a reconnect |
+| `social_account_disconnected` | API | Disconnect. Also refreshes `networks_connected` |
+| `post_scheduled` | API | Schedule, an assistant's schedule or Approve all wrote a post (`made_by`, `post_now`, `lead_time`). Update post is not a new schedule |
+| `post_posted` | Worker, API | The network took the post, a check found it, or the person said an unclear post is there |
+| `post_failed` | Worker, API | The network refused it, a check found it missing, or the person said an unclear post is not there (`retryable`: false for too long, a duplicate, an account that cannot post) |
+| `post_unconfirmed` | Worker, sweeper | The answer was lost after sending |
+| `post_on_hold` | Worker or API | The sign-in was refused; Disconnect or a needed reconnect put scheduled posts on hold; or a post was scheduled on an account that needs reconnecting |
+
+Posts on Builtiz's test network send nothing.
 
 ## Load test
 

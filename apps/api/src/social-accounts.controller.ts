@@ -1,3 +1,5 @@
+import { sendEvent } from '@builtiz/analytics';
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Query, Redirect, Req } from '@nestjs/common';
 import { SOCIAL_NETWORKS, type ConnectProblem, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors';
@@ -124,7 +126,10 @@ export class SocialAccountsController {
     if (result.kind === 'turned_off') {
       throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     }
-    if (result.kind === 'refused') throw new BadRequestException({ message: refusal(result.problem, network as SocialNetwork), problem: result.problem });
+    if (result.kind === 'refused') {
+      reportConnectFailed(this.db, accountId, network as SocialNetwork, result.problem);
+      throw new BadRequestException({ message: refusal(result.problem, network as SocialNetwork), problem: result.problem });
+    }
     return {
       account: toSocialAccount(result.row, result.stillOnHold),
       scheduledAgain: result.scheduledAgain,
@@ -162,7 +167,10 @@ export class SocialAccountsController {
       this.returnTo(network as SocialNetwork),
     );
     if (result.kind === 'started') return { address: result.address };
-    if (result.kind === 'refused') throw new BadRequestException({ message: refusal(result.problem, network as SocialNetwork), problem: result.problem });
+    if (result.kind === 'refused') {
+      reportConnectFailed(this.db, accountId, network as SocialNetwork, result.problem);
+      throw new BadRequestException({ message: refusal(result.problem, network as SocialNetwork), problem: result.problem });
+    }
     if (result.kind === 'turned_off') throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     if (result.kind === 'not_offered') throw new HttpException({ message: `${name} is not set up on this copy of Builtiz. ${NOTHING}` }, 503);
     throw new NotFoundException(`Builtiz couldn't find this social account. ${NOTHING}`);
@@ -189,12 +197,13 @@ export class SocialAccountsController {
     if (!(SOCIAL_NETWORKS as readonly string[]).includes(network) || !signsInOnItsPage(network as SocialNetwork)) return back('/social-accounts', {});
     const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
     let finished: Awaited<ReturnType<typeof finishConnect>>;
+    const accountId = currentAccount(request);
     try {
       finished = await finishConnect(
       this.db,
       this.queue,
       this.networks,
-      currentAccount(request),
+      accountId,
       network as SocialNetwork,
         { state: text(state), code: text(code), error: text(error) },
         this.returnTo(network as SocialNetwork),
@@ -209,6 +218,8 @@ export class SocialAccountsController {
     if (result.kind === 'connected') {
       return back(returnPath, { network, connected: result.row.id, again: String(result.scheduledAgain), held: String(result.stillOnHold) });
     }
+    // Only a return that finished a start counts: a reload of the same address finds no start and is not a new try.
+    if (result.kind === 'refused' && finished.startId) reportConnectFailed(this.db, accountId, network as SocialNetwork, result.problem, finished.startId);
     return back(returnPath, { network, problem: result.kind === 'refused' ? result.problem : 'network_unreachable' });
   }
 
@@ -274,4 +285,13 @@ function openUndo(keys: TokenKeys, accountId: string, socialAccountId: string, s
   } catch {
     return undefined;
   }
+}
+
+/**
+ * `social_account_connect_failed`: a network, or its server, refused a connect. Form checks before any network
+ * is asked (a handle's shape, too many tries) are not counted. A return from a network's page is seeded by its start;
+ * a typed connect is its own try, so its id is random.
+ */
+function reportConnectFailed(db: Database, accountId: string, network: SocialNetwork, problem: ConnectProblem, startId?: string): void {
+  sendEvent(db, accountId, 'social_account_connect_failed', { network, reason: problem }, { seed: startId ?? randomUUID(), at: new Date() });
 }

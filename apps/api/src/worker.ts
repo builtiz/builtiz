@@ -1,3 +1,4 @@
+import { analyticsFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
@@ -30,6 +31,8 @@ async function main(): Promise<void> {
   const concurrency = Number(process.env.PUBLISH_CONCURRENCY ?? 10);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('PUBLISH_CONCURRENCY must be a whole number of 1 or more.');
   const paused = process.env.PUBLISHING_PAUSED === 'true';
+  // What posting does, counted at PostHog, only with POSTHOG_KEY (the hosted copy's production); off otherwise.
+  useAnalytics(analyticsFromEnv());
 
   // One connection per post in flight, plus two for the check and the sweeper.
   const { db, pool } = createDb(databaseUrl, concurrency + 2, 'builtiz-worker');
@@ -113,6 +116,9 @@ async function main(): Promise<void> {
     await queue.stop();
     // An email to the owner about a hold, sent beside its post: finished before the database closes, or its claim is kept and no email ever goes.
     await ownerTold();
+    // The events of the posts just settled, last: posts first, then at most 5 seconds for analytics, before the
+    // database closes (their gates read it). What is left after that is dropped and counted in the log.
+    await shutdownAnalytics();
     await pool.end();
     process.exit(0);
   };

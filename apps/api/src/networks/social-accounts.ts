@@ -1,3 +1,5 @@
+import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
+import { sendEvent } from '@builtiz/analytics';
 import {
   ConnectRefused,
   RenewalDeferred,
@@ -13,7 +15,7 @@ import {
   type Renewal,
   type Secrets,
 } from '@builtiz/connectors';
-import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
+import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { TokenKeys } from './secrets.js';
@@ -156,7 +158,13 @@ export async function saveConnection(
     await keepOtherSignIn(db, networks, accountId, network, connection);
     return { kind: 'refused', problem: 'other_account' };
   }
-  return inTransaction(db, async ({ db: tx, executor }) => {
+  // Whether this network account was here before (a reconnect, or connecting it again), for the event sent once the
+  // connect has committed. Read before the transaction, so analytics adds nothing inside it.
+  const [before] = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, account.networkAccountId)));
+  const result = await inTransaction(db, async ({ db: tx, executor }) => {
     const values = {
       handle: account.handle,
       name: account.name,
@@ -214,8 +222,12 @@ export async function saveConnection(
       .from(posts)
       .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold')));
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
-    return { kind: 'connected', row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0 };
+    return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0 };
   });
+  const at = new Date();
+  afterCommit(() => sendEvent(db, accountId, 'social_account_connected', { network, reconnected: before !== undefined }, { seed: `${result.row.id}:${seedTime(at)}`, at }));
+  refreshNetworksConnected(db, accountId);
+  return result;
 }
 
 /**
@@ -232,9 +244,15 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
     if (!row) return undefined;
     const [stored] = await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id)).returning({ secrets: socialAccountSecrets.secrets });
     const held = await holdScheduled(tx, id, 'disconnected');
-    return { row, stored: stored?.secrets, onHold: held };
+    return { row, stored: stored?.secrets, onHold: held.length, held };
   });
   if (!result) return { kind: 'not_found' };
+  const at = result.row.disconnectedAt ?? new Date();
+  afterCommit(() => {
+    sendEvent(db, accountId, 'social_account_disconnected', { network: result.row.network }, { seed: `${id}:${seedTime(at)}`, at });
+    reportHeld(db, result.held, 'disconnected');
+  });
+  refreshNetworksConnected(db, accountId);
   if (result.stored) await signOutAtNetwork(db, networks, result.row, result.stored);
   return { kind: 'done', onHold: result.onHold };
 }
@@ -255,14 +273,29 @@ export async function signOutAtNetwork(db: Database, networks: Networks, row: So
   }
 }
 
+/** A post put on hold, as the event about it needs it. */
+interface HeldPost {
+  id: string;
+  accountId: string;
+  network: SocialNetwork;
+  at: Date;
+}
+
 /** Puts a social account's scheduled posts on hold. A post the worker has already claimed is left to the worker. */
-async function holdScheduled(tx: TxDatabase, socialAccountId: string, problem: Problem): Promise<number> {
+async function holdScheduled(tx: TxDatabase, socialAccountId: string, problem: Problem): Promise<HeldPost[]> {
   const held = await tx
     .update(posts)
     .set({ status: 'on_hold', problem })
     .where(and(eq(posts.socialAccountId, socialAccountId), eq(posts.status, 'scheduled')))
-    .returning({ id: posts.id });
-  return held.length;
+    .returning({ id: posts.id, accountId: posts.accountId, network: posts.network, at: sql<Date>`now()` });
+  return held.map((post) => ({ ...post, network: post.network as SocialNetwork, at: new Date(post.at) }));
+}
+
+/** `post_on_hold` for each post a change put on hold, once that change has committed. */
+function reportHeld(db: Database, held: HeldPost[], reason: Problem): void {
+  for (const post of held) {
+    sendEvent(db, post.accountId, 'post_on_hold', { post_id: post.id, network: post.network, reason }, { seed: `${post.id}:${seedTime(post.at)}`, at: post.at });
+  }
 }
 
 /**
@@ -292,12 +325,17 @@ export async function markNeedsReconnecting(
       .update(socialAccounts)
       .set({ status: 'needs_reconnecting', problem })
       .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.status, 'connected'), onlyIfLapsed ? lte(socialAccounts.signInEndsAt, sql`now()`) : undefined))
-      .returning({ id: socialAccounts.id });
+      .returning({ id: socialAccounts.id, accountId: socialAccounts.accountId, network: socialAccounts.network, at: sql<Date>`now()` });
     if (!row) return 'already' as const;
-    await holdScheduled(tx, socialAccountId, problem);
-    return 'marked' as const;
+    const held = await holdScheduled(tx, socialAccountId, problem);
+    return { row: { ...row, at: new Date(row.at) }, held };
   });
-  if (result === 'marked') {
+  if (typeof result === 'object') {
+    const { row, held } = result;
+    afterCommit(() => {
+      sendEvent(db, row.accountId, 'social_account_needs_reconnecting', { network: row.network, reason: problem }, { seed: `${row.id}:${seedTime(row.at)}`, at: row.at });
+      reportHeld(db, held, problem);
+    });
     try {
       onMarked?.(socialAccountId);
     } catch {

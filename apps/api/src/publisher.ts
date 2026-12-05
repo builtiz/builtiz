@@ -1,3 +1,6 @@
+import { sendEvent } from '@builtiz/analytics';
+import type { Problem } from '@builtiz/connectors';
+import { afterCommit, countedNetwork, reportPosted, retryable } from './analytics-events.js';
 import { publishLane } from './lane.js';
 import { inTransaction, logText, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
@@ -137,7 +140,10 @@ async function record(
   phase: 'preparing' | 'sending',
 ): Promise<PublishResult> {
   const postId = claimed.post.id;
-  return inTransaction(deps.db, async ({ db, executor }) => {
+  // The event this outcome makes, sent only once the outcome has committed: never inside the transaction, and a
+  // failure in it can never change the outcome (packages/analytics).
+  let report: (() => void) | undefined;
+  const result = await inTransaction(deps.db, async ({ db, executor }): Promise<PublishResult> => {
     const closed = await db
       .update(publishAttempts)
       .set({ phase: 'done', outcome, error, finishedAt: sql`now()` })
@@ -148,14 +154,17 @@ async function record(
     if (phase === 'preparing' && closed.length === 0) return 'abandoned';
 
     switch (outcome) {
-      case 'posted':
+      case 'posted': {
         // A confirmed success wins even if the sweeper or a check moved the post meanwhile.
-        await db
+        const [posted] = await db
           .update(posts)
           // The words the network holds, when an earlier try posted words the person changed afterwards.
           .set({ status: 'posted', postedAt: sql`now()`, externalId, url: more.url ?? null, problem: null, lastError: null, ...(more.text !== undefined ? { text: more.text } : {}) })
-          .where(and(eq(posts.id, postId), inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[])));
+          .where(and(eq(posts.id, postId), inArray(posts.status, ['publishing', 'unconfirmed', 'failed'] satisfies PostStatus[])))
+          .returning({ postedAt: posts.postedAt });
+        if (posted?.postedAt) report = () => reportPosted(deps.db, claimed.post, posted.postedAt!, claimed.attemptId);
         return 'posted';
+      }
       case 'not_sent': {
         const minutes = BACKOFF_MINUTES[Math.min(claimed.post.attempts, BACKOFF_MINUTES.length) - 1] ?? 60;
         const [back] = await db
@@ -166,19 +175,33 @@ async function record(
         if (back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
         return 'not_sent';
       }
-      case 'rejected':
-        await db
+      case 'rejected': {
+        const reason = (more.problem ?? 'refused') as Problem;
+        const [failed] = await db
           .update(posts)
-          .set({ status: 'failed', problem: more.problem ?? 'refused', lastError: error })
-          .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')));
+          .set({ status: 'failed', problem: reason, lastError: error })
+          .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
+          .returning({ id: posts.id, at: sql<Date>`now()` });
+        if (failed) {
+          report = () =>
+            sendEvent(deps.db, claimed.post.accountId, 'post_failed', { post_id: postId, network: countedNetwork(claimed.post.network), reason, retryable: retryable(reason) }, { seed: claimed.attemptId, at: new Date(failed.at) });
+        }
         return 'failed';
-      case 'auth':
+      }
+      case 'auth': {
         // The network refused our sign-in before writing anything. The post waits for the person to reconnect.
-        await db
+        const reason = (more.problem ?? 'needs_reconnecting') as Problem;
+        const [held] = await db
           .update(posts)
-          .set({ status: 'on_hold', problem: more.problem ?? 'needs_reconnecting', lastError: error })
-          .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')));
+          .set({ status: 'on_hold', problem: reason, lastError: error })
+          .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
+          .returning({ id: posts.id, at: sql<Date>`now()` });
+        if (held) {
+          report = () =>
+            sendEvent(deps.db, claimed.post.accountId, 'post_on_hold', { post_id: postId, network: countedNetwork(claimed.post.network), reason }, { seed: claimed.attemptId, at: new Date(held.at) });
+        }
         return 'on_hold';
+      }
       case 'limited': {
         // The network asked us to wait, before writing anything: the post is scheduled for the time it named.
         const retryAt = more.retryAt ?? new Date(Date.now() + 15 * 60_000);
@@ -209,13 +232,19 @@ async function record(
           .update(posts)
           .set({ status: 'unconfirmed', problem: more.problem ?? null, lastError: error, requeuedAt: sql`now()` })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
-          .returning({ id: posts.id });
+          .returning({ id: posts.id, at: posts.requeuedAt });
         // A post waiting for the person (`unclear`) was just read, or cannot be: no check is queued to read it again.
         if (moved && more.problem !== 'unclear') await deps.queue.scheduleCheck(postId, new Date(Date.now() + CHECK_DELAY_MS), executor);
+        if (moved) {
+          report = () =>
+            sendEvent(deps.db, claimed.post.accountId, 'post_unconfirmed', { post_id: postId, network: countedNetwork(claimed.post.network) }, { seed: claimed.attemptId, at: moved.at ?? new Date() });
+        }
         return 'unconfirmed';
       }
     }
   });
+  afterCommit(report);
+  return result;
 }
 
 /** The outcome is known; only the database is in the way. Keep trying for 9 minutes. */
@@ -258,10 +287,12 @@ export async function checkPost(
   }
   if (found !== 'absent') {
     const where = found === 'found' ? {} : { externalId: found.externalId, url: found.url, ...(found.text !== undefined ? { text: found.text } : {}) };
-    await deps.db
+    const [posted] = await deps.db
       .update(posts)
       .set({ status: 'posted', postedAt: sql`coalesce(${posts.postedAt}, now())`, problem: null, lastError: null, ...where })
-      .where(and(eq(posts.id, postId), inArray(posts.status, allowed)));
+      .where(and(eq(posts.id, postId), inArray(posts.status, allowed)))
+      .returning({ postedAt: posts.postedAt });
+    if (posted?.postedAt) afterCommit(() => reportPosted(deps.db, post, posted.postedAt!, `check:${postId}`));
     return 'posted';
   }
   if (post.status !== 'unconfirmed') return 'skipped';
@@ -270,6 +301,9 @@ export async function checkPost(
     .set({ status: 'failed', problem: 'not_found_after_check', lastError: 'The network has no record of this post.' })
     // Also in the write: a post handed to the person meanwhile is theirs, never failed by a read begun before.
     .where(and(eq(posts.id, postId), eq(posts.status, 'unconfirmed'), sql`${posts.problem} is distinct from 'unclear'`))
-    .returning({ id: posts.id });
+    .returning({ id: posts.id, at: sql<Date>`now()` });
+  if (failed[0]) {
+    sendEvent(deps.db, post.accountId, 'post_failed', { post_id: postId, network: countedNetwork(post.network), reason: 'not_found_after_check', retryable: true }, { seed: `check:${postId}`, at: new Date(failed[0].at) });
+  }
   return failed.length > 0 ? 'failed' : 'skipped';
 }

@@ -55,6 +55,10 @@ An AI assistant that supports MCP (Claude, Claude Code, Codex, VS Code and other
 - **Limits:** 120 calls a minute per connected assistant, and 600 a minute per caller address without sign-in. The API counts them in its memory, so run one API process. A second process would keep its own count.
 - **Outbound HTTPS:** to read a Mastodon limit, the API calls that Mastodon server, as it does to post there.
 
+### Analytics
+
+A self-hosted copy counts nothing and sends nothing anywhere. Leave `POSTHOG_KEY` unset. The hosted copy sets it to count what accounts do, such as connecting an account or scheduling a post, never what anyone writes, with a switch in Settings for each account.
+
 ### Public pages
 
 The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_HOST`, builtiz.com), with the app on another (app.builtiz.com). Leave `SITE_HOST` unset on your copy: it is then the app alone, and the pages never answer.
