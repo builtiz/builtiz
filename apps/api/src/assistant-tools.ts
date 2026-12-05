@@ -1,5 +1,6 @@
 import type { AssistantTool } from '@builtiz/analytics';
 import { reportToolCalled } from './analytics-events.js';
+import { reportError } from './error-reports.js';
 import type { Http } from '@builtiz/connectors';
 import { NETWORKS, RULES, countText, linksOver, overLimit, textMaxOf } from '@builtiz/connectors/rules';
 import { POST_VIEWS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
@@ -99,6 +100,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         (deps.posting.log ?? console.error)(`An assistant tool failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
         result = refuse(CANNOT_ANSWER);
         failed = true;
+        reportError(error, { where: 'api', route: `tool-${tool.replaceAll('_', '-')}` });
       }
       // Which tool, what it did and how long it took: never its arguments or its answer, which hold the person's words.
       reportToolCalled(db, deps.assistant, tool, failed ? 'failed' : result.isError === true ? 'refused' : 'done', performance.now() - started);

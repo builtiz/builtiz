@@ -1,0 +1,251 @@
+import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
+import { posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import type { ErrorEvent } from '@sentry/nestjs';
+import { sql } from 'drizzle-orm';
+import { readdirSync, readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { closeErrorReports, errorReportsOn, reportedJob, scrubEvent, startErrorReports } from '../src/error-reports.js';
+import { FakeNetwork } from '../src/fake-network.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { publishPost } from '../src/publisher.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
+import { startSentryStandIn, type Envelope, type SentryStandIn } from './sentry-stand-in.js';
+
+/**
+ * Error reports at Sentry, on the wire (the measurement slice, pull request 6). A stand-in Sentry keeps every
+ * envelope; a canary sits in every place a person's words or a secret could be, and in the errors themselves
+ * (a Drizzle error's message and params, Postgres's detail). It reaches no envelope, and each envelope holds
+ * nothing but an error event.
+ */
+
+const CANARY = `BUILTIZ-CANARY-${Math.random().toString(36).slice(2, 10)}`;
+const APP_PASSWORD = 'cana-ryap-ppas-swrd';
+
+let handle: DbHandle;
+let queue: Queue;
+let sentry: SentryStandIn;
+let bluesky: BlueskyStandIn;
+let plain: TestApp;
+let reporting: TestApp;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  await forgetEveryone(handle);
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  bluesky = await startBlueskyStandIn();
+  bluesky.addAccount('builder.test', APP_PASSWORD, `Bea ${CANARY}`);
+  const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BLUESKY_DEV_URL: bluesky.url });
+  // The same API without reports, built before they start, to compare its answers with.
+  plain = await testApp(handle, queue, { networks });
+  sentry = await startSentryStandIn();
+  await startErrorReports({ SENTRY_DSN: sentry.dsn }, 'api');
+  reporting = await testApp(handle, queue, { networks });
+});
+
+afterAll(async () => {
+  await closeErrorReports();
+  await reporting.close();
+  await plain.close();
+  await bluesky.close();
+  await sentry.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+/** Every envelope holds only error events, and none holds the canary anywhere. */
+function expectClean(envelopes: Envelope[]): ErrorEvent[] {
+  expect(envelopes.length).toBeGreaterThan(0);
+  for (const envelope of envelopes) {
+    expect(envelope.raw).not.toContain(CANARY);
+    expect(envelope.items.map((item) => item.type)).toEqual(['event']);
+  }
+  return envelopes.flatMap((envelope) => envelope.items.map((item) => item.payload as ErrorEvent));
+}
+
+describe('error reports', () => {
+  it('reports a route that failed, with its type, code and route and none of its words, and answers as before', async () => {
+    const person = await reporting.person();
+    const other = await plain.person();
+    await handle.db.execute(sql`alter table draft_texts rename to draft_texts_away`);
+    let answers: Array<{ status: number; text: string; type: string | undefined }>;
+    try {
+      // The canary in the query, a header, the body, and the log just before.
+      console.log(`about to fail ${CANARY}`);
+      const send = async (agent: typeof person.agent) => {
+        const answer = await agent.post(`/api/drafts?words=${CANARY}`).set('x-note', CANARY).send({ title: `Title ${CANARY}`, text: `Words ${CANARY}` });
+        return { status: answer.status, text: answer.text, type: answer.headers['content-type'] as string | undefined };
+      };
+      answers = [await send(other.agent), await send(person.agent)];
+    } finally {
+      await handle.db.execute(sql`alter table draft_texts_away rename to draft_texts`);
+    }
+    // The answer is Nest's own 500, the same with reports on as off.
+    expect(answers[0]!.status).toBe(500);
+    expect(answers[1]).toEqual(answers[0]);
+
+    const [event] = expectClean(await sentry.waitFor(1));
+    expect(event!.tags).toEqual({ where: 'api', route: 'POST /api/drafts' });
+    const values = event!.exception!.values!;
+    // The thrown error and its cause: Drizzle's, then Postgres's own with its code (the table does not exist).
+    expect(values.map((value) => value.value)).toContain('code 42P01');
+    for (const value of values) expect(value.type).toMatch(/^[A-Za-z]+$/);
+    expect(Object.keys(event!).sort()).toEqual(expect.arrayContaining(['event_id', 'exception', 'tags']));
+    for (const left of ['request', 'user', 'extra', 'contexts', 'breadcrumbs', 'message', 'logentry', 'server_name', 'transaction', 'modules']) {
+      expect(event).not.toHaveProperty(left);
+    }
+    for (const frame of values.flatMap((value) => value.stacktrace?.frames ?? [])) expect(Object.keys(frame)).not.toContain('vars');
+  });
+
+  it('does not report a refusal', async () => {
+    sentry.envelopes.length = 0;
+    const person = await reporting.person();
+    await person.agent.get(`/api/drafts/${CANARY}`).expect(404);
+    await person.agent.post('/api/drafts').send('not json').set('content-type', 'application/json').expect(400);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(sentry.envelopes).toEqual([]);
+  });
+
+  it("reports a worker job's database error, whose message and detail quote the canary, then throws it on", async () => {
+    sentry.envelopes.length = 0;
+    await handle.db.execute(sql`create table if not exists error_report_probe (words text unique)`);
+    try {
+      await handle.db.execute(sql`insert into error_report_probe values (${CANARY})`);
+      const twice = reportedJob('publish', () => handle.db.execute(sql`insert into error_report_probe values (${CANARY})`));
+      // Postgres's own detail says: Key (words)=(the canary) already exists.
+      await expect(twice).rejects.toMatchObject({ cause: { code: '23505', detail: expect.stringContaining(CANARY) } });
+      await expect(reportedJob('check', () => handle.db.execute(sql`select ${CANARY}::int`))).rejects.toThrow(CANARY);
+    } finally {
+      await handle.db.execute(sql`drop table error_report_probe`);
+    }
+    const events = expectClean(await sentry.waitFor(2));
+    expect(events.map((event) => event.tags)).toEqual([
+      { where: 'worker', route: 'publish' },
+      { where: 'worker', route: 'check' },
+    ]);
+    expect(events[0]!.exception!.values!.map((value) => value.value)).toContain('code 23505');
+    expect(events[1]!.exception!.values!.map((value) => value.value)).toContain('code 22P02');
+  });
+
+  it('reports a job that rejected with something that is not an error', async () => {
+    sentry.envelopes.length = 0;
+    await expect(reportedJob('sweep', () => Promise.reject(CANARY))).rejects.toBe(CANARY);
+    await expect(reportedJob('sweep', () => Promise.reject({ words: CANARY, code: CANARY }))).rejects.toMatchObject({ words: CANARY });
+    const events = expectClean(await sentry.waitFor(2));
+    for (const event of events) expect(event.exception!.values!.map((value) => [value.type, value.value])).toEqual([['NonError', '']]);
+  });
+
+  it('does not report a job stopped for shutdown', async () => {
+    sentry.envelopes.length = 0;
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(reportedJob('publish', () => Promise.reject(new Error(CANARY)), stopped.signal)).rejects.toThrow(CANARY);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(sentry.envelopes).toEqual([]);
+  });
+
+  it('adds no header to the calls Builtiz makes to a network, and the post goes out once', async () => {
+    await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
+    const person = await reporting.person();
+    const connected = await person.agent.post('/api/social-accounts/bluesky').send({ handle: 'builder.test', appPassword: APP_PASSWORD }).expect(200);
+    const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BLUESKY_DEV_URL: bluesky.url });
+    const network = networkRouter(handle.db, networks, new FakeNetwork());
+    const post = await seedPost(handle, { accountId: person.accountId, text: `Due ${CANARY}`, publishAt: new Date(Date.now() - 60_000), socialAccountId: connected.body.account.id, network: 'bluesky' });
+    expect(await reportedJob('publish', () => publishPost({ db: handle.db, network, queue }, post.id))).toBe('posted');
+    expect(bluesky.creates).toBe(1);
+    const names = bluesky.headerNames.flat();
+    expect(names.length).toBeGreaterThan(0);
+    for (const added of ['sentry-trace', 'baggage', 'traceparent', 'tracestate']) expect(names).not.toContain(added);
+  });
+});
+
+describe('the allowlist', () => {
+  it('keeps the type, code, place and frames, and drops everything else', () => {
+    const cause = Object.assign(new Error(`detail ${CANARY}`), { code: '23505', detail: CANARY });
+    const error = new Error(`Failed query: ${CANARY}`, { cause });
+    const event = {
+      event_id: 'abc',
+      timestamp: 1,
+      level: 'error',
+      platform: 'node',
+      environment: 'production',
+      release: 'r1',
+      server_name: CANARY,
+      transaction: CANARY,
+      message: CANARY,
+      logentry: { message: CANARY },
+      request: { url: `https://api/x?${CANARY}`, data: CANARY, headers: { cookie: CANARY } },
+      user: { id: CANARY, ip_address: '1.2.3.4' },
+      extra: { words: CANARY },
+      contexts: { os: { name: CANARY } },
+      breadcrumbs: [{ message: CANARY }],
+      tags: { where: 'api', route: `GET /api/x?${CANARY}`, other: CANARY },
+      fingerprint: [CANARY],
+      exception: {
+        values: [
+          { type: 'Error', value: `detail ${CANARY}` },
+          {
+            type: `Weird ${CANARY}`,
+            value: `Failed query: ${CANARY}`,
+            mechanism: { type: 'generic', handled: true, data: { words: CANARY } },
+            stacktrace: { frames: [{ filename: `/app/x.js?${CANARY}`, function: 'run', lineno: 3, colno: 4, in_app: true, vars: { text: CANARY }, context_line: CANARY }] },
+          },
+        ],
+      },
+    } as unknown as ErrorEvent;
+    const scrubbed = scrubEvent(event, { originalException: error });
+    expect(JSON.stringify(scrubbed)).not.toContain(CANARY);
+    expect(scrubbed).toEqual({
+      event_id: 'abc',
+      timestamp: 1,
+      level: 'error',
+      platform: 'node',
+      environment: 'production',
+      release: 'r1',
+      tags: { where: 'api' },
+      exception: {
+        values: [
+          { type: 'Error', value: 'code 23505' },
+          { type: 'Error', value: '', mechanism: { type: 'generic', handled: true }, stacktrace: { frames: [{ filename: '/app/x.js', function: 'run', lineno: 3, colno: 4, in_app: true }] } },
+        ],
+      },
+    });
+  });
+
+  it('is off without SENTRY_DSN', async () => {
+    await closeErrorReports();
+    expect(errorReportsOn()).toBe(false);
+    await startErrorReports({}, 'api');
+    expect(errorReportsOn()).toBe(false);
+    await startErrorReports({ SENTRY_DSN: sentry.dsn }, 'api');
+    expect(errorReportsOn()).toBe(true);
+  });
+
+  it("never loads Sentry's code without SENTRY_DSN: only error-reports.ts names it, and only to import it when set", () => {
+    const source = new URL('../src/', import.meta.url);
+    const files = readdirSync(source, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts'));
+    for (const name of files) {
+      const text = readFileSync(new URL(name, source), 'utf8');
+      const named = text.split('\n').filter((line) => line.includes("'@sentry/"));
+      if (name === 'error-reports.ts') {
+        expect(named.every((line) => /^import type .* from '@sentry\/nestjs';$/.test(line) || /^type Sentry = typeof import\('@sentry\/nestjs'\);$/.test(line) || /await import\('@sentry\/nestjs'\)/.test(line))).toBe(true);
+      } else expect(named, name).toEqual([]);
+    }
+  });
+
+  it('stops within its limit when Sentry does not answer', async () => {
+    await closeErrorReports();
+    const silent = await startSentryStandIn({ hang: true });
+    try {
+      await startErrorReports({ SENTRY_DSN: silent.dsn }, 'worker');
+      await expect(reportedJob('sweep', () => Promise.reject(new Error('stuck')))).rejects.toThrow('stuck');
+      await silent.waitFor(1);
+      const started = performance.now();
+      await closeErrorReports(500);
+      expect(performance.now() - started).toBeLessThan(1_500);
+    } finally {
+      await silent.close();
+    }
+  });
+});

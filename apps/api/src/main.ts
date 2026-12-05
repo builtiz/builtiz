@@ -4,6 +4,7 @@ import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
 import { sweepTurnedOff } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
+import { closeErrorReports, startErrorReports } from './error-reports.js';
 import { loadNetworks } from './networks/networks.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
@@ -12,6 +13,9 @@ import { memoryMailer, smtpMailer } from './sign-in/mailer.js';
 
 async function main(): Promise<void> {
   const databaseUrl = requireEnv('DATABASE_URL');
+  // Errors no route expected, reported to Sentry, only with SENTRY_DSN (the hosted copy's production); off otherwise.
+  // Before the app is built: its filter is added only when reports are on.
+  await startErrorReports(process.env, 'api');
   // Read first, so a bad value stops the start before anything connects.
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
   const signInConfig = readSignInConfig(process.env);
@@ -45,6 +49,8 @@ async function main(): Promise<void> {
     await queue.stop();
     // Events of requests just finished: their gates read the database, so before it closes. At most 5 seconds.
     await shutdownAnalytics();
+    // Error reports still waiting: at most 2 seconds, even when Sentry does not answer.
+    await closeErrorReports();
     await pool.end();
     process.exit(0);
   };

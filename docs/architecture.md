@@ -2,7 +2,7 @@
 
 As of 5 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
-- **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics · Load test
+- **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics · Error reports · Load test
 - **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks)
 - **Sign-in and safety:** Sign-in · AI assistants (how they sign in, what they may do) · Access (what the web proxy passes on) · Request bodies · Speed
 - **Hosts and hosting:** Hosts (the site and the app, signed out straight to sign-in, Email me at launch, the legal pages, deleting an account) · Hosting
@@ -21,6 +21,7 @@ As of 5 Dec 2026. The decision and costs are in the Decision Register and Bluepr
 | Connectors | `packages/connectors` | One connector per network behind one contract, and each network's rules as data that the composer and the poster both read. Bluesky, LinkedIn and Mastodon are live; X and Threads are built, each offered once its app values are set. Never touches the database or the queue (`docs/connectors.md`). |
 | Queue | `packages/queue` (pg-boss) | The only place that touches pg-boss. Jobs live in Postgres; there is no Redis. |
 | Analytics | `packages/analytics` (posthog-node) | The only place that touches PostHog's server library. A catalogue of events whose fields are enums, numbers, booleans or our own ids, so no person's words can be sent; one gate that reads the account before every send (`accounts.analytics_off_at`, "Share how I use Builtiz"); off without `POSTHOG_KEY`. The API and the worker send the app's events through it ("Analytics"). |
+| Error reports | `apps/api/src/error-reports.ts`, `apps/web/lib/error-reports.ts` (Sentry) | The only places that touch Sentry's SDKs. Off without `SENTRY_DSN` (API, worker) or `NEXT_PUBLIC_SENTRY_DSN` (web, at build). Each report holds an error's type, its code and where it happened, never its words ("Error reports"). |
 
 ## How a post goes out
 
@@ -534,6 +535,18 @@ What accounts do is counted at PostHog (EU Cloud), from the API and the worker, 
 
 Posts on Builtiz's test network send nothing. The free tools (`preview_post`, `find_mastodon_limit`) send nothing: they have no account.
 
+## Error reports
+
+Errors nobody expected go to Sentry from the API, the worker and the app's screens (decided 2 Dec 2026 with the measurement slice; built 5 Dec, measurement pull request 6). A report says what broke and where, never what anyone wrote.
+
+- **Off without its address:** `SENTRY_DSN` on the API and the worker, `NEXT_PUBLIC_SENTRY_DSN` in the web app's build (both only on the hosted copy's production). Unset, Sentry's code is never loaded: the server imports it only when `SENTRY_DSN` is set, and the browser only when an error is reported on a build with its address.
+- **What is sent** is rebuilt from an allowlist in `beforeSend` (`scrubEvent`, `scrubBrowserEvent`): the event's id, time, level, environment, release and SDK; each error and cause by its type and its code (a Postgres or system code, from the error object, never its message: a database error quotes the row, a post's words); how it was caught; each stack frame's file, function and position (a browser frame's file only when it is one of the app's own scripts, otherwise `page`); and the tags `where` (`api`, `worker`, `browser`), `route` (a route pattern such as `POST /api/drafts`, a job such as `publish`, or `tool-<name>` for an assistant tool) or `screen` (from the address's first part only). Never a message, a request or its address, a person, a variable, a context, a breadcrumb or a log line. `dataCollection` also sets every field off. Each server report writes its Sentry id to our log (`[errors] api POST /api/drafts: DrizzleQueryError (code 42P01) reported as <id>`).
+- **No integration of Sentry's own:** `defaultIntegrations: false`, then only linked causes and dedupe. Sentry's defaults would patch Node's HTTP and fetch and add `sentry-trace` and `baggage` headers to every call Builtiz makes to a network (a test saw them reach the Bluesky stand-in before this was set), and its unhandled-rejection handler would turn the process's crash into a warning. So a crash is in the host's log, not in Sentry, exactly as before.
+- **Where errors are caught:** a Nest filter (`error-filter.ts`, added only when reports are on) reports any error that is not an `HttpException`, then answers with Nest's own 500, the same body as without it; a refusal or a chosen 503 is not reported. The sign-in library's and the MCP server's catch-alls and an assistant tool that failed report before their 503 or their sentence. The worker's publish, check and sweep jobs report and throw on as before (`reportedJob`), except a job stopped for shutdown. In the browser, the app's and the sign-in screens' frames mount `ErrorReports`, which allows reports and listens for errors and rejections no screen caught; `app/error.tsx` reports the error it shows. The public pages never mount it, and the site's address is refused too, so Sentry is never loaded on builtiz.com.
+- **Stopping:** the API and the worker give Sentry at most 2 seconds after analytics, even when it does not answer, before closing the database.
+- **Speed:** measured 5 Dec on a production build (Write, signed in, scripts fetched by the load event, gzip): 279 KB before, 282 KB with no address and 282 KB with one. Sentry's browser code (179 KB gzip) is fetched only after a first error on a screen.
+- **Tests:** `apps/api/test/error-reports.test.ts` runs a stand-in Sentry and puts a canary in the request's address, header and body, the log, a Drizzle error's message and params and Postgres's detail: no envelope holds it, and each holds one `event` item. It also checks the 500 is unchanged, refusals are not reported, a job's error is thrown on, no header is added to a network call, and stopping takes at most its limit when Sentry hangs. `apps/web/lib/error-reports.test.ts` checks the browser allowlist. The whole API suite passed with Sentry started (5 Dec).
+
 ## Load test
 
 `apps/api/loadtest/` runs the compiled worker against real Postgres and an out-of-process fake network that keeps a ledger, with faults (`kill -9`, Postgres restart, dropped connections, two workers at once). Brief, targets and results: `docs/load-test.md`.
@@ -625,6 +638,12 @@ Everything still open, by area. The date is when it was last confirmed true: 27 
 - **Not covered by the load test** (19 Nov): a slow database that still answers, lost packets, a freeze on the network's side, months of data (pg-boss keeps finished jobs 7 days), the API and web app under load, and clocks on different machines.
 - **The hosted copy has not had the load test repeated** (27 Nov): `burst`, `drop`, `overlap` and a 24-hour `soak` on the worker at Render, with the connection budget checked against the session pooler's 15-connection default and a deploy that runs two workers at once. Before sign-ups open.
 - **Nothing calls `/api/status` yet** (27 Nov): the uptime check with an alert (Better Stack's free plan, one monitor, email, every 3 minutes, decided 20 Nov) is set up with sign-ups, and the app's "posting has stopped" banner and the container health check come with their own pieces.
+
+### Error reports
+
+- **A crash is not reported to Sentry** (5 Dec): Sentry's process handlers would change how the API and the worker end on an unhandled rejection, so they are off; the crash is in the host's log. The web app's own server (its proxy and server-drawn pages) reports nothing either.
+- **Browser reports have no source maps** (5 Dec): frames point at the minified scripts. Uploading them needs `withSentryConfig` and `SENTRY_AUTH_TOKEN` at build, a follow-up.
+- **Sentry's browser code is 179 KB gzip,** fetched on the first error a screen reports (5 Dec). Loading only `@sentry/browser` would be smaller, but it is not in the stack.
 
 ### Networks and social accounts
 

@@ -37,6 +37,8 @@ export interface BlueskyStandIn {
   creates: number;
   refreshes: number;
   uploads: number;
+  /** The names of the headers of every call, in order (to check that nothing adds its own, such as a tracing header). */
+  headerNames: string[][];
   addAccount(handle: string, appPassword?: string, name?: string): StandInAccount;
   /** Scripts the next create calls; any call past the script succeeds. */
   next(...steps: CreateStep[]): void;
@@ -96,6 +98,7 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
     creates: 0,
     refreshes: 0,
     uploads: 0,
+    headerNames: [],
     addAccount(handle, appPassword = 'abcd-efgh-ijkl-mnop', name = '') {
       const account = { handle, did: didFor(handle), appPassword, name };
       accounts.set(handle, account);
@@ -130,6 +133,7 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
   const byDid = (did: string) => [...accounts.values()].find((a) => a.did === did);
 
   const server: Server = createServer((req, res) => {
+    stand.headerNames.push(Object.keys(req.headers));
     void (async () => {
       const url = new URL(req.url ?? '/', 'http://stand.in');
       const method = url.pathname.replace('/xrpc/', '');
