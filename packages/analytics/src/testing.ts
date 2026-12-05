@@ -48,7 +48,7 @@ export async function startPostHogStandIn(): Promise<PostHogStandIn> {
         if (answer.raw !== undefined) return void res.end(answer.raw);
         res.end(
           JSON.stringify(
-            answer.body ?? {
+            'body' in answer ? answer.body : {
               persons_found: ids.length,
               persons_deleted: 0,
               persons_queued_for_deletion: ids.length,

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DELETE_BATCH, deleterFromEnv, IN_FLIGHT_MS, posthogDeleter } from '../src/index.js';
+import { DELETE_BATCH, deleterFromEnv, posthogDeleter } from '../src/index.js';
 import { startPostHogStandIn, type PostHogStandIn } from '../src/testing.js';
 
 /**
@@ -66,6 +66,19 @@ describe('posthogDeleter', () => {
     expect(await deleter().deletePersons([ADA])).toEqual({ deleted: false, kind: '1 not deleted' });
   });
 
+  it('gives up on a call PostHog never answers, and says so', async () => {
+    stand.deleteAnswer = 'hang';
+    const slow = posthogDeleter({ key: KEY, projectId: '1', apiHost: stand.url, timeoutMs: 200 });
+    expect(await slow.deletePersons([ADA])).toEqual({ deleted: false, kind: 'TimeoutError' });
+  });
+
+  it('takes only an object as a yes', async () => {
+    for (const body of [null, [], 7]) {
+      stand.deleteAnswer = { status: 202, body };
+      expect(await deleter().deletePersons([ADA])).toEqual({ deleted: false, kind: 'unreadable answer' });
+    }
+  });
+
   it('never throws when PostHog cannot be reached', async () => {
     const unreachable = posthogDeleter({ key: KEY, projectId: '1', apiHost: 'http://127.0.0.1:9' });
     const result = await unreachable.deletePersons([ADA]);
@@ -79,8 +92,3 @@ describe('posthogDeleter', () => {
   });
 });
 
-describe('IN_FLIGHT_MS', () => {
-  it('covers a flush, four timed-out tries and the three waits between them', () => {
-    expect(IN_FLIGHT_MS).toBe(60_000);
-  });
-});

@@ -12,7 +12,8 @@ import { loadNetworks } from './networks/networks.js';
  *   pnpm --filter @builtiz/api delete-account -- --again [--confirm]           after a restore: deletes again every
  *                                                                               account in deleted_accounts
  *   pnpm --filter @builtiz/api delete-account -- --analytics [--confirm]       asks PostHog again for every deleted
- *                                                                               account it has not yet accepted
+ *                                                                               account it has not accepted, or
+ *                                                                               accepted within the last week
  *
  * It prints counts by table, never an address or any content. Exit code 0 when done or nothing to do, 1 on
  * wrong use, a refusal or a deletion PostHog did not accept, 2 when a post of the account is being sent (run it
@@ -49,13 +50,14 @@ if (analytics.kind === 'missing') {
 /** Says what happened at PostHog, and sets the exit code when it did not accept a deletion. */
 const showAnalytics = (result: AnalyticsDeletion) => {
   if (result.kind === 'off') {
-    console.log("[delete-account] PostHog: POSTHOG_KEY is not set here, so nothing was asked of it. Where Builtiz counts use, run --analytics --confirm on the API's host.");
+    console.log('[delete-account] PostHog: not set up here (no POSTHOG_KEY), so nothing was asked of it.');
   } else if (result.kind === 'would_delete') {
-    console.log(`[delete-account] PostHog: would delete what it holds for ${result.waiting} deleted accounts. Dry run: nothing was asked of it.`);
+    console.log(`[delete-account] PostHog: would ask about ${result.waiting} deleted accounts it has not accepted, and again about ${result.again} it accepted this week. Dry run: nothing was asked of it.`);
   } else if (result.kind === 'done') {
     const waited = result.waitedMs > 0 ? `, after waiting ${Math.round(result.waitedMs / 1000)} seconds for events still on their way` : '';
-    if (result.waiting === 0) console.log('[delete-account] PostHog: no deleted account waits for it.');
-    else console.log(`[delete-account] PostHog: deleted for ${result.deleted} of ${result.waiting} accounts${waited}.`);
+    const asked = result.waiting + result.again;
+    if (asked === 0) console.log('[delete-account] PostHog: no deleted account waits for it.');
+    else console.log(`[delete-account] PostHog: deleted for ${result.deleted} of ${asked} accounts${result.again > 0 ? ` (${result.again} asked again)` : ''}${waited}.`);
     if (result.failed > 0) {
       console.log(`[delete-account] PostHog: not deleted for ${result.failed} (${result.failure}). Run --analytics --confirm again later.`);
       process.exitCode = 1;
@@ -100,7 +102,7 @@ try {
       process.exitCode = 1;
     } else if (report.kind === 'no_analytics_keys') {
       // Checked above already; kept so a direct caller is refused the same way.
-      console.log(`[delete-account] ${report.names.join(' and ')} is not set here. Nothing was deleted.`);
+      console.log(`[delete-account] ${report.names.join(' and ')} ${report.names.length > 1 ? 'are' : 'is'} not set here. Nothing was deleted.`);
       process.exitCode = 1;
     } else if (report.kind === 'no_account') {
       console.log(`[delete-account] No account signs in with this address.${confirm ? ' Removed' : ' Would remove'}:`);

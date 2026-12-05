@@ -69,7 +69,7 @@ export default function DataDeletionPage() {
             <li>Within 24 hours: everything that came from your networks. That is each network sign-in, and your name, handle, picture and account ID on each network.</li>
             <li>Within 7 days: the rest of your account. That is your drafts, posts, times, saved lists, signed-in devices, AI assistants, and your email address.</li>
             <li>Within 7 days: your email address on the launch email list, if it is there.</li>
-            <li>With your account: what PostHog holds about how you used the app. Builtiz uses PostHog to count what people do in it.</li>
+            <li>With your account: what PostHog holds about how you used the app, once Builtiz counts what people do there.</li>
           </List>
         </>
       ),

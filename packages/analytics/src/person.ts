@@ -1,13 +1,13 @@
 /**
  * Deleting what PostHog holds for accounts: the person, its events and any recordings (the 19 Nov deletion row;
  * the words decided 4 Dec 2026, Register "4 Dec, 13"). Called by `delete-account` after an account's rows are
- * deleted, and by the Settings switch when sharing is turned off.
+ * deleted.
  *
  * One call: PostHog's bulk delete by distinct id (`POST /api/projects/{project}/persons/bulk_delete/`, scope
  * `person:write`, at most 1,000 ids a call; checked in PostHog's OpenAPI description, 5 Dec 2026). PostHog answers
  * 202 and deletes in the background: the person within minutes, its events at a quiet time (weekends on PostHog
  * Cloud). It deletes only the events it holds when the request arrives, so the caller waits `IN_FLIGHT_MS` after
- * the last event could have been sent.
+ * the deletion, and asks again later (`delete-account --analytics`).
  *
  * It needs a personal API key, a secret, unlike the project key events use. It never throws, and it never prints
  * the key or PostHog's answer: only the kind of a failure.
@@ -20,7 +20,7 @@ export const POSTHOG_API_HOST = 'https://eu.posthog.com';
 export const DELETE_BATCH = 1_000;
 
 /** How long one deletion call may take. */
-const DELETE_TIMEOUT_MS = 30_000;
+export const DELETE_TIMEOUT_MS = 30_000;
 
 /**
  * Steps PostHog may list in `deletion_errors` for a person it did delete: its own activity log, and a marker a
@@ -62,6 +62,8 @@ export interface DeleterOptions {
   /** Where PostHog's API is: the EU Cloud, or a stand-in in tests. */
   apiHost?: string;
   fetch?: typeof fetch;
+  /** How long one call may take; `DELETE_TIMEOUT_MS` by default. */
+  timeoutMs?: number;
 }
 
 export function posthogDeleter(options: DeleterOptions): PersonDeleter {
@@ -76,7 +78,7 @@ export function posthogDeleter(options: DeleterOptions): PersonDeleter {
         method: 'POST',
         headers: { authorization: `Bearer ${options.key}`, 'content-type': 'application/json' },
         body: JSON.stringify({ distinct_ids: ids, delete_events: true, delete_recordings: true }),
-        signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
+        signal: AbortSignal.timeout(options.timeoutMs ?? DELETE_TIMEOUT_MS),
       });
     } catch (error) {
       return { deleted: false, kind: error instanceof Error ? error.name : 'unknown' };
@@ -91,7 +93,9 @@ export function posthogDeleter(options: DeleterOptions): PersonDeleter {
     } catch {
       return { deleted: false, kind: 'unreadable answer' };
     }
-    const errors = (body as { deletion_errors?: unknown } | null)?.deletion_errors;
+    // PostHog answers an object; anything else is not a yes.
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return { deleted: false, kind: 'unreadable answer' };
+    const errors = (body as { deletion_errors?: unknown }).deletion_errors;
     if (errors !== undefined && !Array.isArray(errors)) return { deleted: false, kind: 'unreadable answer' };
     const failed = (errors ?? []).filter((entry) => !DELETED_ANYWAY.has(String((entry as { step?: unknown } | null)?.step)));
     if (failed.length > 0) return { deleted: false, kind: `${failed.length} not deleted` };
