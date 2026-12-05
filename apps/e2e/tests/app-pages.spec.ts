@@ -24,23 +24,6 @@ const ROUTES: Record<string, string> = {
   '/week': '/calendar',
 };
 
-/**
- * Accessibility findings already known, each by its rule and the element it is on, so any other one fails. Each is
- * a screen's to fix, in its own pull request.
- */
-const KNOWN: ReadonlyArray<{ rule: string; html: RegExp; why: string }> = [
-  {
-    rule: 'label-content-name-mismatch',
-    html: /aria-label="Account: /,
-    why: "The account menu's name is \"Account: <email>\"; axe reads its visible text with the hidden first letter in front (axe marks this rule experimental).",
-  },
-  {
-    rule: 'list',
-    html: /data-keep-scroll="drafts"/,
-    why: 'The Write list puts each group\'s heading (Today, Earlier…) in an <li role="presentation">, which a list may not hold.',
-  },
-];
-
 const appFolder = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'app', '(app)');
 
 /** The routes the app has: each folder holding a page.tsx, with route groups such as `(write)` left out. */
@@ -99,11 +82,7 @@ for (const [route, landsOn] of Object.entries(ROUTES)) {
     expect(outside()).toEqual([]);
 
     const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    const found = axe.violations.flatMap((violation) =>
-      violation.nodes
-        .filter((node) => !KNOWN.some((known) => known.rule === violation.id && known.html.test(node.html)))
-        .map((node) => `${violation.id}: ${node.target.join(' ')}`),
-    );
+    const found = axe.violations.flatMap((violation) => violation.nodes.map((node) => `${violation.id}: ${node.target.join(' ')}`));
     expect(found).toEqual([]);
     expect(outside()).toEqual([]);
   });
