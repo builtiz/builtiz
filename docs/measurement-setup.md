@@ -48,9 +48,11 @@ Step 2. SENTRY_DSN on the API and the worker.
      worker, in the same sitting, so neither reports without the other. Place the cursor; I paste.
      Ask for my "yes" before each Save. Saving restarts the service.
   c. When each has restarted, open its Logs and look at the start once. Report which of these you see:
-     - "[errors] reporting errors from the api to Sentry" (or "the worker"): reports are on.
-     - "[errors] SENTRY_DSN is set but Sentry cannot read it": the DSN was pasted wrong. Reports stay off;
-       the service still starts. Tell me, and we paste it again.
+     - "[errors] reporting errors from the api to Sentry" (the API) or
+       "[errors] reporting errors from the worker to Sentry" (the worker): reports are on.
+     - "[errors] SENTRY_DSN is set but Sentry cannot read it, so no errors are reported. Check the value,
+       or unset it.": the DSN was pasted wrong. Reports stay off; the service still starts. Tell me, and
+       we paste it again.
 
 Step 3. NEXT_PUBLIC_SENTRY_DSN on the web app. ONLY when one of these is true:
   - 30 days have passed since the notice email (section 2 of docs/measurement-setup.md) was sent, or
