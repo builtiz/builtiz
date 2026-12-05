@@ -1,0 +1,153 @@
+# Measurement: turning on the keys
+
+As of 5 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged and off: nothing is counted or reported until the keys below are set (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
+
+1. One prompt to paste into Claude.ai, which drives the browser through the eight steps. Each step can also be followed by hand.
+2. The notice email to people who already have an account, as a draft. Nobody sends it but the owner.
+3. What to run after each account deletion.
+
+The order matters:
+
+- Steps 1, 2 and 4 can be done at once.
+- Step 5 comes before the notice email: the email tells people to turn "Share how I use Builtiz" on, and Settings shows that switch only once all three PostHog keys are on the API.
+- Step 3 waits 30 days after the email is sent.
+
+## 1. The prompt for Claude.ai
+
+Paste everything in the box into Claude.ai. Replace `<api host>` with the API's address on Render before pasting.
+
+```text
+You are helping me turn on analytics (PostHog) and error reports (Sentry) for Builtiz's hosted copy.
+Work in my browser, one step at a time, and report after each step what you saw.
+
+Guard rails, for every step:
+- Never type a secret. When a key, token or address must go in a field, place the cursor there and ask me
+  to paste it from 1Password.
+- While a field or a page shows a secret, take no screenshot and read no page text.
+- Before any final Save, Create, Add or Delete, stop and ask for my "yes".
+- Set each value in Production only. Never in Preview, a branch deploy or a test environment.
+- If a page looks different from what a step says, stop and describe it. Do not guess.
+
+Step 1. Sentry's region and IP addresses.
+  a. Open sentry.io and sign in. Check that the organisation for Builtiz is in the EU region: its address
+     starts with de.sentry.io, or its settings say "Data Storage Location: EU" (Germany).
+     If it is in the US region, stop and tell me: we then create a new organisation in the EU region and
+     a project in it, because an organisation's region cannot be changed.
+  b. In the organisation's settings, under Security & Privacy, turn on "Prevent storing of IP addresses".
+     Ask for my "yes" before saving.
+  c. Check how long Sentry keeps events: 90 days or less. The privacy policy says reports of what broke are
+     kept up to 90 days. If the plan keeps them longer, stop and tell me.
+  d. Report: the region, the IP setting's state, the retention, and the project names (not the keys).
+  Why: the privacy policy says Sentry is in the European Union (Germany), that Builtiz asks Sentry not to
+  keep IP addresses, and that reports are kept up to 90 days.
+
+Step 2. SENTRY_DSN on the API and the worker.
+  a. In Sentry, open the project for the server (API and worker) and its "Client Keys (DSN)" page.
+     I copy the DSN myself.
+  b. Open dashboard.render.com. Add the environment variable SENTRY_DSN to BOTH the API service and the
+     worker, in the same sitting, so neither reports without the other. Place the cursor; I paste.
+     Ask for my "yes" before each Save. Saving restarts the service.
+  c. When each has restarted, open its Logs and look at the start once. Report which of these you see:
+     - "[errors] reporting errors from the api to Sentry" (the API) or
+       "[errors] reporting errors from the worker to Sentry" (the worker): reports are on.
+     - "[errors] SENTRY_DSN is set but Sentry cannot read it, so no errors are reported. Check the value,
+       or unset it.": the DSN was pasted wrong. Reports stay off; the service still starts. Tell me, and
+       we paste it again.
+
+Step 3. NEXT_PUBLIC_SENTRY_DSN on the web app. ONLY when one of these is true:
+  - 30 days have passed since the notice email (section 2 of docs/measurement-setup.md) was sent, or
+  - I confirm in this chat that every existing account is mine or a test account.
+  If neither, skip this step and tell me so.
+  a. In Sentry, open the project for the browser (or the same project, if there is one) and copy its DSN.
+  b. Open vercel.com, the Builtiz project, Settings > Environment Variables. Add NEXT_PUBLIC_SENTRY_DSN for
+     the Production environment only. Untick Preview and Development. Place the cursor; I paste.
+     Ask for my "yes" before saving.
+  c. Redeploy Production (the value is read at build). Ask for my "yes" before redeploying.
+  d. Before we rely on it: once one real error from the app has reached Sentry, open that event and report
+     which fields Sentry filled from the request itself (browser, operating system, device, location).
+     The privacy policy says Sentry sees which browser you use; tell me if it shows more than that.
+
+Step 4. Sentry's uptime monitor on the status check.
+  a. In Sentry, Alerts > Create Alert > Uptime Monitor. URL: https://<api host>/api/status, method GET,
+     every 1 minute (or the shortest the plan allows). The check fails on any answer that is not 2xx,
+     so a 503 from /api/status fails it, which is what we want: it answers 503 when posting has stopped.
+  b. Add an alert rule that emails me when the monitor fails. Ask for my "yes" before saving.
+  c. Report the monitor's first result.
+  Note: Sentry keeps uptime results in every region, whatever the organisation's region. They hold only
+  the address, the answer's status and its timing.
+
+Step 5. The PostHog keys, all three together on the API.
+  a. Open eu.posthog.com and sign in. Check that the project for Builtiz's app is in the EU Cloud
+     (the address is eu.posthog.com). Report its project ID (a number; not secret).
+  b. Project settings, before any key is set:
+     - Data retention: 1 year.
+     - "Discard client IP data": on.
+     - Session replay: off.
+     - Cookieless server hash mode: on.
+     Ask for my "yes" before each save.
+  c. Create a personal API key with only the scope person:write, limited to this one project. I copy it
+     into 1Password myself.
+  d. Open dashboard.render.com, the API service. Add three environment variables in one save:
+     POSTHOG_KEY (the project key, phc_...), POSTHOG_PERSONAL_API_KEY (the personal key) and
+     POSTHOG_PROJECT_ID (the number). Place the cursor in each; I paste. Ask for my "yes" before saving.
+  e. Open the worker. Add POSTHOG_KEY only (the same project key). Ask for my "yes" before saving.
+  f. After both restart, read the API's start log once. Report any line that starts with "[analytics]":
+     one that says POSTHOG_KEY is set without the other two means a key is missing.
+  g. Sign in to app.builtiz.com and open Settings. Report whether a "Privacy" section shows
+     "Share how I use Builtiz". It shows only when all three keys are set on the API.
+  h. Open vercel.com, the Builtiz project, Settings > Environment Variables. Check that
+     NEXT_PUBLIC_POSTHOG_KEY (the same project key) is set for Production only; it counts visits to the
+     public pages. If it is missing, add it (Production only; I paste), ask for my "yes", and redeploy
+     Production, since the value is read at build.
+
+Step 6. The six dashboards.
+  Build them in the PostHog project from the tile list in docs/architecture.md, section "Dashboards"
+  (in the Builtiz repository, on the dev branch): acquisition, activation, retention, posting health,
+  AI assistants, revenue. One dashboard each, one insight per tile, named as the tile is.
+  First add a cohort or filter "internal is not true" and use it on every tile built on app events
+  (the site's tiles carry no person, so the filter does not apply to them). Then, on my own and test
+  accounts' persons, set the person property internal = true (I will name the accounts).
+  The revenue tiles name events that are not built yet: create the dashboard with a text card saying
+  "Not built yet: comes with billing", and no insights.
+  Report each dashboard's name and how many tiles it has.
+
+Step 7. The deletion runbook: nothing to click. Remind me of it once, as written in
+  docs/measurement-setup.md, section 3.
+
+Step 8. PostHog's backup copies.
+  The question to PostHog about how long deleted data stays in its backups is drafted in the body of
+  pull request #72 in the Builtiz repository. Open privacy@builtiz.com's mail and start a new email to
+  PostHog's privacy contact with that text. Do not send it: I read it and press Send myself.
+```
+
+## 2. The notice email (draft)
+
+To every person who has an account today. Sent by the owner from Builtiz's own address, one email to each, never a list anyone can see. Send it once step 5 is done, so Settings shows the switch the email names. Step 3 waits 30 days after it is sent. Replace `<date>` with the day 30 days after sending, with its weekday ("Monday 11 January 2027"). The email names PostHog and Sentry, as the privacy policy does: a notice about where data goes is the one place outside that page where a service is named.
+
+> **Subject:** Two changes to Builtiz: counting, if you say yes, and reports when something breaks
+>
+> Hi,
+>
+> You have an account on Builtiz, so here is a change before it happens.
+>
+> **Counting how the app is used.** Builtiz can now count what people do in the app, like connecting a social account or scheduling a post. That shows what works and what breaks. It never counts what you write: not your posts, drafts, titles, links, handles or names. The counts go to PostHog, in the European Union, and are kept up to 1 year.
+>
+> Your account was made before this, so it is not counted unless you turn it on. To turn it on, open Settings, then Privacy, and turn on "Share how I use Builtiz". You can turn it off there at any time, and Builtiz then deletes what it counted.
+>
+> **Reports when something breaks.** From `<date>`, when a screen of the app stops working, your browser sends a report to Sentry, in the European Union. A report says what broke and where. It never holds what you write, the page's address, your account or your email address. Sentry sees your IP address and which browser you use, as with any request, and Builtiz asks it not to keep your IP address.
+>
+> The privacy policy says all of this in full: https://builtiz.com/privacy. If you have a question or want your data deleted, reply to this email or write to privacy@builtiz.com.
+>
+> Thank you for trying Builtiz early.
+>
+> Builtiz
+
+## 3. After each account deletion
+
+The day after each account is deleted (`delete-account`, `docs/account-deletion.md`), run:
+
+```sh
+node apps/api/dist/delete-account-command.js --analytics --confirm
+```
+
+Run it where the API runs (its shell on Render), as `docs/account-deletion.md` does: it needs the API's `DATABASE_URL`, `POSTHOG_KEY`, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID`. It asks PostHog again to delete what it holds for every deleted account PostHog has not confirmed, and for those it confirmed in the last 7 days, and for every account that turned "Share how I use Builtiz" off in the last 7 days.

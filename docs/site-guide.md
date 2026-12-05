@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 2 Dec 2026. Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 5 Dec 2026. Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -27,7 +27,7 @@ Decided 2 Dec 2026 (the growth research, approved as recommended): search basics
 
 Measured on a production build in a clean headless browser (`apps/web/CLAUDE.md`, rule 8 and its traps), at 375 and 1280 px. Numbers go in the pull request.
 
-- **Until the tools below run in CI,** the pull request measures by hand and reports the numbers. Playwright with axe, and lychee for links, are dev-only tools decided 2 Dec; the pull request that adds them names them and their licences, and says how CI serves the site (a build with `SITE_HOST` set and the API answered by a stand-in, since the build reads the API's sign-up setting).
+- **Until the tools below run in CI for the public pages,** the pull request measures by hand and reports the numbers. Playwright with axe runs in CI since 5 Dec (`apps/e2e`, measurement pull request 7), on a build with `SITE_HOST` set and the real API on its own database; it walks the app's screens with axe, and on the public pages only checks what they send to PostHog and Sentry. Walking each public page with axe is a list to add there. lychee for links is not added yet.
 - **Core Web Vitals "good"** (Google's thresholds, at the 75th percentile once real visits are counted): Largest Contentful Paint 2.5 s or less, Interaction to Next Paint 200 ms or less, Cumulative Layout Shift 0.1 or less. Before real visits exist, measure on a throttled phone profile in the lab.
 - **No heavier than the home page.** A new page's first JavaScript is at most the home page's, measured in the same build; a free tool's own code loads after the page.
 - **Works without JavaScript** for everything but the tool or the demo itself: the words, the links and the answers are server-drawn.

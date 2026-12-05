@@ -25,6 +25,8 @@ pnpm test
 
 The web app (`pnpm --filter @builtiz/web dev`, on :3001) calls the API at `API_URL`.
 
+Browser tests (Playwright): `pnpm e2e`, after `pnpm build`. They need Postgres on localhost:5432 and use their own database, `builtiz_e2e`, which each run drops and makes again, and ports 3100 and 3101. The first time, install the browser: `pnpm --filter @builtiz/e2e exec playwright install chromium`. It needs the `psql` client on the PATH. The run builds the web app into `apps/web/.next` with test settings, so run `pnpm build` again before starting the web app for anything else.
+
 ### The first account
 
 A new copy lets one person create an account, and then closes sign-ups by itself (`SIGNUPS=first-person`, the default). That first account needs a one-time code, so a stranger who finds the address first cannot become the owner:
@@ -55,11 +57,15 @@ An AI assistant that supports MCP (Claude, Claude Code, Codex, VS Code and other
 - **Limits:** 120 calls a minute per connected assistant, and 600 a minute per caller address without sign-in. The API counts them in its memory, so run one API process. A second process would keep its own count.
 - **Outbound HTTPS:** to read a Mastodon limit, the API calls that Mastodon server, as it does to post there.
 
-### Analytics
+### Analytics and error reports
 
-A self-hosted copy counts nothing and sends nothing anywhere. Leave `POSTHOG_KEY` unset. The hosted copy sets it to count what accounts do, such as connecting an account or scheduling a post, never what anyone writes, with a switch in Settings for each account.
+A self-hosted copy counts nothing, reports nothing and sends nothing anywhere: each part is off until its key is set, and with no key its code is never loaded. Leave all of these unset:
 
-It reports no errors anywhere either. Leave `SENTRY_DSN` and `NEXT_PUBLIC_SENTRY_DSN` unset; errors stay in your own logs.
+- `POSTHOG_KEY` (API and worker), and `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID` (API): what accounts do. Unset, nothing is counted, and Settings shows no Privacy section, since there is nothing to share.
+- `NEXT_PUBLIC_POSTHOG_KEY` (web build): visits to the public pages, which a self-hosted copy does not serve anyway.
+- `SENTRY_DSN` (API and worker) and `NEXT_PUBLIC_SENTRY_DSN` (web build): error reports. Unset, errors stay in your own logs.
+
+The hosted copy sets them to count what accounts do, such as connecting an account or scheduling a post, never what anyone writes, with a switch in Settings for each account, and to report errors with none of anyone's words. How they are turned on there: `docs/measurement-setup.md`.
 
 ### Public pages
 
@@ -69,6 +75,7 @@ The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_H
 
 - `apps/web`: web app (Next.js)
 - `apps/api`: API and worker (NestJS)
+- `apps/e2e`: browser tests (Playwright)
 - `packages/db`: schema and migrations (Drizzle, Postgres)
 - `packages/queue`: job queue in Postgres (pg-boss)
 - `packages/connectors`: one connector per social network, with each network's rules and test stand-ins
