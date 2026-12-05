@@ -1,0 +1,298 @@
+import { createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
+import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
+import { accounts, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
+import { SendError } from '../src/http-client.js';
+import { networkRouter } from '../src/networks/network-router.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { markNeedsReconnecting, type Networks } from '../src/networks/social-accounts.js';
+import { checkPost, publishPost, type NetworkAdapter, type PublisherDeps } from '../src/publisher.js';
+import { sweep } from '../src/sweeper.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+/**
+ * The app's events, end to end on real Postgres with PostHog as the fake transport (the measurement slice, part 2).
+ * Each event is sent once its change has committed, keyed by the account, and never carries a person's words: the
+ * canary typed into every text field reaches no event (stress case 1). A PostHog that throws or hangs never changes
+ * a post (stress cases 19 and 20).
+ */
+
+const CANARY = `BUILTIZ-CANARY-${Math.random().toString(36).slice(2, 10)}`;
+const APP_PASSWORD = 'cana-ryap-ppas-swrd';
+
+let handle: DbHandle;
+let queue: Queue;
+let stand: BlueskyStandIn;
+let networks: Networks;
+let api: TestApp;
+let transport: FakeTransport;
+let analytics: Analytics;
+let before: Analytics;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  await forgetEveryone(handle);
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  stand = await startBlueskyStandIn();
+  stand.addAccount('builder.test', APP_PASSWORD, `Bea ${CANARY}`);
+  networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BLUESKY_DEV_URL: stand.url });
+  api = await testApp(handle, queue, { networks });
+});
+
+beforeEach(async () => {
+  stand.records.length = 0;
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
+  transport = fakeTransport();
+  analytics = createAnalytics({ transport, log: () => undefined });
+  before = useAnalytics(analytics);
+});
+
+afterAll(async () => {
+  useAnalytics(before);
+  await api.close();
+  await stand.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+/** Waits for the gates already started, then answers what reached PostHog. */
+async function sent(): Promise<FakeTransport> {
+  await analytics.shutdown(5_000);
+  return transport;
+}
+
+const named = (name: string) => transport.events.filter((e) => e.event === name);
+
+async function connectBluesky(person: TestPerson): Promise<string> {
+  const answer = await person.agent.post('/api/social-accounts/bluesky').send({ handle: 'builder.test', appPassword: APP_PASSWORD }).expect(200);
+  return answer.body.account.id as string;
+}
+
+async function scheduleWithCanary(person: TestPerson, at: Date | 'now' = new Date(Date.now() + 3 * 3_600_000)): Promise<string> {
+  const draft = await person.agent.post('/api/drafts').send({ title: `Title ${CANARY}`, text: `Words ${CANARY} https://example.com/${CANARY}` }).expect(201);
+  const answer = await person.agent
+    .post(`/api/drafts/${draft.body.id}/schedule`)
+    .send(at === 'now' ? { revision: draft.body.revision, now: true } : { revision: draft.body.revision, publishAt: at.toISOString() });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+  return answer.body.posts[0].id as string;
+}
+
+/** A post due now on the person's Bluesky account, written straight in the table, with the canary in its words. */
+async function duePost(person: TestPerson, socialAccountId: string, attempts = 0): Promise<string> {
+  const post = await seedPost(handle, { accountId: person.accountId, text: `Due ${CANARY}`, publishAt: new Date(Date.now() - 2 * 60_000), socialAccountId, network: 'bluesky', attempts });
+  return post.id;
+}
+
+const deps = (network: NetworkAdapter): PublisherDeps => ({ db: handle.db, network, queue });
+
+/** A network that refuses our sign-in, as one whose sign-in was revoked. */
+const refusesSignIn: NetworkAdapter = {
+  name: 'refuses',
+  async publish() {
+    throw new SendError('auth', `refused for ${CANARY}`, undefined, { problem: 'needs_reconnecting' });
+  },
+};
+
+describe('events', () => {
+  it('counts the new account, how it signed up, and the day', async () => {
+    const person = await api.person();
+    await sent();
+    const created = named('account_created');
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ distinctId: person.accountId, properties: { sign_in_method: 'email' }, uuid: eventId('account_created', person.accountId) });
+    const [account] = await handle.db.select().from(accounts).where(eq(accounts.id, person.accountId));
+    expect(created[0]!.timestamp).toEqual(account!.createdAt);
+    expect(transport.persons).toEqual([
+      { distinctId: person.accountId, properties: { signed_up_on: account!.createdAt.toISOString().slice(0, 10), sign_in_method: 'email' } },
+    ]);
+  });
+
+  it('counts a connect, a reconnect, a refused connect and a disconnect, with the posts it put on hold', async () => {
+    const person = await api.person();
+    const id = await connectBluesky(person);
+    await person.agent.post('/api/social-accounts/bluesky').send({ handle: 'builder.test', appPassword: 'wron-gpas-swor-dxxx' }).expect(400);
+    await connectBluesky(person);
+    const scheduled = await scheduleWithCanary(person);
+    await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+    // The count behind `networks_connected` is read in the background after each change.
+    await vi.waitFor(() => expect(transport.persons.filter((p) => 'networks_connected' in p.properties)).toHaveLength(3));
+    await sent();
+
+    expect(named('social_account_connected').map((e) => e.properties)).toEqual([
+      { network: 'bluesky', reconnected: false },
+      { network: 'bluesky', reconnected: true },
+    ]);
+    expect(named('social_account_connect_failed').map((e) => e.properties)).toEqual([{ network: 'bluesky', reason: 'app_password_refused' }]);
+    expect(named('social_account_disconnected').map((e) => e.properties)).toEqual([{ network: 'bluesky' }]);
+    expect(named('post_on_hold').map((e) => e.properties)).toEqual([{ post_id: scheduled, network: 'bluesky', reason: 'disconnected' }]);
+    expect(transport.persons.filter((p) => 'networks_connected' in p.properties).map((p) => p.properties.networks_connected)).toEqual([1, 1, 0]);
+    expect(transport.events.every((e) => e.distinctId === person.accountId)).toBe(true);
+  });
+
+  it('counts a schedule by the person, with how far ahead, and Post now', async () => {
+    const person = await api.person();
+    await connectBluesky(person);
+    const later = await scheduleWithCanary(person, new Date(Date.now() + 3 * 24 * 3_600_000));
+    const now = await scheduleWithCanary(person, 'now');
+    await sent();
+    const byPost = new Map(named('post_scheduled').map((e) => [e.properties.post_id, e]));
+    expect(byPost.get(later)?.properties).toEqual({ post_id: later, network: 'bluesky', made_by: 'person', post_now: false, lead_time: '1d_to_7d' });
+    expect(byPost.get(now)?.properties).toEqual({ post_id: now, network: 'bluesky', made_by: 'person', post_now: true, lead_time: 'under_1h' });
+    const [row] = await handle.db.select().from(posts).where(eq(posts.id, later));
+    expect(byPost.get(later)?.timestamp).toEqual(row!.approvedAt);
+  });
+
+  it('sends nothing for a post on the test network', async () => {
+    const person = await api.person();
+    await scheduleWithCanary(person);
+    await sent();
+    expect(named('post_scheduled')).toEqual([]);
+  });
+
+  it('counts each outcome of the publish path, keyed by its attempt', async () => {
+    const person = await api.person();
+    const id = await connectBluesky(person);
+
+    const posted = await duePost(person, id);
+    expect(await publishPost(deps(new FakeNetwork()), posted)).toBe('posted');
+    const rejected = await duePost(person, id);
+    expect(await publishPost(deps(new FakeNetwork().next('rejected')), rejected)).toBe('failed');
+    const lost = await duePost(person, id);
+    expect(await publishPost(deps(new FakeNetwork().next('lost_reply')), lost)).toBe('unconfirmed');
+    const held = await duePost(person, id);
+    expect(await publishPost(deps(refusesSignIn), held)).toBe('on_hold');
+    // A not-sent try is no outcome: the post is scheduled again.
+    const notSent = await duePost(person, id);
+    expect(await publishPost(deps(new FakeNetwork().next('not_sent')), notSent)).toBe('not_sent');
+    await sent();
+
+    const attemptOf = async (postId: string) => (await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, postId)))[0]!.id;
+    const [p] = named('post_posted');
+    expect(p).toMatchObject({ properties: { post_id: posted, network: 'bluesky', made_by: 'person', delay: '1m_to_5m', attempts: 1 }, uuid: eventId('post_posted', await attemptOf(posted)) });
+    const [postedRow] = await handle.db.select().from(posts).where(eq(posts.id, posted));
+    expect(p!.timestamp).toEqual(postedRow!.postedAt);
+    expect(named('post_failed').map((e) => e.properties)).toEqual([{ post_id: rejected, network: 'bluesky', reason: 'refused', retryable: true }]);
+    expect(named('post_unconfirmed')).toMatchObject([{ properties: { post_id: lost, network: 'bluesky' }, uuid: eventId('post_unconfirmed', await attemptOf(lost)) }]);
+    expect(named('post_on_hold').map((e) => e.properties)).toEqual([{ post_id: held, network: 'bluesky', reason: 'needs_reconnecting' }]);
+    expect(transport.events.some((e) => e.properties.post_id === notSent)).toBe(false);
+  });
+
+  it('counts a check that settles an unconfirmed post, either way', async () => {
+    const person = await api.person();
+    const id = await connectBluesky(person);
+    const found = await duePost(person, id);
+    const gone = await duePost(person, id);
+    const network = new FakeNetwork();
+    await publishPost(deps(network.next('lost_reply')), found);
+    await publishPost(deps(new FakeNetwork().next('unknown_unsent')), gone);
+    expect(await checkPost(deps(network), found)).toBe('posted');
+    expect(await checkPost(deps(new FakeNetwork()), gone)).toBe('failed');
+    await sent();
+    expect(named('post_posted')).toMatchObject([{ properties: { post_id: found }, uuid: eventId('post_posted', `check:${found}`) }]);
+    expect(named('post_failed')).toMatchObject([{ properties: { post_id: gone, reason: 'not_found_after_check', retryable: true } }]);
+  });
+
+  it('counts a send the worker never finished, when the sweeper settles it', async () => {
+    const person = await api.person();
+    const id = await connectBluesky(person);
+    const stuck = await duePost(person, id);
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, stuck));
+    const [attempt] = await handle.db
+      .insert(publishAttempts)
+      .values({ postId: stuck, phase: 'sending', armedAt: sql`now() - interval '20 minutes'` })
+      .returning({ id: publishAttempts.id });
+    await sweep(deps(new FakeNetwork()));
+    await sent();
+    expect(named('post_unconfirmed')).toMatchObject([{ distinctId: person.accountId, properties: { post_id: stuck, network: 'bluesky' }, uuid: eventId('post_unconfirmed', attempt!.id) }]);
+  });
+
+  it('counts an account that needs reconnecting once, with its posts put on hold', async () => {
+    const person = await api.person();
+    const id = await connectBluesky(person);
+    const scheduled = await scheduleWithCanary(person);
+    await markNeedsReconnecting(handle.db, id, 'needs_reconnecting');
+    await markNeedsReconnecting(handle.db, id, 'needs_reconnecting');
+    await sent();
+    expect(named('social_account_needs_reconnecting').map((e) => e.properties)).toEqual([{ network: 'bluesky', reason: 'needs_reconnecting' }]);
+    expect(named('post_on_hold').map((e) => e.properties)).toEqual([{ post_id: scheduled, network: 'bluesky', reason: 'needs_reconnecting' }]);
+  });
+
+  it('sends nothing for an account that turned sharing off', async () => {
+    const person = await api.person();
+    await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, person.accountId));
+    const id = await connectBluesky(person);
+    await scheduleWithCanary(person);
+    await publishPost(deps(new FakeNetwork()), await duePost(person, id));
+    await sent();
+    // Only the account's creation, before sharing was turned off.
+    expect(transport.events.filter((e) => e.distinctId === person.accountId).map((e) => e.event)).toEqual(['account_created']);
+  });
+});
+
+describe('the canary', () => {
+  it('reaches no event and no person property, through connect, schedule, publish, fail, hold and disconnect', async () => {
+    const person = await api.person();
+    const id = await connectBluesky(person);
+    await person.agent.post('/api/social-accounts/bluesky').send({ handle: `${CANARY}.test`, appPassword: APP_PASSWORD });
+    await scheduleWithCanary(person);
+    await scheduleWithCanary(person, 'now');
+    await publishPost(deps(networkRouter(handle.db, networks, new FakeNetwork())), await duePost(person, id));
+    await publishPost(deps(new FakeNetwork().next('rejected')), await duePost(person, id));
+    await publishPost(deps(new FakeNetwork().next('lost_reply')), await duePost(person, id));
+    await publishPost(deps(refusesSignIn), await duePost(person, id));
+    await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+    await sent();
+
+    const names = new Set(transport.events.map((e) => e.event));
+    for (const name of ['account_created', 'social_account_connected', 'social_account_connect_failed', 'post_scheduled', 'post_posted', 'post_failed', 'post_unconfirmed', 'post_on_hold', 'social_account_disconnected']) {
+      expect(names.has(name), name).toBe(true);
+    }
+    const everything = JSON.stringify({ events: transport.events, persons: transport.persons });
+    expect(everything).not.toContain(CANARY);
+    expect(everything).not.toContain(person.email);
+    expect(everything).not.toContain('builder.test');
+  });
+});
+
+describe('engine safety', () => {
+  for (const broken of ['throws', 'hangs', 'throws inside the library'] as const) {
+    it(`posts each post exactly once when PostHog ${broken}`, async () => {
+      if (broken === 'throws') transport.failing = true;
+      if (broken === 'hangs') transport.hanging = true;
+      if (broken === 'throws inside the library') {
+        useAnalytics({
+          on: true,
+          sendEvent() {
+            throw new Error('analytics broke');
+          },
+          setPerson() {
+            throw new Error('analytics broke');
+          },
+          shutdown: () => new Promise(() => {}),
+        });
+      }
+      const person = await api.person();
+      const id = await connectBluesky(person);
+      const network = new FakeNetwork();
+      const due = await Promise.all(Array.from({ length: 10 }, () => duePost(person, id)));
+      const results = await Promise.all(due.flatMap((postId) => [publishPost(deps(network), postId), publishPost(deps(network), postId)]));
+      expect(results.filter((r) => r === 'posted')).toHaveLength(10);
+      expect(network.calls).toBe(10);
+      const rows = await handle.db.select().from(posts).where(eq(posts.accountId, person.accountId));
+      expect(rows.filter((r) => due.includes(r.id)).every((r) => r.status === 'posted')).toBe(true);
+      for (const postId of due) expect(await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, postId))).toHaveLength(1);
+      // Failed and held posts settle too.
+      expect(await publishPost(deps(new FakeNetwork().next('rejected')), await duePost(person, id))).toBe('failed');
+      expect(await publishPost(deps(refusesSignIn), await duePost(person, id))).toBe('on_hold');
+      // A schedule answers as usual.
+      await scheduleWithCanary(person);
+      // Shutdown is bounded however PostHog behaves.
+      const started = Date.now();
+      await Promise.race([analytics.shutdown(300), new Promise((resolve) => setTimeout(resolve, 2_000))]);
+      expect(Date.now() - started).toBeLessThan(1_500);
+    });
+  }
+});

@@ -3,6 +3,7 @@ import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS
 import { linksOver, overLimit, RULES } from '@builtiz/connectors/rules';
 import { assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
+import { reportScheduled, type ScheduledPost } from './analytics-events.js';
 import { laneOf } from './lane.js';
 import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
@@ -268,8 +269,11 @@ export async function schedule(
   /** Scheduled by an AI assistant after the person's yes in the chat (assistant-posting.ts). Left out: the person. */
   by?: ScheduledBy,
 ): Promise<ScheduleResult> {
-  return undoneAs(() =>
+  // The posts this press wrote, for the event sent once the press has committed.
+  let scheduled: ScheduledPost[] = [];
+  const result = await undoneAs(() =>
     inTransaction(db, async ({ db: tx, executor }): Promise<ScheduleResult> => {
+      scheduled = [];
       const [draft] = await tx
         .select({ id: drafts.id, revision: drafts.revision })
         .from(drafts)
@@ -380,9 +384,10 @@ export async function schedule(
         const [row] = await tx
           .insert(posts)
           .values({ accountId, draftId, text: words(place?.network ?? 'test'), publishAt, ...(place ? { socialAccountId: place.id, network: place.network } : {}), ...hold, ...(by ? { assistantId: by.assistantId } : {}) })
-          .returning({ id: posts.id, publishAt: posts.publishAt });
+          .returning({ id: posts.id, publishAt: posts.publishAt, approvedAt: posts.approvedAt });
         if (!row) throw new Error('Insert returned no row.');
         written.push(row.id);
+        scheduled.push({ id: row.id, network: place?.network ?? null, publishAt: row.publishAt, approvedAt: row.approvedAt, assistantId: by?.assistantId ?? null });
         publishAt = row.publishAt;
         if (!waits) await queue.schedulePublish(row.id, laneOf({ socialAccountId: place?.id ?? null, accountId }), row.publishAt, executor);
       }
@@ -401,6 +406,8 @@ export async function schedule(
       return { kind: 'created', posts: all, leftOut };
     }),
   );
+  if (result.kind === 'created') reportScheduled(db, accountId, scheduled, input.publishAt === 'now');
+  return result;
 }
 
 /**

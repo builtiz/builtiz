@@ -14,8 +14,8 @@ import { posthogTransport, type Transport } from './transport.js';
  *   whichever process sends it.
  * - **Never in the way.** A send returns at once and never throws. It is called after the change it reports has
  *   committed, never inside a transaction (the handle it takes is the pool's, not a transaction's). At most
- *   `MAX_PENDING` gate reads wait at once, so a slow database never fills the pool with them; past that, events
- *   are dropped and counted. A failure in it, PostHog's included, never changes a claim, an attempt or a post.
+ *   `GATE_READS` gate reads run at once, so a burst never fills the pool; the rest wait in memory, up to
+ *   `MAX_WAITING`, past which events are dropped and counted. A failure in it, PostHog's included, never changes a claim, an attempt or a post.
  * - **Only the catalogue.** Every event is checked against `events.ts`; one that fails is refused and logged by
  *   name, never with its values.
  * - **The same row, the same event.** The event's id is made from its seed (`seed.ts`), its time from the row.
@@ -52,8 +52,13 @@ export interface AnalyticsOptions {
 
 /** A summary of events not sent is logged at most once a minute, so an outage does not flood the log. */
 const SUMMARY_EVERY_MS = 60_000;
-/** Gate reads allowed to wait at once. A burst past this, on a slow database, is dropped rather than queued on the pool. */
-export const MAX_PENDING = 200;
+/**
+ * Gate reads at once: a burst (a disconnect that puts 500 posts on hold) waits its turn in memory instead of taking
+ * the pool's connections from requests and posts.
+ */
+export const GATE_READS = 4;
+/** Events allowed to wait for a gate. Past this (a database stuck for minutes), events are dropped and counted. */
+export const MAX_WAITING = 10_000;
 /** How long shutdown waits by default: the worker's stop leaves this to analytics after its posts are settled. */
 export const SHUTDOWN_LIMIT_MS = 5_000;
 
@@ -62,9 +67,20 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
   const log = options.log ?? ((line: string) => console.warn(line));
   if (!transport) return off;
 
-  const pending = new Set<Promise<void>>();
-  /** Gates still waiting when shutdown gave up: already counted, so a late answer is not counted again. */
-  const abandoned = new Set<Promise<void>>();
+  /** One event or person update waiting for its gate. */
+  interface Gate {
+    db: Database;
+    accountId: string;
+    what: string;
+    work: () => void;
+    /** Counted as lost when shutdown gave up on it, so a late answer is not counted again. */
+    abandoned: boolean;
+    done: Promise<void>;
+    finish: () => void;
+  }
+  const waiting: Gate[] = [];
+  const reading = new Set<Gate>();
+  const unfinished = new Set<Promise<void>>();
   let closed = false;
   let notSent = 0;
   let lastKind = '';
@@ -81,27 +97,44 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
   };
   transport.onNotSent = (kind, count) => countNotSent(`PostHog: ${kind}`, count);
 
+  const readGate = async (gate: Gate): Promise<void> => {
+    try {
+      if (closed) return;
+      const [row] = await gate.db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, gate.accountId)).limit(1);
+      if (!row || row.offAt !== null) return;
+      if (closed) {
+        if (!gate.abandoned) countNotSent(`${gate.what}: after shutdown`);
+        return;
+      }
+      gate.work();
+    } catch (error) {
+      if (!gate.abandoned) countNotSent(`${gate.what}: ${error instanceof Error ? error.name : 'unknown'}`);
+    }
+  };
+
+  /** Starts waiting gates while fewer than `GATE_READS` are reading. */
+  const pump = (): void => {
+    while (reading.size < GATE_READS && waiting.length > 0 && !closed) {
+      const gate = waiting.shift()!;
+      reading.add(gate);
+      void readGate(gate).finally(() => {
+        reading.delete(gate);
+        gate.finish();
+        pump();
+      });
+    }
+  };
+
   /** Runs `work` after the gate, in the background. Nothing it does reaches the caller. */
   const afterGate = (db: Database, accountId: string, what: string, work: () => void): void => {
     if (closed) return countNotSent(`${what}: after shutdown`);
-    if (pending.size >= MAX_PENDING) return countNotSent(`${what}: too many waiting`);
-    // Read only after the first await below, by which time it is set.
-    let run!: Promise<void>;
-    run = (async () => {
-      try {
-        const [row] = await db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, accountId)).limit(1);
-        if (!row || row.offAt !== null) return;
-        if (closed) {
-          if (!abandoned.has(run)) countNotSent(`${what}: after shutdown`);
-          return;
-        }
-        work();
-      } catch (error) {
-        if (!abandoned.has(run)) countNotSent(`${what}: ${error instanceof Error ? error.name : 'unknown'}`);
-      }
-    })();
-    pending.add(run);
-    void run.finally(() => pending.delete(run));
+    if (waiting.length >= MAX_WAITING) return countNotSent(`${what}: too many waiting`);
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => (finish = resolve));
+    unfinished.add(done);
+    void done.then(() => unfinished.delete(done));
+    waiting.push({ db, accountId, what, work, abandoned: false, done, finish });
+    pump();
   };
 
   return {
@@ -143,11 +176,13 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
     async shutdown(limitMs = SHUTDOWN_LIMIT_MS) {
       const deadline = Date.now() + limitMs;
       const left = () => Math.max(0, deadline - Date.now());
-      await Promise.race([Promise.allSettled([...pending]), sleep(left())]);
+      await Promise.race([Promise.allSettled([...unfinished]), sleep(left())]);
       closed = true;
       // An upper bound: a gate still waiting might have found sharing off and sent nothing anyway.
-      for (const run of pending) abandoned.add(run);
-      if (pending.size > 0) countNotSent('gate: still waiting at shutdown', pending.size);
+      const leftOver = [...reading, ...waiting.splice(0)];
+      for (const gate of leftOver) gate.abandoned = true;
+      for (const gate of leftOver) if (!reading.has(gate)) gate.finish();
+      if (leftOver.length > 0) countNotSent('gate: still waiting at shutdown', leftOver.length);
       try {
         await Promise.race([transport.shutdown(left()), sleep(left())]);
       } catch (error) {
@@ -182,4 +217,45 @@ export function analyticsFromEnv(env: NodeJS.ProcessEnv = process.env, log?: (li
  */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms).unref());
+}
+
+/**
+ * The process's one analytics, set once at startup (`useAnalytics`), off until then. Code that reports an event
+ * calls the plain functions below, so no signature in the API or the worker carries analytics.
+ */
+let current: Analytics = off;
+
+/** Sets the process's analytics: at startup from the environment, in tests the fake. Answers the one it replaced. */
+export function useAnalytics(analytics: Analytics): Analytics {
+  const before = current;
+  current = analytics;
+  return before;
+}
+
+/** True when this process sends analytics (a PostHog key is set). */
+export function analyticsOn(): boolean {
+  return current.on;
+}
+
+/** `Analytics.sendEvent` on the process's analytics. Returns at once; never throws. */
+export function sendEvent<E extends EventName>(db: Database, accountId: string, event: E, properties: EventProperties<E>, source: EventSource): void {
+  try {
+    current.sendEvent(db, accountId, event, properties, source);
+  } catch {
+    // Never reaches the caller: analytics can never change what it reports.
+  }
+}
+
+/** `Analytics.setPerson` on the process's analytics. Returns at once; never throws. */
+export function setPerson(db: Database, accountId: string, properties: PersonProperties): void {
+  try {
+    current.setPerson(db, accountId, properties);
+  } catch {
+    // Never reaches the caller.
+  }
+}
+
+/** `Analytics.shutdown` on the process's analytics. */
+export function shutdownAnalytics(limitMs?: number): Promise<void> {
+  return current.shutdown(limitMs);
 }

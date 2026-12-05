@@ -1,3 +1,4 @@
+import { analyticsFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
@@ -14,6 +15,8 @@ async function main(): Promise<void> {
   const proxySecrets = parseProxySecrets(process.env.PROXY_SECRETS);
   const signInConfig = readSignInConfig(process.env);
   const networks = await loadNetworks();
+  // What accounts do, counted at PostHog, only with POSTHOG_KEY (the hosted copy's production); off otherwise.
+  useAnalytics(analyticsFromEnv());
   // A person is waiting on the API, so it gives up sooner than the worker does.
   const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api', { connectionTimeoutMs: 2_000, queryTimeoutMs: 12_000 });
   // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.
@@ -31,6 +34,8 @@ async function main(): Promise<void> {
     console.log(`[api] ${signal} received, shutting down`);
     await app.close();
     await queue.stop();
+    // Events of requests just finished: their gates read the database, so before it closes. At most 5 seconds.
+    await shutdownAnalytics();
     await pool.end();
     process.exit(0);
   };

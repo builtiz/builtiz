@@ -23,7 +23,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/a
 import { jwt } from 'better-auth/plugins';
 import { addressOf, allPlacesAllowed, disconnectEveryAssistant, samePlaceAsAllowed } from '../assistants.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS } from './assistant-sign-in.js';
-import { ensureAccountFor } from './accounts.js';
+import { ensureAccountFor, reportAccountCreated } from './accounts.js';
 import type { SignInConfig } from './config.js';
 import { cookieFrom, countPeople, forgetUnconfirmedPeople, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Email, type Mailer } from './mailer.js';
@@ -247,6 +247,14 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
           // and take the drafts written before sign-in existed. On any other setting nobody does.
           after: async (user) => {
             await ensureAccountFor(db, user.id, { takeEarlierDrafts: config.signUps === 'first-person' });
+          },
+        },
+      },
+      // A person's first way to sign in (a password, or a network) is how their account was made: counted once.
+      account: {
+        create: {
+          after: async (method) => {
+            await reportAccountCreated(db, method.userId, method.providerId);
           },
         },
       },

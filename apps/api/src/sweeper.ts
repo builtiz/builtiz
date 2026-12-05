@@ -1,4 +1,6 @@
+import { sendEvent } from '@builtiz/analytics';
 import { inTransaction } from '@builtiz/db';
+import { countedNetwork } from './analytics-events.js';
 import { ALREADY_THERE } from './networks/network-router.js';
 import type { PublisherDeps } from './publisher.js';
 
@@ -45,7 +47,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
     return rows.length;
   });
 
-  const unconfirmed = await inTransaction(deps.db, async ({ executor }) => {
+  const unconfirmedRows = await inTransaction(deps.db, async ({ executor }) => {
     const { rows } = await executor.executeSql(
       `with stale as (
          update publish_attempts a
@@ -54,17 +56,24 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          from posts p
          where a.post_id = p.id and p.status = 'publishing' and a.phase = 'sending'
            and a.armed_at < now() - make_interval(mins => $1)
-         returning a.post_id, a.error = $2 as already)
+         returning a.id as attempt_id, a.post_id, a.error = $2 as already)
        -- A try the network answered "already there" before the worker stopped: the person is asked (no check).
        update posts set status = 'unconfirmed', requeued_at = now(),
          problem = case when id in (select post_id from stale where already) then 'unclear' else problem end
        where id in (select post_id from stale) and status = 'publishing'
-       returning id, coalesce(social_account_id, account_id) as lane, problem`,
+       returning id, coalesce(social_account_id, account_id) as lane, problem, account_id, network, requeued_at,
+         (select attempt_id from stale where stale.post_id = posts.id limit 1) as attempt_id`,
       [STUCK_MINUTES, ALREADY_THERE],
     );
-    for (const r of rows as Array<Row & { problem: string | null }>) if (r.problem !== 'unclear') await queue.scheduleCheck(r.id, new Date(), executor);
-    return rows.length;
+    type Unconfirmed = Row & { problem: string | null; account_id: string; network: string; requeued_at: Date; attempt_id: string };
+    for (const r of rows as Unconfirmed[]) if (r.problem !== 'unclear') await queue.scheduleCheck(r.id, new Date(), executor);
+    return rows as Unconfirmed[];
   });
+  // Sent once the change has committed, keyed by the attempt the worker never finished.
+  for (const r of unconfirmedRows) {
+    sendEvent(deps.db, r.account_id, 'post_unconfirmed', { post_id: r.id, network: countedNetwork(r.network) }, { seed: r.attempt_id, at: new Date(r.requeued_at) });
+  }
+  const unconfirmed = unconfirmedRows.length;
 
   const requeued = await inTransaction(deps.db, async ({ executor }) => {
     const { rows } = await executor.executeSql(

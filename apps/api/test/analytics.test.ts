@@ -1,4 +1,4 @@
-import { createAnalytics, eventId, fakeTransport, MAX_PENDING, SHUTDOWN_LIMIT_MS, type FakeTransport } from '@builtiz/analytics';
+import { createAnalytics, eventId, fakeTransport, GATE_READS, MAX_WAITING, SHUTDOWN_LIMIT_MS, type FakeTransport } from '@builtiz/analytics';
 import { accounts, createDb, deletedAccounts, migrationsFolder, type Database, type DbHandle } from '@builtiz/db';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -139,14 +139,25 @@ describe('never in the way', () => {
     }
   });
 
-  it('drops and counts sends past the limit of gate reads waiting, rather than filling the pool', async () => {
+  it('reads at most a few gates at once, so a burst never fills the pool, and drops past what may wait', async () => {
     const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
-    for (let n = 0; n < MAX_PENDING + 25; n += 1) {
+    for (let n = 0; n < GATE_READS + MAX_WAITING + 25; n += 1) {
       analytics.sendEvent(hangingDb, '00000000-0000-4000-8000-000000000001', 'social_account_disconnected', { network: 'x' }, { seed: `${n}`, at });
     }
-    expect(readsStarted).toBe(MAX_PENDING);
+    expect(readsStarted).toBe(GATE_READS);
     await analytics.shutdown(50);
-    expect(lines.join('\n')).toContain(`${MAX_PENDING + 25} events not sent in all`);
+    expect(lines.join('\n')).toContain(`${GATE_READS + MAX_WAITING + 25} events not sent in all`);
+  });
+
+  it('sends every event of a burst of 500, a few gates at a time', async () => {
+    const ids = (await handle.db.insert(accounts).values(Array.from({ length: 50 }, () => ({}))).returning({ id: accounts.id })).map((r) => r.id);
+    const analytics = createAnalytics({ transport, log: (line) => lines.push(line) });
+    for (let n = 0; n < 500; n += 1) {
+      analytics.sendEvent(handle.db, ids[n % 50]!, 'social_account_disconnected', { network: 'x' }, { seed: `burst:${n}`, at });
+    }
+    await analytics.shutdown();
+    expect(transport.events).toHaveLength(500);
+    expect(lines).toEqual([]);
   });
 
   it('drops and counts a send after shutdown', async () => {
