@@ -95,7 +95,8 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
         <Link
           href={newHref(addPostTime(date, zone, now, taken))}
           scroll={false}
-          aria-label={`Add a post on ${dateWords(date, today)}`}
+          // The name starts with the words people see ("Add post"), so speech control finds it (WCAG 2.5.3).
+          aria-label={`Add post on ${dateWords(date, today)}`}
           data-key={ADD}
           tabIndex={roving(ADD).tabIndex}
           onFocus={roving(ADD).onFocus}
