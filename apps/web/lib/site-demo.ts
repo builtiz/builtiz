@@ -58,6 +58,8 @@ export type NoteTone = 'fits' | 'folds' | 'over';
 /** The note beside a network's card: what that network does with the words. */
 export interface DemoNote {
   words: string;
+  /** The words after the network's name: "3 characters over". */
+  detail: string;
   tone: NoteTone;
   /** Why the count drops faster than the typing (an emoji on Threads), said under the card. */
   note?: string;
@@ -76,9 +78,10 @@ export function demoNote(network: Network, text: string): DemoNote {
   const over = overLimit(network, text);
   const why = countNoteOf(network, text);
   const reason = why ? { note: why } : {};
-  if (over > 0) return { words: `${name} · ${characters(over)} over`, tone: 'over', ...reason };
-  if (previewOf(network, text).folded) return { words: `${name} · folds after about ${characters(LINKEDIN_FOLD)}`, tone: 'folds', ...reason };
-  return { words: `${name} · ${characters(RULES[network].text.max - countText(network, text))} left`, tone: 'fits', ...reason };
+  if (over > 0) return { words: `${name} · ${characters(over)} over`, detail: `${characters(over)} over`, tone: 'over', ...reason };
+  if (previewOf(network, text).folded) return { words: `${name} · folds after about ${characters(LINKEDIN_FOLD)}`, detail: `folds after about ${characters(LINKEDIN_FOLD)}`, tone: 'folds', ...reason };
+  const left = characters(RULES[network].text.max - countText(network, text));
+  return { words: `${name} · ${left} left`, detail: `${left} left`, tone: 'fits', ...reason };
 }
 
 /** How far past a network's limit a card draws the words: enough to show the cut, never a page of struck text. */
@@ -131,9 +134,84 @@ export function demoCountLine(text: string): string {
   return `${count} · ${links} ${links === 1 ? 'link' : 'links'}`;
 }
 
-/** Said to screen readers when typing stops: each network's note, in one sentence. */
+/**
+ * Said to screen readers when typing stops: the demo's sentence, then the notes of the networks the words are too
+ * long for (the first 3, as the pills show them), then why a count drops faster than the typing. Short at any number
+ * of networks.
+ */
 export function demoSummary(text: string): string {
-  const notes = demoNetworks().map((one) => demoNote(one.network, text));
-  const whys = [...new Set(notes.flatMap((note) => (note.note ? [note.note] : [])))];
-  return [`${notes.map((note) => note.words.replace(' · ', ': ')).join('. ')}.`, ...whys].join(' ');
+  const states = demoStates(text);
+  const overview = demoOverview(states);
+  const shown = overview.over.slice(0, DEMO_PILLS).map((one) => one.note.words.replace(' · ', ': '));
+  const rest = overview.over.length - shown.length;
+  const whys = [...new Set(states.flatMap((one) => (one.note.note ? [one.note.note] : [])))];
+  const notes = shown.length > 0 ? [`${shown.join('. ')}${rest > 0 ? `, and ${rest} more` : ''}.`] : [];
+  return [overview.line, ...notes, ...whys].join(' ');
+}
+
+/** A network as the demo shows it for the words in the box: its name, whether it is open yet, and its note. */
+export interface DemoState extends DemoNetwork {
+  note: DemoNote;
+}
+
+/** Each network's note for the words in the box, in the demo's order. */
+export function demoStates(text: string, networks: DemoNetwork[] = demoNetworks()): DemoState[] {
+  return networks.map((one) => ({ ...one, note: demoNote(one.network, text) }));
+}
+
+/** How many networks that are too long get their own pill before "{n} more". */
+export const DEMO_PILLS = 3;
+
+/** Past this many networks, the list of all of them opens with a field to find one. */
+export const DEMO_SEARCH_FROM = 12;
+
+const TONE_ORDER: Record<NoteTone, number> = { over: 0, folds: 1, fits: 2 };
+
+/** What the demo says above its cards, for any number of networks (picked 7 Dec 2026, "A3"). */
+export interface DemoOverview {
+  /** One sentence, in the app's words: how many networks the words are too long for. */
+  line: string;
+  /** The networks the words are too long for, open or not, in the demo's order. */
+  over: DemoState[];
+  /** Every network: too long first, then the ones that fold, then the ones that fit; within each, the ones not open yet last. */
+  all: DemoState[];
+  /** How many the words fit on, a fold included: with `over`, every network once. */
+  fits: number;
+  /** The network whose card shows first: the first that needs a change, else the first. */
+  first: Network;
+}
+
+export function demoOverview(states: DemoState[]): DemoOverview {
+  const total = states.length;
+  const over = states.filter((one) => one.note.tone === 'over');
+  const all = states
+    .map((one, index) => ({ one, index }))
+    .sort((a, b) => TONE_ORDER[a.one.note.tone] - TONE_ORDER[b.one.note.tone] || Number(a.one.soon) - Number(b.one.soon) || a.index - b.index)
+    .map(({ one }) => one);
+  const line =
+    over.length === 0 ? (total === 1 ? 'Fits on the 1 network.' : `Fits on all ${total} networks.`) : `Too long for ${over.length} of ${networksCount(total)}.`;
+  return {
+    line,
+    over,
+    all,
+    fits: total - over.length,
+    first: (over[0] ?? states[0])!.network,
+  };
+}
+
+/** "1 network", "5 networks". */
+export function networksCount(count: number): string {
+  return `${count} ${count === 1 ? 'network' : 'networks'}`;
+}
+
+/** The words beside "See all {n} networks": how many the post fits on. */
+export function demoFoldLine(overview: DemoOverview): string {
+  return `Fits on ${overview.fits}`;
+}
+
+/** The networks a search in the list finds: a name that starts a word with what was typed, any case. */
+export function findNetworks(states: DemoState[], query: string): DemoState[] {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) return states;
+  return states.filter((one) => one.name.toLowerCase().split(/\s+/).some((word) => word.startsWith(wanted)) || one.name.toLowerCase().startsWith(wanted));
 }
