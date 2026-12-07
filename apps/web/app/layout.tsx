@@ -1,10 +1,7 @@
 import type { Metadata, Viewport } from 'next';
-import { Schibsted_Grotesk } from 'next/font/google';
 import type { ReactNode } from 'react';
+import { appFontLazy } from './app-font';
 import './globals.css';
-
-// Served from the app's own address, so no browser calls a font service.
-const font = Schibsted_Grotesk({ subsets: ['latin'], display: 'swap', variable: '--font-schibsted' });
 
 export const metadata: Metadata = {
   title: { default: 'Builtiz', template: '%s, Builtiz' },
@@ -18,7 +15,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={font.variable}>
+    <html lang="en" className={appFontLazy.variable}>
       <body>
         <a
           href="#main"
