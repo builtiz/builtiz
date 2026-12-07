@@ -215,3 +215,94 @@ export function findNetworks(states: DemoState[], query: string): DemoState[] {
   if (!wanted) return states;
   return states.filter((one) => one.name.toLowerCase().split(/\s+/).some((word) => word.startsWith(wanted)) || one.name.toLowerCase().startsWith(wanted));
 }
+
+/** A moment a visitor might post about, as a chip over the demo's box that fills it with a sample. */
+export interface DemoMoment {
+  id: 'release' | 'fix' | 'launch' | 'milestone';
+  label: string;
+  text: string;
+}
+
+/**
+ * The moment chips (decided 2 Dec 2026, kept on 7 Dec): each fills the box with a sample post about the same sample
+ * product, so a visitor sees a post like theirs before typing. A release is the sample the page opens with.
+ */
+export const DEMO_MOMENTS: readonly DemoMoment[] = [
+  { id: 'release', label: 'A release', text: SAMPLE_POST },
+  {
+    id: 'fix',
+    label: 'A fix',
+    text: `Paperkite 2.4.1 fixes the PDF export that dropped hidden layers on big boards. If a board looked wrong in a PDF this week, export it again. Every layer is back where you left it.
+
+Thank you to the three people who sent broken files. Each one is now a test, so this bug cannot come back.`,
+  },
+  {
+    id: 'launch',
+    label: 'Launch day',
+    text: `Paperkite is out today. It turns a whiteboard into a PDF you can send, with every layer kept.
+
+I built it after losing a week of sketches to a broken export. It is free for one board, and every feature is in the free plan, dark mode included.`,
+  },
+  {
+    id: 'milestone',
+    label: 'A milestone',
+    text: `Paperkite exported its 10,000th board this week. A year ago it was a weekend project with one user: me.
+
+Next up: boards you can share with a link.`,
+  },
+];
+
+/** True when the box holds one of the samples, not the visitor's own words. */
+export function isSampleText(text: string): boolean {
+  return DEMO_MOMENTS.some((moment) => moment.text === text);
+}
+
+/**
+ * The demo's box and what "Put my words back" keeps, as plain rules (apps/web/CLAUDE.md, rule 5): a visitor's own
+ * words are never lost to a sample. Any words in the box that are not a sample as written, and not empty, are the
+ * visitor's (an edited sample too). Once words are held, nothing replaces them until they are put back.
+ */
+export interface DemoBox {
+  text: string;
+  /** The visitor's own words while a sample is in the box, or null. */
+  kept: string | null;
+  /** The sample last put in the box: "Put the sample back" restores this one. */
+  moment: DemoMoment['id'];
+}
+
+export type DemoBoxAction = { type: 'typed'; text: string } | { type: 'moment'; moment: DemoMoment } | { type: 'putSampleBack' } | { type: 'putWordsBack' };
+
+export const DEMO_BOX_START: DemoBox = { text: SAMPLE_POST, kept: null, moment: 'release' };
+
+/** The visitor's own words in the box, to hold while a sample replaces them; null when there are none. */
+function ownWords(box: DemoBox): string | null {
+  return isSampleText(box.text) || box.text.trim() === '' ? null : box.text;
+}
+
+export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
+  switch (action.type) {
+    case 'typed':
+      return { ...box, text: action.text };
+    case 'moment':
+      return { text: action.moment.text, kept: box.kept ?? ownWords(box), moment: action.moment.id };
+    case 'putSampleBack': {
+      const moment = DEMO_MOMENTS.find((one) => one.id === box.moment) ?? DEMO_MOMENTS[0]!;
+      return { text: moment.text, kept: box.kept ?? ownWords(box), moment: moment.id };
+    }
+    case 'putWordsBack':
+      return box.kept === null ? box : { ...box, text: box.kept, kept: null };
+  }
+}
+
+/** The link under the box: put the visitor's words back, put the sample back, or none (the sample as it was). */
+export function demoBoxLink(box: DemoBox): 'putWordsBack' | 'putSampleBack' | null {
+  if (box.kept !== null) return 'putWordsBack';
+  const moment = DEMO_MOMENTS.find((one) => one.id === box.moment);
+  return moment && box.text === moment.text ? null : 'putSampleBack';
+}
+
+/** The box after a reload: a sample a browser put back is not typing; anything else the visitor typed is theirs. */
+export function demoBoxFromEarly(typed: string): DemoBox {
+  const moment = DEMO_MOMENTS.find((one) => one.text === typed);
+  return { text: typed, kept: null, moment: moment?.id ?? 'release' };
+}

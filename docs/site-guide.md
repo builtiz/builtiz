@@ -84,7 +84,7 @@ Each template lists its purpose, its sections in order, its data, its components
 
 **Sections, in order** (today's, with the 2 Dec changes marked "new"; the wireframes Home A, B, C settle the final order):
 1. Headline, subline, and the live networks named under it, "for Bluesky, Mastodon, LinkedIn and X" (new; from `SITE_NETWORK_ORDER`, never typed). A line on the result for the person (new).
-2. The demo, with moment chips that fill it with a sample: a release, a fix, launch day, a milestone (new, to build). A chip fills the box only when pressed, and "Put my words back" (exists) undoes it; it never overwrites while code loads, so keys typed early stay. The `Demo` row in `docs/design-system.md` changes in that pull request (today `Demo` takes only `intro`).
+2. The demo, with moment chips that fill it with a sample, after "Start from a sample:": a release, a fix, launch day, a milestone (new). A chip fills the box only when pressed, and "Put my words back" undoes it (`demoBox` in `lib/site-demo.ts`: the visitor's own words are held until put back, an edited sample too); a chip does nothing while code loads, so keys typed early stay.
 3. How it works.
 4. Where Builtiz posts (new): a card per live network with its line (`NETWORK_LINES`, exists) and a link to its network page.
 5. See your whole week (the Calendar capture).

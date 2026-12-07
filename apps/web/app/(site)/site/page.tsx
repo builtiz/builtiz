@@ -6,7 +6,7 @@ import { NetworkIcon } from '@/components/network-mark';
 import { StateBadge } from '@/components/post-state';
 import { Demo } from '@/components/site/demo';
 import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
-import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, networksAnswer, phaseFrom, PRODUCT_LINES, soonAnswer } from '@/lib/site-claims';
+import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -116,6 +116,9 @@ export default function SiteHome() {
             <p className={`mt-4 max-w-[32rem] ${LEAD}`}>
               {PRODUCT_LINES.once}
               {checks ? ` ${PRODUCT_LINES.checks}` : null} {PRODUCT_LINES.failed}
+            </p>
+            <p className="mt-6 max-w-[32rem] border-l-2 border-input-edge/60 pl-4 text-body leading-6 text-ink-secondary" data-numbers="">
+              {LOAD_TEST.line}
             </p>
           </div>
           <PostStates network={demoNetworks()[0]!.network} />

@@ -2,7 +2,7 @@ import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 // The connectors' own source, read in the test only: the page itself never loads them.
 import { connectors } from '../../../packages/connectors/src/index.ts';
-import { BUILT_NOT_OPEN, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoNote, demoOverview, demoStates, demoSummary, findNetworks, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
+import { BUILT_NOT_OPEN, DEMO_BOX_START, DEMO_MOMENTS, DEMO_TEXT_MAX, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, type DemoMoment, demoCountLine, demoFoldLine, demoNetworks, demoNote, demoOverview, demoStates, demoSummary, findNetworks, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
 import { HOSTED_NETWORKS } from './site-claims';
 
 describe('demoNetworks', () => {
@@ -203,5 +203,71 @@ describe('a note in two parts', () => {
       const note = demoNote(one.network, text);
       expect(note.words).toBe(`${one.name} · ${note.detail}`);
     }
+  });
+});
+
+describe('moment chips', () => {
+  it('starts on the release, the sample the page opens with, and holds four moments', () => {
+    expect(DEMO_MOMENTS.map((moment) => moment.id)).toEqual(['release', 'fix', 'launch', 'milestone']);
+    expect(DEMO_MOMENTS[0]!.text).toBe(SAMPLE_POST);
+  });
+
+  it('gives each sample its own answer on the networks', () => {
+    const answer = (id: string) => {
+      const text = DEMO_MOMENTS.find((moment) => moment.id === id)!.text;
+      return { line: demoOverview(demoStates(text)).line, notes: demoStates(text).map((one) => one.note.tone).join(' ') };
+    };
+    expect(answer('release').line).toBe('Too long for 2 of 5 networks.');
+    expect(answer('fix').line).toBe('Too long for 1 of 5 networks.');
+    expect(demoOverview(demoStates(DEMO_MOMENTS[1]!.text)).over.map((one) => one.network)).toEqual(['x']);
+    expect(answer('launch').line).toBe('Fits on all 5 networks.');
+    expect(answer('launch').notes).toContain('folds');
+    expect(answer('milestone').line).toBe('Fits on all 5 networks.');
+    expect(answer('milestone').notes).not.toContain('folds');
+    for (const moment of DEMO_MOMENTS) expect(moment.text.length).toBeLessThan(DEMO_TEXT_MAX);
+  });
+});
+
+describe('demoBox: the visitor\'s own words are never lost to a sample', () => {
+  const [release, fix, launch] = DEMO_MOMENTS as [DemoMoment, DemoMoment, DemoMoment, DemoMoment];
+  const run = (...actions: DemoBoxAction[]) => actions.reduce(demoBox, DEMO_BOX_START);
+
+  it('keeps typed words when a chip is pressed, and through more chips', () => {
+    const box = run({ type: 'typed', text: 'My post' }, { type: 'moment', moment: fix }, { type: 'moment', moment: launch });
+    expect(box).toMatchObject({ text: launch.text, kept: 'My post' });
+    expect(demoBoxLink(box)).toBe('putWordsBack');
+    expect(demoBox(box, { type: 'putWordsBack' })).toMatchObject({ text: 'My post', kept: null });
+  });
+
+  it('keeps them when the visitor edits the sample, and when a chip follows the edit', () => {
+    const edited = run({ type: 'typed', text: 'My post' }, { type: 'moment', moment: fix }, { type: 'typed', text: `${fix.text}!` });
+    expect(edited.kept).toBe('My post');
+    expect(demoBoxLink(edited)).toBe('putWordsBack');
+    expect(demoBox(edited, { type: 'moment', moment: launch }).kept).toBe('My post');
+  });
+
+  it('puts back the sample last chosen, keeping the visitor\'s words', () => {
+    const box = run({ type: 'moment', moment: launch }, { type: 'typed', text: 'Edited launch' }, { type: 'putSampleBack' });
+    expect(box).toMatchObject({ text: launch.text, kept: 'Edited launch' });
+    const own = run({ type: 'typed', text: 'Mine' }, { type: 'putSampleBack' });
+    expect(own).toMatchObject({ text: release.text, kept: 'Mine' });
+  });
+
+  it('never keeps an empty box as the visitor\'s words', () => {
+    const box = run({ type: 'typed', text: '  ' }, { type: 'moment', moment: fix });
+    expect(box.kept).toBeNull();
+    expect(demoBoxLink(box)).toBeNull();
+  });
+
+  it('shows no link while a sample is in the box as it was', () => {
+    expect(demoBoxLink(DEMO_BOX_START)).toBeNull();
+    expect(demoBoxLink(run({ type: 'moment', moment: fix }))).toBeNull();
+    expect(demoBoxLink(run({ type: 'typed', text: 'Mine' }))).toBe('putSampleBack');
+  });
+
+  it('reads a sample a browser put back after a reload as a sample, not as typing', () => {
+    expect(demoBoxFromEarly(fix.text)).toEqual({ text: fix.text, kept: null, moment: 'fix' });
+    expect(isSampleText(fix.text)).toBe(true);
+    expect(isSampleText('Typed early')).toBe(false);
   });
 });

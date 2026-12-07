@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoWords, findNetworks, networksCount, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
+import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoWords, findNetworks, networksCount, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
 const SAY_AFTER_MS = 800;
@@ -42,9 +42,10 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const early = useRef<string | null | undefined>(undefined);
   if (early.current === undefined) early.current = typedEarly(liveBoxText(), SAMPLE_POST);
 
-  const [text, setText] = useState(SAMPLE_POST);
-  // The visitor's own words while the sample is back in the box, for "Put my words back".
-  const [kept, setKept] = useState<string | null>(null);
+  // The box's words, the visitor's own words held while a sample is in it, and the sample last chosen (lib/site-demo.ts
+  // `demoBox`, where the rule that never loses the visitor's words lives, with its tests).
+  const [boxState, setBoxState] = useState(DEMO_BOX_START);
+  const text = boxState.text;
   const [said, setSaid] = useState('');
   // Nothing is read aloud until the visitor changes the words: the page itself says what the cards show.
   const changed = useRef(false);
@@ -110,8 +111,10 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (typed === null || typed === undefined || !node) return;
     node.value = typed;
     if (document.activeElement === node) node.setSelectionRange(typed.length, typed.length);
+    setBoxState(demoBoxFromEarly(typed));
+    // A sample a browser put back after a reload is not typing: not counted, not read aloud.
+    if (isSampleText(typed)) return;
     changed.current = true;
-    setText(typed);
     countTyped();
   }, [countTyped]);
 
@@ -157,25 +160,20 @@ export function Demo({ intro }: { intro: ReactNode }) {
     return () => watcher.disconnect();
   }, [measure, flow]);
 
-  const onInput = (value: string) => {
-    countTyped();
+  // Every change to the box goes through `demoBox`. New words, new answer: the card follows the sentence again.
+  // `focus`: the links under the box put the cursor back in it; a moment chip leaves it, so a phone's keyboard does not
+  // open over the cards.
+  const act = (action: DemoBoxAction, focus = false) => {
+    const next = demoBox(boxState, action);
+    if (action.type !== 'typed' && box.current) box.current.value = next.text;
+    if (action.type === 'typed') countTyped();
     changed.current = true;
-    setKept(null);
-    // New words, new answer: the card follows the sentence again, not an earlier press.
     setChosen(null);
-    setText(value);
+    setBoxState(next);
     flow();
+    if (focus) box.current?.focus();
   };
-
-  const putBack = (value: string, keep: string | null) => {
-    if (!box.current) return;
-    box.current.value = value;
-    changed.current = true;
-    setText(value);
-    setKept(keep);
-    flow();
-    box.current.focus();
-  };
+  const link = demoBoxLink(boxState);
 
   const footLink = 'inline-flex min-h-8 items-center rounded-sm font-medium text-link underline underline-offset-4 pointer-coarse:min-h-11';
 
@@ -183,9 +181,26 @@ export function Demo({ intro }: { intro: ReactNode }) {
     <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] gap-x-24 gap-y-10 lg:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-x-32">
       <div className="flex min-w-0 flex-col">
         {intro}
+        <div role="group" aria-labelledby="demo-moments" className="mt-8 flex flex-wrap items-center gap-2 sm:mt-10">
+          <span id="demo-moments" className="mr-1 text-body text-ink-secondary">
+            Start from a sample:
+          </span>
+          {DEMO_MOMENTS.map((moment) => (
+            <button
+              key={moment.id}
+              type="button"
+              aria-pressed={text === moment.text}
+              onClick={() => act({ type: 'moment', moment })}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-pressed:bg-accent pointer-coarse:min-h-11"
+            >
+              {text === moment.text ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
+              {moment.label}
+            </button>
+          ))}
+        </div>
         <div
           ref={writeCard}
-          className="mt-8 rounded-panel bg-card px-5 pt-4 pb-3 shadow-write ring-[1.5px] ring-foreground/55 transition-shadow duration-200 has-[textarea:focus]:ring-2 has-[textarea:focus]:ring-foreground sm:mt-10 sm:px-7 sm:pt-6 sm:pb-4"
+          className="mt-4 rounded-panel bg-card px-5 pt-4 pb-3 shadow-write ring-[1.5px] ring-foreground/55 transition-shadow duration-200 has-[textarea:focus]:ring-2 has-[textarea:focus]:ring-foreground sm:px-7 sm:pt-6 sm:pb-4"
         >
           <label htmlFor={BOX_ID} className="text-body font-semibold text-foreground">
             Type your own post
@@ -199,18 +214,18 @@ export function Demo({ intro }: { intro: ReactNode }) {
             spellCheck
             placeholder="Write a post…"
             aria-describedby="demo-count demo-kept"
-            onInput={(event) => onInput(event.currentTarget.value)}
+            onInput={(event) => act({ type: 'typed', text: event.currentTarget.value })}
             className="mt-2 block max-h-42 min-h-35 w-full resize-none overflow-y-auto bg-transparent text-title leading-7 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground focus-visible:outline-none sm:max-h-[60vh]"
           />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t pt-3 text-body text-muted-foreground">
             <span id="demo-count" data-numbers="">{demoCountLine(text)}</span>
-            {text !== SAMPLE_POST ? (
-              <button type="button" onClick={() => putBack(SAMPLE_POST, text)} className={footLink}>
-                Put the sample back
-              </button>
-            ) : kept !== null ? (
-              <button type="button" onClick={() => putBack(kept, null)} className={footLink}>
+            {link === 'putWordsBack' ? (
+              <button type="button" onClick={() => act({ type: 'putWordsBack' }, true)} className={footLink}>
                 Put my words back
+              </button>
+            ) : link === 'putSampleBack' ? (
+              <button type="button" onClick={() => act({ type: 'putSampleBack' }, true)} className={footLink}>
+                Put the sample back
               </button>
             ) : (
               <span>{`Shown on ${networks.length} networks`}</span>
