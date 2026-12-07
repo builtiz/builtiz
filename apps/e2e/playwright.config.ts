@@ -34,5 +34,7 @@ export default defineConfig({
   projects: [
     { name: 'set-up', testMatch: /set-up\.setup\.ts/ },
     { name: 'signed-in', testMatch: /\.spec\.ts/, dependencies: ['set-up'], use: { storageState: '.auth/person.json' } },
+    // The public pages' pictures of the app, retaken only when asked (`pnpm --filter @builtiz/e2e captures`).
+    ...(process.env.E2E_CAPTURES === '1' ? [{ name: 'captures', testMatch: /\.capture\.ts/, dependencies: ['set-up'], use: { storageState: '.auth/person.json' } }] : []),
   ],
 });
