@@ -20,7 +20,7 @@ const site = readSiteSettings(process.env);
  * from the site's own address like the app's font, so no browser calls a font service.
  */
 const display = Fredoka({ subsets: ['latin'], weight: ['600'], display: 'swap', variable: '--font-fredoka' });
-const text = Figtree({ subsets: ['latin'], weight: ['400', '600', '700'], display: 'swap', variable: '--font-figtree' });
+const text = Figtree({ subsets: ['latin'], display: 'swap', variable: '--font-figtree' });
 const numbers = IBM_Plex_Mono({ subsets: ['latin'], weight: ['400', '500'], display: 'swap', variable: '--font-plex-mono', preload: false });
 
 export const metadata: Metadata = {

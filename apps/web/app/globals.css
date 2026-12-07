@@ -79,9 +79,7 @@
 [data-site] [data-slot="button"] {
   font-family: var(--font-fredoka), var(--font-figtree), system-ui, sans-serif;
   font-weight: 600;
-  letter-spacing: -0.01em;
 }
-[data-site] .tabular-nums,
 [data-site] [data-numbers] {
   font-family: var(--font-plex-mono), ui-monospace, monospace;
 }

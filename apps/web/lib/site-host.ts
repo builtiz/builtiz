@@ -41,7 +41,7 @@ const APP_ROUTE_SET: ReadonlySet<string> = new Set(APP_ROUTES);
  * wordmark, the icon) and the phone's home-screen icon. The site host serves them as they are, never under `/site`.
  */
 export function isBrandFile(pathname: string): boolean {
-  return pathname === '/apple-icon.png' || /^\/brand\/[\w.-]+$/.test(pathname);
+  return pathname === '/apple-icon.png' || /^\/brand\/[\w-]+(\.[\w-]+)+$/.test(pathname);
 }
 
 /**

@@ -64,10 +64,6 @@ export function fullTitle(seo: PageSeo): string {
   return seo.whole ? seo.title : TITLE_TEMPLATE.replace('%s', seo.title);
 }
 
-/**
- * A page's metadata: title, description, its one address on builtiz.com, and the Open Graph and X card tags. The
- * addresses are relative: the site's layout sets `metadataBase` to the site's own host, never the inner `/site`.
- */
 /** The link preview every public page shows in a link card (scripts/brand/README.md). */
 export const LINK_PREVIEW = {
   url: '/brand/link-preview.png',
@@ -76,6 +72,10 @@ export const LINK_PREVIEW = {
   alt: 'Builtiz: write once, shaped for each network. For Bluesky, Mastodon, LinkedIn and X.',
 } as const;
 
+/**
+ * A page's metadata: title, description, its one address on builtiz.com, and the Open Graph and X card tags. The
+ * addresses are relative: the site's layout sets `metadataBase` to the site's own host, never the inner `/site`.
+ */
 export function pageMetadata(path: SitePath): Metadata {
   const seo: PageSeo = SITE_SEO[path];
   const title = fullTitle(seo);

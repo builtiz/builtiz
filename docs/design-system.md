@@ -46,7 +46,7 @@ State is always a pastel pair plus words. Color alone never carries meaning.
 
 ### Orange: the rules as actions multiply
 
-Decided 7 Dec 2026 with the brand. `lib/brand-colours.test.ts` holds them in code (no old blue; `primary` named only in the Button and Badge components; no state in orange), and the browser walk (`apps/e2e`) fails a screen that opens with more than one orange fill. Neither opens dialogs yet.
+Decided 7 Dec 2026 with the brand. `lib/brand-colours.test.ts` holds them in code (no old blue; `primary` named only in the Button and Badge components and the wordmark's dots; no state in orange), and the browser walk (`apps/e2e`) fails a screen that opens with more than one orange fill. Neither opens dialogs yet.
 
 1. **Orange is only the one main action of a screen.** Never two orange buttons in one view. Every other action is a quiet button (`secondary` or `outline`) or plain text (`ghost`, `link`). Deleting is `destructive` (red). A dialog or a sheet is a view of its own: while it is open, its orange button is the one and the screen behind is dimmed. A "Try again" on an error is quiet, never orange. The one other orange is the brand's own: the two dots of the wordmark (`Wordmark`) and the icon's dot.
 2. **Orange never marks a post state.** States keep their pastel pairs; "Needs you" is amber, clearly off orange in hue and lightness.

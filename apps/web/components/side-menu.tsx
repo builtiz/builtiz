@@ -54,7 +54,7 @@ export function SideMenu() {
       aria-label="Main"
       className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3 pt-2.5 md:sticky md:flex-nowrap md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-4.5 md:overflow-visible md:px-3 md:py-4.5"
     >
-      <Link href="/" className="mr-auto flex items-center gap-2.25 rounded-md px-2 py-1 text-lead font-bold md:mr-0">
+      <Link href="/" className="mr-auto flex items-center rounded-md px-2 py-1 md:mr-0">
         <Wordmark className="h-5" />
       </Link>
       <ul className="order-last flex w-full gap-0.5 md:order-none md:w-auto md:flex-col">

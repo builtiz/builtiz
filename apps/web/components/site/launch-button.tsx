@@ -43,6 +43,7 @@ export function LaunchButton() {
 
   return (
     <a
+      data-slot="button"
       href={`/#${EARLY_ACCESS_ID}`}
       onClick={go}
       className={cn(

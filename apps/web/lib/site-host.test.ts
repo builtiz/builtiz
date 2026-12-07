@@ -63,6 +63,8 @@ describe('hostPlan on the site host', () => {
       expect(plan('app.builtiz.com', path)).toEqual({ kind: 'next', noindex: true });
     }
     expect(isBrandFile('/brand/../site')).toBe(false);
+    expect(isBrandFile('/brand/..')).toBe(false);
+    expect(isBrandFile('/brand/.hidden')).toBe(false);
     expect(isBrandFile('/brand/sub/file.png')).toBe(false);
     expect(plan('builtiz.com', '/branding')).toEqual({ kind: 'rewrite', path: '/site/branding', search: '' });
   });

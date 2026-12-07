@@ -227,7 +227,7 @@ Network marks keep their network's own colour (Bluesky #1185FE, LinkedIn #0A66C2
 
 **Display Font:** Fredoka 600 (with Figtree, system-ui, sans-serif): headings and buttons
 **Body Font:** Figtree 400 to 700 (with system-ui, sans-serif)
-**Numbers:** IBM Plex Mono 400 and 500: counts and figures (`tabular-nums` or `data-numbers`)
+**Numbers:** IBM Plex Mono 400 and 500: counts marked `data-numbers`, such as the demo's count line
 
 All three are SIL Open Font License, loaded in `app/(site)/layout.tsx` only and served from the site's own address. **Character:** rounded, friendly headings over a plain, open text face; numbers set like a measuring tool. Fredoka stops at 700, so every heading size reads as 600 here.
 
@@ -281,7 +281,7 @@ Corners are round and grow with the size of the thing. Small controls are 8px to
 
 Edges are thin. A card on the canvas has a shadow and no border. Where an edge is needed it is a 1px ring in the field-edge grey. The lines of the demo are dashed, 1.5px, with round ends.
 
-The brand mark is a 26px ink square with a "b", 8px corners. It stands in until the brand has a logo. Do not build on it.
+The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direction D, 7 Dec 2026): one path from Fredoka 600, both i's dotted in `primary`, 24px tall in the bar (28px from 640px). The icon is a white "b" on ink with an orange dot (`app/icon.svg`).
 
 ## Components
 
