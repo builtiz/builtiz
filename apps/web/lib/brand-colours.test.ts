@@ -35,6 +35,17 @@ describe('brand colours', () => {
     expect(css).toMatch(/--ring: #1b1d22;/);
   });
 
+  it('draws the orange only through the main button', () => {
+    // A link is \`text-link\`; choosing and focus are ink. Only the base components that draw the main action may name
+    // \`primary\`: the Button and the Badge variants, and cn-config, which teaches \`cn\` the token names.
+    const ALLOWED = new Set(['components/ui/button.tsx', 'components/ui/badge.tsx', 'lib/cn-config.ts']);
+    const found = FOLDERS.flatMap((folder) => files(join(web, folder)))
+      .filter((path) => /\.tsx?$/.test(path) && /\b[\w:[\]=/-]*-primary\b/.test(readFileSync(path, 'utf8')))
+      .map((path) => relative(web, path))
+      .filter((path) => !ALLOWED.has(path));
+    expect(found).toEqual([]);
+  });
+
   it('never uses the brand orange for a post state', () => {
     const css = readFileSync(join(web, 'app', 'globals.css'), 'utf8');
     const states = css.match(/--(posted|scheduled|needs-you|not-posted)[\w-]*: #[0-9a-f]{6};/gi) ?? [];

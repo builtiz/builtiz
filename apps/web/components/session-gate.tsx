@@ -124,7 +124,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
             role="alert"
             title="Builtiz did not answer"
             action={
-              <Button size="lg" onClick={() => void theSession().check()}>
+              <Button size="lg" variant="secondary" onClick={() => void theSession().check()}>
                 Try again
               </Button>
             }

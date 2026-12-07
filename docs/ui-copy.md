@@ -69,7 +69,7 @@ Every message about a post uses one of these, word for word:
 | Untitled post | A scheduled, posted or failed post with no title | Untitled draft (once it is a post) |
 | Edited · post not updated | A scheduled post whose text was edited after it was scheduled. The post still has the old text until the person presses Update post | Changes not in the post yet, unapplied, pending changes |
 | Saving…, Saved, Not saved yet | Whether Builtiz has the draft's newest text | synced, stored, autosaved |
-| Offline, Offline · not saved yet | The browser has no connection: with nothing unsaved (a peach pill), or with text only this browser has (a rose pill) | disconnected, no network, connection lost |
+| Offline, Offline · not saved yet | The browser has no connection: with nothing unsaved (an amber pill), or with text only this browser has (a rose pill) | disconnected, no network, connection lost |
 | Delete draft, Keep draft | Remove a draft from the person's drafts, or leave it | discard, remove, trash |
 | Post | An approved item with a time. "The X version" is its text for X | target, job, tweet |
 | post (verb) | Put it on a network | publish, go out, go live, send |

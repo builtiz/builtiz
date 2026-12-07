@@ -181,7 +181,7 @@ components:
 
 Airy is a light grey canvas, white cards, one orange for the main action, and soft pastels for state. Its three words are fast, calm, honest. The public pages keep that look and raise the scale: a 64px headline, large sentences on the canvas, and 96px between sections. They show the product as itself. The first screen is a working box to type in, with the post drawn as each network shows it.
 
-The app's tokens that the public pages do not use are not listed here. Those are the peach "needs you" pair, the composer's rail, the bar and message shadows, and the app's pane sizes. They are in `docs/design-system.md`.
+The app's tokens that the public pages do not use are not listed here. Those are the amber "needs you" pair, the composer's rail, the bar and message shadows, and the app's pane sizes. They are in `docs/design-system.md`.
 
 **Key Characteristics:**
 - One typeface, Schibsted Grotesk, from 12px captions to a 64px headline.

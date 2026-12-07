@@ -5,7 +5,7 @@ import { leadOf } from '../lib/toast-time';
 
 /**
  * A message inside a screen that needs the person: what happened, then the
- * buttons that act on it. Peach when the person must choose, rose when
+ * buttons that act on it. Amber when the person must choose, rose when
  * something was not saved or posted, green when it went through after all
  * ("Saved. Builtiz has your newest text."), grey for plain news ("Your email is confirmed").
  * Colour never speaks alone: each tone has its mark, the same as a message of that colour (message-card.tsx): a

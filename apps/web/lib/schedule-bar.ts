@@ -123,9 +123,9 @@ export function checkPlan(targets: readonly TargetAccount[], rail: readonly Pick
 
 /**
  * Where the check puts the keyboard, and whether Command or Control with Enter confirms it (decided 25 Nov): with
- * nothing left out, on the blue button, and the shortcut confirms (two presses schedule). With a network left out,
- * on "See the fixes", and the shortcut only moves to the blue button: a habitual second press never ships a post
- * without a network the person chose. A click, or Enter on the blue button, still confirms.
+ * nothing left out, on the orange button, and the shortcut confirms (two presses schedule). With a network left out,
+ * on "See the fixes", and the shortcut only moves to the orange button: a habitual second press never ships a post
+ * without a network the person chose. A click, or Enter on the orange button, still confirms.
  */
 export function checkKeys(plan: Pick<CheckPlan, 'left'>): { startOn: 'go' | 'fixes'; shortcutConfirms: boolean } {
   return plan.left.length > 0 ? { startOn: 'fixes', shortcutConfirms: false } : { startOn: 'go', shortcutConfirms: true };
@@ -137,7 +137,7 @@ export const accountsPost = (count: number) => (count === 1 ? '1 account posts' 
 export interface CheckWords {
   title: string;
   line: string;
-  /** The blue button, which is also what a second Command or Control with Enter presses. */
+  /** The orange button, which is also what a second Command or Control with Enter presses. */
   button: string;
 }
 

@@ -2,7 +2,7 @@ import type { SaveState } from './draft-saver';
 
 /**
  * What the open draft's header says about it, as plain code with a test (save-state.test.ts). The composer only shows
- * it. A state that needs the person is a pill in its own pair: rose for text Builtiz does not have, peach for offline
+ * it. A state that needs the person is a pill in its own pair: rose for text Builtiz does not have, amber for offline
  * or edits a waiting post lacks, lilac while a post waits, green once posted.
  */
 export type HeaderState =
