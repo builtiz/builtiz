@@ -17,7 +17,7 @@ export function SiteBar({ signInHref, launch }: { signInHref: string; launch: bo
     <header data-site-bar="" className="sticky top-0 z-20 bg-background">
       <nav aria-label="Builtiz" className="mx-auto flex h-16 w-full max-w-site items-center justify-between gap-4 px-4 sm:h-[4.5rem] sm:px-6">
         <Link href="/" aria-label="Builtiz, home" className="inline-flex h-11 items-center rounded-md">
-          <BrandMark className="text-title font-extrabold tracking-[-0.02em]" />
+          <BrandMark className="h-6 sm:h-7" />
         </Link>
         <ul className="flex items-center gap-1 text-lead">
           <li className="hidden md:block">

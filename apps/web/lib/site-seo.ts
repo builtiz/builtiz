@@ -3,8 +3,9 @@
  * address, and the link-card tags built from them. A page reads its metadata from `pageMetadata`, so a test
  * (site-seo.test.ts) reads every page's words in one place. Imports nothing from the app, like lib/site-pages.ts.
  *
- * The link card has no image yet: the image waits for the brand kit and Chintan's look at it, so `og:image` is not
- * drawn and the X card is the small kind (`summary`), which needs none.
+ * The link card's image is the brand kit's link preview (7 Dec 2026), public/brand/link-preview.png, one for every
+ * page; the site host serves /brand/ as it is (lib/site-host.ts `isBrandFile`). The X card is the large kind
+ * (`summary_large_image`), which shows it.
  */
 import type { Metadata } from 'next';
 import { SITE_PAGES } from './site-pages';
@@ -63,6 +64,14 @@ export function fullTitle(seo: PageSeo): string {
   return seo.whole ? seo.title : TITLE_TEMPLATE.replace('%s', seo.title);
 }
 
+/** The link preview every public page shows in a link card (scripts/brand/README.md). */
+export const LINK_PREVIEW = {
+  url: '/brand/link-preview.png',
+  width: 1200,
+  height: 630,
+  alt: 'Builtiz: write once, shaped for each network. For Bluesky, Mastodon, LinkedIn and X.',
+} as const;
+
 /**
  * A page's metadata: title, description, its one address on builtiz.com, and the Open Graph and X card tags. The
  * addresses are relative: the site's layout sets `metadataBase` to the site's own host, never the inner `/site`.
@@ -74,7 +83,7 @@ export function pageMetadata(path: SitePath): Metadata {
     title: seo.whole ? { absolute: seo.title } : seo.title,
     description: seo.description,
     alternates: { canonical: path },
-    openGraph: { type: 'website', siteName: SITE_NAME, locale: 'en_US', url: path, title, description: seo.description },
-    twitter: { card: 'summary', title, description: seo.description },
+    openGraph: { type: 'website', siteName: SITE_NAME, locale: 'en_US', url: path, title, description: seo.description, images: [LINK_PREVIEW] },
+    twitter: { card: 'summary_large_image', title, description: seo.description, images: [LINK_PREVIEW] },
   };
 }

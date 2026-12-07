@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SITE_PAGES } from './site-claims';
-import { APP_ROUTES, SERVER_ROUTES, hostPlan, readSiteSettings, siteApiPaths, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
+import { APP_ROUTES, SERVER_ROUTES, hostPlan, isBrandFile, readSiteSettings, siteApiPaths, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
 
 const SITE = { siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' };
 
@@ -57,6 +57,18 @@ describe('robots.txt and sitemap.xml', () => {
 });
 
 describe('hostPlan on the site host', () => {
+  it('serves the brand files and the home-screen icon as they are, on both hosts', () => {
+    for (const path of ['/brand/link-preview.png', '/brand/wordmark.svg', '/brand/icon.svg', '/apple-icon.png']) {
+      expect(plan('builtiz.com', path)).toEqual({ kind: 'next', noindex: false });
+      expect(plan('app.builtiz.com', path)).toEqual({ kind: 'next', noindex: true });
+    }
+    expect(isBrandFile('/brand/../site')).toBe(false);
+    expect(isBrandFile('/brand/..')).toBe(false);
+    expect(isBrandFile('/brand/.hidden')).toBe(false);
+    expect(isBrandFile('/brand/sub/file.png')).toBe(false);
+    expect(plan('builtiz.com', '/branding')).toEqual({ kind: 'rewrite', path: '/site/branding', search: '' });
+  });
+
   it('answers the home page from the site', () => {
     expect(plan('builtiz.com', '/')).toEqual({ kind: 'rewrite', path: '/site', search: '' });
   });

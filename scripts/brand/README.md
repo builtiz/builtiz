@@ -1,0 +1,25 @@
+# Brand files
+
+Brand direction D, "Ruler + warmth", chosen 7 Dec 2026: the wordmark "builtiz" in Fredoka 600 with both i's dotted in
+signal orange (#FF4F00), and the icon, a white "b" on an ink square with an orange dot.
+
+| File | What it is |
+| --- | --- |
+| `apps/web/public/brand/wordmark.svg` | The wordmark. The letters are one path (Fredoka 600, SIL Open Font License), so it looks the same where the font is not loaded. `components/wordmark.tsx` draws the same path in the app and on the site |
+| `apps/web/public/brand/icon.svg`, `apps/web/app/icon.svg` | The icon, also the browser tab's icon. Readable at 16 px: the dot and the "b" stay apart |
+| `apps/web/app/apple-icon.png` | The icon at 180 px, for a phone's home screen |
+| `scripts/brand/link-preview.html` | The template of the link preview, 1200 x 630 |
+| `apps/web/public/brand/link-preview.png` | The link preview, rendered from the template; every public page names it (`lib/site-seo.ts`) |
+
+To render the link preview again, with Chromium and Playwright (pre-installed in a cloud session):
+
+```js
+const { chromium } = require('playwright');
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
+await page.goto('file://' + process.cwd() + '/scripts/brand/link-preview.html');
+await page.evaluate(() => document.fonts.ready);
+await page.screenshot({ path: 'apps/web/public/brand/link-preview.png' });
+```
+
+The wordmark's path was made from Fredoka's glyphs with opentype.js, run once outside the repo; no build step uses it.

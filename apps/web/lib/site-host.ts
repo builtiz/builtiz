@@ -37,6 +37,14 @@ export const APP_ROUTES = [
 const APP_ROUTE_SET: ReadonlySet<string> = new Set(APP_ROUTES);
 
 /**
+ * Files that are the same on every host and carry no page: the brand's files in public/brand (the link preview, the
+ * wordmark, the icon) and the phone's home-screen icon. The site host serves them as they are, never under `/site`.
+ */
+export function isBrandFile(pathname: string): boolean {
+  return pathname === '/apple-icon.png' || /^\/brand\/[\w-]+(\.[\w-]+)+$/.test(pathname);
+}
+
+/**
  * Top-level addresses that are not pages: what an AI assistant's own server calls (`lib/assistant-forward.ts`). They
  * answer on the app's host; on the site host they are not found, like any address the site does not have.
  */
@@ -107,7 +115,7 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
     return { kind: 'next', noindex: siteHost !== null };
   }
 
-  if (siteApiPaths(emailList).includes(pathname)) return { kind: 'next', noindex: false };
+  if (siteApiPaths(emailList).includes(pathname) || isBrandFile(pathname)) return { kind: 'next', noindex: false };
   if (APP_ROUTE_SET.has(first) && appUrl) return { kind: 'redirect', url: `${appUrl}${pathname}${search}` };
   return { kind: 'rewrite', path: pathname === '/' ? SITE_PREFIX : `${SITE_PREFIX}${pathname}`, search };
 }

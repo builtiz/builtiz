@@ -36,7 +36,7 @@ Writing happens beside the product's own work: after a release, a changelog entr
 ## Brand Commitments
 
 - Name: Builtiz, everywhere. No personal name on any page.
-- The site keeps the app's look, "Airy" (`docs/design-system.md`): same tokens, type (Schibsted Grotesk) and pieces, at marketing scale and with more drama. One product, one look.
+- The site keeps the app's look, "Airy" (`docs/design-system.md`): same tokens and pieces, with the brand's type (Fredoka headings and buttons, Figtree text; the app keeps Schibsted Grotesk), at marketing scale and with more drama. One product, one look.
 - Words follow `docs/ui-copy.md`: plain words, no internal terms, no hype.
 - Headline: "Write once, shaped for each network." (decided 25 Nov 2026).
 

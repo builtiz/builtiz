@@ -21,56 +21,56 @@ colors:
   not-posted-foreground: "#a3222f"
 typography:
   landing:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Fredoka, Figtree, system-ui, sans-serif"
     fontSize: "4rem"
-    fontWeight: 800
+    fontWeight: 600
     lineHeight: "4.125rem"
     letterSpacing: "-0.035em"
   landing-phone:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Fredoka, Figtree, system-ui, sans-serif"
     fontSize: "2.5rem"
-    fontWeight: 800
+    fontWeight: 600
     lineHeight: "2.75rem"
     letterSpacing: "-0.03em"
   statement:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Fredoka, Figtree, system-ui, sans-serif"
     fontSize: "2.25rem"
-    fontWeight: 800
+    fontWeight: 600
     lineHeight: "2.75rem"
     letterSpacing: "-0.02em"
   promise:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Fredoka, Figtree, system-ui, sans-serif"
     fontSize: "1.625rem"
-    fontWeight: 700
+    fontWeight: 600
     lineHeight: "2.25rem"
     letterSpacing: "-0.015em"
   display:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Fredoka, Figtree, system-ui, sans-serif"
     fontSize: "1.5rem"
-    fontWeight: 800
+    fontWeight: 600
     lineHeight: "2rem"
     letterSpacing: "-0.02em"
   step:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Fredoka, Figtree, system-ui, sans-serif"
     fontSize: "1.375rem"
-    fontWeight: 700
+    fontWeight: 600
     lineHeight: "2rem"
     letterSpacing: "-0.01em"
   title:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Figtree, system-ui, sans-serif"
     fontSize: "1.0625rem"
     fontWeight: 400
     lineHeight: "1.75rem"
   lead:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Figtree, system-ui, sans-serif"
     fontSize: "0.9375rem"
   body:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Figtree, system-ui, sans-serif"
     fontSize: "0.8125rem"
     fontWeight: 400
     lineHeight: 1.45
   xs:
-    fontFamily: "Schibsted Grotesk, system-ui, sans-serif"
+    fontFamily: "Figtree, system-ui, sans-serif"
     fontSize: "0.75rem"
     fontWeight: 400
     lineHeight: "1rem"
@@ -184,7 +184,7 @@ Airy is a light grey canvas, white cards, one orange for the main action, and so
 The app's tokens that the public pages do not use are not listed here. Those are the amber "needs you" pair, the composer's rail, the bar and message shadows, and the app's pane sizes. They are in `docs/design-system.md`.
 
 **Key Characteristics:**
-- One typeface, Schibsted Grotesk, from 12px captions to a 64px headline.
+- The brand's type (7 Dec 2026): Fredoka for headings and buttons, Figtree for text, IBM Plex Mono for numbers. The app keeps Schibsted Grotesk.
 - Text sits on the grey canvas. Only white cards lift off it.
 - One orange button in view at a time.
 - State is a pastel pair plus words, never colour alone.
@@ -225,16 +225,17 @@ Network marks keep their network's own colour (Bluesky #1185FE, LinkedIn #0A66C2
 
 ## Typography
 
-**Display Font:** Schibsted Grotesk (with system-ui, sans-serif)
-**Body Font:** Schibsted Grotesk (with system-ui, sans-serif)
+**Display Font:** Fredoka 600 (with Figtree, system-ui, sans-serif): headings and buttons
+**Body Font:** Figtree 400 to 700 (with system-ui, sans-serif)
+**Numbers:** IBM Plex Mono 400 and 500: counts marked `data-numbers`, such as the demo's count line
 
-**Character:** One grotesque does every job. Large sizes are heavy and tight. Small sizes are plain and open.
+All three are SIL Open Font License, loaded in `app/(site)/layout.tsx` only and served from the site's own address. **Character:** rounded, friendly headings over a plain, open text face; numbers set like a measuring tool. Fredoka stops at 700, so every heading size reads as 600 here.
 
 ### Hierarchy
-- **Display** (`landing`, 800, 64/66, -0.035em; `landing-phone` 40/44, -0.03em under 1024px): the landing page's one `h1`. It is held to about 12 characters a line.
-- **Headline** (`statement`, 800, 36/44, -0.02em from 640px; `display` 24/32 under it): a section's `h2`, and the numeral of a step.
-- **Statement sentence** (`statement` at 700 from 640px; `promise` 26/36, -0.015em under it): a sentence set large on the canvas, such as the promises.
-- **Title** (`step`, 700, 22/32, -0.01em): the heading of one step.
+- **Display** (`landing`, 600, 64/66, -0.035em; `landing-phone` 40/44, -0.03em under 1024px): the landing page's one `h1`. It is held to about 12 characters a line.
+- **Headline** (`statement`, 600, 36/44, -0.02em from 640px; `display` 24/32 under it): a section's `h2`, and the numeral of a step.
+- **Statement sentence** (`statement` at 600 from 640px; `promise` 26/36, -0.015em under it): a sentence set large on the canvas, such as the promises.
+- **Title** (`step`, 600, 22/32, -0.01em): the heading of one step.
 - **Body** (`title`, 400, 17/28): reading text on a page, in secondary ink, held to between 30rem and 38rem wide. Also the words in the box to type in, in ink. At 600 it is a question in the list of questions.
 - **Label** (`lead`, 15px): button words and the email field's label at 600, bar links at 500. At 15/24 and 400 it is the words inside a network card.
 - **Small** (`body`, 13px, line height 1.45): the app's default size. On the pages it is the count line, the note pills (600) and the sample list.
@@ -280,7 +281,7 @@ Corners are round and grow with the size of the thing. Small controls are 8px to
 
 Edges are thin. A card on the canvas has a shadow and no border. Where an edge is needed it is a 1px ring in the field-edge grey. The lines of the demo are dashed, 1.5px, with round ends.
 
-The brand mark is a 26px ink square with a "b", 8px corners. It stands in until the brand has a logo. Do not build on it.
+The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direction D, 7 Dec 2026): one path from Fredoka 600, both i's dotted in `primary`, 24px tall in the bar (28px from 640px). The icon is a white "b" on ink with an orange dot (`app/icon.svg`).
 
 ## Components
 

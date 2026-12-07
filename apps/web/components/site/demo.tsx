@@ -165,7 +165,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
             className="mt-2 block max-h-42 min-h-35 w-full resize-none overflow-y-auto bg-transparent text-title leading-7 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground focus-visible:outline-none sm:max-h-[60vh]"
           />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t pt-3 text-body text-muted-foreground">
-            <span id="demo-count">{demoCountLine(text)}</span>
+            <span id="demo-count" data-numbers="">{demoCountLine(text)}</span>
             {text !== SAMPLE_POST ? (
               <button type="button" onClick={() => putBack(SAMPLE_POST, text)} className={footLink}>
                 Put the sample back

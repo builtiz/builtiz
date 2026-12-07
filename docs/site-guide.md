@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 5 Dec 2026. Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 7 Dec 2026. Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -66,7 +66,7 @@ Each template below fills these. `lib/site-seo.ts` holds the title and descripti
 
 - **Title:** the page's own words first, then ", Builtiz" (the template in `app/layout.tsx`, `'%s, Builtiz'`); about 60 characters at most, where Google's results usually cut a title. The home page's title is set whole and says "scheduler" ("Builtiz: the post scheduler for solo builders").
 - **Description:** one or two sentences, about 155 characters at most (where results usually cut it), true today, from the same claims as the page.
-- **Link card:** Open Graph and X card tags; the image is 1200 x 630 with the words in its centre, which crops well on X, LinkedIn, Bluesky and Mastodon (the brand kit's template). Until the brand kit exists and Chintan has seen the card, no image tag is drawn and the X card is the small `summary` kind.
+- **Link card:** Open Graph and X card tags; the image is 1200 x 630 with the words in its centre, which crops well on X, LinkedIn, Bluesky and Mastodon (the brand kit's template, `scripts/brand/link-preview.html`). One image for every public page (`public/brand/link-preview.png`, set in `lib/site-seo.ts` `LINK_PREVIEW`); the X card is the large `summary_large_image` kind. A page that needs its own card adds its own image file beside its page.
 - **Structured data:** JSON-LD in the first HTML, only for what the page shows.
 - **Sitemap and robots:** route handlers inside the site's folder, `app/(site)/site/sitemap.xml/route.ts` and `app/(site)/site/robots.txt/route.ts`, from `lib/site-crawl.ts`, since the site host rewrites every address under `/site` (`lib/site-host.ts`) and a file at the app's root would answer on app.builtiz.com instead. `hostPlan` tests cover `/sitemap.xml` and `/robots.txt` on both hosts; the app's host keeps `noindex`. The sitemap lists every page in `SITE_PAGES` and the lists below, and nothing else; a page that is not drawn is not listed. robots.txt allows search and AI bots, training bots too (decided 2 Dec), and names the sitemap. The same goes for `/changelog/rss.xml` and any generated link-card image.
 - **Internal links:** named per template; every page is reached from at least one other page and the footer, and links only to pages that exist.
