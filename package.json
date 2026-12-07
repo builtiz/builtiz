@@ -12,6 +12,7 @@
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
     "check:copy": "node scripts/check-copy.mjs",
+    "check:captures": "node scripts/check-captures.mjs",
     "e2e": "pnpm --filter @builtiz/e2e run e2e",
     "db:generate": "pnpm --filter @builtiz/db run generate",
     "db:migrate": "pnpm --filter @builtiz/api run migrate",

@@ -1,0 +1,33 @@
+{
+  "about": "Screens of the app shown on the public pages, retaken on sample data by `pnpm --filter @builtiz/e2e captures` (apps/e2e/tests/captures.capture.ts). Each picture has a `.json` beside it with a hash of its `sources` and of `sharedSources` (the look every screen shares). `pnpm check:captures` (in CI) fails when a source file changed and its picture was not retaken.",
+  "sharedSources": [
+    "apps/web/app/globals.css",
+    "apps/web/app/(app)/layout.tsx",
+    "apps/web/components/ui/dialog.tsx",
+    "apps/web/components/ui/button.tsx",
+    "apps/web/components/ui/input.tsx",
+    "apps/web/components/sign-in/pieces.tsx"
+  ],
+  "captures": [
+    {
+      "id": "connect-bluesky",
+      "file": "apps/web/public/site/captures/connect-bluesky.webp",
+      "alt": "The form in Builtiz that connects a Bluesky account: the handle, the app password, and a link to Bluesky's App passwords page.",
+      "sources": [
+        "apps/web/components/connect-dialog.tsx",
+        "apps/web/lib/social-accounts.ts",
+        "packages/connectors/src/bluesky/rules.ts"
+      ]
+    },
+    {
+      "id": "connect-mastodon",
+      "file": "apps/web/public/site/captures/connect-mastodon.webp",
+      "alt": "The form in Builtiz that starts connecting a Mastodon account: your Mastodon address, such as @name@mastodon.social.",
+      "sources": [
+        "apps/web/components/address-dialog.tsx",
+        "apps/web/lib/address-connect.ts",
+        "packages/connectors/src/mastodon/rules.ts"
+      ]
+    }
+  ]
+}
