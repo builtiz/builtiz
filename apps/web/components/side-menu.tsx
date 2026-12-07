@@ -2,6 +2,7 @@
 
 import { AtSign, CalendarDays, CheckCheck, PenLine } from 'lucide-react';
 import Link from 'next/link';
+import { Wordmark } from '@/components/wordmark';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useDrafts } from '../lib/drafts-store';
 import { menuAddress, placeOf, recall } from '../lib/last-place';
@@ -54,10 +55,7 @@ export function SideMenu() {
       className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3 pt-2.5 md:sticky md:flex-nowrap md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-4.5 md:overflow-visible md:px-3 md:py-4.5"
     >
       <Link href="/" className="mr-auto flex items-center gap-2.25 rounded-md px-2 py-1 text-lead font-bold md:mr-0">
-        <span aria-hidden="true" className="flex size-6.5 items-center justify-center rounded-md bg-foreground text-lead leading-none font-extrabold text-card">
-          b
-        </span>
-        Builtiz
+        <Wordmark className="h-5" />
       </Link>
       <ul className="order-last flex w-full gap-0.5 md:order-none md:w-auto md:flex-col">
         {ITEMS.map((item) => (

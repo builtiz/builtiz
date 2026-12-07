@@ -37,8 +37,9 @@ describe('brand colours', () => {
 
   it('draws the orange only through the main button', () => {
     // A link is \`text-link\`; choosing and focus are ink. Only the base components that draw the main action may name
-    // \`primary\`: the Button and the Badge variants, and cn-config, which teaches \`cn\` the token names.
-    const ALLOWED = new Set(['components/ui/button.tsx', 'components/ui/badge.tsx', 'lib/cn-config.ts']);
+    // \`primary\`: the Button and the Badge variants, cn-config, which teaches \`cn\` the token names, and the wordmark,
+    // whose two dots are the brand's own orange.
+    const ALLOWED = new Set(['components/ui/button.tsx', 'components/ui/badge.tsx', 'lib/cn-config.ts', 'components/wordmark.tsx']);
     const found = FOLDERS.flatMap((folder) => files(join(web, folder)))
       .filter((path) => /\.tsx?$/.test(path) && /\b[\w:[\]=/-]*-primary\b/.test(readFileSync(path, 'utf8')))
       .map((path) => relative(web, path))

@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SITE_PAGES } from './site-pages';
-import { DESCRIPTION_MAX, fullTitle, pageMetadata, SITE_SEO, sitePaths, TITLE_MAX, type PageSeo, type SitePath } from './site-seo';
+import { DESCRIPTION_MAX, fullTitle, LINK_PREVIEW, pageMetadata, SITE_SEO, sitePaths, TITLE_MAX, type PageSeo, type SitePath } from './site-seo';
 
 const pages = Object.entries(SITE_SEO) as [SitePath, PageSeo][];
 
@@ -29,13 +31,17 @@ describe('search fields', () => {
     expect(new Set(pages.map(([, seo]) => seo.description)).size).toBe(pages.length);
   });
 
-  it('builds the link card from the same words, at the page\'s own address, with no image yet', () => {
+  it('builds the link card from the same words, at the page\'s own address, with the link preview', () => {
     for (const [path, seo] of pages) {
       const meta = pageMetadata(path);
       expect(meta.alternates?.canonical).toBe(path);
-      expect(meta.openGraph).toEqual({ type: 'website', siteName: 'Builtiz', locale: 'en_US', url: path, title: fullTitle(seo), description: seo.description });
-      expect(meta.twitter).toEqual({ card: 'summary', title: fullTitle(seo), description: seo.description });
-      expect(JSON.stringify(meta)).not.toMatch(/\/site\/|image/);
+      expect(meta.openGraph).toEqual({ type: 'website', siteName: 'Builtiz', locale: 'en_US', url: path, title: fullTitle(seo), description: seo.description, images: [LINK_PREVIEW] });
+      expect(meta.twitter).toEqual({ card: 'summary_large_image', title: fullTitle(seo), description: seo.description, images: [LINK_PREVIEW] });
+      expect(JSON.stringify(meta)).not.toMatch(/\/site\//);
     }
+  });
+
+  it('has the link preview it names, in public/brand', () => {
+    expect(existsSync(join(__dirname, '..', 'public', LINK_PREVIEW.url))).toBe(true);
   });
 });
