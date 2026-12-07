@@ -42,6 +42,8 @@ Step 1. Sentry's region and IP addresses.
   keep IP addresses, and that reports are kept up to 90 days.
 
 Step 2. SENTRY_DSN on the API and the worker.
+  (render.yaml lists SENTRY_DSN and the three POSTHOG_ keys with sync: false: the names are in the repo, the
+  values only in the dashboard.)
   a. In Sentry, open the project for the server (API and worker) and its "Client Keys (DSN)" page.
      I copy the DSN myself.
   b. Open dashboard.render.com. Add the environment variable SENTRY_DSN to BOTH the API service and the
