@@ -254,7 +254,7 @@ Bar, main and footer line up on one column at most 1200px wide (`max-w-site`), w
 
 Sections are stacked with 96px above and below from 640px (`py-section`), and 64px under it. A section is either one column or two. Two-column sections put the heading and its sentence on the left and the content on the right from 1024px, with a 96px gap. Under 1024px everything is one column.
 
-The first screen is two columns from 1024px. The left is the headline, one sentence, and the box to type in, at most 480px wide. The right is the network cards, stacked, 40px apart. Dashed lines run from the box to each card. Under 1024px the cards go under the box and the lines are not drawn.
+The first screen is two columns from 1024px. The left is the headline, one sentence, and the box to type in, at most 480px wide. The right is the demo's sentence, its pills and "See all {n} networks", then up to three network cards, stacked, 40px apart. Dashed lines run from the box to each card. Under 1024px all of it goes under the box, with one card, and the lines are not drawn.
 
 Sections on the canvas are split by a thin rule in the field-edge grey at low strength. Lists of steps and questions use the same rule between rows.
 
@@ -314,7 +314,7 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 - **Footer:** one white card, a column per group under a 13px semibold heading. Links are secondary ink and underline on hover.
 
 ### The demo
-The page's signature piece. A box to type in, and the app's own `PreviewCard` for each network, drawn larger. Each card has a note pill that says what that network does to the post. From 1024px a dashed line runs from the box to each card. The dashes move toward the cards for one second on arrival and after each change. With reduced motion they do not move.
+The page's signature piece. A box to type in; then one large sentence on how many networks the post is too long for ("Too long for 2 of 5 networks.", or "Fits on all 5 networks."), a note pill for each network it is too long for (the first 3, then "{n} more"), and a white line "See all {n} networks" that opens every network as a row, with a field to find one past 12. Pressing a pill or a row shows that network's card: the app's own `PreviewCard`, drawn larger, with its note pill. A phone shows one card; from 1024px up to three, the chosen one first, and a dashed line runs from the box to each. The dashes move toward the cards for one second on arrival and after each change. With reduced motion they do not move.
 
 ### The product, shown as itself
 The Calendar is a real capture in a 20px panel with no window frame. The sample list of posts uses the app's own badges and marks. Both are out of the tab order. Each has one sentence for screen readers and a visible caption that says the posts are samples.

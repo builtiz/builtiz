@@ -2,11 +2,13 @@
 
 import { cn } from '@/lib/utils';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Check } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
 import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type NoteTone } from '@/lib/site-demo';
+import { DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoWords, findNetworks, networksCount, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
 const SAY_AFTER_MS = 800;
@@ -60,6 +62,37 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const cards = useRef<(HTMLLIElement | null)[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
   const networks = demoNetworks();
+  // The card a visitor chose by pressing a pill or a row; until then, the first network that needs a change.
+  const [chosen, setChosen] = useState<Network | null>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const overview = demoOverview(demoStates(text, networks));
+  const shownFirst = chosen ?? overview.first;
+  // One card on a phone; from 1024 px up to three: the chosen one, then the next in the list's order.
+  const cardStates = [overview.all.find((one) => one.network === shownFirst)!, ...overview.all.filter((one) => one.network !== shownFirst)].slice(0, 3);
+  const firstRow = useRef<HTMLButtonElement>(null);
+  const focusRow = useRef(false);
+  const choose = (network: Network) => {
+    setChosen(network);
+    flow();
+    const state = overview.all.find((one) => one.network === network);
+    if (state) setSaid(`Showing ${state.note.words.replace(' · ', ': ')}.`);
+    // The card may be below the list: bring it into view, without movement for a person who asked for less.
+    requestAnimationFrame(() => {
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      cards.current[0]?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+    });
+  };
+  const openList = () => {
+    focusRow.current = true;
+    setOpen(true);
+  };
+  useEffect(() => {
+    if (open && focusRow.current) {
+      focusRow.current = false;
+      firstRow.current?.focus();
+    }
+  }, [open]);
 
   const flow = useCallback(() => {
     const svg = lines.current;
@@ -94,7 +127,10 @@ export function Demo({ intro }: { intro: ReactNode }) {
     const from = writeCard.current?.getBoundingClientRect();
     const frame = stage.current?.getBoundingClientRect();
     if (!from || !frame) return;
-    const shown = cards.current.filter((card): card is HTMLLIElement => card !== null).map((card) => card.getBoundingClientRect());
+    const shown = cards.current
+      .filter((card): card is HTMLLIElement => card !== null)
+      .map((card) => card.getBoundingClientRect())
+      .filter((rect) => rect.width > 0);
     const next =
       shown.length === 0 || shown[0]!.left < from.right
         ? []
@@ -111,7 +147,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
 
   useLayoutEffect(() => {
     measure();
-  }, [measure, text]);
+  }, [measure, text, shownFirst, open, query]);
 
   useEffect(() => {
     const watcher = new ResizeObserver(() => measure());
@@ -125,6 +161,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
     countTyped();
     changed.current = true;
     setKept(null);
+    // New words, new answer: the card follows the sentence again, not an earlier press.
+    setChosen(null);
     setText(value);
     flow();
   };
@@ -186,16 +224,89 @@ export function Demo({ intro }: { intro: ReactNode }) {
 
       <div className="min-w-0 lg:pt-2">
         <h2 className="sr-only">Your post on each network</h2>
-        <ul className="flex flex-col gap-8 lg:gap-10">
-          {networks.map((one, index) => {
-            const note = demoNote(one.network, text);
+        <p className="text-promise font-bold text-foreground sm:text-statement">{overview.line}</p>
+        {overview.over.length > 0 ? (
+          <ul className="mt-4 flex flex-wrap gap-2" aria-label="The networks it is too long for">
+            {overview.over.slice(0, DEMO_PILLS).map((one) => (
+              <li key={one.network}>
+                <NotePill state={one} current={one.network === shownFirst} onPress={() => choose(one.network)} />
+              </li>
+            ))}
+            {overview.over.length > DEMO_PILLS ? (
+              <li>
+                <button
+                  type="button"
+                  onClick={openList}
+                  aria-controls="demo-all"
+                  aria-expanded={open}
+                  aria-label={`See the other ${networksCount(overview.over.length - DEMO_PILLS)} it is too long for`}
+                  className="inline-flex min-h-8 items-center rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 pointer-coarse:min-h-11"
+                >
+                  {`${overview.over.length - DEMO_PILLS} more`}
+                </button>
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
+        <div className="mt-4 rounded-2xl bg-card shadow-card ring-1 ring-input-edge/40">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls="demo-all"
+            onClick={() => setOpen((was) => !was)}
+            className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-body"
+          >
+            <span className="font-semibold text-foreground">{`See all ${overview.all.length} networks`}</span>
+            <span className="flex-1 text-muted-foreground" data-numbers="">
+              {demoFoldLine(overview)}
+            </span>
+            <span aria-hidden="true" className="font-semibold text-link underline underline-offset-4">
+              {open ? 'Hide' : 'Show'}
+            </span>
+          </button>
+          <div id="demo-all" hidden={!open} className="border-t px-4 pb-2">
+            {overview.all.length > DEMO_SEARCH_FROM ? (
+              <Input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.currentTarget.value)}
+                placeholder="Find a network"
+                aria-label="Find a network"
+                className="mt-3 h-11 text-base md:text-base"
+              />
+            ) : null}
+            <ul className="flex flex-col">
+              {findNetworks(overview.all, query).map((one, index) => (
+                <li key={one.network} className="border-b last:border-b-0">
+                  <button
+                    ref={index === 0 ? firstRow : undefined}
+                    type="button"
+                    aria-current={one.network === shownFirst ? 'true' : undefined}
+                    onClick={() => choose(one.network)}
+                    className="flex min-h-11 w-full items-center gap-3 py-2 text-left text-body aria-[current=true]:font-semibold"
+                  >
+                    <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[one.note.tone])} />
+                    <span className="font-semibold text-foreground">{one.name}</span>
+                    <span className="flex-1 text-ink-secondary">{one.note.detail}</span>
+                    {one.soon ? <span className="text-xs text-muted-foreground">Soon in Builtiz</span> : null}
+                    {one.network === shownFirst ? <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" /> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {findNetworks(overview.all, query).length === 0 ? <p className="py-3 text-body text-muted-foreground">No network by that name.</p> : null}
+          </div>
+        </div>
+        <ul className="mt-10 flex flex-col gap-8 lg:gap-10">
+          {cardStates.map((one, index) => {
+            const note = one.note;
             return (
               <li
                 key={one.network}
                 ref={(node) => {
                   cards.current[index] = node;
                 }}
-                className="relative"
+                className={cn('relative', index > 0 && 'hidden lg:block')}
               >
                 {/* On a phone the note sits above its card and may wrap; from 640 px it hangs on the card's corner. */}
                 <div className="mb-2 flex items-center justify-end gap-1.5 sm:absolute sm:-top-4 sm:right-4 sm:z-10 sm:mb-0">
@@ -243,6 +354,23 @@ export function Demo({ intro }: { intro: ReactNode }) {
         {said}
       </p>
     </div>
+  );
+}
+
+/** A network's note as a button: pressing it shows that network's card. */
+function NotePill({ state, current, onPress }: { state: DemoState; current: boolean; onPress: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-current={current ? 'true' : undefined}
+      onClick={onPress}
+      className="inline-flex min-h-8 items-center gap-2 rounded-full bg-card py-1 pr-3 pl-2.5 text-left text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 pointer-coarse:min-h-11"
+    >
+      <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[state.note.tone])} />
+      {state.note.words}
+      {state.soon ? <span className="font-normal text-muted-foreground">· Soon in Builtiz</span> : null}
+      {current ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
+    </button>
   );
 }
 

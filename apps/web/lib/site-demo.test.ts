@@ -2,7 +2,7 @@ import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 // The connectors' own source, read in the test only: the page itself never loads them.
 import { connectors } from '../../../packages/connectors/src/index.ts';
-import { BUILT_NOT_OPEN, DEMO_TEXT_MAX, demoCountLine, demoNetworks, demoNote, demoSummary, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
+import { BUILT_NOT_OPEN, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoNote, demoOverview, demoStates, demoSummary, findNetworks, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
 import { HOSTED_NETWORKS } from './site-claims';
 
 describe('demoNetworks', () => {
@@ -43,10 +43,10 @@ describe('demoNetworks', () => {
 
   it('shows Threads as built, not open yet, counting an emoji as its bytes', () => {
     expect(demoNetworks().find((one) => one.network === 'threads')).toEqual({ network: 'threads', name: 'Threads', soon: true });
-    expect(demoNote('threads', SAMPLE_POST)).toEqual({ words: 'Threads · 197 characters left', tone: 'fits' });
+    expect(demoNote('threads', SAMPLE_POST)).toMatchObject({ words: 'Threads · 197 characters left', tone: 'fits' });
     // An emoji weighs more on Threads: the card says why its count drops faster.
     expect(demoNote('threads', 'नमस्ते').note).toBeUndefined();
-    expect(demoNote('threads', '👩‍💻')).toEqual({ words: 'Threads · 489 characters left', tone: 'fits', note: 'On Threads, an emoji counts as more than 1 character.' });
+    expect(demoNote('threads', '👩‍💻')).toMatchObject({ words: 'Threads · 489 characters left', tone: 'fits', note: 'On Threads, an emoji counts as more than 1 character.' });
   });
 
   it('has a sample account for every network it shows', () => {
@@ -56,27 +56,27 @@ describe('demoNetworks', () => {
 
 describe('the sample post', () => {
   it('shows each kind of note: Bluesky cuts it, LinkedIn folds it', () => {
-    expect(demoNote('bluesky', SAMPLE_POST)).toEqual({ words: 'Bluesky · 3 characters over', tone: 'over' });
-    expect(demoNote('linkedin', SAMPLE_POST)).toEqual({ words: 'LinkedIn · folds after about 210 characters', tone: 'folds' });
+    expect(demoNote('bluesky', SAMPLE_POST)).toMatchObject({ words: 'Bluesky · 3 characters over', tone: 'over' });
+    expect(demoNote('linkedin', SAMPLE_POST)).toMatchObject({ words: 'LinkedIn · folds after about 210 characters', tone: 'folds' });
     expect(demoCountLine(SAMPLE_POST)).toBe('303 characters · 1 link');
   });
 });
 
 describe('demoNote', () => {
   it('says how much room is left while the words fit and do not fold', () => {
-    expect(demoNote('bluesky', '')).toEqual({ words: 'Bluesky · 300 characters left', tone: 'fits' });
-    expect(demoNote('bluesky', 'Shipped.')).toEqual({ words: 'Bluesky · 292 characters left', tone: 'fits' });
-    expect(demoNote('linkedin', 'Shipped.')).toEqual({ words: 'LinkedIn · 2,992 characters left', tone: 'fits' });
+    expect(demoNote('bluesky', '')).toMatchObject({ words: 'Bluesky · 300 characters left', tone: 'fits' });
+    expect(demoNote('bluesky', 'Shipped.')).toMatchObject({ words: 'Bluesky · 292 characters left', tone: 'fits' });
+    expect(demoNote('linkedin', 'Shipped.')).toMatchObject({ words: 'LinkedIn · 2,992 characters left', tone: 'fits' });
   });
 
   it('counts each network its own way: an emoji is 1 on Bluesky and 3 on LinkedIn', () => {
-    expect(demoNote('bluesky', '👩‍💻')).toEqual({ words: 'Bluesky · 299 characters left', tone: 'fits' });
-    expect(demoNote('linkedin', '👩‍💻')).toEqual({ words: 'LinkedIn · 2,997 characters left', tone: 'fits' });
+    expect(demoNote('bluesky', '👩‍💻')).toMatchObject({ words: 'Bluesky · 299 characters left', tone: 'fits' });
+    expect(demoNote('linkedin', '👩‍💻')).toMatchObject({ words: 'LinkedIn · 2,997 characters left', tone: 'fits' });
   });
 
   it('says how much is over, before it says anything about a fold', () => {
-    expect(demoNote('linkedin', 'a '.repeat(1510))).toEqual({ words: 'LinkedIn · 20 characters over', tone: 'over' });
-    expect(demoNote('bluesky', 'a'.repeat(1301))).toEqual({ words: 'Bluesky · 1,001 characters over', tone: 'over' });
+    expect(demoNote('linkedin', 'a '.repeat(1510))).toMatchObject({ words: 'LinkedIn · 20 characters over', tone: 'over' });
+    expect(demoNote('bluesky', 'a'.repeat(1301))).toMatchObject({ words: 'Bluesky · 1,001 characters over', tone: 'over' });
   });
 });
 
@@ -98,10 +98,9 @@ describe('words', () => {
 
   it('reads every note in one sentence for screen readers', () => {
     // Each note, then why a count runs ahead of the typing (the sample has a link, so X's note).
+    const overview = demoOverview(demoStates(SAMPLE_POST));
     expect(demoSummary(SAMPLE_POST)).toBe(
-      demoNetworks()
-        .map((one) => demoNote(one.network, SAMPLE_POST).words.replace(' · ', ': '))
-        .join('. ') + '. On X, a link counts as 23 characters.',
+      `${overview.line} ${overview.over.map((one) => one.note.words.replace(' · ', ': ')).join('. ')}. On X, a link counts as 23 characters.`,
     );
     expect(demoSummary(SAMPLE_POST)).toContain('Bluesky: 3 characters over');
   });
@@ -139,5 +138,70 @@ describe('typedEarly', () => {
 describe('demoCountLine at the limit', () => {
   it('says why typing stops', () => {
     expect(demoCountLine('a'.repeat(DEMO_TEXT_MAX))).toBe('3,500 characters, the most this demo takes');
+  });
+});
+
+describe('demoOverview, the line above the cards (A3)', () => {
+  const state = (name: string, tone: 'over' | 'folds' | 'fits', soon = false) =>
+    ({ network: 'bluesky' as const, name, soon, note: { words: `${name} · note`, detail: 'note', tone } });
+
+  it('says how many networks the sample post is too long for, and shows the first of them', () => {
+    const overview = demoOverview(demoStates(SAMPLE_POST));
+    const total = demoNetworks().length;
+    expect(overview.over.length).toBeGreaterThan(0);
+    expect(overview.line).toBe(`Too long for ${overview.over.length} of ${total} networks.`);
+    expect(overview.first).toBe(overview.over[0]!.network);
+    expect(overview.all).toHaveLength(total);
+  });
+
+  it('counts the same notes the cards draw, each network once', () => {
+    for (const text of [SAMPLE_POST, 'Short post.', 'x'.repeat(600)]) {
+      const states = demoStates(text);
+      const overview = demoOverview(states);
+      expect(overview.over.length).toBe(states.filter((one) => demoNote(one.network, text).tone === 'over').length);
+      expect(overview.fits + overview.over.length).toBe(states.length);
+      // A network not open yet that is too long still has its pill and its row among the ones too long.
+      expect(overview.all.slice(0, overview.over.length).every((one) => one.note.tone === 'over')).toBe(true);
+    }
+  });
+
+  it('says it fits everywhere when nothing is too long, and shows the first network', () => {
+    const overview = demoOverview(demoStates('Short post.'));
+    expect(overview.line).toBe(`Fits on all ${demoNetworks().length} networks.`);
+    expect(overview.first).toBe(demoNetworks()[0]!.network);
+  });
+
+  it('holds 40 networks: too long first, then folds, then fits, the ones not open last', () => {
+    const states = Array.from({ length: 40 }, (_, i) => state(`Network ${i + 1}`, i % 7 === 0 ? 'over' : i % 11 === 0 ? 'folds' : 'fits', i >= 37));
+    const overview = demoOverview(states);
+    expect(overview.line).toBe('Too long for 6 of 40 networks.');
+    const tones = overview.all.map((one) => one.note.tone);
+    expect(tones).toEqual([...tones].sort((a, b) => ['over', 'folds', 'fits'].indexOf(a) - ['over', 'folds', 'fits'].indexOf(b)));
+    expect(overview.all.slice(-3).every((one) => one.soon)).toBe(true);
+    expect(demoFoldLine(overview)).toBe('Fits on 34');
+    const summary = demoSummary('x');
+    expect(summary.split('. ').length).toBeLessThan(6);
+  });
+
+  it('reads well for one network', () => {
+    expect(demoOverview([state('A', 'over'), state('B', 'fits')]).line).toBe('Too long for 1 of 2 networks.');
+    expect(demoOverview([state('A', 'over')]).line).toBe('Too long for 1 of 1 network.');
+    expect(demoOverview([state('A', 'fits')]).line).toBe('Fits on the 1 network.');
+  });
+
+  it('finds a network by the start of a word in its name, any case', () => {
+    const states = [state('Bluesky', 'fits'), state('Network 12', 'fits'), state('X', 'over')];
+    expect(findNetworks(states, 'blu').map((one) => one.name)).toEqual(['Bluesky']);
+    expect(findNetworks(states, '12').map((one) => one.name)).toEqual(['Network 12']);
+    expect(findNetworks(states, '  ')).toHaveLength(3);
+  });
+});
+
+describe('a note in two parts', () => {
+  it('keeps the words after the name apart, so a row never cuts a sentence by its length', () => {
+    for (const one of demoNetworks()) for (const text of [SAMPLE_POST, '', 'x'.repeat(600)]) {
+      const note = demoNote(one.network, text);
+      expect(note.words).toBe(`${one.name} · ${note.detail}`);
+    }
   });
 });
