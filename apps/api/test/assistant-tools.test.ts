@@ -52,8 +52,14 @@ afterAll(async () => {
 const REDIRECT = 'http://127.0.0.1:33418/callback';
 const server = () => request(api.app.getHttpServer());
 
-async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'x' = 'bluesky'): Promise<string> {
-  const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network, networkAccountId: `id:${handleName}`, handle: handleName }).returning();
+/**
+ * A connected social account. `createdAt` is kept to the millisecond, and two inserts in a row can share one: the list
+ * is then ordered by the account's random id. A test that reads the order sets `connectedAfter` to the account before.
+ */
+async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'x' = 'bluesky', connectedAfter?: string): Promise<string> {
+  const before = connectedAfter ? (await handle.db.select({ at: socialAccounts.createdAt }).from(socialAccounts).where(eq(socialAccounts.id, connectedAfter)))[0]?.at : undefined;
+  const createdAt = before ? new Date(before.getTime() + 1000) : undefined;
+  const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network, networkAccountId: `id:${handleName}`, handle: handleName, ...(createdAt ? { createdAt } : {}) }).returning();
   return row!.id;
 }
 
@@ -302,7 +308,8 @@ describe('drafts from an assistant', () => {
   it('reads social accounts, posts and the approve link; the person\'s own draft stays out of Approvals', async () => {
     const ada = await api.person();
     const bluesky = await socialAccount(ada);
-    const other = await socialAccount(ada, 'ada.second');
+    // Connected a second later, so the list's order (oldest first) is the order written here.
+    const other = await socialAccount(ada, 'ada.second', 'bluesky', bluesky);
     const token = await connect(ada, { socialAccountIds: [bluesky] });
     const accounts = await tool(token, 'list_social_accounts');
     expect(accounts.data.socialAccounts).toEqual([
