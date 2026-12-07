@@ -80,6 +80,11 @@
   font-family: var(--font-fredoka), var(--font-figtree), system-ui, sans-serif;
   font-weight: 600;
 }
+/* The skip link sits outside the site's frame; on a public page it takes the site's text face's fallback, so the
+   site never fetches the app's font. */
+body:has(> [data-site]) > a[href="#main"] {
+  font-family: system-ui, sans-serif;
+}
 [data-site] [data-numbers] {
   font-family: var(--font-plex-mono), ui-monospace, monospace;
 }
