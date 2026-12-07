@@ -70,19 +70,6 @@
   --shadow-write: 0 1px 2px rgb(27 29 34 / 0.08), 0 30px 60px -30px rgb(27 29 34 / 0.28);
 }
 
-/* site-pin:start
-   builtiz.com keeps the old blue until the brand kit's second pull request restyles the public pages with the new
-   wordmark, so the site never shows orange buttons under the old mark. That pull request deletes this block, and
-   lib/brand-colours.test.ts then allows the old blue nowhere. */
-[data-site] {
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
-  --link: #2563eb;
-  --ring: #2563eb;
-  --shadow-write: 0 1px 2px rgb(37 99 235 / 0.12), 0 30px 60px -30px rgb(37 99 235 / 0.4);
-}
-/* site-pin:end */
-
 /* Builtiz is light only. The base components carry `dark:` styles, which would otherwise switch on with the
    computer's own dark setting and turn fields grey on a light screen. They apply only under a `.dark` class, which nothing sets. */
 @custom-variant dark (&:is(.dark *));

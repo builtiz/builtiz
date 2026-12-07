@@ -7,8 +7,8 @@ import { buttonVariants } from '@/components/ui/button';
 import { EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID } from './early-access-form';
 
 /**
- * The bar's "Email me at launch": it leads to the page's form and puts the cursor in its field. One blue button in
- * view (docs/design-system.md, "Public pages"): it is blue while no other main button (`data-main`) is in view, and
+ * The bar's "Email me at launch": it leads to the page's form and puts the cursor in its field. One orange button in
+ * view (docs/design-system.md, "Public pages"): it is orange while no other main button (`data-main`) is in view, and
  * quiet (`outline`) while one is, with its width kept and a 150 ms colour change. Without its code it is a plain
  * link to the form.
  */

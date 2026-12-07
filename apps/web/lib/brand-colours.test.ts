@@ -4,8 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * The brand's colours, decided 7 Dec 2026 (direction D): the main action is signal orange, links are its darker
- * shade, and the old Airy blue is gone. The blue may stay only inside the site pin in app/globals.css, until the
- * public pages are restyled; then that block goes and no blue is allowed anywhere.
+ * shade, and the old Airy blue is gone from the app and the public pages alike.
  */
 const web = join(__dirname, '..');
 const FOLDERS = ['app', 'components', 'lib'];
@@ -19,22 +18,17 @@ function files(folder: string): string[] {
   });
 }
 
-/** A file's text without the site pin, the one place the old blue may stay for now. */
-function withoutSitePin(path: string): string {
-  const text = readFileSync(path, 'utf8');
-  return text.replace(/\/\* site-pin:start[\s\S]*?\/\* site-pin:end \*\//, '');
-}
 
 describe('brand colours', () => {
-  it('uses the old blue only inside the site pin', () => {
+  it('never uses the old blue', () => {
     const found = FOLDERS.flatMap((folder) => files(join(web, folder)))
-      .filter((path) => OLD_BLUE.test(withoutSitePin(path)))
+      .filter((path) => OLD_BLUE.test(readFileSync(path, 'utf8')))
       .map((path) => relative(web, path));
     expect(found).toEqual([]);
   });
 
   it('keeps the main action orange with black text, links dark orange, and focus in ink', () => {
-    const css = withoutSitePin(join(web, 'app', 'globals.css'));
+    const css = readFileSync(join(web, 'app', 'globals.css'), 'utf8');
     expect(css).toMatch(/--primary: #ff4f00;/);
     expect(css).toMatch(/--primary-foreground: #111111;/);
     expect(css).toMatch(/--link: #c23800;/);
@@ -42,7 +36,7 @@ describe('brand colours', () => {
   });
 
   it('never uses the brand orange for a post state', () => {
-    const css = withoutSitePin(join(web, 'app', 'globals.css'));
+    const css = readFileSync(join(web, 'app', 'globals.css'), 'utf8');
     const states = css.match(/--(posted|scheduled|needs-you|not-posted)[\w-]*: #[0-9a-f]{6};/gi) ?? [];
     expect(states.length).toBeGreaterThan(0);
     for (const line of states) expect(line.toLowerCase()).not.toMatch(/#ff4f00|#c23800/);

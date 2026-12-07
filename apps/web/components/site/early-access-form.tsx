@@ -36,7 +36,7 @@ function Consent() {
 
 /**
  * "Email me at launch": one field and one button. It keeps only the email address (lib/early-access.ts says what
- * it shows in each state). Its button is the page's main blue button (`data-main`), so the bar's turns quiet while
+ * it shows in each state). Its button is the page's main orange button (`data-main`), so the bar's turns quiet while
  * this one is in view. Until its code loads the button cannot be pressed, so the form never sends the address
  * anywhere but the API; without JavaScript a line says how to join.
  */
