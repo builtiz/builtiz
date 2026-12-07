@@ -9,7 +9,7 @@ import { leadOf } from '../lib/toast-time';
  * something was not saved or posted, green when it went through after all
  * ("Saved. Builtiz has your newest text."), grey for plain news ("Your email is confirmed").
  * Colour never speaks alone: each tone has its mark, the same as a message of that colour (message-card.tsx): a
- * circled "!" peach, a triangle rose (no-signal when offline), a tick green, "i" grey. In rose and green the first
+ * circled "!" amber, a triangle rose (no-signal when offline), a tick green, "i" grey. In rose and green the first
  * sentence of plain words is bold, so the fact is read first.
  */
 export function Notice({

@@ -45,8 +45,8 @@ function matchersFor(linksOf: LinkSpans) {
 
 const THEME = {
   paragraph: 'm-0',
-  hashtag: 'text-primary',
-  link: 'text-primary underline underline-offset-2 pointer-events-none',
+  hashtag: 'text-link',
+  link: 'text-link underline underline-offset-2 pointer-events-none',
   // Text past the limit.
   // A dotted underline marks it, so colour never speaks alone (never wavy: that is the browser's spelling mark). The
   // part of a link past the limit is cut out of the link, so it takes the same mark.

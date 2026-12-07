@@ -175,7 +175,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                     onChange={(event) => (view === 'drafts' ? searchDrafts(event.target.value) : searchPosts(event.target.value))}
                   />
                 </div>
-                {/* The one blue button of the screen, unless an open draft has its own. */}
+                {/* The one orange button of the screen, unless an open draft has its own. */}
                 <Button asChild variant={draftOpen ? 'secondary' : 'default'}>
                   <Link href="/drafts/new">
                     <Plus aria-hidden="true" />

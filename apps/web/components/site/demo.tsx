@@ -139,7 +139,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
     box.current.focus();
   };
 
-  const footLink = 'inline-flex min-h-8 items-center rounded-sm font-medium text-primary underline underline-offset-4 pointer-coarse:min-h-11';
+  const footLink = 'inline-flex min-h-8 items-center rounded-sm font-medium text-link underline underline-offset-4 pointer-coarse:min-h-11';
 
   return (
     <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] gap-x-24 gap-y-10 lg:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-x-32">

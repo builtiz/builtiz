@@ -34,7 +34,7 @@ export interface Roving {
  * A post on the Calendar: its time (with a dot in its state's colour and its network's mark), then two lines of
  * its words. The state is said in words only when it is news (lib/calendar-dates.ts `showsStateWord`). It opens
  * the post's draft. Its "…" menu holds Open, Change time and Move to drafts, so a post moves by keyboard
- * or touch in two steps. With a mouse, a scheduled post can also be dragged. A post on hold is peach, says what
+ * or touch in two steps. With a mouse, a scheduled post can also be dragged. A post on hold is amber, says what
  * it waits for, and offers Open and Move to drafts: it has no time to change until its social account is back.
  */
 export function PostCard({ group, zone, long, isToday, drag, roving }: { group: PostGroup<PostSummary>; zone: string; long?: boolean; isToday: boolean; drag: DragControl; roving: Roving }) {

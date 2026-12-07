@@ -13,7 +13,7 @@ export const STATE_WORDS: Record<PostState, string> = {
 
 /**
  * The colour pair of each state. Checking is grey: Builtiz is making sure, and the person has nothing to do. On
- * hold is peach, the pair of "only the person can settle it": the post waits for them to reconnect.
+ * hold is amber, the pair of "only the person can settle it": the post waits for them to reconnect.
  */
 export const STATE_TONE: Record<PostState, 'scheduled' | 'posted' | 'not-posted' | 'secondary' | 'needs-you'> = {
   scheduled: 'scheduled',

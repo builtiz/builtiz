@@ -228,7 +228,7 @@ export function ConnectDialog({ asked }: { asked: OpenForm }) {
                   rel="noopener noreferrer"
                   data-slot="quiet-link"
                   // On a touch screen the link is 44 px tall to press, without moving the lines around it.
-                  className="rounded-sm text-primary underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-3.5"
+                  className="rounded-sm text-link underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-3.5"
                 >
                   "App passwords" in Bluesky's settings
                   <span className="sr-only"> (opens in a new tab)</span>

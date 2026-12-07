@@ -165,7 +165,7 @@ export function SocialAccountsScreen() {
 
   return (
     <>
-      {/* No blue button here: each network's own Connect is in the list below, and none is the one main action. */}
+      {/* No orange button here: each network's own Connect is in the list below, and none is the one main action. */}
       <TopBar title="Social accounts" />
       <div className="flex w-full max-w-column flex-col gap-3">
         {status === 'ready' && !turnedOn ? (
@@ -282,7 +282,7 @@ function DisconnectQuestion({ account, scheduled, onConfirm }: { account: Social
         {account.state !== 'disconnected' ? <p className="text-body text-ink-secondary">{words.tip}</p> : null}
         {/* LinkedIn's own page, where Builtiz can be removed on LinkedIn too. */}
         {words.link ? (
-          <a href={words.link.href} target="_blank" rel="noopener noreferrer" data-slot="quiet-link" className="self-start rounded-sm text-body text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
+          <a href={words.link.href} target="_blank" rel="noopener noreferrer" data-slot="quiet-link" className="self-start rounded-sm text-body text-link underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
             {words.link.label}
             <span className="sr-only"> (opens in a new tab)</span>
           </a>

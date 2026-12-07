@@ -21,7 +21,7 @@ export function SaveStateMark({ state }: { state: HeaderState }) {
     case 'saving':
       return (
         <span className="flex h-6 items-center gap-1.5 text-xs font-medium whitespace-nowrap text-ink-secondary">
-          <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-primary" />
+          <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-ink-secondary" />
           {state.words}
         </span>
       );

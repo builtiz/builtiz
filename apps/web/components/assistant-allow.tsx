@@ -140,7 +140,7 @@ export function AssistantAllowScreen() {
           <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md pointer-coarse:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
             <input
               type="checkbox"
-              className="mt-0.5 size-4 shrink-0 accent-primary outline-none pointer-coarse:mt-0"
+              className="mt-0.5 size-4 shrink-0 accent-foreground outline-none pointer-coarse:mt-0"
               checked={emails}
               disabled={waiting !== null}
               onChange={(event) => setEmails(event.target.checked)}
