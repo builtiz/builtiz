@@ -48,7 +48,7 @@ export function RailDivider({
       aria-valuemax={room - RAIL_MIN}
       aria-valuetext={dividerWords(room - width, width)}
       data-drag={dragging ? '' : undefined}
-      className="group relative z-[6] w-0 flex-none cursor-col-resize touch-none outline-none before:absolute before:inset-y-0 before:-left-3 before:w-6 after:absolute after:inset-y-0 after:-left-px after:w-[3px] after:bg-primary after:opacity-0 after:transition-opacity after:duration-150 hover:after:opacity-100 focus-visible:after:opacity-100 data-drag:after:opacity-100"
+      className="group relative z-[6] w-0 flex-none cursor-col-resize touch-none outline-none before:absolute before:inset-y-0 before:-left-3 before:w-6 after:absolute after:inset-y-0 after:-left-px after:w-[3px] after:bg-foreground after:opacity-0 after:transition-opacity after:duration-150 hover:after:opacity-100 focus-visible:after:opacity-100 data-drag:after:opacity-100"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -97,7 +97,7 @@ export function RailDivider({
         if (event.key === 'Enter') onReset();
       }}
     >
-      <i aria-hidden="true" className="absolute top-1/2 -left-0.5 z-[1] -mt-4 h-8 w-[5px] rounded-[3px] bg-input-edge shadow-[0_0_0_2px_var(--card)] transition-colors duration-150 group-hover:bg-primary group-focus-visible:bg-primary group-data-drag:bg-primary" />
+      <i aria-hidden="true" className="absolute top-1/2 -left-0.5 z-[1] -mt-4 h-8 w-[5px] rounded-[3px] bg-input-edge shadow-[0_0_0_2px_var(--card)] transition-colors duration-150 group-hover:bg-foreground group-focus-visible:bg-foreground group-data-drag:bg-foreground" />
     </div>
   );
 }

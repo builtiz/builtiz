@@ -613,7 +613,7 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
  */
 export function offerWholeUpdateAfterLeaving(offer: WholeLeavingOffer, zone: string, owner: string | null): void {
   const id = unappliedId(offer.draftId);
-  // The person has a choice to make, so it is peach, and it stays until it is closed.
+  // The person has a choice to make, so it is amber, and it stays until it is closed.
   say(offer.revision === null ? UNAPPLIED_TIME_ON_LEAVING : UNAPPLIED_ON_LEAVING, {
     tone: 'first',
     id,

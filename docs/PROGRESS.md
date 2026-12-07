@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-As of 5 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request.
+As of 7 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request.
 
 - **Live** (a merge into `dev` deploys here within minutes):
   - **The app** at app.builtiz.com, with sign-ups off: Draft, Sign-in, Schedule and approve with the Calendar, one post to several accounts with a version per network.
@@ -25,6 +25,7 @@ As of 5 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): t
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 2026-12-07 | The app takes the brand's accent (direction D, chosen 7 Dec): the one main button of each screen is signal orange with black text, links in text are dark orange, and switches, ticked boxes, the chosen day and keyboard focus are ink. "Needs you" and On hold are amber, off orange. builtiz.com shares the colours now; the brand kit's second pull request brings its wordmark, icons, link previews and restyle. A test fails on the old blue anywhere, and the browser walk fails on a screen with two orange fills. | Brand kit 1 |
 | 2026-12-05 | Screen readers hear the Write and post lists as lists of drafts and posts only: each group's heading (Today, Earlier…) is read with the group's first row. The account menu's spoken name matches what it shows. The browser tests now fail on any accessibility finding. | Accessibility follow-up |
 | 2026-12-05 | Nothing new to use. Browser tests (`pnpm e2e`, and a CI job) open every signed-in screen of the app on a production build, with axe, and prove the app's screens send nothing to PostHog and that an error report holds none of a person's words. The six dashboards are specified tile by tile in `docs/architecture.md`, with the hosting table; `docs/measurement-setup.md` holds the steps to turn the keys on and the notice email draft. | Measurement 7 |
 | 2026-12-05 | Nothing new to use: the API, the worker and the app's screens can report errors nobody expected to Sentry, once `SENTRY_DSN` (and, for the browser, `NEXT_PUBLIC_SENTRY_DSN` at build) is set. A report holds only the error's type and code and where it happened: never its message, the page's address, a request or a person (a test puts a canary everywhere and finds it in no report). Sentry never loads on builtiz.com, and in the app only after an error. The privacy policy names Sentry. | Measurement 6 |

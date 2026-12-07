@@ -190,4 +190,4 @@ export function CardLoading() {
   );
 }
 
-export const quietLink = 'text-body text-primary underline-offset-2 hover:underline rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
+export const quietLink = 'text-body text-link underline-offset-2 hover:underline rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';

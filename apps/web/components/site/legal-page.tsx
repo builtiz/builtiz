@@ -98,10 +98,10 @@ export function List({ children, numbered = false }: { children: ReactNode; numb
   return <Tag className={`mt-4 flex flex-col gap-2 pl-6 first:mt-0 ${numbered ? 'list-decimal' : 'list-disc'} marker:text-muted-foreground marker:[font-variant-numeric:normal]`}>{children}</Tag>;
 }
 
-/** A link inside legal text: action blue, as links in reading text are, and underlined, so it is seen without colour. */
+/** A link inside legal text: the link colour, as links in reading text are, and underlined, so it is seen without colour. */
 export function A({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a href={href} className="font-medium text-primary underline underline-offset-2 hover:decoration-2">
+    <a href={href} className="font-medium text-link underline underline-offset-2 hover:decoration-2">
       {children}
     </a>
   );

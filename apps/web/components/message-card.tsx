@@ -14,7 +14,7 @@ const LOOK: Record<Tone, { card: string; mark: string }> = {
   failed: { card: 'border-not-posted-foreground/25 bg-not-posted', mark: 'bg-card text-not-posted-foreground' },
 };
 
-/** One mark per tone, the same as a `Notice` of that colour: "i" news, a circled "!" peach, a triangle rose, a tick done. */
+/** One mark per tone, the same as a `Notice` of that colour: "i" news, a circled "!" amber, a triangle rose, a tick done. */
 function Mark({ tone, offline }: { tone: Tone; offline: boolean }) {
   const icon = 'size-3.5';
   if (tone === 'news') return <Info aria-hidden="true" className={icon} />;

@@ -28,7 +28,7 @@ function Marked({ text }: { text: string }) {
     <>
       {markedParts(text).map((part, index) =>
         part.mark ? (
-          <span key={index} className={part.mark === 'link' ? 'text-primary underline underline-offset-2' : 'text-primary'}>
+          <span key={index} className={part.mark === 'link' ? 'text-link underline underline-offset-2' : 'text-link'}>
             {part.text}
           </span>
         ) : (

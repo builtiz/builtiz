@@ -50,12 +50,12 @@ export function AssistantChoices({
         {CHOICES.map((choice) => (
           <label
             key={String(choice.canPost)}
-            className="flex min-w-0 cursor-pointer gap-3 rounded-lg border border-border p-3 has-[:checked]:border-primary has-[:checked]:bg-secondary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
+            className="flex min-w-0 cursor-pointer gap-3 rounded-lg border border-border p-3 has-[:checked]:border-foreground has-[:checked]:bg-secondary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
           >
             <input
               type="radio"
               name={`${id}-may`}
-              className="mt-0.5 size-4 shrink-0 accent-primary outline-none"
+              className="mt-0.5 size-4 shrink-0 accent-foreground outline-none"
               checked={value.canPost === choice.canPost}
               onChange={() => onChange({ ...value, canPost: choice.canPost })}
             />
@@ -89,7 +89,7 @@ export function AssistantChoices({
               >
                 <input
                   type="checkbox"
-                  className="size-4 shrink-0 accent-primary outline-none"
+                  className="size-4 shrink-0 accent-foreground outline-none"
                   checked={value.socialAccountIds.includes(account.id)}
                   onChange={(event) => toggle(account.id, event.target.checked)}
                 />

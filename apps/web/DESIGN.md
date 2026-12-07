@@ -1,9 +1,10 @@
 ---
 name: Builtiz public pages
-description: The app's Airy look at marketing scale. Light grey canvas, white cards, one blue action, pastel state pairs.
+description: The app's Airy look at marketing scale. Light grey canvas, white cards, one orange action, pastel state pairs.
 colors:
-  primary: "#2563eb"
-  primary-foreground: "#ffffff"
+  primary: "#ff4f00"
+  primary-foreground: "#111111"
+  link: "#c23800"
   background: "#f2f3f7"
   card: "#ffffff"
   foreground: "#1b1d22"
@@ -178,25 +179,27 @@ components:
 
 `docs/design-system.md` is the source of truth for the whole product. This file does not replace it. It records the Airy system as the public pages use it, read from the shipped landing page on 26 Nov 2026. The token values live in `app/globals.css`. If this file and the design system disagree, the design system wins and this file is stale.
 
-Airy is a light grey canvas, white cards, one blue for the main action, and soft pastels for state. Its three words are fast, calm, honest. The public pages keep that look and raise the scale: a 64px headline, large sentences on the canvas, and 96px between sections. They show the product as itself. The first screen is a working box to type in, with the post drawn as each network shows it.
+Airy is a light grey canvas, white cards, one orange for the main action, and soft pastels for state. Its three words are fast, calm, honest. The public pages keep that look and raise the scale: a 64px headline, large sentences on the canvas, and 96px between sections. They show the product as itself. The first screen is a working box to type in, with the post drawn as each network shows it.
 
-The app's tokens that the public pages do not use are not listed here. Those are the peach "needs you" pair, the composer's rail, the bar and message shadows, and the app's pane sizes. They are in `docs/design-system.md`.
+The app's tokens that the public pages do not use are not listed here. Those are the amber "needs you" pair, the composer's rail, the bar and message shadows, and the app's pane sizes. They are in `docs/design-system.md`.
 
 **Key Characteristics:**
 - One typeface, Schibsted Grotesk, from 12px captions to a 64px headline.
 - Text sits on the grey canvas. Only white cards lift off it.
-- One blue button in view at a time.
+- One orange button in view at a time.
 - State is a pastel pair plus words, never colour alone.
 - Pieces of the app appear as themselves, inert, with a caption that says they are samples.
 - Light only. A dark look is not built.
 
 ## Colors
 
-A cool grey canvas, near-black ink, one blue, and three pastel pairs for state.
+A cool grey canvas, near-black ink, one signal orange (the brand's accent since 7 Dec 2026), and three pastel pairs for state.
 
 ### Primary
-- **Action blue** (`primary`): the main button of the page. Also the links in running text, the caret, the selection (at 22%), the focus ring, the ring and shadow of the box to type in, and links and hashtags inside a post preview.
-- **White on blue** (`primary-foreground`): the words on a blue button.
+- **Signal orange** (`primary`, #FF4F00): the main button of the page, and nothing else.
+- **Black on orange** (`primary-foreground`, #111111): the words on the orange button, 5.7 to 1 (white would be 3.3).
+- **Link** (`link`, #C23800): links in running text, and links and hashtags inside a post preview. 5.4 to 1 on white.
+- **Ink** (`foreground`): the focus ring and the ring of the box to type in.
 
 ### Secondary
 - **Posted green** (`posted`, `posted-foreground`): the Posted badge, the "fits" dot on a note, the thanks line under the email field.
@@ -216,7 +219,7 @@ A cool grey canvas, near-black ink, one blue, and three pastel pairs for state.
 Network marks keep their network's own colour (Bluesky #1185FE, LinkedIn #0A66C2), from `components/network-mark.tsx`. They are not palette colours and are used for nothing else.
 
 ### Named Rules
-**The One Blue Button Rule.** One blue button is in view at a time. The bar's button is blue until the form's button scrolls into view, then it turns white with a grey edge. Blue on a link, the caret or a focus ring does not count as a button.
+**The One Orange Button Rule.** One orange button is in view at a time. The bar's button is orange until the form's button scrolls into view, then it turns white with a grey edge. Dark orange on a link does not count as a button.
 
 **The Pastel Pair Rule.** State is a pastel fill with its own dark text, plus the state in words. A dot of colour always has words beside it.
 
@@ -265,11 +268,11 @@ Depth is a white card on the grey canvas with a soft shadow. Text on the canvas 
 ### Shadow Vocabulary
 - **Card** (`shadow-card`): a card that rests on the canvas. The footer card and the note pills.
 - **Lift** (`shadow-lift`): a card that stands off the canvas. The network cards, the product picture, the sample list, the launch panel.
-- **Write** (`shadow-write`): the box to type in, and nothing else. A blue-tinted shadow with a 1.5px blue ring at 55%, which becomes a 2px full blue ring while its text has the keyboard.
-- **Main** (`shadow-main`): a soft edge of its own blue under a blue button.
+- **Write** (`shadow-write`): the box to type in, and nothing else. A soft ink shadow with a 1.5px ink ring at 55%, which becomes a 2px full ink ring while its text has the keyboard.
+- **Main** (`shadow-main`): a soft edge of its own orange under the orange button.
 
 ### Named Rules
-**The One Invitation Rule.** Only the box to type in has `shadow-write` and a blue ring at rest. It marks the one place on the page where the visitor writes.
+**The One Invitation Rule.** Only the box to type in has `shadow-write` and an ink ring at rest. It marks the one place on the page where the visitor writes.
 
 ## Shapes
 
@@ -283,8 +286,8 @@ The brand mark is a 26px ink square with a "b", 8px corners. It stands in until 
 
 ### Buttons
 - **Shape:** 14px corners at hero size (48px tall, 20px sides). 10px corners in the bar (40px tall, 44px on touch).
-- **Primary:** blue fill, white 15px semibold words, the `shadow-main` edge.
-- **Hover / Focus:** the fill goes to 90% on hover. Focus is a 2px blue ring with a 2px gap. A press moves the button down 1px.
+- **Primary:** orange fill, black 15px semibold words, the `shadow-main` edge.
+- **Hover / Focus:** the fill goes to 90% on hover. Focus is a 2px ink ring with a 2px gap. A press moves the button down 1px.
 - **Waiting:** it dims to 60%, shows the waiting cursor, says what it is doing, and keeps the keyboard's place.
 - **Quiet (the bar's button while the form is in view):** white fill, ink words, a 1px field-edge ring at 60%. The colour changes over 150ms and the width stays.
 
@@ -320,17 +323,17 @@ The Calendar is a real capture in a 20px panel with no window frame. The sample 
 ### Do:
 - **Do** read `docs/design-system.md` first. Add a new piece or token there, then use it here.
 - **Do** build a page from the shared components and the tokens in `app/globals.css`.
-- **Do** keep one blue button in view. Mark a page's main button with `data-main` so the bar's button turns quiet.
+- **Do** keep one orange button in view. Mark a page's main button with `data-main` so the bar's button turns quiet.
 - **Do** set large sentences on the canvas with no box, and put only working things in white cards.
 - **Do** say a state in words beside its colour.
 - **Do** show the app as itself: real pieces, inert, with a caption that says "sample".
-- **Do** keep every control at least 44px tall on touch, and keep the 2px blue focus ring.
+- **Do** keep every control at least 44px tall on touch, and keep the 2px ink focus ring.
 - **Do** stop all movement for a person who asked for less motion.
 
 ### Don't:
 - **Don't** use anything in "What Builtiz never looks like" (`docs/design-system.md`): it holds the full list for the app and the site, and wins over this file.
 - **Don't** use `landing`, `statement`, `promise`, `step` or `rounded-panel` inside the app.
-- **Don't** give anything but the box to type in the blue `shadow-write`.
+- **Don't** give anything but the box to type in `shadow-write`.
 - **Don't** put a window frame around a capture of the app on a public page.
 - **Don't** style for a dark setting. Airy is built light only, and a dark look is an open decision in `docs/design-system.md`.
 - **Don't** use a network's colour for anything but that network's mark.

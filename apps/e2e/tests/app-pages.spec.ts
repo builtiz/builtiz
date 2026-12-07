@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
-import type { APIRequestContext } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 import { E2E } from '../ports.mjs';
 import { expect, isOwn, isPostHog, test, watchErrors } from './traffic.ts';
 
@@ -85,6 +85,21 @@ for (const [route, landsOn] of Object.entries(ROUTES)) {
     const found = axe.violations.flatMap((violation) => violation.nodes.map((node) => `${violation.id}: ${node.target.join(' ')}`));
     expect(found).toEqual([]);
     expect(outside()).toEqual([]);
+
+    // The brand's one accent marks one main action per screen and nothing else (docs/design-system.md, "Orange").
+    expect(await orangeFills(page)).toBeLessThanOrEqual(1);
+  });
+}
+
+/** How many visible things on the page are filled with the brand orange, `--primary` (#ff4f00). */
+async function orangeFills(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const orange = 'rgb(255, 79, 0)';
+    return [...document.querySelectorAll<HTMLElement>('body *')].filter((element) => {
+      if (getComputedStyle(element).backgroundColor !== orange) return false;
+      const box = element.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && element.checkVisibility();
+    }).length;
   });
 }
 

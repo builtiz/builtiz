@@ -13,7 +13,7 @@ import { placeLine } from '../../lib/social-accounts';
 import { useCalendarActions } from './calendar-actions';
 
 /**
- * After a draft is dropped on the Calendar: its words (each network's own words too), and one blue button that
+ * After a draft is dropped on the Calendar: its words (each network's own words too), and one orange button that
  * schedules it at the time it says. This press is the approval, as Schedule is in the composer. When no chosen
  * account can take it, the dialog says why, the button is not offered as ready, and the draft can be opened.
  */

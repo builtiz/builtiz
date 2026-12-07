@@ -24,9 +24,12 @@
   --muted: #f2f3f7;
   /* 4.7 to 1 on the grey canvas, 5.2 on white. The first value, #6b7080, was 4.45 on the canvas: under the 4.5 floor. */
   --muted-foreground: #676c7c;
-  /* One blue, for the main action of a screen only. */
-  --primary: #2563eb;
-  --primary-foreground: #ffffff;
+  /* Signal orange, the brand's one accent (decided 7 Dec 2026, direction D): the one main action of a screen, and
+     nothing else. Black text on it (5.7 to 1); white would be 3.3. Never a post state, an error or a link. */
+  --primary: #ff4f00;
+  --primary-foreground: #111111;
+  /* Links in text: the accent darkened to 5.4 to 1 on white (4.9 on the canvas). */
+  --link: #c23800;
   /* The quiet button and the hover fill. */
   --secondary: #f2f3f7;
   --secondary-foreground: #1b1d22;
@@ -38,15 +41,18 @@
   --input: #e7e9f0;
   /* The edge of a field: 3.3 to 1 on white, so a field can be found without its label (WCAG 1.4.11). */
   --input-edge: #8b90a0;
-  --ring: #2563eb;
+  /* The focus ring is ink, so orange stays the one action colour. */
+  --ring: #1b1d22;
   /* Soft pastels carry state: a background and its text color. */
   --posted: #e5f5ec;
   --posted-foreground: #1e6b45;
   --scheduled: #edecff;
   --scheduled-foreground: #4a42b0;
-  --needs-you: #fff1e6;
-  --needs-you-foreground: #8a4a12;
-  --needs-you-mark: #f2a15a;
+  /* Amber, moved off orange on 7 Dec 2026 so no state is read as the main action. Text 6.8 to 1 on its pastel; the
+     mark, an edge only, 3.5 on white. Before: #fff1e6, #8a4a12, #f2a15a. */
+  --needs-you: #fbf3c8;
+  --needs-you-foreground: #665200;
+  --needs-you-mark: #a68700;
   --not-posted: #fdecee;
   --not-posted-foreground: #a3222f;
   --destructive: #a3222f;
@@ -55,13 +61,13 @@
   --shadow-card: 0 1px 2px rgba(27, 29, 34, 0.05);
   /* The bar at the foot of an open post, lifted over the words that scroll under it. */
   --shadow-bar: 0 -8px 24px -12px rgb(27 29 34 / 0.12);
-  /* The blue main button: a soft edge of its own blue. */
+  /* The main button: a soft edge of its own orange. */
   --shadow-main: 0 1px 2px color-mix(in srgb, var(--primary) 35%, transparent);
   /* A message (components/message-card.tsx), floating over the place it speaks about. */
   --shadow-message: 0 1px 2px rgb(27 29 34 / 0.08), 0 14px 32px -10px rgb(27 29 34 / 0.32);
   /* The public pages: a card that stands off the canvas (the demo's network cards), and the demo's box being written in. */
   --shadow-lift: 0 1px 2px rgb(27 29 34 / 0.05), 0 20px 40px -24px rgb(27 29 34 / 0.25);
-  --shadow-write: 0 1px 2px rgb(37 99 235 / 0.12), 0 30px 60px -30px rgb(37 99 235 / 0.4);
+  --shadow-write: 0 1px 2px rgb(27 29 34 / 0.08), 0 30px 60px -30px rgb(27 29 34 / 0.28);
 }
 
 /* Builtiz is light only. The base components carry `dark:` styles, which would otherwise switch on with the
@@ -82,6 +88,7 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-link: var(--link);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-accent: var(--accent);

@@ -14,7 +14,7 @@ const CHECK_EVERY_MS = 15_000;
 
 /**
  * The sheet that chooses when a post posts: three quick choices with their real times, then a date and a time in
- * 5-minute steps, all in the account's zone, which it names. The blue button says the choice back. A time that
+ * 5-minute steps, all in the account's zone, which it names. The orange button says the choice back. A time that
  * has passed is refused under the time, and again at the press. On a narrow window it rises from the bottom.
  * All the time rules are in lib/schedule-times.ts.
  */
@@ -46,7 +46,7 @@ export function ScheduleSheet({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
-        // At most 90% of the screen's height, and it scrolls inside, so the blue button can always be reached.
+        // At most 90% of the screen's height, and it scrolls inside, so the orange button can always be reached.
         className="max-h-[90dvh] gap-5 overflow-y-auto max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
         // The first quick choice takes the cursor, not the close button.
         onOpenAutoFocus={(event) => {

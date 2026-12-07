@@ -23,12 +23,12 @@ export function AccountChip({ chip, onPress }: { chip: ChipState<SocialAccount>;
       aria-pressed={pressed}
       data-account-chip
       onClick={() => onPress(chip)}
-      className="h-9 max-w-full min-w-0 gap-2 rounded-lg border border-transparent px-2 font-normal pointer-coarse:h-11 hover:border-input-edge aria-pressed:bg-primary/10 aria-pressed:font-semibold aria-pressed:text-foreground aria-[pressed=false]:text-ink-secondary"
+      className="h-9 max-w-full min-w-0 gap-2 rounded-lg border border-transparent px-2 font-normal pointer-coarse:h-11 hover:border-input-edge aria-pressed:bg-accent aria-pressed:font-semibold aria-pressed:text-foreground aria-[pressed=false]:text-ink-secondary"
     >
       <span className="relative flex">
         <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="avatar" />
         {pressed ? (
-          <span aria-hidden="true" className="absolute -right-1 -bottom-1 flex size-3 items-center justify-center rounded-full bg-primary text-primary-foreground ring-[1.5px] ring-card">
+          <span aria-hidden="true" className="absolute -right-1 -bottom-1 flex size-3 items-center justify-center rounded-full bg-foreground text-card ring-[1.5px] ring-card">
             <Check className="size-2" strokeWidth={3} />
           </span>
         ) : null}
@@ -130,7 +130,7 @@ export function QuietLink({ onClick, children }: { onClick: () => void; children
       type="button"
       data-slot="quiet-link"
       onClick={onClick}
-      className="rounded-sm font-medium text-primary underline decoration-primary/45 underline-offset-2 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      className="rounded-sm font-medium text-link underline decoration-link/45 underline-offset-2 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
     >
       {children}
     </button>

@@ -110,7 +110,7 @@ const PostEditor = lazy(loadEditor);
 if (typeof window !== 'undefined') void loadEditor();
 
 /** A quiet line at the left of the field being typed in: the focus sign of a page with no boxes. */
-const FIELD = '-ml-3.5 border-l-2 border-transparent pl-3 transition-colors duration-150 focus-within:border-primary';
+const FIELD = '-ml-3.5 border-l-2 border-transparent pl-3 transition-colors duration-150 focus-within:border-foreground';
 
 /** A post that waits for its time or went out: Schedule leaves its account as it is. */
 const isLive = (post: Pick<Post, 'state'>) => post.state !== 'failed' && post.state !== 'on_hold';
@@ -587,7 +587,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     [afterScheduling, connected, owner, saver, settle, targets.choice, writeAnother, zone.saved, zone.shown],
   );
 
-  /** The blue button (or Post now): Schedule on what fits, at the time the fields show. */
+  /** The orange button (or Post now): Schedule on what fits, at the time the fields show. */
   const scheduleAt = useCallback(
     async (at: number | 'now') => {
       if (scheduling) return;
@@ -1054,7 +1054,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     <Link
       href={connectLinkOf(social.offered).href}
       data-slot="quiet-link"
-      className="rounded-sm text-xs text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      className="rounded-sm text-xs text-link underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
     >
       {connectLinkOf(social.offered).words}
     </Link>
@@ -1112,7 +1112,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         <p className="min-h-48 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 whitespace-pre-wrap [overflow-wrap:anywhere]">
           {markedParts(pane.text).map((part, index) =>
             part.mark ? (
-              <span key={index} className={part.mark === 'link' ? 'text-primary underline underline-offset-2' : 'text-primary'}>
+              <span key={index} className={part.mark === 'link' ? 'text-link underline underline-offset-2' : 'text-link'}>
                 {part.text}
               </span>
             ) : (

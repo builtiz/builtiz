@@ -11,11 +11,11 @@ import type { PreviewItem } from './preview-card';
 function Words({ parts }: { parts: XPart[] }) {
   return parts.map((part, index) =>
     part.mark === 'link' ? (
-      <span key={index} className="text-primary" title={part.text}>
+      <span key={index} className="text-link" title={part.text}>
         {xShownLink(part.text)}
       </span>
     ) : part.mark ? (
-      <span key={index} className="text-primary">
+      <span key={index} className="text-link">
         {part.text}
       </span>
     ) : (

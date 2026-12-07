@@ -140,7 +140,7 @@ export function PostPreviews({
                 >
                   <NetworkIcon network={one.network} className="size-6" />
                   {red ? (
-                    <span aria-hidden="true" className="absolute top-0.5 right-0.5 flex size-3.5 items-center justify-center rounded-full border border-card bg-not-posted-foreground text-xs leading-none font-bold text-primary-foreground">
+                    <span aria-hidden="true" className="absolute top-0.5 right-0.5 flex size-3.5 items-center justify-center rounded-full border border-card bg-not-posted-foreground text-xs leading-none font-bold text-card">
                       !
                     </span>
                   ) : null}

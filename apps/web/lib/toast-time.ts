@@ -5,7 +5,7 @@
  *   done    a change the person made, with Undo         white card, tick           10 s with Undo, 5 s without   read when free
  *   worked  something succeeded                         white card, green tick     5 s, 10 s for 2 sentences     read when free
  *   news    a fact, or something that will not happen   white card, "i"            5 s, 10 s for 2 sentences     read when free
- *   first   the press did nothing until the person acts peach card, triangle      10 s                          read at once
+ *   first   the press did nothing until the person acts amber card, triangle      10 s                          read at once
  *   failed  Builtiz could not do it                     rose card, triangle        until closed                  read at once
  */
 

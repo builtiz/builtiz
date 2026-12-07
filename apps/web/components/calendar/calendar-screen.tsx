@@ -353,7 +353,7 @@ export function CalendarScreen() {
               Drafts
             </Button>
           ) : null}
-          {/* The one blue button of the screen. */}
+          {/* The one orange button of the screen. */}
           <Button asChild className="ml-auto sm:ml-0">
             <Link href={actions.newHref(null)} scroll={false}>
               <Plus aria-hidden="true" />

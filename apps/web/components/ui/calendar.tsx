@@ -11,7 +11,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
  * A month to pick one day in (react-day-picker, MIT), from shadcn's calendar, tuned to the app's tokens. The arrow
  * keys move between days, Page Up and Page Down between months, Home and End to the week's ends; Enter picks.
  * Days given as `modifiers.marked` carry a small lilac dot (the Scheduled colour): a post already waits that day.
- * Today is bold and blue inside a thin blue ring, so it is found without its colour.
+ * Today is bold inside a thin ink ring, so it is found without its colour.
  */
 function Calendar({
   className,
@@ -43,7 +43,7 @@ function Calendar({
         weekday: cn("w-(--cell-size) text-xs font-normal text-muted-foreground select-none", defaults.weekday),
         week: cn("mt-1 flex w-full", defaults.week),
         day: cn("group/day relative size-(--cell-size) p-0 text-center select-none", defaults.day),
-        today: cn("text-primary", defaults.today),
+        today: cn("text-foreground", defaults.today),
         outside: cn("text-muted-foreground", defaults.outside),
         // Dimmed once, by the day button's own disabled:opacity-50.
         disabled: cn("text-muted-foreground", defaults.disabled),
@@ -76,15 +76,15 @@ function CalendarDayButton({ className, day, modifiers, ...props }: React.Compon
       data-day={day.isoDate}
       data-selected-single={modifiers.selected || undefined}
       className={cn(
-        "relative size-(--cell-size) rounded-(--cell-radius) text-body font-[inherit] tabular-nums text-inherit data-[selected-single=true]:bg-primary data-[selected-single=true]:text-primary-foreground data-[selected-single=true]:hover:bg-primary",
-        modifiers.today && "font-bold ring-1 ring-primary ring-inset",
+        "relative size-(--cell-size) rounded-(--cell-radius) text-body font-[inherit] tabular-nums text-inherit data-[selected-single=true]:bg-foreground data-[selected-single=true]:text-card data-[selected-single=true]:hover:bg-foreground",
+        modifiers.today && "font-bold ring-1 ring-foreground ring-inset",
         className
       )}
       {...props}
     >
       {props.children}
       {modifiers.marked ? (
-        <span aria-hidden="true" className="absolute bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full bg-scheduled-foreground group-data-[selected-single=true]/button:bg-primary-foreground" />
+        <span aria-hidden="true" className="absolute bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full bg-scheduled-foreground group-data-[selected-single=true]/button:bg-card" />
       ) : null}
     </Button>
   )

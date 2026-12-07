@@ -296,7 +296,7 @@ function buttonWhere(accounts: readonly TargetAccount[]): string {
 }
 
 /**
- * The blue button of a draft not scheduled yet: it says where it posts by the one count of networks ("Schedule on
+ * The orange button of a draft not scheduled yet: it says where it posts by the one count of networks ("Schedule on
  * 2 networks", "Schedule on Bluesky"), and only what fits. `canConnect`: social accounts can be connected here (the
  * API has network keys). With none connected the button then opens the connect form; without, a local or test
  * build posts to the test network as before.

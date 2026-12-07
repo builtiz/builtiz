@@ -26,7 +26,7 @@ function Words({ text }: { text: string }) {
     const link = /^https?:/i.test(part);
     const shown = link ? shownLink(part) : part.startsWith('@') ? `@${part.slice(1).split('@')[0]}` : part;
     parts.push(
-      <span key={at} className={link ? 'text-primary underline underline-offset-2' : 'text-primary'} title={part === shown ? undefined : part}>
+      <span key={at} className={link ? 'text-link underline underline-offset-2' : 'text-link'} title={part === shown ? undefined : part}>
         {shown}
       </span>,
     );

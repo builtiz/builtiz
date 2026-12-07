@@ -137,7 +137,7 @@ function DayHeading({
         <span aria-hidden="true">{weekdayWords(date, true)}</span>
         <span className="sr-only">{weekdayWords(date)}</span>
       </span>
-      {/* Today is marked by a filled dark circle, not a second blue control. */}
+      {/* Today is marked by a filled dark circle, not a second orange control. */}
       <span
         className={`flex size-7 items-center justify-center rounded-full text-body tabular-nums ${isToday ? 'bg-foreground font-bold text-card' : past ? 'font-bold text-muted-foreground' : 'font-bold text-foreground'}`}
       >
@@ -187,7 +187,7 @@ function SuggestedTime({ at, zone, now, drag, roving }: { at: number; zone: stri
       tabIndex={roving.tabIndex}
       onFocus={roving.onFocus}
       {...target}
-      className="flex items-center gap-1 rounded-lg border border-dashed border-transparent px-2 py-1.5 text-xs text-muted-foreground transition-colors duration-150 group-data-dragging/days:border-input-edge/60 hover:border-input-edge hover:bg-card hover:text-foreground focus-visible:border-input-edge focus-visible:text-foreground data-over:border-primary data-over:bg-card data-over:text-foreground pointer-coarse:min-h-11"
+      className="flex items-center gap-1 rounded-lg border border-dashed border-transparent px-2 py-1.5 text-xs text-muted-foreground transition-colors duration-150 group-data-dragging/days:border-input-edge/60 hover:border-input-edge hover:bg-card hover:text-foreground focus-visible:border-input-edge focus-visible:text-foreground data-over:border-foreground data-over:bg-card data-over:text-foreground pointer-coarse:min-h-11"
     >
       <Plus aria-hidden="true" className="size-3.5" />
       <span>{timeWords(at, zone)}</span>

@@ -57,7 +57,7 @@ export function SettingsSecurity() {
           role="alert"
           title="Builtiz did not answer"
           action={
-            <Button size="lg" onClick={() => void load()}>
+            <Button size="lg" variant="secondary" onClick={() => void load()}>
               Try again
             </Button>
           }

@@ -95,7 +95,7 @@ function DateField({ value, today, zone, disabled, describedBy, onPick, fieldRef
 
 /**
  * When the post posts, at the foot of the open post: the date (a month to pick from) and the time in the account's
- * zone, two short lines (the day and the zone; the next open time), "Post now" and the blue button that names where
+ * zone, two short lines (the day and the zone; the next open time), "Post now" and the orange button that names where
  * it posts ("Schedule on 2 networks"). For a new draft the fields start on the time a suggested time in the
  * Calendar asked for, or the next open time (lib/next-free-time.ts) over the posts of the next 30 days, fixed once
  * those are read. For a post that waits ("Change the time", or words edited since), the fields show its time and
@@ -137,15 +137,15 @@ export function ScheduleBar({
   wordsChanged: boolean;
   busy: boolean;
   refused: boolean;
-  /** The blue button's words, from lib/schedule-actions.ts `mainButton`. */
+  /** The orange button's words, from lib/schedule-actions.ts `mainButton`. */
   scheduleLabel: string;
   /** Why nothing can be sent (no account chosen, every chosen network over): the button is neutral and says why. */
   unusable: string | null;
   /** True when the reason is plain on screen already (no words yet): said to screen readers only, so nothing moves. */
   quietWhy: boolean;
-  /** False with nothing connected: the blue button connects an account, and there is nothing to post now. */
+  /** False with nothing connected: the orange button connects an account, and there is nothing to post now. */
   postNow: boolean;
-  /** True when the blue button opens the connect form. */
+  /** True when the orange button opens the connect form. */
   connect: boolean;
   /** "Change the time" was pressed on the settled bar: "Keep this time" goes back to it. */
   retiming: boolean;
@@ -293,7 +293,7 @@ export function ScheduleBar({
               Keep this time
             </Button>
           ) : null}
-          {/* Quiet beside the blue button: posts in a few seconds to the same accounts, after the same check. */}
+          {/* Quiet beside the orange button: posts in a few seconds to the same accounts, after the same check. */}
           {!post && postNow ? (
             <Button
               variant="ghost"
@@ -356,7 +356,7 @@ export function SettledBar({
   anotherRef: Ref<HTMLButtonElement>;
   /** True when Command or Control with Z presses the way back: only right after this pane's own press. */
   keyOffered: boolean;
-  /** True right after this pane's own press: "Write another" is the blue button then. */
+  /** True right after this pane's own press: "Write another" is the orange button then. */
   fresh: boolean;
   /** "Scheduled by Claude" when an AI assistant scheduled it (lib/assistants.ts `scheduledByLine`). */
   scheduledBy?: string | null;
@@ -462,7 +462,7 @@ export function SettledBar({
 
 /**
  * The check before Schedule and Post now: where the post goes, by network with its accounts, and what is left out
- * with a way to its fixes. The blue button is the approval; Command or Control with Enter presses it again.
+ * with a way to its fixes. The orange button is the approval; Command or Control with Enter presses it again.
  */
 export function CheckDialog({
   open,
@@ -502,7 +502,7 @@ export function CheckDialog({
       <DialogContent
         showCloseButton={false}
         className="max-h-[calc(100dvh-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[520px]! max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none"
-        // Command or Control with Enter, from anywhere in the check, presses its blue button; with a network left out
+        // Command or Control with Enter, from anywhere in the check, presses its orange button; with a network left out
         // it only moves the keyboard there (lib/schedule-bar.ts `checkKeys`).
         onKeyDown={(event) => {
           if (!pressesMainButton(event)) return;
@@ -511,7 +511,7 @@ export function CheckDialog({
           if (keys.shortcutConfirms) onConfirm();
           else document.querySelector<HTMLElement>('[data-check-go]')?.focus();
         }}
-        // The keyboard starts on the blue button, or on "See the fixes" when a network is left out.
+        // The keyboard starts on the orange button, or on "See the fixes" when a network is left out.
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           const place = () => document.querySelector<HTMLElement>(keys.startOn === 'fixes' ? '[data-check-fixes] button' : '[data-check-go]')?.focus();

@@ -442,7 +442,7 @@ function FoundRow({
 }
 
 /**
- * One network: the mark is the switch. On: a blue ring, a tick and a tinted tile. Off: the mark alone. A problem the
+ * One network: the mark is the switch. On: a white raised tile, its mark in full colour and an ink tick. Off: the mark alone. A problem the
  * person can fix: a red "!" and the few words under the name. The "1/2" count, on a network with several accounts,
  * opens its accounts.
  */
