@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "e2e": "node scripts/run.mjs",
+    "captures": "E2E_CAPTURES=1 node scripts/run.mjs --project=captures",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
