@@ -96,3 +96,21 @@ describe('the email list', () => {
     expect(legal).toEqual(['/privacy', '/data-deletion', '/terms', '/refunds']);
   });
 });
+
+describe('LOAD_TEST, the numbers the home page quotes', () => {
+  it('quotes the measured burst run of docs/load-test.md, with its date, and never the hosted copy', async () => {
+    const { readFileSync } = await import('node:fs');
+    const doc = readFileSync(new URL('../../../docs/load-test.md', import.meta.url), 'utf8');
+    const { LOAD_TEST } = await import('./site-claims');
+    // The burst row of the day measured: its posts, 0 sent twice, all posted, and the worst lateness, read from the doc.
+    const day = LOAD_TEST.measuredOn.split(' ').slice(0, 2).join(' ');
+    const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const row = doc.split('\n').find((line) => line.startsWith('| `burst`') && line.includes(`(${day}`));
+    expect(row, `a burst row dated ${day} in docs/load-test.md`).toBeDefined();
+    expect(row).toMatch(new RegExp(`\\| ${LOAD_TEST.posts} in one minute[^|]*\\| 0 \\| ${LOAD_TEST.posts} posted \\| [^|]*/ ${escape(String(LOAD_TEST.latestSeconds))} s \\|`));
+    expect(LOAD_TEST.line).toContain(LOAD_TEST.measuredOn);
+    expect(LOAD_TEST.line).toContain(String(LOAD_TEST.latestSeconds));
+    expect(LOAD_TEST.line).toContain('stand-in network');
+    expect(LOAD_TEST.line).not.toMatch(/hosted|app\.builtiz\.com|live/i);
+  });
+});
