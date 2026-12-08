@@ -300,6 +300,48 @@ describe('connecting an assistant', () => {
     expect(shown.body.address).toBe('an app on this computer that opens com.openai.codex: links');
   });
 
+  it('gives an app that names no resource (MCP before 2025-06-18) a token the MCP server takes', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    // Neither the sign-in link nor the token call says `resource`: Builtiz has one, so it is that one.
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'offline_access drafts posts' });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: false, socialAccountIds: [] }).expect(200);
+    const code = new URL(allowed.body.url as string).searchParams.get('code')!;
+    const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId }).expect(200);
+    const listed = await callMcp(tokens.body.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_social_accounts', arguments: {} } }).expect(200);
+    expect(listed.text).toContain('result');
+    // Its refresh, also without `resource`, gives a token the MCP server takes too.
+    const renewed = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: tokens.body.refresh_token, client_id: clientId }).expect(200);
+    await callMcp(renewed.body.access_token, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_social_accounts', arguments: {} } }).expect(200);
+  });
+
+  it('gives an app that names neither resource nor scope a token the MCP server takes', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const { verifier, challenge } = pkce();
+    // With no scope the app gets every scope it registered, `openid` among them.
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz' });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: false, socialAccountIds: [] }).expect(200);
+    const code = new URL(allowed.body.url as string).searchParams.get('code')!;
+    const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId }).expect(200);
+    await callMcp(tokens.body.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_social_accounts', arguments: {} } }).expect(200);
+  });
+
+  it('still sends an app that names another resource back with invalid_target', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'drafts', resource: `${TEST_MCP_URL}/` });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const back = new URL(opened.headers.location as string);
+    expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
+    expect(back.searchParams.get('error')).toBe('invalid_target');
+  });
+
   it('lets an app on the person\'s computer return on another port than it registered', async () => {
     const ada = await api.person();
     // Native apps take a free port at each sign-in; the library matches 127.0.0.1 without the port.
@@ -435,14 +477,12 @@ describe('tokens for something else', () => {
     const ada = await api.person();
     const clientId = await register();
     const { verifier, challenge } = pkce();
-    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts' });
-    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
-    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const signed = await startSignIn(ada, clientId, challenge, 'offline_access drafts');
     const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: false, socialAccountIds: [] }).expect(200);
     const code = new URL(allowed.body.url).searchParams.get('code')!;
-    const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId });
-    // Asked without the MCP server's address, a token (if any) is not one the MCP server takes.
-    if (tokens.status === 200) await callMcp(tokens.body.access_token).expect(401);
+    // Allowed for the MCP server, then asked at the token call for another address: no token at all.
+    const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: 'https://elsewhere.example/mcp' }).expect(400);
+    expect(tokens.body.error).toBe('invalid_target');
   });
 
   it('refuses a made-up token', async () => {
