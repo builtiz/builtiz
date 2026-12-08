@@ -71,10 +71,14 @@ export const reportBillingAlarm: Alarm = (code) => {
 type Outcome = 'applied' | 'older' | 'unmatched' | 'refused' | 'ignored';
 
 /** What the route read from the event's body when it came, kept with the event for the job. */
-export type EventDetail =
+export type EventDetail = (
   | { kind: 'subscription' }
   | { kind: 'adjustment'; action: string; status: string; type: string | null; transactionId?: string | null }
-  | { kind: 'ignored' };
+  | { kind: 'ignored' }
+) & {
+  /** Sent by Paddle's simulator (sandbox only): read through to Paddle, never applied. */
+  simulated?: true;
+};
 
 /**
  * Works one recorded event. Throws on a provider that cannot be reached now, so the queue tries again. The event is
@@ -100,6 +104,14 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
   const subscriptionId = event.providerSubscriptionId;
   const from: EventSource = { id: billingEventId, eventType: event.eventType, occurredAt: event.occurredAt };
   try {
+    if (detail.simulated) {
+      // A simulation tests the path, never a plan: its data is a sample, or whatever was typed in Paddle's simulator, so
+      // it may name a real subscription, or claim a chargeback that never happened. Paddle is asked, as for any event
+      // (a sample subscription it does not have is set aside below), and nothing is written or canceled either way.
+      if (subscriptionId) await deps.provider.subscription(subscriptionId);
+      console.log(`[billing] event ${event.eventType} set aside: a simulated event changes no subscription`);
+      return finish(subscriptionId ? 'refused' : 'ignored');
+    }
     if (detail.kind === 'subscription' && subscriptionId) {
       const state = await deps.provider.subscription(subscriptionId);
       const done = await applyState(deps, state, from);
