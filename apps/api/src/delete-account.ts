@@ -1,4 +1,4 @@
-import { DELETE_BATCH, IN_FLIGHT_MS, type DeleterSetup } from '@builtiz/analytics';
+import { DELETE_BATCH, IN_FLIGHT_MS, type DeleterSetup, type PersonDeleter } from '@builtiz/analytics';
 import { inTransaction, socialAccounts, socialAccountSecrets, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
 import { eq, sql } from 'drizzle-orm';
 import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
@@ -91,14 +91,28 @@ export async function deleteAccount(db: Database, networks: Networks, email: str
 }
 
 /**
+ * What `--again` did: accounts a restore brought back, deleted again, busy, refused for want of `TOKEN_KEYS` or of the
+ * keys that delete at PostHog, refused for another reason (shared), and failed.
+ */
+export interface AgainTally {
+  found: number;
+  deleted: number;
+  busy: number;
+  noTokenKeys: number;
+  noAnalyticsKeys: number;
+  refused: number;
+  failed: number;
+}
+
+/**
  * After a restore: deletes again every account in `deleted_accounts` that the backup brought back, with its people.
  * Safe to run any number of times.
  */
-export async function deleteAgain(db: Database, networks: Networks, options: DeletionOptions): Promise<{ found: number; deleted: number; busy: number; refused: number; failed: number }> {
+export async function deleteAgain(db: Database, networks: Networks, options: DeletionOptions): Promise<AgainTally> {
   const back = await db.execute<{ account_id: string }>(sql`select d.account_id from deleted_accounts d join accounts a on a.id = d.account_id order by d.deleted_at`);
-  const tally = { found: back.rows.length, deleted: 0, busy: 0, refused: 0, failed: 0 };
+  const tally: AgainTally = { found: back.rows.length, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, refused: 0, failed: 0 };
   // Without the key that deletes at PostHog, what the restored accounts sent since the backup could not be deleted there.
-  if (options.analytics?.kind === 'missing') return { ...tally, refused: tally.found };
+  if (options.analytics?.kind === 'missing') return { ...tally, noAnalyticsKeys: tally.found };
   for (const { account_id: accountId } of back.rows) {
     // One account at a time, each in its own transaction: a failure on one never hides what was done to the others.
     const report = await run(db, networks, options.confirm, async (tx) => {
@@ -119,6 +133,8 @@ export async function deleteAgain(db: Database, networks: Networks, options: Del
     if (!report) tally.failed += 1;
     else if (report.kind === 'deleted') tally.deleted += 1;
     else if (report.kind === 'busy') tally.busy += 1;
+    else if (report.kind === 'no_keys') tally.noTokenKeys += 1;
+    else if (report.kind === 'no_analytics_keys') tally.noAnalyticsKeys += 1;
     else if (report.kind !== 'would_delete') tally.refused += 1;
   }
   return tally;
@@ -250,7 +266,7 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
   return { report: { kind: 'deleted', accountId, removed, signIns: signIns.length, signedOut: 0 }, signIns };
 }
 
-/** How long `--analytics` keeps asking PostHog again after it accepted a deletion. */
+/** How long the sweep and `--analytics` keep asking PostHog again after it accepted a deletion. */
 export const ASK_AGAIN_DAYS = 7;
 
 /** What `deleteAnalytics` did. */
@@ -261,34 +277,39 @@ export type AnalyticsDeletion =
   | { kind: 'missing'; names: string[] }
   /**
    * The dry run: `waiting` deleted accounts wait for PostHog's yes, `again` would be asked again, and `off` accounts
-   * turned sharing off within `ASK_AGAIN_DAYS`. Nothing was asked.
+   * turned sharing off wait for its yes or got it within `ASK_AGAIN_DAYS`. Nothing was asked.
    */
   | { kind: 'would_delete'; waiting: number; again: number; off: number }
   /**
    * PostHog was asked about `waiting` deleted accounts never accepted, `again` accepted within `ASK_AGAIN_DAYS`,
-   * and `off` accounts that turned sharing off within it; it accepted `deleted` of the deleted ones and `offDeleted`
+   * and `off` accounts turned off (still off when their batch was asked); it accepted `deleted` of the deleted ones and `offDeleted`
    * of the others, and `failed` were not deleted, for the reason in `failure`. `waitedMs` is how long it first waited
    * for events still on their way.
    */
-  | { kind: 'done'; waiting: number; again: number; off: number; deleted: number; offDeleted: number; failed: number; failure: string | null; waitedMs: number };
+  | { kind: 'done'; waiting: number; again: number; off: number; deleted: number; offDeleted: number; failed: number; failure: string | null; waitedMs: number }
+  /** The hourly sweep only: it failed before asking (the database did not answer), for the reason in `failure`. */
+  | { kind: 'failed'; failure: string };
 
 /**
  * Deletes at PostHog what it holds for deleted accounts: those named (right after a deletion), or with none named
- * (`delete-account --analytics`) every account in `deleted_accounts` still waiting for PostHog's yes, those it
- * accepted within `ASK_AGAIN_DAYS`, and every account that turned "Share how I use Builtiz" off within it (the
- * switch deletes in the background, and nothing records its answer). Asked again because PostHog deletes only the events it holds when asked, and an
- * event can arrive later still: the library keeps a batch that could not reach PostHog and sends it at a later
- * flush. Asking twice does no harm.
+ * (the API's hourly sweep, and `delete-account --analytics`) every account in `deleted_accounts` still waiting for
+ * PostHog's yes, those it accepted within `ASK_AGAIN_DAYS`, and every account turned off in "Share how I use Builtiz"
+ * that waits for PostHog's yes or got it within `ASK_AGAIN_DAYS` (`accounts.analytics_deleted_at`; the accounts
+ * migration 0017 turned off carry a sentinel and are never asked). Asked again because PostHog deletes only the events
+ * it holds when asked, and an event can arrive later still: the library keeps a batch that could not reach PostHog and
+ * sends it at a later flush. Asking twice does no harm.
  *
- * It first waits until `waitMs` (by default `IN_FLIGHT_MS`) has passed since the latest of their deletions. A yes
- * fills `analytics_deleted_at`, only for the deletion it answered: a row deleted again meanwhile (after a restore)
- * keeps waiting. A failure leaves it empty. Without `confirm` it only counts, and asks PostHog nothing. Accounts a
- * restore brought back wait for `--again` first.
+ * It first waits until `waitMs` (by default `IN_FLIGHT_MS`) has passed since the latest of their deletions, or, with
+ * `skipYoung`, leaves those younger than that to the deletion still waiting for them. A yes fills
+ * `analytics_deleted_at`, only for the deletion or the switch it answered: a row deleted again meanwhile (after a
+ * restore), or switched since, keeps waiting. A failure leaves it empty. Each batch of accounts turned off is read
+ * again just before its call: one turned on meanwhile is counted now, and keeps its person. Without `confirm` it only
+ * counts, and asks PostHog nothing. Accounts a restore brought back wait for `--again` first.
  */
 export async function deleteAnalytics(
   db: Database,
   setup: DeleterSetup,
-  options: { confirm: boolean; accountIds?: string[]; waitMs?: number; sleep?: (ms: number) => Promise<void> },
+  options: { confirm: boolean; accountIds?: string[]; waitMs?: number; sleep?: (ms: number) => Promise<void>; skipYoung?: boolean; batch?: number },
 ): Promise<AnalyticsDeletion> {
   if (setup.kind === 'off') return { kind: 'off' };
   if (setup.kind === 'missing') return { kind: 'missing', names: setup.names };
@@ -298,6 +319,8 @@ export async function deleteAnalytics(
       ? { kind: 'done', waiting: 0, again: 0, off: 0, deleted: 0, offDeleted: 0, failed: 0, failure: null, waitedMs: 0 }
       : { kind: 'would_delete', waiting: 0, again: 0, off: 0 };
   }
+  const waitMs = options.waitMs ?? IN_FLIGHT_MS;
+  const size = options.batch ?? DELETE_BATCH;
   const ids = named ? sql.join(named.map((id) => sql`${id}::uuid`), sql`, `) : null;
   // The age by the database's clock, which wrote `deleted_at`, so the host's clock cannot shorten the wait.
   const rows = await db.execute<{ account_id: string; deleted_at: string; age_ms: number; accepted: boolean }>(sql`
@@ -311,36 +334,23 @@ export async function deleteAnalytics(
           : sql`(d.analytics_deleted_at is null or d.analytics_deleted_at > now() - make_interval(days => ${ASK_AGAIN_DAYS}))`
       }
     order by d.deleted_at`);
-  const found = rows.rows;
+  const young = (row: { age_ms: number }) => options.skipYoung === true && Number(row.age_ms) < waitMs;
+  const found = rows.rows.filter((row) => !young(row));
   const waiting = found.filter((row) => !row.accepted).length;
   const again = found.length - waiting;
-  // Turned off, and still off: the account's own row says so; its age counts from the switch.
-  const readTurnedOff = async () =>
-    ids
-      ? []
-      : (
-          await db.execute<{ id: string; off_at: string; age_ms: number }>(sql`
-            select id, analytics_off_at::text as off_at, (extract(epoch from (clock_timestamp() - analytics_off_at)) * 1000)::float8 as age_ms
-            from accounts where analytics_off_at > now() - make_interval(days => ${ASK_AGAIN_DAYS})`)
-        ).rows;
-  let turnedOff = await readTurnedOff();
+  // Turned off and still off, waiting for PostHog's yes or within the week after it; its age counts from the switch.
+  const turnedOff = ids ? [] : (await readTurnedOff(db)).filter((row) => !young(row));
   if (!options.confirm) return { kind: 'would_delete', waiting, again, off: turnedOff.length };
 
-  const waitMs = options.waitMs ?? IN_FLIGHT_MS;
   const youngest = [...found, ...turnedOff].reduce((least, row) => Math.min(least, Number(row.age_ms)), Number.POSITIVE_INFINITY);
   const waitedMs = Number.isFinite(youngest) ? Math.max(0, Math.ceil(waitMs - youngest)) : 0;
   if (waitedMs > 0) await (options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(waitedMs);
-  if (turnedOff.length > 0) {
-    // Read again after the wait: an account turned on again meanwhile is counted now, and must keep its person.
-    const still = new Set((await readTurnedOff()).map((row) => `${row.id} ${row.off_at}`));
-    turnedOff = turnedOff.filter((row) => still.has(`${row.id} ${row.off_at}`));
-  }
 
   let deleted = 0;
   let failed = 0;
   let failure: string | null = null;
-  for (let at = 0; at < found.length; at += DELETE_BATCH) {
-    const batch = found.slice(at, at + DELETE_BATCH);
+  for (let at = 0; at < found.length; at += size) {
+    const batch = found.slice(at, at + size);
     const result = await setup.deleter.deletePersons(batch.map((row) => row.account_id));
     if (!result.deleted) {
       failed += batch.length;
@@ -360,17 +370,83 @@ export async function deleteAnalytics(
       failure ??= 'deleted again meanwhile';
     }
   }
-  let offDeleted = 0;
-  for (let at = 0; at < turnedOff.length; at += DELETE_BATCH) {
-    const batch = turnedOff.slice(at, at + DELETE_BATCH);
-    const result = await setup.deleter.deletePersons(batch.map((row) => row.id));
-    if (result.deleted) offDeleted += batch.length;
-    else {
-      failed += batch.length;
+  const off = await askTurnedOff(db, setup.deleter, turnedOff, size);
+  failed += off.failed;
+  failure ??= off.failure;
+  return { kind: 'done', waiting, again, off: off.asked, deleted, offDeleted: off.deleted, failed, failure, waitedMs };
+}
+
+/** An account turned off: its id and the switch's time, exactly as stored. */
+export type TurnedOff = {
+  id: string;
+  off_at: string;
+  age_ms: number;
+};
+
+/**
+ * Every account turned off that waits for PostHog's yes, or got it within `ASK_AGAIN_DAYS` (the sentinel of migration
+ * 0020 is older than that, so those accounts are never read).
+ */
+export async function readTurnedOff(db: Database): Promise<TurnedOff[]> {
+  const result = await db.execute<TurnedOff>(sql`
+    select id, analytics_off_at::text as off_at, (extract(epoch from (clock_timestamp() - analytics_off_at)) * 1000)::float8 as age_ms
+    from accounts
+    where analytics_off_at is not null
+      and (analytics_deleted_at is null or analytics_deleted_at > now() - make_interval(days => ${ASK_AGAIN_DAYS}))
+    order by analytics_off_at`);
+  return result.rows;
+}
+
+/**
+ * Asks PostHog to delete what it holds for accounts turned off, `size` at a time. Each batch is read again just
+ * before its call, so only accounts still off since the same switch are asked: one turned on (or off again) since it
+ * was read keeps its person. A yes fills `analytics_deleted_at` for that switch only, keeping an earlier yes's time.
+ *
+ * Known limit: an account turned on in the milliseconds between that read and PostHog's handling of the call loses
+ * the person its turn on just set (its sign-up day, how it signs in, and `account_created`); its next events make the
+ * person again. Asked hourly for the week after the yes, an account meets that window about 168 times, each a few
+ * milliseconds wide. Accepted: the loss is a few properties, and asking for the week covers events that arrive late.
+ */
+export async function askTurnedOff(
+  db: Database,
+  deleter: PersonDeleter,
+  rows: ReadonlyArray<Pick<TurnedOff, 'id' | 'off_at'>>,
+  size: number = DELETE_BATCH,
+): Promise<{ asked: number; deleted: number; failed: number; failure: string | null }> {
+  let asked = 0;
+  let deleted = 0;
+  let failed = 0;
+  let failure: string | null = null;
+  for (let at = 0; at < rows.length; at += size) {
+    const read = rows.slice(at, at + size);
+    const pairs = sql.join(read.map((row) => sql`(${row.id}::uuid, ${row.off_at}::timestamptz)`), sql`, `);
+    const still = (
+      await db.execute<{ id: string; off_at: string }>(sql`
+        select a.id, a.analytics_off_at::text as off_at from accounts a
+        join (values ${pairs}) as read (id, off_at) on a.id = read.id and a.analytics_off_at = read.off_at`)
+    ).rows;
+    if (still.length === 0) continue;
+    asked += still.length;
+    const result = await deleter.deletePersons(still.map((row) => row.id));
+    if (!result.deleted) {
+      failed += still.length;
       failure ??= result.kind;
+      continue;
     }
+    deleted += await markTurnedOffDeleted(db, still);
   }
-  return { kind: 'done', waiting, again, off: turnedOff.length, deleted, offDeleted, failed, failure, waitedMs };
+  return { asked, deleted, failed, failure };
+}
+
+/** Records PostHog's yes for these switches, only where the account is still off since the same one. */
+export async function markTurnedOffDeleted(db: Database, rows: ReadonlyArray<{ id: string; off_at: string }>): Promise<number> {
+  if (rows.length === 0) return 0;
+  const pairs = sql.join(rows.map((row) => sql`(${row.id}::uuid, ${row.off_at}::timestamptz)`), sql`, `);
+  const marked = await db.execute(sql`
+    update accounts a set analytics_deleted_at = coalesce(a.analytics_deleted_at, now())
+    from (values ${pairs}) as asked (id, off_at)
+    where a.id = asked.id and a.analytics_off_at = asked.off_at`);
+  return marked.rowCount ?? 0;
 }
 
 function count(removed: Removed, table: string, result: { rowCount: number | null }): void {

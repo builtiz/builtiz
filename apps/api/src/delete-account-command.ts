@@ -53,14 +53,17 @@ const showAnalytics = (result: AnalyticsDeletion) => {
     console.log('[delete-account] PostHog: not set up here (no POSTHOG_KEY), so nothing was asked of it.');
   } else if (result.kind === 'would_delete') {
     console.log(
-      `[delete-account] PostHog: would ask about ${result.waiting} deleted accounts it has not accepted, again about ${result.again} it accepted this week, and about ${result.off} accounts that turned sharing off this week. Dry run: nothing was asked of it.`,
+      `[delete-account] PostHog: would ask about ${result.waiting} deleted accounts it has not accepted, again about ${result.again} it accepted this week, and about ${result.off} accounts turned off in "Share how I use Builtiz" that wait for its yes or got it this week. Dry run: nothing was asked of it.`,
     );
+  } else if (result.kind === 'failed') {
+    console.log(`[delete-account] PostHog: nothing was asked (${result.failure}). Run --analytics --confirm again.`);
+    process.exitCode = 1;
   } else if (result.kind === 'done') {
     const waited = result.waitedMs > 0 ? `, after waiting ${Math.round(result.waitedMs / 1000)} seconds for events still on their way` : '';
     const asked = result.waiting + result.again;
     if (asked + result.off === 0) console.log('[delete-account] PostHog: no account waits for it.');
     if (asked > 0) console.log(`[delete-account] PostHog: deleted for ${result.deleted} of ${asked} deleted accounts${result.again > 0 ? ` (${result.again} asked again)` : ''}${waited}.`);
-    if (result.off > 0) console.log(`[delete-account] PostHog: deleted for ${result.offDeleted} of ${result.off} accounts that turned sharing off this week.`);
+    if (result.off > 0) console.log(`[delete-account] PostHog: deleted for ${result.offDeleted} of ${result.off} accounts turned off in "Share how I use Builtiz".`);
     if (result.failed > 0) {
       console.log(`[delete-account] PostHog: not deleted for ${result.failed} (${result.failure}). Run --analytics --confirm again later.`);
       process.exitCode = 1;
@@ -79,10 +82,10 @@ try {
     const networks = await loadNetworks(process.env);
     const tally = await deleteAgain(db, networks, { confirm, analytics });
     console.log(
-      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.refused}. Failed: ${tally.failed}.`,
+      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.noTokenKeys}. Refused (PostHog keys missing): ${tally.noAnalyticsKeys}. Refused (other): ${tally.refused}. Failed: ${tally.failed}.`,
     );
     if (!confirm && tally.found > 0) console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete them.');
-    if (tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
+    if (tally.noTokenKeys > 0 || tally.noAnalyticsKeys > 0 || tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
     else if (tally.busy > 0) process.exitCode = 2;
     if (confirm && tally.deleted > 0) {
       console.log('[delete-account] Now asking PostHog to delete what the accounts sent since the backup.');

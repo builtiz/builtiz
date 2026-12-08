@@ -159,6 +159,13 @@ export const accounts = pgTable('accounts', {
    * on every account that existed then, so nothing about them is sent until the person turns it on (decided 4 Dec 2026).
    */
   analyticsOffAt: timestamp('analytics_off_at', { withTimezone: true, precision: 3 }),
+  /**
+   * When PostHog first accepted the deletion of what it held for the account since `analytics_off_at`; empty while
+   * the deletion waits for that yes. Emptied by every change of the switch. The API's hourly sweep asks PostHog
+   * until it says yes, then again for 7 days. `1970-01-01` means there was nothing to delete (migration 0020 set it
+   * on the accounts migration 0017 turned off: nothing was ever sent for them).
+   */
+  analyticsDeletedAt: timestamp('analytics_deleted_at', { withTimezone: true, precision: 3 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
 
@@ -664,8 +671,8 @@ export const deletedAccounts = pgTable('deleted_accounts', {
   accountId: uuid('account_id').primaryKey(),
   deletedAt: timestamp('deleted_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   /**
-   * When PostHog accepted the deletion of what it held for the account; empty means `delete-account --analytics`
-   * asks again. Migration 0017 filled it with `deleted_at` on rows that existed then: nothing was ever sent for them.
+   * When PostHog accepted the deletion of what it held for the account; empty means the API's hourly sweep (and
+   * `delete-account --analytics`) asks again. Migration 0017 filled it with `deleted_at` on rows that existed then: nothing was ever sent for them.
    */
   analyticsDeletedAt: timestamp('analytics_deleted_at', { withTimezone: true, precision: 3 }),
 }).enableRLS();

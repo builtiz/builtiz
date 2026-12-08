@@ -18,7 +18,12 @@ export class AnalyticsController {
     return readSharing(this.db, currentAccount(request), this.deps);
   }
 
-  /** `{ "on": true }` counts again; `{ "on": false }` stops counting and deletes what PostHog holds for the account. */
+  /**
+   * `{ "on": true }` counts again; `{ "on": false }` stops counting and deletes what PostHog holds for the account.
+   * The choice is the account's, and any member may change it: today every member is the account's owner (`owner`
+   * is the only membership role, and the database refuses any other). A test fails when another role is added, so
+   * this route is limited to the owner then.
+   */
   @Patch('analytics')
   async save(@Req() request: object, @Body() body: unknown): Promise<AnalyticsSharing> {
     const on = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).on : undefined;

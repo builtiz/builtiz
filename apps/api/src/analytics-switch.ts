@@ -1,8 +1,10 @@
-import { analyticsOn, DELETE_BATCH, IN_FLIGHT_MS, sendEvent, setPerson, SIGN_IN_METHODS, type DeleterSetup, type SignInMethod } from '@builtiz/analytics';
+import { analyticsOn, IN_FLIGHT_MS, sendEvent, setPerson, SIGN_IN_METHODS, type DeleterSetup, type SignInMethod } from '@builtiz/analytics';
 import type { AnalyticsSharing } from '@builtiz/contracts';
 import { accounts, authSignInMethods, memberships, type Database } from '@builtiz/db';
 import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { afterCommit } from './analytics-events.js';
+import { askTurnedOff, deleteAnalytics, type AnalyticsDeletion } from './delete-account.js';
+import { reportError } from './error-reports.js';
 
 /**
  * "Share how I use Builtiz" in Settings > Privacy (decided 4 Dec 2026: on for accounts made under the new privacy
@@ -13,9 +15,12 @@ import { afterCommit } from './analytics-events.js';
  *   same event, with the same id, a sign-up while sharing was on would have sent.
  * - Turned off: the next event is dropped, and what PostHog holds for the account is deleted in the background,
  *   after `IN_FLIGHT_MS`, so an event sent just before has reached PostHog; nothing waits on it, and a failure is
- *   logged by its kind. Turned on again before then, nothing is deleted. A restart in between loses that timer, so
- *   `sweepTurnedOff` (hourly in the API) asks again for every account turned off in the last `SWEEP_HOURS`, and
- *   `delete-account --analytics` for every one turned off this week.
+ *   logged by its kind. Turned on again before then, nothing is deleted. PostHog's yes is recorded in
+ *   `accounts.analytics_deleted_at`; every change of the switch empties it.
+ * - Asked again: `sweepAnalyticsDeletions` (2 minutes after the API starts, then hourly) asks PostHog for every
+ *   account turned off that has no yes yet, however long PostHog or the API was down, and again for 7 days after the
+ *   yes, as for deleted accounts (`deleteAnalytics`). A deletion still not accepted a day after the switch is
+ *   reported as an error, so someone looks.
  */
 
 export interface SwitchDeps {
@@ -27,6 +32,8 @@ export interface SwitchDeps {
   schedule?: (job: () => Promise<void>, ms: number) => void;
   /** Where a failed deletion is reported, by its kind only. Default: `console.warn`. */
   log?: (line: string) => void;
+  /** Where overdue deletions are reported as an error. Default: Sentry (`reportError`), when it is on. */
+  report?: (error: Error) => void;
 }
 
 /**
@@ -43,16 +50,16 @@ export async function saveSharing(db: Database, accountId: string, on: boolean, 
   if (on) {
     const [turned] = await db
       .update(accounts)
-      .set({ analyticsOffAt: null })
+      .set({ analyticsOffAt: null, analyticsDeletedAt: null })
       .where(and(eq(accounts.id, accountId), isNotNull(accounts.analyticsOffAt)))
       .returning({ createdAt: accounts.createdAt });
     if (turned) await reportTurnedOn(db, accountId, turned.createdAt);
   } else {
     const [turned] = await db
       .update(accounts)
-      .set({ analyticsOffAt: sql`clock_timestamp()` })
+      .set({ analyticsOffAt: sql`clock_timestamp()`, analyticsDeletedAt: null })
       .where(and(eq(accounts.id, accountId), isNull(accounts.analyticsOffAt)))
-      .returning({ offAt: accounts.analyticsOffAt });
+      .returning({ offAt: sql<string>`${accounts.analyticsOffAt}::text` });
     if (turned?.offAt) deleteLater(db, accountId, turned.offAt, deps);
   }
   return readSharing(db, accountId, deps);
@@ -83,24 +90,23 @@ async function reportTurnedOn(db: Database, accountId: string, createdAt: Date):
 
 /**
  * Deletes at PostHog in the background, once events sent before the switch have arrived, unless sharing was
- * turned on again since, or turned off again later (that later switch deletes). Never throws, never blocks.
+ * turned on again since, or turned off again later (that later switch deletes). PostHog's yes is recorded for this
+ * switch only. Never throws, never blocks.
  */
-function deleteLater(db: Database, accountId: string, offAt: Date, deps: SwitchDeps): void {
+function deleteLater(db: Database, accountId: string, offAt: string, deps: SwitchDeps): void {
   const { deleter } = deps;
   // Off or missing: `available` is false, so Settings shows no switch and promises nothing.
   if (deleter.kind !== 'on') return;
   const log = deps.log ?? ((line: string) => console.warn(line));
   const run = async () => {
     try {
-      const [row] = await db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, accountId));
-      // Gone (deletion asks PostHog itself), turned on again, or off again later: not this switch's to delete. A
-      // turn back on in the milliseconds between this read and the call loses the person that turn on just set: an
-      // accepted limit.
-      if (!row || row.offAt === null || row.offAt.getTime() !== offAt.getTime()) return;
-      const result = await deleter.deleter.deletePersons([accountId]);
-      if (!result.deleted) log(`[analytics] sharing turned off, PostHog did not delete: ${result.kind}. The hourly sweep asks again.`);
+      // Read again just before the call: gone (deletion asks PostHog itself), turned on again, or off again later is
+      // not this switch's to delete. A turn back on in the milliseconds between this read and the call loses the
+      // person that turn on just set: an accepted limit.
+      const result = await askTurnedOff(db, deleter.deleter, [{ id: accountId, off_at: offAt }]);
+      if (result.failed > 0) log(`[analytics] sharing turned off, PostHog did not delete: ${result.failure}. The hourly sweep asks again until it does.`);
     } catch (error) {
-      log(`[analytics] sharing turned off, PostHog not asked: ${error instanceof Error ? error.name : 'unknown'}. The hourly sweep asks again.`);
+      log(`[analytics] sharing turned off, PostHog not asked: ${error instanceof Error ? error.name : 'unknown'}. The hourly sweep asks again until it does.`);
     }
   };
   (deps.schedule ?? defaultSchedule)(run, deps.waitMs ?? IN_FLIGHT_MS);
@@ -110,40 +116,66 @@ const defaultSchedule = (job: () => Promise<void>, ms: number): void => {
   setTimeout(() => void job(), ms).unref();
 };
 
-/** How far back the hourly sweep looks for accounts turned off: a restart up to this long loses nothing. */
-export const SWEEP_HOURS = 3;
+/** A deletion PostHog has not accepted this long after the switch or the account's deletion is reported as an error. */
+export const OVERDUE_HOURS = 24;
+
+/** When this process last reported overdue deletions to Sentry; emptied once none is overdue. */
+const overdueIncident: { reportedAt?: number | undefined } = {};
+
+/** Reported to Sentry (by its type only) when deletions at PostHog are overdue. */
+export class AnalyticsDeletionOverdue extends Error {
+  constructor() {
+    super('analytics deletion overdue');
+    this.name = 'AnalyticsDeletionOverdue';
+  }
+}
 
 /**
- * Asks PostHog again to delete what it holds for every account still turned off between `IN_FLIGHT_MS` and
- * `SWEEP_HOURS` ago (each is asked about 3 times; asking twice does no harm). Answers how many were asked and
- * deleted. Never throws.
+ * The hourly sweep: asks PostHog again, as `delete-account --analytics --confirm` does, for every deleted account and
+ * every account turned off that waits for its yes or got it within the last 7 days, leaving those younger than the
+ * wait to the deletion already waiting for them. Then counts deletions still without a yes after `OVERDUE_HOURS`:
+ * they are logged every sweep and reported as an error once a day while they last. Never throws: a sweep that failed
+ * answers `failed`.
  */
-export async function sweepTurnedOff(db: Database, deps: SwitchDeps): Promise<{ asked: number; deleted: number }> {
+export async function sweepAnalyticsDeletions(
+  db: Database,
+  deps: SwitchDeps & { batch?: number; overdue?: { reportedAt?: number | undefined } },
+): Promise<AnalyticsDeletion> {
   const { deleter } = deps;
-  if (deleter.kind !== 'on') return { asked: 0, deleted: 0 };
+  if (deleter.kind === 'off') return { kind: 'off' };
+  if (deleter.kind === 'missing') return { kind: 'missing', names: deleter.names };
   const log = deps.log ?? ((line: string) => console.warn(line));
+  const report = deps.report ?? ((error: Error) => reportError(error, { where: 'api', route: 'analytics-sweep' }));
   try {
-    const waitMs = deps.waitMs ?? IN_FLIGHT_MS;
-    const rows = await db
-      .select({ id: accounts.id })
-      .from(accounts)
-      .where(
-        and(
-          isNotNull(accounts.analyticsOffAt),
-          sql`${accounts.analyticsOffAt} > clock_timestamp() - make_interval(hours => ${SWEEP_HOURS})`,
-          sql`${accounts.analyticsOffAt} <= clock_timestamp() - make_interval(secs => ${waitMs / 1000})`,
-        ),
-      );
-    let deleted = 0;
-    for (let at = 0; at < rows.length; at += DELETE_BATCH) {
-      const batch = rows.slice(at, at + DELETE_BATCH).map((row) => row.id);
-      const result = await deleter.deleter.deletePersons(batch);
-      if (result.deleted) deleted += batch.length;
-      else log(`[analytics] sweep of accounts turned off: PostHog did not delete ${batch.length}: ${result.kind}.`);
+    const result = await deleteAnalytics(db, deleter, { confirm: true, skipYoung: true, waitMs: deps.waitMs ?? IN_FLIGHT_MS, ...(deps.batch ? { batch: deps.batch } : {}) });
+    if (result.kind === 'done' && result.failed > 0) log(`[analytics] sweep: PostHog did not delete for ${result.failed} accounts: ${result.failure}. The next sweep asks again.`);
+    const [overdue] = (
+      await db.execute<{ count: number }>(sql`
+        select (
+          (select count(*) from accounts where analytics_off_at is not null and analytics_deleted_at is null
+             and analytics_off_at < now() - make_interval(hours => ${OVERDUE_HOURS}))
+          + (select count(*) from deleted_accounts d where d.analytics_deleted_at is null
+             and d.deleted_at < now() - make_interval(hours => ${OVERDUE_HOURS})
+             and not exists (select 1 from accounts a where a.id = d.account_id))
+        )::int as count`)
+    ).rows;
+    const incident = deps.overdue ?? overdueIncident;
+    if ((overdue?.count ?? 0) > 0) {
+      log(`[analytics] ${overdue!.count} deletions at PostHog still not accepted after ${OVERDUE_HOURS} hours. Check PostHog's status and the personal key, then run delete-account --analytics --confirm.`);
+      // Once a day while it lasts: the log says it every hour, Sentry hears it once.
+      const now = Date.now();
+      if (incident.reportedAt === undefined || now - incident.reportedAt >= 24 * 3_600_000) {
+        incident.reportedAt = now;
+        report(new AnalyticsDeletionOverdue());
+      }
+    } else {
+      // Over: the next one is a new incident, reported at once.
+      incident.reportedAt = undefined;
     }
-    return { asked: rows.length, deleted };
+    return result;
   } catch (error) {
-    log(`[analytics] sweep of accounts turned off failed: ${error instanceof Error ? error.name : 'unknown'}.`);
-    return { asked: 0, deleted: 0 };
+    const failure = error instanceof Error ? error.name : 'unknown';
+    log(`[analytics] sweep of deletions at PostHog failed: ${failure}. The next sweep asks again.`);
+    return { kind: 'failed', failure };
   }
 }

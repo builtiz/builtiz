@@ -3,8 +3,11 @@ FROM node:22-slim AS build
 WORKDIR /app
 RUN corepack enable
 COPY . .
+# The stand-in PostHog the tests use (`@builtiz/analytics/testing`) is removed after the build: nothing at run time
+# imports it, so it never reaches the image.
 RUN pnpm install --frozen-lockfile \
- && pnpm --filter @builtiz/api... run build
+ && pnpm --filter @builtiz/api... run build \
+ && rm packages/analytics/dist/testing.*
 
 FROM node:22-slim AS runtime
 ENV NODE_ENV=production

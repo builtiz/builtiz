@@ -334,7 +334,8 @@ export default function PrivacyPage() {
           <li>Details of visits to the public pages: up to 1 year.</li>
           <li>
             What Builtiz counts in the app: up to 1 year. When you turn off “Share how I use Builtiz” or delete your account, Builtiz asks PostHog
-            to delete it. It asks again over the next few hours. Copies in PostHog’s backups expire within 30 days.
+            to delete it. It asks again every hour until PostHog confirms, then for 7 more days. Copies in PostHog’s backups expire within 30
+            days.
           </li>
         </List>
       ),

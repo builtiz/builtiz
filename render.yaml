@@ -66,7 +66,7 @@ services:
         sync: false
       - key: THREADS_APP_SECRET
         sync: false
-      # Measurement (docs/measurement-setup.md, steps 2 and 4). Each is off until its value is set in the dashboard.
+      # Measurement (docs/measurement-setup.md, steps 2 and 5). Each is off until its value is set in the dashboard.
       - key: SENTRY_DSN # Error reports to Sentry (EU). The same value on the API and the worker
         sync: false
       - key: POSTHOG_KEY # The PostHog project key (EU). With the two below, Settings offers "Share how I use Builtiz"
@@ -117,8 +117,12 @@ services:
         sync: false
       - key: MAIL_FROM
         sync: false
-      # Measurement (docs/measurement-setup.md, steps 2 and 4): the same values as on the API.
+      # Measurement (docs/measurement-setup.md, steps 2 and 5): the same values as on the API.
       - key: SENTRY_DSN
         sync: false
-      - key: POSTHOG_KEY # The project key only (step 4e)
+      - key: POSTHOG_KEY # With the two below, as on the API (step 5e): without all three the worker counts nothing
+        sync: false
+      - key: POSTHOG_PERSONAL_API_KEY
+        sync: false
+      - key: POSTHOG_PROJECT_ID
         sync: false

@@ -1,6 +1,7 @@
-import { analyticsFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
+import { analyticsFromEnv, analyticsOn, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
+import { watchDeletionReady } from './analytics-ready.js';
 import { requireEnv } from './config.js';
 import { closeErrorReports, reportedJob, startErrorReports } from './error-reports.js';
 import { FakeNetwork } from './fake-network.js';
@@ -35,11 +36,15 @@ async function main(): Promise<void> {
   const paused = process.env.PUBLISHING_PAUSED === 'true';
   // Errors no job expected, reported to Sentry, only with SENTRY_DSN (the hosted copy's production); off otherwise.
   await startErrorReports(process.env, 'worker');
-  // What posting does, counted at PostHog, only with POSTHOG_KEY (the hosted copy's production); off otherwise.
-  useAnalytics(analyticsFromEnv());
+  // What posting does, counted at PostHog, only with POSTHOG_KEY and the two keys that delete there (the hosted copy's
+  // production); off otherwise. And only while the API has said it can delete there (analytics-ready.ts).
+  let deletionReady = () => false;
+  useAnalytics(analyticsFromEnv(process.env, undefined, { allowed: () => deletionReady() }));
 
   // One connection per post in flight, plus two for the check and the sweeper.
   const { db, pool } = createDb(databaseUrl, concurrency + 2, 'builtiz-worker');
+  const readyWatch = analyticsOn() ? watchDeletionReady(db) : undefined;
+  if (readyWatch) deletionReady = readyWatch.ready;
   const { connectionString, ssl } = connectionSettings(databaseUrl);
   // The host may start this worker before the API's pre-deploy step has migrated the database.
   const queue = await waitForDatabase({
@@ -124,6 +129,7 @@ async function main(): Promise<void> {
     console.log(`[worker] ${signal} received, finishing posts in flight`);
     stopping = true;
     stopHeartbeat();
+    readyWatch?.stop();
     await queue.stop();
     // An email to the owner about a hold, sent beside its post: finished before the database closes, or its claim is kept and no email ever goes.
     await ownerTold();

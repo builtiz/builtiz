@@ -1,6 +1,6 @@
 import { analyticsOn, sendEvent, setPerson, SIGN_IN_METHODS, type SignInMethod } from '@builtiz/analytics';
 import { accounts, authSignInMethods, authUsers, inTransaction, memberships, type Database } from '@builtiz/db';
-import { eq, sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 
 /** The account a person works in, or nothing if they have none yet. */
 export async function accountOf(db: Database, userId: string): Promise<string | undefined> {
@@ -47,22 +47,29 @@ export async function ensureAccountFor(db: Database, userId: string, { takeEarli
  * own email sign-in) and the day, also kept on the person. Its id is made from the account, so it is counted once
  * however often this runs. A method the catalogue does not know is refused there. Never throws.
  */
-export async function reportAccountCreated(db: Database, userId: string, providerId: string): Promise<void> {
+export async function reportAccountCreated(db: Database, userId: string, method: { id: string; providerId: string }): Promise<void> {
   if (!analyticsOn()) return;
   try {
-    const method = (providerId === 'credential' ? 'email' : providerId) as SignInMethod;
-    // The library may still hold this method in its own transaction, so it may not be counted here yet: 0 or 1 is the first.
-    const [methods] = await db.select({ count: sql<number>`count(*)::int` }).from(authSignInMethods).where(eq(authSignInMethods.userId, userId));
-    if ((methods?.count ?? 0) > 1) return;
+    const signInMethod = (method.providerId === 'credential' ? 'email' : method.providerId) as SignInMethod;
+    // The first is the person's earliest method row. The library may still hold this one in its own transaction, so
+    // none may be visible yet: that is the first too. A method linked later finds an earlier one, and sends nothing
+    // (a count of 1 or less could not tell a link from a sign-up while the first row was still unseen).
+    const [earliest] = await db
+      .select({ id: authSignInMethods.id })
+      .from(authSignInMethods)
+      .where(eq(authSignInMethods.userId, userId))
+      .orderBy(asc(authSignInMethods.createdAt), asc(authSignInMethods.id))
+      .limit(1);
+    if (earliest && earliest.id !== method.id) return;
     const [account] = await db
       .select({ id: accounts.id, createdAt: accounts.createdAt })
       .from(memberships)
       .innerJoin(accounts, eq(accounts.id, memberships.accountId))
       .where(eq(memberships.userId, userId));
     if (!account) return;
-    sendEvent(db, account.id, 'account_created', { sign_in_method: method }, { seed: account.id, at: account.createdAt });
-    if ((SIGN_IN_METHODS as readonly string[]).includes(method)) {
-      setPerson(db, account.id, { signed_up_on: account.createdAt.toISOString().slice(0, 10), sign_in_method: method });
+    sendEvent(db, account.id, 'account_created', { sign_in_method: signInMethod }, { seed: account.id, at: account.createdAt });
+    if ((SIGN_IN_METHODS as readonly string[]).includes(signInMethod)) {
+      setPerson(db, account.id, { signed_up_on: account.createdAt.toISOString().slice(0, 10), sign_in_method: signInMethod });
     }
   } catch (error) {
     console.log(`[analytics] account_created not sent: ${error instanceof Error ? error.name : 'unknown'}`);
