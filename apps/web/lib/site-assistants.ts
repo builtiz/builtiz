@@ -1,39 +1,191 @@
 /**
- * The AI assistants the public site names (docs/site-guide.md, "AI assistants"; the list page picked 7 Dec 2026,
- * Register 7 Dec 5). An assistant is shown only once its steps were tested on the real assistant against the hosted
- * copy, within the last 90 days (decided 2 Dec 2026). While none is shown, `/assistants` answers the site's
- * not-found and is in no link, footer or sitemap: built, hidden and unlinked.
+ * The AI assistants Builtiz names, from one list: the public site (docs/site-guide.md, "AI assistants"; the list page
+ * picked 7 Dec 2026, Register 7 Dec 5) and the app's Settings, which shows an assistant's one step (Register 7 Dec 6).
+ * An assistant is shown only once its steps were tested on the real assistant against the hosted copy, within the
+ * last 90 days (decided 2 Dec 2026). Until then nothing names it: `/assistants` and its page answer the site's
+ * not-found, and Settings keeps "Paste this address into your AI assistant".
  *
- * To show one: test its steps on the real assistant, set `state: 'shown'` and `lastTested` to that day in UTC (the build
- * counts days in UTC, and a day ahead of it hides the assistant until the next build), and build its
- * own page (`/assistants/{id}`, with the assistant connection slice) in the same pull request. The site is static, so a
- * test that lapses hides the assistant at the next build.
+ * To show one: test its steps on the real assistant, fix any step the test showed wrong, and set `lastTested` to that day, in UTC (the build counts days in
+ * UTC; a day ahead of it hides the assistant until the next build). That one line draws its row, its page, its footer
+ * and sitemap lines and its step in Settings. The site is static, so a test that lapses hides it at the next build.
+ *
+ * Each step is the assistant's own: its labels quoted exactly and its commands as its maker writes them, read from its
+ * maker's documentation on the day in `source.readOn`. A step is UNTESTED until `lastTested` is set.
+ *
+ * Settings imports this file, so it holds only what the step needs; a page's other words are in
+ * lib/site-assistant-pages.ts.
  */
 
-export type AssistantState = 'shown' | 'hidden';
+/** Where an assistant's step comes from: its maker's own page, and the day it was read. */
+export interface StepSource {
+  url: string;
+  readOn: string;
+}
+
+/**
+ * One step a person takes in the assistant. `{address}` stands for Builtiz's address for assistants, filled in where
+ * it is shown. `copy` is what the Copy button copies: a command, a few lines of settings, or the address itself.
+ */
+export interface AssistantStep {
+  words: string;
+  copy: string | null;
+}
 
 export interface Assistant {
   /** Its address under /assistants, lowercase with hyphens. */
   id: string;
-  /** Its name as its maker writes it, confirmed on the maker's site the day it is shown. */
+  /** Its name as its maker writes it, confirmed on the maker's site the day it is tested. */
   name: string;
-  state: AssistantState;
-  /** The day its steps were last tested on the real assistant, as `YYYY-MM-DD`, or null when never. */
+  /** The day its steps were last tested on the real assistant, as `YYYY-MM-DD`, or null: UNTESTED. */
   lastTested: string | null;
+  /** The first step, with Copy: it holds Builtiz's address. Settings and the page show it, then the rest of `steps`. */
+  step: AssistantStep;
+  /** The steps after the first, in order, as the page shows them. */
+  steps: AssistantStep[];
+  source: StepSource;
 }
 
 /** How long a test stays good: past this, the assistant is hidden again until tested again. */
 export const TEST_GOOD_DAYS = 90;
 
-/** The first six, decided 2 Dec 2026, in that order. None is tested on the hosted copy yet. */
+/** What `{address}` stands for in a step. */
+export const ADDRESS = '{address}';
+
+/**
+ * The first six, decided 2 Dec 2026, in that order, then the four Chintan added on 8 Dec 2026. Every step was read from
+ * its maker's documentation on 8 Dec 2026. All are UNTESTED: none has been tried on the real assistant against the
+ * hosted copy yet.
+ */
 export const ASSISTANTS: readonly Assistant[] = [
-  { id: 'claude', name: 'Claude', state: 'hidden', lastTested: null },
-  { id: 'claude-code', name: 'Claude Code', state: 'hidden', lastTested: null },
-  { id: 'codex', name: 'Codex', state: 'hidden', lastTested: null },
-  // Its own site names it differently now: the name is confirmed on the day it is shown.
-  { id: 'cursor', name: 'Cursor', state: 'hidden', lastTested: null },
-  { id: 'vs-code', name: 'VS Code', state: 'hidden', lastTested: null },
-  { id: 'antigravity', name: 'Antigravity', state: 'hidden', lastTested: null },
+  {
+    id: 'claude',
+    name: 'Claude',
+    // UNTESTED.
+    lastTested: null,
+    step: {
+      words: 'In Claude, open Customize, then "Connectors". Press "+ Add", then "Add custom connector". Paste this address and press "Continue".',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "OAuth", keep the way to register that Claude finds, and press "Add".', copy: null },
+      { words: 'Claude opens Builtiz. Sign in, choose what Claude may do, and press Allow.', copy: null },
+    ],
+    source: { url: 'https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-08' },
+  },
+  {
+    id: 'claude-code',
+    name: 'Claude Code',
+    // UNTESTED.
+    lastTested: null,
+    step: { words: 'In your terminal, run this command.', copy: `claude mcp add --transport http builtiz ${ADDRESS}` },
+    steps: [
+      { words: 'In Claude Code, type /mcp, choose builtiz, and follow the steps in your browser to sign in.', copy: '/mcp' },
+      { words: 'Builtiz opens. Sign in, choose what Claude Code may do, and press Allow.', copy: null },
+    ],
+    source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-08' },
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    // UNTESTED. Its page shows both this settings form and `codex mcp add <name> --url`; the form needs no other option.
+    lastTested: null,
+    step: { words: 'Add these lines to ~/.codex/config.toml, the settings file of Codex.', copy: `[mcp_servers.builtiz]\nurl = "${ADDRESS}"` },
+    steps: [
+      { words: 'In your terminal, run this command to sign in.', copy: 'codex mcp login builtiz' },
+      { words: 'Builtiz opens. Sign in, choose what Codex may do, and press Allow.', copy: null },
+    ],
+    source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-08' },
+  },
+  {
+    // Its site said "Cursor is now Grok Build" on 8 Dec 2026; the name is asked of Chintan and confirmed on the test day.
+    id: 'cursor',
+    name: 'Cursor',
+    // UNTESTED.
+    lastTested: null,
+    step: { words: 'In ~/.cursor/mcp.json, the file that lists your servers for Cursor, add builtiz to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
+    steps: [{ words: 'Cursor opens Builtiz to sign in. Sign in, choose what Cursor may do, and press Allow.', copy: null }],
+    source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-08' },
+  },
+  {
+    id: 'vs-code',
+    name: 'VS Code',
+    // UNTESTED.
+    lastTested: null,
+    step: {
+      words: 'In VS Code, open the Command Palette and run "MCP: Add Server". Choose "HTTP (HTTP or Server-Sent Events)", paste this address, name it builtiz, and choose where to keep it.',
+      copy: ADDRESS,
+    },
+    steps: [{ words: 'VS Code asks you to sign in to Builtiz. Sign in, choose what VS Code may do, and press Allow.', copy: null }],
+    source: { url: 'https://code.visualstudio.com/docs/copilot/customization/mcp-servers', readOn: '2026-12-08' },
+  },
+  {
+    id: 'antigravity',
+    name: 'Antigravity',
+    // UNTESTED.
+    lastTested: null,
+    step: {
+      words: 'In Antigravity, open the agent panel\'s "…" menu, then "MCP Servers", "Manage MCP Servers" and "View raw config". Add builtiz to "mcpServers" as below, and save.',
+      copy: `{ "mcpServers": { "builtiz": { "serverUrl": "${ADDRESS}" } } }`,
+    },
+    steps: [
+      { words: 'Open Customizations, then "Installed", then "MCP Servers". Press "Authenticate" beside builtiz.', copy: null },
+      { words: 'Builtiz opens in your browser. Sign in, choose what Antigravity may do, press Allow, and paste the code you get back into Antigravity.', copy: null },
+    ],
+    source: { url: 'https://antigravity.google/docs/mcp', readOn: '2026-12-08' },
+  },
+  // Added by Chintan on 8 Dec 2026.
+  {
+    id: 'chatgpt',
+    name: 'ChatGPT',
+    // UNTESTED. Writing (drafts, scheduling) needs ChatGPT Business, Enterprise or Edu, on the web; Pro reads only.
+    lastTested: null,
+    step: {
+      words: 'In ChatGPT on the web, open Plugins, press "+", then "Add custom MCP server". Name it Builtiz and paste this address as the "Server URL".',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "OAuth" to sign in, tick "I understand and want to continue", and press "Create as a plugin".', copy: null },
+      { words: 'ChatGPT opens Builtiz. Sign in, choose what ChatGPT may do, and press Allow.', copy: null },
+    ],
+    source: { url: 'https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-connectors', readOn: '2026-12-08' },
+  },
+  {
+    // Windsurf's new name ("Devin Desktop is the new name for Windsurf", devin.ai/desktop, 8 Dec 2026).
+    id: 'devin-desktop',
+    name: 'Devin Desktop',
+    // UNTESTED. Adding a server by its address rests on the Devin page that names "serverUrl"; its Desktop page shows none.
+    lastTested: null,
+    step: { words: 'In ~/.config/devin/mcp_config.json, the file that lists your servers for Devin Desktop, add builtiz to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "serverUrl": "${ADDRESS}" } } }` },
+    steps: [
+      { words: 'In the Agents window, open Customize, then "MCPs". Builtiz shows "Needs authentication": press "Authenticate".', copy: null },
+      { words: 'Builtiz opens. Sign in, choose what Devin Desktop may do, and press Allow.', copy: null },
+    ],
+    source: { url: 'https://docs.devin.ai/desktop/cascade/mcp', readOn: '2026-12-08' },
+  },
+  {
+    id: 'gemini-cli',
+    name: 'Gemini CLI',
+    // UNTESTED. Only paid and enterprise users have it since 18 Jun 2026; others moved to Antigravity CLI.
+    lastTested: null,
+    step: { words: 'In your terminal, run this command.', copy: `gemini mcp add --transport http builtiz ${ADDRESS}` },
+    steps: [
+      { words: 'In Gemini CLI, type this to sign in to Builtiz in your browser.', copy: '/mcp auth builtiz' },
+      { words: 'Builtiz opens. Sign in, choose what Gemini CLI may do, and press Allow.', copy: null },
+    ],
+    source: { url: 'https://geminicli.com/docs/tools/mcp-server/', readOn: '2026-12-08' },
+  },
+  {
+    id: 'zed',
+    name: 'Zed',
+    // UNTESTED.
+    lastTested: null,
+    step: {
+      words: 'In Zed, open Settings, then AI, then MCP Servers. Press "Add Server", then "Add Remote Server", and paste this address.',
+      copy: ADDRESS,
+    },
+    steps: [{ words: 'Zed asks you to sign in. Sign in to Builtiz, choose what Zed may do, and press Allow.', copy: null }],
+    source: { url: 'https://zed.dev/docs/ai/mcp', readOn: '2026-12-08' },
+  },
 ];
 
 /** The address of the list. */
@@ -41,26 +193,50 @@ export const ASSISTANTS_HREF = '/assistants';
 
 const DAY_MS = 86_400_000;
 
-/** The assistants shown on `day`: marked shown, and tested within the last 90 days, never in the future. */
+/** Whether an assistant is shown on `day`: tested within the last 90 days, never in the future. */
+export function isShown(assistant: Pick<Assistant, 'lastTested'>, day: Date): boolean {
+  if (!assistant.lastTested) return false;
+  const tested = Date.parse(`${assistant.lastTested}T00:00:00Z`);
+  // A day that does not exist (2026-02-31) is refused, not read as another day.
+  if (Number.isNaN(tested) || new Date(tested).toISOString().slice(0, 10) !== assistant.lastTested) return false;
+  // Whole days, by the calendar in UTC: a test on 8 Dec still counts on 8 Mar, the 90th day after.
+  const today = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
+  const age = (today - tested) / DAY_MS;
+  return age >= 0 && age <= TEST_GOOD_DAYS;
+}
+
+/** The assistants shown on `day`. */
 export function shownAssistants(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): Assistant[] {
-  return all.filter((one) => {
-    if (one.state !== 'shown' || !one.lastTested) return false;
-    const tested = Date.parse(`${one.lastTested}T00:00:00Z`);
-    if (Number.isNaN(tested)) return false;
-    // Whole days, by the calendar in UTC: a test on 8 Dec still counts on 8 Mar, the 90th day after.
-    const today = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
-    const age = (today - tested) / DAY_MS;
-    return age >= 0 && age <= TEST_GOOD_DAYS;
-  });
+  return all.filter((one) => isShown(one, day));
 }
 
 /** The addresses of the assistant part of the site: none while no assistant is shown. */
 export function assistantPaths(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string }[] {
-  return shownAssistants(day, all).length > 0 ? [{ href: ASSISTANTS_HREF }] : [];
+  const shown = shownAssistants(day, all);
+  return shown.length > 0 ? [{ href: ASSISTANTS_HREF }, ...shown.map((one) => ({ href: assistantHref(one) }))] : [];
+}
+
+/** An assistant's own page. */
+export function assistantHref(assistant: Pick<Assistant, 'id'>): string {
+  return `${ASSISTANTS_HREF}/${assistant.id}`;
+}
+
+/** A step with Builtiz's address filled in. */
+export function stepWith(step: AssistantStep, address: string): { words: string; copy: string | null } {
+  return { words: step.words, copy: step.copy === null ? null : step.copy.split(ADDRESS).join(address) };
 }
 
 /**
- * The page's words, said only once an assistant is shown. The answer is the assistant connection's promise as the
+ * What Settings offers under "Which assistant do you use?" (Register 7 Dec 6): the assistants shown on `day`, each
+ * with its steps and the address filled in, the first one with Copy. Empty while none is tested, and then Settings asks nothing and keeps
+ * "Paste this address into your AI assistant". An untested assistant's step is never returned.
+ */
+export function pickerChoices(address: string, day: Date, all: readonly Assistant[] = ASSISTANTS): { id: string; name: string; steps: { words: string; copy: string | null }[] }[] {
+  return shownAssistants(day, all).map((one) => ({ id: one.id, name: one.name, steps: [one.step, ...one.steps].map((step) => stepWith(step, address)) }));
+}
+
+/**
+ * The list page's words, said only once an assistant is shown. The answer is the assistant connection's promise as the
  * app and the terms make it (apps/web/PRODUCT.md): a yes in the chat, only allowed accounts, 10 a day, Undo.
  */
 export const ASSISTANTS_WORDS = {

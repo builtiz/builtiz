@@ -2,7 +2,7 @@
 
 import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@builtiz/contracts';
 import { Copy } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { NetworkIcon } from '@/components/network-mark';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { NativeSelect } from '@/components/ui/native-select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -41,6 +42,7 @@ import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
+import { pickerChoices } from '@/lib/site-assistants';
 import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
@@ -204,29 +206,78 @@ function EmailsSwitch({ on, onSaved }: { on: boolean; onSaved: (on: boolean) => 
 
 function ConnectLine({ first }: { first: boolean }) {
   const [address, setAddress] = useState('');
-  useEffect(() => setAddress(serverAddress(window.location.origin)), []);
-  const copy = async () => {
+  // Read in an effect, as the address is: the assistants tested within 90 days of today (lib/site-assistants.ts).
+  const [choices, setChoices] = useState<ReturnType<typeof pickerChoices>>([]);
+  const [chosen, setChosen] = useState('');
+  const selectId = useId();
+  useEffect(() => {
+    const here = serverAddress(window.location.origin);
+    setAddress(here);
+    setChoices(pickerChoices(here, new Date()));
+  }, []);
+  const copy = async (text: string, what: string) => {
     try {
-      await navigator.clipboard.writeText(address);
-      say('Copied the address.', { tone: 'worked' });
+      await navigator.clipboard.writeText(text);
+      say(`Copied the ${what}.`, { tone: 'worked' });
     } catch {
-      say("Builtiz couldn't copy the address. Select it and copy it.", { tone: 'news' });
+      say(`Builtiz couldn't copy the ${what}. Select it and copy it.`, { tone: 'news' });
     }
   };
+  const choice = choices.find((one) => one.id === chosen) ?? null;
   return (
     <div className={first ? 'flex flex-col gap-2.5' : 'flex flex-col gap-2.5 border-t pt-3'}>
-      <p className="text-body text-ink-secondary">
-        {first
-          ? 'No AI assistant is connected yet. To connect one, paste this address into your AI assistant. Your assistant then opens Builtiz, and you choose what it may do.'
-          : 'To connect another AI assistant, paste this address into it.'}
-      </p>
-      <div className="flex min-w-0 items-center gap-2">
-        <code className="min-w-0 flex-1 truncate rounded-md bg-secondary px-2.5 py-2 text-body">{address}</code>
-        <Button variant="secondary" onClick={() => void copy()} aria-label="Copy the address">
-          <Copy className="size-4" aria-hidden="true" />
-          Copy
-        </Button>
+      {choices.length > 0 ? (
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={selectId} className="text-body font-semibold">
+            Which assistant do you use?
+          </label>
+          <NativeSelect id={selectId} value={chosen} onChange={(event) => setChosen(event.target.value)} className="max-w-xs">
+            <option value="">Choose one</option>
+            {choices.map((one) => (
+              <option key={one.id} value={one.id}>
+                {one.name}
+              </option>
+            ))}
+            {/* Like "Choose one": the address to paste, which works in any assistant that takes it. */}
+            <option value="another">Another assistant</option>
+          </NativeSelect>
+        </div>
+      ) : null}
+      {/* Read out when the choice changes: the steps for that assistant, or the address to paste. */}
+      <div aria-live="polite" className="flex flex-col gap-2.5">
+        {choice ? (
+          <ol className="flex flex-col gap-2.5">
+            {choice.steps.map((step, index) => (
+              <li key={step.words} className="flex flex-col gap-1.5">
+                <p className="text-body text-ink-secondary">{`${index + 1}. ${step.words}`}</p>
+                {step.copy ? <CopyLine text={step.copy} label={step.copy === address ? 'Copy the address' : `Copy step ${index + 1}`} onCopy={() => void copy(step.copy!, step.copy === address ? 'address' : 'step')} /> : null}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <>
+            <p className="text-body text-ink-secondary">
+              {first
+                ? 'No AI assistant is connected yet. To connect one, paste this address into your AI assistant. Your assistant then opens Builtiz, and you choose what it may do.'
+                : 'To connect another AI assistant, paste this address into it.'}
+            </p>
+            <CopyLine text={address} label="Copy the address" onCopy={() => void copy(address, 'address')} />
+          </>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** One line of text to copy: an address, a command, or a few lines of settings. */
+function CopyLine({ text, label, onCopy }: { text: string; label: string; onCopy: () => void }) {
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</code>
+      <Button variant="secondary" onClick={onCopy} aria-label={label}>
+        <Copy className="size-4" aria-hidden="true" />
+        Copy
+      </Button>
     </div>
   );
 }

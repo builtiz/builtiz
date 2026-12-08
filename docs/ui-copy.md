@@ -247,6 +247,7 @@ The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same 
 | The site's not-found | Page not found (the tab) · Builtiz has no page here · Check the address, or start from the home page. · Home page |
 | Networks list (`/networks`) | Where Builtiz posts · Builtiz posts your words on {networks} at the time you choose. Each page says how to connect it, and what Builtiz does there. · a row per network: {Network} · what Builtiz counts there (`counts`: 300 characters, counted as you see them) · Connect {network} in {n} steps · Which networks are next? · {soonAnswer} |
 | AI assistants list (`/assistants`, hidden until an assistant is tested) | Words in `apps/web/lib/site-assistants.ts` (`ASSISTANTS_WORDS`): Draft posts from your AI assistant · Connect Builtiz to the AI assistant you already use. Ask it to draft a post about what you shipped, and approve it in Builtiz. · Last tested {date} · Will it post without asking me? · No. An assistant schedules or posts only after your yes in the chat. … · Footer: AI assistants · All assistants |
+| AI assistant page (`/assistants/{id}`, hidden until tested) | Words in `lib/site-assistants.ts` (the steps, shared with Settings) and `lib/site-assistant-pages.ts`, key `site.assistants.page`, where the assistant's name, MCP, server, agent and connector may be said, and its own labels quoted (`QUOTED_LABELS`: "OAuth", "HTTP (HTTP or Server-Sent Events)"). Builtiz in {name} · Last tested {date}. {name}'s steps were read from its own page on {date}. · Connect in {n} steps · Copy · Copied · Copied. · Builtiz couldn't copy it. Select it and copy it. · What {name} can do · Things to ask · What {name} needs · How to disconnect · Questions |
 | Network pages | The words are in `apps/web/lib/site-networks.ts`, checked with the key `site.networks.page`, where a network's own label in quotes may hold a word Builtiz never uses itself (`QUOTED_LABELS`: "Apps and sessions", "Revoke"). Connect {network} in {n} steps · The steps (heard by screen readers) · {Network}'s own labels last checked {date}. · Builtiz's own screen, as a new account sees it. · {Network}'s own sign-in page opens next. (LinkedIn, X) · Headings: What a post holds on {network} · What Builtiz can do · What Builtiz does not do · How to disconnect · Questions · Other networks · All networks |
 | Bar and footer | Skip to the page · Sign in · Builtiz · Networks (All networks, then each network page by name) · Legal (Privacy policy · Delete your data · Terms of service · Refund policy) · Contact · hello@builtiz.com · Builtiz is open source under the AGPL-3.0 license. (once the code is public) |
 
@@ -292,6 +293,7 @@ The permission screen an assistant opens to connect, and Settings > AI assistant
 | An app's own link Builtiz will not send a code to | Builtiz doesn't send a sign-in to the address this AI assistant gave, so nothing was connected. Its makers can use a web address or one on this computer. |
 | Settings row | {name} · {address} / May schedule after you confirm in the chat, or Drafts only / up to 3 social accounts, then "and 2 more", or No social accounts chosen yet, or Builtiz couldn't load its social accounts. / Connected Fri, Dec 4 · Last used today (in the account's zone; Not used yet) |
 | Settings, none yet | No AI assistant is connected yet. To connect one, paste this address into your AI assistant. Your assistant then opens Builtiz, and you choose what it may do. [Copy] — Under the list: To connect another AI assistant, paste this address into it. · Builtiz couldn't load your AI assistants. Nothing was changed. [Try again] |
+| Settings, which assistant (once one is tested) | Which assistant do you use? · Choose one · {each tested assistant} · Another assistant (both show "Settings, none yet") · the chosen assistant's steps, numbered, the first with [Copy] · Copied the step. · Builtiz couldn't copy the step. Select it and copy it. (Copied the address. when the step copies the address) |
 | Change | Change what {name} may do · Your changes apply the next time {name} uses Builtiz. [Keep as it is] [Save changes] · Saved. {name} follows this the next time it uses Builtiz. |
 | Disconnect | Disconnect {name}? · {name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. To use it again, connect Builtiz again from {name}. [Keep connected] [Disconnect] · {name} is disconnected. It can no longer use Builtiz. |
 | Email: an assistant was connected, or allowed to do more | Subject: An AI assistant was connected to Builtiz · Body: An AI assistant was connected to your Builtiz account, or was allowed to do more. / Name: {name} / Connects through: {address} / It may write drafts. It may schedule or post one only after you confirm in the chat. (or: It may write drafts only.) / If this was not you, disconnect it in Settings, under AI assistants: {link} / Then sign out of your other devices there, and change your password if you have one. |
@@ -367,7 +369,7 @@ worker* | Builtiz
 sweeper | never shown
 attempt* | try
 outcome* | result
-connector* | What X accepts
+connector* | What X accepts | site.assistants.
 slot* | posting time
 digest* | daily drafts email, weekly summary
 brief | never shown
@@ -390,7 +392,7 @@ endpoint* | never shown | api., settings.apiKeys.
 pooler | never shown
 Postgres | never shown | selfhost.
 database | never shown | selfhost.
-server* | Builtiz | selfhost., settings.assistants.
+server* | Builtiz | selfhost., settings.assistants., site.assistants.
 session* | signed-in device
 sync* | save
 cache* | never shown
@@ -427,11 +429,11 @@ Render | never shown | settings.privacy., site.legal.
 Vercel | never shown | settings.privacy., site.legal.
 Supabase | never shown | settings.privacy., site.legal.
 pg-boss | never shown
-Claude | the assistant's name, from a placeholder | settings.assistants., consent.
+Claude | the assistant's name, from a placeholder | settings.assistants., consent., site.assistants.
 model* | Builtiz | settings.privacy.
 overloaded | not available right now
-MCP | AI assistant | settings.assistants.
-agent* | AI assistant | settings.assistants.
+MCP | AI assistant | settings.assistants., site.assistants.
+agent* | AI assistant | settings.assistants., site.assistants.
 API | your own scripts | settings.apiKeys., activity., origin., email.security., api., help.
 UTC | the city's time
 # Words with a plainer twin

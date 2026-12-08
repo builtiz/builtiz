@@ -1,0 +1,229 @@
+/**
+ * The words of each assistant's own page (builtiz.com/assistants/{id}, docs/site-guide.md "AI assistant"), beyond its
+ * steps, which are in lib/site-assistants.ts so Settings can show the first one. Written per assistant: its limits as
+ * its maker states them, prompts to try, how to disconnect there, and questions. Drawn only while the assistant is
+ * shown. All UNTESTED until its `lastTested` is set: a label here is the maker's, read on 8 Dec 2026.
+ */
+
+export interface AssistantPage {
+  /** One sentence under the title: what a person can ask for there. */
+  lead: string;
+  /** What this assistant needs or does not do, as its maker states it (plan, platform). */
+  limits: string[];
+  /** 3 to 5 things to ask, written for this assistant. */
+  prompts: string[];
+  /** How to remove Builtiz in the assistant itself; Builtiz's own side is the same for every assistant. */
+  disconnect: string;
+  /** At least 4 questions, true and written for this assistant. */
+  faq: { q: string; a: string }[];
+}
+
+/**
+ * What any connected assistant can do in Builtiz, the same for every assistant: the assistant connection as built
+ * (apps/web/PRODUCT.md, docs/architecture.md): read, draft, and schedule or post only after a yes in the chat.
+ */
+export const ASSISTANT_CAN = [
+  'It reads your drafts, your posts and your social accounts in Builtiz.',
+  'It writes drafts, which wait in Approvals until you approve them. It can change drafts, yours too.',
+  'It schedules, posts or unschedules only after your yes in the chat, and only on the accounts you allowed.',
+  'All your assistants together post at most 10 times a day. You can undo anything an assistant schedules before it posts.',
+] as const;
+
+/** Builtiz's own side of disconnecting, the same for every assistant (Settings, AI assistants). */
+export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assistants, and press Disconnect next to it. It can no longer read or write anything.';
+
+export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
+  claude: {
+    lead: 'Ask Claude, in the chat, to draft a post about what you shipped. It lands in Builtiz for you to approve.',
+    limits: [
+      'Claude adds a custom connector on every plan. The free plan has room for one.',
+      'On a Team or Enterprise plan, an owner adds Builtiz once in Organization settings. Each person then presses "Connect" in Customize.',
+      'Claude works with Builtiz in the chat and in Cowork. Once added, a connector also works in its phone apps.',
+    ],
+    prompts: [
+      'Draft a post about the release notes I pasted, for Bluesky and LinkedIn.',
+      'Look at my drafts in Builtiz and tell me which one is too long for X.',
+      'Write three short posts about this week\'s fix, and save them as drafts.',
+    ],
+    disconnect: 'In Claude, open Customize, then "Connectors", and remove Builtiz.',
+    faq: [
+      { q: 'Does Claude need a paid plan for this?', a: 'No. The free plan can add one custom connector, and Builtiz can be that one.' },
+      { q: 'Can my whole team use it?', a: 'Yes, on a Team or Enterprise plan. An owner adds Builtiz once, and each person connects their own Builtiz account.' },
+      { q: 'Does Claude see my other drafts?', a: 'It can read your drafts and posts in Builtiz while it is connected, to work with them. It never reads your feed or your messages on a network.' },
+      { q: 'Where do the drafts it writes go?', a: 'To Approvals in Builtiz, marked "From Claude". Nothing is posted until you approve it, or say yes in the chat.' },
+    ],
+  },
+  'claude-code': {
+    lead: 'Ask Claude Code, as you finish a change, to draft a post about it. You approve it in Builtiz.',
+    limits: [
+      'Claude Code runs in your terminal. You run one command to add Builtiz, and sign in once in your browser.',
+      'Each project can have its own list of servers. Add Builtiz where you want to use it.',
+    ],
+    prompts: [
+      'Draft a post about the commits on this branch, for Bluesky and Mastodon.',
+      'Read the changelog for this release and save a draft announcing it.',
+      'Schedule the draft about the PDF export for tomorrow morning.',
+      'Write a short post about the bug I fixed today, and keep it under 300 characters.',
+    ],
+    disconnect: 'In Claude Code, type /mcp, choose builtiz, and press "Clear authentication". To remove it too, run claude mcp remove builtiz.',
+    faq: [
+      { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code reads what it already reads in your project. Builtiz gets only the draft it writes, never your code.' },
+      { q: 'Can it schedule without me?', a: 'No. It asks you in the terminal first, and schedules only after your yes. You can undo it in Builtiz before it posts.' },
+      { q: 'What if the browser does not open?', a: 'Type /mcp again and choose builtiz. Claude Code shows the sign-in link to open yourself.' },
+      { q: 'Does it work in every project?', a: 'It works where you added Builtiz. Add it once more in a project that has its own list.' },
+    ],
+  },
+  codex: {
+    lead: 'Ask Codex to draft a post about the change you made together. You approve it in Builtiz.',
+    limits: [
+      'Codex reads one settings file for its command line, its editor extension and its desktop app. Add Builtiz once for all three.',
+      'You sign in once, from your terminal.',
+    ],
+    prompts: [
+      'Draft a post about the pull request we finished, for LinkedIn.',
+      'Turn these release notes into a short post for X and save it as a draft.',
+      'Show me my scheduled posts for this week in Builtiz.',
+    ],
+    disconnect: "Remove the [mcp_servers.builtiz] lines from Codex's config.toml.",
+    faq: [
+      { q: 'Where is config.toml?', a: 'In the .codex folder in your home folder: ~/.codex/config.toml.' },
+      { q: 'Does Codex post on its own?', a: 'No. It saves drafts for you to approve, and schedules only after your yes in the chat.' },
+      { q: 'Do I need a browser to sign in?', a: 'Yes, once. Codex opens Builtiz in your browser, where you choose what it may do.' },
+      { q: 'Can I use it in the editor too?', a: 'Yes. The editor extension reads the same settings, so Builtiz is there once it is added.' },
+    ],
+  },
+  cursor: {
+    lead: 'Ask Cursor, in its agent, to draft a post about what you built. You approve it in Builtiz.',
+    limits: [
+      'Cursor reads the file in your home folder for every project. A file in one project counts for that project only.',
+      'Its cloud agents do not read the file in your home folder.',
+    ],
+    prompts: [
+      'Draft a launch post for the feature in this folder, for Bluesky and X.',
+      'Save a draft that sums up today\'s commits in three sentences.',
+      'Which of my drafts in Builtiz are not scheduled yet?',
+    ],
+    disconnect: 'Remove the builtiz lines from ~/.cursor/mcp.json.',
+    faq: [
+      { q: 'Should I add it for one project or all of them?', a: 'Add it in your home folder to have it everywhere, or in one project to keep it there.' },
+      { q: 'Does it work in cloud agents?', a: 'Only from a project file: cloud agents do not read the file in your home folder.' },
+      { q: 'Will Cursor post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in its chat.' },
+      { q: 'How does it sign in?', a: 'Cursor opens Builtiz in your browser the first time, where you choose what it may do.' },
+    ],
+  },
+  'vs-code': {
+    lead: 'Ask Copilot in VS Code to draft a post about your latest change. You approve it in Builtiz.',
+    limits: [
+      'Builtiz works with Copilot in VS Code. An organization can turn servers like it off for its members.',
+      'You can add it for you alone, or for one workspace.',
+    ],
+    prompts: [
+      'Draft a post about the issue we closed today, for Mastodon.',
+      'Save a draft announcing version 2.4 with the three biggest changes.',
+      'Schedule my draft about dark mode for Friday morning.',
+    ],
+    disconnect: 'In VS Code, find builtiz in your servers, open its "…" menu and press "Uninstall".',
+    faq: [
+      { q: 'Do I need Copilot?', a: 'Yes. Builtiz works with Copilot in VS Code.' },
+      { q: 'My organization blocks it. What now?', a: 'Ask whoever runs Copilot for your organization to allow it. Builtiz cannot change that setting.' },
+      { q: 'Does it post on its own?', a: 'No. It saves drafts for you to approve, and schedules only after your yes in the chat.' },
+      { q: 'Why does VS Code ask me to sign in?', a: 'Builtiz asks who you are, then you choose what VS Code may do. It happens once.' },
+    ],
+  },
+  antigravity: {
+    lead: 'Ask the agent in Antigravity to draft a post about the task it finished. You approve it in Builtiz.',
+    limits: [
+      'Antigravity connects to Builtiz over the web. You add it once in its settings file for servers.',
+      'You can add it for you alone, or in one workspace.',
+    ],
+    prompts: [
+      'Write a post about the feature we built today, for LinkedIn and Bluesky.',
+      'Save a draft listing what changed in this release.',
+      'Tell me which of my posts are scheduled for tomorrow.',
+    ],
+    disconnect: 'Open "Manage MCP Servers" and "View raw config" again, remove the builtiz lines and save.',
+    faq: [
+      { q: 'Where is the settings file?', a: 'Open the agent panel\'s "…" menu, then "MCP Servers", "Manage MCP Servers" and "View raw config".' },
+      { q: 'Does the agent post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in the chat.' },
+      { q: 'Can I use it in one workspace only?', a: 'Yes. Add it to the workspace file instead of the one in your home folder.' },
+      { q: 'What can it read in Builtiz?', a: 'Your drafts, your posts and your social accounts in Builtiz. Nothing from your networks themselves.' },
+    ],
+  },
+  chatgpt: {
+    lead: 'Ask ChatGPT, in a chat on the web, to draft a post about what you shipped. You approve it in Builtiz.',
+    limits: [
+      'Drafting and scheduling need ChatGPT Business, Enterprise or Edu. On Pro, ChatGPT can only read from Builtiz.',
+      'You add Builtiz in ChatGPT on the web. Its page says the phone apps cannot add one.',
+      'ChatGPT asks you to confirm before it writes anything, as well as Builtiz.',
+    ],
+    prompts: [
+      'Turn the notes I pasted into a post for LinkedIn, and save it as a draft in Builtiz.',
+      'Which of my Builtiz drafts have no time yet?',
+      'Draft two short versions of this launch post, one for X and one for Bluesky.',
+    ],
+    disconnect: 'In ChatGPT, open Plugins, choose Builtiz and remove it.',
+    faq: [
+      { q: 'Which ChatGPT plan do I need?', a: 'Business, Enterprise or Edu, to draft and schedule. Pro can read your Builtiz drafts and posts, but not write.' },
+      { q: 'Can I add it on my phone?', a: 'No. Add it in ChatGPT on the web. Its page says the phone apps cannot.' },
+      { q: 'Why does ChatGPT ask me to confirm?', a: 'ChatGPT asks before any action that writes. Builtiz asks again before anything posts.' },
+      { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. A listing in ChatGPT\'s directory comes later.' },
+    ],
+  },
+  'devin-desktop': {
+    lead: 'Ask Devin Desktop, the editor once called Windsurf, to draft a post about your work. You approve it in Builtiz.',
+    limits: [
+      'Devin Desktop is the new name for Windsurf. Your settings for servers carry over.',
+      'An admin can limit the servers a team may add to a list it chose.',
+    ],
+    prompts: [
+      'Draft a post about the change in this repository, for Mastodon and LinkedIn.',
+      'Save a draft that explains the new setting in two sentences.',
+      'Show me what I have scheduled on X this week.',
+    ],
+    disconnect: 'Remove the builtiz lines from ~/.config/devin/mcp_config.json.',
+    faq: [
+      { q: 'I use Windsurf. Is this the same?', a: 'Yes. Devin Desktop is the new name for Windsurf, from the same maker.' },
+      { q: 'Builtiz says "Needs authentication". What now?', a: 'Press "Authenticate" beside it in Customize, then "MCPs". Your browser opens Builtiz to sign in.' },
+      { q: 'My team cannot add it. Why?', a: 'An admin may allow only servers from a list. Ask them to add Builtiz to it.' },
+      { q: 'Will it post on its own?', a: 'No. It drafts for you to approve, and schedules only after your yes in the chat.' },
+    ],
+  },
+  'gemini-cli': {
+    lead: 'Ask Gemini CLI, in your terminal, to draft a post about the change you finished. You approve it in Builtiz.',
+    limits: [
+      'Gemini CLI is for paid and enterprise users only. Others now use Antigravity CLI.',
+      'You run one command to add Builtiz, and sign in once in your browser.',
+    ],
+    prompts: [
+      'Draft a post from the last five commits, for Bluesky.',
+      'Read CHANGELOG.md and save a draft for the newest release.',
+      'Which of my posts failed this week, and why?',
+    ],
+    disconnect: 'Remove builtiz from "mcpServers" in your Gemini CLI settings.json.',
+    faq: [
+      { q: 'Can I use it without paying Google?', a: 'No. Free and Google One users now get Antigravity CLI instead.' },
+      { q: 'How do I sign in again?', a: 'Type /mcp auth builtiz in Gemini CLI. Your browser opens Builtiz.' },
+      { q: 'Does it send my code to Builtiz?', a: 'No. Builtiz gets only the drafts it writes, never your files.' },
+      { q: 'Will it schedule without asking?', a: 'No. It schedules only after your yes in the chat, and you can undo it in Builtiz.' },
+    ],
+  },
+  zed: {
+    lead: 'Ask the agent in Zed to draft a post about what you built today. You approve it in Builtiz.',
+    limits: [
+      'Zed adds Builtiz as a remote server from its settings, with no file to edit.',
+      'Zed signs in to Builtiz in your browser the first time.',
+    ],
+    prompts: [
+      'Draft a post about the function we rewrote, for X.',
+      'Save a draft that announces the new keyboard shortcut.',
+      'Schedule my draft about the beta for next Monday morning.',
+    ],
+    disconnect: 'In Zed, open Settings, then AI, then MCP Servers, and remove Builtiz.',
+    faq: [
+      { q: 'Can I add it in settings.json instead?', a: 'Yes. Add builtiz under "context_servers" with its address as "url".' },
+      { q: 'Why does Zed ask me to sign in?', a: 'Builtiz asks who you are, then you choose what Zed may do. It happens once.' },
+      { q: 'Does it post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in the chat.' },
+      { q: 'What can it see in Builtiz?', a: 'Your drafts, your posts and your social accounts in Builtiz, while it is connected.' },
+    ],
+  },
+};

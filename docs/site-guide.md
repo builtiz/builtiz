@@ -156,24 +156,27 @@ Not built yet from the 2 Dec template: the demo set to that network (it needs a 
 
 **Purpose:** show a person how to connect Builtiz to the assistant they already use, what it can do there and what it cannot.
 
+**Built hidden 8 Dec 2026** for ten assistants (`app/(site)/site/assistants/[assistant]/page.tsx`): each page is drawn only while its assistant is shown, so today every address answers the site's not-found (`dynamicParams = false`).
+
 **Sections, in order:**
-1. `h1` ("Builtiz in Claude Code"), one sentence on what the person can ask for, the main button.
-2. A real capture of the assistant drafting a post with Builtiz (from a demo account: scripted for coding tools, a Claude.ai prompt for chat apps), with a caption naming it as a sample.
-3. Connect in {n} steps: the address to copy, the assistant's own labels quoted exactly.
-4. What it can do and what it cannot: drafts, schedules only after the person's yes in the chat, posts only to the accounts allowed for that assistant, at most 10 assistant posts a day (decided 2 Dec; drawn only once the connection is live).
-5. Prompts to try (3 to 5, written for this assistant).
-6. Limits of this assistant (plan needed, platform, what its host does not support).
-7. How to disconnect.
-8. Questions written for this assistant, "Will it post without asking me?" first, with "Last tested {date}".
-9. Networks it was tested with (links to the assistant x network pages).
+1. `h1` ("Builtiz in Claude Code"), one sentence on what the person can ask for, "Last tested {date}" and the day its steps were read from its maker's page. The main button is the bar's.
+2. Connect in {n} steps: the assistant's own labels quoted exactly and its commands as its maker writes them, each with Copy; Builtiz's address filled in from `NEXT_PUBLIC_MCP_URL`, else `APP_URL` with `/mcp`, at build.
+3. What it can do (`ASSISTANT_CAN`, the same for every assistant): reads, drafts to Approvals, schedules or posts only after the person's yes in the chat and only to allowed accounts, at most 10 assistant posts a day, Undo.
+4. Things to ask (3 to 5, written for this assistant).
+5. What it needs (plan, platform), as its maker states it.
+6. How to disconnect, in Builtiz and in the assistant.
+7. Questions, "Will it post without asking me?" first.
+8. Later: networks it was tested with (links to the assistant x network pages).
 
-**Data:** `lib/site-assistants.ts` (to build): `ASSISTANTS`, one entry per assistant with `id`, `name`, `state` (`shown`, `hidden`), `lastTested` (a date), `steps`, `limits`, `prompts`, `faq`, `capture`, `testedNetworks`. First six, decided 2 Dec: Claude (with Cowork), Claude Code, Codex, Cursor (its own site now names it differently; confirm the name on the day), VS Code, Antigravity. Next six: OpenClaw, Hermes, Perplexity Computer, the Gemini app (US), Devin Desktop, ChatGPT (after its directory approves). No page where it is not true today.
+Pictures: Register 7 Dec 8 keeps captures to Builtiz's own screens, so the 2 Dec capture of the assistant drafting is not made; whether a page shows one of Builtiz's own screens is asked of Chintan (8 Dec).
 
-**Components:** `PreviewCard`-sized capture, `Prose`, a copy-address piece (to build), `SiteFooter`.
+**Data:** `lib/site-assistants.ts`: `ASSISTANTS`, one entry per assistant with `id`, `name`, `lastTested` (a date, or null: UNTESTED), `step` (the one Settings shows, with Copy), `steps` and `source` (the maker's page and the day read). Showing one is one line: its `lastTested`. Settings > AI assistants asks "Which assistant do you use?" only once an assistant is shown, and offers that assistant's steps, the first with Copy (`pickerChoices`; Register 7 Dec 6); until then it keeps the address to paste. The rest of a page's words are in `lib/site-assistant-pages.ts` (`ASSISTANT_PAGES`), which Settings does not load. First six, decided 2 Dec: Claude (with Cowork), Claude Code, Codex, Cursor (its site said "Cursor is now Grok Build" on 8 Dec; the name is asked of Chintan), VS Code, Antigravity. Added by Chintan on 8 Dec: ChatGPT (a custom connector; drafting needs Business, Enterprise or Edu), Devin Desktop (Windsurf's new name), Gemini CLI (paid users only since 18 Jun 2026) and Zed. Later: OpenClaw, Hermes, Perplexity Computer, the Gemini app (US), and ChatGPT's directory listing. No page where it is not true today.
 
-**Search:** title "Builtiz in {assistant}: draft and schedule posts, Builtiz" (shortened to fit 60); WebPage, BreadcrumbList and HowTo-shaped steps in the HTML; links from the footer, the docs and its tested networks.
+**Components:** `CopyText` (`components/site/copy-text.tsx`), `SiteFooter`.
 
-**Tests (to build, `site-assistants.test.ts`):** a page is drawn only while `lastTested` is within 90 days (decided 2 Dec). The site is static, so the check runs at build: a scheduled rebuild once a day (a GitHub Actions schedule calling a Vercel deploy hook; a connected piece, approved with that pull request) hides a page whose test has lapsed. A hidden page's address answers the site's not-found (404), not a redirect, since it comes back once tested again; every shown assistant has steps, a capture, at least 3 prompts and 4 questions; the page overlap check below.
+**Search:** title "Builtiz in {assistant}: draft and schedule posts, Builtiz" (`assistantSeo`, a test holds it to 60); in the sitemap only while shown; links from `/assistants` and later the docs and its tested networks.
+
+**Tests (`site-assistants.test.ts`):** none shown today; the 90 days by the calendar; an untested assistant's step never reaches Settings; every step from its maker's page with a date read; every assistant has its page written (limits, 3 to 5 prompts, 4 questions) before it can be shown; no assistant page shares more than half its runs of 5 words with another assistant page or a network page. The daily rebuild that hides a lapsed test (a GitHub Actions schedule calling a Vercel deploy hook) is a connected piece, approved with the first shown assistant.
 
 ### Assistant x network (`/assistants/{assistant}/{network}`)
 

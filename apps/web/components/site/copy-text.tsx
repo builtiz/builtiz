@@ -1,0 +1,40 @@
+'use client';
+
+import { Check, Copy } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+
+/**
+ * A command, a few lines of settings or an address to copy, on a public page: the text is drawn by the server, so it
+ * can be read and selected without JavaScript; the button copies it once the code has loaded, and says so for 2 s.
+ */
+export function CopyText({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
+  const copy = async () => {
+    let worked = true;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      worked = false;
+    }
+    setCopied(worked ? 'yes' : 'no');
+    clearTimeout(timer.current ?? undefined);
+    timer.current = setTimeout(() => setCopied(null), worked ? 2000 : 4000);
+  };
+  return (
+    <div className="mt-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start">
+      <pre className="min-w-0 flex-1 rounded-lg bg-card px-3.5 py-3 font-mono text-body leading-6 whitespace-pre-wrap shadow-card [overflow-wrap:anywhere]">
+        <code>{text}</code>
+      </pre>
+      <Button type="button" variant="secondary" className="h-11 shrink-0 self-start" onClick={() => void copy()} aria-label={label}>
+        {copied === 'yes' ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
+        {copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied' : 'Copy'}
+      </Button>
+      <span role="status" className="sr-only">
+        {copied === 'yes' ? 'Copied.' : copied === 'no' ? 'Builtiz couldn\'t copy it. Select it and copy it.' : ''}
+      </span>
+    </div>
+  );
+}
