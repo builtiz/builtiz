@@ -16,6 +16,7 @@ import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-pos
 import { forgetSpentTokens, forgetUnallowedClients } from './assistants.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
+import { planHold } from './billing/plans.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
 
@@ -72,7 +73,8 @@ async function main(): Promise<void> {
   }
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
-  const deps: PublisherDeps = { db, network, queue, paused: () => paused };
+  const holdFor = planHold(networks.billing);
+  const deps: PublisherDeps = { db, network, queue, paused: () => paused, ...(holdFor ? { holdFor } : {}) };
   // Set once a stop begins: what the stop itself ends is not reported as an error.
   let stopping = false;
   const isStopping = () => stopping;

@@ -1,6 +1,7 @@
 import type { addressNetworkConnector } from '@builtiz/connectors/testing';
 import { connectors, NETWORKS, RULES, type Http, type Network } from '@builtiz/connectors';
 import { guardedHttp, resolveTxt } from './guarded-http.js';
+import { readBilling } from '../billing/plans.js';
 import { readTokenKeys } from './secrets.js';
 import type { Networks } from './social-accounts.js';
 
@@ -15,6 +16,7 @@ import type { Networks } from './social-accounts.js';
  * one live grant per person per app). Both set: X is offered.
  * X_POST_CAPS: "on" on the hosted copy, where Builtiz pays X: the link allowance and the daily cap apply. Unset on a
  * self-hosted copy, whose owner pays their own X app: no caps (decided 28 Nov 2026).
+ * BILLING, BILLING_ACCOUNTS: plans and their limits (`billing/plans.ts`). Off by default: no plan counts anything.
  * THREADS_APP_ID, THREADS_APP_SECRET: Builtiz's Meta app for Threads. Both set, and Threads built: offered.
  * Mastodon needs no values of ours: Builtiz registers itself on each server. Offered once it is built.
  * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL: tests and local demos only. A
@@ -85,6 +87,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
   // A network whose connector is not built yet is never offered, whatever the environment holds.
   const offered = NETWORKS.filter((network) => configured[network] && !all[network].notBuilt);
   return {
+    billing: readBilling(env),
     keys: readTokenKeys(env.TOKEN_KEYS),
     offered,
     connectors: all,

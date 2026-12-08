@@ -1,0 +1,172 @@
+import { PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
+import { xLinks } from '@builtiz/connectors';
+import { posts, type Database, type Post, type TxDatabase } from '@builtiz/db';
+import { and, eq, gte, inArray, isNotNull, lt, ne, notInArray, or, isNull, sql } from 'drizzle-orm';
+
+/**
+ * Plans and their limits in the engine (the billing slice, pull request 1; `docs/research/2026-12-08-billing`).
+ *
+ * BILLING: `off` (the default: a self-hosted copy, and the hosted copy until the launch gates pass), `sandbox` or
+ * `live`. Off, nothing here applies and every count is as it was before plans: no plan, no lock, no new refusal.
+ * BILLING_ACCOUNTS: with `sandbox`, the only accounts plans apply to, comma-separated account ids; everyone else
+ * keeps today's behaviour. Until the provider's subscriptions table exists (pull request 2), an id may carry its plan
+ * (`<id>=builder`); without one it is on Free. `live` reads plans from subscriptions only, so until then every
+ * account is on Free there, and an `=plan` is refused at start-up: an address can never grant a paid plan on live.
+ */
+export const BILLING_MODES = ['off', 'sandbox', 'live'] as const;
+export type BillingMode = (typeof BILLING_MODES)[number];
+
+type Reader = Database | TxDatabase;
+
+/** The plan an account is on now, with the limits in force. */
+export interface PlanInForce {
+  name: PlanName;
+  limits: Readonly<PlanLimits>;
+}
+
+export interface Billing {
+  mode: Exclude<BillingMode, 'off'>;
+  /** The plan in force for the account. Null: no plan counts this account (not in `BILLING_ACCOUNTS` on the sandbox). */
+  planOf(db: Reader, accountId: string): Promise<PlanInForce | null>;
+}
+
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * BILLING and BILLING_ACCOUNTS, read once at start-up. Undefined: billing is off. Throws a sentence for a value
+ * that is not one of the shapes above, so a typing slip never turns plans on or off quietly.
+ */
+export function readBilling(env: Record<string, string | undefined>): Billing | undefined {
+  const mode = (env.BILLING?.trim() || 'off').toLowerCase();
+  if (!(BILLING_MODES as readonly string[]).includes(mode)) throw new Error(`BILLING must be off, sandbox or live, not "${mode}".`);
+  if (mode === 'off') return undefined;
+  // X's monthly counts are asked of X's check before Schedule, which only the hosted copy turns on.
+  if (env.X_POST_CAPS?.trim() !== 'on') throw new Error('BILLING needs X_POST_CAPS=on: plans count X posts through its check before Schedule.');
+  const listed = new Map<string, PlanName>();
+  for (const entry of (env.BILLING_ACCOUNTS ?? '').split(',').map((part) => part.trim().toLowerCase()).filter(Boolean)) {
+    const [id = '', plan, ...rest] = entry.split('=');
+    if (!ACCOUNT_ID.test(id) || rest.length > 0) throw new Error(`BILLING_ACCOUNTS holds account ids, each optionally with "=builder" or "=pro", separated by commas. "${entry}" is not one.`);
+    if (plan !== undefined && !(PLAN_NAMES as readonly string[]).includes(plan)) throw new Error(`BILLING_ACCOUNTS: "${plan}" is not a plan. Use free, builder or pro.`);
+    if (plan !== undefined && mode === 'live') throw new Error('BILLING_ACCOUNTS cannot name a plan with BILLING=live: plans come from the payment provider there.');
+    listed.set(id, (plan as PlanName | undefined) ?? 'free');
+  }
+  if (mode === 'sandbox') {
+    return {
+      mode,
+      planOf: async (_db, accountId) => {
+        const name = listed.get(accountId);
+        return name ? { name, limits: PLANS[name] } : null;
+      },
+    };
+  }
+  return { mode: 'live', planOf: async () => ({ name: 'free', limits: PLANS.free }) };
+}
+
+/**
+ * The account's plan lock: every count of the plan's posts that can write (Schedule, a change to waiting posts, the
+ * claim of an X post) takes it, so two of them cannot both take the month's last post. Taken before any lock on one
+ * social account (`schedule-checks.ts`), and by the claim after the post's own row: always in that order.
+ */
+export async function lockPlan(tx: TxDatabase, accountId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`plan:${accountId}`}))`);
+}
+
+const monthOf = (at: Date) => {
+  const start = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1));
+  const next = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
+  return { start, next };
+};
+
+/** The first instant of the UTC month after `at`: when a month's count starts again. */
+export const nextMonth = (at: Date): Date => monthOf(at).next;
+
+/** A post that is on its way or went (never canceled or failed), and not held because the plan did not cover it. */
+const counted = and(notInArray(posts.status, ['canceled', 'failed']), or(ne(posts.status, 'on_hold'), isNull(posts.problem), ne(posts.problem, 'needs_plan')));
+
+/**
+ * The post being checked: its own draft on its own social account (Schedule again replaces that post), and the
+ * waiting post itself where one is checked again (`postId`: a move to another account leaves it where it was).
+ */
+const notThis = (except: { draftId: string; socialAccountId: string; postId?: string }) =>
+  and(or(ne(posts.draftId, except.draftId), ne(posts.socialAccountId, except.socialAccountId)), except.postId ? ne(posts.id, except.postId) : undefined);
+
+/**
+ * The plan's posts on X (`onX`) or on the other networks, of every social account of the person, from `since` to
+ * the end of that month, the post being checked left out. Walks `posts_account_publish_at_idx`.
+ */
+export async function planPostsSince(
+  tx: Reader,
+  accountId: string,
+  onX: boolean,
+  since: Date,
+  except: { draftId: string; socialAccountId: string; postId?: string },
+): Promise<Array<{ text: string; publishAt: Date }>> {
+  return tx
+    .select({ text: posts.text, publishAt: posts.publishAt })
+    .from(posts)
+    .where(
+      and(
+        eq(posts.accountId, accountId),
+        gte(posts.publishAt, since),
+        lt(posts.publishAt, nextMonth(since)),
+        isNotNull(posts.socialAccountId),
+        onX ? eq(posts.network, 'x') : and(ne(posts.network, 'x'), ne(posts.network, 'fake')),
+        counted,
+        notThis(except),
+      ),
+    );
+}
+
+/**
+ * Free's posts a month off X (8 Dec 2026, question 5: each post to each account, UTC month), before Schedule.
+ * `earlier`: the places of the same press already let through, which are not written yet. Undefined: the plan has no
+ * such limit, or the network is X (counted by X's check).
+ */
+export async function offXCount(
+  tx: Reader,
+  plan: PlanInForce,
+  input: { accountId: string; socialAccountId: string; draftId: string; publishAt: Date; earlier: number; postId?: string },
+): Promise<{ kind: 'fits'; used: number; of: number } | { kind: 'full'; until: Date } | undefined> {
+  const of = plan.limits.postsPerMonth;
+  if (of === null) return undefined;
+  const { start, next } = monthOf(input.publishAt);
+  const posted = await planPostsSince(tx, input.accountId, false, start, { draftId: input.draftId, socialAccountId: input.socialAccountId, ...(input.postId ? { postId: input.postId } : {}) });
+  const used = posted.length + input.earlier;
+  if (used >= of) return { kind: 'full', until: next };
+  return { kind: 'fits', used: used + 1, of };
+}
+
+/**
+ * At the claim of an X post (`publisher.ts`): whether the plan in force still covers it (8 Dec 2026, question 3).
+ * Counts X posts that went or are going this month, by their own time (posted, being posted, or being checked), the
+ * post itself left out, under the plan lock, so two claims at once cannot both take the last one. Posts scheduled
+ * later in the month are not counted: a smaller plan holds only the posts past its count, in their order. Answers
+ * `needs_plan` to hold the post, or undefined to go. Off X, or with no plan counting the account: undefined.
+ */
+export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: Post) => Promise<'needs_plan' | undefined>) | undefined {
+  if (!billing) return undefined;
+  return async (tx, post) => {
+    if (post.network !== 'x' || !post.socialAccountId) return undefined;
+    const plan = await billing.planOf(tx, post.accountId);
+    if (!plan) return undefined;
+    if (plan.limits.xPostsPerMonth === 0) return 'needs_plan';
+    await lockPlan(tx, post.accountId);
+    const { start, next } = monthOf(post.publishAt);
+    const went = await tx
+      .select({ text: posts.text })
+      .from(posts)
+      .where(
+        and(
+          eq(posts.accountId, post.accountId),
+          gte(posts.publishAt, start),
+          lt(posts.publishAt, next),
+          eq(posts.network, 'x'),
+          inArray(posts.status, ['posted', 'publishing', 'unconfirmed']),
+          ne(posts.id, post.id),
+        ),
+      );
+    if (went.length >= plan.limits.xPostsPerMonth) return 'needs_plan';
+    if (xLinks(post.text).length > 0 && went.filter((one) => xLinks(one.text).length > 0).length >= plan.limits.xLinkPostsPerMonth) return 'needs_plan';
+    return undefined;
+  };
+}

@@ -51,6 +51,10 @@ describe('connecting on the network\'s own page', () => {
     expect(readReturn(`?network=linkedin&connected=${ID}&again=2&held=1`)).toEqual({ kind: 'connected', network: 'linkedin', accountId: ID, scheduledAgain: 2, stillOnHold: 1 });
     expect(readReturn('?network=linkedin&problem=canceled')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'canceled' });
     expect(readReturn('?network=linkedin&problem=made_up')).toEqual({ kind: 'refused', network: 'linkedin', problem: 'other' });
+    // With billing on, the plan's two refusals come back from a network's page too.
+    expect(readReturn('?network=x&problem=needs_plan')).toEqual({ kind: 'refused', network: 'x', problem: 'needs_plan' });
+    expect(refusedBackWords('x', 'needs_plan')).toEqual({ words: 'X needs a plan. Nothing was connected.', tryAgain: false });
+    expect(refusedBackWords('linkedin', 'plan_accounts_used')).toEqual({ words: "Your plan's LinkedIn accounts are all connected. Nothing was connected. Disconnect one to connect another.", tryAgain: false });
     expect(readReturn('?connected=not-an-id')).toBeNull();
     expect(readReturn('?network=test&problem=canceled')).toBeNull();
     expect(readReturn('?post=1')).toBeNull();
