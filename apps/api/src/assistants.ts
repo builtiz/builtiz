@@ -265,10 +265,10 @@ export async function allowAssistant(
       .from(assistants)
       .where(and(eq(assistants.accountId, input.accountId), eq(assistants.clientId, input.client.clientId), isNull(assistants.disconnectedAt)))
       .for('update');
-    // Allowed to do more than before (posting, or a social account it could not use), or through another place: told
+    // Allowed to do more than before (posting, or posting to a social account it could not use), or through another place: told
     // to the person like a new connection.
     const before = live ? (await tx.select({ id: assistantSocialAccounts.socialAccountId }).from(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, live.id))).map((row) => row.id) : [];
-    const widened = Boolean(live) && ((input.canPost && !live!.canPost) || live!.address !== input.client.address || wanted.some((id) => !before.includes(id)));
+    const widened = Boolean(live) && ((input.canPost && !live!.canPost) || live!.address !== input.client.address || (input.canPost && wanted.some((id) => !before.includes(id))));
     let id: string;
     if (live) {
       id = live.id;

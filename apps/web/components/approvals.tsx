@@ -177,8 +177,8 @@ export function Approvals() {
   const undo = async (made: ReturnType<typeof postsMade>) => {
     const answer = await cancelMany(made.map((post) => post.id));
     if (answer.kind === 'ok') {
-      const { canceled, kept } = postsBack(made, answer.value);
-      say(undoneWords(canceled, kept), { tone: 'worked' });
+      const { canceled, kept, stillScheduled } = postsBack(made, answer.value);
+      say(undoneWords(canceled, kept, stillScheduled), { tone: 'worked' });
       // The link the keyboard may be on goes with the empty screen: the keyboard goes to the list's heading.
       if (allApprovedNow.current) window.setTimeout(() => heading.current?.focus(), 0);
       setAllApproved(false);

@@ -1,5 +1,5 @@
 import { reportDraftsApproved } from './analytics-events.js';
-import type { ApprovalDraft, Approvals, CanceledMany, ScheduledOne } from '@builtiz/contracts';
+import type { ApprovalDraft, Approvals, CanceledMany, Post, PostState, ScheduledOne } from '@builtiz/contracts';
 import { assistants, draftTexts, drafts, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
@@ -108,11 +108,11 @@ export async function scheduleMany(
       const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check);
       if (result.kind === 'created') {
         approved += 1;
-        results.push({ id: item.id, outcome: 'scheduled', posts: result.posts.filter((post) => result.written.includes(post.id)), leftOut: result.leftOut });
+        const mine = result.posts.filter((post) => result.written.includes(post.id));
+        const keepsOthers = result.posts.some((post) => !result.written.includes(post.id) && post.state !== 'failed');
+        results.push({ id: item.id, outcome: 'scheduled', posts: mine, leftOut: result.leftOut, keepsOthers });
       } else if (result.kind === 'existing') {
-        const waiting = result.posts.filter((post) => post.state === 'scheduled' || post.state === 'on_hold').map((post) => post.publishAt);
-        const publishAt = waiting.length > 0 ? waiting.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null;
-        results.push({ id: item.id, outcome: 'already', publishAt, leftOut: result.leftOut ?? [] });
+        results.push({ id: item.id, outcome: 'already', ...alreadyAs(result.posts, item.socialAccountIds), leftOut: result.leftOut ?? [] });
       } else {
         // Said on the Approvals screen, where the next step is on the row itself.
         const reason =
@@ -127,6 +127,23 @@ export async function scheduleMany(
     reportDraftsApproved(db, accountId, approved);
   }
   return results;
+}
+
+/**
+ * How a draft scheduled before the press stands on the accounts pressed: waiting (scheduled, with its earliest time),
+ * on hold, posting (or being checked) or posted. A waiting post is named first, as the one the person can still act on.
+ */
+function alreadyAs(live: readonly Post[], socialAccountIds: readonly string[]): { state: PostState; publishAt: string | null } {
+  const pressed = live.filter((post) => post.socialAccount !== null && socialAccountIds.includes(post.socialAccount.id));
+  const shown = pressed.length > 0 ? pressed : live;
+  const earliest = (state: PostState) => {
+    const times = shown.filter((post) => post.state === state).map((post) => post.publishAt);
+    return times.length > 0 ? times.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null;
+  };
+  for (const state of ['scheduled', 'on_hold', 'posting', 'checking', 'posted'] as const) {
+    if (shown.some((post) => post.state === state)) return { state, publishAt: state === 'scheduled' ? earliest(state) : null };
+  }
+  return { state: 'posted', publishAt: null };
 }
 
 /**

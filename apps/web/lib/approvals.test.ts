@@ -4,6 +4,7 @@ import { approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const Z = 'America/New_York';
+const NOW_ISO = '2026-12-05T17:00:00.000Z';
 const draft = (id: string, more: Partial<ApprovalDraft> = {}): ApprovalDraft => ({
   id,
   title: '',
@@ -71,7 +72,7 @@ describe('Approve all', () => {
     expect(resultWords([done], Z, NOW)).toBe('Scheduled 1 post.');
     expect(resultWords([done, done, refused], Z, NOW)).toBe('Scheduled 2 posts. 1 post needs you.');
     expect(resultWords([refused, refused], Z, NOW)).toBe('Nothing was scheduled. 2 posts need you.');
-    expect(postsMade([done, refused])).toEqual([{ id: 'p1', draftId: 'a' }]);
+    expect(postsMade([done, refused])).toEqual([{ id: 'p1', draftId: 'a', keepsOthers: false }]);
     expect(undoneWords(3, 0)).toBe('Moved 3 posts back. They wait here again.');
     expect(undoneWords(1, 1)).toBe('Moved 1 post back. 1 post was already posting or posted, so it was not moved.');
     expect(undoneWords(0, 2)).toBe('Nothing was moved back. 2 posts were already posting or posted, so they were not moved.');
@@ -80,25 +81,41 @@ describe('Approve all', () => {
     expect(resultWords([held, left], Z, NOW)).toBe('Scheduled 2 posts. 1 post is on hold until you reconnect its social account. This X account has no posts left for that day. Choose another day.');
   });
 
-  it('says a draft scheduled before the press (another tab, an assistant) as its own outcome, and keeps it out of the Undo', () => {
+  it('says a draft scheduled before the press (another tab, an assistant) as its post stands, and keeps it out of the Undo', () => {
     const post = (id: string) => ({ id, state: 'scheduled' }) as Post;
     const done: ScheduledOne = { id: 'a', outcome: 'scheduled', posts: [post('p1')], leftOut: [] };
-    const already: ScheduledOne = { id: 'b', outcome: 'already', publishAt: '2026-12-09T15:00:00.000Z', leftOut: [] };
-    const gone: ScheduledOne = { id: 'c', outcome: 'already', publishAt: null, leftOut: [] };
-    expect(resultWords([already], Z, NOW)).toBe('1 post was already scheduled for Wed, Dec 9, 10:00 AM, so nothing was changed.');
-    expect(resultWords([gone], Z, NOW)).toBe('1 post was already scheduled before, so nothing was changed.');
-    expect(resultWords([done, already, already], Z, NOW)).toBe('Scheduled 1 post. 2 posts were already scheduled, so nothing was changed for them. Open Scheduled to see when.');
-    expect(postsMade([done, already])).toEqual([{ id: 'p1', draftId: 'a' }]);
-    expect(postsMade([already])).toEqual([]);
+    const already = (state: Post['state'], publishAt: string | null = null): ScheduledOne => ({ id: 'b', outcome: 'already', state, publishAt, leftOut: [] });
+    expect(resultWords([already('scheduled', '2026-12-09T15:00:00.000Z')], Z, NOW)).toBe('1 post was already scheduled for Wed, Dec 9, 10:00 AM, so nothing was changed.');
+    // On hold: its time may have passed, so none is said.
+    expect(resultWords([already('on_hold')], Z, NOW)).toBe('1 post was already scheduled and is on hold until you reconnect its social account, so nothing was changed.');
+    expect(resultWords([already('posting')], Z, NOW)).toBe('1 post was already posting, so nothing was changed.');
+    expect(resultWords([already('checking')], Z, NOW)).toBe('1 post was already posting, so nothing was changed.');
+    expect(resultWords([already('posted')], Z, NOW)).toBe('1 post was already posted, so nothing was changed.');
+    expect(resultWords([done, already('posted'), already('scheduled', NOW_ISO)], Z, NOW)).toBe('Scheduled 1 post. 2 posts were already scheduled or posted, so nothing was changed for them. Open Scheduled to see them.');
+    expect(postsMade([done, already('scheduled')])).toEqual([{ id: 'p1', draftId: 'a', keepsOthers: false }]);
+    expect(postsMade([already('scheduled')])).toEqual([]);
   });
 
   it('counts the Undo as a person counts posts: one draft on two accounts is one post', () => {
     const made = [
-      { id: 'p1', draftId: 'a' },
-      { id: 'p2', draftId: 'a' },
-      { id: 'p3', draftId: 'b' },
+      { id: 'p1', draftId: 'a', keepsOthers: false },
+      { id: 'p2', draftId: 'a', keepsOthers: false },
+      { id: 'p3', draftId: 'b', keepsOthers: false },
     ];
-    expect(postsBack(made, { canceled: ['p1', 'p2', 'p3'], kept: [] })).toEqual({ canceled: 2, kept: 0 });
-    expect(postsBack(made, { canceled: ['p1', 'p3'], kept: [{ id: 'p2', reason: 'x' }] })).toEqual({ canceled: 1, kept: 1 });
+    expect(postsBack(made, { canceled: ['p1', 'p2', 'p3'], kept: [] })).toEqual({ canceled: 2, kept: 0, stillScheduled: 0 });
+    expect(postsBack(made, { canceled: ['p1', 'p3'], kept: [{ id: 'p2', reason: 'x' }] })).toEqual({ canceled: 1, kept: 1, stillScheduled: 0 });
+  });
+
+  it("says a post that keeps another's posts stays in Scheduled after the Undo, never that it waits here again", () => {
+    const made = [
+      { id: 'p1', draftId: 'a', keepsOthers: true },
+      { id: 'p2', draftId: 'b', keepsOthers: false },
+    ];
+    const back = postsBack(made, { canceled: ['p1', 'p2'], kept: [] });
+    expect(back).toEqual({ canceled: 1, kept: 0, stillScheduled: 1 });
+    expect(undoneWords(back.canceled, back.kept, back.stillScheduled)).toBe('Moved 1 post back. It waits here again. Moved 1 post back from the social accounts you approved. It stays in Scheduled on the ones it had before.');
+    expect(undoneWords(0, 1, 2)).toBe('Moved 2 posts back from the social accounts you approved. They stay in Scheduled on the ones they had before. 1 post was already posting or posted, so it was not moved.');
+    const { keepsOthers } = postsMade([{ id: 'a', outcome: 'scheduled', posts: [{ id: 'p1', state: 'scheduled' } as Post], leftOut: [], keepsOthers: true }])[0]!;
+    expect(keepsOthers).toBe(true);
   });
 });

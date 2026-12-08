@@ -154,7 +154,7 @@ export class PostsController {
     }
     const publishAt = input.now === true ? ('now' as const) : readTime(input.publishAt, nothing);
     const socialAccountIds = readSocialAccounts(input, nothing);
-    if (!UUID.test(id)) throw new NotFoundException("Builtiz couldn't find this draft. It may have been deleted.");
+    if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
     const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}) }, this.check);
     switch (result.kind) {
       case 'created':

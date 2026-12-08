@@ -833,14 +833,16 @@ export function isApprovals(value: unknown): value is Approvals {
 }
 
 /**
- * One draft's answer in Approve all. `scheduled`: this press wrote `posts`, and only those are its Undo's. `already`:
- * the draft was scheduled before this press (another tab, the person, or an assistant after their yes) and this
- * press wrote nothing; `publishAt` is its earliest waiting post's time, or null when none waits. `refused`: nothing
- * was written, with the sentence that says why.
+ * One draft's answer in Approve all. `scheduled`: this press wrote `posts`, and only those are its Undo's;
+ * `keepsOthers`: the draft also has live posts this press did not write (an assistant's, another tab's), so after an
+ * Undo it stays in Scheduled. `already`: the draft was scheduled before this press (another tab, the person, or an
+ * assistant after their yes) on the accounts pressed, and this press wrote nothing: `state` is how its post there
+ * stands, and `publishAt` its earliest waiting time (null when none waits). `refused`: nothing was written, with the
+ * sentence that says why.
  */
 export type ScheduledOne =
-  | { id: string; outcome: 'scheduled'; posts: Post[]; leftOut: ScheduleLeftOut[] }
-  | { id: string; outcome: 'already'; publishAt: string | null; leftOut: ScheduleLeftOut[] }
+  | { id: string; outcome: 'scheduled'; posts: Post[]; leftOut: ScheduleLeftOut[]; keepsOthers?: boolean }
+  | { id: string; outcome: 'already'; state: PostState; publishAt: string | null; leftOut: ScheduleLeftOut[] }
   | { id: string; outcome: 'refused'; reason: string };
 
 /** The answer to Approve all: one entry per draft sent, in the order sent. */
@@ -856,8 +858,8 @@ export function isScheduledMany(value: unknown): value is ScheduledMany {
       (one) =>
         isRecord(one) &&
         isText(one.id) &&
-        ((one.outcome === 'scheduled' && Array.isArray(one.posts) && one.posts.every(isPost) && Array.isArray(one.leftOut)) ||
-          (one.outcome === 'already' && (one.publishAt === null || isText(one.publishAt)) && Array.isArray(one.leftOut)) ||
+        ((one.outcome === 'scheduled' && Array.isArray(one.posts) && one.posts.every(isPost) && Array.isArray(one.leftOut) && (one.keepsOthers === undefined || typeof one.keepsOthers === 'boolean')) ||
+          (one.outcome === 'already' && isState(one.state) && (one.publishAt === null || isText(one.publishAt)) && Array.isArray(one.leftOut)) ||
           (one.outcome === 'refused' && isText(one.reason))),
     )
   );

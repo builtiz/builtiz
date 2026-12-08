@@ -386,36 +386,74 @@ describe('Approvals', () => {
     ]);
     const again = await ada.agent.post('/api/drafts/schedule-many').send({ items }).expect(200);
     // Pressed again: said as already scheduled, at the first press's time, and nothing in it is the second press's Undo.
-    expect(again.body.results[0]).toEqual({ id: one, outcome: 'already', publishAt: first.body.results[0].posts[0].publishAt, leftOut: [] });
+    expect(again.body.results[0]).toEqual({ id: one, outcome: 'already', state: 'scheduled', publishAt: first.body.results[0].posts[0].publishAt, leftOut: [] });
     expect(await handle.db.select().from(posts)).toHaveLength(1);
     // The scheduled draft leaves Approvals; the refused one stays.
     const waiting = await ada.agent.get('/api/approvals').expect(200);
     expect(waiting.body.drafts.map((draft: { id: string }) => draft.id)).toEqual([two]);
   });
 
-  it("an assistant's Schedule and Approve all at the same moment: one post, and the Undo holds only what this press wrote", async () => {
-    for (let round = 0; round < 5; round += 1) {
+  /** Waits until `n` connections wait on a lock: each call under test has reached the draft's row lock. */
+  async function untilWaiting(n: number): Promise<void> {
+    for (let i = 0; i < 200; i += 1) {
+      const { rows } = await handle.pool.query(`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`);
+      if (rows[0].n >= n) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`Fewer than ${n} connections waited on a lock.`);
+  }
+
+  it("an assistant's Schedule and Approve all at the same moment: one post, and the Undo holds only what this press wrote, in either order", async () => {
+    // The draft's row is held, both calls queue on it in a known order, then it is let go: each order runs once.
+    for (const first of ['approve', 'assistant'] as const) {
       await forgetEveryone(handle);
       const ada = await api.person();
-      const bluesky = await socialAccount(ada, `both${round}.test`);
+      const bluesky = await socialAccount(ada, `both-${first}.test`);
       const token = await connect(ada, { socialAccountIds: [bluesky] });
       const made = await tool(token, 'create_draft', { text: 'Both at once', socialAccountIds: [bluesky] });
       const id = made.data.draft.id as string;
-      const [approved, byAssistant] = await Promise.all([
-        ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200),
-        tool(token, 'schedule_post', { draftId: id, revision: 1, publishAt: inHours(7), socialAccountIds: [bluesky] }),
-      ]);
+      // `.then` sends it now: a request is only sent once something waits on it.
+      const approve = () => ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200).then((answer) => answer);
+      const byAssistant = () => tool(token, 'schedule_post', { draftId: id, revision: 1, publishAt: inHours(7), socialAccountIds: [bluesky] });
+      const holder = await handle.pool.connect();
+      let approved: Awaited<ReturnType<typeof approve>>;
+      let assistantAnswer: Awaited<ReturnType<typeof byAssistant>>;
+      try {
+        await holder.query('begin');
+        await holder.query('select id from drafts where id = $1 for update', [id]);
+        if (first === 'approve') {
+          const a = approve();
+          await untilWaiting(1);
+          const b = byAssistant();
+          await untilWaiting(2);
+          await holder.query('commit');
+          [approved, assistantAnswer] = await Promise.all([a, b]);
+        } else {
+          const b = byAssistant();
+          await untilWaiting(1);
+          const a = approve();
+          await untilWaiting(2);
+          await holder.query('commit');
+          [assistantAnswer, approved] = await Promise.all([b, a]);
+        }
+      } finally {
+        holder.release();
+      }
       const rows = await handle.db.select().from(posts).where(ne(posts.status, 'canceled'));
       expect(rows).toHaveLength(1);
       const result = approved.body.results[0];
-      if (result.outcome === 'scheduled') {
+      if (first === 'approve') {
+        // The assistant came second: told the draft is already scheduled, and writes nothing.
+        expect(assistantAnswer.isError).toBe(true);
+        expect(assistantAnswer.text).toMatch(/^This draft is already scheduled for /);
+        expect(result.outcome).toBe('scheduled');
         expect(result.posts.map((post: { id: string }) => post.id)).toEqual([rows[0]!.id]);
         expect(rows[0]!.assistantId).toBeNull();
       } else {
-        // The assistant's post came first: said with its own time, and never handed to this press's Undo.
-        expect(byAssistant.isError).toBe(false);
+        // The assistant's post came first: said with its own time and state, and never handed to this press's Undo.
+        expect(assistantAnswer.isError).toBe(false);
         expect(rows[0]!.assistantId).not.toBeNull();
-        expect(result).toEqual({ id, outcome: 'already', publishAt: rows[0]!.publishAt.toISOString(), leftOut: [] });
+        expect(result).toEqual({ id, outcome: 'already', state: 'scheduled', publishAt: rows[0]!.publishAt.toISOString(), leftOut: [] });
       }
     }
   });
@@ -429,7 +467,11 @@ describe('Approvals', () => {
     expect((await tool(token, 'schedule_post', { draftId: id, revision: 1, publishAt: inHours(7), socialAccountIds: [bluesky] })).isError).toBe(false);
     const [assistantPost] = await handle.db.select().from(posts);
     const approved = await ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200);
-    expect(approved.body.results).toEqual([{ id, outcome: 'already', publishAt: assistantPost!.publishAt.toISOString(), leftOut: [] }]);
+    expect(approved.body.results).toEqual([{ id, outcome: 'already', state: 'scheduled', publishAt: assistantPost!.publishAt.toISOString(), leftOut: [] }]);
+    // Once it posted, it is said as posted, with no time.
+    await handle.db.update(posts).set({ status: 'posted' }).where(eq(posts.id, assistantPost!.id));
+    const again = await ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200);
+    expect(again.body.results).toEqual([{ id, outcome: 'already', state: 'posted', publishAt: null, leftOut: [] }]);
     expect(await handle.db.select().from(posts)).toHaveLength(1);
   });
 
@@ -448,6 +490,8 @@ describe('Approvals', () => {
     expect(result.outcome).toBe('scheduled');
     const ids = result.posts.map((post: { id: string }) => post.id) as string[];
     expect(ids).toHaveLength(1);
+    // The draft keeps the assistant's post, so after the Undo it stays in Scheduled.
+    expect(result.keepsOthers).toBe(true);
     expect(ids).not.toContain(assistantPost!.id);
     await ada.agent.post('/api/posts/cancel-many').send({ ids }).expect(200);
     const [kept] = await handle.db.select().from(posts).where(eq(posts.id, assistantPost!.id));

@@ -41,6 +41,13 @@ const REDIRECT = 'http://127.0.0.1:33418/callback';
 /** An assistant's server: calls with no cookie and no `origin`. */
 const server = () => request(api.app.getHttpServer());
 
+/** Runs the migration that ends refresh tokens with no resource, from its file, as `pnpm db:migrate` would. */
+async function runOldRefreshMigration(): Promise<void> {
+  const folder = fileURLToPath(new URL('../../../packages/db/migrations/', import.meta.url));
+  const file = readdirSync(folder).find((name) => name.endsWith('_old_assistant_refresh.sql'))!;
+  await handle.pool.query(readFileSync(`${folder}${file}`, 'utf8'));
+}
+
 function pkce(): { verifier: string; challenge: string } {
   const verifier = randomBytes(32).toString('base64url');
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
@@ -509,7 +516,25 @@ describe('tokens for something else', () => {
     await callMcp(bare.body.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_social_accounts', arguments: {} } }).expect(401);
   });
 
-  it('the old-refresh migration revokes a refresh token with no resource: its renewal is refused, a new sign-in works, other tokens renew', async () => {
+  it('the old-refresh migration leaves the same person and app\'s good token renewing after the old one is refused', async () => {
+    const ada = await api.person();
+    const old = await connect(ada);
+    const [oldRow] = await handle.db.select({ id: authOauthRefreshTokens.id }).from(authOauthRefreshTokens);
+    // The same app signs in again after #91: the yes stands, so the code comes straight back, with a token naming the MCP server.
+    const { verifier, challenge } = pkce();
+    const query = new URLSearchParams({ response_type: 'code', client_id: old.clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'new', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const code = new URL(opened.headers.location as string, api.config.appUrl).searchParams.get('code')!;
+    const good = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: old.clientId, resource: TEST_MCP_URL }).expect(200);
+    await handle.db.update(authOauthRefreshTokens).set({ resources: null }).where(eq(authOauthRefreshTokens.id, oldRow!.id));
+    await runOldRefreshMigration();
+    await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: old.refreshToken!, client_id: old.clientId }).expect(400);
+    // The refused old token sets off nothing: the library's reuse check would delete every token of this person and app.
+    const renewed = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: good.body.refresh_token, client_id: old.clientId, resource: TEST_MCP_URL }).expect(200);
+    await callMcp(renewed.body.access_token).expect(200);
+  });
+
+  it('the old-refresh migration ends a refresh token with no resource: its renewal is refused, a new sign-in works, other tokens renew', async () => {
     const ada = await api.person();
     const old = await connect(ada);
     const bea = await api.person();
@@ -517,10 +542,7 @@ describe('tokens for something else', () => {
     // A sign-in from before 8 Dec: neither the refresh token nor the yes it rests on names the MCP server.
     await handle.db.update(authOauthRefreshTokens).set({ resources: null }).where(eq(authOauthRefreshTokens.clientId, old.clientId));
     await handle.db.update(authOauthConsents).set({ resources: null }).where(eq(authOauthConsents.clientId, old.clientId));
-    const folder = fileURLToPath(new URL('../../../packages/db/migrations/', import.meta.url));
-    const file = readdirSync(folder).find((name) => name.endsWith('_old_assistant_refresh.sql'))!;
-    const migration = readFileSync(`${folder}${file}`, 'utf8');
-    await handle.pool.query(migration);
+    await runOldRefreshMigration();
     const refused = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: old.refreshToken!, client_id: old.clientId }).expect(400);
     expect(refused.body.error).toBe('invalid_grant');
     // A token that names the MCP server is left as it was.
@@ -697,17 +719,20 @@ describe('emails', () => {
     const mails = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant was connected to Builtiz');
     await waitFor(async () => (mails().length === 1 ? true : undefined), 2000);
     // The host asks for the permission screen again (`prompt=consent`), and the person changes their choice there.
-    const allowAgain = async (socialAccountIds: string[]) => {
+    const allowAgain = async (socialAccountIds: string[], canPost = true) => {
       const query = new URLSearchParams({ response_type: 'code', client_id: first.clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL, prompt: 'consent' });
       const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
       const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds }).expect(200);
+      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost, socialAccountIds }).expect(200);
     };
     await allowAgain([bluesky]);
     await waitFor(async () => (mails().length === 2 ? true : undefined), 2000);
     // The same choice again, or fewer: nothing more to tell.
     await allowAgain([bluesky]);
     await allowAgain([]);
+    // "Drafts only" with an account it did not have: it may not post there, so nothing is wider.
+    const linkedin = await socialAccount(ada, 'ada.linkedin');
+    await allowAgain([linkedin], false);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(mails()).toHaveLength(2);
   });

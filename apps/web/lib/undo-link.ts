@@ -47,6 +47,8 @@ export function undoWords(result: UndoResult): { title: string; words: string; t
   const accounts = (n: number) => (n === 1 ? '1 social account' : `${n} social accounts`);
   const started = kept > 0 ? `On ${accounts(kept)} it had already started, so Builtiz could not stop it there.` : '';
   const stillChecking = checking > 0 ? `On ${accounts(checking)} Builtiz is still checking whether it posted, so it was not moved.` : '';
+  // Where a post is still being checked, where it posted is not known yet.
+  const seeIt = checking > 0 ? 'Open Builtiz to see what happened.' : 'Open Builtiz to see where it posted.';
   switch (outcome) {
     case 'undone':
       // Nothing left to move: already moved back, or changed in Builtiz since.
@@ -55,13 +57,13 @@ export function undoWords(result: UndoResult): { title: string; words: string; t
     case 'partly':
       return {
         title: 'Partly stopped',
-        words: [`Builtiz stopped this post on ${accounts(moved)}.`, started, stillChecking, 'Open Builtiz to see where it posted.'].filter(Boolean).join(' '),
+        words: [`Builtiz stopped this post on ${accounts(moved)}.`, started, stillChecking, seeIt].filter(Boolean).join(' '),
       };
     case 'too_late':
       if (kept === 0 && checking > 0) {
-        return { title: 'Not stopped yet', words: 'Builtiz is still checking whether this post was posted, so nothing was moved back. Open Builtiz in 15 minutes to see it.' };
+        return { title: 'Still checking', words: 'Builtiz is still checking whether this post was posted, so nothing was moved back. Open Builtiz in 15 minutes to see what happened.' };
       }
-      return { title: 'Too late to stop it', words: ['Builtiz had already started posting it. Nothing was moved back.', stillChecking, 'Open Builtiz to see where it posted.'].filter(Boolean).join(' ') };
+      return { title: 'Too late to stop it', words: ['Builtiz had already started posting it. Nothing was moved back.', stillChecking, seeIt].filter(Boolean).join(' ') };
     case 'used':
       return { title: 'This link was already used', words: 'If you pressed Undo before, Builtiz got it. Open Builtiz to check the post.' };
     case 'ended':
