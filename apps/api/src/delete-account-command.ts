@@ -1,7 +1,8 @@
 import { deleterFromEnv } from '@builtiz/analytics';
 import { createDb } from '@builtiz/db';
 import { requireEnv } from './config.js';
-import { codeOf, deleteAccount, deleteAgain, deleteAnalytics, type AnalyticsDeletion, type Removed } from './delete-account.js';
+import { BILLING_SETTINGS, codeOf, deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, type AnalyticsDeletion, type Removed } from './delete-account.js';
+import { loadBillingProvider } from './billing/paddle.js';
 import { loadNetworks } from './networks/networks.js';
 
 /**
@@ -80,12 +81,16 @@ try {
     if (result.kind === 'off') process.exitCode = 1;
   } else if (again) {
     const networks = await loadNetworks(process.env);
-    const tally = await deleteAgain(db, networks, { confirm, analytics });
+    const billing = loadBillingProvider(process.env, networks.billing?.mode)?.provider;
+    const tally = await deleteAgain(db, networks, { confirm, analytics, billing });
     console.log(
-      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.noTokenKeys}. Refused (PostHog keys missing): ${tally.noAnalyticsKeys}. Refused (other): ${tally.refused}. Failed: ${tally.failed}.`,
+      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.noTokenKeys}. Refused (PostHog keys missing): ${tally.noAnalyticsKeys}. Plan not ended at the provider: ${tally.planNotEnded}. Refused (other): ${tally.refused}. Failed: ${tally.failed}.`,
     );
+    if (tally.planNotEnded > 0) {
+      console.log(`[delete-account] An account that pays for a plan is deleted only once its plan is ended at Paddle: run this on the API's host (or with ${BILLING_SETTINGS()} set here as there), or cancel the subscription in Paddle's dashboard, then run it again.`);
+    }
     if (!confirm && tally.found > 0) console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete them.');
-    if (tally.noTokenKeys > 0 || tally.noAnalyticsKeys > 0 || tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
+    if (tally.noTokenKeys > 0 || tally.noAnalyticsKeys > 0 || tally.planNotEnded > 0 || tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
     else if (tally.busy > 0) process.exitCode = 2;
     if (confirm && tally.deleted > 0) {
       console.log('[delete-account] Now asking PostHog to delete what the accounts sent since the backup.');
@@ -93,7 +98,9 @@ try {
     }
   } else {
     const networks = await loadNetworks(process.env);
-    const report = await deleteAccount(db, networks, email!, { confirm, analytics });
+    // BILLING on: the account's plan is ended at the provider before anything is deleted (PADDLE_API_KEY needed here).
+    const billing = loadBillingProvider(process.env, networks.billing?.mode)?.provider;
+    const report = await deleteAccount(db, networks, email!, { confirm, analytics, billing });
     if (report.kind === 'busy') {
       console.log('[delete-account] A post of this account is being sent, or another change holds its rows. Nothing was deleted. Run this again in 1 minute.');
       process.exitCode = 2;
@@ -105,6 +112,9 @@ try {
       process.exitCode = 1;
     } else if (report.kind === 'no_keys') {
       console.log('[delete-account] This account has network sign-ins, and TOKEN_KEYS is not set here, so they could not be ended. Nothing was deleted. Run it where TOKEN_KEYS is set (the API host).');
+      process.exitCode = 1;
+    } else if (report.kind === 'plan_not_ended') {
+      console.log(planNotEnded(report));
       process.exitCode = 1;
     } else if (report.kind === 'no_analytics_keys') {
       // Checked above already; kept so a direct caller is refused the same way.

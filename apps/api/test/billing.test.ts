@@ -4,7 +4,7 @@ import { connectStarts, drafts, inTransaction, posts, publishAttempts, socialAcc
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { lockPlan, planHold, readBilling, SUBSCRIPTIONS_READY } from '../src/billing/plans.js';
+import { CHECKOUT_READY, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
 import { placeChecker } from '../src/networks/schedule-checks.js';
 import { updateDraftPosts } from '../src/posts.js';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -40,20 +40,10 @@ describe('BILLING and BILLING_ACCOUNTS at start-up', () => {
     expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${ID}=pro` })).toThrow('cannot name a plan with BILLING=live');
   });
 
-  it('refuses live until the payment provider\'s subscriptions exist, so no paying person is put on Free', () => {
-    expect(SUBSCRIPTIONS_READY).toBe(false);
-    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on' })).toThrow('BILLING=live needs the payment provider');
-    expect(() => readBilling({ BILLING: 'LIVE', X_POST_CAPS: 'on', BILLING_ACCOUNTS: ID })).toThrow('BILLING=live needs the payment provider');
-  });
-
-  it('on the sandbox, plans apply only to the listed accounts, on Free unless one names its plan', async () => {
-    const other = '00000000-0000-4000-8000-000000000002';
-    const third = '00000000-0000-4000-8000-000000000003';
-    const billing = readBilling({ BILLING: 'Sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: ` ${ID} , ${other.toUpperCase()}=Builder,,` })!;
-    const db = undefined as never;
-    expect(await billing.planOf(db, ID)).toEqual({ name: 'free', limits: PLANS.free });
-    expect(await billing.planOf(db, other)).toEqual({ name: 'builder', limits: PLANS.builder });
-    expect(await billing.planOf(db, third)).toBeNull();
+  it('refuses live until checkout exists, so no paying person is put on Free', () => {
+    expect(CHECKOUT_READY).toBe(false);
+    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on' })).toThrow('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
+    expect(() => readBilling({ BILLING: 'LIVE', X_POST_CAPS: 'on', BILLING_ACCOUNTS: ID })).toThrow('BILLING=live needs checkout');
   });
 
   it('PLANS holds the 2 Dec numbers', () => {
@@ -99,6 +89,16 @@ describe('plans through the API and the worker', () => {
     await stand.close();
     await queue.stop();
     await handle.pool.end();
+  });
+
+  it('on the sandbox, plans apply only to the listed accounts, on Free unless one names its plan', async () => {
+    const other = '00000000-0000-4000-8000-000000000002';
+    const third = '00000000-0000-4000-8000-000000000003';
+    const billing = readBilling({ BILLING: 'Sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: ` ${ID} , ${other.toUpperCase()}=Builder,,` })!;
+    const db = handle.db;
+    expect(await billing.planOf(db, ID)).toEqual({ name: 'free', limits: PLANS.free });
+    expect(await billing.planOf(db, other)).toEqual({ name: 'builder', limits: PLANS.builder });
+    expect(await billing.planOf(db, third)).toBeNull();
   });
 
   /** Puts accounts on plans, as BILLING=sandbox with BILLING_ACCOUNTS would; the claim asks the plan too. */

@@ -1,4 +1,5 @@
 import type { SwitchDeps } from '../src/analytics-switch.js';
+import type { WebhookDeps } from '../src/billing/webhook.js';
 import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, draftTexts, drafts, posts, runMigrations, type DbHandle, type NewPost, type Post } from '@builtiz/db';
 import { installQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
@@ -119,7 +120,7 @@ export async function forgetEveryone(handle: DbHandle): Promise<void> {
 export async function testApp(
   handle: DbHandle,
   queue: Queue,
-  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number }; analytics?: SwitchDeps } = {},
+  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number }; analytics?: SwitchDeps; billingWebhook?: WebhookDeps } = {},
 ): Promise<TestApp> {
   const config: SignInConfig = {
     appUrl: TEST_APP_URL,
@@ -133,7 +134,7 @@ export async function testApp(
   };
   const mailer = memoryMailer();
   const signIn = createSignIn({ db: handle.db, config, mailer, log: () => undefined });
-  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.analytics ? { analytics: options.analytics } : {}) });
+  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}) });
   await app.init();
   let people = 0;
 

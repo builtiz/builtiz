@@ -13,6 +13,7 @@ import type { Networks } from './networks/social-accounts.js';
 import { PostsController } from './posts.controller.js';
 import { hasProxySecret, NOT_THROUGH_THE_APP, ProxySecretGuard } from './proxy-secret.js';
 import { readBody } from './request-body.js';
+import { PADDLE_WEBHOOK_PATH, paddleWebhook, type WebhookDeps } from './billing/webhook.js';
 import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
 import { createMcpRoutes } from './mcp-server.js';
@@ -47,6 +48,8 @@ export interface AppDeps {
   analytics?: SwitchDeps;
   /** Tests: smaller limits on calls to the MCP server. */
   mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number };
+  /** The payment provider's webhook (BILLING on). Undefined: its address answers 404. */
+  billingWebhook?: WebhookDeps;
 }
 
 @Module({})
@@ -88,6 +91,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     posting: { queue: deps.queue, mailer: deps.mailer, check: placeChecker(deps.networks) },
     ...(deps.mcpLimits ? { limits: deps.mcpLimits } : {}),
   });
+  const paddleRoute = paddleWebhook(deps.billingWebhook);
   const secrets = deps.proxySecrets ?? [];
   const appUrl = deps.signInConfig.appUrl;
   const refuse = (response: Response, status: number, message: string) => {
@@ -98,6 +102,9 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     // A header a caller sent is overwritten, so the limits on guessing cannot be dodged by making addresses up.
     // Behind the proxy, a call with no address named is counted by the connection's address as well.
     if (secrets.length === 0 || !request.headers[CLIENT_ADDRESS_HEADER]) request.headers[CLIENT_ADDRESS_HEADER] = request.socket.remoteAddress ?? '';
+    // The payment provider calls the API's own address with no proxy secret and no person: its signature, over the
+    // raw body, is checked by the route itself (billing/webhook.ts). Before the body reader, which would rewrite it.
+    if (request.path === PADDLE_WEBHOOK_PATH) return paddleRoute(request, response);
     if (!request.path.startsWith('/api/')) {
       // The MCP server and the descriptions assistants read before signing in (mcp-server.ts). Behind the proxy, like the rest.
       if (secrets.length > 0 && !hasProxySecret(secrets, request.headers)) return refuse(response, 403, NOT_THROUGH_THE_APP);

@@ -1,6 +1,6 @@
 import { PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
 import { xLinks } from '@builtiz/connectors';
-import { posts, type Database, type Post, type TxDatabase } from '@builtiz/db';
+import { posts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, lt, ne, not, notInArray, or, isNull, sql } from 'drizzle-orm';
 import { nothingCanStillPost } from '../late-success.js';
 
@@ -10,19 +10,19 @@ import { nothingCanStillPost } from '../late-success.js';
  * BILLING: `off` (the default: a self-hosted copy, and the hosted copy until the launch gates pass), `sandbox` or
  * `live`. Off, nothing here applies and every count is as it was before plans: no plan, no lock, no new refusal.
  * BILLING_ACCOUNTS: with `sandbox`, the only accounts plans apply to, comma-separated account ids; everyone else
- * keeps today's behaviour. Until the provider's subscriptions table exists (pull request 2), an id may carry its plan
- * (`<id>=builder`); without one it is on Free. `live` reads plans from subscriptions only, so it is refused at start-up
- * until they exist (`SUBSCRIPTIONS_READY`), and an `=plan` is refused with it: an address can never grant a paid plan
- * on live.
+ * keeps today's behaviour. The plan is the account's subscription in that world (`subscriptions`), else Free. On the
+ * sandbox only, until checkout exists (pull request 4), an id may name the plan it has without one (`<id>=builder`).
+ * `live` reads subscriptions only, and an `=plan` is refused at start-up: an address never grants a paid plan there.
+ * `live` itself is refused at start-up until checkout exists (`CHECKOUT_READY`).
  */
 export const BILLING_MODES = ['off', 'sandbox', 'live'] as const;
 export type BillingMode = (typeof BILLING_MODES)[number];
 
 /**
- * Whether plans can be read from the payment provider's subscriptions. False until billing pull request 2 adds them
- * and flips this: `live` would otherwise put every paying person on Free.
+ * Whether checkout exists (billing pull request 4). Until then `live` is refused at start-up: on live the job binds a
+ * new subscription to an account only through a checkout Builtiz's server made, so every paying person would be on Free.
  */
-export const SUBSCRIPTIONS_READY = false;
+export const CHECKOUT_READY = false;
 
 type Reader = Database | TxDatabase;
 
@@ -36,6 +36,8 @@ export interface Billing {
   mode: Exclude<BillingMode, 'off'>;
   /** The plan in force for the account. Null: no plan counts this account (not in `BILLING_ACCOUNTS` on the sandbox). */
   planOf(db: Reader, accountId: string): Promise<PlanInForce | null>;
+  /** The only accounts plans apply to (the sandbox's `BILLING_ACCOUNTS`); null on live, where they apply to everyone. */
+  accounts: readonly string[] | null;
 }
 
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -58,17 +60,55 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
     if (plan !== undefined && mode === 'live') throw new Error('BILLING_ACCOUNTS cannot name a plan with BILLING=live: plans come from the payment provider there.');
     listed.set(id, (plan as PlanName | undefined) ?? 'free');
   }
-  if (mode === 'live' && !SUBSCRIPTIONS_READY) throw new Error('BILLING=live needs the payment provider\'s subscriptions, which are not built yet. Use off or sandbox.');
-  if (mode === 'sandbox') {
-    return {
-      mode,
-      planOf: async (_db, accountId) => {
-        const name = listed.get(accountId);
-        return name ? { name, limits: PLANS[name] } : null;
-      },
-    };
-  }
-  return { mode: 'live', planOf: async () => ({ name: 'free', limits: PLANS.free }) };
+  if (mode === 'live' && !CHECKOUT_READY) throw new Error('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
+  return billingFor(mode as 'sandbox' | 'live', listed);
+}
+
+/**
+ * The plans of one world, from settings already checked. Start-up goes through `readBilling`; tests reach `live`
+ * here while `readBilling` refuses it.
+ */
+export function billingFor(world: 'sandbox' | 'live', listed: ReadonlyMap<string, PlanName> = new Map()): Billing {
+  return {
+    mode: world,
+    accounts: world === 'sandbox' ? [...listed.keys()] : null,
+    planOf: async (db, accountId) => {
+      // The sandbox counts only the listed accounts; everyone else keeps today's behaviour.
+      if (world === 'sandbox' && !listed.has(accountId)) return null;
+      const paid = await paidPlanOf(db, accountId, world);
+      if (paid !== 'none') return paid;
+      // On the sandbox only, a listed account that never had a subscription may name its plan until checkout exists
+      // (pull request 4). Once it has one, the subscription alone says: a cancel or a refund falls to Free.
+      const name = world === 'sandbox' ? (listed.get(accountId) ?? 'free') : 'free';
+      return { name, limits: PLANS[name] };
+    },
+  };
+}
+
+/** How long a failed payment keeps the whole plan (8 Dec 2026, question 4): then X waits; the other networks keep it. */
+export const PAST_DUE_GRACE_DAYS = 7;
+
+/**
+ * The plan a subscription pays for in this world: `active` (a scheduled cancel stays active until its date) or
+ * `past_due`, never `paused` or `canceled`. Past the grace of a failed payment, judged by the database's clock, the
+ * plan has no X until the payment goes through. A sandbox row grants nothing on live, nor the reverse.
+ */
+async function paidPlanOf(db: Reader, accountId: string, world: 'sandbox' | 'live'): Promise<PlanInForce | 'none'> {
+  const [row] = await db
+    .select({
+      plan: subscriptions.plan,
+      status: subscriptions.status,
+      graceOver: sql<boolean>`${subscriptions.status} = 'past_due' and ${subscriptions.pastDueSince} is not null and ${subscriptions.pastDueSince} + make_interval(days => ${PAST_DUE_GRACE_DAYS}) <= now()`,
+    })
+    .from(subscriptions)
+    .where(and(eq(subscriptions.accountId, accountId), eq(subscriptions.providerEnv, world)))
+    // A plan that is paid for first, else any row (the account had a subscription: Free now).
+    .orderBy(sql`case when ${subscriptions.status} in ('active', 'past_due') then 0 else 1 end`)
+    .limit(1);
+  if (!row) return 'none';
+  if (row.status !== 'active' && row.status !== 'past_due') return { name: 'free', limits: PLANS.free };
+  const limits = PLANS[row.plan];
+  return { name: row.plan, limits: row.graceOver ? { ...limits, xPostsPerMonth: 0, xLinkPostsPerMonth: 0 } : limits };
 }
 
 /**
@@ -85,6 +125,8 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
  * - The claim of an X post: the post's row, then the plan.
  * - A reconnect of a disconnected account (`planRefusesConnect`): the social account's row, its posts on hold and to
  *   check (the rows `saveConnection` writes), then the plan.
+ * - The billing job's settle (`settlePlanPosts`): the plan, then the posts' rows without waiting, so it is the side
+ *   that yields: a row someone holds ends its try at once, and it is tried again.
  * A path that took the plan's lock and then waited for a row another path holds while waiting for the plan would
  * deadlock: each crossing found has a test that forces it (`apps/api/test/billing.test.ts`).
  */
@@ -202,4 +244,28 @@ export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: 
     if (xLinks(post.text).length > 0 && went.filter((one) => xLinks(one.text).length > 0).length >= plan.limits.xLinkPostsPerMonth) return 'needs_plan';
     return undefined;
   };
+}
+
+/**
+ * Accounts past a failed payment's 7 days that still have X posts waiting ahead (not yet held): the worker's sweep
+ * settles each (`settlePlanPosts`), so they are held ahead of their time. Not a window of time: a worker that was down
+ * when the 7 days ended catches up at its next sweep, and an account already settled is not listed again. On the
+ * sandbox, only the accounts plans apply to: the settle changes nothing for the others, which would be listed forever.
+ */
+export async function graceEndedWithPostsWaiting(db: Reader, billing: Pick<Billing, 'mode' | 'accounts'>): Promise<string[]> {
+  const world = billing.mode;
+  if (billing.accounts && billing.accounts.length === 0) return [];
+  const rows = await db
+    .select({ accountId: subscriptions.accountId })
+    .from(subscriptions)
+    .where(
+      and(
+        eq(subscriptions.providerEnv, world),
+        billing.accounts ? inArray(subscriptions.accountId, [...billing.accounts]) : undefined,
+        eq(subscriptions.status, 'past_due'),
+        sql`${subscriptions.pastDueSince} + make_interval(days => ${PAST_DUE_GRACE_DAYS}) <= now()`,
+        sql`exists (select 1 from posts p where p.account_id = subscriptions.account_id and p.network = 'x' and p.status = 'scheduled' and p.publish_at > now())`,
+      ),
+    );
+  return rows.map((row) => row.accountId);
 }
