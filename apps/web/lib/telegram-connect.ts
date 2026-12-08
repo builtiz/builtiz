@@ -39,11 +39,11 @@ export const TELEGRAM_WORDS = {
   chatsLabel: 'Channel or group',
   chatLabel: 'Channel or group',
   chatExample: '@my_channel',
-  chatHint: 'Its @name, or its t.me address.',
-  typeInstead: 'Type its @name instead',
+  chatHint: "Its @name or t.me address. For a private channel, its number: open it in Telegram Web and copy the number after # in the address. If it starts with a minus but not -100, put 100 after the minus.",
+  typeInstead: 'Type its @name or number instead',
   chooseInstead: 'Choose from the list',
-  noneFound: 'Builtiz found no channel or group for this bot. Telegram lists only the ones it joined in the last day.',
-  noneFoundNext: 'Add the bot again, or type the @name below.',
+  noneFound: 'Builtiz found no channel or group for this bot. Telegram shows only what happened in the last day.',
+  noneFoundNext: 'Post a message in your channel, or add the bot again, then press Find my channels. Or type its @name or number below.',
   checking: 'Checking with Telegram…',
   connect: 'Connect',
   reconnect: 'Reconnect',
@@ -72,6 +72,15 @@ export function chatLine(chat: Pick<TelegramChat, 'username' | 'kind'>): string 
 /** A listed chat as the API reads it: a public one by its @name, a private one by its id. */
 export function chatToSend(chat: Pick<TelegramChat, 'id' | 'username'>): string {
   return chat.username ? `@${chat.username}` : chat.id;
+}
+
+/**
+ * Whether the form shows the typing box after Find answered: only when it found nothing. A list found opens on the
+ * list, even when the person was typing before (an earlier Find found none, or they chose to type), since choosing is
+ * one press. What they typed is kept for "Type its @name or number instead".
+ */
+export function typesAfterFind(found: number): boolean {
+  return found === 0;
 }
 
 /** The chat chosen first: the only one found, else none, so the person picks. */
@@ -168,7 +177,7 @@ export function telegramProblemWords(problem: TelegramProblem, step: TelegramSte
     case 'no_chat':
       return 'Choose a channel or group, or type its @name.';
     case 'chat_shape':
-      return 'That is not a channel or group name. Type its @name, like @my_channel.';
+      return "That is not a channel or group Builtiz can read. Type its @name, like @my_channel, or a private channel's number, like -1001234567890.";
     case 'invite_link':
       return 'An invite link does not name a channel. Press Find my channels to choose a private one.';
     case 'chat_not_found':
@@ -176,7 +185,7 @@ export function telegramProblemWords(problem: TelegramProblem, step: TelegramSte
     case 'bot_cannot_post':
       return `Your bot can't post in ${it}. Make the bot an admin there, with "Post messages" on.`;
     case 'bot_in_use':
-      return "Another app reads this bot's updates, so Builtiz can't list its channels. Type its @name instead.";
+      return "Another app reads this bot's updates, so Builtiz can't list its channels. Type its @name or number instead.";
     case 'account_cannot_post': {
       const words = cannotPostWords('telegram');
       return `${words.what} ${words.next}`;

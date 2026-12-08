@@ -13,7 +13,9 @@ import {
   opensTyping,
   readChat,
   telegramFieldOf,
+  TELEGRAM_WORDS,
   telegramProblemWords,
+  typesAfterFind,
   type TelegramProblem,
 } from './telegram-connect';
 
@@ -72,6 +74,17 @@ describe('a typed channel or group', () => {
   });
 
   it('is refused when empty, of another shape, or an invite link', () => {
+    // The end of a Telegram Web address, with its #, or the whole address: Web A, Web K, the older Web Z.
+    expect(readChat('#-1001234567890')).toEqual({ ok: true, chat: '-1001234567890' });
+    expect(readChat('https://web.telegram.org/a/#-1001234567890')).toEqual({ ok: true, chat: '-1001234567890' });
+    expect(readChat('web.telegram.org/k/#-1001234567890')).toEqual({ ok: true, chat: '-1001234567890' });
+    expect(readChat('https://web.telegram.org/z/#-1001234567890')).toEqual({ ok: true, chat: '-1001234567890' });
+    // Web K's number without the 100 is kept as typed: a small group's number looks the same, so nothing is guessed.
+    expect(readChat('https://web.telegram.org/k/#-1234567890')).toEqual({ ok: true, chat: '-1234567890' });
+    expect(readChat('#-4012345678')).toEqual({ ok: true, chat: '-4012345678' });
+    // Anything else after the # is not a chat.
+    expect(readChat('https://web.telegram.org/a/#@my_channel')).toEqual({ ok: false, problem: 'chat_shape' });
+    expect(readChat('#abc')).toEqual({ ok: false, problem: 'chat_shape' });
     expect(readChat('  ')).toEqual({ ok: false, problem: 'no_chat' });
     expect(readChat('my channel')).toEqual({
       ok: false,
@@ -115,6 +128,23 @@ describe('a listed chat', () => {
   it('says its @name or Private, and channel or group', () => {
     expect(chatLine(pub)).toBe('@paperkite_news · Channel');
     expect(chatLine(priv)).toBe('Private · Group');
+  });
+
+  it('opens on the list after a Find that found some, even when the person was typing before, and on typing after none', () => {
+    expect(typesAfterFind(1)).toBe(false);
+    expect(typesAfterFind(3)).toBe(false);
+    expect(typesAfterFind(0)).toBe(true);
+  });
+
+  it("says a private channel's number works, as the reader takes it", () => {
+    expect(TELEGRAM_WORDS.chatHint).toContain('-100');
+    expect(readChat('-1001234567890')).toEqual({ ok: true, chat: '-1001234567890' });
+    expect(TELEGRAM_WORDS.noneFoundNext).toContain('Post a message in your channel, or add the bot again');
+    expect(TELEGRAM_WORDS.noneFoundNext).toContain('type its @name or number below');
+    expect(TELEGRAM_WORDS.chatHint).toContain('copy the number after #');
+    expect(TELEGRAM_WORDS.typeInstead).toBe('Type its @name or number instead');
+    // A shape Builtiz can't read says the number works too: a private channel has no @name.
+    expect(telegramProblemWords('chat_shape', 'connect')).toContain("a private channel's number, like -1001234567890");
   });
 
   it('is chosen for the person only when it is the one found', () => {

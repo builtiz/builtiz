@@ -230,6 +230,47 @@ describe('Telegram against a stand-in', () => {
     ]);
   });
 
+  it('lists a channel from a post in it, so a bot added more than a day ago is found, and connect still checks its rights', async () => {
+    const hidden = stand.addChat({ type: 'channel', title: 'Hidden', username: null });
+    stand.addAdmin(bot, hidden);
+    // A day passes: Telegram no longer holds the updates that said the bot was added.
+    stand.forgetUpdates(bot);
+    expect(await connector.findChats!(bot.token, base)).toEqual([]);
+    stand.addChannelPost(bot, hidden, 'hello');
+    stand.addChannelPost(bot, hidden, 'again');
+    expect(await connector.findChats!(bot.token, base)).toEqual([{ id: String(hidden.id), title: 'Hidden', username: null, kind: 'channel' }]);
+    expect((await connector.connect!({ handle: String(hidden.id), password: bot.token }, base)).account).toMatchObject({ networkAccountId: String(hidden.id), name: 'Hidden', handle: '' });
+    // Listed from a post, but "Post messages" was turned off since: connect refuses, as it always has.
+    const quiet = stand.addChat({ type: 'channel', title: 'Quiet', username: null });
+    stand.addAdmin(bot, quiet, { canPost: false });
+    stand.forgetUpdates(bot);
+    stand.addChannelPost(bot, quiet, 'hi');
+    expect((await connector.findChats!(bot.token, base)).map((chat) => chat.title)).toEqual(['Quiet']);
+    expect(await refused(String(quiet.id), bot.token)).toBe('bot_cannot_post');
+  });
+
+  it('a change to the bot in a channel decides it over a post there: a bot removed stays unlisted', async () => {
+    const gone = stand.addChat({ type: 'channel', title: 'Gone', username: 'gone_channel' });
+    stand.addAdmin(bot, gone);
+    stand.addChannelPost(bot, gone, 'before');
+    stand.remove(bot, gone);
+    expect((await connector.findChats!(bot.token, base)).map((chat) => chat.title)).toEqual(['Builtiz news']);
+    // Telegram sends no posts to a removed bot, but a post read after the change still does not bring it back.
+    const scripted: Http = {
+      request: async () =>
+        answer(200, {
+          ok: true,
+          result: [
+            { update_id: 1, my_chat_member: { chat: { id: -1007, type: 'channel', title: 'Left' }, new_chat_member: { status: 'left' } } },
+            { update_id: 2, channel_post: { chat: { id: -1007, type: 'channel', title: 'Left' }, text: 'x' } },
+            { update_id: 3, edited_channel_post: { chat: { id: -1008, type: 'channel', title: 'Edited', username: 'edited_x' }, text: 'y' } },
+            { update_id: 4, message: { chat: { id: -1009, type: 'supergroup', title: 'Group' }, text: 'z' } },
+          ],
+        }),
+    };
+    expect(await connector.findChats!(bot.token, { ...base, http: scripted })).toEqual([{ id: '-1008', title: 'Edited', username: 'edited_x', kind: 'channel' }]);
+  });
+
   it('cannot list the chats of a bot whose updates go to a webhook, or a token Telegram does not know', async () => {
     stand.setWebhook(bot);
     await expect(connector.findChats!(bot.token, base)).rejects.toMatchObject({ problem: 'bot_in_use' });

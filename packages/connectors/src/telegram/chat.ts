@@ -17,6 +17,13 @@ export const CHAT_ID = /^-?\d{1,20}$/;
 const CHANNEL_OR_SUPERGROUP_ID = /^-100\d{10,}$/;
 /** A t.me address, with or without https:// and www., and a slash at the end. */
 const T_ME = /^(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.me\/(.+?)\/?$/i;
+/**
+ * A chat's address in Telegram Web (web.telegram.org/a/, /k/ or the older /z/): the chat's number after `#`. Web A
+ * shows the id the Bot API reads (-100… for a channel); Web K shows a channel's number without the 100. Its number is
+ * kept as written: Web K's "-123…" names a small group the same way, so the 100 is never added here (the hint says
+ * when to add it).
+ */
+const TELEGRAM_WEB = /^(?:https?:\/\/)?web\.telegram\.org\/[a-z]\/?#(-?\d{1,20})\/?$/i;
 
 export function looksLikeBotToken(typed: string): boolean {
   return BOT_TOKEN.test(typed.trim());
@@ -32,11 +39,16 @@ export type ChatShapeProblem = 'no_chat' | 'invite_link' | 'chat_shape';
 
 /**
  * A typed channel or group as the Bot API reads it: `@name`, `name`, a t.me address (with or without https://, a
- * slash at the end, or a post's address, which names its chat first) or a chat's id.
+ * slash at the end, or a post's address, which names its chat first), a chat's id (with or without the `#` before it
+ * in a Telegram Web address) or a whole Telegram Web address.
  */
 export function readChat(typed: string): { ok: true; chat: string } | { ok: false; problem: ChatShapeProblem } {
   let value = typed.trim();
   if (value === '') return { ok: false, problem: 'no_chat' };
+  const web = TELEGRAM_WEB.exec(value);
+  if (web) return { ok: true, chat: web[1]! };
+  // The end of a Telegram Web address, copied with its `#`.
+  if (/^#-?\d{1,20}$/.test(value)) return { ok: true, chat: value.slice(1) };
   const link = T_ME.exec(value);
   if (link) {
     value = link[1]!;
