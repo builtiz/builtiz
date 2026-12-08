@@ -20,11 +20,11 @@ import type { Networks } from './social-accounts.js';
  * THREADS_APP_ID, THREADS_APP_SECRET: Builtiz's Meta app for Threads. Both set, and Threads built: offered.
  * DISCORD_POSTING_CLIENT_ID, DISCORD_POSTING_CLIENT_SECRET: Builtiz's Discord application, whose page makes a webhook
  * in the channel a person picks. Both set, and DISCORD_OFFERED "on": Discord is offered. With the two values but
- * DISCORD_OFFERED off (the default until its live check passes, as Telegram's), Connect is not offered, while a
+ * DISCORD_OFFERED off (the default in code; the hosted copy has it on since its live check passed, 8 Dec 2026), Connect is not offered, while a
  * Discord channel already connected keeps posting and can still be reconnected (`reconnectable`).
  * Mastodon needs no values of ours: Builtiz registers itself on each server. Offered once it is built.
  * TELEGRAM_OFFERED: "on" offers Telegram (each person brings their own bot, so it needs no app values of ours). Off
- * by default until its live check passes (decided 8 Dec 2026): Connect is not offered, while a Telegram account
+ * by default in code (decided 8 Dec 2026; the hosted copy has it on since its live check passed): off, Connect is not offered, while a Telegram account
  * already connected keeps posting and can still be reconnected.
  * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL: tests and local demos only. A
  * stand-in server to call in place of the network; any also lets calls reach this machine. Refused in production.
