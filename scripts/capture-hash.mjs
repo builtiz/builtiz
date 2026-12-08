@@ -13,3 +13,8 @@ export function sourcesHash(capture, shared, root = '') {
   }
   return hash.digest('hex');
 }
+
+/** The hash of one file's bytes: the picture a `.json` was written for. */
+export function fileHash(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
