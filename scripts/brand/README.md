@@ -9,7 +9,8 @@ signal orange (#FF4F00), and the icon, a white "b" on an ink square with an oran
 | `apps/web/public/brand/icon.svg`, `apps/web/app/icon.svg` | The icon, also the browser tab's icon. Readable at 16 px: the dot and the "b" stay apart |
 | `apps/web/app/apple-icon.png` | The icon at 180 px, for a phone's home screen |
 | `scripts/brand/link-preview.html` | The template of the link preview, 1200 x 630 |
-| `apps/web/public/brand/link-preview.png` | The link preview, rendered from the template; every public page names it (`lib/site-seo.ts`) |
+| `apps/web/public/brand/link-preview.png` | The link preview, rendered from the template; every public page names it (`lib/site-seo.ts`, whose alt text names the live networks) |
+| `apps/web/public/brand/link-preview.json` | The networks the picture names. A test fails when they are not the live networks: render the picture again, then update the list |
 
 To render the link preview again, with Chromium and Playwright (pre-installed in a cloud session):
 
