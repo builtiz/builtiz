@@ -26,8 +26,8 @@ export type CheckPlace = (
     postId?: string;
     /**
      * A change to a waiting post that adds nothing to the plan's counts (new words, or a new time in the same UTC
-     * month): the plan's own limits do not refuse it (8 Dec 2026, question 3: a smaller plan bites at publish and for
-     * new posts). X's daily cap still does.
+     * month): the plan's counts of posts do not refuse it (8 Dec 2026, question 3: a smaller plan bites at publish and
+     * for new posts). X's daily cap and its posts with links still do (new words may add a link).
      */
     keeps?: boolean;
   },
@@ -39,8 +39,9 @@ const READ_MAX = 2000;
 export function placeChecker(networks: Networks): CheckPlace {
   return async (tx, input) => {
     const answer = await checkWithPlan(networks, tx, input);
-    // A change that adds nothing is never refused by the plan's own limits; X's claim counts it again at its time.
-    const byPlan = answer.kind === 'left_out' && (answer.problem === 'needs_plan' || answer.problem === 'plan_used' || answer.problem === 'allowance_used');
+    // A change that adds nothing is never refused by the plan's own counts of posts; X's claim counts it again at its
+    // time. Posts with links are still counted: new words may add a link the post did not have.
+    const byPlan = answer.kind === 'left_out' && (answer.problem === 'needs_plan' || answer.problem === 'plan_used');
     if (input.keeps && byPlan && networks.billing && (await networks.billing.planOf(tx, input.place.accountId))) return { kind: 'fits' };
     return answer;
   };

@@ -579,6 +579,16 @@ describe('plans through the API and the worker', () => {
     // Same month: an X post and the 21st Bluesky post both move; the plan bites at publish and for new posts.
     expect((await maya.agent.patch(`/api/posts/${onX}`).send({ publishAt: ahead(1, 12).toISOString() })).status).toBe(200);
     expect((await maya.agent.patch(`/api/posts/${onSky}`).send({ publishAt: ahead(1, 12).toISOString() })).status).toBe(200);
+    // New words that add a link, on Builder's 25 of 25 with links: still counted.
+    onPlans([[maya, 'builder']]);
+    await seed(maya, x, 'x', 25, ahead(1, 11), { text: (i) => `link ${i} https://builtiz.com`, stepMs: 3_600_000 });
+    const [dX] = await handle.db.select().from(drafts).where(eq(drafts.id, madeX.id));
+    expect((await maya.agent.patch(`/api/drafts/${madeX.id}`).send({ title: '', text: 'now with https://builtiz.com', revision: dX!.revision })).status).toBe(200);
+    const [dX2] = await handle.db.select().from(drafts).where(eq(drafts.id, madeX.id));
+    const linked = await maya.agent.post(`/api/posts/${onX}/update`).send({ revision: dX2!.revision });
+    expect(linked.status, JSON.stringify(linked.body)).toBe(400);
+    expect(JSON.stringify(linked.body)).toContain('posts with links');
+    onPlans([[maya, 'free']]);
     // Into another month that is full: refused.
     await seed(maya, sky, 'bluesky', 15, ahead(2, 10), { status: 'scheduled', stepMs: 60_000 });
     const refused = await maya.agent.patch(`/api/posts/${onSky}`).send({ publishAt: ahead(2, 12).toISOString() });
