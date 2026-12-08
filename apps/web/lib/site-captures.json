@@ -1,5 +1,5 @@
 {
-  "about": "Screens of the app shown on the public pages, retaken on sample data by `pnpm --filter @builtiz/e2e captures` (apps/e2e/tests/captures.capture.ts). Each picture has a `.json` beside it with a hash of its `sources` and of `sharedSources` (the look every screen shares). `pnpm check:captures` (in CI) fails when a source file changed and its picture was not retaken. `lib/site-captures.test.ts` fails when a file that draws a picture (a component it reaches, or a file of lib a component imports) is not listed here, save the ones it leaves out with a reason.",
+  "about": "Screens of the app shown on the public pages, retaken on sample data by `pnpm --filter @builtiz/e2e captures` (apps/e2e/tests/captures.capture.ts). Each picture has a `.json` beside it with a hash of its `sources` and of `sharedSources` (the look every screen shares). `pnpm check:captures` (in CI) fails when a source file changed and its picture was not retaken. `lib/site-captures.test.ts` fails when a file that draws a picture (a component or a file of lib the listed files reach through their imports, or the networks' rules) is not listed here, save the ones it leaves out with a reason.",
   "sharedSources": [
     "apps/web/app/globals.css",
     "apps/web/app/(app)/layout.tsx",
@@ -21,7 +21,13 @@
     "apps/web/components/side-menu.tsx",
     "apps/web/components/account-menu.tsx",
     "apps/web/components/ui/dropdown-menu.tsx",
-    "apps/web/components/wordmark.tsx"
+    "apps/web/components/wordmark.tsx",
+    "apps/web/lib/cn-tables.generated.ts",
+    "packages/connectors/src/rules.ts",
+    "packages/connectors/src/telegram/rules.ts",
+    "packages/connectors/src/threads/rules.ts",
+    "packages/connectors/src/x/count.ts",
+    "packages/connectors/src/x/endings.ts"
   ],
   "captures": [
     {
@@ -34,7 +40,14 @@
         "packages/connectors/src/bluesky/rules.ts",
         "apps/web/lib/connect-form.ts",
         "apps/web/lib/time-zone.ts",
-        "apps/e2e/tests/captures.capture.ts"
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts"
       ]
     },
     {
@@ -47,7 +60,15 @@
         "packages/connectors/src/mastodon/rules.ts",
         "apps/web/lib/connect-form.ts",
         "apps/web/lib/network-sign-in.ts",
-        "apps/e2e/tests/captures.capture.ts"
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/social-accounts.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/x/rules.ts"
       ]
     },
     {
@@ -67,7 +88,13 @@
         "apps/web/lib/connect-form.ts",
         "apps/web/lib/social-accounts.ts",
         "apps/web/lib/time-zone.ts",
-        "apps/api/src/social-accounts.controller.ts"
+        "apps/api/src/social-accounts.controller.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts"
       ]
     },
     {
@@ -87,7 +114,13 @@
         "apps/web/lib/connect-form.ts",
         "apps/web/lib/social-accounts.ts",
         "apps/web/lib/time-zone.ts",
-        "apps/api/src/social-accounts.controller.ts"
+        "apps/api/src/social-accounts.controller.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts"
       ]
     },
     {
@@ -128,7 +161,18 @@
         "apps/api/src/posts.ts",
         "apps/api/src/posts.controller.ts",
         "apps/api/src/drafts.ts",
-        "apps/api/src/drafts.controller.ts"
+        "apps/api/src/drafts.controller.ts",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/post-rows.ts",
+        "apps/web/lib/refused.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts"
       ]
     },
     {
@@ -169,7 +213,18 @@
         "apps/api/src/posts.ts",
         "apps/api/src/posts.controller.ts",
         "apps/api/src/drafts.ts",
-        "apps/api/src/drafts.controller.ts"
+        "apps/api/src/drafts.controller.ts",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/network-words.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/post-rows.ts",
+        "apps/web/lib/refused.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts"
       ]
     },
     {
@@ -187,7 +242,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     },
     {
@@ -205,7 +269,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     },
     {
@@ -223,7 +296,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     },
     {
@@ -241,7 +323,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     },
     {
@@ -259,7 +350,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     },
     {
@@ -277,7 +377,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     },
     {
@@ -295,7 +404,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     },
     {
@@ -313,7 +431,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     },
     {
@@ -331,7 +458,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     },
     {
@@ -349,7 +485,16 @@
         "apps/e2e/tests/captures.capture.ts",
         "apps/web/lib/time-zone.ts",
         "apps/api/src/approvals.ts",
-        "apps/api/src/approvals.controller.ts"
+        "apps/api/src/approvals.controller.ts",
+        "apps/web/lib/assistants.ts",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/refused.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts",
+        "scripts/site-demo-seed.sql"
       ]
     }
   ]

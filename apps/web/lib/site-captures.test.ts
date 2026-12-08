@@ -62,15 +62,23 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/lib/last-place.ts': 'remembers the last screen for the menu\'s next visit',
   'apps/web/lib/use-last-place.ts': 'remembers the last screen for the menu\'s next visit',
   'apps/web/lib/legal-links.ts': 'links inside the account menu, closed in the pictures',
+  'apps/web/lib/site-pages.ts': 'pages linked from the account menu, closed in the pictures',
+  'apps/web/lib/posts-api.ts': 'fetches posts',
+  'apps/web/lib/current-account.ts': 'reads who is signed in',
+  'apps/web/lib/proxy-rules.ts': 'how calls pass through the app\'s own address',
 };
 
 const root = join(__dirname, '..', '..', '..');
 
-/** The local file an import names, or null for a package. */
+/** The workspace packages whose code draws: the networks' rules (names, limits, counts), read from their sources. */
+const PACKAGES: Record<string, string> = { '@builtiz/connectors/rules': 'packages/connectors/src/rules.ts' };
+
+/** The local file an import names, or null for an outside package. */
 function resolveImport(from: string, spec: string): string | null {
   let base: string;
   if (spec.startsWith('@/')) base = join(root, 'apps/web', spec.slice(2));
-  else if (spec.startsWith('.')) base = join(dirname(join(root, from)), spec);
+  else if (spec.startsWith('.')) base = join(dirname(join(root, from)), spec.replace(/\.js$/, ''));
+  else if (PACKAGES[spec]) return PACKAGES[spec];
   else return null;
   for (const ending of ['.ts', '.tsx', '/index.ts', '/index.tsx', '']) {
     const path = base + ending;
@@ -90,7 +98,7 @@ function importsOf(file: string): string[] {
 }
 
 const isComponent = (path: string) => /^apps\/web\/(components|app)\/.+\.tsx?$/.test(path) && !path.endsWith('.test.ts');
-const isLib = (path: string) => /^apps\/web\/lib\/.+\.tsx?$/.test(path) && !path.endsWith('.test.ts');
+const isLib = (path: string) => /^(apps\/web\/lib|packages\/connectors\/src)\/.+\.tsx?$/.test(path) && !path.endsWith('.test.ts');
 
 /** The drawing files a capture's own files reach, listed or not. */
 function drawnBy(sources: readonly string[], shared: readonly string[]): string[] {
@@ -98,19 +106,19 @@ function drawnBy(sources: readonly string[], shared: readonly string[]): string[
   // From the capture's own files and the shared ones: the app's layout draws the menu around every screen.
   const start = [...new Set([...shared, ...sources])].filter(isComponent);
   const seen = new Set<string>(start);
-  const libs = new Set<string>();
   const todo = [...start];
   while (todo.length > 0) {
     const file = todo.pop()!;
     if (NOT_DRAWN[file]) continue;
     for (const found of importsOf(file)) {
-      if (isComponent(found) && !seen.has(found)) {
+      // Components and lib files alike are followed through all they import, up to a file left out below.
+      if ((isComponent(found) || isLib(found)) && !seen.has(found)) {
         seen.add(found);
         todo.push(found);
-      } else if (isLib(found)) libs.add(found);
+      }
     }
   }
-  return [...seen, ...libs].filter((path) => !listed.has(path) && !NOT_DRAWN[path]).sort();
+  return [...seen].filter((path) => !listed.has(path) && !NOT_DRAWN[path]).sort();
 }
 
 const captures = captureList.captures as { id: string; sources: string[] }[];
@@ -136,6 +144,12 @@ describe('site-captures.json: the files that draw each picture', () => {
     for (const capture of calendar) for (const file of ['apps/api/src/posts.ts', 'apps/api/src/posts.controller.ts', 'apps/api/src/drafts.ts']) expect(capture.sources, capture.id).toContain(file);
     for (const capture of captures.filter((one) => one.id.startsWith('approvals-'))) for (const file of ['apps/api/src/approvals.ts', 'apps/api/src/approvals.controller.ts']) expect(capture.sources, capture.id).toContain(file);
     for (const capture of captures.filter((one) => /^connect-(linkedin|x)$/.test(one.id))) expect(capture.sources, capture.id).toContain('apps/api/src/social-accounts.controller.ts');
+  });
+
+  it('lists the seed of the sample week for every picture taken on it, and the assistant\'s seed for its pictures', () => {
+    const all = captureList.captures as { id: string; sources: string[]; assistant?: string }[];
+    for (const capture of all.filter((one) => one.id.startsWith('calendar-') || one.assistant)) expect(capture.sources, capture.id).toContain('scripts/site-demo-seed.sql');
+    for (const capture of all.filter((one) => one.assistant)) expect(capture.sources, capture.id).toContain('scripts/site-assistant-seed.sql');
   });
 
   it('leaves out only files that exist, and lists each source once', () => {

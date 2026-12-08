@@ -76,7 +76,7 @@ function ask(database: string, sql: string): string {
 async function approvals(page: Page, name: string): Promise<Shot> {
   seedSampleWeek();
   const database = runDatabase();
-  if (ask(database, "select count(*) from assistants where id = '33333333-3333-4333-8333-333333333333'") === '0') {
+  if (!assistantIn(database)) {
     execFileSync('psql', ['-X', database, '-q', '-v', `acc=${ask(database, 'select id from accounts order by created_at limit 1')}`, '-f', `${root}scripts/site-assistant-seed.sql`]);
   }
   // The name goes in as a psql variable, quoted by psql itself (`:'name'`), which works only on standard input.
@@ -134,8 +134,12 @@ test.use({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
 
 type Capture = (typeof list.captures)[number];
 
-// Two groups, in this order, so no picture depends on the order of the list: the connect forms and rows first, on an
-// account with no social account, each checking the sample week is not there yet; then the pictures on the sample week.
+// Three groups, in this order, each refusing a database the group before it would not have left, so no picture
+// depends on the order of the list: the connect forms and rows on an account with no social account; the Calendar on
+// the sample week, before any assistant is there; then Approvals, with the sample assistant's draft.
+const ASSISTANT = '33333333-3333-4333-8333-333333333333';
+const assistantIn = (database: string) => ask(database, `select count(*) from assistants where id = '${ASSISTANT}'`) !== '0';
+
 test.describe('before the sample week', () => {
   for (const capture of list.captures.filter((one) => !onSampleWeek(one))) take(capture, () => {
     if (sampleWeekIn(runDatabase())) throw new Error(`"${capture.id}" shows an account with no social account, and the sample week is already seeded: run the captures from a fresh database (pnpm --filter @builtiz/e2e captures).`);
@@ -144,7 +148,14 @@ test.describe('before the sample week', () => {
 
 test.describe('on the sample week', () => {
   test.beforeAll(() => seedSampleWeek());
-  for (const capture of list.captures.filter(onSampleWeek)) take(capture, () => {});
+  for (const capture of list.captures.filter((one) => onSampleWeek(one) && !one.assistant)) take(capture, () => {
+    if (assistantIn(runDatabase())) throw new Error(`"${capture.id}" shows the sample week with no assistant, and the sample assistant is already seeded: run the captures from a fresh database (pnpm --filter @builtiz/e2e captures).`);
+  });
+});
+
+test.describe('with the sample assistant', () => {
+  test.beforeAll(() => seedSampleWeek());
+  for (const capture of list.captures.filter((one) => Boolean(one.assistant))) take(capture, () => {});
 });
 
 function take(capture: Capture, guard: () => void): void {
