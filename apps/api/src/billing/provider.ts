@@ -68,7 +68,17 @@ export interface WebhookEnvelope {
   eventType: string;
   occurredAt: Date;
   event: ProviderEvent;
+  /**
+   * Sent by the provider's simulator (sandbox only): its data is a sample, or whatever the person typed there. The job
+   * reads the provider for it, as for any event, and never changes a subscription because of it.
+   */
+  simulated: boolean;
 }
+
+/** Why a signed body is not an event Builtiz can read: said in the log, never with the body. */
+export type EnvelopeProblem = 'not JSON' | 'bad id' | 'no type' | 'no date';
+
+export type ReadEnvelope = { ok: true; envelope: WebhookEnvelope } | { ok: false; why: EnvelopeProblem };
 
 /** Why the provider could not be asked, or refused. `not_found` and `refused` are final; `retry` is tried again. */
 export class ProviderError extends Error {
@@ -87,8 +97,8 @@ export class ProviderError extends Error {
 export interface BillingProvider {
   readonly provider: Provider;
   readonly env: ProviderEnv;
-  /** Reads a webhook's envelope from its raw body, already signed (`verifyPaddleSignature`). Null: not the provider's shape. */
-  readEnvelope(rawBody: Buffer): WebhookEnvelope | null;
+  /** Reads a webhook's envelope from its raw body, already signed (`verifyPaddleSignature`), or says why it cannot. */
+  readEnvelope(rawBody: Buffer): ReadEnvelope;
   /** The subscription's current state. Throws `ProviderError`. */
   subscription(id: string): Promise<ProviderSubscription>;
   /** Ends the subscription now, with nothing more charged. An already canceled one is done. Throws `ProviderError`. */

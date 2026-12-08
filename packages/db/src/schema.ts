@@ -1101,7 +1101,7 @@ export const billingEvents = pgTable(
     /** The subscription it is about (Paddle: `sub_…`), for the job. Empty when it names none. */
     providerSubscriptionId: text('provider_subscription_id'),
     /** What the event is, read from its body when it came, for the job (an adjustment's action, status and type). */
-    detail: jsonb('detail').$type<Record<string, string | null>>(),
+    detail: jsonb('detail').$type<Record<string, string | boolean | null>>(),
     /** The account it was matched to by the job. Empty while it matches none; kept empty when the account is deleted. */
     accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'set null' }),
     outcome: text('outcome').$type<(typeof BILLING_EVENT_OUTCOMES)[number]>().notNull().default('received'),

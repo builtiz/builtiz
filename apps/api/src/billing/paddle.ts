@@ -1,5 +1,5 @@
 import { onThisMachine } from '../networks/networks.js';
-import type { BillingInterval, BillingProvider, PaidPlan, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, SubscriptionStatus, WebhookEnvelope } from './provider.js';
+import type { BillingInterval, BillingProvider, PaidPlan, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, ReadEnvelope, SubscriptionStatus } from './provider.js';
 import { ProviderError } from './provider.js';
 
 /**
@@ -139,18 +139,35 @@ export function readTransaction(data: unknown): ProviderTransaction {
   };
 }
 
-/** A webhook's body in Builtiz's words. Null when it is not Paddle's envelope. */
-export function readPaddleEnvelope(rawBody: Buffer): WebhookEnvelope | null {
+/** A real event's id: `evt_` and 26 characters. */
+const EVENT_ID = /^evt_[a-z0-9]{26}$/;
+/**
+ * A simulated event's id, from Paddle's webhook simulator: a "Simulation run event", `ntfsimevt_` and 26 characters
+ * (developer.paddle.com/api-reference/about/paddle-ids, "ID prefixes", read 8 Dec 2026; the simulator's own page
+ * shows `"event_id":"ntfsimevt_…"` in a delivery, developer.paddle.com/webhooks/test-webhooks). Paddle signs these
+ * with the destination's secret, "just like real events" (same page).
+ */
+const SIMULATED_EVENT_ID = /^ntfsimevt_[a-z0-9]{26}$/;
+
+/**
+ * A webhook's body in Builtiz's words, or why it is not one. `env`: the world this copy is in. A simulated event (its
+ * id's prefix) is read only on the sandbox; on live it is refused as a bad id, so nothing but Paddle's real events
+ * reaches the job there.
+ */
+export function readPaddleEnvelope(rawBody: Buffer, env: ProviderEnv): ReadEnvelope {
   let body: Record<string, unknown>;
   try {
     body = record(JSON.parse(rawBody.toString('utf8')));
   } catch {
-    return null;
+    return { ok: false, why: 'not JSON' };
   }
   const eventId = text(body.event_id);
   const eventType = text(body.event_type);
   const occurredAt = date(body.occurred_at);
-  if (!eventId || !/^evt_[a-z0-9]{26}$/.test(eventId) || !eventType || eventType.length > 100 || !occurredAt) return null;
+  const simulated = env === 'sandbox' && !!eventId && SIMULATED_EVENT_ID.test(eventId);
+  if (!eventId || !(EVENT_ID.test(eventId) || simulated)) return { ok: false, why: 'bad id' };
+  if (!eventType || eventType.length > 100) return { ok: false, why: 'no type' };
+  if (!occurredAt) return { ok: false, why: 'no date' };
   const data = record(body.data);
   let event: ProviderEvent = { kind: 'ignored' };
   if (eventType.startsWith('subscription.')) {
@@ -171,7 +188,7 @@ export function readPaddleEnvelope(rawBody: Buffer): WebhookEnvelope | null {
       transactionId: transactionId && TRANSACTION_ID.test(transactionId) ? transactionId : null,
     };
   }
-  return { eventId, eventType, occurredAt, event };
+  return { ok: true, envelope: { eventId, eventType, occurredAt, event, simulated } };
 }
 
 /** How long one call to Paddle may take: the job is tried again after. */
@@ -219,7 +236,7 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
   return {
     provider: 'paddle',
     env: config.env,
-    readEnvelope: readPaddleEnvelope,
+    readEnvelope: (rawBody) => readPaddleEnvelope(rawBody, config.env),
     subscription,
     async cancelNow(id) {
       try {

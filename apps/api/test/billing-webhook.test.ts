@@ -4,15 +4,16 @@ import { accounts, authUsers, billingEvents, drafts, inTransaction, memberships,
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { settlePlanPosts, stuckBillingEvents, sweepBillingEvents, workBillingEvent, type BillingAlarmCode, type BillingDeps, type BillingSweepMemory } from '../src/billing/billing-job.js';
-import { loadBillingProvider, paddleProvider, readPaddle, readSubscription } from '../src/billing/paddle.js';
+import { loadBillingProvider, paddleProvider, readPaddle, readPaddleEnvelope, readSubscription } from '../src/billing/paddle.js';
 import { billingFor, graceEndedWithPostsWaiting, lockPlan, readBilling } from '../src/billing/plans.js';
 import { ProviderError, type BillingProvider } from '../src/billing/provider.js';
 import { deleteAccount, planNotEnded } from '../src/delete-account.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { signPaddle } from '../src/billing/paddle-signature.js';
 import { paddleId, standInSubscription, standInTransaction, startPaddleStandIn, webhook, type PaddleStandIn } from './paddle-stand-in.js';
 
 /**
@@ -177,6 +178,68 @@ describe('the webhook and its job', () => {
     await failing.close();
   });
 
+  it("says in the log why a signed body was refused, never what it held", async () => {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
+    try {
+      const sub = standInSubscription(PRICES.builderMonth, null);
+      const signed = (body: string) => deliver(body, signPaddle(body, stand.secret, Math.floor(Date.now() / 1000)));
+      const good = JSON.parse(webhook(stand.secret, 'subscription.created', { ...sub, marker: 'MARKER-maya@example.com' }).body) as Record<string, unknown>;
+      for (const [body, why] of [
+        ['{not json MARKER-maya@example.com', 'not JSON'],
+        [JSON.stringify({ ...good, event_id: 'evt_short' }), 'bad id'],
+        [JSON.stringify({ ...good, event_type: '' }), 'no type'],
+        [JSON.stringify({ ...good, occurred_at: 'yesterday' }), 'no date'],
+      ] as const) {
+        const answer = await signed(body);
+        expect(answer.status, why).toBe(400);
+        expect(lines.at(-1)).toBe(`[billing] webhook refused: event could not be read (${why})`);
+      }
+      expect(lines.join('\n')).not.toContain('MARKER');
+      expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('logs a body that cannot be read by its kind alone, and a simulation sent to a live copy as a bad id', async () => {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
+    try {
+      // Over the 100 KB limit: 413, logged by its kind, with none of the body.
+      const big = JSON.stringify({ event_id: paddleId('evt'), filler: `MARKER-${'x'.repeat(110_000)}` });
+      expect((await deliver(big, signPaddle(big, stand.secret, Math.floor(Date.now() / 1000)))).status).toBe(413);
+      expect(lines.at(-1)).toBe('[billing] webhook refused: body unreadable (entity.too.large)');
+      expect(lines.join('\n')).not.toContain('MARKER');
+      // A live copy: Paddle's simulator's id is refused, 400 and said why, and nothing is recorded.
+      const live = await startPaddleStandIn('live');
+      const liveProvider = paddleProvider(readPaddle(paddleEnv(live), 'live'));
+      const liveApp = await testApp(handle, queue, { networks, billingWebhook: { db: handle.db, queue, provider: liveProvider, secrets: [live.secret] } });
+      const simulated = webhook(live.secret, 'subscription.created', standInSubscription(PRICES.builderMonth, null), { eventId: `ntfsimevt_${paddleId('x').slice(2)}` });
+      const answer = await request(liveApp.app.getHttpServer()).post('/api/billing/webhook/paddle').set('content-type', 'application/json').set('paddle-signature', simulated.signature).send(simulated.body);
+      expect(answer.status).toBe(400);
+      expect(lines.at(-1)).toBe('[billing] webhook refused: event could not be read (bad id)');
+      expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
+      await liveApp.close();
+      await live.close();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("takes Paddle's simulated events on the sandbox only, marked so their job changes nothing", async () => {
+    const simulatedId = `ntfsimevt_${paddleId('x').slice(2)}`;
+    const sub = standInSubscription(PRICES.builderMonth, null);
+    const event = await received('subscription.created', sub, { eventId: simulatedId });
+    expect(event).toMatchObject({ eventId: simulatedId, outcome: 'received', detail: { kind: 'subscription', simulated: true } });
+    // On live, only Paddle's real events: a simulation's id is refused as a bad id.
+    const { body } = webhook(stand.secret, 'subscription.created', sub, { eventId: simulatedId });
+    expect(readPaddleEnvelope(Buffer.from(body), 'live')).toEqual({ ok: false, why: 'bad id' });
+    expect(readPaddleEnvelope(Buffer.from(body), 'sandbox')).toMatchObject({ ok: true, envelope: { simulated: true } });
+    const real = webhook(stand.secret, 'subscription.created', sub);
+    expect(readPaddleEnvelope(Buffer.from(real.body), 'live')).toMatchObject({ ok: true, envelope: { simulated: false } });
+  });
+
   // ---- The job --------------------------------------------------------------------------------------------------
 
   it("applies Paddle's current state, not the event's: a listed account on Builder, past due, then canceled", async () => {
@@ -244,6 +307,40 @@ describe('the webhook and its job', () => {
     expect(await workBillingEvent(deps, (await received('subscription.created', standInSubscription(PRICES.builderMonth, maya.accountId))).id)).toBe('refused');
     expect(await handle.db.select().from(subscriptions)).toHaveLength(0);
     expect(await planOf(maya)).toEqual({ name: 'free', limits: PLANS.free });
+  });
+
+  it("a simulated event never changes a subscription: a sample Paddle lacks is set aside, and a real one named in it is left alone", async () => {
+    const simulated = () => ({ eventId: `ntfsimevt_${paddleId('x').slice(2)}` });
+    const maya = await api.person();
+    listed(maya);
+    // Paddle's sample subscription, which it does not have: read, then set aside, as the simulator's test expects.
+    const sample = standInSubscription(PRICES.builderMonth, maya.accountId);
+    expect(await workBillingEvent(deps, (await received('subscription.created', sample, simulated())).id)).toBe('refused');
+    expect(stand.calls.some((call) => call.includes(sample.id))).toBe(true);
+    expect(await handle.db.select().from(subscriptions)).toHaveLength(0);
+    // Maya's real plan, then a simulation that names it (the simulator's payload can be edited).
+    const real = standInSubscription(PRICES.proMonth, maya.accountId);
+    stand.subscriptions.set(real.id, real);
+    await workBillingEvent(deps, (await received('subscription.created', real)).id);
+    expect(await planOf(maya)).toMatchObject({ name: 'pro' });
+    const [before] = await handle.db.select().from(subscriptions);
+    // Paddle would now answer canceled, yet the simulation writes nothing: only a real event brings that in.
+    stand.subscriptions.set(real.id, { ...real, status: 'canceled', updated_at: new Date(Date.now() + 5000).toISOString() });
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
+    expect(await workBillingEvent(deps, (await received('subscription.canceled', real, simulated())).id)).toBe('refused');
+    log.mockRestore();
+    expect(lines).toContain('[billing] event subscription.canceled simulated: not applied');
+    // A simulated approved chargeback on it: nothing is canceled at Paddle and the plan stays.
+    stand.subscriptions.set(real.id, real);
+    stand.calls.length = 0;
+    const chargeback = { id: paddleId('adj'), action: 'chargeback', status: 'approved', type: null, transaction_id: null, subscription_id: real.id, customer_id: real.customer_id };
+    expect(await workBillingEvent(deps, (await received('adjustment.created', chargeback, simulated())).id)).toBe('refused');
+    expect(stand.calls.filter((call) => call.endsWith('/cancel'))).toHaveLength(0);
+    expect(await handle.db.select().from(subscriptions)).toEqual([before]);
+    expect(await planOf(maya)).toMatchObject({ name: 'pro' });
+    // A simulated event naming no subscription is ignored.
+    expect(await workBillingEvent(deps, (await received('transaction.completed', { id: paddleId('txn') }, simulated())).id)).toBe('ignored');
   });
 
   it('Paddle busy or down: the job throws, the event stays received, and the next try applies it', async () => {
