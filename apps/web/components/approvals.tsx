@@ -147,7 +147,8 @@ export function Approvals() {
       return;
     }
     const results = answer.value.results;
-    const done = new Set(results.filter((one) => one.outcome === 'scheduled').map((one) => one.id));
+    // A draft scheduled before this press (another tab, an assistant after the person's yes) leaves the list too.
+    const done = new Set(results.filter((one) => one.outcome !== 'refused').map((one) => one.id));
     const left = drafts.filter((draft) => !done.has(draft.id));
     setDrafts(left);
     // The rows the button was in may be gone: the keyboard goes to the list's heading, never to the page's foot.
@@ -166,7 +167,7 @@ export function Approvals() {
     });
     const made = postsMade(results);
     // Undo only: a second button leaves no room for the words on a phone.
-    say(resultWords(results), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : { tone: 'failed' });
+    say(resultWords(results, zone, Date.now()), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : { tone: 'failed' });
     // The rows still waiting come back with their newest revision, and any beyond the first 100 appear.
     void load();
   };

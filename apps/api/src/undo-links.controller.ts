@@ -9,9 +9,9 @@ export class UndoLinksController {
   constructor(@Inject(DB) private readonly db: Database) {}
 
   /**
-   * Undo from the email Builtiz sends when an AI assistant posts now. Open without sign-in (`isOpenPath`): the secret
-   * from the link's end (after `#`, so it never reaches a server log) is sent in the body. Always 200 with what
-   * happened, so a wrong secret and a missing link read the same.
+   * Undo from the email Builtiz sends when an AI assistant's post is due within the hour, Post now included. Open
+   * without sign-in (`isOpenPath`): the secret from the link's end (after `#`, so it never reaches a server log) is
+   * sent in the body. Always 200 with what happened, so a wrong secret and a missing link read the same.
    */
   @Post(':id')
   @HttpCode(200)

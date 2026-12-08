@@ -5,7 +5,7 @@
 
 import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type ScheduledOne } from '@builtiz/contracts';
 import { send } from './assistants';
-import { EARLIEST_AHEAD_MS, refuseTime } from './schedule-times';
+import { EARLIEST_AHEAD_MS, refuseTime, whenWords } from './schedule-times';
 
 export const listApprovals = () => send('GET', 'approvals', isApprovals);
 export const scheduleMany = (items: ApproveItem[]) => send('POST', 'drafts/schedule-many', isScheduledMany, { items });
@@ -75,25 +75,37 @@ export function nothingReady(waiting: number, skipped: number, refused = 0): str
 const posts = (n: number) => (n === 1 ? '1 post' : `${n} posts`);
 
 /**
- * The message after Approve all: how many were scheduled, how many need the person, and what did not go as pressed:
- * a post that waits on hold for a reconnect, or a social account a network left out (X's daily cap). A left-out
- * account alone says the network's own sentence.
+ * The message after Approve all: how many were scheduled, how many were already scheduled before this press (by
+ * another tab or an assistant after the person's yes), how many need the person, and what did not go as pressed: a
+ * post that waits on hold for a reconnect, or a social account a network left out (X's daily cap). A left-out
+ * account alone says the network's own sentence. Times are said in `zone`.
  */
-export function resultWords(results: readonly ScheduledOne[]): string {
+export function resultWords(results: readonly ScheduledOne[], zone: string, now: number): string {
   const scheduled = results.flatMap((one) => (one.outcome === 'scheduled' ? [one] : []));
+  const already = results.flatMap((one) => (one.outcome === 'already' ? [one] : []));
   const done = scheduled.length;
-  const refused = results.length - done;
+  const refused = results.length - done - already.length;
   const needs = refused === 1 ? '1 post needs you.' : `${refused} posts need you.`;
-  const parts = [done === 0 ? 'Nothing was scheduled.' : `Scheduled ${posts(done)}.`, refused > 0 ? needs : ''];
+  const parts = [done > 0 ? `Scheduled ${posts(done)}.` : already.length === 0 ? 'Nothing was scheduled.' : ''];
+  if (already.length === 1) {
+    const at = already[0]!.publishAt;
+    parts.push(at === null ? '1 post was already scheduled before, so nothing was changed.' : `1 post was already scheduled for ${whenWords(Date.parse(at), zone, now)}, so nothing was changed.`);
+  } else if (already.length > 1) {
+    parts.push(`${already.length} posts were already scheduled, so nothing was changed for them. Open Scheduled to see when.`);
+  }
+  if (refused > 0) parts.push(needs);
   const onHold = scheduled.filter((one) => one.posts.some((post) => post.state === 'on_hold')).length;
   if (onHold > 0) parts.push(onHold === 1 ? '1 post is on hold until you reconnect its social account.' : `${onHold} posts are on hold until you reconnect their social accounts.`);
-  const leftOut = scheduled.flatMap((one) => one.leftOut);
+  const leftOut = [...scheduled, ...already].flatMap((one) => one.leftOut);
   if (leftOut.length === 1) parts.push(leftOut[0]!.reason);
   else if (leftOut.length > 1) parts.push(`${leftOut.length} social accounts were left out. Open Scheduled to see which.`);
   return parts.filter(Boolean).join(' ');
 }
 
-/** The posts Approve all made, for its Undo: every waiting post of each draft it scheduled, with its draft. */
+/**
+ * The posts Approve all made, for its Undo: each waiting post this press wrote, with its draft. A draft already
+ * scheduled before the press gives none: its posts are not this press's to move back.
+ */
 export function postsMade(results: readonly ScheduledOne[]): Array<{ id: string; draftId: string }> {
   return results.flatMap((one) =>
     one.outcome === 'scheduled' ? one.posts.filter((post) => post.state === 'scheduled' || post.state === 'on_hold').map((post) => ({ id: post.id, draftId: one.id })) : [],

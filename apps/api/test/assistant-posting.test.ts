@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, posts, publishAttempts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -269,7 +269,7 @@ describe('schedule_post', () => {
     const [link] = await handle.db.select().from(undoLinks).where(eq(undoLinks.id, id!));
     expect(link!.expiresAt.getTime()).toBe(new Date(at).getTime() + 60 * 60_000);
     const undone = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
-    expect(undone.body).toEqual({ outcome: 'undone', moved: 1, kept: 0 });
+    expect(undone.body).toEqual({ outcome: 'undone', moved: 1, kept: 0, checking: 0 });
 
     const sentBefore = api.mailer.sent.length;
     const later = await newDraft(claude.token, [(await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, person.accountId)))[0]!.id], 'Later.');
@@ -432,13 +432,13 @@ describe('post_now', () => {
 
     // A wrong secret does nothing.
     const wrong = await api.browser().post(`/api/undo-links/${id}`).set('x-builtiz-client', 'web').send({ token: 'x'.repeat(43) }).expect(200);
-    expect(wrong.body).toEqual({ outcome: 'unknown', moved: 0, kept: 0 });
+    expect(wrong.body).toEqual({ outcome: 'unknown', moved: 0, kept: 0, checking: 0 });
     // With no cookie at all, from the web app.
     const undone = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
-    expect(undone.body).toEqual({ outcome: 'undone', moved: 1, kept: 0 });
+    expect(undone.body).toEqual({ outcome: 'undone', moved: 1, kept: 0, checking: 0 });
     expect(await livePosts(draft.id)).toHaveLength(0);
     const again = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
-    expect(again.body).toEqual({ outcome: 'used', moved: 0, kept: 0 });
+    expect(again.body).toEqual({ outcome: 'used', moved: 0, kept: 0, checking: 0 });
 
     // The host sending the same post_now again within 10 minutes does not post it again.
     const repeat = await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
@@ -470,7 +470,7 @@ describe('post_now', () => {
     const [, id, token] = mail.text.match(/\/undo\/(\S+)#(\S+)/)!;
     await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.draftId, draft.id));
     const late = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
-    expect(late.body).toEqual({ outcome: 'too_late', moved: 0, kept: 1 });
+    expect(late.body).toEqual({ outcome: 'too_late', moved: 0, kept: 1, checking: 0 });
     expect((await livePosts(draft.id))[0]!.status).toBe('publishing');
 
     const other = await newDraft(claude.token, [(await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, person.accountId)))[0]!.id], 'Second.');
@@ -479,7 +479,7 @@ describe('post_now', () => {
     const [, id2, token2] = second.text.match(/\/undo\/(\S+)#(\S+)/)!;
     await handle.db.update(undoLinks).set({ expiresAt: sql`now() - interval '1 second'` }).where(eq(undoLinks.id, id2!));
     const ended = await api.browser().post(`/api/undo-links/${id2}`).send({ token: token2 }).expect(200);
-    expect(ended.body).toEqual({ outcome: 'ended', moved: 0, kept: 0 });
+    expect(ended.body).toEqual({ outcome: 'ended', moved: 0, kept: 0, checking: 0 });
   });
 
   it('a mail that fails is logged and the post still waits its 5 minutes; the answer never says it was sent', async () => {
@@ -524,7 +524,23 @@ describe('post_now', () => {
     expect(mail.text.indexOf('/undo/')).toBeLessThan(mail.text.indexOf('We shipped dark mode.'));
     await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.socialAccountId, a));
     const partly = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
-    expect(partly.body).toEqual({ outcome: 'partly', moved: 1, kept: 1 });
+    expect(partly.body).toEqual({ outcome: 'partly', moved: 1, kept: 1, checking: 0 });
+  });
+
+  it('an Undo where a post is still being checked counts it apart, never as started', async () => {
+    const person = await api.person();
+    const a = await socialAccount(person, 'ada.test');
+    const b = await socialAccount(person, 'ada', 'mastodon');
+    const claude = await connect(person, { socialAccountIds: [a, b] });
+    const draft = await newDraft(claude.token, [a, b]);
+    await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+    const mail = api.mailer.sent.find((one) => one.to === person.email && one.subject.includes('will post'))!;
+    const [, id, token] = mail.text.match(/\/undo\/(\S+)#(\S+)/)!;
+    // On one account the send failed, but its reply was lost: a late "posted" could still arrive.
+    const [checked] = await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.socialAccountId, a)).returning({ id: posts.id });
+    await handle.db.insert(publishAttempts).values({ postId: checked!.id, phase: 'done', armedAt: new Date(), outcome: 'unknown' });
+    const partly = await api.browser().post(`/api/undo-links/${id}`).send({ token }).expect(200);
+    expect(partly.body).toEqual({ outcome: 'partly', moved: 1, kept: 0, checking: 1 });
   });
 
   it('the email keeps outside words off the subject line, and never says the person agreed', () => {

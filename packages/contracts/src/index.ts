@@ -832,9 +832,15 @@ export function isApprovals(value: unknown): value is Approvals {
   return isRecord(value) && Array.isArray(value.drafts) && value.drafts.every(isApprovalDraft) && typeof value.total === 'number';
 }
 
-/** One draft's answer in Approve all: scheduled (now, or already before), or refused with the sentence that says why. */
+/**
+ * One draft's answer in Approve all. `scheduled`: this press wrote `posts`, and only those are its Undo's. `already`:
+ * the draft was scheduled before this press (another tab, the person, or an assistant after their yes) and this
+ * press wrote nothing; `publishAt` is its earliest waiting post's time, or null when none waits. `refused`: nothing
+ * was written, with the sentence that says why.
+ */
 export type ScheduledOne =
   | { id: string; outcome: 'scheduled'; posts: Post[]; leftOut: ScheduleLeftOut[] }
+  | { id: string; outcome: 'already'; publishAt: string | null; leftOut: ScheduleLeftOut[] }
   | { id: string; outcome: 'refused'; reason: string };
 
 /** The answer to Approve all: one entry per draft sent, in the order sent. */
@@ -851,6 +857,7 @@ export function isScheduledMany(value: unknown): value is ScheduledMany {
         isRecord(one) &&
         isText(one.id) &&
         ((one.outcome === 'scheduled' && Array.isArray(one.posts) && one.posts.every(isPost) && Array.isArray(one.leftOut)) ||
+          (one.outcome === 'already' && (one.publishAt === null || isText(one.publishAt)) && Array.isArray(one.leftOut)) ||
           (one.outcome === 'refused' && isText(one.reason))),
     )
   );
@@ -875,9 +882,9 @@ export function isCanceledMany(value: unknown): value is CanceledMany {
 // ---- The Undo in the email for an AI assistant's post due within 1 hour, Post now included (4 Dec 2026) ----
 
 /**
- * What pressing Undo from the email did. `undone`: every post was moved back to drafts. `partly`: some had started
- * posting or posted (`kept`). `too_late`: none could be moved. `used`: the link was pressed before. `ended`: its
- * time is over. `unknown`: no such link, or the secret does not match.
+ * What pressing Undo from the email did. `undone`: every post was moved back to drafts. `partly`: some were moved,
+ * some were not (`kept`, `checking`). `too_late`: none could be moved. `used`: the link was pressed before. `ended`:
+ * its time is over. `unknown`: no such link, or the secret does not match.
  */
 export const UNDO_LINK_OUTCOMES = ['undone', 'partly', 'too_late', 'used', 'ended', 'unknown'] as const;
 export type UndoLinkOutcome = (typeof UNDO_LINK_OUTCOMES)[number];
@@ -888,10 +895,21 @@ export interface UndoLinkAnswer {
   moved: number;
   /** Posts that had started posting or posted, so they stayed. */
   kept: number;
+  /**
+   * Posts whose send failed but whose reply may have been lost, so Builtiz is still checking whether they posted;
+   * they stayed. Left out by an API from before 8 Dec 2026, read as 0.
+   */
+  checking?: number;
 }
 
 export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
-  return isRecord(value) && (UNDO_LINK_OUTCOMES as readonly unknown[]).includes(value.outcome) && typeof value.moved === 'number' && typeof value.kept === 'number';
+  return (
+    isRecord(value) &&
+    (UNDO_LINK_OUTCOMES as readonly unknown[]).includes(value.outcome) &&
+    typeof value.moved === 'number' &&
+    typeof value.kept === 'number' &&
+    (value.checking === undefined || typeof value.checking === 'number')
+  );
 }
 
 /** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). The prices live at the payment provider. */

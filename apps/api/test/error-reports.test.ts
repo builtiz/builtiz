@@ -2,10 +2,10 @@ import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/te
 import { posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import type { ErrorEvent } from '@sentry/nestjs';
-import { sql } from 'drizzle-orm';
+import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { closeErrorReports, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
+import { closeErrorReports, errorLabel, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -472,5 +472,16 @@ describe('the allowlist', () => {
     } finally {
       await silent.close();
     }
+  });
+});
+
+describe('errorLabel, for a log line', () => {
+  it("says a failed query's type and code, never its parameters (a post's words) or its message", () => {
+    const words = 'CANARY the words of a post';
+    const cause = Object.assign(new Error(`value too long: ${words}`), { code: '22001', detail: words });
+    const label = errorLabel(new DrizzleQueryError('insert into "posts" ("text") values ($1)', [words], cause));
+    expect(label).toBe('DrizzleQueryError (code 22001)');
+    expect(label).not.toContain('CANARY');
+    expect(errorLabel('a string thrown')).toBe('NonError');
   });
 });

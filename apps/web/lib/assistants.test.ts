@@ -79,19 +79,25 @@ describe('calls', () => {
 
   it('keeps the API\'s own sentence for a refusal', async () => {
     answer(400, { message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
-    expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, true)).toEqual({ kind: 'refused', status: 400, message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
+    expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: true, ticked: true })).toEqual({ kind: 'refused', status: 400, message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
   });
 
-  it('sends the email box with Allow only when posting is chosen: "Drafts only" leaves the setting as it is', async () => {
+  it('sends the email box with Allow only when posting is chosen and the person changed it', async () => {
     const fetch = answer(200, { url: 'https://claude.ai/back' });
-    await allowRequest('a=1', { canPost: true, socialAccountIds: ['s1'] }, false);
-    await allowRequest('a=1', { canPost: false, socialAccountIds: [] }, false);
+    await allowRequest('a=1', { canPost: true, socialAccountIds: ['s1'] }, { read: true, ticked: false });
+    // "Drafts only" leaves the setting as it is.
+    await allowRequest('a=1', { canPost: false, socialAccountIds: [] }, { read: true, ticked: false });
     // A setting the screen couldn't read is never sent, so Allow can't turn emails back on by mistake.
-    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, null);
+    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: null, ticked: null });
+    // Left as it was read: never sent, so a change made in another tab or in Settings since stands.
+    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: true, ticked: true });
+    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: false, ticked: false });
     const bodies = fetch.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)));
     expect(bodies[0]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: ['s1'], assistantPostEmails: false });
     expect(bodies[1]).toEqual({ request: 'a=1', canPost: false, socialAccountIds: [] });
     expect(bodies[2]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: [] });
+    expect(bodies[3]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: [] });
+    expect(bodies[4]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: [] });
   });
 
   it('saves the switch as the account\'s setting, and reads its answer', async () => {

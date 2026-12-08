@@ -15,7 +15,7 @@ export const ACCOUNT_HEADER = 'x-builtiz-account';
 export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup', '/api/early-access']);
 
 /**
- * Open routes with an id in them. The Undo in the email for an AI assistant's Post now works without sign-in (the
+ * Open routes with an id in them. The Undo in the email for an AI assistant's post due within the hour (Post now included) works without sign-in (the
  * person may read the email on a phone where they are signed out); the secret in its link is what allows it, it
  * works once, and it can only move posts back to drafts (assistant-posting.ts, `undoByLink`).
  */

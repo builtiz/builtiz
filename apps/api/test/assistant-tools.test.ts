@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
 import { accounts, assistantActions, assistants, authOauthClients, drafts, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq, sql } from 'drizzle-orm';
+import { eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressKey, messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
@@ -385,11 +385,60 @@ describe('Approvals', () => {
       { id: two, outcome: 'refused', reason: 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.' },
     ]);
     const again = await ada.agent.post('/api/drafts/schedule-many').send({ items }).expect(200);
-    expect(again.body.results[0].posts.map((post: { id: string }) => post.id)).toEqual(first.body.results[0].posts.map((post: { id: string }) => post.id));
+    // Pressed again: said as already scheduled, at the first press's time, and nothing in it is the second press's Undo.
+    expect(again.body.results[0]).toEqual({ id: one, outcome: 'already', publishAt: first.body.results[0].posts[0].publishAt, leftOut: [] });
     expect(await handle.db.select().from(posts)).toHaveLength(1);
     // The scheduled draft leaves Approvals; the refused one stays.
     const waiting = await ada.agent.get('/api/approvals').expect(200);
     expect(waiting.body.drafts.map((draft: { id: string }) => draft.id)).toEqual([two]);
+  });
+
+  it("an assistant's Schedule and Approve all at the same moment: one post, and the Undo holds only what this press wrote", async () => {
+    for (let round = 0; round < 5; round += 1) {
+      await forgetEveryone(handle);
+      const ada = await api.person();
+      const bluesky = await socialAccount(ada, `both${round}.test`);
+      const token = await connect(ada, { socialAccountIds: [bluesky] });
+      const made = await tool(token, 'create_draft', { text: 'Both at once', socialAccountIds: [bluesky] });
+      const id = made.data.draft.id as string;
+      const [approved, byAssistant] = await Promise.all([
+        ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200),
+        tool(token, 'schedule_post', { draftId: id, revision: 1, publishAt: inHours(7), socialAccountIds: [bluesky] }),
+      ]);
+      const rows = await handle.db.select().from(posts).where(ne(posts.status, 'canceled'));
+      expect(rows).toHaveLength(1);
+      const result = approved.body.results[0];
+      if (result.outcome === 'scheduled') {
+        expect(result.posts.map((post: { id: string }) => post.id)).toEqual([rows[0]!.id]);
+        expect(rows[0]!.assistantId).toBeNull();
+      } else {
+        // The assistant's post came first: said with its own time, and never handed to this press's Undo.
+        expect(byAssistant.isError).toBe(false);
+        expect(rows[0]!.assistantId).not.toBeNull();
+        expect(result).toEqual({ id, outcome: 'already', publishAt: rows[0]!.publishAt.toISOString(), leftOut: [] });
+      }
+    }
+  });
+
+  it("Approve all on a draft an assistant already scheduled on one account: the Undo moves back only the new account's post", async () => {
+    const ada = await api.person();
+    const first = await socialAccount(ada, 'first.test');
+    const second = await socialAccount(ada, 'second.test', 'bluesky', first);
+    const token = await connect(ada, { socialAccountIds: [first, second] });
+    const made = await tool(token, 'create_draft', { text: 'Two places', socialAccountIds: [first] });
+    const id = made.data.draft.id as string;
+    const byAssistant = await tool(token, 'schedule_post', { draftId: id, revision: 1, publishAt: inHours(7), socialAccountIds: [first] });
+    expect(byAssistant.isError).toBe(false);
+    const [assistantPost] = await handle.db.select().from(posts);
+    const approved = await ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [first, second] }] }).expect(200);
+    const result = approved.body.results[0];
+    expect(result.outcome).toBe('scheduled');
+    const ids = result.posts.map((post: { id: string }) => post.id) as string[];
+    expect(ids).toHaveLength(1);
+    expect(ids).not.toContain(assistantPost!.id);
+    await ada.agent.post('/api/posts/cancel-many').send({ ids }).expect(200);
+    const [kept] = await handle.db.select().from(posts).where(eq(posts.id, assistantPost!.id));
+    expect(kept!.status).toBe('scheduled');
   });
 
   it('undoes Approve all: every post still waiting goes back, a second Undo changes nothing more', async () => {
