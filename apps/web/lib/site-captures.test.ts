@@ -1,0 +1,140 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import captureList from './site-captures.json';
+
+/**
+ * The files listed beside each capture (site-captures.json) are the ones `pnpm check:captures` watches: a change to
+ * one fails CI until the picture is taken again. A file that draws a picture and is not listed can change it unseen,
+ * so this test walks what each capture's files import and fails on any file that draws and is not listed.
+ *
+ * Drawing files: every component (`apps/web/components`, `apps/web/app`), followed through what it imports, and each
+ * file of `apps/web/lib` a drawing file imports directly (words, names, times, the week shown). Not the whole import
+ * graph: through the stores it reaches 160 files of the app, and the check would fail on nearly every pull request.
+ * The files below are left out on purpose, each with why; a new one is added here only with its reason.
+ */
+const NOT_DRAWN: Record<string, string> = {
+  // Shown only after a press or in another view, never in a picture.
+  'apps/web/components/calendar/drop-dialog.tsx': 'opens after a drop',
+  'apps/web/components/calendar/month-view.tsx': 'the Month view; the pictures are the Week',
+  'apps/web/components/calendar/post-panel.tsx': 'opens when a post is pressed',
+  'apps/web/components/calendar/drag.ts': 'what a drag moves; nothing drawn until a drag',
+  'apps/web/components/calendar/use-drag.tsx': 'what a drag moves; nothing drawn until a drag',
+  'apps/web/components/schedule-sheet-lazy.tsx': 'the Schedule sheet, opened by a press',
+  'apps/web/components/ui/sheet.tsx': 'the Schedule sheet, opened by a press',
+  'apps/web/components/ui/alert-dialog.tsx': 'a question before an action, opened by a press',
+  'apps/web/components/empty-state.tsx': 'drawn only when there is nothing to show; every picture has its sample rows',
+  // Data: what a screen fetches and keeps. What the pictures show comes from the seed and the API files listed.
+  'apps/web/lib/calendar-store.ts': 'keeps the fetched week',
+  'apps/web/lib/drafts-api.ts': 'fetches drafts',
+  'apps/web/lib/drafts-store.ts': 'keeps the fetched drafts',
+  'apps/web/lib/posts-store.ts': 'keeps the fetched posts',
+  'apps/web/lib/session-store.ts': 'keeps who is signed in',
+  'apps/web/lib/sign-in-api.ts': 'calls the sign-in routes',
+  'apps/web/lib/social-accounts-api.ts': 'fetches social accounts',
+  'apps/web/lib/social-accounts-store.ts': 'keeps the fetched social accounts',
+  'apps/web/lib/owned-work.ts': 'binds unsaved work to its account',
+  'apps/web/lib/use-draft-saver.ts': 'saves a draft as it is typed',
+  'apps/web/lib/kept-text.ts': 'text kept in the browser after a failed save',
+  'apps/web/lib/missed-posts.ts': 'offered after a reconnect',
+  'apps/web/lib/post-targets.ts': 'where a new post goes',
+  'apps/web/lib/social-account-choice.ts': 'the account chosen for a new post',
+  // Actions: what a press does.
+  'apps/web/lib/calendar-moves.ts': 'moves a post on a drop',
+  'apps/web/lib/post-actions.ts': 'what a post\'s buttons do',
+  'apps/web/lib/schedule-actions.ts': 'what Schedule does',
+  'apps/web/lib/social-post-actions.ts': 'what a social account\'s buttons do',
+  'apps/web/lib/undo-offers.ts': 'Undo after an action',
+  'apps/web/lib/network-sign-in-go.ts': 'leaves for a network\'s own page on Connect',
+  'apps/web/lib/toasts.ts': 'messages after an action; none in a picture',
+  'apps/web/lib/toast-time.ts': 'how long a message stays',
+  'apps/web/lib/focus.ts': 'where the cursor goes after an action',
+  'apps/web/lib/last-place.ts': 'remembers the last screen for the menu\'s next visit',
+  'apps/web/lib/use-last-place.ts': 'remembers the last screen for the menu\'s next visit',
+  'apps/web/lib/legal-links.ts': 'links inside the account menu, closed in the pictures',
+};
+
+const root = join(__dirname, '..', '..', '..');
+
+/** The local file an import names, or null for a package. */
+function resolveImport(from: string, spec: string): string | null {
+  let base: string;
+  if (spec.startsWith('@/')) base = join(root, 'apps/web', spec.slice(2));
+  else if (spec.startsWith('.')) base = join(dirname(join(root, from)), spec);
+  else return null;
+  for (const ending of ['.ts', '.tsx', '/index.ts', '/index.tsx', '']) {
+    const path = base + ending;
+    if (/\.\w+$/.test(path) && existsSync(path)) return relative(root, path);
+  }
+  return null;
+}
+
+/** What a file imports for its code (not `import type`), as paths from the repo's root. */
+function importsOf(file: string): string[] {
+  const text = readFileSync(join(root, file), 'utf8');
+  return [...text.matchAll(/^(?:import|export)\s+(?!type\b)(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/gm)]
+    .map((match) => resolveImport(file, match[1]!))
+    .filter((path): path is string => path !== null);
+}
+
+const isComponent = (path: string) => /^apps\/web\/(components|app)\/.+\.tsx?$/.test(path) && !path.endsWith('.test.ts');
+const isLib = (path: string) => /^apps\/web\/lib\/.+\.tsx?$/.test(path) && !path.endsWith('.test.ts');
+
+/** The drawing files a capture's own files reach, listed or not. */
+function drawnBy(sources: readonly string[], shared: readonly string[]): string[] {
+  const listed = new Set([...shared, ...sources]);
+  const start = sources.filter(isComponent);
+  const seen = new Set<string>(start);
+  const libs = new Set<string>();
+  const todo = [...start];
+  while (todo.length > 0) {
+    const file = todo.pop()!;
+    if (NOT_DRAWN[file]) continue;
+    for (const found of importsOf(file)) {
+      if (isComponent(found) && !seen.has(found)) {
+        seen.add(found);
+        todo.push(found);
+      } else if (isLib(found)) libs.add(found);
+    }
+  }
+  return [...seen, ...libs].filter((path) => !listed.has(path) && !NOT_DRAWN[path]).sort();
+}
+
+const captures = captureList.captures as { id: string; sources: string[] }[];
+
+describe('site-captures.json: the files that draw each picture', () => {
+  it('lists every file that draws a picture, so a change to it fails check:captures', () => {
+    const missing = Object.fromEntries(captures.map((capture) => [capture.id, drawnBy(capture.sources, captureList.sharedSources)]).filter(([, files]) => files.length > 0));
+    expect(missing).toEqual({});
+  });
+
+  it('lists the files that draw every screen once, among the shared ones: the fonts, the root layout and cn', () => {
+    for (const file of ['apps/web/app/layout.tsx', 'apps/web/app/app-font.ts', 'apps/web/app/(app)/layout.tsx', 'apps/web/app/globals.css', 'apps/web/lib/utils.ts']) {
+      expect(captureList.sharedSources).toContain(file);
+    }
+  });
+
+  it('lists the capture job for every picture: it sets the window, the clock and the data', () => {
+    for (const capture of captures) expect(capture.sources, capture.id).toContain('apps/e2e/tests/captures.capture.ts');
+  });
+
+  it('lists the API code whose answers the pictures show', () => {
+    const calendar = captures.filter((capture) => capture.id.startsWith('calendar-'));
+    for (const capture of calendar) for (const file of ['apps/api/src/posts.ts', 'apps/api/src/posts.controller.ts', 'apps/api/src/drafts.ts']) expect(capture.sources, capture.id).toContain(file);
+    for (const capture of captures.filter((one) => one.id.startsWith('approvals-'))) for (const file of ['apps/api/src/approvals.ts', 'apps/api/src/approvals.controller.ts']) expect(capture.sources, capture.id).toContain(file);
+    for (const capture of captures.filter((one) => /^connect-(linkedin|x)$/.test(one.id))) expect(capture.sources, capture.id).toContain('apps/api/src/social-accounts.controller.ts');
+  });
+
+  it('leaves out only files that exist, and lists each source once', () => {
+    for (const path of Object.keys(NOT_DRAWN)) expect(existsSync(join(root, path)), path).toBe(true);
+    for (const capture of captures) expect(new Set(capture.sources).size, capture.id).toBe(capture.sources.length);
+  });
+
+  it('finds a drawing file that is not listed', () => {
+    // The walk itself: a capture listing only the Calendar's screen is told about its cards and its columns.
+    const found = drawnBy(['apps/web/components/calendar/calendar-screen.tsx'], []);
+    expect(found).toContain('apps/web/components/calendar/post-card.tsx');
+    expect(found).toContain('apps/web/lib/use-now.ts');
+    expect(found).not.toContain('apps/web/components/calendar/post-panel.tsx');
+  });
+});
