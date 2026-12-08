@@ -12,6 +12,7 @@
  * `rewriteRelativeImportExtensions` writes them as `.js` in the build. Type imports keep `.js`: they leave no import.
  */
 import { BLUESKY_RULES } from './bluesky/rules.ts';
+import { DISCORD_RULES } from './discord/rules.ts';
 import { LINKEDIN_RULES } from './linkedin/rules.ts';
 import { MASTODON_RULES } from './mastodon/rules.ts';
 import { TELEGRAM_RULES } from './telegram/rules.ts';
@@ -22,7 +23,7 @@ import type { NetworkRules } from './rules-shape.js';
 export type { CountFunction, NetworkRules, TextCount } from './rules-shape.js';
 
 /** The networks a social account can be on. `test` is Builtiz's own test network, used while no social account is connected. */
-export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram'] as const;
+export const NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;
 export type Network = (typeof NETWORKS)[number];
 export type PostNetwork = Network | 'test';
 
@@ -33,6 +34,7 @@ export const RULES: Record<PostNetwork, NetworkRules> = {
   mastodon: MASTODON_RULES,
   threads: THREADS_RULES,
   telegram: TELEGRAM_RULES,
+  discord: DISCORD_RULES,
   // The test network keeps the limit every post had before a social account could be connected.
   test: {
     name: 'Test network',

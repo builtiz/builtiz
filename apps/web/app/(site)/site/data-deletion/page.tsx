@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { Button } from '@/components/ui/button';
 import { COUNTING_LINES, HOSTED_NETWORKS, PRIVACY_EMAIL } from '@/lib/site-claims';
-import { BUILT_NOT_OPEN } from '@/lib/site-demo';
+import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
 import { pageMetadata } from '@/lib/site-seo';
 
 /**
@@ -21,6 +21,7 @@ export default function DataDeletionPage() {
   const x = HOSTED_NETWORKS.x === 'live' || BUILT_NOT_OPEN.has('x');
   const threads = HOSTED_NETWORKS.threads === 'live' || BUILT_NOT_OPEN.has('threads');
   const telegram = HOSTED_NETWORKS.telegram === 'live' || BUILT_NOT_OPEN.has('telegram');
+  const discord = HOSTED_NETWORKS.discord === 'live' || connectableBeforeOpen('discord');
   const request = `mailto:${PRIVACY_EMAIL}?subject=Delete%20my%20Builtiz%20data`;
   const mail = <A href={request}>{PRIVACY_EMAIL}</A>;
 
@@ -60,6 +61,7 @@ export default function DataDeletionPage() {
             {telegram ? (
               <li>Telegram: in Telegram's settings for your channel or group, open "Administrators" and remove your bot. To stop the bot everywhere, send /token to @BotFather to make a new token. Builtiz then cannot post with the old one.</li>
             ) : null}
+            {discord ? <li>Discord: in Discord's settings for your server, open "Integrations", then "Webhooks", and delete the one named Builtiz.</li> : null}
           </List>
         </>
       ),
@@ -122,7 +124,7 @@ export default function DataDeletionPage() {
         ),
       }}
       // "Remove Builtiz from a network" only while a network people can use is open on the hosted copy.
-      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin || mastodon || x || threads || telegram)}
+      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin || mastodon || x || threads || telegram || discord)}
     />
   );
 }

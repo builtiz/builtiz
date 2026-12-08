@@ -2,6 +2,7 @@ import { Schibsted_Grotesk } from 'next/font/google';
 import { Suspense, type ReactNode } from 'react';
 import { ConnectDialogHost } from '@/components/connect-dialog-host';
 import { LeavingAnnouncer } from '@/components/leaving-announcer';
+import { NameDialogHost } from '@/components/name-dialog-host';
 import { NetworkReturn } from '@/components/network-return';
 import { ReconnectBanner } from '@/components/reconnect-banner';
 import { SessionGate } from '@/components/session-gate';
@@ -35,6 +36,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           </Suspense>
           {/* The one connect form: it opens over the place the person is in, and loads its code only then. */}
           <ConnectDialogHost />
+          {/* Naming a channel the network does not name (Discord): asked once after connecting, and from its row. */}
+          <NameDialogHost />
           <LeavingAnnouncer />
           <AppToaster />
         </div>

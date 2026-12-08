@@ -4,14 +4,14 @@ import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 import { possessive } from './possessive';
 import { HOSTED_NETWORKS } from './site-claims';
-import { BUILT_NOT_OPEN } from './site-demo';
+import { connectableBeforeOpen } from './site-demo';
 
 // A network people can connect on the hosted copy (live, or built before the landing page opens it) is covered by the
 // privacy policy and the deletion page before anyone connects it (CLAUDE.md: a privacy page covers the data first).
 const page = (name: string) => readFileSync(fileURLToPath(new URL(`../app/(site)/site/${name}/page.tsx`, import.meta.url)), 'utf8');
 
 describe('the legal pages and the networks people can connect', () => {
-  const connectable = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network));
+  const connectable = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live' || connectableBeforeOpen(network));
 
   it('name each connectable network in the privacy policy, with what Builtiz keeps', () => {
     const privacy = page('privacy');
@@ -29,5 +29,9 @@ describe('the legal pages and the networks people can connect', () => {
 
   it('cover X, live on the hosted copy since 29 Nov 2026', () => {
     expect(connectable).toContain('x');
+  });
+
+  it('cover Discord before anyone can connect it, while the demo leaves it out', () => {
+    expect(connectable).toContain('discord');
   });
 });

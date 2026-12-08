@@ -70,6 +70,18 @@ Decided 25 Nov (Register, "More networks, five choices"): X, then Mastodon, then
 | Cost | $0.015 a post, $0.20 with a link | Free | Free |
 | Publish | One call | One call | A container, about 30 s, then publish |
 
+## Discord (8 Dec 2026)
+
+Read from discord/discord-api-docs at commit 73332395 (7 Dec 2026), which docs.discord.com/developers serves. Facts only; the choice is in `docs/connectors.md`, "Discord".
+
+- Execute Webhook (`resources/webhook.mdx`): no authentication, `wait=true` answers the message, `content` up to 2,000 characters, `allowed_mentions` (the webhook default parses users), `flags` (`SUPPRESS_EMBEDS`, `SUPPRESS_NOTIFICATIONS`). No nonce or idempotency key. Get, edit and delete a message by its id only; no way to list the channel.
+- OAuth2 `webhook.incoming` (`topics/oauth2.mdx`, "Webhooks"): the person picks a channel; the token answer carries the webhook; "A new webhook is created each time"; no review named.
+- A bot (`resources/message.mdx`): Create Message with `nonce` and `enforce_nonce`, unique "in the past few minutes"; Get Channel Messages needs Read Message History. Verification from 100 servers (`topics/oauth2.mdx`).
+- Limits (`topics/rate-limits.mdx`): 50 requests a second; per-route buckets, read from the headers and never hard-coded; 429 with `retry_after` in seconds; 10,000 refused requests in 10 minutes bans an address for a while; a 404 webhook must not be called again. Webhook limits in numbers are not documented.
+- Forum and media channels need `thread_name` or `thread_id` (220001); each `thread_name` send makes a new thread.
+- Brand (discord.com/branding, read 8 Dec 2026): the logo "in color, black or white", not recoloured or changed; Blurple `#5865F2`.
+- Not read: the Developer Terms of Service and the Developer Policy (support-dev.discord.com refused automated reads, 8 Dec 2026).
+
 ## Sources
 
 Opened 20 Nov 2026, and Bluesky's again on 22 Nov 2026.

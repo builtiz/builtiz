@@ -2,7 +2,7 @@
 
 Builtiz helps solo builders market what they ship. Write a post once; Builtiz shapes it for each network and publishes it on schedule.
 
-**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, LinkedIn, Mastodon and X; Threads is built and waits for its check on real Threads; Telegram is built and waits for its check on a real bot. See `docs/PROGRESS.md`.
+**Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, LinkedIn, Mastodon and X; Threads is built and waits for its check on real Threads; Telegram is built and waits for its check on a real bot; Discord is built and waits for its check on a real server. See `docs/PROGRESS.md`.
 
 Builtiz is open source under the GNU Affero General Public License v3.0 (`LICENSE`), and self-hostable: one container plus Postgres. The hosted version runs the same code; nothing is held back.
 
@@ -41,11 +41,12 @@ Set `SIGNUPS=open` to let anyone create an account, or `closed` to let nobody. E
 
 Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.
 
-Mastodon is built, offered and checked on a real server. X is built, offered once its two values below are set, and checked on real X. Threads is built and checked against a stand-in; it is offered once its Meta app values are set. Telegram is built and checked against a stand-in, and offered with no values of yours: each person brings their own bot.
+Mastodon is built, offered and checked on a real server. X is built, offered once its two values below are set, and checked on real X. Threads is built and checked against a stand-in; it is offered once its Meta app values are set. Telegram is built and checked against a stand-in, and offered with no values of yours: each person brings their own bot. Discord is built and checked against a stand-in; it is offered once its two values are set.
 
 - **X** needs an X app of your own for posting (`X_POSTING_CLIENT_ID`, `X_POSTING_CLIENT_SECRET`), used for your own accounts only. X's policy bars apps that ask people for their keys or make each user register an app, so a copy of Builtiz must never ask anyone for theirs. X bills every post to the app. A self-hosted copy has no X allowance or daily cap (`X_POST_CAPS` unset); the hosted copy sets it to `on`, since Builtiz pays X there. A self-hosted copy also leaves `BILLING` unset (`off`): no plans and no limits beyond these.
 - **Mastodon** needs nothing: Builtiz registers itself on each person's server the first time someone from it connects.
 - **Threads** needs a Meta app of your own with Threads added (`THREADS_APP_ID`, `THREADS_APP_SECRET`). Until Meta reviews it, only the people you add as its testers can connect, which is enough to post for yourself.
+- **Discord** needs a Discord application of your own (`DISCORD_POSTING_CLIENT_ID`, `DISCORD_POSTING_CLIENT_SECRET`), with `APP_URL` plus `/api/social-accounts/discord/return` as its redirect. It asks only for `webhook.incoming`: Discord's page lets the person pick a channel, and Builtiz keeps the webhook it makes there. No review is needed.
 
 ### AI assistants
 

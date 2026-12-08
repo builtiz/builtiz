@@ -6,3 +6,4 @@ export * from './x-stand-in.js';
 export * from './mastodon-stand-in.js';
 export * from './threads-stand-in.js';
 export * from './telegram-stand-in.js';
+export * from './discord-stand-in.js';

@@ -92,7 +92,9 @@ function plainText(msg) {
     s = s.slice(0, m.index) + (other ? other[1] : '') + s.slice(end + 1);
   }
   // `code` (a field or header name in an API answer) is not checked as words.
-  return s.replace(/\{\s*(\w+)\s*\}/g, 'Value').replace(/`[^`]*`/g, 'Code').replace(/#/g, '2');
+  // A network's place (`${place}`, a Discord channel) is read as the word it stands for, so a sentence that says it
+  // must name its network; a network's name (`${name}`) is read as naming one.
+  return s.replace(/\{place\}/g, 'channel').replace(/\{network\}/g, 'NetworkName').replace(/\{\s*(\w+)\s*\}/g, 'Value').replace(/`[^`]*`/g, 'Code').replace(/#/g, '2');
 }
 
 const words = (s) => s.match(/[\p{L}\p{N}][\p{L}\p{N}'’.@-]*/gu) ?? [];
@@ -109,10 +111,18 @@ const hardCoded = [
   [/[$€£¥]\s?\d/, 'a price'],
   [/\b(PT|PST|PDT|ET|EST|EDT|CT|CST|MT|MST|UTC|GMT|CET|CEST|IST|BST|AEST)\b/, 'a time zone abbreviation'],
 ];
-/** Labels of other sites quoted on the public pages that hold a word the list bars (X's settings section, Mastodon's "Revoke", Claude's and VS Code's connect labels). */
+/** Labels of other sites quoted on the public pages that hold a word the list bars (X's settings section, Mastodon's "Revoke", Discord's settings, Claude's and VS Code's connect labels). */
 const QUOTED_LABELS = ['Apps and sessions', 'Revoke'];
 /** The assistants' own connect labels, quoted only on their pages and in the steps (`site.assistants.page`). */
 const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)'];
+/**
+ * A network's own words for its places, allowed only in a sentence that names the network (decided 8 Dec 2026,
+ * "Allow, scoped"): a Discord channel and its server. Such a sentence may also quote the labels above. Nowhere else
+ * is "channel" or "server" a word people see.
+ */
+const NETWORK_PLACE_WORDS = { Discord: ['channel', 'channels', 'server', 'servers'] };
+/** A network's own settings labels, quoted only in a sentence that names that network (Discord's, on its settings page). */
+const NETWORK_QUOTED_LABELS = { Discord: ['Integrations', 'Webhooks'] };
 // The network pages (lib/site-networks.ts) quote each network's own labels too, with the key `site.networks.page`.
 const NETWORK_PAGE_FILES = /^apps\/web\/(lib\/site-networks\.ts|app\/\(site\)\/site\/networks\/)/;
 // The AI assistant pages and the steps they share with Settings (lib/site-assistants.ts) name each assistant and quote
@@ -136,8 +146,20 @@ const OK_CONTRACTIONS = new Set(["don't", "doesn't", "didn't", "can't", "couldn'
 function checkText(at, key, raw) {
   const text = plainText(raw);
   // The legal pages quote a network's own labels exactly: these, and only these, are the network's words, not Builtiz's.
-  const quoted = key === 'settings.assistants.steps' ? SETTINGS_STEP_LABELS : key.startsWith('site.assistants.') ? ASSISTANT_QUOTED_LABELS : key.startsWith('site.legal.') || key.startsWith('site.networks.') ? QUOTED_LABELS : [];
-  const ours = quoted.reduce((left, label) => left.split(`"${label}"`).join('""'), text);
+  const labels = key === 'settings.assistants.steps' ? SETTINGS_STEP_LABELS : key.startsWith('site.assistants.') ? ASSISTANT_QUOTED_LABELS : key.startsWith('site.legal.') || key.startsWith('site.networks.') ? QUOTED_LABELS : [];
+  const quoted = (left, list) => list.reduce((rest, label) => rest.split(`"${label}"`).join('""'), left);
+  const pages = quoted(text, labels);
+  // In a sentence that names a network with words of its own for its places, those words and its quoted labels are its own.
+  const ours = pages
+    .split(/(?<=[.?!])\s+/)
+    .map((sentence) => {
+      // Named by its name, or by a placeholder that holds a network's name (`${name}`): the only network with place words.
+      const network = Object.keys(NETWORK_PLACE_WORDS).find((name) => new RegExp(`(?<![\\w-])(${name}|NetworkName)(?![\\w-])`).test(sentence));
+      if (!network) return sentence;
+      const place = new RegExp(`(?<![\\w-])(${NETWORK_PLACE_WORDS[network].join('|')})(?![\\w-])`, 'gi');
+      return quoted(sentence, NETWORK_QUOTED_LABELS[network] ?? []).replace(place, '');
+    })
+    .join(' ');
   for (const b of banned) {
     if (b.allowed.some((p) => key.startsWith(p))) continue;
     const m = ours.match(b.re);
@@ -215,9 +237,46 @@ if (ts) {
   const parse = (file, kind) => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, kind);
   const lineOf = (src, node) => src.getLineAndCharacterOfPosition(node.getStart()).line + 1;
   // A string, or a template with ${...} turned into a {value} placeholder.
+  // A placeholder's name, so step 1 can read the word it stands for: a network's place (`place`, `RULES[…].place`)
+  // reads as "channel"; a network's name reads as naming it, but only `RULES[…].name`, `possessive(…)` of one, or a
+  // variable this file binds to one (`const name = RULES[n].name`, `const { name } = RULES[n]`). Any other value
+  // (`${name}` of a person) is just a value, so "Hi ${name}, your channel is ready." still fails.
+  const networkNames = new WeakMap();
+  const namesBoundIn = (src) => {
+    if (networkNames.has(src)) return networkNames.get(src);
+    const bound = new Set();
+    const visit = (n) => {
+      if (ts.isVariableDeclaration(n) && n.initializer) {
+        const init = n.initializer.getText();
+        if (ts.isIdentifier(n.name) && /^RULES\[[^\]]+\]!?\.name$/.test(init)) bound.add(n.name.text);
+        if (ts.isObjectBindingPattern(n.name) && /^RULES\[[^\]]+\]!?$/.test(init)) {
+          for (const element of n.name.elements) {
+            const property = element.propertyName ? element.propertyName.getText() : element.name.getText();
+            if (property === 'name' && ts.isIdentifier(element.name)) bound.add(element.name.text);
+          }
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(src);
+    networkNames.set(src, bound);
+    return bound;
+  };
+  const namesNetwork = (expression) => {
+    const text = expression.getText();
+    if (/^RULES\[[^\]]+\]!?\.name$/.test(text)) return true;
+    if (ts.isIdentifier(expression)) return namesBoundIn(expression.getSourceFile()).has(text);
+    if (ts.isCallExpression(expression) && expression.expression.getText() === 'possessive' && expression.arguments.length === 1) return namesNetwork(expression.arguments[0]);
+    return false;
+  };
+  const placeholder = (expression) => {
+    if (/(^|\.)place\b/.test(expression.getText())) return '{place}';
+    if (namesNetwork(expression)) return '{network}';
+    return '{value}';
+  };
   const literalText = (node) => {
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-    if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map((s) => `{value}${s.literal.text}`).join('');
+    if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map((s) => `${placeholder(s.expression)}${s.literal.text}`).join('');
     return null;
   };
 

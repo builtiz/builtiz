@@ -94,6 +94,21 @@ export interface NetworkRules {
    * builds a container first). The engine allows this much more before the create, inside the job's time.
    */
   publishWaitSeconds?: number;
+  /**
+   * The network names neither the account nor where it posts (a Discord webhook names only ids): the person names it
+   * once in Builtiz, and a reconnect keeps that name.
+   */
+  namedByPerson?: boolean;
+  /**
+   * The network makes a new sign-in at every connect and keeps the earlier ones working (Discord makes a new webhook):
+   * Builtiz ends the one a reconnect replaces, and one a refused reconnect made, so none is left behind.
+   */
+  newSignInEachConnect?: boolean;
+  /**
+   * What one connected account is, where it is a place rather than a person's profile (Discord: a `channel`). The
+   * screens name it so: "Discord · Channel", "Check the channel there", "pick the same channel".
+   */
+  place?: string;
   /** How the network shows a post in a feed, for the Preview. `fold`: characters before "…see more". */
   preview?: { fold?: number };
   /** The network's own page where a person removes Builtiz's access, shown on Disconnect. */

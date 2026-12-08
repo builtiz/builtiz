@@ -80,3 +80,40 @@ describe("Telegram's words in the copy check", () => {
     expect(result.errors.join('\n')).toMatch(/"token" is not a word users see/);
   });
 });
+
+describe("Discord's words in the copy check", () => {
+  it('refuses a place sentence that names no network, written with the place as a placeholder', () => {
+    const result = check({ 'apps/web/lib/place-words.ts': 'export const empty = (place: string) => `Type a name for this ${place}.`;\n' });
+    expect(result.failed).toBe(true);
+    expect(result.errors.join('\n')).toMatch(/"channel" is not a word users see/);
+  });
+
+  it('allows the same sentence once it names the network, by name or by its placeholder', () => {
+    const result = check({
+      'apps/web/lib/place-words.ts': [
+        "declare const RULES: Record<string, { name: string; place: string }>;",
+        'export const empty = (network: string) => { const { name, place } = RULES[network]!; return `Type a name for this ${name} ${place}.`; };',
+        'export const other = (network: string) => `Pick the same ${RULES[network]!.place} on ${RULES[network]!.name}.`;',
+        "export const said = 'Check the Discord channel there.';",
+        '',
+      ].join('\n'),
+    });
+    expect(result.errors).toEqual([]);
+  });
+
+  it('counts a placeholder as naming the network only when it holds the network\'s name, never any other name', () => {
+    const result = check({ 'apps/web/lib/place-words.ts': 'export const hi = (name: string, place: string) => `Hi ${name}, your ${place} is ready.`;\n' });
+    expect(result.failed).toBe(true);
+    expect(result.errors.join('\n')).toMatch(/"channel" is not a word users see/);
+    // The same for a quoted Discord label: a person's name does not name Discord.
+    const label = check({ 'apps/web/lib/labels.ts': 'export const tip = (name: string) => `${name}, open "Webhooks" in the server settings.`;\n' });
+    expect(label.failed).toBe(true);
+  });
+
+  it("allows Discord's own labels only in a sentence that names Discord", () => {
+    const ok = check({ 'apps/web/lib/labels.ts': 'export const tip = \'Open "Integrations", then "Webhooks", in the Discord server settings.\';\n' });
+    expect(ok.errors).toEqual([]);
+    const elsewhere = check({ 'apps/web/lib/labels.ts': 'export const tip = \'Open "Integrations", then "Webhooks", in your account settings.\';\n' });
+    expect(elsewhere.failed).toBe(true);
+  });
+});

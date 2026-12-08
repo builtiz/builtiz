@@ -49,6 +49,18 @@ export interface DemoNetwork {
  */
 export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['threads', 'telegram']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov, X on 29 Nov; Threads built in #44, Telegram in #92.
 
+/**
+ * Built and connectable on the hosted copy once its app's keys are set, so the privacy policy and the deletion page
+ * cover it, but kept out of the demo and every other public page until its live check passes (Discord: decided
+ * 8 Dec 2026).
+ */
+export const BUILT_NOT_SHOWN: ReadonlySet<Network> = new Set<Network>(['discord']);
+
+/** A network people can connect on the hosted copy before the public pages open it: built, in the demo or not. */
+export function connectableBeforeOpen(network: Network): boolean {
+  return BUILT_NOT_OPEN.has(network) || BUILT_NOT_SHOWN.has(network);
+}
+
 /** The networks the demo shows, in the site's order (`SITE_NETWORK_ORDER`): the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {
   const all = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network)).map((network) => ({ network, name: RULES[network].name, soon: HOSTED_NETWORKS[network] !== 'live' }));

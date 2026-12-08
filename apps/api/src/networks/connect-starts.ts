@@ -81,7 +81,9 @@ export async function startConnect(
   const keys = networks.keys;
   if (!keys) return { kind: 'turned_off' };
   const connector = networks.connectors[network];
-  if (!connector.signInAddress || !networks.offered.includes(network)) return { kind: 'not_offered' };
+  // A network not offered yet (Discord before its live check) still reconnects an account already here.
+  const mayStart = networks.offered.includes(network) || (Boolean(input.socialAccountId) && (networks.reconnectable ?? []).includes(network));
+  if (!connector.signInAddress || !mayStart) return { kind: 'not_offered' };
   // A new connect the plan refuses is said before the person leaves for the network's page (X on Free); the return
   // asks again (`saveConnection`), so this is never the only check. Before the network's page Builtiz cannot know
   // who will sign in, so a start without `socialAccountId` is a new account: at the plan's limit it is refused, even
@@ -95,10 +97,13 @@ export async function startConnect(
   let typed = typeof input.address === 'string' ? input.address : undefined;
   if (input.socialAccountId) {
     const [row] = await db
-      .select({ id: socialAccounts.id, serverUrl: socialAccounts.serverUrl, handle: socialAccounts.handle })
+      .select({ id: socialAccounts.id, serverUrl: socialAccounts.serverUrl, handle: socialAccounts.handle, status: socialAccounts.status })
       .from(socialAccounts)
       .where(and(eq(socialAccounts.id, input.socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network)));
     if (!row) return { kind: 'not_found' };
+    // Not offered yet (Discord before its live check): only an account still here reconnects; a disconnected one would
+    // be a new connect.
+    if (!networks.offered.includes(network) && row.status === 'disconnected') return { kind: 'not_offered' };
     serverUrl = row.serverUrl;
     // A reconnect by address signs in as the account asked about: its own address (`name@server`) goes to the
     // server's page, which then asks for that person, not whoever is signed in there.
@@ -216,9 +221,17 @@ export async function finishConnect(
   }
   // The server is the one the connect started with, never the connector's own echo of it.
   if (start.serverUrl) connection = { ...connection, account: { ...connection.account, serverUrl: start.serverUrl } };
-  let reconnecting;
-  if (start.socialAccountId) {
-    [reconnecting] = await db.select().from(socialAccounts).where(and(eq(socialAccounts.id, start.socialAccountId), eq(socialAccounts.accountId, accountId)));
+  try {
+    let reconnecting;
+    if (start.socialAccountId) {
+      [reconnecting] = await db.select().from(socialAccounts).where(and(eq(socialAccounts.id, start.socialAccountId), eq(socialAccounts.accountId, accountId)));
+    }
+    return { result: await saveConnection(db, queue, networks, accountId, network, connection, reconnecting), returnPath: back };
+  } catch (error) {
+    // Not saved: a sign-in made for this connect alone (a Discord webhook) is ended, so none is left that nobody can use.
+    if (connector.rules.newSignInEachConnect) {
+      await connector.signOut(connection.account, connection.secrets, networks.base).catch(() => undefined);
+    }
+    throw error;
   }
-  return { result: await saveConnection(db, queue, networks, accountId, network, connection, reconnecting), returnPath: back };
 }

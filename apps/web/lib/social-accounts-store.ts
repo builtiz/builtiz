@@ -125,6 +125,11 @@ export function socialAccountConnected(account: SocialAccount): void {
   changedHere((now) => ({ ...now, accounts: withAccount(now.accounts, account) }));
 }
 
+/** A name the person gave (a Discord channel) was saved: the row shows it at once. */
+export function socialAccountNamed(id: string, name: string): void {
+  changedHere((now) => ({ ...now, accounts: now.accounts.map((account) => (account.id === id ? { ...account, name } : account)) }));
+}
+
 /** A disconnect worked: the row goes, or stays as disconnected while it has posts on hold. */
 export function socialAccountDisconnected(id: string, onHold: number): void {
   changedHere((now) => ({ ...now, accounts: afterDisconnect(now.accounts, id, onHold) }));

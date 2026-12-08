@@ -140,7 +140,7 @@ export interface Post {
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export type PostNetwork = SocialNetwork | 'test';
 
@@ -189,6 +189,16 @@ export interface SocialAccount {
   textMax: number | null;
   /** How many of its posts are on hold. */
   onHold: number;
+}
+
+/** The answer to naming an account (`PUT /api/social-accounts/:id/name`): the name as Builtiz keeps it. */
+export interface AccountName {
+  id: string;
+  name: string;
+}
+
+export function isAccountName(value: unknown): value is AccountName {
+  return isRecord(value) && isText(value.id) && isText(value.name);
 }
 
 export interface SocialAccounts {

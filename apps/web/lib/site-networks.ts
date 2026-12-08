@@ -258,6 +258,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   threads: null,
   telegram: null,
+  discord: null,
 };
 
 /** A network's page, with what the page draws from elsewhere: its name, its line, its title and its capture. */

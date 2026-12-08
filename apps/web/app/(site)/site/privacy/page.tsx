@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { A, H3, LegalPage, LegalTable, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, COUNTING_LINES, HOSTED_NETWORKS, HOSTED_SIGN_IN, PRIVACY_EMAIL } from '@/lib/site-claims';
-import { BUILT_NOT_OPEN } from '@/lib/site-demo';
+import { BUILT_NOT_OPEN, connectableBeforeOpen } from '@/lib/site-demo';
 import { pageMetadata } from '@/lib/site-seo';
 
 /**
@@ -24,6 +24,7 @@ export default function PrivacyPage() {
   const x = HOSTED_NETWORKS.x === 'live' || BUILT_NOT_OPEN.has('x');
   const threads = HOSTED_NETWORKS.threads === 'live' || BUILT_NOT_OPEN.has('threads');
   const telegram = HOSTED_NETWORKS.telegram === 'live' || BUILT_NOT_OPEN.has('telegram');
+  const discord = HOSTED_NETWORKS.discord === 'live' || connectableBeforeOpen('discord');
   const mail = <A href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</A>;
   const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
 
@@ -79,7 +80,7 @@ export default function PrivacyPage() {
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
 
-          {bluesky || linkedin || mastodon || x || threads || telegram ? (
+          {bluesky || linkedin || mastodon || x || threads || telegram || discord ? (
             <>
               <H3>The networks you connect</H3>
               <List>
@@ -124,6 +125,14 @@ export default function PrivacyPage() {
                     your own Telegram account. The token lets Builtiz post as your bot, only where you made it an admin or a member. Builtiz
                     uses it only to check the bot and post. When you ask Builtiz to find your channels, it reads your bot's recent updates once.
                     It shows you the channels and groups your bot was added to, and keeps none of them. It keeps only the one you connect.
+                  </li>
+                ) : null}
+                {discord ? (
+                  <li>
+                    Discord: your channel's ID, its server's ID and the name you give the channel in Builtiz. Also the link Discord makes so
+                    Builtiz can post there, when you allow it. That link lets Builtiz post in that one Discord channel, and nothing more. It
+                    can't read the Discord channel or anything about you. When you disconnect, Builtiz asks Discord to delete that link. If it is
+                    still there, delete it in your Discord server's settings, under "Integrations", then "Webhooks".
                   </li>
                 ) : null}
                 <li>For each post: its link on the network, and whether it was posted.</li>
