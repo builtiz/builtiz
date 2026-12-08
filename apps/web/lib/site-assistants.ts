@@ -244,6 +244,6 @@ export const ASSISTANTS_WORDS = {
   lead: 'Connect Builtiz to the AI assistant you already use. Ask it to draft a post about what you shipped, and approve it in Builtiz.',
   asks: {
     q: 'Will it post without asking me?',
-    a: 'Builtiz tells every assistant to show you the words and wait for your yes in the chat. Builtiz cannot see your chat, so it also sets limits. An assistant posts only to the social accounts you allowed for it. All your assistants together post at most 10 times a day. You can unschedule anything an assistant schedules before it posts',
+    a: 'Builtiz tells every assistant to show you the words and wait for your yes in the chat. Builtiz cannot see your chat, so it also sets limits. An assistant posts only to the social accounts you allowed for it. All your assistants together post at most 10 times a day. You can unschedule anything an assistant schedules before it posts.',
   },
 } as const;
