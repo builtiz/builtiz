@@ -1,9 +1,10 @@
 /**
  * The structured data of the home page (JSON-LD, docs/site-guide.md "Search fields"): who Builtiz is (Organization)
- * and what it is (SoftwareApplication). True claims only, from lib/site-claims.ts: no ratings or reviews, and no
- * price or offer until the pricing page exists. No person is named (the 25 Nov rule: "Builtiz" only).
+ * and the site (WebSite). True claims only: no ratings or reviews, and no SoftwareApplication until the pricing page
+ * exists, since Google reads one without an offer or a rating as invalid. No person is named (the 25 Nov rule:
+ * "Builtiz" only).
  */
-import { CONTACT_EMAIL, PRODUCT_LINES } from './site-claims';
+import { CONTACT_EMAIL } from './site-claims';
 import { NETWORKS_HREF, type ShownNetworkPage } from './site-networks';
 import { SITE_NAME, SITE_SEO, type SitePath } from './site-seo';
 
@@ -17,23 +18,25 @@ export function homeStructuredData(origin: string): Record<string, unknown> {
         '@id': organization,
         name: SITE_NAME,
         url: `${origin}/`,
-        logo: `${origin}/icon.svg`,
+        // A PNG, which every search engine reads (an SVG logo is not), served on the site's host (lib/site-host.ts).
+        logo: { '@type': 'ImageObject', url: `${origin}${LOGO.url}`, width: LOGO.size, height: LOGO.size },
         email: CONTACT_EMAIL,
       },
       {
-        '@type': 'SoftwareApplication',
+        '@type': 'WebSite',
+        '@id': `${origin}/#website`,
         name: SITE_NAME,
         url: `${origin}/`,
         description: SITE_SEO['/'].description,
-        applicationCategory: 'BusinessApplication',
-        operatingSystem: 'Web',
+        inLanguage: 'en',
         publisher: { '@id': organization },
-        // What Builtiz does, in the same words as the home page's claims. Each network's own line is on its page.
-        featureList: [PRODUCT_LINES.counts, PRODUCT_LINES.ownWords, PRODUCT_LINES.time, PRODUCT_LINES.week, PRODUCT_LINES.once],
       },
     ],
   };
 }
+
+/** The logo search engines show: the icon as a PNG, app/apple-icon.png. */
+export const LOGO = { url: '/apple-icon.png', size: 180 } as const;
 
 /**
  * A network page's structured data: the page itself (WebPage) and where it sits (BreadcrumbList): the home page,

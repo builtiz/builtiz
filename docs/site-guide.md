@@ -104,7 +104,7 @@ The A3 pull request also changes `apps/web/DESIGN.md` ("The demo" and Layout's f
 
 **Components:** `SiteBar`, `Demo`, `PreviewCard`, `EarlyAccessForm`, `LaunchButton`, `SiteFooter`. Where Builtiz posts is drawn as rows (picked 7 Dec), not a row of identical icon cards ("What Builtiz never looks like").
 
-**Search:** title set whole, with "scheduler" in it ("Builtiz: the post scheduler for solo builders"); Organization and SoftwareApplication (exists, `lib/site-structured-data.ts`); links to every network page, the two free tools and, once shown, the assistant pages.
+**Search:** title set whole, with "scheduler" in it ("Builtiz: the post scheduler for solo builders"); Organization and WebSite (exists, `lib/site-structured-data.ts`; SoftwareApplication comes with the pricing page and its offers); links to every network page, the two free tools and, once shown, the assistant pages.
 
 **Tests:** exists: `site-claims.test.ts` (no claim without its line, only live networks), `site-demo.test.ts`. To build: the names under the headline equal the live networks in site order; the summary line's counts equal the notes the demo draws, at 5 networks and at a made-up 40.
 
