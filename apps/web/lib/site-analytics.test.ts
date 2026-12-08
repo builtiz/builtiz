@@ -109,6 +109,8 @@ describe('the decided settings', () => {
       disable_surveys: true,
       advanced_disable_flags: true,
       disable_external_dependency_loading: true,
+      // Where a visit came from rides on each event only when this is on; it is kept in memory, never in storage.
+      save_referrer: true,
     });
     expect(POSTHOG_HOST).toMatch(/^https:\/\/eu\./);
   });
@@ -165,6 +167,14 @@ describe('what leaves the page', () => {
       expect(keepOnly({ event: '$pageview', properties: { $pathname: page.href } }, PAGES)).not.toBeNull();
       expect(keepOnly({ event: '$pageview', properties: { $pathname: `${page.href}/` } }, PAGES)).not.toBeNull();
     }
+  });
+
+  it('sends where a visit came from as a host only: the referring site, never its page or what follows a question mark', () => {
+    const out = keepOnly(
+      { event: '$pageview', properties: { $pathname: '/', $referrer: 'https://news.example/item?id=1&q=secret', $referring_domain: 'news.example', $initial_referrer: 'x', oppref: 'y' } },
+      PAGES,
+    );
+    expect(out?.properties).toEqual({ $pathname: '/', $referrer: 'https://news.example/', $referring_domain: 'news.example' });
   });
 
   it('lists no field that could hold what a person typed', () => {

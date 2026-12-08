@@ -185,3 +185,16 @@ test('the public pages do count visits, so the check above can fail', async ({ p
   const pageViews = () => traffic.sent.filter((sent) => isPostHog(sent) && sent.body.includes('$pageview') && sent.body.includes(E2E.posthogKey)).length;
   await expect.poll(pageViews, { timeout: 20_000 }).toBeGreaterThan(0);
 });
+
+test('a visit from another site says which site, as its host only, and keeps nothing in the browser', async ({ page, traffic }) => {
+  await page.goto(`${E2E.siteUrl}/networks`, { referer: 'http://news.example/item?id=1&q=secret' });
+  const views = () => traffic.sent.filter((sent) => isPostHog(sent) && sent.body.includes('$pageview') && sent.body.includes(E2E.posthogKey));
+  await expect.poll(() => views().length, { timeout: 20_000 }).toBeGreaterThan(0);
+  const body = views()[0]!.body;
+  expect(body).toContain('"$referring_domain":"news.example"');
+  expect(body).toContain('"$referrer":"http://news.example/"');
+  expect(body).not.toContain('secret');
+  expect(body).not.toContain('item?id');
+  expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, '']);
+  expect(await page.context().cookies(E2E.siteUrl)).toEqual([]);
+});

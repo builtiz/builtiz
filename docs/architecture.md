@@ -563,14 +563,14 @@ Posts on Builtiz's test network send nothing. The free tools (`preview_post`, `f
 
 ### Dashboards
 
-Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition, activation, retention, posting health, AI assistants and revenue. Each tile names its one source, so a number is never counted from two places, and the dashboards can be rebuilt from this list (steps in `docs/measurement-setup.md`). Every tile built on app events filters out accounts whose person property `internal` is true (set by hand in PostHog on Builtiz's own and test accounts); the site's events carry no person, so their tiles cannot. A funnel or retention tile names the event of its own step; `account_created` is its start. Builtiz's test network sends nothing, so no filter is needed for it.
+Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition, activation, retention, posting health, AI assistants and revenue. Each tile names its one source, so a number is never counted from two places, and the dashboards can be rebuilt from this list (steps in `docs/measurement-setup.md`). Every tile built on app events filters out accounts whose person property `internal` is true (set by hand in PostHog on Builtiz's own and test accounts). The site's events carry no person and no `internal`, and adding one would need an id or a mark kept in the browser, which the site never keeps. So they are kept clean another way: the site counts only on its own host (`$host` is builtiz.com; the pages exist on no other), automated browsers are dropped by PostHog's own filter (it found the test runner's headless Chromium a bot, 8 Dec), and Builtiz's own browsers turn on Global Privacy Control (or Do Not Track), which the site honours by sending nothing. Each site tile filters `$host` = `builtiz.com`. A funnel or retention tile names the event of its own step; `account_created` is its start. Builtiz's test network sends nothing, so no filter is needed for it.
 
 **Acquisition.** Site counts are cookieless and a lower bound (ad blockers stop some), and cannot be joined to accounts: they sit beside `account_created` by day, in aggregate.
 
 | Tile | Source | How |
 |---|---|---|
 | Site visits by day | `$pageview` (the public pages) | Trend, unique visitors per day, by `$pathname` |
-| Where visits come from | `$pageview` | Trend by `$referring_domain` and `utm_source` |
+| Where visits come from | `$pageview` | Trend by `$referring_domain` and `utm_source`, leaving out `builtiz.com` (a visit's later pages keep the site it came from; a reload or a link from the app names builtiz.com). Sent since 8 Dec: before, `save_referrer: false` sent no referrer |
 | Demo tried | `site_demo_typed` | Trend per day |
 | "Email me at launch" pressed | `site_launch_clicked` | Trend per day |
 | Launch-list sign-ups | `site_launch_joined` | Trend per day |
