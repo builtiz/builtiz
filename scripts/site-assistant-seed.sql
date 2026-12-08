@@ -1,5 +1,5 @@
 -- The sample draft behind the assistant pages' picture (Approvals with a draft "From {assistant}",
--- apps/web/public/site/captures/approvals-*.webp). The capture job runs it on its own database after one account exists
+-- apps/web/site-pictures/assistants/approvals-*.webp). The capture job runs it on its own database after one account exists
 -- (`pnpm --filter @builtiz/e2e captures`, apps/e2e/tests/captures.capture.ts), then renames the assistant for each
 -- picture. By hand, on a demo database only, never on the one tests use (set :acc to the account's id):
 --   psql "$DEMO_DATABASE_URL" -v acc=<account id> -f scripts/site-assistant-seed.sql
