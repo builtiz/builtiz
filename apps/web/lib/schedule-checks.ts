@@ -53,6 +53,13 @@ function said(
   const resetAt = leftOut.until ? Date.parse(leftOut.until) : NaN;
   const soon = when !== undefined && resetAt - when.now <= (leftOut.problem === 'daily_cap' ? DAY_MS : 31 * DAY_MS);
   const until = soon ? rowWords(resetAt, when.zone, when.now).replace(/^(Today|Tomorrow)/, (day) => day.toLowerCase()) : null;
+  // The person's plan (billing on): Free has no X; a plan's posts for the month are used.
+  if (leftOut.problem === 'needs_plan') return { fact: `${name} needs a plan, so this will not post there.`, action: 'Post it on your other networks.' };
+  if (leftOut.problem === 'plan_used') {
+    const what = network === 'x' ? `${name} posts` : 'posts';
+    if (until) return { fact: `Your plan has no ${what} left until ${until}, so this will not post on ${name}.`, action: 'Choose a later time.' };
+    return { fact: `Your plan's ${what} for this month are used, so this will not post on ${name}.`, action: 'Schedule it for next month.' };
+  }
   if (leftOut.problem === 'allowance_used') {
     const without = withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
     if (until) return { fact: `${account} has no ${name} posts with links left until ${until}, so this will not post there.`, action: `${without}, or choose a later time.` };
@@ -67,6 +74,19 @@ function said(
 /** What a post uses of an allowance, shown where it is spent: "This is post 1 of your 25 X posts with links this month." */
 export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['uses']>): string {
   return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links this month.`;
+}
+
+/**
+ * What a post uses, shown where it is spent: the allowance alone ("This is post 1 of your 25 X posts with links this
+ * month."), or with billing on the plan's month beside it ("Post 12 of your 150 X posts this month, 3 of your 25 with
+ * links."; on Free elsewhere, "Post 4 of your 15 posts this month."). Null when it uses nothing counted.
+ */
+export function spendWords(network: SocialNetwork, check: Pick<PlaceCheck, 'uses' | 'planUses'>): string | null {
+  const plan = check.planUses ?? null;
+  if (!plan) return check.uses ? usesWords(network, check.uses) : null;
+  const what = network === 'x' ? `${RULES[network].name} posts` : 'posts';
+  const links = check.uses ? `, ${check.uses.used} of your ${check.uses.of} with links` : '';
+  return `Post ${plan.used} of your ${plan.of} ${what} this month${links}.`;
 }
 
 /**

@@ -490,3 +490,47 @@ describe('X before Schedule: the link allowance and the daily cap', () => {
     expect(connectors().x.beforeSchedule).toBeUndefined();
   });
 });
+
+describe("X before Schedule with a plan: the plan's monthly counts, across its X accounts", () => {
+  const limits = { linkPostsPerMonth: 25, postsPerDay: 25, postsPerDayFirstWeek: 10 };
+  const account = { networkAccountId: '42', handle: 'maya', name: '', serverUrl: '' };
+  const connectedAt = new Date('2026-01-01T00:00:00Z');
+  const many = (count: number, text: string, at: Date) => Array.from({ length: count }, (_, i) => ({ text: `${text} ${i}`, publishAt: new Date(at.getTime() + i * 3_600_000) }));
+  /** `own`: this X account's posts (the daily cap); `onPlan`: every X account's posts on the plan (the month). */
+  const check = (text: string, publishAt: Date, own: Array<{ text: string; publishAt: Date }>, onPlan: Array<{ text: string; publishAt: Date }>, plan = { postsPerMonth: 150, linkPostsPerMonth: 25 }) =>
+    xScheduleCheck(limits, {
+      account,
+      connectedAt,
+      text,
+      publishAt,
+      now: publishAt,
+      postsSince: async (since) => own.filter((post) => post.publishAt >= since),
+      plan: { ...plan, postsSince: async (since) => onPlan.filter((post) => post.publishAt >= since) },
+    });
+
+  it("says which of the plan's posts it is, and of its posts with links", async () => {
+    const plan = many(10, 'other account https://builtiz.com', new Date('2026-11-02T00:00:00Z'));
+    expect(await check('plain', new Date('2026-11-20T12:00:00Z'), [], plan)).toEqual({ kind: 'fits', planUses: { used: 11, of: 150 } });
+    expect(await check('see builtiz.com', new Date('2026-11-20T12:00:00Z'), [], plan)).toEqual({ kind: 'fits', uses: { kind: 'link_posts', used: 11, of: 25 }, planUses: { used: 11, of: 150 } });
+  });
+
+  it("the plan's 151st X post of a UTC month is left out until the next; a minute past midnight UTC fits", async () => {
+    const plan = many(150, 'post', new Date('2026-11-01T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 10, 1) + i * 4 * 3_600_000) }));
+    expect(await check('one more', new Date('2026-11-30T23:59:59Z'), [], plan)).toEqual({ kind: 'left_out', problem: 'plan_used', until: new Date('2026-12-01T00:00:00Z') });
+    expect(await check('one more', new Date('2026-12-01T00:01:00Z'), [], plan)).toEqual({ kind: 'fits', planUses: { used: 1, of: 150 } });
+  });
+
+  it("the plan's posts with links replace the 25 per account: Pro's 60th fits, its 61st does not", async () => {
+    const pro = { postsPerMonth: 300, linkPostsPerMonth: 60 };
+    const links = many(59, 'link https://builtiz.com', new Date('2026-11-02T00:00:00Z'));
+    expect(await check('again https://builtiz.com', new Date('2026-11-28T00:00:00Z'), [], links, pro)).toMatchObject({ kind: 'fits', uses: { used: 60, of: 60 } });
+    expect(await check('again https://builtiz.com', new Date('2026-11-28T00:00:00Z'), [], [...links, { text: 'x https://builtiz.com', publishAt: new Date('2026-11-03T00:00:00Z') }], pro)).toMatchObject({ kind: 'left_out', problem: 'allowance_used' });
+  });
+
+  it('the daily cap stays per X account, and is said before the month', async () => {
+    const day = many(25, 'post', new Date('2026-11-25T00:00:00Z')).map((post, i) => ({ ...post, publishAt: new Date(Date.UTC(2026, 10, 25) + i * 60_000) }));
+    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), day, day)).toMatchObject({ kind: 'left_out', problem: 'daily_cap' });
+    // Another X account's 25 that day do not fill this one's day.
+    expect(await check('one more', new Date('2026-11-25T23:00:00Z'), [], day)).toMatchObject({ kind: 'fits', planUses: { used: 26 } });
+  });
+});

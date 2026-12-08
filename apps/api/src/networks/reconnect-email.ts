@@ -1,6 +1,6 @@
 import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database } from '@builtiz/db';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Email, Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
 import { nameForEmail } from './email-name.js';
@@ -64,7 +64,8 @@ export async function emailNeedsReconnecting(db: Database, mailer: Mailer, appUr
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
       // The post whose send found the refusal is still being recorded at this moment: it counts too.
-      .where(and(eq(posts.socialAccountId, socialAccountId), inArray(posts.status, ['on_hold', 'publishing'])));
+      // A post held for a plan is not about this account: a reconnect does not send it.
+      .where(and(eq(posts.socialAccountId, socialAccountId), inArray(posts.status, ['on_hold', 'publishing']), or(isNull(posts.problem), ne(posts.problem, 'needs_plan'))));
     const owners = await db
       .select({ email: authUsers.email })
       .from(memberships)

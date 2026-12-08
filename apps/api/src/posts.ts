@@ -337,12 +337,17 @@ export async function schedule(
       const waitSeconds = by?.postNowSeconds ?? POST_NOW_SECONDS;
       if (check) {
         const when = input.publishAt === 'now' ? new Date(Date.now() + waitSeconds * 1000) : input.publishAt;
+        // The places this press already let through, not written yet: a plan's monthly count includes them.
+        const earlier: SocialNetwork[] = [];
         for (const place of [...due]) {
           if (!place) continue;
           const row = await readForNewPost(tx, accountId, place.id);
           if (!row) return { kind: 'refused', reason: notConnected(1) };
-          const answer = await check(tx, { place: row, text: words(place.network), publishAt: when, draftId, lock: true });
-          if (answer.kind !== 'left_out') continue;
+          const answer = await check(tx, { place: row, text: words(place.network), publishAt: when, draftId, lock: true, earlier });
+          if (answer.kind !== 'left_out') {
+            earlier.push(place.network);
+            continue;
+          }
           // Another network in the same press: used-up posts with links are fixed by a version of its own without the link.
           const withOthers = places.some((other) => other !== null && other.network !== place.network);
           const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers);
@@ -439,14 +444,22 @@ export async function checkPlaces(
     const [draft] = await tx.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.id, draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)));
     if (!draft) return { kind: 'not_found' };
     const answers: PlaceCheck[] = [];
+    // As Schedule counts them: the places before this one that fit and would get a new post count toward a plan's
+    // month. A place where the draft already has its post adds nothing: that post is read from the table.
+    const earlier: SocialNetwork[] = [];
+    const live = await readPostsOfDraft(tx, accountId, draftId);
     for (const { socialAccountId, text } of places) {
       const place = await readForNewPost(tx, accountId, socialAccountId);
       if (!place) continue;
-      const answer = await check(tx, { place, text, publishAt, draftId, lock: false });
+      const answer = await check(tx, { place, text, publishAt, draftId, lock: false, earlier });
+      const post = live.find((one) => one.socialAccount?.id === place.id);
+      const adds = !post || post.state === 'failed' || (post.state === 'on_hold' && place.status === 'connected');
+      if (answer.kind === 'fits' && adds) earlier.push(place.network);
       answers.push({
         socialAccountId,
         leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}) } : null,
         uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
+        ...(answer.kind === 'fits' && answer.planUses ? { planUses: answer.planUses } : {}),
       });
     }
     return { kind: 'done', places: answers };
@@ -482,6 +495,9 @@ export async function changeTime(
   if (reason) return (await readPost(db, accountId, id)) ? { kind: 'refused', reason } : { kind: 'not_found' };
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<TimeChangeResult> => {
     const still = ifPublishAt ? eq(posts.publishAt, ifPublishAt) : undefined;
+    // The time it had, under the row's lock: a new time in the same UTC month adds nothing to a plan's count.
+    const [before] = await tx.select({ publishAt: posts.publishAt }).from(posts).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled'), still)).for('update');
+    const sameMonth = before !== undefined && before.publishAt.getUTCFullYear() === publishAt.getUTCFullYear() && before.publishAt.getUTCMonth() === publishAt.getUTCMonth();
     const [row] = await tx
       .update(posts)
       // A back-off wait from an earlier "not sent" belongs to the old time.
@@ -495,7 +511,7 @@ export async function changeTime(
       if (ifPublishAt && post.state === 'scheduled') return { kind: 'changed_elsewhere', post };
       return { kind: 'too_late', post };
     }
-    const over = await overCount(tx, check, [id]);
+    const over = await overCount(tx, check, [id], sameMonth);
     if (over) throw new Undone<TimeChangeResult>({ kind: 'refused', ...over });
     const post = (await readPost(tx, accountId, id))!;
     await queue.schedulePublish(id, laneOf({ socialAccountId: post.socialAccount?.id ?? null, accountId }), publishAt, executor);
@@ -657,7 +673,7 @@ export async function updateText(db: Database, accountId: string, id: string, re
     if (reason) return { kind: 'refused', reason };
     await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
     // New words may spend an allowance the old ones did not (a link added on X).
-    const over = await overCount(tx, check, [id]);
+    const over = await overCount(tx, check, [id], true);
     if (over) throw new Undone<UpdateResult>({ kind: 'refused', ...over });
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   }));
@@ -703,7 +719,7 @@ export async function changeSocialAccount(
     const twice = refuseTwoOnOne([...others, { id: place.id, network: place.network }]);
     if (twice) return { kind: 'refused', ...twice };
     if (check && place.id !== row.socialAccountId) {
-      const answer = await check(tx, { place, text: row.text, publishAt: row.publishAt, draftId: draft.id, lock: true });
+      const answer = await check(tx, { place, text: row.text, publishAt: row.publishAt, draftId: draft.id, lock: true, postId: id });
       if (answer.kind === 'left_out') return { kind: 'refused', ...leftOutReason(place.network, answer) };
     }
     const [taken] = await tx
@@ -912,7 +928,7 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
     for (const row of waiting) {
       await tx.update(posts).set({ text: words(networkOf(row)), approvedAt: sql`now()` }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
     }
-    const over = await overCount(tx, check, waiting.map((row) => row.id));
+    const over = await overCount(tx, check, waiting.map((row) => row.id), true);
     if (over) throw new Undone<UpdateDraftResult>({ kind: 'refused', ...over });
     const all = await readPostsOfDraft(tx, accountId, draftId);
     const ids = new Set(waiting.map((row) => row.id));

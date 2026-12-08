@@ -2,7 +2,7 @@ import { sendEvent } from '@builtiz/analytics';
 import type { Problem } from '@builtiz/connectors';
 import { afterCommit, countedNetwork, reportPosted, retryable } from './analytics-events.js';
 import { publishLane } from './lane.js';
-import { inTransaction, logText, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus } from '@builtiz/db';
+import { inTransaction, logText, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { SendError } from './http-client.js';
@@ -30,6 +30,12 @@ export interface PublisherDeps {
   queue: Pick<Queue, 'schedulePublish' | 'scheduleCheck'>;
   /** PUBLISHING_PAUSED: during a restore or an incident nothing is claimed. */
   paused?: () => boolean;
+  /**
+   * Billing on (`billing/plans.ts`, `planHold`): asked inside the claim, under the post's row lock, whether the
+   * person's plan still covers the post. `needs_plan` holds it instead of claiming it: nothing is sent, and no attempt
+   * is written. Undefined: billing is off, and the claim is as it always was.
+   */
+  holdFor?: (tx: TxDatabase, post: Post) => Promise<'needs_plan' | undefined>;
 }
 
 export type PublishResult = 'posted' | 'skipped' | 'paused' | 'abandoned' | 'not_sent' | 'failed' | 'unconfirmed' | 'on_hold' | 'limited' | 'held';
@@ -49,9 +55,31 @@ const RECORD_DEADLINE_MS = 9 * 60_000;
  * is still scheduled, due by the database clock and past its not-before time, and
  * writes the attempt row. A second delivery, or a second worker, finds nothing.
  */
-export async function claimPost(deps: PublisherDeps, postId: string): Promise<Claimed | 'skipped' | 'paused'> {
+export async function claimPost(deps: PublisherDeps, postId: string): Promise<Claimed | 'skipped' | 'paused' | 'on_hold'> {
   if (deps.paused?.()) return 'paused';
-  return inTransaction(deps.db, async ({ db }) => {
+  let held: { accountId: string; network: string; at: Date } | undefined;
+  const result = await inTransaction(deps.db, async ({ db }): Promise<Claimed | 'skipped' | 'on_hold'> => {
+    held = undefined;
+    if (deps.holdFor) {
+      // The plan is asked about the post as it is claimable, under its row lock: the lock is taken first, then the
+      // plan's, the order every change to a waiting post takes them in (posts.ts, then schedule-checks.ts).
+      const [due] = await db
+        .select()
+        .from(posts)
+        .where(and(eq(posts.id, postId), eq(posts.status, 'scheduled'), lte(posts.publishAt, sql`now()`), or(isNull(posts.notBefore), lte(posts.notBefore, sql`now()`))))
+        .for('update');
+      if (!due) return 'skipped';
+      if ((await deps.holdFor(db, due)) === 'needs_plan') {
+        const [onHold] = await db
+          .update(posts)
+          .set({ status: 'on_hold', problem: 'needs_plan', notBefore: null })
+          .where(and(eq(posts.id, postId), eq(posts.status, 'scheduled')))
+          .returning({ accountId: posts.accountId, network: posts.network, at: sql<Date>`now()` });
+        if (!onHold) return 'skipped';
+        held = { ...onHold, at: new Date(onHold.at) };
+        return 'on_hold';
+      }
+    }
     const [post] = await db
       .update(posts)
       .set({ status: 'publishing', attempts: sql`${posts.attempts} + 1` })
@@ -68,6 +96,11 @@ export async function claimPost(deps: PublisherDeps, postId: string): Promise<Cl
     const [attempt] = await db.insert(publishAttempts).values({ postId }).returning({ id: publishAttempts.id });
     return { post, attemptId: attempt!.id };
   });
+  if (held) {
+    const { accountId, network, at } = held;
+    afterCommit(() => sendEvent(deps.db, accountId, 'post_on_hold', { post_id: postId, network: countedNetwork(network), reason: 'needs_plan' }, { seed: `${postId}:needs_plan:${at.toISOString()}`, at }));
+  }
+  return result;
 }
 
 /** Steps 2 to 5: prepare, arm, send once, record. */

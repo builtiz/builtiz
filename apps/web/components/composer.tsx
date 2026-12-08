@@ -69,7 +69,7 @@ import {
   withoutWords,
 } from '../lib/network-rail';
 import { connectLinkOf, openConnectForm, SOCIAL_ACCOUNTS } from '../lib/connect-form';
-import { keepCheckAnswers, leftOutSentence, placesToCheck, usesWords } from '../lib/schedule-checks';
+import { keepCheckAnswers, leftOutSentence, placesToCheck, spendWords } from '../lib/schedule-checks';
 import { shownName } from '../lib/shown-name';
 import { useScheduleChecks } from '../lib/use-schedule-checks';
 import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, type TargetAccount } from '../lib/schedule-actions';
@@ -193,7 +193,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         ? social.accounts
         : social.accounts.map((account) => {
             const check = checks.get(account.id);
-            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }, chosenElsewhere(account.network)) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: check.uses ? usesWords(account.network, check.uses) : null } : account;
+            return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, { zone: zone.shown, now: Date.now() }, chosenElsewhere(account.network)) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used', uses: spendWords(account.network, check) } : account;
           });
   }, [checks, social.accounts, zone.shown, targets.chosen]);
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);

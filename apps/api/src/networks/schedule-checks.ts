@@ -1,6 +1,7 @@
 import { RULES, type ScheduleCheck } from '@builtiz/connectors';
 import { posts, socialAccounts, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import { and, asc, eq, gte, isNotNull, ne, notInArray, sql } from 'drizzle-orm';
+import { lockPlan, offXCount, planPostsSince } from '../billing/plans.js';
 import { asNetworkAccount, type Networks } from './social-accounts.js';
 
 /**
@@ -8,20 +9,59 @@ import { asNetworkAccount, type Networks } from './social-accounts.js';
  * daily cap): the connector counts, the engine reads. Asked by the rail before the press
  * (`POST /api/drafts/:id/schedule-check`) and again by Schedule itself, in its transaction.
  */
-export type CheckPlace = (tx: TxDatabase, input: { place: SocialAccountRow; text: string; publishAt: Date; draftId: string; lock: boolean }) => Promise<ScheduleCheck>;
+export type CheckPlace = (
+  tx: TxDatabase,
+  input: {
+    place: SocialAccountRow;
+    text: string;
+    publishAt: Date;
+    draftId: string;
+    lock: boolean;
+    /**
+     * The other places of the same press already let through, not written yet: a plan's count of posts a month
+     * (Free's 15) counts them, so one press to three networks cannot pass the last post three times.
+     */
+    earlier?: readonly SocialNetwork[];
+    /** A waiting post being checked again: left out of every count, wherever it sits now (a move to another account). */
+    postId?: string;
+    /**
+     * A change to a waiting post that adds nothing to the plan's counts (new words, or a new time in the same UTC
+     * month): the plan's counts of posts do not refuse it (8 Dec 2026, question 3: a smaller plan bites at publish and
+     * for new posts). X's daily cap and its posts with links still do (new words may add a link).
+     */
+    keeps?: boolean;
+  },
+) => Promise<ScheduleCheck>;
 
 /** The most posts handed to a connector to count: more than any allowance or cap a network sets. */
 const READ_MAX = 2000;
 
 export function placeChecker(networks: Networks): CheckPlace {
-  return async (tx, { place, text, publishAt, draftId, lock }) => {
+  return (tx, input) => checkWithPlan(networks, tx, input);
+}
+
+async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, publishAt, draftId, lock, earlier = [], postId, keeps = false }: Parameters<CheckPlace>[1]): Promise<ScheduleCheck> {
+  {
     const connector = networks.connectors[place.network];
-    if (!connector.beforeSchedule) return { kind: 'fits' };
+    // The person's plan, where billing counts this account (BILLING, billing/plans.ts). None: as before plans.
+    const plan = networks.billing ? await networks.billing.planOf(tx, place.accountId) : null;
+    // The plan's lock comes before the account's own, so every count that writes takes them in one order.
+    if (plan && lock) await lockPlan(tx, place.accountId);
+    let planUses: { used: number; of: number } | undefined;
+    // A change that adds nothing to the plan's counts of posts (`keeps`) skips only those counts: X's daily cap and its
+    // posts with links are still asked, since new words may add a link. X's claim counts the post again at its time.
+    if (plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0 && !keeps) return { kind: 'left_out', problem: 'needs_plan', until: null };
+    if (plan && place.network !== 'x' && !keeps) {
+      const off = await offXCount(tx, plan, { accountId: place.accountId, socialAccountId: place.id, draftId, publishAt, earlier: earlier.filter((network) => network !== 'x').length, ...(postId ? { postId } : {}) });
+      if (off?.kind === 'full') return { kind: 'left_out', problem: 'plan_used', until: off.until };
+      if (off) planUses = { used: off.used, of: off.of };
+    }
+    if (!connector.beforeSchedule) return { kind: 'fits', ...(planUses ? { planUses } : {}) };
     // Two drafts scheduled at once on one account take turns here, so both cannot take the last post of an
     // allowance. A lock of its own, not the account's row: Schedule already holds that row shared, and two
     // presses each turning a shared lock into a stronger one would wait on each other.
     if (lock) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`schedule-check:${place.id}`}))`);
-    return connector.beforeSchedule({
+    const answer = await connector.beforeSchedule({
       account: asNetworkAccount(place),
       connectedAt: place.connectedAt,
       text,
@@ -36,8 +76,20 @@ export function placeChecker(networks: Networks): CheckPlace {
           .where(and(eq(posts.socialAccountId, place.id), isNotNull(posts.socialAccountId), notInArray(posts.status, ['canceled', 'failed']), gte(posts.publishAt, since), ne(posts.draftId, draftId)))
           .orderBy(asc(posts.publishAt))
           .limit(READ_MAX),
+      // X's monthly counts are the plan's, across every X account of the person.
+      ...(plan && place.network === 'x'
+        ? {
+            plan: {
+              postsPerMonth: keeps ? Number.MAX_SAFE_INTEGER : plan.limits.xPostsPerMonth,
+              linkPostsPerMonth: plan.limits.xLinkPostsPerMonth,
+              postsSince: (since: Date) => planPostsSince(tx, place.accountId, true, since, { draftId, socialAccountId: place.id, ...(postId ? { postId } : {}) }),
+            },
+          }
+        : {}),
     });
-  };
+    if (answer.kind === 'fits' && planUses) return { ...answer, planUses };
+    return answer;
+  }
 }
 
 /**
@@ -58,6 +110,9 @@ export const refusalSentence = (refusal: Refusal, outcome: string): string => [r
  */
 export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleCheck, { kind: 'fits' }>, now = false, withOthers = false): Required<Refusal> {
   const name = RULES[network].name;
+  // Settings › Plan comes with checkout (billing pull request 4); until then these name no place to choose a plan.
+  if (check.problem === 'needs_plan') return { reason: `${name} needs a plan.`, more: 'Post it on your other networks.' };
+  if (check.problem === 'plan_used') return { reason: `Your plan's ${network === 'x' ? 'X posts' : 'posts'} for this month are used.`, more: 'Schedule it for next month.' };
   if (check.problem === 'allowance_used') {
     // "an X", "a LinkedIn": the same words as the screen's button.
     const article = /^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a';
@@ -75,7 +130,13 @@ export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleChe
  * each is asked again, in the same transaction, on an account whose network counts its posts (X). Answers the
  * refusal for the first that no longer fits, so the caller undoes the whole change; undefined when all fit.
  */
-export async function overCount(tx: TxDatabase, check: CheckPlace | undefined, postIds: readonly string[]): Promise<Refusal | undefined> {
+export async function overCount(
+  tx: TxDatabase,
+  check: CheckPlace | undefined,
+  postIds: readonly string[],
+  /** The change adds nothing to the plan's counts (`CheckPlace`'s `keeps`): new words, or a new time in the same UTC month. */
+  keeps = false,
+): Promise<Refusal | undefined> {
   if (!check) return undefined;
   for (const id of postIds) {
     const [row] = await tx
@@ -84,7 +145,7 @@ export async function overCount(tx: TxDatabase, check: CheckPlace | undefined, p
       .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(eq(posts.id, id));
     if (!row) continue;
-    const answer = await check(tx, { place: row.place, text: row.text, publishAt: row.publishAt, draftId: row.draftId, lock: true });
+    const answer = await check(tx, { place: row.place, text: row.text, publishAt: row.publishAt, draftId: row.draftId, lock: true, postId: id, keeps });
     if (answer.kind === 'left_out') return leftOutReason(row.place.network, answer);
   }
   return undefined;

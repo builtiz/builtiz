@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkKey, leftOutSentence, placesToCheck, usesWords } from './schedule-checks';
+import { checkKey, leftOutSentence, placesToCheck, spendWords, usesWords } from './schedule-checks';
 
 describe('the check before Schedule', () => {
   it('asks only about connected accounts on a network that counts, with the words each would post', () => {
@@ -55,5 +55,21 @@ describe('the press keeps the check', () => {
     // Answers about other words, or another minute (Add to this post at the waiting post's time): the API decides.
     expect(keepCheckAnswers(fresh, shown, at, null)).toEqual(fresh);
     expect(keepCheckAnswers(fresh, shown, at + 3_600_000, at)).toEqual(fresh);
+  });
+});
+
+describe('the check before Schedule with a plan (billing on)', () => {
+  it('says what a post spends: the allowance alone, or the plan\'s month beside it', () => {
+    expect(spendWords('x', { uses: null, planUses: null })).toBeNull();
+    expect(spendWords('x', { uses: { kind: 'link_posts', used: 3, of: 25 } })).toBe(usesWords('x', { kind: 'link_posts', used: 3, of: 25 }));
+    expect(spendWords('x', { uses: { kind: 'link_posts', used: 3, of: 25 }, planUses: { used: 12, of: 150 } })).toBe('Post 12 of your 150 X posts this month, 3 of your 25 with links.');
+    expect(spendWords('x', { uses: null, planUses: { used: 12, of: 150 } })).toBe('Post 12 of your 150 X posts this month.');
+    expect(spendWords('bluesky', { uses: null, planUses: { used: 4, of: 15 } })).toBe('Post 4 of your 15 posts this month.');
+  });
+
+  it('says why a plan leaves an account out, and what to do', () => {
+    expect(leftOutSentence('x', { problem: 'needs_plan', until: null }, '@maya')).toBe('X needs a plan, so this will not post there. Post it on your other networks.');
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', until: null }, '@maya')).toBe("Your plan's posts for this month are used, so this will not post on Bluesky. Schedule it for next month.");
+    expect(leftOutSentence('x', { problem: 'plan_used', until: null }, '@maya')).toBe("Your plan's X posts for this month are used, so this will not post on X. Schedule it for next month.");
   });
 });

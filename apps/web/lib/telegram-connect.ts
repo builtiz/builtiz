@@ -208,6 +208,10 @@ export function telegramProblemWords(problem: TelegramProblem, step: TelegramSte
     }
     case 'limited':
       return step === 'find' ? 'Telegram asked Builtiz to wait. Try again in 1 minute.' : 'Telegram asked Builtiz to wait. Nothing was connected. Try again in 1 minute.';
+    case 'needs_plan':
+      return 'Telegram needs a plan. Nothing was connected.';
+    case 'plan_accounts_used':
+      return "Your plan's Telegram accounts are all connected. Nothing was connected. Disconnect one to connect another.";
     case 'too_many_tries':
       // Builtiz's own limit, so Telegram is not named as the one who asked.
       return 'That was too many tries. Try again in 5 minutes.';

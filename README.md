@@ -43,7 +43,7 @@ Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky n
 
 Mastodon is built, offered and checked on a real server. X is built, offered once its two values below are set, and checked on real X. Threads is built and checked against a stand-in; it is offered once its Meta app values are set. Telegram is built and checked against a stand-in, and offered with no values of yours: each person brings their own bot.
 
-- **X** needs an X app of your own for posting (`X_POSTING_CLIENT_ID`, `X_POSTING_CLIENT_SECRET`), used for your own accounts only. X's policy bars apps that ask people for their keys or make each user register an app, so a copy of Builtiz must never ask anyone for theirs. X bills every post to the app. A self-hosted copy has no X allowance or daily cap (`X_POST_CAPS` unset); the hosted copy sets it to `on`, since Builtiz pays X there.
+- **X** needs an X app of your own for posting (`X_POSTING_CLIENT_ID`, `X_POSTING_CLIENT_SECRET`), used for your own accounts only. X's policy bars apps that ask people for their keys or make each user register an app, so a copy of Builtiz must never ask anyone for theirs. X bills every post to the app. A self-hosted copy has no X allowance or daily cap (`X_POST_CAPS` unset); the hosted copy sets it to `on`, since Builtiz pays X there. A self-hosted copy also leaves `BILLING` unset (`off`): no plans and no limits beyond these.
 - **Mastodon** needs nothing: Builtiz registers itself on each person's server the first time someone from it connects.
 - **Threads** needs a Meta app of your own with Threads added (`THREADS_APP_ID`, `THREADS_APP_SECRET`). Until Meta reviews it, only the people you add as its testers can connect, which is enough to post for yourself.
 
