@@ -24,11 +24,19 @@ export function signsInOnItsPage(network: PostNetwork): boolean {
   return signIn === 'network-page' || signIn === 'network-page-by-address';
 }
 
+/**
+ * What Discord's page asks, said before the person goes there: the server under "Add to server" (Discord lists only
+ * servers where the person has "Manage Server"), the channel under "Add a webhook to", then "Authorize" at the end.
+ */
+export const DISCORD_STEPS =
+  'On Discord\'s page, choose your Discord server under "Add to server". Discord lists only the servers where you have "Manage Server", so if yours is missing, ask the Discord server\'s owner. Then under "Add a webhook to", pick the Discord channel Builtiz posts in, scroll down and press "Authorize". Builtiz posts only what you schedule in that Discord channel, and can\'t read it.';
+
 /** One line beside Connect, before the person leaves Builtiz: what Builtiz may do, and when they sign in again. */
 export function beforeLeaving(network: PostNetwork): string {
   const { name, beforeLeaving: broad, renewal, signInDays, place } = RULES[network];
   // A place, not a profile (a Discord channel): the network's page asks which one, and Builtiz reads nothing there.
-  if (network === 'discord') return "On Discord's page, pick the server and the channel. Builtiz posts only what you schedule in that Discord channel, and can't read it.";
+  // Discord's own labels are quoted, as the person sees them there (its authorize page, read 8 Dec 2026).
+  if (network === 'discord') return DISCORD_STEPS;
   if (place) return `On ${possessive(name)} page, pick where Builtiz posts. Builtiz posts only what you schedule there, and reads nothing else.`;
   // A network that words its posting permission broadly for every app (LinkedIn) says so before its page does.
   const first = broad ? `${broad} ` : '';

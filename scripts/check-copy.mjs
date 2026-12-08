@@ -121,8 +121,11 @@ const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Serve
  * is "channel" or "server" a word people see.
  */
 const NETWORK_PLACE_WORDS = { Discord: ['channel', 'channels', 'server', 'servers'] };
-/** A network's own settings labels, quoted only in a sentence that names that network (Discord's, on its settings page). */
-const NETWORK_QUOTED_LABELS = { Discord: ['Integrations', 'Webhooks'] };
+/**
+ * A network's own labels, quoted only in a sentence that names that network: Discord's settings page ("Integrations",
+ * "Webhooks") and its authorize page ("Add a webhook to", read 8 Dec 2026).
+ */
+const NETWORK_QUOTED_LABELS = { Discord: ['Integrations', 'Webhooks', 'Add a webhook to'] };
 // The network pages (lib/site-networks.ts) quote each network's own labels too, with the key `site.networks.page`.
 const NETWORK_PAGE_FILES = /^apps\/web\/(lib\/site-networks\.ts|app\/\(site\)\/site\/networks\/)/;
 // The AI assistant pages and the steps they share with Settings (lib/site-assistants.ts) name each assistant and quote
