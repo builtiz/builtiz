@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NAMED_CRAWLERS, robotsTxt, siteOrigin, sitemapXml } from './site-crawl';
-import { networkPages } from './site-networks';
+import { networkPaths } from './site-networks';
 import { SITE_PAGES } from './site-pages';
 
 const ORIGIN = siteOrigin('builtiz.com');
@@ -31,7 +31,7 @@ describe('sitemap.xml', () => {
   const locs = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
 
   it('lists the home page and every page that exists, and nothing else', () => {
-    expect(locs).toEqual(['https://builtiz.com/', ...[...networkPages(), ...SITE_PAGES].map((page) => `https://builtiz.com${page.href}`)]);
+    expect(locs).toEqual(['https://builtiz.com/', ...[...networkPaths(), ...SITE_PAGES].map((page) => `https://builtiz.com${page.href}`)]);
   });
 
   it('never lists the inner address, an app route or the app host', () => {

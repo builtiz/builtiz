@@ -1,6 +1,7 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
 import Image from 'next/image';
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { StateBadge } from '@/components/post-state';
@@ -12,6 +13,7 @@ import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { pageMetadata } from '@/lib/site-seo';
 import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
+import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 
@@ -33,6 +35,7 @@ export default function SiteHome() {
   // The form takes addresses only once the privacy page exists; until then the page offers none.
   const emailList = emailListOpen();
   const live = liveNetworkNames();
+  const pages = networkPages();
   const soon = soonAnswer(
     demoNetworks()
       .filter((one) => one.soon)
@@ -78,6 +81,38 @@ export default function SiteHome() {
           </ol>
         </div>
       </section>
+
+      {pages.length > 0 ? (
+        <section aria-labelledby="where" className="pb-16 sm:pb-section">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
+            <div>
+              <h2 id="where" className={H2}>
+                Where Builtiz posts
+              </h2>
+              <p className="mt-5 text-lead">
+                <Link href={NETWORKS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+                  See all networks
+                </Link>
+              </p>
+            </div>
+            {/* One plain row per network, each to its own page (picked 7 Dec 2026): no line here, it is on the page. */}
+            <ul className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">
+              {pages.map((page) => (
+                <li key={page.slug}>
+                  <Link href={page.href} className="group flex min-h-14 items-center gap-4 py-4">
+                    <NetworkIcon network={page.slug} className="size-5 shrink-0" />
+                    <span className="flex-1 text-step font-bold underline-offset-4 group-hover:underline">{page.name}</span>
+                    <span className="hidden text-body text-ink-secondary sm:block">{page.title}</span>
+                    <span aria-hidden="true" className="text-title text-ink-secondary">
+                      →
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      ) : null}
 
       <section aria-labelledby="week" className="pb-16 sm:pb-section">
         <h2 id="week" className={H2}>

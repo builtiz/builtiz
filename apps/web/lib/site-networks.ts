@@ -19,6 +19,8 @@ import captureList from './site-captures.json';
 export interface NetworkPage {
   /** The page's address under /networks: the registry's id. */
   slug: Network;
+  /** What Builtiz counts there, in a few words, for the row on /networks: the registry's numbers. */
+  counts: string;
   /** The steps a person takes, in order, quoting each network's own labels. The page's title counts them. */
   steps: string[];
   /** The picture beside the steps: a capture from site-captures.json, by its id. */
@@ -54,6 +56,7 @@ const x = RULES.x;
 export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   bluesky: {
     slug: 'bluesky',
+    counts: `${number(bluesky.text.max)} characters, counted as you see them`,
     steps: [
       'In Bluesky, open Settings, then "Privacy and security", then "App passwords". Press "Add App Password" and name it Builtiz. Leave "Allow access to your direct messages" off.',
       OPEN_SOCIAL_ACCOUNTS('Bluesky'),
@@ -101,6 +104,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   mastodon: {
     slug: 'mastodon',
+    counts: `Your account's own limit, most often ${number(mastodon.text.max)} characters`,
     steps: [
       OPEN_SOCIAL_ACCOUNTS('Mastodon'),
       'Type your Mastodon address, such as @name@mastodon.social, and press "Continue".',
@@ -148,6 +152,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   linkedin: {
     slug: 'linkedin',
+    counts: `${number(linkedin.text.max)} characters, folded after about ${number(linkedin.preview?.fold ?? 0)}`,
     steps: [
       OPEN_SOCIAL_ACCOUNTS('LinkedIn'),
       'LinkedIn\'s own sign-in page opens. Sign in if it asks, then press "Allow".',
@@ -196,6 +201,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   x: {
     slug: 'x',
+    counts: `${number(x.text.max)} characters, each link counted as 23`,
     steps: [
       OPEN_SOCIAL_ACCOUNTS('X'),
       "X's own sign-in page opens. Sign in if it asks, then allow Builtiz to post for you.",
@@ -280,6 +286,15 @@ export function networkPages(): ShownNetworkPage[] {
 /** "Connect Bluesky in 3 steps", or "in 1 step". */
 export function connectTitle(name: string, steps: number): string {
   return `Connect ${name} in ${steps} ${steps === 1 ? 'step' : 'steps'}`;
+}
+
+/** The list of every network page (docs/site-guide.md, "Networks"). Drawn once there is a network page to list. */
+export const NETWORKS_HREF = '/networks';
+
+/** The addresses of the network part of the site, the list first: what the sitemap and the search fields hold. */
+export function networkPaths(): { href: string }[] {
+  const pages = networkPages();
+  return pages.length > 0 ? [{ href: NETWORKS_HREF }, ...pages] : [];
 }
 
 /** One page by its address, or null when there is none drawn. */

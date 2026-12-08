@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { networkPages } from './site-networks';
+import { networkPaths } from './site-networks';
 import { SITE_PAGES } from './site-pages';
 import { DESCRIPTION_MAX, fullTitle, LINK_PREVIEW, pageMetadata, SITE_SEO, sitePaths, TITLE_MAX, type PageSeo, type SitePath } from './site-seo';
 
@@ -9,9 +9,9 @@ const pages = Object.entries(SITE_SEO) as [SitePath, PageSeo][];
 
 describe('search fields', () => {
   it('has a title and description for every page that exists, and for no other', () => {
-    expect(Object.keys(SITE_SEO).sort()).toEqual(sitePaths(SITE_PAGES, networkPages()).sort());
+    expect(Object.keys(SITE_SEO).sort()).toEqual(sitePaths(SITE_PAGES, networkPaths()).sort());
     expect(sitePaths()).toEqual(['/', ...SITE_PAGES.map((page) => page.href)]);
-    expect(sitePaths(SITE_PAGES, networkPages())).toEqual(['/', ...networkPages().map((page) => page.href), ...SITE_PAGES.map((page) => page.href)]);
+    expect(sitePaths(SITE_PAGES, networkPaths())).toEqual(['/', ...networkPaths().map((page) => page.href), ...SITE_PAGES.map((page) => page.href)]);
   });
 
   it('keeps every title and description short enough that results do not cut them', () => {

@@ -4,7 +4,7 @@ import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 import captureList from './site-captures.json';
 import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER } from './site-claims';
-import { checkedWords, connectTitle, NETWORK_PAGES, networkPage, networkPages, type NetworkPage } from './site-networks';
+import { checkedWords, connectTitle, NETWORK_PAGES, NETWORKS_HREF, networkPage, networkPages, networkPaths, type NetworkPage } from './site-networks';
 import { SITE_SEO } from './site-seo';
 
 const web = join(__dirname, '..');
@@ -54,6 +54,18 @@ describe('which network pages exist', () => {
     }
     const seoNetworks = Object.keys(SITE_SEO).filter((path) => path.startsWith('/networks/'));
     expect(seoNetworks.sort()).toEqual(networkPages().map((page) => page.href).sort());
+  });
+});
+
+describe('the list of networks', () => {
+  it('is at /networks, first among the network addresses, with a row for every page in the site order', () => {
+    expect(NETWORKS_HREF).toBe('/networks');
+    expect(networkPaths().map((one) => one.href)).toEqual(['/networks', ...networkPages().map((page) => page.href)]);
+    expect(SITE_SEO).toHaveProperty(['/networks']);
+  });
+
+  it('gives each row what Builtiz counts there, with the registry\'s number', () => {
+    for (const page of networkPages()) expect(page.counts, page.slug).toContain(RULES[page.slug].text.max.toLocaleString('en-US'));
   });
 });
 
