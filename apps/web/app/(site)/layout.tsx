@@ -5,6 +5,7 @@ import { SiteBar } from '@/components/site/site-bar';
 import { SiteAnalytics } from '@/components/site/site-analytics';
 import { SiteFooter } from '@/components/site/site-footer';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
+import { sitemapPaths } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 
 /**
@@ -45,7 +46,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
         {children}
       </main>
       <SiteFooter signInHref={signInHref} />
-      <SiteAnalytics />
+      <SiteAnalytics pages={sitemapPaths()} />
     </div>
   );
 }

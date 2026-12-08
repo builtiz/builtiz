@@ -12,13 +12,15 @@
  * demo's post, an email address) can never ride along.
  */
 import type { PostHogConfig } from 'posthog-js';
-import { SITE_PAGES } from './site-pages';
 
 /** PostHog's EU Cloud, where the data is stored (Frankfurt). Fixed: the region is decided, not a setting. */
 export const POSTHOG_HOST = 'https://eu.i.posthog.com';
 
-/** The addresses that are counted: the site's pages, and nothing else. */
-export const SITE_PATHS: ReadonlySet<string> = new Set(['/', ...SITE_PAGES.map((page) => page.href)]);
+/*
+ * The addresses that are counted are the sitemap's (`sitemapPaths` in lib/site-crawl.ts), and nothing else. The site's
+ * layout reads them on the server at build, as the sitemap is built, and hands them to `startAnalytics`: the network
+ * pages' words and the assistants' list stay out of the browser's code.
+ */
 
 /**
  * The three things the site counts besides page views (decided 2 Dec, the acquisition dashboard: visit, demo,
@@ -114,10 +116,30 @@ export function analyticsKey(raw: string | undefined): string | null {
   return /^phc_[A-Za-z0-9]+$/.test(key) ? key : null;
 }
 
-/** Whether the browser asks not to be tracked: Do Not Track or Global Privacy Control. */
-export function browserSaysNo(browser: { doNotTrack?: string | null; globalPrivacyControl?: boolean } | undefined): boolean {
+/**
+ * What a browser says about tracking. Do Not Track is read from each place a browser has kept it: `navigator.doNotTrack`
+ * (most), `window.doNotTrack` (older Safari and Edge) and `navigator.msDoNotTrack` (Internet Explorer).
+ */
+export interface BrowserPrivacy {
+  doNotTrack?: string | null;
+  windowDoNotTrack?: string | null;
+  msDoNotTrack?: string | null;
+  globalPrivacyControl?: boolean;
+}
+
+/** Whether the browser asks not to be tracked: Do Not Track in any of its places, or Global Privacy Control. */
+export function browserSaysNo(browser: BrowserPrivacy | undefined): boolean {
   if (!browser) return true;
-  return browser.doNotTrack === '1' || browser.doNotTrack === 'yes' || browser.globalPrivacyControl === true;
+  const no = (value: string | null | undefined) => value === '1' || value === 'yes';
+  return no(browser.doNotTrack) || no(browser.windowDoNotTrack) || no(browser.msDoNotTrack) || browser.globalPrivacyControl === true;
+}
+
+/** The browser's privacy signals, read from the page (`undefined` outside a browser). */
+export function readBrowserPrivacy(): BrowserPrivacy | undefined {
+  if (typeof navigator === 'undefined') return undefined;
+  const nav = navigator as Navigator & { msDoNotTrack?: string | null; globalPrivacyControl?: boolean };
+  const win = typeof window === 'undefined' ? undefined : (window as Window & { doNotTrack?: string | null });
+  return { doNotTrack: nav.doNotTrack, windowDoNotTrack: win?.doNotTrack ?? null, msDoNotTrack: nav.msDoNotTrack ?? null, globalPrivacyControl: nav.globalPrivacyControl === true };
 }
 
 /** The address with no query or fragment, so nothing typed after a question mark is sent. */
@@ -151,7 +173,7 @@ export interface OutgoingEvent {
  * The last step before PostHog sends an event: drops events not in `SENT_EVENTS`, keeps only `SENT_FIELDS`, and cuts
  * the page's address and the referrer down. Returns `null` for an event that must not be sent.
  */
-export function keepOnly<T extends OutgoingEvent>(event: T | null, pages: ReadonlySet<string> = SITE_PATHS): T | null {
+export function keepOnly<T extends OutgoingEvent>(event: T | null, pages: ReadonlySet<string>): T | null {
   if (!event || !SENT_EVENTS.has(event.event)) return null;
   // Only the site's real pages are counted: an address that is not one (the not-found page) may be words someone typed.
   const path = event.properties?.$pathname;
@@ -168,7 +190,7 @@ export function keepOnly<T extends OutgoingEvent>(event: T | null, pages: Readon
 }
 
 /** Whether to load PostHog at all on this page load. */
-export function shouldLoad(key: string | null, browser: Parameters<typeof browserSaysNo>[0]): key is string {
+export function shouldLoad(key: string | null, browser: BrowserPrivacy | undefined): key is string {
   return key !== null && !browserSaysNo(browser);
 }
 
@@ -188,8 +210,10 @@ let waiting: SiteEvent[] = [];
  */
 export function startAnalytics(input: {
   key: string | null;
-  browser: Parameters<typeof browserSaysNo>[0];
+  browser: BrowserPrivacy | undefined;
   load: () => Promise<AnalyticsClient>;
+  /** The site's pages, as the sitemap lists them: an event on any other address is not sent. */
+  pages: readonly string[];
 }): Promise<AnalyticsClient | null> {
   if (started) return started;
   const early = waiting;
@@ -199,10 +223,11 @@ export function startAnalytics(input: {
     return started;
   }
   const key = input.key;
+  const pages: ReadonlySet<string> = new Set(input.pages);
   started = input
     .load()
     .then((client) => {
-      client.init(key, { ...POSTHOG_SETTINGS, before_send: (event: OutgoingEvent | null) => keepOnly(event) });
+      client.init(key, { ...POSTHOG_SETTINGS, before_send: (event: OutgoingEvent | null) => keepOnly(event, pages) });
       for (const event of early) client.capture(event);
       return client;
     })

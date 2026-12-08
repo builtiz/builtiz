@@ -54,8 +54,16 @@ export function robotsTxt(origin: string): string {
   ].join('\n');
 }
 
-/** Every public page that exists, at its one address on the site's host, and nothing else. */
-export function sitemapXml(origin: string, paths: string[] = sitePaths(SITE_PAGES, networkPaths(), assistantPaths())): string {
+/**
+ * Every public page that exists, by its address on the site's host: what the sitemap lists, and the only addresses
+ * the site's analytics counts (lib/site-analytics.ts). Read at build, as both are built.
+ */
+export function sitemapPaths(day: Date = new Date()): string[] {
+  return sitePaths(SITE_PAGES, networkPaths(), assistantPaths(day));
+}
+
+/** The sitemap: every public page at its one address on the site's host, and nothing else. */
+export function sitemapXml(origin: string, paths: string[] = sitemapPaths()): string {
   const urls = paths.map((path) => `  <url><loc>${origin}${path === '/' ? '/' : path}</loc></url>`);
   return ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', ...urls, '</urlset>', ''].join('\n');
 }
