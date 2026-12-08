@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ASSISTANT_PAGES } from './site-assistant-pages';
+import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, assistantHref, assistantPaths, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
 import { SHARED_ROUTES } from './site-host';
@@ -68,10 +71,20 @@ describe('the step in Settings', () => {
 
 describe('what every assistant needs before it can be shown', () => {
   it('lists the first six decided on 2 Dec 2026 and the four added on 8 Dec, each at its own address, none shared with the app', () => {
-    expect(ASSISTANTS.map((assistant) => assistant.id)).toEqual(['claude', 'claude-code', 'codex', 'cursor', 'vs-code', 'antigravity', 'chatgpt', 'devin-desktop', 'gemini-cli', 'zed']);
+    expect(ASSISTANTS.map((assistant) => assistant.id)).toEqual(['claude', 'claude-code', 'codex', 'grok-build', 'vs-code', 'antigravity', 'chatgpt', 'devin-desktop', 'gemini-cli', 'zed']);
     for (const assistant of ASSISTANTS) {
       expect(assistant.id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
       expect(SHARED_ROUTES.assistants).not.toContain(assistant.id);
+    }
+  });
+
+  it('has its own picture: Approvals with a draft "From {its name}", taken by the capture job and imported for its page', () => {
+    const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
+    for (const assistant of ASSISTANTS) {
+      const capture = (captureList.captures as { id: string; assistant?: string; alt: string }[]).find((one) => one.id === `approvals-${assistant.id}`);
+      expect(capture?.assistant, assistant.id).toBe(assistant.name);
+      expect(capture?.alt, assistant.id).toContain(`From ${assistant.name}`);
+      expect(pictures, assistant.id).toContain(`'${assistant.id}':`);
     }
   });
 

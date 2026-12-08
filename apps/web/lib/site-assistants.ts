@@ -97,13 +97,13 @@ export const ASSISTANTS: readonly Assistant[] = [
     source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-08' },
   },
   {
-    // Its site said "Cursor is now Grok Build" on 8 Dec 2026; the name is asked of Chintan and confirmed on the test day.
-    id: 'cursor',
-    name: 'Cursor',
+    // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026 (Chintan, 8 Dec: "Grok Build").
+    id: 'grok-build',
+    name: 'Grok Build',
     // UNTESTED.
     lastTested: null,
-    step: { words: 'In ~/.cursor/mcp.json, the file that lists your servers for Cursor, add builtiz to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
-    steps: [{ words: 'Cursor opens Builtiz to sign in. Sign in, choose what Cursor may do, and press Allow.', copy: null }],
+    step: { words: 'In ~/.cursor/mcp.json, the file that lists your servers for Grok Build, add builtiz to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
+    steps: [{ words: 'Grok Build opens Builtiz to sign in. Sign in, choose what Grok Build may do, and press Allow.', copy: null }],
     source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-08' },
   },
   {

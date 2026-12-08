@@ -92,10 +92,10 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Can I use it in the editor too?', a: 'Yes. The editor extension reads the same settings, so Builtiz is there once it is added.' },
     ],
   },
-  cursor: {
-    lead: 'Ask Cursor, in its agent, to draft a post about what you built. You approve it in Builtiz.',
+  'grok-build': {
+    lead: 'Ask Grok Build, once called Cursor, to draft a post about what you built. You approve it in Builtiz.',
     limits: [
-      'Cursor reads the file in your home folder for every project. A file in one project counts for that project only.',
+      'Grok Build reads the file in your home folder for every project. A file in one project counts for that project only. The file keeps its Cursor name.',
       'Its cloud agents do not read the file in your home folder.',
     ],
     prompts: [
@@ -107,8 +107,9 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     faq: [
       { q: 'Should I add it for one project or all of them?', a: 'Add it in your home folder to have it everywhere, or in one project to keep it there.' },
       { q: 'Does it work in cloud agents?', a: 'Only from a project file: cloud agents do not read the file in your home folder.' },
-      { q: 'Will Cursor post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in its chat.' },
-      { q: 'How does it sign in?', a: 'Cursor opens Builtiz in your browser the first time, where you choose what it may do.' },
+      { q: 'I use Cursor. Is this the same?', a: 'Yes. Cursor is now called Grok Build, from the same maker. It still reads ~/.cursor/mcp.json.' },
+      { q: 'Will Grok Build post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in its chat.' },
+      { q: 'How does it sign in?', a: 'Grok Build opens Builtiz in your browser the first time, where you choose what it may do.' },
     ],
   },
   'vs-code': {

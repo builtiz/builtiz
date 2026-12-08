@@ -16,7 +16,7 @@ import { E2E } from '../ports.mjs';
  * whose pixels did not change is not written again, so a retake adds nothing to the history but its `.json`.
  */
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[] }[] };
+const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; assistant?: string }[] };
 
 /** What a capture takes: one element (a form, alone with clear corners), or a part of the window as it is. */
 type Shot = Locator | { clip: { x: number; y: number; width: number; height: number } };
@@ -57,6 +57,39 @@ async function networkRow(page: Page, name: string): Promise<Locator> {
   return row;
 }
 
+/** The run's own database, as scripts/run.mjs names it: never any other (the seeds add rows). */
+function runDatabase(): string {
+  const database = process.env.E2E_DATABASE_URL ?? '';
+  if (!database.endsWith(`/${E2E.database}`)) throw new Error(`The capture job seeds only ${E2E.database}; E2E_DATABASE_URL names another database.`);
+  return database;
+}
+
+/** One value from the run's database. -X: no ~/.psqlrc, so the answer is only the value asked for. */
+function ask(database: string, sql: string): string {
+  return execFileSync('psql', ['-X', database, '-At', '-c', sql]).toString().trim();
+}
+
+/**
+ * An assistant page's picture: Approvals with the sample draft, marked "From {assistant}". The sample assistant is
+ * seeded once (scripts/site-assistant-seed.sql) and renamed for each picture; as on the sample week's Thursday morning.
+ */
+async function approvals(page: Page, name: string): Promise<Shot> {
+  seedSampleWeek();
+  const database = runDatabase();
+  if (ask(database, "select count(*) from assistants where id = '33333333-3333-4333-8333-333333333333'") === '0') {
+    execFileSync('psql', ['-X', database, '-q', '-v', `acc=${ask(database, 'select id from accounts order by created_at limit 1')}`, '-f', `${root}scripts/site-assistant-seed.sql`]);
+  }
+  // The name goes in as a psql variable, quoted by psql itself (`:'name'`), which works only on standard input.
+  execFileSync('psql', ['-X', database, '-q', '-v', 'ON_ERROR_STOP=1', '-v', `name=${name}`], { input: "update assistants set name = :'name' where id = '33333333-3333-4333-8333-333333333333';" });
+  await page.clock.setFixedTime(new Date('2026-11-26T09:30:00-08:00'));
+  await page.goto('/approvals');
+  const section = page.getByRole('region', { name: 'Drafts from your AI assistants' });
+  await expect(section.getByText(`From ${name}`, { exact: true })).toBeVisible();
+  // Shown as it is on the screen: its own card, at the width the screen gives it.
+  await section.evaluate((element) => element.setAttribute('data-capture-as-is', ''));
+  return section;
+}
+
 /**
  * Puts the sample week into this run's database once, for the account the set-up made. The posts keep the states the
  * seed gives them, as on that Thursday, only because the capture run starts no worker to post or sweep them. It runs
@@ -65,13 +98,9 @@ async function networkRow(page: Page, name: string): Promise<Locator> {
 let seeded = false;
 function seedSampleWeek(): void {
   if (seeded) return;
-  // The run's own database, as scripts/run.mjs names it: never any other (the seed adds rows).
-  const database = process.env.E2E_DATABASE_URL ?? '';
-  if (!database.endsWith(`/${E2E.database}`)) throw new Error(`The capture job seeds only ${E2E.database}; E2E_DATABASE_URL names another database.`);
-  // -X: no ~/.psqlrc, so the answers are only the values asked for.
-  const ask = (sql: string) => execFileSync('psql', ['-X', database, '-At', '-c', sql]).toString().trim();
-  const account = ask('select id from accounts order by created_at limit 1');
-  const has = ask("select count(*) from social_accounts where id = '11111111-1111-4111-8111-111111111111'");
+  const database = runDatabase();
+  const account = ask(database, 'select id from accounts order by created_at limit 1');
+  const has = ask(database, "select count(*) from social_accounts where id = '11111111-1111-4111-8111-111111111111'");
   if (has === '0') execFileSync('psql', ['-X', database, '-q', '-v', `acc=${account}`, '-f', `${root}scripts/site-demo-seed.sql`]);
   seeded = true;
 }
@@ -95,7 +124,7 @@ test.use({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
 
 for (const capture of list.captures) {
   test(`capture ${capture.id}`, async ({ page }) => {
-    const reach = steps[capture.id];
+    const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!) : steps[capture.id];
     if (!reach) throw new Error(`No steps for the capture "${capture.id}": add them in captures.capture.ts.`);
     const shot = await reach(page);
     const form = 'clip' in shot ? null : shot;
@@ -105,7 +134,7 @@ for (const capture of list.captures) {
     // Only the form: the page and the dimmed layer behind it are hidden, so its round corners stay clear.
     else await page.addStyleTag({
       content:
-        '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog],[data-capture]{visibility:visible} [data-capture]{background:var(--card);border-radius:16px;padding:22px;width:360px}',
+        '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog],[data-capture],[data-capture-as-is]{visibility:visible} [data-capture]{background:var(--card);border-radius:16px;padding:22px;width:360px}',
     });
     await page.evaluate(() => document.fonts.ready);
     const png = form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
