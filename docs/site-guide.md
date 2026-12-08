@@ -34,7 +34,7 @@ Measured on a production build in a clean headless browser (`apps/web/CLAUDE.md`
 - **No heavier than the home page.** A new page's first JavaScript is at most the home page's, measured in the same build; a free tool's own code loads after the page.
 - **Works without JavaScript** for everything but the tool or the demo itself: the words, the links and the answers are server-drawn.
 - **Images:** a page's largest image is sized and has its width and height set; captures are WebP or AVIF; nothing loads from another site.
-- **Pictures of the app** are listed in `apps/web/lib/site-captures.json` with the files that draw each screen, and retaken on sample data with `pnpm --filter @builtiz/e2e captures` (`apps/e2e/tests/captures.capture.ts`). A hash of those files is kept in a `.json` beside each picture; `pnpm check:captures` (in CI) fails when they changed and the picture was not retaken.
+- **Pictures of the app** (the connect forms and rows of the network pages, and the home page's Calendar, on the sample week of `scripts/site-demo-seed.sql`) are listed in `apps/web/lib/site-captures.json` with the files that draw each screen, and retaken on sample data with `pnpm --filter @builtiz/e2e captures` (`apps/e2e/tests/captures.capture.ts`). A hash of those files is kept in a `.json` beside each picture; `pnpm check:captures` (in CI) fails when they changed and the picture was not retaken.
 - **WCAG 2.1 AA:** axe with Playwright finds no serious or critical issue; one `h1`; headings in order; every control 44 px tall on touch; the 2 px focus ring; nothing carried by colour alone; reduced motion stops all movement.
 
 ## The map

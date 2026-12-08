@@ -171,7 +171,7 @@ const playwright = join(here, '..', 'node_modules', '.bin', 'playwright');
 const tests = spawn(playwright, ['test', '--trace', 'off', ...process.argv.slice(2)], {
   cwd: join(here, '..'),
   stdio: 'inherit',
-  env: { ...process.env, E2E_SETUP_CODE: setupCode },
+  env: { ...process.env, E2E_SETUP_CODE: setupCode, E2E_DATABASE_URL: databaseUrl },
 });
 children.push(tests);
 tests.on('exit', (code) => process.exit(code ?? 1));

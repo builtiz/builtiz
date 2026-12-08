@@ -50,6 +50,62 @@
         "packages/connectors/src/x/rules.ts",
         "apps/e2e/tests/captures.capture.ts"
       ]
+    },
+    {
+      "id": "calendar-week",
+      "file": "apps/web/public/site/calendar-week.webp",
+      "alt": "The Calendar in Builtiz, showing one week of Bluesky posts with their times. One post failed, and two drafts wait at the side.",
+      "sources": [
+        "apps/web/components/calendar/calendar-screen.tsx",
+        "apps/web/components/calendar/day-columns.tsx",
+        "apps/web/components/calendar/post-card.tsx",
+        "apps/web/components/calendar/drafts-tray.tsx",
+        "apps/web/components/calendar/calendar-actions.tsx",
+        "apps/web/components/side-menu.tsx",
+        "apps/web/components/post-state.tsx",
+        "scripts/site-demo-seed.sql",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-menu.tsx",
+        "apps/e2e/tests/person.ts",
+        "apps/web/components/wordmark.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/components/section.tsx",
+        "apps/web/components/notice.tsx",
+        "apps/web/components/ui/tabs.tsx",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/post-groups.ts",
+        "apps/web/app/(app)/calendar/page.tsx"
+      ]
+    },
+    {
+      "id": "calendar-week-phone",
+      "file": "apps/web/public/site/calendar-week-phone.webp",
+      "alt": "The Calendar in Builtiz, showing four days of one week: Bluesky posts with their times.",
+      "sources": [
+        "apps/web/components/calendar/calendar-screen.tsx",
+        "apps/web/components/calendar/day-columns.tsx",
+        "apps/web/components/calendar/post-card.tsx",
+        "apps/web/components/calendar/drafts-tray.tsx",
+        "apps/web/components/calendar/calendar-actions.tsx",
+        "apps/web/components/side-menu.tsx",
+        "apps/web/components/post-state.tsx",
+        "scripts/site-demo-seed.sql",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-menu.tsx",
+        "apps/e2e/tests/person.ts",
+        "apps/web/components/wordmark.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/components/section.tsx",
+        "apps/web/components/notice.tsx",
+        "apps/web/components/ui/tabs.tsx",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/post-groups.ts",
+        "apps/web/app/(app)/calendar/page.tsx"
+      ]
     }
   ]
 }
