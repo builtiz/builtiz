@@ -90,8 +90,10 @@ describe('what each answer to a sendMessage means', () => {
 
 describe('a bot token never leaves the connector', () => {
   it('takes a token out of any text', () => {
-    expect(hideBotToken('POST http://x/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage failed')).not.toContain('AAHdq');
-    expect(hideBotToken('123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw')).toBe('[token]');
+    // Made-up, and built here so no line of the repo has the shape of a real bot token (the secrets check reads them).
+    const token = ['123456789', 'AAHfakeTestTokenNotRealX'.padEnd(34, 'y')].join(':');
+    expect(hideBotToken(`POST http://x/bot${token}/sendMessage failed`)).not.toContain('AAHfake');
+    expect(hideBotToken(token)).toBe('[token]');
   });
 });
 

@@ -1,2 +1,6 @@
 # One entry per finding, each with its reason in docs/security.md ("Secrets scan exceptions").
 8adf70c21dd0b751f624d1806215c0396ec2ad51:docs/research/2026-12-04-measurement/handover.md:generic-api-key:265
+8eb901e71306e656c77437ce32deb7428dad3d1b:apps/web/lib/telegram-connect.test.ts:telegram-bot-api-token:20
+8eb901e71306e656c77437ce32deb7428dad3d1b:apps/web/lib/social-accounts-api.test.ts:telegram-bot-api-token:84
+8eb901e71306e656c77437ce32deb7428dad3d1b:packages/connectors/test/telegram.test.ts:telegram-bot-api-token:93
+8eb901e71306e656c77437ce32deb7428dad3d1b:packages/connectors/test/telegram.test.ts:telegram-bot-api-token:94

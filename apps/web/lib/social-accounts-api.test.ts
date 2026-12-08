@@ -81,7 +81,8 @@ describe('Connect', () => {
 });
 
 describe('Telegram', () => {
-  const TOKEN = '7000000001:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0';
+  // Made-up, and built here so no line of the repo has the shape of a real bot token (the secrets check reads them).
+  const TOKEN = ['7000000001', 'AAHfakeTestTokenNotRealX'.padEnd(35, 'x')].join(':');
 
   it('connects with the chat and the bot token, or reconnects by the account, once, for the account it is meant for', async () => {
     const connected = () => json(200, { account: { ...account, network: 'telegram', handle: 'my_channel' }, scheduledAgain: 0, nextAt: null, stillOnHold: 0 });
