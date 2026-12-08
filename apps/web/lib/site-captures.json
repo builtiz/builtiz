@@ -17,7 +17,11 @@
     "apps/web/components/ui/alert.tsx",
     "apps/web/components/ui/skeleton.tsx",
     "apps/web/lib/shown-name.ts",
-    "apps/web/lib/sign-in-words.ts"
+    "apps/web/lib/sign-in-words.ts",
+    "apps/web/components/side-menu.tsx",
+    "apps/web/components/account-menu.tsx",
+    "apps/web/components/ui/dropdown-menu.tsx",
+    "apps/web/components/wordmark.tsx"
   ],
   "captures": [
     {

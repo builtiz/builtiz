@@ -24,6 +24,16 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/components/ui/sheet.tsx': 'the Schedule sheet, opened by a press',
   'apps/web/components/ui/alert-dialog.tsx': 'a question before an action, opened by a press',
   'apps/web/components/empty-state.tsx': 'drawn only when there is nothing to show; every picture has its sample rows',
+  // The app's layout: pieces that draw nothing in a picture.
+  'apps/web/components/reconnect-banner.tsx': 'drawn only when an account needs reconnecting; none does in the sample data',
+  'apps/web/components/session-gate.tsx': 'asks to sign in again only when the session ends',
+  'apps/web/components/connect-dialog-host.tsx': 'opens a connect form from the address; the pictures open it with its button',
+  'apps/web/components/app-toaster.tsx': 'messages after an action; none in a picture',
+  'apps/web/components/error-reports.tsx': 'reports errors; draws nothing',
+  'apps/web/components/leaving-announcer.tsx': 'says a page change to screen readers; draws nothing',
+  'apps/web/components/network-return.tsx': 'handles the return from a network\'s page; draws nothing',
+  'apps/web/components/month-picker-lazy.tsx': 'a month picker, opened by a press',
+  'apps/web/components/composer.tsx': 'the composer, in a panel opened by a press',
   // Data: what a screen fetches and keeps. What the pictures show comes from the seed and the API files listed.
   'apps/web/lib/calendar-store.ts': 'keeps the fetched week',
   'apps/web/lib/drafts-api.ts': 'fetches drafts',
@@ -72,8 +82,10 @@ function resolveImport(from: string, spec: string): string | null {
 /** What a file imports for its code (not `import type`), as paths from the repo's root. */
 function importsOf(file: string): string[] {
   const text = readFileSync(join(root, file), 'utf8');
-  return [...text.matchAll(/^(?:import|export)\s+(?!type\b)(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/gm)]
-    .map((match) => resolveImport(file, match[1]!))
+  // Static imports and lazy ones (`import('…')`, as `next/dynamic` loads them).
+  const found = [...text.matchAll(/^(?:import|export)\s+(?!type\b)(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/gm)];
+  return found
+    .map((match) => resolveImport(file, (match[1] ?? match[2])!))
     .filter((path): path is string => path !== null);
 }
 
@@ -83,7 +95,8 @@ const isLib = (path: string) => /^apps\/web\/lib\/.+\.tsx?$/.test(path) && !path
 /** The drawing files a capture's own files reach, listed or not. */
 function drawnBy(sources: readonly string[], shared: readonly string[]): string[] {
   const listed = new Set([...shared, ...sources]);
-  const start = sources.filter(isComponent);
+  // From the capture's own files and the shared ones: the app's layout draws the menu around every screen.
+  const start = [...new Set([...shared, ...sources])].filter(isComponent);
   const seen = new Set<string>(start);
   const libs = new Set<string>();
   const todo = [...start];
@@ -133,6 +146,10 @@ describe('site-captures.json: the files that draw each picture', () => {
   it('finds a drawing file that is not listed', () => {
     // The walk itself: a capture listing only the Calendar's screen is told about its cards and its columns.
     const found = drawnBy(['apps/web/components/calendar/calendar-screen.tsx'], []);
+    // From the shared files too: the app's layout draws the menu.
+    expect(drawnBy([], ['apps/web/app/(app)/layout.tsx'])).toContain('apps/web/components/side-menu.tsx');
+    // And a piece loaded lazily, by `import('…')`.
+    expect(importsOf('apps/web/components/connect-dialog-host.tsx')).toContain('apps/web/components/connect-dialog.tsx');
     expect(found).toContain('apps/web/components/calendar/post-card.tsx');
     expect(found).toContain('apps/web/lib/use-now.ts');
     expect(found).not.toContain('apps/web/components/calendar/post-panel.tsx');

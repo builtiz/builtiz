@@ -55,12 +55,21 @@ function envWith(over) {
   return env;
 }
 
-/** The first source file under `folders` changed after `time` (ms), or null: a build made before it is stale. */
+/** When a build was last made: the newest file in its folder (tsc writes every file again, and a file left from a removed source stays old). */
+function builtAt(folder) {
+  let newest = 0;
+  for (const entry of readdirSync(folder, { withFileTypes: true, recursive: true })) {
+    if (entry.isFile()) newest = Math.max(newest, statSync(join(entry.parentPath ?? entry.path, entry.name)).mtimeMs);
+  }
+  return newest;
+}
+
+/** The first source file under `folders` changed after `time` (ms), or null: a build made before it is stale. Tests are not built. */
 function newerThan(time, folders) {
   for (const folder of folders) {
     if (!existsSync(folder)) continue;
     for (const entry of readdirSync(folder, { withFileTypes: true, recursive: true })) {
-      if (!entry.isFile() || !/\.(ts|tsx|sql|json)$/.test(entry.name)) continue;
+      if (!entry.isFile() || !/\.(ts|tsx|mts|js|mjs|sql|json)$/.test(entry.name) || /\.test\.[mc]?[tj]sx?$/.test(entry.name)) continue;
       const path = join(entry.parentPath ?? entry.path, entry.name);
       if (statSync(path).mtimeMs > time) return path;
     }
@@ -127,8 +136,12 @@ if (!existsSync(join(api, 'dist', 'main.js'))) throw new Error('Build the API fi
 // says which files drew them (scripts/check-captures.mjs), so a picture from a stale build would pass that check.
 if (process.env.E2E_CAPTURES === '1') {
   if (process.env.E2E_SKIP_BUILD === '1') throw new Error('The captures are taken from a fresh build of the web app: run them without E2E_SKIP_BUILD.');
-  const stale = newerThan(statSync(join(api, 'dist', 'main.js')).mtimeMs, [join(api, 'src'), ...['connectors', 'contracts', 'db', 'queue', 'analytics'].map((name) => join(root, 'packages', name, 'src'))]);
-  if (stale) throw new Error(`The API's build is older than ${relative(root, stale)}. Build it first (pnpm build), then take the captures.`);
+  // Each package against its own build: the API loads the packages from their `dist`, not from the API's.
+  for (const folder of [api, ...readdirSync(join(root, 'packages')).map((name) => join(root, 'packages', name))]) {
+    if (!existsSync(join(folder, 'src')) || !existsSync(join(folder, 'dist'))) continue;
+    const stale = newerThan(builtAt(join(folder, 'dist')), [join(folder, 'src')]);
+    if (stale) throw new Error(`The build of ${relative(root, folder)} is older than ${relative(root, stale)}. Build it first (pnpm build), then take the captures.`);
+  }
 }
 
 // 1. A fresh database each run: nobody has an account, so the API makes a set-up code, and no sign-in limits remain.

@@ -166,10 +166,13 @@ function take(capture: Capture, guard: () => void): void {
     const png = form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
     const sidecar = `${root}${capture.file}.json`;
     const pixels = createHash('sha256').update(png).digest('hex');
-    const before = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { pixels?: string }).pixels : undefined;
+    const taken = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { pixels?: string; webp?: string }) : {};
+    // The picture on disk is kept only when it is the very file this job wrote last time: a picture swapped or edited
+    // by hand is written again, never blessed by a retake.
+    const before = existsSync(`${root}${capture.file}`) && taken.webp === fileHash(`${root}${capture.file}`) ? taken.pixels : undefined;
     // `webp`: the hash of the picture file this .json goes with; scripts/check-captures.mjs compares it with the file.
     const meta = (webp: string) => ({ sources: sourcesHash(capture, list.sharedSources, root), pixels, webp });
-    if (before === pixels && existsSync(`${root}${capture.file}`)) {
+    if (before === pixels) {
       writeFileSync(sidecar, `${JSON.stringify(meta(fileHash(`${root}${capture.file}`)), null, 2)}\n`);
       return;
     }
