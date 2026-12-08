@@ -17,6 +17,7 @@ import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
 import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
+import captureList from '@/lib/site-captures.json';
 import { numbersFont } from '@/components/site/numbers-font';
 
 /**
@@ -28,6 +29,13 @@ export const metadata: Metadata = pageMetadata('/');
 
 /** The site's own address, for the structured data; none on a copy with no site. */
 const siteHost = readSiteSettings(process.env).siteHost;
+
+/** A capture's alt text as lib/site-captures.json holds it, beside the files that draw it. */
+function captureAlt(id: string): string {
+  const capture = captureList.captures.find((one) => one.id === id);
+  if (!capture) throw new Error(`lib/site-captures.json has no capture "${id}".`);
+  return capture.alt;
+}
 
 const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-statement';
 const LEAD = 'text-title leading-7 text-ink-secondary';
@@ -128,14 +136,14 @@ export default function SiteHome() {
                 WebP made for this size (scripts/site-demo-seed.sql says how), so they are served as they are. */}
             <Image
               src={calendarWeek}
-              alt="The Calendar in Builtiz, showing one week of Bluesky posts with their times. One post failed, and two drafts wait at the side."
+              alt={captureAlt('calendar-week')}
               sizes="(min-width: 1200px) 1152px, 100vw"
               unoptimized
               className="hidden h-auto w-full sm:block"
             />
             <Image
               src={calendarWeekPhone}
-              alt="The Calendar in Builtiz, showing four days of one week: Bluesky posts with their times."
+              alt={captureAlt('calendar-week-phone')}
               sizes="100vw"
               unoptimized
               className="block h-auto w-full sm:hidden"

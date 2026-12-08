@@ -12,14 +12,15 @@
  * It needs Postgres on localhost:5432 (`docker compose up -d`), the `psql` client on the PATH, and a build of the API
  * (`pnpm build`).
  * `E2E_POSTGRES_URL` is the server without a database name (default postgresql://postgres:postgres@localhost:5432).
- * `E2E_SKIP_BUILD=1` reuses the web app's last e2e build. Arguments are passed on to Playwright.
+ * `E2E_SKIP_BUILD=1` reuses the web app's last e2e build (never for the captures, `E2E_CAPTURES=1`, which also refuse an
+ * API build older than its sources). Arguments are passed on to Playwright.
  *
  * The web build lands in apps/web/.next, as any build does: run `pnpm build` again before `next start` for anything else.
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { E2E } from '../ports.mjs';
 
@@ -52,6 +53,28 @@ function envWith(over) {
     else env[key] = value;
   }
   return env;
+}
+
+/** When a build was last made: the newest file in its folder (tsc writes every file again, and a file left from a removed source stays old). */
+function builtAt(folder) {
+  let newest = 0;
+  for (const entry of readdirSync(folder, { withFileTypes: true, recursive: true })) {
+    if (entry.isFile()) newest = Math.max(newest, statSync(join(entry.parentPath ?? entry.path, entry.name)).mtimeMs);
+  }
+  return newest;
+}
+
+/** The first source file under `folders` changed after `time` (ms), or null: a build made before it is stale. Tests are not built. */
+function newerThan(time, folders) {
+  for (const folder of folders) {
+    if (!existsSync(folder)) continue;
+    for (const entry of readdirSync(folder, { withFileTypes: true, recursive: true })) {
+      if (!entry.isFile() || !/\.(ts|tsx|mts|js|mjs|sql|json)$/.test(entry.name) || /\.test\.[mc]?[tj]sx?$/.test(entry.name)) continue;
+      const path = join(entry.parentPath ?? entry.path, entry.name);
+      if (statSync(path).mtimeMs > time) return path;
+    }
+  }
+  return null;
 }
 
 function psql(sql) {
@@ -108,6 +131,18 @@ async function waitFor(url) {
 }
 
 if (!existsSync(join(api, 'dist', 'main.js'))) throw new Error('Build the API first: pnpm build');
+
+// The pictures of the app on the public pages are taken from the code in the tree, never an older build: their .json
+// says which files drew them (scripts/check-captures.mjs), so a picture from a stale build would pass that check.
+if (process.env.E2E_CAPTURES === '1') {
+  if (process.env.E2E_SKIP_BUILD === '1') throw new Error('The captures are taken from a fresh build of the web app: run them without E2E_SKIP_BUILD.');
+  // Each package against its own build: the API loads the packages from their `dist`, not from the API's.
+  for (const folder of [api, ...readdirSync(join(root, 'packages')).map((name) => join(root, 'packages', name))]) {
+    if (!existsSync(join(folder, 'src')) || !existsSync(join(folder, 'dist'))) continue;
+    const stale = newerThan(builtAt(join(folder, 'dist')), [join(folder, 'src')]);
+    if (stale) throw new Error(`The build of ${relative(root, folder)} is older than ${relative(root, stale)}. Build it first (pnpm build), then take the captures.`);
+  }
+}
 
 // 1. A fresh database each run: nobody has an account, so the API makes a set-up code, and no sign-in limits remain.
 psql(`DROP DATABASE IF EXISTS ${E2E.database} WITH (FORCE)`);

@@ -1,7 +1,8 @@
 -- The sample week behind the landing page's Calendar picture (apps/web/public/site/calendar-week*.webp).
 -- The capture job runs it on its own database and retakes both pictures (`pnpm --filter @builtiz/e2e captures`,
 -- apps/e2e/tests/captures.capture.ts): the week of 22 Nov 2026 at 1280 x 720 at 2x, as on its Thursday at 9:30 AM;
--- the phone picture is Wednesday to Saturday, cut from the same window. A change to this file retakes them.
+-- the phone picture is Wednesday to Saturday, cut from the same window. After a change to this file, retake them:
+-- `pnpm check:captures` fails until the pictures and their .json are taken again from it.
 -- It runs in one transaction and stops at the first error, so it is all there or not at all. By hand, on a demo
 -- database only, never on the one tests use, after one account exists (set :acc to its id):
 --   psql "$DEMO_DATABASE_URL" -v acc=<account id> -f scripts/site-demo-seed.sql
@@ -15,8 +16,10 @@ update accounts set time_zone = 'America/Los_Angeles' where id = :'acc';
 insert into social_accounts (id, account_id, network, network_account_id, handle, name) values
   ('11111111-1111-4111-8111-111111111111', :'acc', 'bluesky', 'did:plc:sampledemo1', 'paperkite.example', 'Paperkite');
 
-create temp table seed (title text, body text, at timestamptz, status text, nets text);
-insert into seed values
+-- `ord` keeps the order written here: the drafts' times below are made from it, and a table read without ORDER BY
+-- has no order of its own.
+create temp table seed (ord int generated always as identity, title text, body text, at timestamptz, status text, nets text);
+insert into seed (title, body, at, status, nets) values
   ('Sunday notes', 'Sunday notes: what I learned shipping a PDF export.', '2026-11-22 18:00-08', 'posted', 'b'),
   ('Board export', 'Board export to PDF is in beta. Every layer is kept. Tell me what breaks.', '2026-11-23 09:00-08', 'posted', 'b'),
   ('Changelog 2.3.1', 'Fixed: the canvas no longer jumps when you zoom with a trackpad.', '2026-11-23 16:30-08', 'posted', 'b'),
@@ -44,7 +47,7 @@ declare
   -- order: in one statement they would all share one time, and the tray would break the tie at random.
   n int := 0;
 begin
-  for r in select * from seed loop
+  for r in select * from seed order by ord loop
     n := n + 1;
     insert into drafts (account_id, title, updated_at) values (acc, r.title, timestamptz '2026-11-22 08:00-08' - make_interval(mins => n)) returning id into d;
     insert into draft_texts (draft_id, text) values (d, r.body);

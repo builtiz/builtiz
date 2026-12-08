@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 // @ts-expect-error: a plain script shared with scripts/check-captures.mjs, which has no types.
-import { sourcesHash } from '../../../scripts/capture-hash.mjs';
+import { fileHash, sourcesHash } from '../../../scripts/capture-hash.mjs';
 import { E2E } from '../ports.mjs';
 
 /**
@@ -76,7 +76,7 @@ function ask(database: string, sql: string): string {
 async function approvals(page: Page, name: string): Promise<Shot> {
   seedSampleWeek();
   const database = runDatabase();
-  if (ask(database, "select count(*) from assistants where id = '33333333-3333-4333-8333-333333333333'") === '0') {
+  if (!assistantIn(database)) {
     execFileSync('psql', ['-X', database, '-q', '-v', `acc=${ask(database, 'select id from accounts order by created_at limit 1')}`, '-f', `${root}scripts/site-assistant-seed.sql`]);
   }
   // The name goes in as a psql variable, quoted by psql itself (`:'name'`), which works only on standard input.
@@ -90,19 +90,29 @@ async function approvals(page: Page, name: string): Promise<Shot> {
   return section;
 }
 
+/** Whether the sample week is in this run's database: its Bluesky account is there. */
+function sampleWeekIn(database: string): boolean {
+  return ask(database, "select count(*) from social_accounts where id = '11111111-1111-4111-8111-111111111111'") !== '0';
+}
+
 /**
  * Puts the sample week into this run's database once, for the account the set-up made. The posts keep the states the
- * seed gives them, as on that Thursday, only because the capture run starts no worker to post or sweep them. It runs
- * after the connect forms and rows (listed first), which must show an account with no Bluesky connected.
+ * seed gives them, as on that Thursday, only because the capture run starts no worker to post or sweep them. Only the
+ * pictures on the sample week call it (`onSampleWeek`); the others must show an account with no Bluesky connected, and
+ * refuse to be taken once it is there.
  */
 let seeded = false;
 function seedSampleWeek(): void {
   if (seeded) return;
   const database = runDatabase();
   const account = ask(database, 'select id from accounts order by created_at limit 1');
-  const has = ask(database, "select count(*) from social_accounts where id = '11111111-1111-4111-8111-111111111111'");
-  if (has === '0') execFileSync('psql', ['-X', database, '-q', '-v', `acc=${account}`, '-f', `${root}scripts/site-demo-seed.sql`]);
+  if (!sampleWeekIn(database)) execFileSync('psql', ['-X', database, '-q', '-v', `acc=${account}`, '-f', `${root}scripts/site-demo-seed.sql`]);
   seeded = true;
+}
+
+/** The pictures taken on the sample week: the Calendar's and the assistants'. The rest are taken before it is seeded. */
+function onSampleWeek(capture: { id: string; assistant?: string }): boolean {
+  return Boolean(capture.assistant) || capture.id.startsWith('calendar-');
 }
 
 async function calendarWeek(page: Page, clip: { x: number; y: number; width: number; height: number }): Promise<Shot> {
@@ -122,8 +132,35 @@ async function calendarWeek(page: Page, clip: { x: number; y: number; width: num
 // As on a laptop: the form at its own width, as the public pages show it beside the steps.
 test.use({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
 
-for (const capture of list.captures) {
+type Capture = (typeof list.captures)[number];
+
+// Three groups, in this order, each refusing a database the group before it would not have left, so no picture
+// depends on the order of the list: the connect forms and rows on an account with no social account; the Calendar on
+// the sample week, before any assistant is there; then Approvals, with the sample assistant's draft.
+const ASSISTANT = '33333333-3333-4333-8333-333333333333';
+const assistantIn = (database: string) => ask(database, `select count(*) from assistants where id = '${ASSISTANT}'`) !== '0';
+
+test.describe('before the sample week', () => {
+  for (const capture of list.captures.filter((one) => !onSampleWeek(one))) take(capture, () => {
+    if (sampleWeekIn(runDatabase())) throw new Error(`"${capture.id}" shows an account with no social account, and the sample week is already seeded: run the captures from a fresh database (pnpm --filter @builtiz/e2e captures).`);
+  });
+});
+
+test.describe('on the sample week', () => {
+  test.beforeAll(() => seedSampleWeek());
+  for (const capture of list.captures.filter((one) => onSampleWeek(one) && !one.assistant)) take(capture, () => {
+    if (assistantIn(runDatabase())) throw new Error(`"${capture.id}" shows the sample week with no assistant, and the sample assistant is already seeded: run the captures from a fresh database (pnpm --filter @builtiz/e2e captures).`);
+  });
+});
+
+test.describe('with the sample assistant', () => {
+  test.beforeAll(() => seedSampleWeek());
+  for (const capture of list.captures.filter((one) => Boolean(one.assistant))) take(capture, () => {});
+});
+
+function take(capture: Capture, guard: () => void): void {
   test(`capture ${capture.id}`, async ({ page }) => {
+    guard();
     const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!) : steps[capture.id];
     if (!reach) throw new Error(`No steps for the capture "${capture.id}": add them in captures.capture.ts.`);
     const shot = await reach(page);
@@ -140,10 +177,14 @@ for (const capture of list.captures) {
     const png = form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
     const sidecar = `${root}${capture.file}.json`;
     const pixels = createHash('sha256').update(png).digest('hex');
-    const before = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { pixels?: string }).pixels : undefined;
-    const meta = { sources: sourcesHash(capture, list.sharedSources, root), pixels };
-    if (before === pixels && existsSync(`${root}${capture.file}`)) {
-      writeFileSync(sidecar, `${JSON.stringify(meta, null, 2)}\n`);
+    const taken = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { pixels?: string; webp?: string }) : {};
+    // The picture on disk is kept only when it is the very file this job wrote last time: a picture swapped or edited
+    // by hand is written again, never blessed by a retake.
+    const before = existsSync(`${root}${capture.file}`) && taken.webp === fileHash(`${root}${capture.file}`) ? taken.pixels : undefined;
+    // `webp`: the hash of the picture file this .json goes with; scripts/check-captures.mjs compares it with the file.
+    const meta = (webp: string) => ({ sources: sourcesHash(capture, list.sharedSources, root), pixels, webp });
+    if (before === pixels) {
+      writeFileSync(sidecar, `${JSON.stringify(meta(fileHash(`${root}${capture.file}`)), null, 2)}\n`);
       return;
     }
     const webp = await page.evaluate(async (base64) => {
@@ -157,6 +198,6 @@ for (const capture of list.captures) {
       return canvas.toDataURL('image/webp', 0.8).split(',')[1]!;
     }, png.toString('base64'));
     writeFileSync(`${root}${capture.file}`, Buffer.from(webp, 'base64'));
-    writeFileSync(sidecar, `${JSON.stringify(meta, null, 2)}\n`);
+    writeFileSync(sidecar, `${JSON.stringify(meta(fileHash(`${root}${capture.file}`)), null, 2)}\n`);
   });
 }
