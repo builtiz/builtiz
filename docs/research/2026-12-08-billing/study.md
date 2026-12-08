@@ -374,9 +374,9 @@ Entries that matter here:
 
 ## 2. Dodo Payments (the fallback)
 
-### 2.1 Merchant of record, seller countries, tax, currencies, UPI, Pix, fees
+### 2.1 Merchant of record, tax, currencies, UPI, Pix, fees
 
-### 1.1 Merchant of record
+#### 2.1.1 Merchant of record
 - **Dodo is the legal seller.** https://docs.dodopayments.com/features/mor-introduction.md (read 8 Dec 2026): "We are the legal seller of your digital products, so we take responsibility for payment processing, sales tax, and compliance while you build and sell your product."
 - **Statement name.** Same page: "| On Customer Statement | Your Name | Dodo (with your brand name) |"
 - **Chargebacks stay with the seller.** Same page: "Chargebacks stay your responsibility with an MoR. When a dispute opens, the disputed amount and a dispute fee are deducted from your balance".
@@ -384,21 +384,21 @@ Entries that matter here:
 - **B2B reverse charge.** Same page: "EU business customers with a valid VAT number get reverse charge applied."
 
 
-### 1.3 Local currencies: Adaptive Currency and Localized Pricing
+#### 2.1.3 Local currencies: Adaptive Currency and Localized Pricing
 - **What it does.** https://docs.dodopayments.com/features/adaptive-currency.md (read 8 Dec 2026): "When enabled, checkout defaults to the detected local currency for supported countries, with the option to switch back to your base currency."
 - **Detection.** Same page: "The system detects the customer's country based on their billing address".
 - **FX fee, paid by the buyer by default.** Same page: "4% for orders under \$500", "3% for orders \$500 to \$1,500", "2% for orders over \$1,500" and "By default, these fees are added on top of your displayed price and borne by the customer. With the **Fees Inclusive** setting, you can absorb the fee yourself".
 - **Fixed prices per currency are a separate feature.** Same page: "To set your own fixed price per currency or country instead, see [Localized Pricing]".
 - **Pricing page (not docs).** https://dodopayments.com/pricing (read 8 Dec 2026): "Accept payments in 80+ Currencies", "You pay 0%", "2-4% Fx Fee is charged to customer".
 
-### 1.4 UPI (India)
+#### 2.1.4 UPI (India)
 - **Supported, including subscriptions.** https://docs.dodopayments.com/features/payment-methods/india.md (read 8 Dec 2026): "Dodo Payments supports subscriptions on UPI and Indian-issued cards through RBI-compliant mandates."
 - **Preconditions.** Same page: "1. The **billing country** is India (`IN`). 2. The **billing currency** is INR. 3. For subscriptions from merchants outside India, **Adaptive Currency** is enabled."
 - **QR only.** Same page: "Checkout offers UPI only as `upi_intent`."
 - **Renewals settle about 48 hours late.** Same page: "A renewal charge on an Indian card or UPI completes about 48 hours after the renewal date." Also: "Dodo Payments sends the `payment.succeeded` webhook after the actual debit, not when the charge is initiated."
 - **Mandate ceiling.** Same page: "| **Below the mandate floor** | On-demand mandate | Mandate floor (default ₹15,000) |". On plan changes: "If an upgrade produces a charge above the existing mandate limit, the charge fails and the customer must authorize again."
 
-### 1.5 Pix (Brazil)
+#### 2.1.5 Pix (Brazil)
 - **Supported, including subscriptions.** https://docs.dodopayments.com/features/payment-methods/pix.md (read 8 Dec 2026): "| **Subscriptions** | Yes, through Pix Automático |"
 - **Needs Adaptive Currency.** Same page: "Dodo Payments bills in BRL only when [Adaptive Currency](...) is enabled, so enable it before you offer Pix."
 - **Monthly or longer plans only.** Same page: "The mandate allows one debit per month, so the subscription's billing interval must be a month or longer."
@@ -406,7 +406,7 @@ Entries that matter here:
 - **Buyer pays IOF.** Same page: "| **IOF** | 3.5%, paid by the customer on top of the amount |"
 - **Limit.** Same page: "| **Max Amount** | BRL equivalent of US\$3,000 per payment |"
 
-### 1.6 Fees (pricing page, not docs)
+#### 2.1.6 Fees (pricing page, not docs)
 Source: https://dodopayments.com/pricing (read 8 Dec 2026).
 - **Base fee.** "Standard Plan" "4% + 40¢" "per transaction"
 - **International cards.** "For cards and APMs outside US" "+1.5%"
@@ -420,7 +420,7 @@ Source: https://dodopayments.com/pricing (read 8 Dec 2026).
 
 ### 2.2 Checkout
 
-### 2.1 Checkout Sessions API
+#### 2.2.1 Checkout Sessions API
 - **Endpoint.** https://docs.dodopayments.com/api-reference/checkout-sessions/create.md (read 8 Dec 2026): "post /checkouts".
 - **Expiry and single use.** https://docs.dodopayments.com/developer-resources/checkout-session.md (read 8 Dec 2026): "Checkout sessions expire after 24 hours by default, or 15 minutes when `confirm: true`." Also: "The `checkout_url` is not reusable. Generate a fresh session for each customer and payment attempt".
 - **Response shape.** Same page: `"checkout_url": "https://test.checkout.dodopayments.com/session/cks_Gi6KGJ2zFJo9rq9Ukifwa"`. Also: "Only `session_id` is guaranteed to be present."
@@ -432,13 +432,13 @@ Source: https://dodopayments.com/pricing (read 8 Dec 2026).
 - **Cancel URL.** Same page: "URL to redirect customers when they click the back button or cancel the checkout session. If not provided, the back button will not be displayed."
 - **Trial override per session.** Same page: "`subscription_data.trial_period_days` applies to every subscription in the cart."
 
-### 2.2 Static payment links (hosted, no API)
+#### 2.2.2 Static payment links (hosted, no API)
 - **URL format.** https://docs.dodopayments.com/developer-resources/integration-guide.md (read 8 Dec 2026): "https://checkout.dodopayments.com/buy/{product_id}"
 - **Redirect parameter.** Same page: "Payment links use `redirect_url`. The Checkout Sessions API uses `return_url` for the same purpose."
 - **Metadata on links.** Same page: "Custom metadata fields, for example `metadata_orderId=123`."
 - **Prefilled email.** Same page: "https://checkout.dodopayments.com/buy/pdt_123?quantity=1&email=alice@example.com&disableEmail=true&redirect_url=https://example.com/success"
 
-### 2.3 Overlay and inline SDK
+#### 2.2.3 Overlay and inline SDK
 - **Package.** https://docs.dodopayments.com/developer-resources/overlay-checkout.md (read 8 Dec 2026): "npm install dodopayments-checkout". The inline page uses the same package: https://docs.dodopayments.com/developer-resources/inline-checkout.md (read 8 Dec 2026).
 - **API.** Overlay page: "`displayType` | `"overlay" \| "inline"` | No | Display type: `"overlay"` for modal checkout (default), `"inline"` for embedded checkout". The SDK opens a session with: `DodoPayments.Checkout.open({ checkoutUrl: ... })`.
 - **Same session URL for all modes.** https://docs.dodopayments.com/developer-resources/checkout-session.md (read 8 Dec 2026): "Overlay Checkout [...] (modal), Inline Checkout [...] (embedded), or Mobile SDKs [...] (native apps). All consume the same session URL."
@@ -455,7 +455,7 @@ Source: https://dodopayments.com/pricing (read 8 Dec 2026).
 
 ### 2.3 Webhooks
 
-### 3.1 Events
+#### 2.3.1 Events
 All quotes in this section are from https://docs.dodopayments.com/developer-resources/webhooks/intents/webhook-events-guide.md (read 8 Dec 2026), unless noted.
 - **Payments.** "`payment.succeeded`", "`payment.failed`", "`payment.processing`", "`payment.cancelled`".
 - **Refunds.** "`refund.succeeded`", "`refund.failed`".
@@ -472,7 +472,7 @@ All quotes in this section are from https://docs.dodopayments.com/developer-reso
 - **Charge types.** Same page: payments carry "`charge_type` | The type of subscription charge: `new` [...], `renewal` [...], `plan_change`".
 - **Default subscription is everything.** https://docs.dodopayments.com/developer-resources/webhooks.md (read 8 Dec 2026): "If you deselect all events, your webhook endpoint receives every event type."
 
-### 3.2 Signature (Standard Webhooks)
+#### 2.3.2 Signature (Standard Webhooks)
 All quotes from https://docs.dodopayments.com/developer-resources/webhooks.md (read 8 Dec 2026).
 - **Headers.** "webhook-id" ("Unique identifier for this webhook event. Use for idempotency checks."), "webhook-signature", and "webhook-timestamp" ("Unix timestamp (in seconds) when the webhook was sent.").
 - **Signing scheme.** "Build the signed content by joining `webhook-id`, `webhook-timestamp`, and the raw request body with periods: `{id}.{timestamp}.{body}`."
@@ -482,7 +482,7 @@ All quotes from https://docs.dodopayments.com/developer-resources/webhooks.md (r
 - **SDK helper.** "`unwrap` — Verifies the signature with your webhook secret key, then parses the payload."
 - **Body envelope.** The body has `business_id`, `type`, `timestamp` and `data` (with `data.payload_type`).
 
-### 3.3 Retries, ordering, idempotency
+#### 2.3.3 Retries, ordering, idempotency
 All quotes from https://docs.dodopayments.com/developer-resources/webhooks.md (read 8 Dec 2026).
 - **Retries.** "Failed deliveries are retried with exponential backoff, up to 8 attempts total". The delays are: immediately, 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, then 10 h (final).
 - **Timeout.** "Webhooks have a **30-second timeout** for both connection and read operations."
@@ -495,7 +495,7 @@ All quotes from https://docs.dodopayments.com/developer-resources/webhooks.md (r
 
 ### 2.4 Subscriptions
 
-### 4.1 Statuses
+#### 2.4.1 Statuses
 https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026):
 - **The statuses.** `pending`, `active`, `past_due`, `on_hold`, `paused`, `cancelled`, `failed`, `expired`.
 - **`past_due` needs a grace period.** "A subscription reaches `past_due` only when you enable a [grace period](#grace-period). Without one, a failed renewal goes straight to `on_hold`."
@@ -504,7 +504,7 @@ https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026):
 - **Grace period settings.** "Off by default." Also: "| Number of days of grace period | 1 to 30 days | Window length. Default is 3 days. |"
 - **Leaving `on_hold`.** "When a subscription is in `on_hold`, it will not renew automatically. Unless a late renewal payment succeeds, you must update the payment method to reactivate it."
 
-### 4.2 Plan change and proration
+#### 2.4.2 Plan change and proration
 - **Endpoint.** https://docs.dodopayments.com/api-reference/subscriptions/change-plan.md (read 8 Dec 2026): "post /subscriptions/{subscription_id}/change-plan".
 - **Modes.** https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026) lists `prorated_immediately`, `prorated_immediately_keep_cycle`, `difference_immediately`, `full_immediately` and `do_not_bill`. For example: "| `do_not_bill` | Switch immediately, no charge | Switch immediately, no charge | Stays the same | Free migrations |"
 - **Change at renewal.** Same page: "Pass `effective_at: 'next_billing_date'` to schedule the change for the next billing date instead".
@@ -514,22 +514,22 @@ https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026):
 - **No idempotency key.** Same page: "The `change-plan` endpoint has no idempotency key."
 - **Preview.** There is a preview endpoint: https://docs.dodopayments.com/api-reference/subscriptions/preview-change-plan.md (listed in the API index; page not fetched).
 
-### 4.3 Cancel
+#### 2.4.3 Cancel
 - **At period end.** https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026): "Schedule a cancellation that takes effect at the end of the current billing period:" with `cancel_at_next_billing_date: true`.
 - **Immediately.** https://docs.dodopayments.com/api-reference/subscriptions/patch-subscriptions.md (read 8 Dec 2026): "Set to `cancelled` to cancel the subscription." This goes through `PATCH /subscriptions/{subscription_id}`.
 - **Who cancelled.** https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026): "the subscription records who did it in a `cancelled_by` object."
 
-### 4.4 Pause
+#### 2.4.4 Pause
 - **Pausing.** https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026): "Pause and resume run through the `status` field on the update subscription endpoint". Also: "`next_billing_date` and `expires_at` both move forward by the exact length of the pause".
 
-### 4.5 Trials
+#### 2.4.5 Trials
 - **Configuration.** https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026): "Set **Trial Period Days** in the product's pricing section (use `0` to disable). To override it for one customer, set `subscription_data.trial_period_days` on the checkout session".
 - **Paid trials.** Same page: "Paid trials are configured on the product's price, not per subscription or per checkout session".
 - **No trial status field.** Same page: "The subscription object has no trial status field."
 - **Card-free trials.** Same page: "**If no card is added in time, the subscription goes `on_hold`** when the trial ends".
 - **Trial misuse.** Same page: "When enabled, a customer who has already redeemed a trial of a product gets a paid subscription instead of a fresh trial of that product."
 
-### 4.6 Discounts (percentage for N cycles)
+#### 2.4.6 Discounts (percentage for N cycles)
 - **Types and units.** https://docs.dodopayments.com/features/discount-codes.md (read 8 Dec 2026): "Codes are percentage-based (e.g., 15% off) or flat-amount (e.g., \$5 off)." Also: "Over the API, the same value is in basis points (`1500`)."
 - **Cycle limit.** Same page: "**Subscription Cycle Limit** (optional, under **Advanced**): Number of billing cycles the discount applies to. Leave empty for indefinite."
 - **Plan changes.** Same page: "**Preserve on Plan Change** (optional): Keep the discount active when a subscription changes plans (`preserve_on_plan_change`)."
@@ -550,7 +550,7 @@ https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026):
 
 ### 2.6 Refunds, receipts and dunning emails
 
-### 6.1 Refunds
+#### 2.6.1 Refunds
 - **Endpoint.** https://docs.dodopayments.com/api-reference/refunds/post-refunds.md (read 8 Dec 2026): "post /refunds".
 - **Full or partial.** https://docs.dodopayments.com/features/transactions/refunds.md (read 8 Dec 2026): "For a partial refund, pass `items`, each with an `item_id` (the `product_id` or add-on ID) and the `amount` to refund. Omit `amount` to refund the whole item."
 - **Refund window.** Same page: "merchants have a longer window of **30 days** from the payment date (default) to process full or partial refunds from the dashboard. After 30 days, refunds are not allowed."
@@ -559,7 +559,7 @@ https://docs.dodopayments.com/features/subscription.md (read 8 Dec 2026):
 - **Fees are kept.** Same page: "Dodo Payments does not return the transaction fees on the original payment when you refund it."
 - **Refund receipt.** Same page: "Dodo Payments emails the customer a receipt when it succeeds."
 
-### 6.2 Who sends emails
+#### 2.6.2 Who sends emails
 - **Dodo sends them.** https://docs.dodopayments.com/features/email-logs.md (read 8 Dec 2026): "Dodo Payments sends transactional email to your customers on your behalf: receipts, refund notices, subscription notices, dunning and recovery emails, entitlement grants, and Customer Portal login links."
 - **Receipts and invoices.** https://docs.dodopayments.com/features/invoice-generation.md (read 8 Dec 2026): "Customers receive a payment confirmation email with a link to download the invoice after each payment."
 - **Dunning is off by default.** https://docs.dodopayments.com/features/recovery/subscription-dunning.md (read 8 Dec 2026): "Dunning is off by default." When on, "Dodo Payments sends up to 4 dunning emails at the delays you configure."

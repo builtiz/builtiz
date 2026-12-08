@@ -27,7 +27,7 @@ The provider sends receipts, invoices, refund emails and its legal reminders (`s
 | `PlanName` (type) | `'free' \| 'builder' \| 'pro'`. Two local `Plan` interfaces exist (`proxy-rules.ts`, `delete-account.ts`); they keep their names inside their files |
 | `subscriptions` (table) | One row per provider subscription: `account_id`, `provider` (`paddle`, `dodo`), `provider_env` (`sandbox`, `live`), `provider_subscription_id`, `provider_customer_id`, `plan` (`builder`, `pro`), `billing_interval` (`month`, `year`), `status` (`active`, `past_due`, `paused`, `canceled`), `current_period_ends_at`, `ends_at` (a cancel scheduled for that time; null if none), `past_due_since`, `founding` (true when the founding discount applies), `founding_ends_at`, `created_at`, `updated_at`. At most one row per account that is not `canceled` (a partial unique index) |
 | `billing_events` (table) | Each webhook received: `provider`, `provider_env`, `event_id` (unique with `provider`), `event_type`, `occurred_at`, `account_id` (null when it matches no account), `outcome` (`applied`, `older`, `unmatched`, `refused`), `received_at`. No payload and no person data |
-| The account's plan | Not a column: `planOf(account)` is the subscription's plan while it is `active` (a scheduled cancel stays `active` until its date) or `past_due` within its grace (question 4), for the environment the API runs in; otherwise `free`. `canceled` is always `free` |
+| The account's plan | Not a column: `planOf(account)` is the subscription's plan while it is `active` (a scheduled cancel stays `active` until its date) or `past_due`, for the environment the API runs in; otherwise `free`. `canceled` is always `free`. While `past_due`, X follows the grace in question 4 (`past_due_since`); other networks keep the plan until the provider cancels |
 | Posts held for a plan | A new post problem `needs_plan` in `POST_PROBLEMS`: on hold, never failed. Reconnecting an account releases only holds whose problem is about the account (`social-accounts.ts` today releases every `on_hold` post); a plan coming back releases only `needs_plan` holds |
 | `BILLING` (API setting) | `off` (default; self-hosted copies and the hosted copy until the gates pass), `sandbox`, or `live`. The API refuses to start when the keys' prefixes do not match it (sandbox keys hold `_sdbx` and client tokens `test_`, `study.md`, 1.1 and 1.8). With `sandbox`, only accounts listed in `BILLING_ACCOUNTS` see plans and limits; everyone else keeps today's behaviour. The webhook route answers 404 only while `off` |
 | `FEATURES.billing` | Only what public pages and legal lines may claim. It goes true in the go-live pull request, with `BILLING=live` |
@@ -60,7 +60,8 @@ Normalised so the rest of Builtiz never sees a provider's words. Events are `pro
 - **Tax shown:** prices exclusive of tax, with "Plus tax where it applies." on every card (the 25 Nov row), and the checkout's total says the tax.
 - **The country:** from the `x-vercel-ip-country` header on the server render of `/pricing`, cached per country for an hour; if the provider cannot be reached, the page shows the last good prices, or US dollars with "Prices in US dollars".
 - **`/pay` works signed out:** Paddle's own emails link there to update a card. It only opens the provider's checkout for the transaction in its address and shows nothing from the account.
-- **Retain:** Paddle.js loads it on live with no way to turn it off. Builtiz passes no customer to it (`pwCustomer: {}`), loads Paddle.js only on the two pages above, and the privacy policy names it.
+- **Retain:** Paddle.js loads it on live with no documented way to turn it off. Builtiz loads Paddle.js only on the two pages above and passes no customer to Retain (`pwCustomer: {}`, which Paddle documents for a visitor not signed in; whether Retain then sends nothing about the person is checked on live), and the privacy policy names it.
+- **In-app drafts** (5, 300 and 600 in the 2 Dec plan row) are left out of the plans until in-app AI drafting exists (after launch): a page says only what is true today.
 - **Deleting an account** cancels its subscription at the provider at once, before the rows go; the deletion page says so.
 
 ## 5. Pull requests, in order (after the answers)
@@ -69,14 +70,14 @@ Each against `dev`, behind `BILLING=off`, with tests against a provider stand-in
 
 | # | Pull request | What it holds | About |
 | --- | --- | --- | --- |
-| 1 | Plans and limits | `PLANS`, `planOf`, `BILLING` and `BILLING_ACCOUNTS`; the counts before Schedule; the X count again at publish under the account's lock; `needs_plan` and the two release paths; the plan into `ScheduleInput`, replacing X's default of 25 | 2 days |
-| 2 | The pricing page (if question 2 is A) | `/pricing` from the picked wireframe under "Plans start when Builtiz opens.", prices from the API by country, offers in its structured data, the sitemap and footer; the terms', privacy policy's and refund page's provider lines; `README.md`, `apps/web/PRODUCT.md`, `docs/ui-copy.md`. Needed before the provider's domain review | 1.5 days |
+| 1 | Plans and limits | `PLANS`, `planOf`, `BILLING` and `BILLING_ACCOUNTS`; the counts before Schedule; the X count again at publish under the account's lock, with the load test run again; `needs_plan` and the two release paths; the plan into `ScheduleInput`, replacing X's default of 25; a Free account pressing Connect X is told X needs a plan | 2 days |
+| 2 | The pricing page (if question 2 is A) | `/pricing` from the picked wireframe under "Plans start when Builtiz opens.", prices from the API by country, the sitemap and footer (its structured data's offers wait for pull request 6: an offer nobody can buy is not true today); site-guide rule 2 and its test "no price drawn while `FEATURES.billing` is false" change to allow prices under that heading; the terms', privacy policy's and refund page's provider lines; `README.md`, `apps/web/PRODUCT.md`, `docs/ui-copy.md`. Needed before the provider's domain review | 1.5 days |
 | 3 | Provider and webhooks | `subscriptions`, `billing_events`, the migration; `BillingProvider` and the Paddle adapter; the webhook route and its job; signature, repeat, order, refund and unknown-price tests; the stand-in; the revenue events | 2 days |
 | 4 | Checkout and Settings › Plan | The checkout sheet and `/pay`, the slow-webhook read, change, yearly, cancel and keep, the portal link | 2.5 days |
 | 5 | Payment failed and plan ended | Builtiz's notices and emails, the `past_due` rule (question 4), and cancelling at the provider in `delete-account` | 1 day |
-| 6 | Go live | Live prices, discounts, webhook destination and domain approval checked; `BILLING=live`, `FEATURES.billing` true; the analytics on; the switch's own checks | 1 day |
+| 6 | Go live | Live prices, discounts, webhook destination and domain approval checked; `BILLING=live`, `FEATURES.billing` true; offers in `/pricing`'s structured data; the analytics on; Retain's behaviour with `pwCustomer: {}` checked on live; existing accounts with X accounts or extra social accounts at go-live (each starts on Free with its X posts on hold, or on a grace the coordinator agrees with Chintan) | 1 day |
 
-About 10 days, plus review rounds. Pull request 6 waits on the gates (the provider's written approval and the price talks).
+About 10 days, plus review rounds. Pull request 6 waits on the launch gates.
 
 ## 6. Connected pieces (for Chintan to approve)
 
@@ -101,7 +102,7 @@ Changed from the review: the month for counting stays UTC, as X's caps decided o
 
 ## 8. Chintan's hands
 
-- The provider's written approval (the gate).
+- The launch gates (detail with the coordinator).
 - The sandbox: client token, API key, webhook destination and secret, the default payment link `https://app.builtiz.com/pay`, four prices (Builder and Pro, monthly and yearly) with country overrides, two founding-member discounts. A Claude.ai prompt comes with pull request 3.
 - The keys on Render and Vercel, by 1Password item name.
 - The domain review, once the pricing and legal pages are live (question 2).

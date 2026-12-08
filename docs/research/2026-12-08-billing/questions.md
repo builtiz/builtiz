@@ -14,7 +14,7 @@ As of 8 Dec 2026. Five questions, asked once. The prices, the plans, the free pl
 | **B. One ruled table:** a row per limit, a column per plan | Shortest; differences side by side, in the brand's ruled look | Three narrow columns on a phone; reads as a spreadsheet |
 | **C. Free first, paid side by side** | Makes Free the clear start | Paid cards cramped on a phone |
 
-**Recommendation: A.** What would change it: the price talks showing people compare line by line (then B's rows go under A's cards on a wide screen). **Confidence: 70%.**
+**Recommendation: A.** What would change it: price conversations showing people compare line by line (then B's rows go under A's cards on a wide screen). **Confidence: 70%.**
 
 ## 2. Show the pricing page before billing opens, so Paddle can approve the domains?
 
@@ -28,7 +28,7 @@ As of 8 Dec 2026. Five questions, asked once. The prices, the plans, the free pl
 | **B. Pricing page only at launch** | Prices stay private until the talks end | The domain review waits until then, and launch may wait on it | Possible days of delay at launch |
 | **C. Pricing page now, with checkout on builtiz.com too** | One step fewer for an existing account | Breaks the site's no-third-party rule; Retain runs on the site | A rule change |
 
-**Recommendation: A.** What would change it: the price talks moving the numbers a lot, which would argue for B. **Confidence: 75%.**
+**Recommendation: A.** What would change it: Paddle answering that `app.builtiz.com` must itself show the terms, refund policy, privacy policy and pricing in its navigation (the sign-in card links only the terms and privacy policy today), which adds those links to the app; or the price conversations moving the numbers a lot, which argues for B. Option A changes the site guide's rule 2 ("decided is not built") for this one page, under "Plans start when Builtiz opens.". **Confidence: 70%.**
 
 ## 3. When a plan ends or gets smaller, what happens to posts already scheduled?
 
@@ -38,7 +38,7 @@ As of 8 Dec 2026. Five questions, asked once. The prices, the plans, the free pl
 
 | Option | Pros | Cons |
 | --- | --- | --- |
-| **A. X follows the plan in force; everything else goes out.** At publish, an X post that the current plan does not cover (Free has no X; a smaller plan's month is full) waits on hold with "X needs a plan", and goes out if the plan comes back while its time is ahead. Posts to other networks and to extra accounts go out as scheduled; only new posts follow the smaller plan | Nothing is deleted or failed; Builtiz pays X only under a plan; the person is told in the app and by email | A person who forgets sees held X posts |
+| **A. X follows the plan in force; everything else still posts.** At publish, an X post that the current plan does not cover (Free has no X; a smaller plan's month is full) waits on hold with "X needs a plan", and goes out if the plan comes back while its time is ahead. Posts to other networks and to extra accounts go out as scheduled; only new posts follow the smaller plan | Nothing is deleted or failed; Builtiz pays X only under a plan; the person is told in the app and by email | A person who forgets sees held X posts |
 | **B. Send everything already scheduled** | Simplest promise | Builtiz pays X after the plan ends: a year of X posts scheduled, then a cancel |
 | **C. Hold everything beyond Free's limits** | Strictest | Holds posts that cost Builtiz nothing |
 
@@ -64,13 +64,13 @@ As of 8 Dec 2026. Five questions, asked once. The prices, the plans, the free pl
 
 | Option | Pros | Cons |
 | --- | --- | --- |
-| **A. Each post to each account counts** | Matches what goes out and what X charges; one rule for X and Free | Free's 15 is 5 announcements on three networks |
+| **A. Each post to each account counts** | Matches what posts and what X charges; one rule for X and Free | Free's 15 is 5 announcements on three networks |
 | **B. Each draft counts once off X** (X still per account) | Free goes further | Two rules to explain |
 
-**Recommendation: A**, said on the page: "15 posts a month, each network counted". The month stays UTC, as X's caps today. What would change it: price talks showing 15 feels small, which moves the number, not the rule. **Confidence: 65%.**
+**Recommendation: A**, said on the page: "15 posts a month, each network counted". The month stays UTC, as X's caps today. What would change it: price conversations showing 15 feels small, which moves the number, not the rule. **Confidence: 65%.**
 
 ## Also
 
 - **A yes to drop the 25 Nov country tables** (`country_rules`, `country_plan_limits`) for now: since 2 Dec the limits are the same everywhere, and Paddle holds each country's price. One is added the day a country needs its own limit or a block.
-- **Paddle's written approval** is still the gate (detail sent to the coordinator, not in this repo).
+- **The launch gates** are unchanged (detail with the coordinator, not in this repo).
 - **The sandbox set-up** (four prices with country overrides, two founding-member discounts, the default payment link, a webhook destination, the keys) comes as a Claude.ai prompt with pull request 3.
