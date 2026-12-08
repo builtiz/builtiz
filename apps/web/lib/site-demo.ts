@@ -139,10 +139,9 @@ export function demoCountLine(text: string): string {
 /**
  * Said to screen readers when typing stops: the demo's sentence, then the notes of the networks the words are too
  * long for (the first 3, as the pills show them), then why a count drops faster than the typing. Short at any number
- * of networks.
+ * of networks. `states` are the notes for `text` (`demoStates`); a test passes made-up ones to try 40 networks.
  */
-export function demoSummary(text: string): string {
-  const states = demoStates(text);
+export function demoSummary(text: string, states: DemoState[] = demoStates(text)): string {
   const overview = demoOverview(states);
   const shown = overview.over.slice(0, DEMO_PILLS).map((one) => one.note.words.replace(' · ', ': '));
   const rest = overview.over.length - shown.length;
@@ -261,24 +260,34 @@ export function isSampleText(text: string): boolean {
 
 /**
  * The demo's box and what "Put my words back" keeps, as plain rules (apps/web/CLAUDE.md, rule 5): a visitor's own
- * words are never lost to a sample. Any words in the box that are not a sample as written, and not empty, are the
- * visitor's (an edited sample too). Once words are held, nothing replaces them until they are put back.
+ * words are never lost. Any words in the box that are not a sample as written, and not empty, are the visitor's (an
+ * edited sample too). Whatever replaces them (a chip, "Put the sample back", "Put my words back") first puts them in
+ * `kept`, so every set of words the visitor wrote can be brought back.
  */
 export interface DemoBox {
   text: string;
-  /** The visitor's own words while a sample is in the box, or null. */
-  kept: string | null;
+  /**
+   * The visitor's own words that something replaced, oldest first, each once. "Put my words back" brings back the
+   * newest; while the box holds other words of theirs, those go to the start of the list, so pressing it again goes
+   * through every set and loses none.
+   */
+  kept: readonly string[];
   /** The sample last put in the box: "Put the sample back" restores this one. */
   moment: DemoMoment['id'];
 }
 
 export type DemoBoxAction = { type: 'typed'; text: string } | { type: 'moment'; moment: DemoMoment } | { type: 'putSampleBack' } | { type: 'putWordsBack' };
 
-export const DEMO_BOX_START: DemoBox = { text: SAMPLE_POST, kept: null, moment: 'release' };
+export const DEMO_BOX_START: DemoBox = { text: SAMPLE_POST, kept: [], moment: 'release' };
 
-/** The visitor's own words in the box, to hold while a sample replaces them; null when there are none. */
-function ownWords(box: DemoBox): string | null {
-  return isSampleText(box.text) || box.text.trim() === '' ? null : box.text;
+/** True when the box holds the visitor's own words: not a sample as written, and not empty. */
+export function isOwnText(text: string): boolean {
+  return !isSampleText(text) && text.trim() !== '';
+}
+
+/** `kept` with the box's words added last, when they are the visitor's own and not held already. */
+function keeping(box: DemoBox): readonly string[] {
+  return isOwnText(box.text) && !box.kept.includes(box.text) ? [...box.kept, box.text] : box.kept;
 }
 
 export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
@@ -286,19 +295,28 @@ export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
     case 'typed':
       return { ...box, text: action.text };
     case 'moment':
-      return { text: action.moment.text, kept: box.kept ?? ownWords(box), moment: action.moment.id };
+      return { text: action.moment.text, kept: keeping(box), moment: action.moment.id };
     case 'putSampleBack': {
       const moment = DEMO_MOMENTS.find((one) => one.id === box.moment) ?? DEMO_MOMENTS[0]!;
-      return { text: moment.text, kept: box.kept ?? ownWords(box), moment: moment.id };
+      return { text: moment.text, kept: keeping(box), moment: moment.id };
     }
-    case 'putWordsBack':
-      return box.kept === null ? box : { ...box, text: box.kept, kept: null };
+    case 'putWordsBack': {
+      const back = box.kept.at(-1);
+      if (back === undefined) return box;
+      const rest = box.kept.slice(0, -1);
+      // Words of the visitor's in the box now go to the start, so the next press brings back an older set, not these.
+      const held = isOwnText(box.text) && box.text !== back && !rest.includes(box.text) ? [box.text, ...rest] : rest;
+      return { ...box, text: back, kept: held };
+    }
   }
 }
 
-/** The link under the box: put the visitor's words back, put the sample back, or none (the sample as it was). */
-export function demoBoxLink(box: DemoBox): 'putWordsBack' | 'putSampleBack' | null {
-  if (box.kept !== null) return 'putWordsBack';
+/**
+ * The link under the box: put the visitor's words back ("other" while the box holds words of theirs too), put the
+ * sample back, or none (the sample as it was).
+ */
+export function demoBoxLink(box: DemoBox): 'putWordsBack' | 'putOtherWordsBack' | 'putSampleBack' | null {
+  if (box.kept.length > 0) return isOwnText(box.text) ? 'putOtherWordsBack' : 'putWordsBack';
   const moment = DEMO_MOMENTS.find((one) => one.id === box.moment);
   return moment && box.text === moment.text ? null : 'putSampleBack';
 }
@@ -306,5 +324,5 @@ export function demoBoxLink(box: DemoBox): 'putWordsBack' | 'putSampleBack' | nu
 /** The box after a reload: a sample a browser put back is not typing; anything else the visitor typed is theirs. */
 export function demoBoxFromEarly(typed: string): DemoBox {
   const moment = DEMO_MOMENTS.find((one) => one.text === typed);
-  return { text: typed, kept: null, moment: moment?.id ?? 'release' };
+  return { text: typed, kept: [], moment: moment?.id ?? 'release' };
 }
