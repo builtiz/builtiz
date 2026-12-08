@@ -1,6 +1,6 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { beforeLeaving, connectedBackWords, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
+import { beforeLeaving, connectedBackWords, connectLine, DISCORD_STEPS, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
 import { shownName } from './shown-name';
 
 const NOW = Date.parse('2026-11-23T18:00:00Z');
@@ -33,6 +33,18 @@ describe('naming an account', () => {
 });
 
 describe('connecting on the network\'s own page', () => {
+  it("says what Discord's page asks before the person goes there, in Discord's own labels", () => {
+    expect(connectLine('discord')).toBe(DISCORD_STEPS);
+    expect(beforeLeaving('discord')).toBe(DISCORD_STEPS);
+    for (const label of ['"Add to server"', '"Manage Server"', '"Add a webhook to"', '"Authorize"']) expect(DISCORD_STEPS).toContain(label);
+    expect(DISCORD_STEPS).toContain("ask the Discord server's owner");
+    // One idea per sentence, and no "scroll down" (docs/ui-copy.md, rules 2 and 7).
+    expect(DISCORD_STEPS).not.toMatch(/scroll/i);
+    for (const sentence of DISCORD_STEPS.split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
+    // Each sentence names Discord, so none reads as Builtiz's own server or channel.
+    for (const sentence of DISCORD_STEPS.split(/(?<=\.) /)) expect(sentence).toMatch(/Discord/);
+  });
+
   it('is how LinkedIn connects, and Bluesky is not', () => {
     expect(signsInOnItsPage('linkedin')).toBe(true);
     expect(signsInOnItsPage('bluesky')).toBe(false);
