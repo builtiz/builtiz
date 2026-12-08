@@ -304,8 +304,9 @@ describe('connecting an assistant', () => {
     const ada = await api.person();
     const clientId = await register();
     const { verifier, challenge } = pkce();
-    // Neither the sign-in link nor the token call says `resource`: Builtiz has one, so it is that one.
-    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'offline_access drafts posts' });
+    // Neither the sign-in link nor the token call says `resource` (here an empty one, as some apps send): Builtiz has
+    // one, so it is that one.
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'offline_access drafts posts', resource: '' });
     const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
     const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
     const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: false, socialAccountIds: [] }).expect(200);
@@ -483,6 +484,16 @@ describe('tokens for something else', () => {
     // Allowed for the MCP server, then asked at the token call for another address: no token at all.
     const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: 'https://elsewhere.example/mcp' }).expect(400);
     expect(tokens.body.error).toBe('invalid_target');
+  });
+
+  it('refuses a token that is not for the MCP server, though the library gave it', async () => {
+    const ada = await api.person();
+    const { clientId, refreshToken } = await connect(ada);
+    // A sign-in from before every link named the MCP server: its refresh token holds no resource, so the library
+    // gives a token with no audience. The MCP server must not take it.
+    await handle.db.update(authOauthRefreshTokens).set({ resources: null });
+    const bare = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: refreshToken!, client_id: clientId }).expect(200);
+    await callMcp(bare.body.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_social_accounts', arguments: {} } }).expect(401);
   });
 
   it('refuses a made-up token', async () => {
