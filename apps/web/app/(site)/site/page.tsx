@@ -17,6 +17,7 @@ import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
 import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
+import { numbersFont } from '@/components/site/numbers-font';
 
 /**
  * The home page of the public site (builtiz.com `/`), structure B, "Type and see" (chosen 26 Nov 2026): the visitor
@@ -46,7 +47,8 @@ export default function SiteHome() {
   const checks = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live').every((network) => RULES[network].check === 'exact');
 
   return (
-    <>
+    // `contents`: the wrapper only carries the numbers' font, and takes no part in the layout.
+    <div className={`${numbersFont.variable} contents`}>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(homeStructuredData(siteOrigin(siteHost))) }} /> : null}
       <section aria-labelledby="hero" className="pt-8 pb-20 sm:pt-12 lg:pt-14 lg:pb-28">
         <Demo
@@ -208,7 +210,7 @@ export default function SiteHome() {
           </div>
         </section>
       ) : null}
-    </>
+    </div>
   );
 }
 
