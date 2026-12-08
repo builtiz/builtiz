@@ -40,7 +40,7 @@ export const PROBLEMS = [
    * there: nothing new was posted. The person edits the words.
    */
   'duplicate',
-  /** The person's plan does not cover the post when it is due (an X post on Free, or past the month's X posts). The engine's, never a connector's: it waits on hold until the plan does. */
+  /** The person's plan does not cover the post (an X post on Free, or past the month's X posts). The engine's, never a connector's: it waits on hold, for the person (held at its time) or for the plan (held ahead of it). */
   'needs_plan',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];

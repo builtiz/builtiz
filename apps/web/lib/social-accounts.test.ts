@@ -385,11 +385,12 @@ describe('what a post says about itself', () => {
   it('on hold for a plan (billing on): says the plan, offers no reconnect, and is a post past its time the person schedules again', () => {
     const x = (state: 'connected' | 'needs_reconnecting') => post({ network: 'x', state: 'on_hold', problem: 'needs_plan', socialAccount: { id: 'sa-x', network: 'x', handle: 'maya', name: '', state } });
     expect(postLine(x('connected'))).toEqual({ words: 'Your plan did not cover this X post at its time. Nothing was posted. Pick a time and schedule it again.', action: null, link: null });
-    expect(postLine(x('needs_reconnecting')).action).toBeNull();
-    expect(rowNote(x('connected'))).toBe('X needs a plan');
+    // Its account needing a reconnect first: the reconnect comes first, with its button.
+    expect(postLine(x('needs_reconnecting'))).toEqual({ words: 'X needs reconnecting. Nothing was posted.', action: { label: 'Reconnect', accountId: 'sa-x' }, link: null });
+    expect(rowNote(x('connected'))).toBe('Not covered by your plan');
+    expect(rowNote(x('needs_reconnecting'))).toBe('X needs reconnecting.');
     expect(heldPastItsTime(x('connected'))).toBe(true);
     expect(needsYou(x('connected'))).toBe(true);
-    // Its account needing a reconnect first: no Try again until it is back.
     expect(heldPastItsTime(x('needs_reconnecting'))).toBe(false);
   });
 

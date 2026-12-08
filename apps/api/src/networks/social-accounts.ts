@@ -210,7 +210,8 @@ export async function saveConnection(
     const again = await tx
       .update(posts)
       .set({ status: 'scheduled', problem: null, notBefore: null })
-      // A post held because the plan does not cover it waits for the plan, never for a reconnect (`releasePlanHolds`).
+      // A post held because the plan did not cover it waits for the person (Schedule again) or, held ahead of its time,
+      // for the plan (`releasePlanHolds`): never for a reconnect.
       .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.publishAt} > now()`))
       .returning({ id: posts.id, publishAt: posts.publishAt });
     for (const post of again) await queue.schedulePublish(post.id, row.id, post.publishAt, executor);
@@ -287,7 +288,7 @@ export async function signOutAtNetwork(db: Database, networks: Networks, row: So
   }
 }
 
-/** Not a post held for a plan: a reconnect never releases those (`releasePlanHolds` does). */
+/** Not a post held for a plan: a reconnect never releases those. */
 const notPlanHold = or(isNull(posts.problem), ne(posts.problem, 'needs_plan'));
 
 /**
@@ -305,18 +306,31 @@ export async function planRefusesConnect(
 ): Promise<'needs_plan' | 'plan_accounts_used' | undefined> {
   const plan = networks.billing ? await networks.billing.planOf(tx, accountId) : null;
   if (!plan) return undefined;
-  const here = () =>
-    tx
-      .select({ networkAccountId: socialAccounts.networkAccountId })
+  // This network account's own row first, locked for the write the connect makes to it, before the plan's lock:
+  // Schedule and Undo hold an account's row shared and then take the plan's lock, so a connect that took the plan's
+  // lock and then waited for that row would wait on them while they waited on it.
+  const mine = async () => {
+    if (networkAccountId === undefined) return undefined;
+    const [row] = await tx
+      .select({ status: socialAccounts.status })
       .from(socialAccounts)
-      .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), ne(socialAccounts.status, 'disconnected')));
-  // A reconnect keeps the account it had; what it may post is the plan's to say when it posts. Told before the plan's
-  // lock is taken: Schedule holds an account's row shared and then takes the plan's lock, so a reconnect that took the
-  // plan's lock and then wrote that row would wait on Schedule while Schedule waited on it.
-  if (networkAccountId !== undefined && (await here()).some((row) => row.networkAccountId === networkAccountId)) return undefined;
+      .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, networkAccountId)))
+      .for('update');
+    return row;
+  };
+  // A reconnect keeps the account it had; what it may post is the plan's to say when it posts.
+  const first = await mine();
+  if (first && first.status !== 'disconnected') return undefined;
   if (network === 'x' && plan.limits.xPostsPerMonth === 0) return 'needs_plan';
   await lockPlan(tx, accountId);
-  return (await here()).length >= plan.limits.socialAccountsPerNetwork ? 'plan_accounts_used' : undefined;
+  // Asked again under the plan's lock: the same account connected meanwhile (a second tab) is a reconnect now.
+  const again = await mine();
+  if (again && again.status !== 'disconnected') return undefined;
+  const [here] = await tx
+    .select({ total: sql<number>`count(*)::int` })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), ne(socialAccounts.status, 'disconnected')));
+  return (here?.total ?? 0) >= plan.limits.socialAccountsPerNetwork ? 'plan_accounts_used' : undefined;
 }
 
 
@@ -607,7 +621,8 @@ export interface ListedAccount {
  */
 export async function list(db: Database | TxDatabase, accountId: string): Promise<{ accounts: ListedAccount[]; onTestNetwork: number }> {
   // Written with the tables' names: inside a one-table read, Drizzle leaves the table off a column, and `id` would then be the post's.
-  const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold')`;
+  // A post held for a plan is not about this account: not counted among the account's posts on hold.
+  const onHold = sql<number>`(select count(*)::int from posts p where p.social_account_id = social_accounts.id and p.status = 'on_hold' and (p.problem is null or p.problem <> 'needs_plan'))`;
   const rows = await db
     .select({ row: socialAccounts, onHold })
     .from(socialAccounts)

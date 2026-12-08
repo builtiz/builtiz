@@ -61,7 +61,7 @@ export async function emailNeedsReconnecting(db: Database, mailer: Mailer, appUr
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
       // The post whose send found the refusal is still being recorded at this moment: it counts too.
-      // A post held for a plan waits for the plan, not for this reconnect.
+      // A post held for a plan is not about this account: a reconnect does not send it.
       .where(and(eq(posts.socialAccountId, socialAccountId), inArray(posts.status, ['on_hold', 'publishing']), or(isNull(posts.problem), ne(posts.problem, 'needs_plan'))));
     const owners = await db
       .select({ email: authUsers.email })

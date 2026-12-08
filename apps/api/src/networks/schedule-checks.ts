@@ -37,17 +37,10 @@ export type CheckPlace = (
 const READ_MAX = 2000;
 
 export function placeChecker(networks: Networks): CheckPlace {
-  return async (tx, input) => {
-    const answer = await checkWithPlan(networks, tx, input);
-    // A change that adds nothing is never refused by the plan's own counts of posts; X's claim counts it again at its
-    // time. Posts with links are still counted: new words may add a link the post did not have.
-    const byPlan = answer.kind === 'left_out' && (answer.problem === 'needs_plan' || answer.problem === 'plan_used');
-    if (input.keeps && byPlan && networks.billing && (await networks.billing.planOf(tx, input.place.accountId))) return { kind: 'fits' };
-    return answer;
-  };
+  return (tx, input) => checkWithPlan(networks, tx, input);
 }
 
-async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, publishAt, draftId, lock, earlier = [], postId }: Parameters<CheckPlace>[1]): Promise<ScheduleCheck> {
+async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, publishAt, draftId, lock, earlier = [], postId, keeps = false }: Parameters<CheckPlace>[1]): Promise<ScheduleCheck> {
   {
     const connector = networks.connectors[place.network];
     // The person's plan, where billing counts this account (BILLING, billing/plans.ts). None: as before plans.
@@ -55,8 +48,10 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
     // The plan's lock comes before the account's own, so every count that writes takes them in one order.
     if (plan && lock) await lockPlan(tx, place.accountId);
     let planUses: { used: number; of: number } | undefined;
-    if (plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0) return { kind: 'left_out', problem: 'needs_plan', until: null };
-    if (plan && place.network !== 'x') {
+    // A change that adds nothing to the plan's counts of posts (`keeps`) skips only those counts: X's daily cap and its
+    // posts with links are still asked, since new words may add a link. X's claim counts the post again at its time.
+    if (plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0 && !keeps) return { kind: 'left_out', problem: 'needs_plan', until: null };
+    if (plan && place.network !== 'x' && !keeps) {
       const off = await offXCount(tx, plan, { accountId: place.accountId, socialAccountId: place.id, draftId, publishAt, earlier: earlier.filter((network) => network !== 'x').length, ...(postId ? { postId } : {}) });
       if (off?.kind === 'full') return { kind: 'left_out', problem: 'plan_used', until: off.until };
       if (off) planUses = { used: off.used, of: off.of };
@@ -85,7 +80,7 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
       ...(plan && place.network === 'x'
         ? {
             plan: {
-              postsPerMonth: plan.limits.xPostsPerMonth,
+              postsPerMonth: keeps ? Number.MAX_SAFE_INTEGER : plan.limits.xPostsPerMonth,
               linkPostsPerMonth: plan.limits.xLinkPostsPerMonth,
               postsSince: (since: Date) => planPostsSince(tx, place.accountId, true, since, { draftId, socialAccountId: place.id, ...(postId ? { postId } : {}) }),
             },
