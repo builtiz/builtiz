@@ -43,15 +43,22 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
   'calendar-week-phone': async (page) => calendarWeek(page, { x: 573, y: 145, width: 470, height: 350 }),
 };
 
-/** Puts the sample week into this run's database once, for the account the set-up made. */
+/**
+ * Puts the sample week into this run's database once, for the account the set-up made. The posts keep the states the
+ * seed gives them, as on that Thursday, only because the capture run starts no worker to post or sweep them. It runs
+ * after the connect forms (listed first), which must show an account with no Bluesky connected.
+ */
 let seeded = false;
 function seedSampleWeek(): void {
   if (seeded) return;
-  const server = (process.env.E2E_POSTGRES_URL ?? 'postgresql://postgres:postgres@localhost:5432').replace(/\/+$/, '');
-  const database = `${server}/${E2E.database}`;
-  const account = execFileSync('psql', [database, '-At', '-c', 'select id from accounts order by created_at limit 1']).toString().trim();
-  const has = execFileSync('psql', [database, '-At', '-c', "select count(*) from social_accounts where id = '11111111-1111-4111-8111-111111111111'"]).toString().trim();
-  if (has === '0') execFileSync('psql', [database, '-v', 'ON_ERROR_STOP=1', '-q', '-v', `acc=${account}`, '-f', `${root}scripts/site-demo-seed.sql`]);
+  // The run's own database, as scripts/run.mjs names it: never any other (the seed adds rows).
+  const database = process.env.E2E_DATABASE_URL ?? '';
+  if (!database.endsWith(`/${E2E.database}`)) throw new Error(`The capture job seeds only ${E2E.database}; E2E_DATABASE_URL names another database.`);
+  // -X: no ~/.psqlrc, so the answers are only the values asked for.
+  const ask = (sql: string) => execFileSync('psql', ['-X', database, '-At', '-c', sql]).toString().trim();
+  const account = ask('select id from accounts order by created_at limit 1');
+  const has = ask("select count(*) from social_accounts where id = '11111111-1111-4111-8111-111111111111'");
+  if (has === '0') execFileSync('psql', ['-X', database, '-q', '-v', `acc=${account}`, '-f', `${root}scripts/site-demo-seed.sql`]);
   seeded = true;
 }
 
@@ -61,7 +68,11 @@ async function calendarWeek(page: Page, clip: { x: number; y: number; width: num
   // As on Thursday of that week at 9:30 AM in Los Angeles: the day marked, the Now line, and open times ahead.
   await page.clock.setFixedTime(new Date('2026-11-26T09:30:00-08:00'));
   await page.goto('/calendar?view=week&date=2026-11-22');
+  // Everything the picture shows has loaded: the week's posts, the failed notice and the drafts tray.
   await expect(page.getByText('Paperkite 2.4', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('1 post failed', { exact: false })).toBeVisible();
+  await expect(page.getByText('Roadmap for December')).toBeVisible();
+  await expect(page.getByText('Share links', { exact: true })).toBeVisible();
   return { clip };
 }
 

@@ -40,10 +40,21 @@
         "apps/web/components/calendar/drafts-tray.tsx",
         "apps/web/components/calendar/calendar-actions.tsx",
         "apps/web/components/side-menu.tsx",
-        "apps/web/components/top-bar.tsx",
         "apps/web/components/post-state.tsx",
         "scripts/site-demo-seed.sql",
-        "apps/e2e/tests/captures.capture.ts"
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-menu.tsx",
+        "apps/e2e/tests/person.ts",
+        "apps/web/components/wordmark.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/components/section.tsx",
+        "apps/web/components/notice.tsx",
+        "apps/web/components/ui/tabs.tsx",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/post-groups.ts",
+        "apps/web/app/(app)/calendar/page.tsx"
       ]
     },
     {
@@ -57,10 +68,21 @@
         "apps/web/components/calendar/drafts-tray.tsx",
         "apps/web/components/calendar/calendar-actions.tsx",
         "apps/web/components/side-menu.tsx",
-        "apps/web/components/top-bar.tsx",
         "apps/web/components/post-state.tsx",
         "scripts/site-demo-seed.sql",
-        "apps/e2e/tests/captures.capture.ts"
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-menu.tsx",
+        "apps/e2e/tests/person.ts",
+        "apps/web/components/wordmark.tsx",
+        "apps/web/components/network-mark.tsx",
+        "apps/web/components/section.tsx",
+        "apps/web/components/notice.tsx",
+        "apps/web/components/ui/tabs.tsx",
+        "apps/web/lib/calendar-dates.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/next-free-time.ts",
+        "apps/web/lib/post-groups.ts",
+        "apps/web/app/(app)/calendar/page.tsx"
       ]
     }
   ]
