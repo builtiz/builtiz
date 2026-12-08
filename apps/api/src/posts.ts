@@ -1,10 +1,11 @@
 import type { PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
 import { POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES } from '@builtiz/connectors/rules';
-import { assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
+import { assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { reportScheduled, reportSettled, type ScheduledPost } from './analytics-events.js';
 import { laneOf } from './lane.js';
+import { nothingCanStillPost } from './late-success.js';
 import { leftOutReason, overCount, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -336,8 +337,12 @@ export async function schedule(
       const leftOut: ScheduleLeftOut[] = [];
       let firstRefusal: Refusal | null = null;
       const waitSeconds = by?.postNowSeconds ?? POST_NOW_SECONDS;
+      // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
+      // The check counts the UTC day and month of the time the posts are written at, read from that one clock: never
+      // the server's, which could put a press at a month's edge in one month for the count and the next for the post.
+      const postNowAt = async () => new Date(((await tx.execute(sql`select date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${waitSeconds}) as at`)).rows as Array<{ at: string | Date }>)[0]!.at);
+      const when = input.publishAt === 'now' ? await postNowAt() : input.publishAt;
       if (check) {
-        const when = input.publishAt === 'now' ? new Date(Date.now() + waitSeconds * 1000) : input.publishAt;
         // The places this press already let through, not written yet: a plan's monthly count includes them.
         const earlier: SocialNetwork[] = [];
         for (const place of [...due]) {
@@ -366,11 +371,14 @@ export async function schedule(
           return stands ? { kind: 'existing', posts: live, leftOut } : { kind: 'refused', ...firstRefusal };
         }
       }
-      // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
-      // The clock is read once, by the first post written; every other account's post takes that post's time, so
-      // one press is one time (`clock_timestamp()` in each insert would differ by a few milliseconds per row).
-      let publishAt: Date | SQL<Date> =
-        input.publishAt === 'now' ? sql<Date>`date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${waitSeconds})` : input.publishAt;
+      // Read again after the check, which may have waited for a lock, so the Undo window is not shorter by that wait;
+      // kept only within the UTC day the check counted, else the counted time stands. Every account's post takes
+      // this one time, so one press is one time.
+      let publishAt = when;
+      if (input.publishAt === 'now') {
+        const fresh = await postNowAt();
+        if (fresh.toISOString().slice(0, 10) === when.toISOString().slice(0, 10)) publishAt = fresh;
+      }
       const written: string[] = [];
       for (const place of due) {
         const earlier = postOf(place);
@@ -394,7 +402,6 @@ export async function schedule(
         if (!row) throw new Error('Insert returned no row.');
         written.push(row.id);
         scheduled.push({ id: row.id, network: place?.network ?? null, publishAt: row.publishAt, approvedAt: row.approvedAt, assistantId: by?.assistantId ?? null, ...(waits ? { heldFor: hold.problem as 'needs_reconnecting' | 'account_cannot_post' } : {}) });
-        publishAt = row.publishAt;
         if (!waits) await queue.schedulePublish(row.id, laneOf({ socialAccountId: place?.id ?? null, accountId }), row.publishAt, executor);
       }
       // The draft answers the accounts it was scheduled on as chosen, also for a caller that never chose them
@@ -531,28 +538,6 @@ export type CancelResult =
   /** Failed, but a send whose reply was lost could still be recorded as posted for a while. */
   | { kind: 'not_yet' };
 
-/**
- * How long after a try was armed a late "posted" can still be recorded for it: the 5-minute hard limit of
- * a publish run plus the 9 minutes the outcome is retried (docs/architecture.md, "How a post goes out"), rounded up.
- */
-const LATE_SUCCESS_MINUTES = 15;
-
-/**
- * A failed post may go back to drafts only when nothing can still turn it into "posted": every try either
- * provably sent nothing (refused, not sent, or never armed), or was armed long enough ago that no late
- * outcome can arrive. Otherwise the person could schedule the draft again and the same words post twice.
- */
-const nothingCanStillPost = sql`not exists (
-  select 1 from ${publishAttempts} a
-  where a.post_id = ${posts.id}
-    and a.phase <> 'abandoned'
-    and a.outcome is distinct from 'rejected'
-    and a.outcome is distinct from 'not_sent'
-    and a.outcome is distinct from 'auth'
-    and a.outcome is distinct from 'limited'
-    and coalesce(a.armed_at, a.claimed_at) > now() - make_interval(mins => ${LATE_SUCCESS_MINUTES})
-)`;
-
 export async function cancel(db: Database, accountId: string, id: string): Promise<CancelResult> {
   const [row] = await db
     .update(posts)
@@ -660,7 +645,7 @@ export async function updateText(db: Database, accountId: string, id: string, re
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, draftId: posts.draftId, network: posts.network, textMax: socialAccounts.textMax })
+      .select({ status: posts.status, draftId: posts.draftId, network: posts.network, text: posts.text, textMax: socialAccounts.textMax })
       .from(posts)
       .leftJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
@@ -673,8 +658,8 @@ export async function updateText(db: Database, accountId: string, id: string, re
     const reason = refuseText(text, network, row.textMax);
     if (reason) return { kind: 'refused', reason };
     await tx.update(posts).set({ text, approvedAt: sql`now()` }).where(and(ownPost(accountId, id), eq(posts.status, 'scheduled')));
-    // New words may spend an allowance the old ones did not (a link added on X).
-    const over = await overCount(tx, check, [id], true);
+    // New words may spend an allowance the old ones did not (a link added on X); the old words say whether they do.
+    const over = await overCount(tx, check, [id], true, new Map([[id, row.text]]));
     if (over) throw new Undone<UpdateResult>({ kind: 'refused', ...over });
     return { kind: 'done', post: (await readPost(tx, accountId, id))! };
   }));
@@ -908,7 +893,7 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
       .for('update');
     if (!draft) return { kind: 'not_found' };
     const rows = await tx
-      .select({ id: posts.id, status: posts.status, network: posts.network, textMax: socialAccounts.textMax })
+      .select({ id: posts.id, status: posts.status, network: posts.network, text: posts.text, textMax: socialAccounts.textMax })
       .from(posts)
       .leftJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])))
@@ -929,7 +914,7 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
     for (const row of waiting) {
       await tx.update(posts).set({ text: words(networkOf(row)), approvedAt: sql`now()` }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
     }
-    const over = await overCount(tx, check, waiting.map((row) => row.id), true);
+    const over = await overCount(tx, check, waiting.map((row) => row.id), true, new Map(waiting.map((row) => [row.id, row.text])));
     if (over) throw new Undone<UpdateDraftResult>({ kind: 'refused', ...over });
     const all = await readPostsOfDraft(tx, accountId, draftId);
     const ids = new Set(waiting.map((row) => row.id));

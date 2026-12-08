@@ -85,7 +85,8 @@ function readRevision(value: unknown, nothing: string): number {
 /** A post that is posting, checking or posted can no longer change. A failed one is moved to drafts instead. */
 function tooLate(post: ApiPost, edit = false): ConflictException {
   if (post.state === 'failed') return new ConflictException('This post failed. Nothing was posted. Schedule it again to send it.');
-  if (post.state === 'on_hold' && post.problem === 'needs_plan') return new ConflictException('Your plan did not cover this post at its time. Nothing was posted. Schedule it again.');
+  // Schedule again (and, on Free, a reconnect of X) would be refused by the same plan: what always works is said.
+  if (post.state === 'on_hold' && post.problem === 'needs_plan') return new ConflictException('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
   if (post.state === 'on_hold') return new ConflictException('This post is on hold. Nothing was posted. Reconnect its social account, or schedule it again.');
   if (edit && post.state === 'posted') return new ConflictException(TOO_LATE_EDIT);
   if (post.state === 'posted') return new ConflictException('This post was posted. Nothing was changed.');
