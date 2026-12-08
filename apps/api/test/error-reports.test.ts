@@ -9,6 +9,7 @@ import { closeErrorReports, errorReportsOn, framesOf, isStopAbort, reportedJob, 
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
+import { HealthController } from '../src/health.controller.js';
 import { SendError } from '../src/http-client.js';
 import { publishPost, type NetworkAdapter } from '../src/publisher.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
@@ -170,10 +171,10 @@ describe('error reports', () => {
     await publishPost({ db: handle.db, network: broken('prepare', new TypeError(`cannot read ${CANARY}`)), queue }, await due());
     // What the network said is not a bug: not reported.
     await publishPost({ db: handle.db, network: broken('publish', new SendError('not_sent', `no ${CANARY}`)), queue }, await due());
-    // Ended by the job's signal: not reported.
+    // Ended by the job's signal while the worker stops: not reported.
     const stopped = new AbortController();
     stopped.abort();
-    await publishPost({ db: handle.db, network: broken('publish', new TypeError(CANARY)), queue }, await due(), stopped.signal).catch(() => undefined);
+    await publishPost({ db: handle.db, network: broken('publish', new TypeError(CANARY)), queue, stopping: () => true }, await due(), stopped.signal).catch(() => undefined);
     const events = expectClean(await sentry.waitFor(2));
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(sentry.envelopes).toHaveLength(2);
@@ -183,29 +184,79 @@ describe('error reports', () => {
     ]);
   });
 
-  it('reports a sign-in check that failed (answered 503), and a status check whose database failed', async () => {
+  it("reports a publish the queue's time limit ended (a connector that hung) by its network, with nothing of the post", async () => {
     sentry.envelopes.length = 0;
     const person = await reporting.person();
-    await handle.db.execute(sql`alter table auth_sessions rename to auth_sessions_away`);
-    try {
-      const answer = await person.agent.get(`/api/drafts?note=${CANARY}`);
-      expect(answer.status).toBe(503);
-      expect(answer.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
-    } finally {
-      await handle.db.execute(sql`alter table auth_sessions_away rename to auth_sessions`);
-    }
+    const hung: NetworkAdapter = Object.assign(Object.create(new FakeNetwork()) as NetworkAdapter, {
+      name: 'fake',
+      publish: async () => Promise.reject(Object.assign(new Error(`aborted ${CANARY}`), { name: 'AbortError' })),
+    });
+    const post = await seedPost(handle, { accountId: person.accountId, text: `Due ${CANARY}`, publishAt: new Date(Date.now() - 60_000), network: 'bluesky' });
+    const limit = new AbortController();
+    limit.abort();
+    await publishPost({ db: handle.db, network: hung, queue, stopping: () => false }, post.id, limit.signal).catch(() => undefined);
+    const [event] = expectClean(await sentry.waitFor(1));
+    expect(event!.tags).toEqual({ where: 'worker', route: 'publish', network: 'bluesky' });
+    expect(event!.exception!.values!.map((value) => value.type)).toEqual(['PublishTimedOut']);
+  });
+
+  it('reports a sign-in check that failed (answered 503) and a status check whose database failed, once per outage', async () => {
+    sentry.envelopes.length = 0;
+    const person = await reporting.person();
+    const failSignIn = async () => {
+      await handle.db.execute(sql`alter table auth_sessions rename to auth_sessions_away`);
+      try {
+        for (const path of [`/api/drafts?note=${CANARY}`, '/api/drafts', '/api/posts']) {
+          const answer = await person.agent.get(path);
+          expect(answer.status).toBe(503);
+          expect(answer.body.message).toBe('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
+        }
+      } finally {
+        await handle.db.execute(sql`alter table auth_sessions_away rename to auth_sessions`);
+      }
+    };
+    // Three failed requests in one outage: one report.
+    await failSignIn();
     const [signIn] = expectClean(await sentry.waitFor(1));
     expect(signIn!.tags).toEqual({ where: 'api', route: 'GET /api/drafts' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(sentry.envelopes).toHaveLength(1);
+    // The check works again, then fails again: a new outage, reported once more. (Another error in between, since
+    // Sentry's own dedupe drops the same error sent twice in a row.)
+    await person.agent.get('/api/drafts').expect(200);
+    reportError(new RangeError(CANARY), { where: 'api', route: 'GET /api/between' });
+    await failSignIn();
+    await sentry.waitFor(3);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(expectClean(sentry.envelopes).map((event) => event.tags?.route)).toEqual(['GET /api/drafts', 'GET /api/between', 'GET /api/drafts']);
 
     sentry.envelopes.length = 0;
     await handle.db.execute(sql`alter table job_runs rename to job_runs_away`);
     try {
+      await reporting.browser().get('/api/status').expect(503);
       await reporting.browser().get('/api/status').expect(503);
     } finally {
       await handle.db.execute(sql`alter table job_runs_away rename to job_runs`);
     }
     const [status] = expectClean(await sentry.waitFor(1));
     expect(status!.tags).toEqual({ where: 'api', route: 'GET /api/status' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(sentry.envelopes).toHaveLength(1);
+  });
+
+  it('does not report a readiness check whose database failed: the host polls it, and its 503 tells the host', async () => {
+    sentry.envelopes.length = 0;
+    const failing = new Proxy(handle.db, {
+      get(target, name) {
+        if (name === 'execute') return () => Promise.reject(new Error(CANARY));
+        const value = Reflect.get(target, name, target) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const health = new HealthController(failing);
+    for (let i = 0; i < 3; i += 1) await expect(health.readyz()).rejects.toMatchObject({ status: 503 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(sentry.envelopes).toEqual([]);
   });
 
   it("leaves out only the stop's own abort: any other error while stopping is reported", async () => {

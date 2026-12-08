@@ -79,9 +79,11 @@ async function main(): Promise<void> {
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const holdFor = planHold(networks.billing);
-  const deps: PublisherDeps = { db, network, queue, paused: () => paused, ...(holdFor ? { holdFor } : {}) };
-  // Set once a stop begins: the abort the stop itself causes is not reported as an error; anything else is.
+  // Set once a stop begins: the abort the stop itself causes is not reported as an error; anything else is, the
+  // queue's own errors while it shuts down included, on purpose: a stop that fails is worth seeing, and at most 10 a
+  // minute from one job leave.
   let stopping = false;
+  const deps: PublisherDeps = { db, network, queue, paused: () => paused, stopping: () => stopping, ...(holdFor ? { holdFor } : {}) };
   const endedByStop = (error: unknown) => isStopAbort(stopping, error);
 
   await queue.startPublishWorker(async ({ postId }, signal) => {

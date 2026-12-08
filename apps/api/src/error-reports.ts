@@ -18,6 +18,8 @@ export interface ErrorPlace {
   where: 'api' | 'worker';
   /** A route pattern (`POST /api/drafts/:id`) or a job name (`publish`); never an address with ids or a query in it. */
   route?: string;
+  /** The network a publish was for (`bluesky`), never an account. */
+  network?: string;
 }
 
 type Sentry = typeof import('@sentry/nestjs');
@@ -119,11 +121,30 @@ export function reportError(error: unknown, place: ErrorPlace): void {
   try {
     const tags: Record<string, string> = { where: place.where };
     if (place.route) tags.route = place.route;
+    if (place.network) tags.network = place.network;
     const id = sentry.captureException(error, { tags });
     console.error(`[errors] ${key.trim()}: ${typeOf(error)}${codeLabel(codesOf(error)[0])} sent to Sentry as ${id}`);
   } catch {
     // Reporting is never a reason for anything else to fail.
   }
+}
+
+/** Outages already reported, by name: reported once until the place works again. */
+const outages = new Set<string>();
+
+/**
+ * Reports a failure of something polled or met on every request (the sign-in check, the status check) once per
+ * outage: a database down for an hour would otherwise report on every call. `outageOver` ends it on the next success.
+ */
+export function reportOutage(name: string, error: unknown, place: ErrorPlace): void {
+  if (outages.has(name)) return;
+  outages.add(name);
+  reportError(error, place);
+}
+
+/** The place answered again: its next failure is a new outage, reported at once. */
+export function outageOver(name: string): void {
+  outages.delete(name);
 }
 
 /**
@@ -158,6 +179,7 @@ export async function closeErrorReports(timeoutMs = 2_000): Promise<void> {
   sentry = undefined;
   for (const [key, window] of recent) if (window.dropped) console.error(`[errors] ${key.trim()}: ${window.dropped} more not reported in the last minute`);
   recent.clear();
+  outages.clear();
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, timeoutMs);
@@ -175,6 +197,7 @@ const CODE = /^(?:[0-9A-Z]{5}|[A-Z][A-Z0-9_]{1,59})$/;
 const TAG_VALUE: Record<string, RegExp> = {
   where: /^(?:api|worker)$/,
   route: /^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/[\w/:.-]{0,120}|[a-z][a-z-]{0,40})$/,
+  network: /^[a-z]{1,20}$/,
 };
 
 /**
