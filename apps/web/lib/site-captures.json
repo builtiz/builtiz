@@ -230,7 +230,7 @@
     {
       "id": "approvals-claude",
       "assistant": "Claude",
-      "file": "apps/web/public/site/captures/approvals-claude.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-claude.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude: its words, where it posts and the time Claude proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
@@ -257,7 +257,7 @@
     {
       "id": "approvals-claude-code",
       "assistant": "Claude Code",
-      "file": "apps/web/public/site/captures/approvals-claude-code.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-claude-code.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From Claude Code: its words, where it posts and the time Claude Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
@@ -284,7 +284,7 @@
     {
       "id": "approvals-codex",
       "assistant": "Codex",
-      "file": "apps/web/public/site/captures/approvals-codex.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-codex.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From Codex: its words, where it posts and the time Codex proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
@@ -311,7 +311,7 @@
     {
       "id": "approvals-grok-build",
       "assistant": "Grok Build",
-      "file": "apps/web/public/site/captures/approvals-grok-build.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-grok-build.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From Grok Build: its words, where it posts and the time Grok Build proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
@@ -338,7 +338,7 @@
     {
       "id": "approvals-vs-code",
       "assistant": "VS Code",
-      "file": "apps/web/public/site/captures/approvals-vs-code.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-vs-code.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From VS Code: its words, where it posts and the time VS Code proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
@@ -365,7 +365,7 @@
     {
       "id": "approvals-antigravity",
       "assistant": "Antigravity",
-      "file": "apps/web/public/site/captures/approvals-antigravity.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-antigravity.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From Antigravity: its words, where it posts and the time Antigravity proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
@@ -392,7 +392,7 @@
     {
       "id": "approvals-chatgpt",
       "assistant": "ChatGPT",
-      "file": "apps/web/public/site/captures/approvals-chatgpt.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-chatgpt.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From ChatGPT: its words, where it posts and the time ChatGPT proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
@@ -419,7 +419,7 @@
     {
       "id": "approvals-devin-desktop",
       "assistant": "Devin Desktop",
-      "file": "apps/web/public/site/captures/approvals-devin-desktop.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-devin-desktop.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From Devin Desktop: its words, where it posts and the time Devin Desktop proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
@@ -446,7 +446,7 @@
     {
       "id": "approvals-gemini-cli",
       "assistant": "Gemini CLI",
-      "file": "apps/web/public/site/captures/approvals-gemini-cli.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-gemini-cli.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From Gemini CLI: its words, where it posts and the time Gemini CLI proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",
@@ -473,7 +473,7 @@
     {
       "id": "approvals-zed",
       "assistant": "Zed",
-      "file": "apps/web/public/site/captures/approvals-zed.webp",
+      "file": "apps/web/site-pictures/assistants/approvals-zed.webp",
       "alt": "Approvals in Builtiz, with a sample draft marked From Zed: its words, where it posts and the time Zed proposed.",
       "sources": [
         "apps/web/components/approvals.tsx",

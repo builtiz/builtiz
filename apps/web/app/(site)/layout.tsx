@@ -16,6 +16,14 @@ import { readSiteSettings } from '@/lib/site-host';
 const site = readSiteSettings(process.env);
 
 /**
+ * Every public page is drawn again at most a day after its last drawing (ISR). The AI assistant pages, their row in
+ * the footer and the sitemap depend on today's date in UTC (lib/site-assistants.ts, 90 days after a test), so a test
+ * that lapses hides its pages within a day, with no new build. Next uses the lowest `revalidate` of a route's layouts
+ * and page, so this holds for every page under it.
+ */
+export const revalidate = 86400;
+
+/**
  * The brand's type, on the public pages only (brand direction D, 7 Dec 2026; the app keeps Schibsted Grotesk):
  * Fredoka for headings and buttons, Figtree for text, IBM Plex Mono for numbers (only the home page has numbers, so it
  * loads that one: components/site/numbers-font.ts). All SIL Open Font License, served from the site's own address like

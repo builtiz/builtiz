@@ -80,10 +80,10 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Builtiz reads your handle, display name, picture and account ID, and posts what you schedule. It never reads your feed or your messages.',
     ],
     notDone: [
-      'Builtiz posts text, with a link preview. It does not post images or videos yet.',
+      'Builtiz posts text, with a link preview. It does not post images or videos.',
       'It posts one post at a time, never a thread of replies.',
       'It never replies to anyone, and never sends direct messages.',
-      'You sign in with an app password. Bluesky\'s own sign-in page is not offered yet.',
+      'You sign in with an app password. Bluesky\'s own sign-in page is not offered.',
     ],
     disconnect: {
       builtiz: DISCONNECT_IN_BUILTIZ('Bluesky'),
@@ -129,7 +129,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     notDone: [
       'Builtiz posts text with your account\'s own default visibility. It has no content warning or visibility choice per post.',
-      'It does not post images or videos yet.',
+      'It does not post images or videos.',
       'It posts one post at a time, never a thread of replies.',
       'It never replies to anyone, and never sends direct messages.',
     ],
@@ -179,7 +179,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     notDone: [
       'Builtiz posts on your personal profile only, not on a company page.',
       'A mention of a LinkedIn member is posted as plain text, not as a link to them.',
-      'It does not post images or videos yet.',
+      'It does not post images or videos.',
       'It never comments, and never sends messages.',
     ],
     disconnect: {
@@ -227,7 +227,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Builtiz reads your username, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted, and renews it.',
     ],
     notDone: [
-      'Builtiz posts text. It does not post images or videos yet.',
+      'Builtiz posts text. It does not post images or videos.',
       'It posts one post at a time, never a thread of replies.',
       'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
       'It never replies to anyone, and never sends direct messages.',
@@ -291,9 +291,14 @@ export function networkPages(): ShownNetworkPage[] {
   });
 }
 
+/** "1 step", "3 steps". */
+export function stepCount(steps: number): string {
+  return `${steps} ${steps === 1 ? 'step' : 'steps'}`;
+}
+
 /** "Connect Bluesky in 3 steps", or "in 1 step". */
 export function connectTitle(name: string, steps: number): string {
-  return `Connect ${name} in ${steps} ${steps === 1 ? 'step' : 'steps'}`;
+  return `Connect ${name} in ${stepCount(steps)}`;
 }
 
 /** The list of every network page (docs/site-guide.md, "Networks"). Drawn once there is a network page to list. */

@@ -46,14 +46,27 @@ export const SHARED_ROUTES: Readonly<Record<string, readonly string[]>> = {
   assistants: ['allow'],
 };
 
-/** The second part of a path, decoded and in lower case, like the first. */
-function secondSegment(pathname: string): string {
-  const second = pathname.split('/')[2] ?? '';
+/**
+ * The parts of a path, decoded once and in lower case, so `/%73ite`, `/SITE` and `/%73ite%2Fx` are read as `site` (then
+ * `x`). The whole path is decoded before it is split, so every part is read the same way. A path that cannot be
+ * decoded as a whole has each part decoded on its own; a part that cannot be decoded is kept as written, and is not
+ * any name this app knows.
+ */
+function pathParts(pathname: string): string[] {
+  const decodeOne = (part: string) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  };
+  let decoded: string;
   try {
-    return decodeURIComponent(second).toLowerCase();
+    decoded = decodeURIComponent(pathname);
   } catch {
-    return second.toLowerCase();
+    decoded = pathname.split('/').map(decodeOne).join('/');
   }
+  return decoded.toLowerCase().split('/');
 }
 
 /**
@@ -108,21 +121,10 @@ export function sameHost(host: string | null, siteHost: string): boolean {
   return Boolean(host) && hostName(host as string) === siteHost;
 }
 
-/** The first part of a path, decoded and in lower case, so `/%73ite` and `/SITE` are read as `site`. */
-function firstSegment(pathname: string): string {
-  const first = pathname.split('/')[1] ?? '';
-  let decoded = first;
-  try {
-    decoded = decodeURIComponent(first);
-  } catch {
-    // A part that cannot be decoded is not any name this app knows.
-  }
-  return decoded.split('/')[0].toLowerCase();
-}
-
 export function hostPlan(input: SiteSettings & { host: string | null; pathname: string; search: string; emailList?: boolean }): HostPlan {
   const { siteHost, appUrl, host, pathname, search, emailList = emailListOpen() } = input;
-  const first = firstSegment(pathname);
+  const parts = pathParts(pathname);
+  const first = parts[1] ?? '';
   const isSiteHost = siteHost !== null && sameHost(host, siteHost);
 
   // `www.` before the site host is the site too: send it to the site itself, so it never serves the app.
@@ -138,7 +140,7 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
   if (siteApiPaths(emailList).includes(pathname) || isBrandFile(pathname)) return { kind: 'next', noindex: false };
   // Own names only: `constructor` or `__proto__` must read as no shared name, not as Object's own.
   const shared = Object.hasOwn(SHARED_ROUTES, first) ? SHARED_ROUTES[first] : undefined;
-  const theSites = shared !== undefined && !shared.includes(secondSegment(pathname));
+  const theSites = shared !== undefined && !shared.includes(parts[2] ?? '');
   if (APP_ROUTE_SET.has(first) && appUrl && !theSites) return { kind: 'redirect', url: `${appUrl}${pathname}${search}` };
   return { kind: 'rewrite', path: pathname === '/' ? SITE_PREFIX : `${SITE_PREFIX}${pathname}`, search };
 }

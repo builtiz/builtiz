@@ -1,8 +1,12 @@
 import { siteOrigin, sitemapXml } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 
-/** builtiz.com/sitemap.xml (the site host reads it inside `/site`, lib/site-host.ts). Built once, at build. */
+/**
+ * builtiz.com/sitemap.xml (the site host reads it inside `/site`, lib/site-host.ts). Static, drawn again at most a day
+ * later, like the pages it lists (app/(site)/layout.tsx): the assistant pages it names depend on today's date in UTC.
+ */
 export const dynamic = 'force-static';
+export const revalidate = 86400;
 
 export function GET(): Response {
   const { siteHost } = readSiteSettings(process.env);

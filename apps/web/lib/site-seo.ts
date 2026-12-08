@@ -11,8 +11,14 @@
 import type { Metadata } from 'next';
 import { liveNetworkNames, networksSentence } from './site-claims';
 import { SITE_PAGES } from './site-pages';
+import { NETWORK_PAGES, stepCount } from './site-networks';
 
 export const SITE_NAME = 'Builtiz';
+
+/** "3 steps": how many steps a network page lists, so a description never says a number its page does not show. */
+function connectSteps(network: keyof typeof NETWORK_PAGES): string {
+  return stepCount(NETWORK_PAGES[network]?.steps.length ?? 0);
+}
 
 /** The template every title but the home page's goes through (app/layout.tsx). */
 export const TITLE_TEMPLATE = '%s, Builtiz';
@@ -65,7 +71,7 @@ export const SITE_SEO = {
   },
   '/networks/bluesky': {
     title: 'Bluesky scheduler for builders',
-    description: 'Schedule Bluesky posts with Builtiz. Connect with an app password in 3 steps. See each post counted the way Bluesky counts it.',
+    description: `Schedule Bluesky posts with Builtiz. Connect with an app password in ${connectSteps('bluesky')}. See each post counted the way Bluesky counts it.`,
   },
   '/networks/mastodon': {
     title: 'Mastodon scheduler for builders',
@@ -73,11 +79,11 @@ export const SITE_SEO = {
   },
   '/networks/linkedin': {
     title: 'LinkedIn scheduler for builders',
-    description: "Schedule posts on your personal LinkedIn profile. See where LinkedIn folds a long post, and connect on LinkedIn's own page in 3 steps.",
+    description: `Schedule posts on your personal LinkedIn profile. See where LinkedIn folds a long post, and connect on LinkedIn's own page in ${connectSteps('linkedin')}.`,
   },
   '/networks/x': {
     title: 'X scheduler for builders',
-    description: "Schedule X posts with Builtiz. It counts a post the way X does, each link as 23 characters. Connect on X's own page in 3 steps.",
+    description: `Schedule X posts with Builtiz. It counts a post the way X does, each link as 23 characters. Connect on X's own page in ${connectSteps('x')}.`,
   },
 } as const satisfies Record<string, PageSeo>;
 

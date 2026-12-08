@@ -5,30 +5,26 @@
  * last 90 days (decided 2 Dec 2026). Until then nothing names it: `/assistants` and its page answer the site's
  * not-found, and Settings keeps "Paste this address into your AI assistant".
  *
- * To show one: test its steps on the real assistant, fix any step the test showed wrong, and set `lastTested` to that day, in UTC (the build counts days in
- * UTC; a day ahead of it hides the assistant until the next build). That one line draws its row, its page, its footer
- * and sitemap lines and its step in Settings. The site is static, so a test that lapses hides it at the next build.
+ * To show one: test its steps on the real assistant, fix any step the test showed wrong, and set `lastTested` to that day, in UTC (days are counted in UTC; a day ahead of it hides
+ * the assistant). That one line draws its row, its page, its footer link and sitemap lines and its step in Settings.
+ * The site's pages and sitemap are rebuilt at least once a day (`revalidate` in app/(site)/layout.tsx and the
+ * sitemap), and Settings reads the list on the server for each visit, so a test that lapses hides it within a day.
  *
  * Each step is the assistant's own: its labels quoted exactly and its commands as its maker writes them, read from its
  * maker's documentation on the day in `source.readOn`. A step is UNTESTED until `lastTested` is set.
  *
- * Settings imports this file, so it holds only what the step needs; a page's other words are in
+ * Only the server reads this file (Settings gets the shown steps from its page), and it holds only what the step needs; a page's other words are in
  * lib/site-assistant-pages.ts.
  */
+
+import { ADDRESS, type AssistantStep, type PickerChoice } from './assistant-step';
+
+export { ADDRESS, stepWith, type AssistantStep, type PickerChoice } from './assistant-step';
 
 /** Where an assistant's step comes from: its maker's own page, and the day it was read. */
 export interface StepSource {
   url: string;
   readOn: string;
-}
-
-/**
- * One step a person takes in the assistant. `{address}` stands for Builtiz's address for assistants, filled in where
- * it is shown. `copy` is what the Copy button copies: a command, a few lines of settings, or the address itself.
- */
-export interface AssistantStep {
-  words: string;
-  copy: string | null;
 }
 
 export interface Assistant {
@@ -47,9 +43,6 @@ export interface Assistant {
 
 /** How long a test stays good: past this, the assistant is hidden again until tested again. */
 export const TEST_GOOD_DAYS = 90;
-
-/** What `{address}` stands for in a step. */
-export const ADDRESS = '{address}';
 
 /**
  * The first six, decided 2 Dec 2026, in that order, then the four Chintan added on 8 Dec 2026. Every step was read from
@@ -100,7 +93,9 @@ export const ASSISTANTS: readonly Assistant[] = [
     // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026 (Chintan, 8 Dec: "Grok Build").
     id: 'grok-build',
     name: 'Grok Build',
-    // UNTESTED.
+    // UNTESTED. Re-read 8 Dec 2026: its page names ~/.cursor/mcp.json ("Create ~/.cursor/mcp.json in your home
+    // directory") and "url". UNCONFIRMED (read 8 Dec 2026): that sign-in opens the browser; the page says only OAuth
+    // "with PKCE", and gives a redirect address.
     lastTested: null,
     step: { words: 'In ~/.cursor/mcp.json, the file that lists your servers for Grok Build, add builtiz to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
     steps: [{ words: 'Grok Build opens Builtiz to sign in. Sign in, choose what Grok Build may do, and press Allow.', copy: null }],
@@ -137,14 +132,18 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'chatgpt',
     name: 'ChatGPT',
-    // UNTESTED. Writing (drafts, scheduling) needs ChatGPT Business, Enterprise or Edu, on the web; Pro reads only.
+    // UNTESTED. Re-read 8 Dec 2026: no developer mode is needed ("You don't need to turn on Developer Mode first");
+    // the labels Plugins, "Add custom MCP server", "Connection", "I understand and want to continue" and "Create as a
+    // plugin" are its page's. "Full MCP is only available to Business and Enterprise/Edu users"; "Pro users can
+    // connect custom MCP servers with read/fetch permissions". UNCONFIRMED (read 8 Dec 2026): the label "OAuth" of the
+    // sign-in choice; its steps say only "Configure authentication".
     lastTested: null,
     step: {
-      words: 'In ChatGPT on the web, open Plugins, press "+", then "Add custom MCP server". Name it Builtiz and paste this address as the "Server URL".',
+      words: 'In ChatGPT on the web, open Plugins, press "+", then "Add custom MCP server". Name it Builtiz, and under "Connection" paste this address.',
       copy: ADDRESS,
     },
     steps: [
-      { words: 'Choose "OAuth" to sign in, tick "I understand and want to continue", and press "Create as a plugin".', copy: null },
+      { words: 'For sign-in, choose "OAuth". Tick "I understand and want to continue", and press "Create as a plugin".', copy: null },
       { words: 'ChatGPT opens Builtiz. Sign in, choose what ChatGPT may do, and press Allow.', copy: null },
     ],
     source: { url: 'https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-connectors', readOn: '2026-12-08' },
@@ -153,9 +152,11 @@ export const ASSISTANTS: readonly Assistant[] = [
     // Windsurf's new name ("Devin Desktop is the new name for Windsurf", devin.ai/desktop, 8 Dec 2026).
     id: 'devin-desktop',
     name: 'Devin Desktop',
-    // UNTESTED. Adding a server by its address rests on the Devin page that names "serverUrl"; its Desktop page shows none.
+    // UNTESTED. UNCONFIRMED (read 8 Dec 2026): that a new server shows "Needs authentication"; its page says so of a
+    // server whose sign-in expired. Re-read 8 Dec 2026: its Desktop page names ~/.config/devin/mcp_config.json for the user's servers, and
+    // its CLI page, which the Desktop page points to for the format, adds a remote server by "url" (not "serverUrl").
     lastTested: null,
-    step: { words: 'In ~/.config/devin/mcp_config.json, the file that lists your servers for Devin Desktop, add builtiz to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "serverUrl": "${ADDRESS}" } } }` },
+    step: { words: 'In ~/.config/devin/mcp_config.json, the file that lists your servers for Devin Desktop, add builtiz to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
     steps: [
       { words: 'In the Agents window, open Customize, then "MCPs". Builtiz shows "Needs authentication": press "Authenticate".', copy: null },
       { words: 'Builtiz opens. Sign in, choose what Devin Desktop may do, and press Allow.', copy: null },
@@ -199,10 +200,11 @@ export function isShown(assistant: Pick<Assistant, 'lastTested'>, day: Date): bo
   const tested = Date.parse(`${assistant.lastTested}T00:00:00Z`);
   // A day that does not exist (2026-02-31) is refused, not read as another day.
   if (Number.isNaN(tested) || new Date(tested).toISOString().slice(0, 10) !== assistant.lastTested) return false;
-  // Whole days, by the calendar in UTC: a test on 8 Dec still counts on 8 Mar, the 90th day after.
+  // Whole days, by the calendar in UTC.
   const today = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
   const age = (today - tested) / DAY_MS;
-  return age >= 0 && age <= TEST_GOOD_DAYS;
+  // Day 0 is the test day, so `< 90` keeps it for 90 days: tested 8 Dec, shown through 7 Mar.
+  return age >= 0 && age < TEST_GOOD_DAYS;
 }
 
 /** The assistants shown on `day`. */
@@ -221,18 +223,14 @@ export function assistantHref(assistant: Pick<Assistant, 'id'>): string {
   return `${ASSISTANTS_HREF}/${assistant.id}`;
 }
 
-/** A step with Builtiz's address filled in. */
-export function stepWith(step: AssistantStep, address: string): { words: string; copy: string | null } {
-  return { words: step.words, copy: step.copy === null ? null : step.copy.split(ADDRESS).join(address) };
-}
-
 /**
  * What Settings offers under "Which assistant do you use?" (Register 7 Dec 6): the assistants shown on `day`, each
- * with its steps and the address filled in, the first one with Copy. Empty while none is tested, and then Settings asks nothing and keeps
- * "Paste this address into your AI assistant". An untested assistant's step is never returned.
+ * with its one step with Copy and the rest under "More steps". Read on the server, by the server's clock in UTC, so
+ * the browser gets only these, with `{address}` left for it to fill. Empty while none is tested, and then Settings
+ * asks nothing and keeps "Paste this address into your AI assistant". An untested assistant's step is never returned.
  */
-export function pickerChoices(address: string, day: Date, all: readonly Assistant[] = ASSISTANTS): { id: string; name: string; steps: { words: string; copy: string | null }[] }[] {
-  return shownAssistants(day, all).map((one) => ({ id: one.id, name: one.name, steps: [one.step, ...one.steps].map((step) => stepWith(step, address)) }));
+export function pickerChoices(day: Date, all: readonly Assistant[] = ASSISTANTS): PickerChoice[] {
+  return shownAssistants(day, all).map((one) => ({ id: one.id, name: one.name, step: one.step, more: one.steps }));
 }
 
 /**

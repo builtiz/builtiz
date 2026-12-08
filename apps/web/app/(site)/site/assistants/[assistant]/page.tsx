@@ -86,7 +86,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
               </span>
               <div className="min-w-0">
                 <p className={`${LEAD} text-foreground`}>{step.words}</p>
-                {step.copy ? <CopyText text={step.copy} label={`Copy step ${index + 1}`} /> : null}
+                {step.copy ? <CopyText text={step.copy} what={`step ${index + 1}`} /> : null}
               </div>
             </li>
           ))}

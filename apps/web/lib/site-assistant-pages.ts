@@ -68,7 +68,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: 'In Claude Code, type /mcp, choose builtiz, and press "Clear authentication". To remove it too, run claude mcp remove builtiz.',
     faq: [
       { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code reads what it already reads in your project. Builtiz gets only the draft it writes, never your code.' },
-      { q: 'Can it schedule without me?', a: 'No. It asks you in the terminal first, and schedules only after your yes. You can undo it in Builtiz before it posts.' },
+      { q: 'Can it schedule without me?', a: 'No. It schedules only after your yes in the terminal. You can undo it in Builtiz before it posts.' },
       { q: 'What if the browser does not open?', a: 'Type /mcp again and choose builtiz. Claude Code shows the sign-in link to open yourself.' },
       { q: 'Does it work in every project?', a: 'It works where you added Builtiz. Add it once more in a project that has its own list.' },
     ],
@@ -106,7 +106,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: 'Remove the builtiz lines from ~/.cursor/mcp.json.',
     faq: [
       { q: 'Should I add it for one project or all of them?', a: 'Add it in your home folder to have it everywhere, or in one project to keep it there.' },
-      { q: 'Does it work in cloud agents?', a: 'Only from a project file: cloud agents do not read the file in your home folder.' },
+      { q: 'Does it work in cloud agents?', a: 'Not from the file in your home folder. Cloud agents use the servers set up for them in your Grok Build account.' },
       { q: 'I use Cursor. Is this the same?', a: 'Yes. Cursor is now called Grok Build, from the same maker. It still reads ~/.cursor/mcp.json.' },
       { q: 'Will Grok Build post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in its chat.' },
       { q: 'How does it sign in?', a: 'Grok Build opens Builtiz in your browser the first time, where you choose what it may do.' },
@@ -128,7 +128,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Do I need Copilot?', a: 'Yes. Builtiz works with Copilot in VS Code.' },
       { q: 'My organization blocks it. What now?', a: 'Ask whoever runs Copilot for your organization to allow it. Builtiz cannot change that setting.' },
       { q: 'Does it post on its own?', a: 'No. It saves drafts for you to approve, and schedules only after your yes in the chat.' },
-      { q: 'Why does VS Code ask me to sign in?', a: 'Builtiz asks who you are, then you choose what VS Code may do. It happens once.' },
+      { q: 'Why does VS Code ask me to sign in?', a: 'Builtiz needs to know who you are, then you choose what VS Code may do. It happens once.' },
     ],
   },
   antigravity: {
@@ -155,7 +155,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     limits: [
       'Drafting and scheduling need ChatGPT Business, Enterprise or Edu. On Pro, ChatGPT can only read from Builtiz.',
       'You add Builtiz in ChatGPT on the web. Its page says the phone apps cannot add one.',
-      'ChatGPT asks you to confirm before it writes anything, as well as Builtiz.',
+      'ChatGPT may ask you to confirm an action first, depending on its permissions and what the action does.',
     ],
     prompts: [
       'Turn the notes I pasted into a post for LinkedIn, and save it as a draft in Builtiz.',
@@ -166,7 +166,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     faq: [
       { q: 'Which ChatGPT plan do I need?', a: 'Business, Enterprise or Edu, to draft and schedule. Pro can read your Builtiz drafts and posts, but not write.' },
       { q: 'Can I add it on my phone?', a: 'No. Add it in ChatGPT on the web. Its page says the phone apps cannot.' },
-      { q: 'Why does ChatGPT ask me to confirm?', a: 'ChatGPT asks before any action that writes. Builtiz asks again before anything posts.' },
+      { q: 'Why does ChatGPT ask me to confirm?', a: 'ChatGPT asks before some actions, depending on its permissions. Builtiz schedules or posts only after your yes in the chat, and you can undo it before it posts.' },
       { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. A listing in ChatGPT\'s directory comes later.' },
     ],
   },
@@ -198,7 +198,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     prompts: [
       'Draft a post from the last five commits, for Bluesky.',
       'Read CHANGELOG.md and save a draft for the newest release.',
-      'Which of my posts failed this week, and why?',
+      'Which of my posts failed this week?',
     ],
     disconnect: 'Remove builtiz from "mcpServers" in your Gemini CLI settings.json.',
     faq: [
@@ -222,7 +222,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: 'In Zed, open Settings, then AI, then MCP Servers, and remove Builtiz.',
     faq: [
       { q: 'Can I add it in settings.json instead?', a: 'Yes. Add builtiz under "context_servers" with its address as "url".' },
-      { q: 'Why does Zed ask me to sign in?', a: 'Builtiz asks who you are, then you choose what Zed may do. It happens once.' },
+      { q: 'Why does Zed ask me to sign in?', a: 'Builtiz needs to know who you are, then you choose what Zed may do. It happens once.' },
       { q: 'Does it post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in the chat.' },
       { q: 'What can it see in Builtiz?', a: 'Your drafts, your posts and your social accounts in Builtiz, while it is connected.' },
     ],

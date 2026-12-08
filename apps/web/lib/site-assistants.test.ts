@@ -17,7 +17,7 @@ describe('which assistants are shown', () => {
   it('names no UNTESTED assistant anywhere: no address, no sitemap line, no step in Settings', () => {
     const untested = ASSISTANTS.filter((assistant) => assistant.lastTested === null);
     const sitemap = sitemapXml('https://builtiz.com');
-    const choices = pickerChoices('https://app.builtiz.com/mcp', new Date()).map((choice) => choice.id);
+    const choices = pickerChoices(new Date()).map((choice) => choice.id);
     for (const assistant of untested) {
       expect(shownAssistants().map((one) => one.id), assistant.id).not.toContain(assistant.id);
       expect(sitemap, assistant.id).not.toContain(assistantHref(assistant));
@@ -27,10 +27,13 @@ describe('which assistants are shown', () => {
     expect(sitemap.includes('<loc>https://builtiz.com/assistants</loc>')).toBe(shownAssistants().length > 0);
   });
 
-  it('shows an assistant from one line, its test day, for 90 days counted by the calendar', () => {
+  it('shows an assistant from one line, its test day, for 90 days counted by the calendar in UTC', () => {
     expect(TEST_GOOD_DAYS).toBe(90);
     expect(isShown(tested('2026-12-08'), day('2026-12-08'))).toBe(true);
-    expect(isShown(tested('2026-12-08'), day('2027-03-08'))).toBe(true);
+    // Day 0 is the test day: 8 Dec to 7 Mar is 90 days, and 8 Mar, the 90th day after, is past it.
+    expect(isShown(tested('2026-12-08'), day('2027-03-07'))).toBe(true);
+    expect(isShown(tested('2026-12-08'), new Date('2027-03-07T23:59:59Z'))).toBe(true);
+    expect(isShown(tested('2026-12-08'), new Date('2027-03-08T00:00:00Z'))).toBe(false);
     expect(isShown(tested('2026-12-08'), day('2027-03-09'))).toBe(false);
     expect(isShown(tested('2026-12-08'), day('2026-12-07'))).toBe(false);
     expect(isShown(tested(null), day('2026-12-08'))).toBe(false);
@@ -49,11 +52,21 @@ describe('which assistants are shown', () => {
 describe('the step in Settings', () => {
   it('never offers an untested assistant\'s step: Settings keeps the address to paste', () => {
     const all = [tested('2026-12-08'), { ...ASSISTANTS[0]!, lastTested: null }];
-    const choices = pickerChoices('https://app.builtiz.com/mcp', day('2026-12-08'), all);
+    const choices = pickerChoices(day('2026-12-08'), all);
     expect(choices.map((choice) => choice.id)).toEqual(['claude-code']);
-    expect(choices[0]!.steps[0]!.copy).toBe('claude mcp add --transport http builtiz https://app.builtiz.com/mcp');
-    expect(choices[0]!.steps).toHaveLength(1 + one.steps.length);
-    expect(pickerChoices('https://app.builtiz.com/mcp', day('2027-06-01'), all)).toEqual([]);
+    // One step with Copy (Register 7 Dec 6), the rest under "More steps".
+    expect(stepWith(choices[0]!.step, 'https://app.builtiz.com/mcp').copy).toBe('claude mcp add --transport http builtiz https://app.builtiz.com/mcp');
+    expect(choices[0]!.more).toEqual(one.steps);
+    expect(pickerChoices(day('2027-06-01'), all)).toEqual([]);
+  });
+
+  it('keeps the list of assistants out of the app\'s code: Settings gets the shown ones from its server page', () => {
+    const settings = readFileSync(join(__dirname, '..', 'components/settings-assistants.tsx'), 'utf8');
+    const page = readFileSync(join(__dirname, '..', 'app/(app)/settings/page.tsx'), 'utf8');
+    expect(settings).not.toMatch(/site-assistant/);
+    expect(settings).not.toMatch(/new Date\(\)\)/);
+    expect(page).not.toMatch(/^'use client'/m);
+    expect(page).toContain('pickerChoices(new Date())');
   });
 
   it('fills Builtiz\'s address into every step that copies it, and leaves no placeholder', () => {
@@ -85,6 +98,24 @@ describe('what every assistant needs before it can be shown', () => {
       expect(capture?.assistant, assistant.id).toBe(assistant.name);
       expect(capture?.alt, assistant.id).toContain(`From ${assistant.name}`);
       expect(pictures, assistant.id).toContain(`'${assistant.id}':`);
+    }
+  });
+
+  it('promises only what Builtiz does: it relies on the yes in the chat and never asks again itself', () => {
+    // Builtiz has no second question before a post: the yes in the chat is the one it needs, plus Undo (PRODUCT.md).
+    for (const assistant of ASSISTANTS) {
+      const page = ASSISTANT_PAGES[assistant.id]!;
+      const text = [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
+      expect(text, assistant.id).not.toMatch(/Builtiz asks/i);
+      expect(text, assistant.id).not.toMatch(/as well as Builtiz/i);
+      // Builtiz keeps no reason for a failed post that an assistant can read.
+      expect(page.prompts.join(' '), assistant.id).not.toMatch(/\bwhy\b/i);
+    }
+  });
+
+  it('keeps every assistant picture out of public/, so none has an address before its page is shown', () => {
+    for (const capture of captureList.captures.filter((one) => one.id.startsWith('approvals-'))) {
+      expect(capture.file, capture.id).not.toMatch(/\/public\//);
     }
   });
 
