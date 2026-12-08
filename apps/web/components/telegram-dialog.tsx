@@ -31,6 +31,7 @@ import {
   TELEGRAM_WORDS as W,
   telegramFieldOf,
   telegramProblemWords,
+  typesAfterFind,
   type TelegramProblem,
   type TelegramStep,
 } from '../lib/telegram-connect';
@@ -140,8 +141,8 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
       setWaiting(null);
       setChats(found);
       setChosenId(firstChoice(found));
-      // None found: the person types the @name instead.
-      if (found.length === 0) setTyping(true);
+      // None found: the person types the @name instead. Found some: the list shows, even if they were typing.
+      setTyping(typesAfterFind(found.length));
       requestAnimationFrame(() => (found.length === 0 ? chatField.current : listRef.current?.querySelector<HTMLInputElement>('input:checked, input'))?.focus());
     } catch (failure) {
       if (!open.current || mine !== turn.current) return;

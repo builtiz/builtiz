@@ -13,7 +13,9 @@ import {
   opensTyping,
   readChat,
   telegramFieldOf,
+  TELEGRAM_WORDS,
   telegramProblemWords,
+  typesAfterFind,
   type TelegramProblem,
 } from './telegram-connect';
 
@@ -115,6 +117,18 @@ describe('a listed chat', () => {
   it('says its @name or Private, and channel or group', () => {
     expect(chatLine(pub)).toBe('@paperkite_news · Channel');
     expect(chatLine(priv)).toBe('Private · Group');
+  });
+
+  it('opens on the list after a Find that found some, even when the person was typing before, and on typing after none', () => {
+    expect(typesAfterFind(1)).toBe(false);
+    expect(typesAfterFind(3)).toBe(false);
+    expect(typesAfterFind(0)).toBe(true);
+  });
+
+  it("says a private channel's number works, as the reader takes it", () => {
+    expect(TELEGRAM_WORDS.chatHint).toContain('-100');
+    expect(readChat('-1001234567890')).toEqual({ ok: true, chat: '-1001234567890' });
+    expect(TELEGRAM_WORDS.noneFoundNext).toContain('Post a message in your channel, or add the bot again');
   });
 
   it('is chosen for the person only when it is the one found', () => {

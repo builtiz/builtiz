@@ -66,6 +66,10 @@ export interface TelegramStandIn {
   remove(bot: TelegramStandInBot, chat: TelegramStandInChat): void;
   /** A message in a chat the bot is in, as an update of another kind (`message`), so a busy group fills the bot's updates. */
   addMessageUpdate(bot: TelegramStandInBot, chat: TelegramStandInChat, text: string): void;
+  /** A post in a channel, as the update (`channel_post`) Telegram sends the channel's admin bots. */
+  addChannelPost(bot: TelegramStandInBot, chat: TelegramStandInChat, text: string): void;
+  /** Telegram keeps updates 24 hours: takes away every update the bot has, as a day passing would. */
+  forgetUpdates(bot: TelegramStandInBot): void;
   /**
    * A group becomes a supergroup with a new id: the old id answers 400 with `migrate_to_chat_id`. The bot keeps its
    * place unless `keepBot` is false. Answers the new supergroup.
@@ -111,7 +115,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
   const bots = new Map<string, TelegramStandInBot>();
   const chats = new Map<number, TelegramStandInChat>();
   const admins = new Map<string, { canPost: boolean; member?: boolean }>();
-  const updates = new Map<number, Array<{ update_id: number; my_chat_member?: unknown; message?: unknown }>>();
+  const updates = new Map<number, Array<{ update_id: number; my_chat_member?: unknown; message?: unknown; channel_post?: unknown }>>();
   const allowed = new Map<number, string[]>();
   /** Old group id → its supergroup's id. */
   const migrated = new Map<number, number>();
@@ -158,6 +162,16 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
       const list = updates.get(bot.id) ?? [];
       list.push({ update_id: nextUpdate, message: { message_id: nextUpdate, chat: chatJson(chat), date: Math.floor(Date.now() / 1000), text } });
       updates.set(bot.id, list);
+    },
+    addChannelPost(bot, chat, text) {
+      if (chat.type !== 'channel') throw new Error('only a channel has channel posts');
+      nextUpdate += 1;
+      const list = updates.get(bot.id) ?? [];
+      list.push({ update_id: nextUpdate, channel_post: { message_id: nextUpdate, sender_chat: chatJson(chat), chat: chatJson(chat), date: Math.floor(Date.now() / 1000), text } });
+      updates.set(bot.id, list);
+    },
+    forgetUpdates(bot) {
+      updates.delete(bot.id);
     },
     upgrade(chat, opts = {}) {
       if (chat.type !== 'group') throw new Error('only a group becomes a supergroup');

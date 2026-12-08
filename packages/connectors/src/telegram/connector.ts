@@ -256,7 +256,11 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
 
     /**
      * The channels and groups the bot was made a member or admin of lately, newest first, read from up to 100 of its
-     * pending updates (kept 24 hours) without an offset, so none is marked as read. Telegram answers the oldest first
+     * pending updates (kept 24 hours) without an offset, so none is marked as read. A channel is also listed from a
+     * post in it (`channel_post`, `edited_channel_post`), which a bot receives only as the channel's admin: a bot
+     * added more than a day ago is found once someone posts there. Connect checks the bot's rights either way. A
+     * `my_chat_member` change for a chat decides it over any post, the last one winning, so a bot that was removed
+     * stays unlisted. Telegram answers the oldest first
      * ("updates starting with the earliest unconfirmed update are returned"), so a bot with many pending updates, in a
      * busy group, may not list a chat it joined later. Not documented, to confirm in the live check: that another app
      * long-polling the same bot has its read cut short. Either way
@@ -281,13 +285,37 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
       const body = read(answer);
       if (answer.status !== 200 || body.ok !== true || !Array.isArray(body.result)) throw new ConnectRefused('network_unreachable', detail(answer));
       const chats = new Map<string, FoundChat | null>();
-      for (const update of body.result as Array<{ my_chat_member?: { chat?: Record<string, unknown>; new_chat_member?: { status?: unknown; can_send_messages?: unknown } } }>) {
+      /** Chats a `my_chat_member` change named: only those changes decide them. */
+      const decided = new Set<string>();
+      const listed = (chat: Record<string, unknown>, type: string): FoundChat => {
+        const id = String(chat.id);
+        const title = typeof chat.title === 'string' ? Array.from(chat.title.trim()).slice(0, 100).join('') : '';
+        const username = typeof chat.username === 'string' && USERNAME.test(chat.username) ? chat.username : null;
+        return { id, title: title || id, username, kind: type === 'channel' ? 'channel' : 'group' };
+      };
+      type Update = {
+        my_chat_member?: { chat?: Record<string, unknown>; new_chat_member?: { status?: unknown; can_send_messages?: unknown } };
+        channel_post?: { chat?: Record<string, unknown> };
+        edited_channel_post?: { chat?: Record<string, unknown> };
+      };
+      for (const update of body.result as Update[]) {
         const change = update.my_chat_member;
-        const chat = change?.chat;
+        if (!change) {
+          // A post in a channel: the bot is its admin. Listed unless a change for that chat was read.
+          const chat = (update.channel_post ?? update.edited_channel_post)?.chat;
+          if (!chat || typeof chat.id !== 'number' || chat.type !== 'channel') continue;
+          const id = String(chat.id);
+          if (decided.has(id)) continue;
+          chats.delete(id);
+          chats.set(id, listed(chat, 'channel'));
+          continue;
+        }
+        const chat = change.chat;
         if (!chat || typeof chat.id !== 'number') continue;
         const type = String(chat.type);
         if (type !== 'channel' && type !== 'supergroup' && type !== 'group') continue;
         const id = String(chat.id);
+        decided.add(id);
         chats.delete(id);
         const status = String(change.new_chat_member?.status ?? '');
         // The last change wins: a bot added and then removed is not listed. A restricted bot is listed if it may send.
@@ -295,9 +323,7 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
           chats.set(id, null);
           continue;
         }
-        const title = typeof chat.title === 'string' ? Array.from(chat.title.trim()).slice(0, 100).join('') : '';
-        const username = typeof chat.username === 'string' && USERNAME.test(chat.username) ? chat.username : null;
-        chats.set(id, { id, title: title || id, username, kind: type === 'channel' ? 'channel' : 'group' });
+        chats.set(id, listed(chat, type));
       }
       return [...chats.values()].filter((chat): chat is FoundChat => chat !== null).reverse();
     },

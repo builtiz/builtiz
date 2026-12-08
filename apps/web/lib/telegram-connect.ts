@@ -39,11 +39,11 @@ export const TELEGRAM_WORDS = {
   chatsLabel: 'Channel or group',
   chatLabel: 'Channel or group',
   chatExample: '@my_channel',
-  chatHint: 'Its @name, or its t.me address.',
+  chatHint: "Its @name or t.me address. A private channel's number starts with -100: in Telegram Web, open the channel and copy the end of its address. If the 100 is missing, put it after the minus.",
   typeInstead: 'Type its @name instead',
   chooseInstead: 'Choose from the list',
-  noneFound: 'Builtiz found no channel or group for this bot. Telegram lists only the ones it joined in the last day.',
-  noneFoundNext: 'Add the bot again, or type the @name below.',
+  noneFound: 'Builtiz found no channel or group for this bot. Telegram shows only what happened in the last day.',
+  noneFoundNext: 'Post a message in your channel, or add the bot again, then press Find my channels. Or type it below.',
   checking: 'Checking with Telegram…',
   connect: 'Connect',
   reconnect: 'Reconnect',
@@ -72,6 +72,15 @@ export function chatLine(chat: Pick<TelegramChat, 'username' | 'kind'>): string 
 /** A listed chat as the API reads it: a public one by its @name, a private one by its id. */
 export function chatToSend(chat: Pick<TelegramChat, 'id' | 'username'>): string {
   return chat.username ? `@${chat.username}` : chat.id;
+}
+
+/**
+ * Whether the form shows the typing box after Find answered: only when it found nothing. A list found opens on the
+ * list, even when the person was typing before (an earlier Find found none, or they chose to type), since choosing is
+ * one press. What they typed is kept for "Type its @name instead".
+ */
+export function typesAfterFind(found: number): boolean {
+  return found === 0;
 }
 
 /** The chat chosen first: the only one found, else none, so the person picks. */
