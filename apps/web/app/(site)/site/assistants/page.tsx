@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { ASSISTANTS_WORDS, shownAssistants } from '@/lib/site-assistants';
+import { ArrowRight } from 'lucide-react';
+import Link from 'next/link';
+import { ASSISTANTS_WORDS, assistantHref, shownAssistants } from '@/lib/site-assistants';
 import { checkedWords } from '@/lib/site-networks';
 import { pageMetadata } from '@/lib/site-seo';
 
@@ -27,12 +29,17 @@ export default function AssistantsPage() {
 
       <ul className="mt-10 flex max-w-[48rem] flex-col divide-y divide-input-edge/30 border-y border-input-edge/30 sm:mt-14">
         {shown.map((assistant) => (
-          <li key={assistant.id} className="flex min-h-16 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-5">
-            <span className="text-step font-bold">{assistant.name}</span>
-            <span className="text-body text-ink-secondary">
-              {'Last tested '}
-              <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
-            </span>
+          <li key={assistant.id}>
+            <Link href={assistantHref(assistant)} className="group flex min-h-16 items-center gap-4 py-5">
+              <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+                <span className="text-step font-bold underline-offset-4 group-hover:underline">{assistant.name}</span>
+                <span className="text-body text-ink-secondary">
+                  {'Last tested '}
+                  <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
+                </span>
+              </span>
+              <ArrowRight aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
+            </Link>
           </li>
         ))}
       </ul>

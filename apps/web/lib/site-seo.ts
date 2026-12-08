@@ -108,7 +108,22 @@ export const LINK_PREVIEW = {
  * addresses are relative: the site's layout sets `metadataBase` to the site's own host, never the inner `/site`.
  */
 export function pageMetadata(path: SitePath): Metadata {
-  const seo: PageSeo = SITE_SEO[path];
+  return metadataOf(path, SITE_SEO[path]);
+}
+
+/**
+ * The search fields of an assistant's own page, made from its name, so showing an assistant is one line in
+ * lib/site-assistants.ts. A test holds every assistant's to the same limits as the pages above.
+ */
+export function assistantSeo(name: string): PageSeo {
+  return {
+    title: `Builtiz in ${name}: draft and schedule posts`,
+    description: `Connect Builtiz to ${name} and draft posts about what you ship. Builtiz posts only after your yes in the chat.`,
+  };
+}
+
+/** The metadata of any page from its address and search fields. */
+export function metadataOf(path: string, seo: PageSeo): Metadata {
   const title = fullTitle(seo);
   return {
     title: seo.whole ? { absolute: seo.title } : seo.title,
