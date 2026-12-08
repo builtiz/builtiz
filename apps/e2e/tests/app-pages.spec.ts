@@ -133,6 +133,31 @@ test('the public pages show one orange button in view while a visitor moves betw
   await page.getByRole('contentinfo').getByRole('link', { name: 'All networks', exact: true }).click();
   await expect(page).toHaveURL(/\/networks$/);
   await expect.poll(() => orangeInView(page)).toBe(1);
+  // From a page with no main button, the bar's own link leads to the home page's form, in view on arrival: sampled on
+  // every frame from the press, there is never a moment with two orange buttons (the bar quiet from the first frame).
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy policy' }).click();
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect.poll(() => orangeInView(page)).toBe(1);
+  await page.evaluate(() => {
+    const orange = 'rgb(255, 79, 0)';
+    const most = { value: 0 };
+    (window as unknown as { mostOrange: typeof most }).mostOrange = most;
+    const end = performance.now() + 2000;
+    const sample = () => {
+      const now = [...document.querySelectorAll<HTMLElement>('body *')].filter((element) => {
+        if (getComputedStyle(element).backgroundColor !== orange || !element.checkVisibility()) return false;
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < window.innerHeight;
+      }).length;
+      most.value = Math.max(most.value, now);
+      if (performance.now() < end) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await launch.click();
+  await expect(page.locator('[data-main]')).toBeInViewport();
+  await page.waitForTimeout(2100);
+  expect(await page.evaluate(() => (window as unknown as { mostOrange: { value: number } }).mostOrange.value)).toBe(1);
   await page.getByRole('link', { name: 'Builtiz, home' }).click();
   await expect(page).toHaveURL(new RegExp(`${E2E.siteUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
   await page.locator('[data-main]').scrollIntoViewIfNeeded();

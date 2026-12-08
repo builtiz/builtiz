@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from '@/lib/utils';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type MouseEvent } from 'react';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
@@ -11,7 +12,8 @@ import { EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID } from './early-access-form';
  * The bar's "Email me at launch": it leads to the page's form and puts the cursor in its field. One orange button in
  * view (docs/design-system.md, "Public pages"): it is orange while no other main button (`data-main`) is in view, and
  * quiet (`outline`) while one is, with its width kept and a 150 ms colour change. It looks again on each page a visitor
- * opens, since the bar stays. Without its code it is a plain link to the form.
+ * opens, since the bar stays. From another page it moves to the form inside the site, without loading the page again;
+ * without its code it is a plain link to the form.
  */
 export function LaunchButton() {
   const [quiet, setQuiet] = useState(false);
@@ -50,7 +52,7 @@ export function LaunchButton() {
   };
 
   return (
-    <a
+    <Link
       data-slot="button"
       href={`/#${EARLY_ACCESS_ID}`}
       onClick={go}
@@ -61,6 +63,6 @@ export function LaunchButton() {
       )}
     >
       Email me at launch
-    </a>
+    </Link>
   );
 }

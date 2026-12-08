@@ -293,8 +293,8 @@ function keeping(box: DemoBox): readonly string[] {
 export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
   switch (action.type) {
     case 'typed':
-      // Words typed back exactly as held are in the box now: held once is enough, and a link to them would do nothing.
-      return { ...box, text: action.text, kept: box.kept.includes(action.text) ? box.kept.filter((one) => one !== action.text) : box.kept };
+      // Held words stay held while the visitor types: typing may pass through the same words on its way elsewhere.
+      return { ...box, text: action.text };
     case 'moment':
       return { text: action.moment.text, kept: keeping(box), moment: action.moment.id };
     case 'putSampleBack': {
@@ -302,9 +302,11 @@ export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
       return { text: moment.text, kept: keeping(box), moment: moment.id };
     }
     case 'putWordsBack': {
-      const back = box.kept.at(-1);
-      if (back === undefined) return box;
-      const rest = box.kept.slice(0, -1);
+      // A held set that is the box's own text now would change nothing: the newest other one comes back.
+      const at = box.kept.findLastIndex((one) => one !== box.text);
+      if (at === -1) return box;
+      const back = box.kept[at]!;
+      const rest = box.kept.filter((_, index) => index !== at);
       // Words of the visitor's in the box now go to the start, so the next press brings back an older set, not these.
       const held = isOwnText(box.text) && box.text !== back && !rest.includes(box.text) ? [box.text, ...rest] : rest;
       return { ...box, text: back, kept: held };
@@ -317,7 +319,8 @@ export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
  * sample back, or none (the sample as it was).
  */
 export function demoBoxLink(box: DemoBox): 'putWordsBack' | 'putOtherWordsBack' | 'putSampleBack' | null {
-  if (box.kept.length > 0) return isOwnText(box.text) ? 'putOtherWordsBack' : 'putWordsBack';
+  // A held set equal to the box's text is not counted: the link would bring back what is already there.
+  if (box.kept.some((one) => one !== box.text)) return isOwnText(box.text) ? 'putOtherWordsBack' : 'putWordsBack';
   const moment = DEMO_MOMENTS.find((one) => one.id === box.moment);
   return moment && box.text === moment.text ? null : 'putSampleBack';
 }

@@ -75,13 +75,14 @@ describe('brand colours', () => {
   });
 
   it('underlines a link in text at rest, not only on hover (WCAG 1.4.1)', () => {
-    // A class list that colours a link but underlines it only on hover. The base Button and Badge `link` variants are
-    // left out: they draw a button standing alone ("All", "None"), never a link inside a line of text.
+    // Every string that colours a link (`text-link`), wherever it is written: a className, cn(), or a constant such as
+    // sign-in's `quietLink`. The base Button and Badge `link` variants are left out: they draw a button standing alone
+    // ("All", "None"), never a link inside a line of text.
     const found = FOLDERS.flatMap((folder) => files(join(web, folder)))
-      .filter((path) => path.endsWith('.tsx') && !path.includes(`${join('components', 'ui')}`))
-      .flatMap((path) => (readFileSync(path, 'utf8').match(/(?:className=|cn\()["'`][^"'`]*["'`]/g) ?? []).map((classes) => ({ path, classes })))
-      .filter(({ classes }) => /(^|[\s"'`])text-link\b/.test(classes) && /hover:underline\b/.test(classes) && !/(^|[\s"'`])underline([\s"'`]|$)/.test(classes))
-      .map(({ path, classes }) => `${relative(web, path)}: ${classes}`);
+      .filter((path) => /\.tsx?$/.test(path) && !path.includes(join('components', 'ui')) && !path.endsWith('brand-colours.test.ts'))
+      .flatMap((path) => (readFileSync(path, 'utf8').match(/'[^'\n]*'|"[^"\n]*"|`[^`]*`/g) ?? []).map((text) => ({ path, text })))
+      .filter(({ text }) => /(^|[\s'"`])text-link\b/.test(text) && /hover:underline\b/.test(text) && !/(^|[\s'"`])underline([\s'"`]|$)/.test(text))
+      .map(({ path, text }) => `${relative(web, path)}: ${text}`);
     expect(found).toEqual([]);
   });
 

@@ -66,7 +66,7 @@ describe('search fields', () => {
     expect(LINK_PREVIEW.alt).toContain(`For ${networksSentence(live)}.`);
     // The picture is rendered by hand (scripts/brand/README.md): when a network opens or closes, render it again from
     // the template and update the list beside it.
-    const drawn = (JSON.parse(readFileSync(join(__dirname, '..', 'public', 'brand', 'link-preview.json'), 'utf8')) as { networks: string[] }).networks;
+    const drawn = (JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'scripts', 'brand', 'link-preview.json'), 'utf8')) as { networks: string[] }).networks;
     expect(drawn, 'link-preview.png names other networks than the live ones: render it again (scripts/brand/README.md)').toEqual(live);
     const template = readFileSync(join(__dirname, '..', '..', '..', 'scripts', 'brand', 'link-preview.html'), 'utf8');
     expect(template).toContain(`For ${networksSentence(drawn)}.`);

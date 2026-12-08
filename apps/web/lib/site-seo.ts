@@ -99,7 +99,7 @@ export function fullTitle(seo: PageSeo): string {
 
 /**
  * The link preview every public page shows in a link card (scripts/brand/README.md). Its words name the live networks;
- * the picture names the ones listed in public/brand/link-preview.json, and a test fails when the two differ.
+ * the picture names the ones listed in scripts/brand/link-preview.json, and a test fails when the two differ.
  */
 export const LINK_PREVIEW = {
   url: '/brand/link-preview.png',

@@ -301,10 +301,22 @@ describe('demoBox: the visitor\'s own words are never lost', () => {
     expect(typedBack.kept).toEqual([]);
   });
 
-  it('lets go of held words once they are typed back exactly, so no link does nothing', () => {
-    const box = run({ type: 'typed', text: 'Mine' }, { type: 'moment', moment: fix }, { type: 'typed', text: 'Mine' });
-    expect(box).toMatchObject({ text: 'Mine', kept: [] });
-    expect(demoBoxLink(box)).toBe('putSampleBack');
+  it('keeps held words while typing passes through the same words', () => {
+    // Type "Hi", press a chip (Hi is held), empty the box, then type "Hi, all": typing passes through "Hi" on the way.
+    const box = run({ type: 'typed', text: 'Hi' }, { type: 'moment', moment: fix }, { type: 'typed', text: '' }, { type: 'typed', text: 'Hi' }, { type: 'typed', text: 'Hi, all' });
+    expect(box).toMatchObject({ text: 'Hi, all', kept: ['Hi'] });
+    expect(demoBoxLink(box)).toBe('putOtherWordsBack');
+    expect(demoBox(box, { type: 'putWordsBack' })).toMatchObject({ text: 'Hi', kept: ['Hi, all'] });
+  });
+
+  it('never offers a link that would bring back the words already in the box', () => {
+    const same = run({ type: 'typed', text: 'Mine' }, { type: 'moment', moment: fix }, { type: 'typed', text: 'Mine' });
+    expect(same.kept).toEqual(['Mine']);
+    expect(demoBoxLink(same)).toBe('putSampleBack');
+    // With another set held too, the link brings that one, never the one in the box.
+    const two = run({ type: 'typed', text: 'A' }, { type: 'moment', moment: fix }, { type: 'typed', text: 'B' }, { type: 'moment', moment: launch }, { type: 'typed', text: 'B' });
+    expect(two.kept).toEqual(['A', 'B']);
+    expect(demoBox(two, { type: 'putWordsBack' })).toMatchObject({ text: 'A', kept: ['B'] });
   });
 
   it('does nothing on "Put my words back" with nothing held', () => {
