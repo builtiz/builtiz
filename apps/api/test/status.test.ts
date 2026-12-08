@@ -135,7 +135,8 @@ describe('recording runs', () => {
       const later = await handle.pool.query(`select last_run_at from job_runs where name = 'worker'`);
       expect(later.rows[0].last_run_at.getTime()).toBeGreaterThan(first.rows[0].last_run_at.getTime());
     } finally {
-      stop();
+      // Waits for a beat already on its way, so nothing is written after this.
+      await stop();
     }
     const stopped = await handle.pool.query(`select last_run_at from job_runs where name = 'worker'`);
     await new Promise((resolve) => setTimeout(resolve, 200));

@@ -163,7 +163,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     console.log(`[worker] ${signal} received, finishing posts in flight`);
     stopping = true;
-    stopHeartbeat();
+    await stopHeartbeat();
     readyWatch?.stop();
     await queue.stop();
     // An email to the owner about a hold, sent beside its post: finished before the database closes, or its claim is kept and no email ever goes.
