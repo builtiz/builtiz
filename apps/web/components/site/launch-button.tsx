@@ -19,8 +19,12 @@ export function LaunchButton() {
   const pathname = usePathname();
 
   useEffect(() => {
-    setQuiet(false);
     const mains = [...document.querySelectorAll('[data-main]')];
+    // Measured at once, so a page arriving with its main button in view never shows two orange buttons for a moment.
+    setQuiet(mains.some((main) => {
+      const box = main.getBoundingClientRect();
+      return box.width > 0 && box.bottom > 0 && box.top < window.innerHeight;
+    }));
     if (mains.length === 0) return;
     const inView = new Set<Element>();
     const watcher = new IntersectionObserver((entries) => {

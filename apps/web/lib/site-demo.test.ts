@@ -301,6 +301,12 @@ describe('demoBox: the visitor\'s own words are never lost', () => {
     expect(typedBack.kept).toEqual([]);
   });
 
+  it('lets go of held words once they are typed back exactly, so no link does nothing', () => {
+    const box = run({ type: 'typed', text: 'Mine' }, { type: 'moment', moment: fix }, { type: 'typed', text: 'Mine' });
+    expect(box).toMatchObject({ text: 'Mine', kept: [] });
+    expect(demoBoxLink(box)).toBe('putSampleBack');
+  });
+
   it('does nothing on "Put my words back" with nothing held', () => {
     expect(demoBox(DEMO_BOX_START, { type: 'putWordsBack' })).toBe(DEMO_BOX_START);
   });

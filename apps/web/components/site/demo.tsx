@@ -86,20 +86,22 @@ export function Demo({ intro }: { intro: ReactNode }) {
   };
   // "{n} more" opens the list and puts the cursor on its first row; with the list already open it only moves the cursor.
   const openList = () => {
-    if (open) {
-      firstRow.current?.focus();
-      firstRow.current?.scrollIntoView({ block: 'nearest' });
+    if (open && firstRow.current) {
+      firstRow.current.focus();
+      firstRow.current.scrollIntoView({ block: 'nearest' });
       return;
     }
+    // Closed, or open on a search that found nothing: open it with every network, then move to the first.
     focusRow.current = true;
+    setQuery('');
     setOpen(true);
   };
   useEffect(() => {
-    if (open && focusRow.current) {
+    if (open && focusRow.current && firstRow.current) {
       focusRow.current = false;
-      firstRow.current?.focus();
+      firstRow.current.focus();
     }
-  }, [open]);
+  }, [open, query]);
 
   const flow = useCallback(() => {
     const svg = lines.current;

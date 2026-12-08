@@ -293,7 +293,8 @@ function keeping(box: DemoBox): readonly string[] {
 export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
   switch (action.type) {
     case 'typed':
-      return { ...box, text: action.text };
+      // Words typed back exactly as held are in the box now: held once is enough, and a link to them would do nothing.
+      return { ...box, text: action.text, kept: box.kept.includes(action.text) ? box.kept.filter((one) => one !== action.text) : box.kept };
     case 'moment':
       return { text: action.moment.text, kept: keeping(box), moment: action.moment.id };
     case 'putSampleBack': {
