@@ -1,10 +1,10 @@
 # Billing: hand-over
 
-As of 8 Dec 2026. Research and design for the billing slice (the 8 Dec order of work: billing starts now on the payment provider's sandbox, behind a switch that stays off). No product code yet: the build waits for Chintan's answers to `questions.md`.
+As of 8 Dec 2026. Research and design for the billing slice (the 8 Dec order of work: billing starts now on the payment provider's sandbox, behind a switch that stays off). No product code yet: the build waits for the founder's answers to `questions.md`.
 
 - `study.md`: facts only, with sources and dates: Paddle Billing, Dodo Payments (the fallback), and how 12 other products handle pricing, checkout, limits, billing settings, cancel, refunds and emails.
 - `stress-cases.md`: what can go wrong, what the design does, and the test that guards it.
-- `questions.md`: the decisions only Chintan can make, one batch of five.
+- `questions.md`: the decisions only the founder can make, one batch of five.
 - Wireframes: a private design canvas, phone first, sent to the coordinator (three options for `/pricing`, A on desktop, and five app moments).
 - One independent review (8 Dec) found 20 points; section 7 says what was taken.
 
@@ -34,7 +34,7 @@ The provider sends receipts, invoices, refund emails and its legal reminders (`s
 | API routes | `GET /api/plan`, `POST /api/plan/checkout` (makes the provider transaction on the server, with the account id in its custom data; the browser only opens it), `POST /api/plan/change`, `POST /api/plan/cancel`, `DELETE /api/plan/cancel` (keep the plan), `POST /api/plan/portal`, `GET /api/prices?country=XX` (for the site's server), `POST /api/billing/webhook/paddle` (in `OPEN_PATHS`; the provider calls the API's own address, not the web proxy) |
 | Analytics (`docs/architecture.md`, Revenue) | `checkout_started` from `POST /api/plan/checkout`; `subscription_started`, `subscription_changed`, `subscription_canceled`, `payment_refunded` from the webhook job after the `billing_events` insert; `plan_limit_reached` from the check before Schedule. Sent only with `BILLING=live`. The architecture's field `interval` becomes `billing_interval`, one name for one idea; `plan_limit_reached` and the person property `plan` join its Revenue list |
 
-The 25 Nov tables `country_rules` and `country_plan_limits` are not built: since 2 Dec the limits are the same in every country, and the provider holds each country's price. This changes a recorded decision, so the coordinator asks Chintan for a yes (questions.md, "Also").
+The 25 Nov tables `country_rules` and `country_plan_limits` are not built: since 2 Dec the limits are the same in every country, and the provider holds each country's price. This changes a recorded decision, so the coordinator asks the founder for a yes (questions.md, "Also").
 
 ## 3. The provider interface
 
@@ -54,7 +54,7 @@ Normalised so the rest of Builtiz never sees a provider's words. Events are `pro
 
 **No new npm dependency.** The signature check is about 20 lines with `node:crypto`; the API is a few `fetch` calls. Paddle says to load Paddle.js from its CDN; it loads only on the app's checkout sheet and on `app.builtiz.com/pay`.
 
-## 4. Decisions taken as Claude's calls (Chintan can change any)
+## 4. Decisions taken as Claude's calls (the founder can change any)
 
 - **The founding discount:** two provider discounts (12 monthly periods; 1 yearly period). "First 200" is counted by Builtiz (`subscriptions.founding`), and the API stops offering the discount at 200 or at 90 days after launch; the pricing page reads that from the API at render time, not from a build constant. A founding member who moves monthly to yearly in year one keeps the discount for the rest of the year (`founding_ends_at`); Builder to Pro keeps it; a refund and a new subscription does not get it again.
 - **Tax shown:** prices exclusive of tax, with "Plus tax where it applies." on every card (the 25 Nov row), and the checkout's total says the tax.
@@ -75,11 +75,11 @@ Each against `dev`, behind `BILLING=off`, with tests against a provider stand-in
 | 3 | Provider and webhooks | `subscriptions`, `billing_events`, the migration; `BillingProvider` and the Paddle adapter; the webhook route and its job; signature, repeat, order, refund and unknown-price tests; the stand-in; the revenue events | 2 days |
 | 4 | Checkout and Settings › Plan | The checkout sheet and `/pay`, the slow-webhook read, change, yearly, cancel and keep, the portal link | 2.5 days |
 | 5 | Payment failed and plan ended | Builtiz's notices and emails, the `past_due` rule (question 4), and cancelling at the provider in `delete-account` | 1 day |
-| 6 | Go live | Live prices, discounts, webhook destination and domain approval checked; `BILLING=live`, `FEATURES.billing` true; offers in `/pricing`'s structured data; the analytics on; Retain's behaviour with `pwCustomer: {}` checked on live; existing accounts with X accounts or extra social accounts at go-live (each starts on Free with its X posts on hold, or on a grace the coordinator agrees with Chintan) | 1 day |
+| 6 | Go live | Live prices, discounts, webhook destination and domain approval checked; `BILLING=live`, `FEATURES.billing` true; offers in `/pricing`'s structured data; the analytics on; Retain's behaviour with `pwCustomer: {}` checked on live; existing accounts with X accounts or extra social accounts at go-live (each starts on Free with its X posts on hold, or on a grace the coordinator agrees with the founder) | 1 day |
 
 About 10 days, plus review rounds. Pull request 6 waits on the launch gates.
 
-## 6. Connected pieces (for Chintan to approve)
+## 6. Connected pieces (for the founder to approve)
 
 1. **builtiz.com/pricing** (new page) and the bar's and footer's "Pricing" link.
 2. **The home page:** its button stays "Email me at launch" until sign-ups open; a question on price joins its questions.
@@ -89,7 +89,7 @@ About 10 days, plus review rounds. Pull request 6 waits on the launch gates.
 6. **Emails:** the provider's receipts, invoices, refunds and reminders; Builtiz's "Your payment didn't go through" and "Your plan ended".
 7. **Analytics:** the revenue events and the Revenue dashboard; the field rename to `billing_interval`.
 8. **Search:** the sitemap, the footer, offers on `/pricing`.
-9. **Hosting:** the provider's sandbox keys, `BILLING=sandbox` and `BILLING_ACCOUNTS` on Render, the client token on Vercel, the webhook destination at the API's own address, the default payment link (Chintan's hands).
+9. **Hosting:** the provider's sandbox keys, `BILLING=sandbox` and `BILLING_ACCOUNTS` on Render, the client token on Vercel, the webhook destination at the API's own address, the default payment link (the founder's hands).
 10. **Self-host guide:** `BILLING=off` means no plans and no limits.
 11. **The MCP server:** an assistant's schedule answers name a plan limit the same way the app does.
 12. **Account deletion:** the `delete-account` command cancels the plan first.
@@ -100,7 +100,7 @@ Taken: the domain-review deadlock (question 2 now covers it, and the pricing pag
 
 Changed from the review: the month for counting stays UTC, as X's caps decided on 28 Nov; question 4 asks only about `past_due`. The country tables move to a yes for the coordinator to collect, not a question slot.
 
-## 8. Chintan's hands
+## 8. The founder's hands
 
 - The launch gates (detail with the coordinator).
 - The sandbox: client token, API key, webhook destination and secret, the default payment link `https://app.builtiz.com/pay`, four prices (Builder and Pro, monthly and yearly) with country overrides, two founding-member discounts. A Claude.ai prompt comes with pull request 3.

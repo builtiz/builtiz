@@ -323,7 +323,7 @@ The permission screen an assistant opens to connect, and Settings > AI assistant
 
 The MCP tools' titles and descriptions are read by the assistant and shown by some hosts, so they follow these rules too; `pnpm check:copy` reads `assistant-tools.ts`, `approvals.ts`, `draft-input.ts` and `mcp-server.ts`. A Mastodon server is "a Mastodon address, or only its end" there, as on screen.
 
-The promise in the first limit is Chintan's 4 Dec decision (the yes typed in the chat counts). "goes out" is a refused word, so it ends "before it posts"; it is said the same on the permission screen, in the terms and in the MCP server's instructions.
+The promise in the first limit is the founder's 4 Dec decision (the yes typed in the chat counts). "goes out" is a refused word, so it ends "before it posts"; it is said the same on the permission screen, in the terms and in the MCP server's instructions.
 
 ### Posting from the chat (4 Dec 2026, pull request 3)
 

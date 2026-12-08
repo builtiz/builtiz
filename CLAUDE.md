@@ -1,11 +1,11 @@
 # Builtiz
 
-Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon and X live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Chintan is the solo founder and the first user. This repo holds the product code. The working log and decisions live in `builtiz/ops` and the claude.ai Project "Social Message Scheduling".
+Builtiz helps solo builders market what they ship: a post is written once, shaped for each network, and published on schedule (Bluesky, LinkedIn, Mastodon and X live; Threads next; AI assistants that draft and schedule after the person's yes, then AI drafting in the builder's voice). Builtiz has one founder, who is also its first user. This repo holds the product code. The working log and decisions live in `builtiz/ops` and the claude.ai Project "Social Message Scheduling".
 
 ## Every session
 
 1. **Start:** fetch `dev` and list the open pull requests (`gh pr list`). Read "Now" and "Next" in `docs/PROGRESS.md`, and the sections of `docs/architecture.md` for the area you touch (its contents list says where).
-2. **Decisions:** the Decision Register is the authority and wins every conflict: https://claude.ai/artifact/USS5XXCi3AwN7accdjqx7Y. Entry point: the Hub, https://claude.ai/artifact/CzyFwywqDkeT2n8EiXmeJQ. If you cannot open them, work from `docs/PROGRESS.md` and ask Chintan for any decision it does not record.
+2. **Decisions:** the Decision Register is the authority and wins every conflict: https://claude.ai/artifact/USS5XXCi3AwN7accdjqx7Y. Entry point: the Hub, https://claude.ai/artifact/CzyFwywqDkeT2n8EiXmeJQ. If you cannot open them, work from `docs/PROGRESS.md` and ask the founder for any decision it does not record.
 3. **End:** update `docs/PROGRESS.md` with what changed and what comes next. When code changes something `docs/architecture.md` states, fix it in the same commit.
 4. **One session per phase:** a slice runs as four sessions (research, build, reviews, wrap-up), each handed over through a note. How, in `docs/slice-recipe.md`.
 5. **Token log (until 1 Dec 2026):** before a session closes, run `node scripts/session-tokens.mjs` and add its row to the Token Log. How, in `docs/slice-recipe.md`.
@@ -37,7 +37,7 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 - `pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm test` (tests need `DATABASE_URL`; the web app's tests, which it also runs, need no database).
 - **Tests empty the tables they use.** Never run them on a database someone is trying the app on: give tests their own database, and the running app another.
-- `pnpm check:copy` checks the words people see against `docs/ui-copy.md`: text in screens, API refusals, and sentences in `apps/web/lib` and in the API's emails and controllers.
+- `pnpm check:copy` checks the words people see against `docs/ui-copy.md`: text in screens, API refusals, and sentences in `apps/web/lib` and in the API's emails and controllers. It also fails on the founder's name in any tracked file.
 - `pnpm db:generate` after changing `packages/db/src/schema.ts`, and commit the generated migration; `pnpm db:migrate` applies migrations (needs a build first).
 - `pnpm db:studio` opens a viewer for the tables of the database `DATABASE_URL` names. If its port is taken, run `pnpm --filter @builtiz/db exec drizzle-kit studio --port <another>`.
 
@@ -52,9 +52,9 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 - **One product, one look:** every screen is built from the shared components and tokens in `docs/design-system.md`. The menu holds places, never a person's content.
 - **One word per idea, in code too.** A thing has one name in the database, the API, the code and the docs; check the names in use before adding one. "Version" means a network's wording as people see it, never an earlier save: the save counter is `revision`, and a draft's words are in `draft_texts`.
 - **Plain words for users:** UI and email text, and API and MCP answers, follow `docs/ui-copy.md`. Never show internal terms, error codes or a network's raw error text.
-- **A slice follows `docs/slice-recipe.md`, in its order:** design for the person, not the slice (everything people expect, fewest clicks); check a screen the way a person uses it and read its words on the screen; run the reviews and the copy pass unasked and judge each finding; show Chintan a screen only once its reviews are quiet (a public page's wireframes and previews come earlier, `docs/site-guide.md`); measure speed, never assume it.
+- **A slice follows `docs/slice-recipe.md`, in its order:** design for the person, not the slice (everything people expect, fewest clicks); check a screen the way a person uses it and read its words on the screen; run the reviews and the copy pass unasked and judge each finding; show the founder a screen only once its reviews are quiet (a public page's wireframes and previews come earlier, `docs/site-guide.md`); measure speed, never assume it.
 - **Postiz** is a source of ideas and behaviour. All code here is written fresh. Never copy its code.
-- **Connected pieces:** before building a feature, list what else it touches (landing page, public docs, self-host guide, MCP server, a listing), and bring the list to Chintan to approve. Build nothing connected until approved. If there are none, say "no connected pieces".
+- **Connected pieces:** before building a feature, list what else it touches (landing page, public docs, self-host guide, MCP server, a listing), and bring the list to the founder to approve. Build nothing connected until approved. If there are none, say "no connected pieces".
 
 ## Branches and deploys
 
@@ -67,26 +67,26 @@ Node 22 and pnpm 10 (`corepack enable`). Local Postgres: `docker compose up -d`,
 
 This repo goes public at launch with its full history. The full rules are in `docs/public-repo.md`; these three hold for every commit:
 
-- **Never on GitHub:** secrets or keys; account, billing or vendor details; legal notes; personal details about Chintan; user data; links to private documents.
+- **Never on GitHub:** secrets or keys; account, billing or vendor details; legal notes; personal details about the founder; user data; links to private documents.
 - **Commits carry GitHub's noreply address,** never a personal one. A machine's git setting may hold a personal address, so pass the noreply one on each commit and check `git log --format='%ae %ce' origin/dev..HEAD` before every push.
 - **Pull requests** target `dev`, follow `.github/pull_request_template.md`, open as a draft, and are marked ready when CI is green.
 
 ## Standing rules
 
 - **Secrets** live in 1Password. Refer to them by item name. Never commit a key; `.env` is ignored.
-- **Chintan's hands:** passwords, cards, sign-ups, legal attestations and permission grants. Everything else is yours.
-- **Public posts** each wait for Chintan's approval of that post.
-- **Decisions and questions for Chintan** are asked once, in one numbered batch of up to five after the day's research, each recorded as its own Register row before anything is built on it. Each gives: the question and why it needs him; what the research found, with sources; every real option with pros, cons and cost; one recommendation with the reason and what would change it; a confidence percentage. Ask once.
+- **The founder's hands:** passwords, cards, sign-ups, legal attestations and permission grants. Everything else is yours.
+- **Public posts** each wait for the founder's approval of that post.
+- **Decisions and questions for the founder** are asked once, in one numbered batch of up to five after the day's research, each recorded as its own Register row before anything is built on it. Each gives: the question and why it needs him; what the research found, with sources; every real option with pros, cons and cost; one recommendation with the reason and what would change it; a confidence percentage. Ask once.
 - **Fable advises and reviews:** the advisor is Fable in every session here, parallel ones included (`advisorModel` in `.claude/settings.json`; do not change it). Every advice, audit and review agent is started with model `fable`.
-- **Names are yours:** pick table, column and route names from the naming rules and record them in the brief; do not ask Chintan to approve them.
+- **Names are yours:** pick table, column and route names from the naming rules and record them in the brief; do not ask the founder to approve them.
 - **Blocked by a rule:** do not work around it and do not quietly settle for less. Write an exception request (what is blocked, by which rule, what you would do instead, what it gains, what it risks) and carry on with other work.
 
-## How to talk to Chintan
+## How to talk to the founder
 
 - Start every reply with a TLDR of one to three short lines.
-- **When a long piece of work ends, or when Chintan asks,** close with a summary of three parts, each in at most three short lines: the goal (what he asked for), the outcome (what is done and proven, what is fixed, what is left), and what needs his hands.
+- **When a long piece of work ends, or when the founder asks,** close with a summary of three parts, each in at most three short lines: the goal (what he asked for), the outcome (what is done and proven, what is fixed, what is left), and what needs his hands.
 - Keep the rest short and precise. Plain words, no jargon.
-- Do everything you can yourself. Ask Chintan only for what only he can do, and ask for the smallest step that unblocks you; take it from there.
+- Do everything you can yourself. Ask the founder only for what only he can do, and ask for the smallest step that unblocks you; take it from there.
 - When he must act outside the repo (hosting, DNS, sign-in apps, email, merges), give him one complete prompt to paste into Claude.ai, which drives his browser. The prompt stands on its own: the addresses, the 1Password item names, what to check and what to report. It keeps the guard rails: Claude.ai never types a secret (it places the cursor and he pastes), takes no screenshot and reads no page text while a field shows a secret, and it asks for his "yes" before any final Save, Create, Merge or Publish. Save the prompt in the session's notes folder too. Steps he follows by hand are only for what Claude.ai cannot do.
 - For every change, say in one line what it means for a user.
 - When a change can be seen, leave it running and give the links: the web app, the API, and the database viewer (`pnpm db:studio`). Use a demo database of its own, never the one tests run on.

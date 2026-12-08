@@ -1,4 +1,4 @@
-# Billing: questions for Chintan (one batch)
+# Billing: questions for the founder (one batch)
 
 As of 8 Dec 2026. Five questions, asked once. The prices, the plans, the free plan, the founding-member discount and the refund are decided (the 19 Nov, 27 Nov, 2 Dec and 4 Dec rows) and are not asked again. Facts and sources are in `study.md`; which pull request waits on which answer is in `handover.md`, section 5. Each answer becomes its own Register row before code builds on it.
 

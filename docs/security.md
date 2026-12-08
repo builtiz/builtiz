@@ -10,7 +10,7 @@ As of 8 Dec 2026 (open items moved out 27 Nov; the checks below are as of 19 to 
 
 | Finding | Why it is skipped | Added |
 | --- | --- | --- |
-| `8adf70c…:docs/research/2026-12-04-measurement/handover.md:generic-api-key:265` | A research note quoted a made-up test key (`phc_` followed by sample text) from a test file. It was never a real key. The line was reworded the next day, but the squash-merged commit stays in `dev`'s history, which cannot be rewritten on a shared branch | 3 Dec 2026, Chintan's yes |
+| `8adf70c…:docs/research/2026-12-04-measurement/handover.md:generic-api-key:265` | A research note quoted a made-up test key (`phc_` followed by sample text) from a test file. It was never a real key. The line was reworded the next day, but the squash-merged commit stays in `dev`'s history, which cannot be rewritten on a shared branch | 3 Dec 2026, the founder's yes |
 | `8eb901e…:apps/web/lib/telegram-connect.test.ts:telegram-bot-api-token:20`, `…social-accounts-api.test.ts:…:84`, `…packages/connectors/test/telegram.test.ts:…:93` and `:94` | Telegram's tests (#92) wrote made-up bot tokens in a real token's shape. None was ever a real token. The tests now build them at runtime (#99), but the squash-merged commit stays in `dev`'s history. Four spots, one finding: the scan on `dev` reported "leaks found: 1" and, run without `--verbose`, does not say which spot it was (the two at lines 93 and 94 hold 34 characters after the colon, likely below the rule's length, so the finding is probably line 20 or 84). Each entry names one exact spot (commit, file, rule, line), so the four together skip nothing else. Confirm with a verbose scan and drop the extra three when one is run | 8 Dec 2026, approved |
 
 ## What was checked and found

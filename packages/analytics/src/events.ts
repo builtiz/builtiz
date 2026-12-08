@@ -118,7 +118,7 @@ export type EventProperties<E extends EventName> = z.input<(typeof EVENTS)[E]>;
 
 /**
  * What PostHog keeps about the person (the account), set from the server. Never an email, name, handle or time
- * zone. `internal` (Chintan's, test and demo accounts) is set by hand in PostHog, never from here. `plan` joins
+ * zone. `internal` (the founder's, test and demo accounts) is set by hand in PostHog, never from here. `plan` joins
  * with billing.
  */
 export const PERSON = z.strictObject({

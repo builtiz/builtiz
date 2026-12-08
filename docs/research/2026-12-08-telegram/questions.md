@@ -1,4 +1,4 @@
-# Telegram: questions for Chintan (one batch)
+# Telegram: questions for the founder (one batch)
 
 As of 8 Dec 2026. Asked once. Decided before this batch (8 Dec, "1B"): Telegram is built before launch on the shared connector base, opens on the site only after its live check passes, and Reddit stays no. Facts and sources are in `study.md`.
 

@@ -3,7 +3,7 @@
 As of 2 Dec 2026. Phase 1 of `docs/slice-recipe.md` (steps 1 to 4) for the measurement slice. Nothing is built. A new session needs only this folder:
 
 - `handover.md` (this file): the brief, the data and API names, the parts with what each waits on, the connected pieces, what is left.
-- `questions.md`: five decisions only Chintan can make, one batch. Section 3 says which part waits on which answer.
+- `questions.md`: five decisions only the founder can make, one batch. Section 3 says which part waits on which answer.
 - `study.md`: facts only. The re-check of PostHog, Sentry and Paddle docs, what changed since the 2 Dec notes, and the references searched.
 - `stress-cases.md`: the failure cases, what the design does about each, and the test that guards it.
 
@@ -39,14 +39,14 @@ Earlier rows that still hold:
 | The study: the 2 Dec notes re-checked against current vendor docs, changes flagged | `study.md`, 2.12, 3.1, 3.4 | Done. The npm pages for SDK versions and Sentry's NestJS guide did not load: marked not found |
 | References search by stars and reputation | `study.md`, 6 | Done |
 | Stress cases: canary leak, autocapture in contenteditable, deletion and PostHog backups, self-hosted copies, ad blockers, replay opt-in withdrawn, Paddle replays and double revenue | `stress-cases.md` | Done |
-| Connected pieces for Chintan to approve | Section 4 | Done |
+| Connected pieces for the founder to approve | Section 4 | Done |
 | No code | | Held |
 
 ## 1. The brief
 
 ### What a person can do when it is done
 
-The person never sees analytics, only one choice and a promise. Chintan sees the dashboards.
+The person never sees analytics, only one choice and a promise. The founder sees the dashboards.
 
 1. **Choose in Settings.** A new "Privacy" section, built from the existing `Section` and switch components, holds one switch: **"Share how I use Builtiz"**.
    - Its sentence: "Builtiz counts what you do, like connecting an account or scheduling a post, never what you write."
@@ -61,7 +61,7 @@ The person never sees analytics, only one choice and a promise. Chintan sees the
 3. **Delete the account and have the analytics go too**, within the time question 3 settles.
 4. **Use Builtiz at the same speed.** Analytics never delays a request or a post. The app loads no PostHog code (question 4).
 
-**Chintan gets:**
+**The founder gets:**
 - The dashboards in PostHog.
 - An email from the uptime monitor when posting stops.
 - A Sentry issue for each new error, with no person data in it.
@@ -105,7 +105,7 @@ The rule: `sendEvent()` runs only after a claim or outcome has committed, never 
 - **Every event has a fixed uuid** made from a seed (the table in section 2). A repeat of the same send is identical, while real repeats (a post failing twice) stay distinct.
 - **One gate, read on every send:** `sendEvent()` reads the account (an indexed read of one row). It drops the event when the account is gone or sharing is off. At 500 posts a minute that is 500 more reads on the worker's connections. Measure it in part 3 with the load test's burst. If it costs, read once per publish batch.
 - **Analytics is off unless its keys are set,** as on the site (#59).
-- **Our own accounts** (Chintan's, test, demo) are marked by hand in PostHog with the person property `internal`, and every dashboard filters on it. No setting is needed.
+- **Our own accounts** (the founder's, test, demo) are marked by hand in PostHog with the person property `internal`, and every dashboard filters on it. No setting is needed.
 - **Activation, a hypothesis to test against week-4 retention:** a post posted within 7 days of `account_created`.
 
 ## 2. Data and API names
@@ -218,7 +218,7 @@ Each part is its own pull request. They go one at a time on shared files (`docs/
 
 **Tests first** for deletion, the gate, the schema refusals, the canary tests and engine safety. Every stress case names its test.
 
-## 4. Connected pieces (for Chintan to approve before anything connected is built)
+## 4. Connected pieces (for the founder to approve before anything connected is built)
 
 1. **Privacy policy and `apps/web/lib/site-claims.ts`:**
    - The app's counting: what is counted, by whom, where, for how long, and how to object.
@@ -227,7 +227,7 @@ Each part is its own pull request. They go one at a time on shared files (`docs/
    - The deletion time (question 3).
    - Built on #59's site section, behind a flag until part 3 is live.
 2. **The Delete your Builtiz data page and `docs/account-deletion.md`:** analytics is deleted with the account, the reply's backup sentence changes, and the runbook gains `--analytics`.
-3. **The notice email to current account holders** (question 2): the build session drafts it; Chintan approves and sends it.
+3. **The notice email to current account holders** (question 2): the build session drafts it; the founder approves and sends it.
 4. **Settings > Privacy:** a new section in the app.
 5. **`docs/architecture.md`:** an "Analytics" section, the Hosting table, and the gap "Nothing calls `/api/status`" closed.
 6. **The self-host guide and `.env.example`:** analytics and Sentry are off unless their keys are set.
@@ -264,12 +264,12 @@ The review found these must hold before recording ships:
 8. **Revenue depends on billing,** which opens sign-ups, so "live before sign-ups open" still holds.
 9. **CI's `secrets` check is red for every pull request** since 22:18 UTC on 2 Dec. CI fetches every branch, and the old branch `claude/site-basics` (commit `edc7df4`) has a made-up PostHog-style test key in a test file, which matches gitleaks' generic key rule. Deleting that branch (#59 replaces it) or changing the line clears it. Noted on #60.
 
-## 8. What is left, and Chintan's hands
+## 8. What is left, and the founder's hands
 
 - **The coordinator:**
-  - Bring the five questions to Chintan, and record each answer as a Register row.
+  - Bring the five questions to the founder, and record each answer as a Register row.
   - Add the `docs/PROGRESS.md` "Next" line: "Measurement slice: research done (`docs/research/2026-12-04-measurement/`), build about 3.5 days after site basics, before sign-ups open."
-- **Chintan's hands** (one prompt for Claude.ai, written by the build session):
+- **The founder's hands** (one prompt for Claude.ai, written by the build session):
   - The PostHog organisation on EU Cloud. In its project:
     - "Enable cookieless tracking" (#59 needs it too).
     - Client IP capture off.

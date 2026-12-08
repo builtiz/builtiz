@@ -3,13 +3,13 @@
 As of 2 Dec 2026. Phase 1 of `docs/slice-recipe.md` (steps 1 to 4) for the AI assistant connection. Nothing is built. A new session needs only this folder:
 
 - `handover.md` (this file): the brief, the data and API names, the order of pull requests, what is left.
-- `questions.md`: the decisions only Chintan can make, one batch. **The build waits for his answers.**
+- `questions.md`: the decisions only the founder can make, one batch. **The build waits for his answers.**
 - `study.md`: the spec, the libraries, the hosts, competitors and references, each claim marked checked, reported or not found.
 - `stress-cases.md`: the failure cases and what the design does about each.
 
 ## The decisions this builds on
 
-Chintan approved these on 2 Dec 2026. Each needs its own Decision Register row before code builds on it. On 2 Dec the Register still held the 19 Nov rows "posts from agents and the API arrive as drafts" and "no scope approves a post"; the records session is writing the replacing rows. **The build session checks they exist before it starts.**
+The founder approved these on 2 Dec 2026. Each needs its own Decision Register row before code builds on it. On 2 Dec the Register still held the 19 Nov rows "posts from agents and the API arrive as drafts" and "no scope approves a post"; the records session is writing the replacing rows. **The build session checks they exist before it starts.**
 
 1. **Order of work:** this slice next, then billing with sign-ups open, then launch. The slice holds: a remote MCP server inside the API (MCP TypeScript SDK v2, Better Auth `@better-auth/mcp` and `@better-auth/cimd`); a command-line tool with its own sign-in; a Claude Code plugin with an "announce what I shipped" skill (modelled on the structure of Meng To's MIT voice skill, never its text); a one-click "approve all" screen that works on a phone; the first 6 assistant pages.
 2. **An assistant may schedule or post after the person's yes in the chat.** Drafting and posting are separate permissions; "Schedule after you confirm in the chat" is pre-selected at connect ("Drafts only" is the other choice). Safety net: Post now from an assistant waits 5 minutes, with an email and Undo; only the social accounts allowed for that assistant; at most 10 assistant posts a day; "Scheduled by {assistant}" in the Calendar and history; exactly-once tests for every new path; Builtiz's own approval card in the chat where the host supports MCP Apps. The promise: "Builtiz never posts without your yes, in Builtiz or in your assistant."
@@ -62,19 +62,19 @@ Every answer follows `docs/ui-copy.md`, "API and MCP answers": the first sentenc
 - Earned auto-post (after launch, 19 Nov) would add a third choice to the permission screen; it is not offered now.
 - More assistant pages (OpenClaw, Hermes, Perplexity Computer, Gemini app, Devin Desktop, ChatGPT once its directory approves) on the same page design.
 
-### Connected pieces (for Chintan to approve before anything connected is built)
+### Connected pieces (for the founder to approve before anything connected is built)
 
 1. **Landing page and `apps/web/lib/site-claims.ts`:** "Works with your AI assistant", only once the server is live; the promise sentence.
 2. **Assistant pages:** the first 6, built on the site page kit (the site-guide docs pull request is another session's); real captures from a demo account.
 3. **Privacy policy:** what an assistant sends and Builtiz keeps (tool calls, the assistant's name, its sign-in details); that MCP arguments are not sent to analytics. Must be live before the server is open, and before the directory listing.
 4. **Terms:** assistant use is the person's responsibility; the daily limit; the right to disconnect an assistant that misbehaves.
 5. **Public docs pages:** the server address, the tool list, the permission choices, the command-line tool. The directory needs a docs address and a support contact.
-6. **Claude directory listing (Community):** needs a submission from a paid Claude plan, 7 policy acknowledgments by Chintan, an icon (the brand kit) and screenshots if the card ships.
+6. **Claude directory listing (Community):** needs a submission from a paid Claude plan, 7 policy acknowledgments by the founder, an icon (the brand kit) and screenshots if the card ships.
 7. **A public repo for the Claude Code plugin** (Claude Code installs plugins only from a public GitHub repo; this repo stays private until launch): `questions.md`, question 3.
 8. **An npm package for the command-line tool** (`builtiz`, free on npm on 2 Dec): question 3.
 9. **Emails:** "Claude will post on Bluesky at 2:08 PM" with Undo; "Claude was connected to your Builtiz account" (a security email, like "your password changed"). Plain text, as today's four.
 10. **Analytics (the measurement slice):** the "AI assistants" dashboard; MCP arguments stripped; assistant events keyed by account.
-11. **Vercel firewall:** `/mcp`, `/.well-known/…` and `/api/auth/oauth2/…` are called by assistants' servers, not browsers (Claude's from `160.79.104.0/21`). The bot challenge that answered a cloud server with 403 on 2 Dec must skip these paths, or every connect fails. Chintan's hands.
+11. **Vercel firewall:** `/mcp`, `/.well-known/…` and `/api/auth/oauth2/…` are called by assistants' servers, not browsers (Claude's from `160.79.104.0/21`). The bot challenge that answered a cloud server with 403 on 2 Dec must skip these paths, or every connect fails. The founder's hands.
 12. **Our own records:** the v1 journeys board's "An agent schedules a post" journey (still drafts-only), the Register rows, the Task Board card, `docs/architecture.md` (Access, Sign-in, a new "AI assistants" section), `README.md`, `apps/web/PRODUCT.md`.
 
 ### Design choices made here (the author's; recorded, not asked)
@@ -187,7 +187,7 @@ Plus about 0.5 days for records and the last review: about 13 working days, agai
 
 ## What is left for phase 1
 
-- Chintan's answers to `questions.md` (through the coordinator), each recorded as a Register row.
+- The founder's answers to `questions.md` (through the coordinator), each recorded as a Register row.
 - His approval of the connected pieces above.
 
 ## Files that matter

@@ -1,4 +1,4 @@
-# Measurement: questions for Chintan (one batch)
+# Measurement: questions for the founder (one batch)
 
 As of 2 Dec 2026. Five questions, asked once. The rest of the slice was approved on 2 Dec ("All as recommended"); these cover only what that approval leaves open or what the research changed. Each answer becomes its own Register row before code builds on it. Facts and sources are in `study.md`; which part waits on which answer is in `handover.md`, section 3.
 
