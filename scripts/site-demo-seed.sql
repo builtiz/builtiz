@@ -1,11 +1,15 @@
 -- The sample week behind the landing page's Calendar picture (apps/web/public/site/calendar-week*.webp).
--- Run on a demo database only, never on the one tests use, after one account exists (set :acc to its id):
+-- The capture job runs it on its own database and retakes both pictures (`pnpm --filter @builtiz/e2e captures`,
+-- apps/e2e/tests/captures.capture.ts): the week of 22 Nov 2026 at 1280 x 720 at 2x, as on its Thursday at 9:30 AM;
+-- the phone picture is Wednesday to Saturday, cut from the same window. A change to this file retakes them.
+-- It runs in one transaction and stops at the first error, so it is all there or not at all. By hand, on a demo
+-- database only, never on the one tests use, after one account exists (set :acc to its id):
 --   psql "$DEMO_DATABASE_URL" -v acc=<account id> -f scripts/site-demo-seed.sql
--- Then sign in on the app as that account, open /calendar?view=week on the week of 22 Nov 2026 at 1280 x 720, and
--- take the window at 2x (the Next.js badge hidden). The desktop picture is the whole window; the phone picture is
--- Wednesday to Saturday, cut from the same capture (x 1146, y 290, 940 x 700 at 2x). Both are WebP at quality 80.
 -- Paperkite is a sample product at a reserved address (.example); the social account here cannot post.
 -- Bluesky only: a picture on the site shows only networks open on the hosted copy (lib/site-claims.ts).
+
+\set ON_ERROR_STOP on
+begin;
 
 update accounts set time_zone = 'America/Los_Angeles' where id = :'acc';
 insert into social_accounts (id, account_id, network, network_account_id, handle, name) values
@@ -36,9 +40,13 @@ declare
   r record;
   d uuid;
   acc uuid := (select id from seed_account);
+  -- Each draft a minute older than the one before, so the drafts tray (newest first) always shows them in the same
+  -- order: in one statement they would all share one time, and the tray would break the tie at random.
+  n int := 0;
 begin
   for r in select * from seed loop
-    insert into drafts (account_id, title) values (acc, r.title) returning id into d;
+    n := n + 1;
+    insert into drafts (account_id, title, updated_at) values (acc, r.title, timestamptz '2026-11-22 08:00-08' - make_interval(mins => n)) returning id into d;
     insert into draft_texts (draft_id, text) values (d, r.body);
     if position('b' in r.nets) > 0 then
       insert into draft_social_accounts (draft_id, social_account_id) values (d, '11111111-1111-4111-8111-111111111111');
@@ -48,3 +56,5 @@ begin
     end if;
   end loop;
 end $$;
+
+commit;

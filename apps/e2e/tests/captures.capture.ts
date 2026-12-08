@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 // @ts-expect-error: a plain script shared with scripts/check-captures.mjs, which has no types.
 import { sourcesHash } from '../../../scripts/capture-hash.mjs';
+import { E2E } from '../ports.mjs';
 
 /**
  * The screens of the app that the public pages show, retaken on this run's sample data (`pnpm --filter @builtiz/e2e
@@ -16,8 +18,11 @@ import { sourcesHash } from '../../../scripts/capture-hash.mjs';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[] }[] };
 
+/** What a capture takes: one element (a form, alone with clear corners), or a part of the window as it is. */
+type Shot = Locator | { clip: { x: number; y: number; width: number; height: number } };
+
 /** How each capture is reached on the app's own screens, as a person gets there. */
-const steps: Record<string, (page: Page) => Promise<Locator>> = {
+const steps: Record<string, (page: Page) => Promise<Shot>> = {
   'connect-bluesky': async (page) => {
     await page.goto('/social-accounts');
     await page.getByRole('button', { name: 'Connect Bluesky' }).click();
@@ -32,7 +37,44 @@ const steps: Record<string, (page: Page) => Promise<Locator>> = {
     await expect(form).toBeVisible();
     return form;
   },
+  // The home page's Calendar: the sample week of 22 Nov 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
+  // 720, as on its Thursday morning; the phone's picture is Wednesday to Saturday, cut from the same window.
+  'calendar-week': async (page) => calendarWeek(page, { x: 0, y: 0, width: 1280, height: 720 }),
+  'calendar-week-phone': async (page) => calendarWeek(page, { x: 573, y: 145, width: 470, height: 350 }),
 };
+
+/**
+ * Puts the sample week into this run's database once, for the account the set-up made. The posts keep the states the
+ * seed gives them, as on that Thursday, only because the capture run starts no worker to post or sweep them. It runs
+ * after the connect forms (listed first), which must show an account with no Bluesky connected.
+ */
+let seeded = false;
+function seedSampleWeek(): void {
+  if (seeded) return;
+  // The run's own database, as scripts/run.mjs names it: never any other (the seed adds rows).
+  const database = process.env.E2E_DATABASE_URL ?? '';
+  if (!database.endsWith(`/${E2E.database}`)) throw new Error(`The capture job seeds only ${E2E.database}; E2E_DATABASE_URL names another database.`);
+  // -X: no ~/.psqlrc, so the answers are only the values asked for.
+  const ask = (sql: string) => execFileSync('psql', ['-X', database, '-At', '-c', sql]).toString().trim();
+  const account = ask('select id from accounts order by created_at limit 1');
+  const has = ask("select count(*) from social_accounts where id = '11111111-1111-4111-8111-111111111111'");
+  if (has === '0') execFileSync('psql', ['-X', database, '-q', '-v', `acc=${account}`, '-f', `${root}scripts/site-demo-seed.sql`]);
+  seeded = true;
+}
+
+async function calendarWeek(page: Page, clip: { x: number; y: number; width: number; height: number }): Promise<Shot> {
+  seedSampleWeek();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  // As on Thursday of that week at 9:30 AM in Los Angeles: the day marked, the Now line, and open times ahead.
+  await page.clock.setFixedTime(new Date('2026-11-26T09:30:00-08:00'));
+  await page.goto('/calendar?view=week&date=2026-11-22');
+  // Everything the picture shows has loaded: the week's posts, the failed notice and the drafts tray.
+  await expect(page.getByText('Paperkite 2.4', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('1 post failed', { exact: false })).toBeVisible();
+  await expect(page.getByText('Roadmap for December')).toBeVisible();
+  await expect(page.getByText('Share links', { exact: true })).toBeVisible();
+  return { clip };
+}
 
 // As on a laptop: the form at its own width, as the public pages show it beside the steps.
 test.use({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
@@ -41,16 +83,18 @@ for (const capture of list.captures) {
   test(`capture ${capture.id}`, async ({ page }) => {
     const reach = steps[capture.id];
     if (!reach) throw new Error(`No steps for the capture "${capture.id}": add them in captures.capture.ts.`);
-    const form = await reach(page);
+    const shot = await reach(page);
+    const form = 'clip' in shot ? null : shot;
     // Still, with no cursor blinking in a field and nothing moving.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    if (!form) await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' });
     // Only the form: the page and the dimmed layer behind it are hidden, so its round corners stay clear.
-    await page.addStyleTag({
+    else await page.addStyleTag({
       content:
         '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog]{visibility:visible}',
     });
     await page.evaluate(() => document.fonts.ready);
-    const png = await form.screenshot({ animations: 'disabled', omitBackground: true });
+    const png = form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
     const sidecar = `${root}${capture.file}.json`;
     const pixels = createHash('sha256').update(png).digest('hex');
     const before = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { pixels?: string }).pixels : undefined;
