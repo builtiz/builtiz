@@ -110,8 +110,17 @@ Step 6. The six dashboards.
   (in the Builtiz repository, on the dev branch): acquisition, activation, retention, posting health,
   AI assistants, revenue. One dashboard each, one insight per tile, named as the tile is.
   First add a cohort or filter "internal is not true" and use it on every tile built on app events
-  (the site's tiles carry no person, so the filter does not apply to them). Then, on my own and test
-  accounts' persons, set the person property internal = true (I will name the accounts).
+  (the site's tiles carry no person, so the filter does not apply to them; filter each of them on
+  $host = builtiz.com instead). Then, on my own and test accounts' persons, set the person property
+  internal = true (I will name the accounts). A person appears in PostHog only after its account sends an
+  event, so this waits until each such account has "Share how I use Builtiz" on and has done something.
+  An app tile whose event PostHog has never received cannot be picked yet: report which, and skip it.
+  Pre-launch checklist item, report it as done or not: Global Privacy Control (or Do Not Track) is on in
+  every browser that visits builtiz.com for Builtiz, mine and the one you drive, on every device; the site
+  then sends nothing from it. Its limit: a browser without it, or a visit from another device, is counted
+  as a visitor, so the site tiles stay a little high until launch.
+  The "Where visits come from" tile counts unique visitors, never pageviews: the referrer rides on every
+  pageview of a visit.
   The revenue tiles name events that are not built yet: create the dashboard with a text card saying
   "Not built yet: comes with billing", and no insights.
   Report each dashboard's name and how many tiles it has.

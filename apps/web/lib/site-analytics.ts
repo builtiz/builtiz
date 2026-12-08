@@ -107,7 +107,10 @@ export const POSTHOG_SETTINGS = {
   disable_web_experiments: true,
   advanced_disable_flags: true,
   disable_external_dependency_loading: true,
-  save_referrer: false,
+  // On: PostHog's code adds the referrer to each event only when it saves it, and it saves it in memory only
+  // (`persistence: 'memory'`). `keepOnly` cuts it to its host; `$referring_domain` is that host. Off, no event said
+  // where a visit came from, so the "Where visits come from" tile had nothing (found 8 Dec 2026, building it).
+  save_referrer: true,
 } as const satisfies Partial<PostHogConfig>;
 
 /** The project key from the build's settings, or `null` when analytics is off. */
