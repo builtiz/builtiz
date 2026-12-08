@@ -261,10 +261,35 @@ describe('the hourly sweep', () => {
     const ada = await api.person();
     await turnOff(ada.accountId, hoursAgo(25));
     posthog.deleteAnswer = { status: 503, body: { detail: 'secret detail' } };
-    await sweepAnalyticsDeletions(handle.db, deps);
+    const incident: { reportedAt?: number | undefined } = {};
+    await sweepAnalyticsDeletions(handle.db, { ...deps, overdue: incident });
     expect(reported.map((error) => error.constructor)).toEqual([AnalyticsDeletionOverdue]);
     expect(logged.some((line) => line.startsWith('[analytics] 1 deletions at PostHog still not accepted after 24 hours.'))).toBe(true);
     expect(logged.join(' ')).not.toContain('secret detail');
+
+    // The next hourly sweep logs it again but reports nothing more: once a day while the incident lasts.
+    await sweepAnalyticsDeletions(handle.db, { ...deps, overdue: incident });
+    expect(reported).toHaveLength(1);
+    incident.reportedAt = Date.now() - 25 * 3_600_000;
+    await sweepAnalyticsDeletions(handle.db, { ...deps, overdue: incident });
+    expect(reported).toHaveLength(2);
+
+    // Over (PostHog said yes): the next overdue deletion is a new incident, reported at once.
+    posthog.deleteAnswer = { status: 202 };
+    await sweepAnalyticsDeletions(handle.db, { ...deps, overdue: incident });
+    expect(incident.reportedAt).toBeUndefined();
+  });
+
+  it('a sweep the database failed answers failed, by the error kind only, and never throws', async () => {
+    const broken = new Proxy(handle.db, {
+      get(target, name) {
+        if (name === 'execute' || name === 'select') return () => Promise.reject(new TypeError('secret detail'));
+        const value = Reflect.get(target, name, target) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    expect(await sweepAnalyticsDeletions(broken, deps)).toEqual({ kind: 'failed', failure: 'TypeError' });
+    expect(logged).toEqual(['[analytics] sweep of deletions at PostHog failed: TypeError. The next sweep asks again.']);
   });
 
   it('reads each batch again just before its call: an account turned on meanwhile keeps its person', async () => {
@@ -286,6 +311,39 @@ describe('the hourly sweep', () => {
     expect(await deletedAt(bo.accountId)).toBeNull();
   });
 
+  const migration = (name: string) => readFileSync(new URL(`../../../packages/db/migrations/${name}`, import.meta.url), 'utf8');
+  /** Migration 0020's update, as the migrator runs it. */
+  const run0020 = async () => {
+    const file = migration('0020_analytics_deleted.sql');
+    await handle.db.execute(sql.raw(file.slice(file.indexOf('UPDATE "accounts"'))));
+  };
+
+  it('migration 0020 on an empty table marks nothing and does not fail', async () => {
+    await run0020();
+    expect(await handle.db.select().from(accounts)).toEqual([]);
+  });
+
+  it('migrations 0017 and 0018 in one run (a new copy, a rebuild): 0018 changes nothing, and 0020 marks every account', async () => {
+    const ada = await api.person();
+    const bo = await api.person();
+    await turnOff(ada.accountId, null);
+    await turnOff(bo.accountId, null);
+    // One transaction, as one migrator run: both updates see the same now().
+    await handle.db.transaction(async (tx) => {
+      for (const name of ['0017_analytics.sql', '0018_analytics_backfill.sql']) {
+        const file = migration(name);
+        const updates = file.split('--> statement-breakpoint').filter((part) => part.includes('UPDATE "accounts"'));
+        for (const update of updates) await tx.execute(sql.raw(update.slice(update.indexOf('UPDATE "accounts"'))));
+      }
+    });
+    const offAt = await handle.db.select({ id: accounts.id, offAt: accounts.analyticsOffAt }).from(accounts);
+    expect(new Set(offAt.map((row) => row.offAt?.getTime())).size).toBe(1);
+    await run0020();
+    expect(await deletedAt(ada.accountId)).toEqual(new Date(0));
+    expect(await deletedAt(bo.accountId)).toEqual(new Date(0));
+    expect(await sweepAnalyticsDeletions(handle.db, deps)).toMatchObject({ off: 0 });
+  });
+
   it('migration 0020 marks only the accounts migration 0017 turned off, so they are never asked', async () => {
     const before0017 = await api.person();
     const alsoBefore = await api.person();
@@ -296,9 +354,7 @@ describe('the hourly sweep', () => {
     await turnOff(alsoBefore.accountId, stamp);
     await turnOff(made0018.accountId, hoursAgo(79));
     await turnOff(byPerson.accountId, hoursAgo(30));
-    const file = readFileSync(new URL('../../../packages/db/migrations/0020_analytics_deleted.sql', import.meta.url), 'utf8');
-    const update = file.slice(file.indexOf('UPDATE "accounts"'));
-    await handle.db.execute(sql.raw(update));
+    await run0020();
     expect(await deletedAt(before0017.accountId)).toEqual(new Date(0));
     expect(await deletedAt(alsoBefore.accountId)).toEqual(new Date(0));
     expect(await deletedAt(made0018.accountId)).toBeNull();

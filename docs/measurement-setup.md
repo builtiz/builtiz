@@ -94,8 +94,10 @@ Step 5. The PostHog keys, all three together on the API and on the worker.
      POSTHOG_PROJECT_ID (the number). Place the cursor in each; I paste. Ask for my "yes" before saving.
   e. Open the worker. Add the same three, with the same values, in one save. Place the cursor in each; I
      paste. Ask for my "yes" before saving. (Neither service counts anything unless all three are set.)
-  f. After both restart, read the API's and the worker's start logs once. Report any line that starts with
-     "[analytics]": one that says POSTHOG_KEY is set without another key means that service counts nothing.
+  f. After both restart, read the API's and the worker's start logs once. Report every line that starts with
+     "[analytics]". Both logs must be clean: one that says POSTHOG_KEY is set without another key means that
+     service counts nothing, and the worker's "the API has not said it can delete at PostHog" means the API lacks a
+     key (the worker then counts nothing). The worker should say "the API can delete at PostHog" within a minute.
   g. Sign in to app.builtiz.com and open Settings. Report whether a "Privacy" section shows
      "Share how I use Builtiz". It shows only when all three keys are set on the API.
   h. Open vercel.com, the Builtiz project, Settings > Environment Variables. Check that

@@ -53,6 +53,11 @@ export interface Analytics {
 export interface AnalyticsOptions {
   /** Where events go; none means analytics is off. */
   transport: Transport | null;
+  /**
+   * Read at each gate: false drops the event (counted). The worker passes whether the API has said recently that it
+   * can delete at PostHog, so a worker with the keys never counts while the API, which shows the switch, cannot.
+   */
+  allowed?: () => boolean;
   /** Where a dropped or refused event is reported. Default: `console.warn`. */
   log?: (line: string) => void;
 }
@@ -107,6 +112,10 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
   const readGate = async (gate: Gate): Promise<void> => {
     try {
       if (closed) return;
+      if (options.allowed && !options.allowed()) {
+        if (!gate.abandoned) countNotSent(`${gate.what}: deletion at PostHog not available`);
+        return;
+      }
       const [row] = await gate.db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, gate.accountId)).limit(1);
       if (!row || row.offAt !== null) return;
       if (closed) {
@@ -229,7 +238,11 @@ const off: Analytics = {
  * Counting without a way to delete would break the switch's promise (turning it off deletes), so with the first key
  * alone nothing is counted, and the log says which keys are missing. The API and the worker both start this way.
  */
-export function analyticsFromEnv(env: NodeJS.ProcessEnv = process.env, log: (line: string) => void = (line) => console.warn(line)): Analytics {
+export function analyticsFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  log: (line: string) => void = (line) => console.warn(line),
+  options: { allowed?: () => boolean } = {},
+): Analytics {
   const key = env.POSTHOG_KEY?.trim();
   if (!key) return off;
   const setup = deleterFromEnv(env);
@@ -237,7 +250,7 @@ export function analyticsFromEnv(env: NodeJS.ProcessEnv = process.env, log: (lin
     log(`[analytics] POSTHOG_KEY is set without ${setup.names.join(' and ')}, so nothing is counted: what is counted could not be deleted. Set ${setup.names.length > 1 ? 'them' : 'it'}, or unset POSTHOG_KEY.`);
     return off;
   }
-  return createAnalytics({ transport: posthogTransport(key), log });
+  return createAnalytics({ transport: posthogTransport(key), log, ...(options.allowed ? { allowed: options.allowed } : {}) });
 }
 
 /**

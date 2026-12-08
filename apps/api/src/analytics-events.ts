@@ -95,8 +95,9 @@ export function reportPosted(
 /**
  * The person property `networks_connected`: how many social accounts the account has connected (one that needs
  * reconnecting still counts). Counted inside the gated work, after the gate found the account sharing, and sent
- * at once: two connects close together each send the count as it is when they leave, never an older one after a
- * newer. Nothing waits on it, and with analytics off nothing is read.
+ * at once, so each count is read as late as it can be. Two gates run at once (`GATE_READS`), so two counts read close
+ * together can still leave in either order: rare, and set right by the next change. Nothing waits on it, and with
+ * analytics off nothing is read.
  */
 export function refreshNetworksConnected(db: Database, accountId: string): void {
   setPersonFrom(db, accountId, async () => {

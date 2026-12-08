@@ -132,6 +132,17 @@ describe('POSTHOG_KEY without the keys that delete at PostHog', () => {
     }
   });
 
+  it('counts nothing while `allowed` says no (the worker, while the API cannot delete), and counts it as not sent', async () => {
+    const transport = fakeTransport();
+    const lines: string[] = [];
+    // The database is never read: the untouchable handle throws on any read.
+    const analytics = createAnalytics({ transport, log: (line) => lines.push(line), allowed: () => false });
+    analytics.sendEvent(untouchable, ACCOUNT, 'social_account_disconnected', { network: 'x' }, { seed: ACCOUNT, at: new Date() });
+    await analytics.shutdown();
+    expect(transport.events).toEqual([]);
+    expect(lines.join(' ')).toContain('deletion at PostHog not available');
+  });
+
   it('is on with all three set', async () => {
     const analytics = analyticsFromEnv({ POSTHOG_KEY: 'phc_test', POSTHOG_PERSONAL_API_KEY: 'phx_test', POSTHOG_PROJECT_ID: '12' }, () => undefined);
     expect(analytics.on).toBe(true);

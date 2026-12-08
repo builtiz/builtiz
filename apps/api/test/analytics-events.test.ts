@@ -249,48 +249,74 @@ describe('events', () => {
     expect(named('post_on_hold').map((e) => e.properties)).toEqual([{ post_id: scheduled, network: 'bluesky', reason: 'needs_reconnecting' }]);
   });
 
-  it('a sign-in method linked later sends no second account_created, and leaves how the person signed up alone', async () => {
+  it('a sign-in method being linked, its row still uncommitted, sends no second account_created', async () => {
     const person = await api.person();
     await sent();
-    const [first] = await handle.db.select({ id: authSignInMethods.id }).from(authSignInMethods).where(eq(authSignInMethods.userId, person.userId));
-    // GitHub linked a minute later: the person now has two methods, and this one is not the earliest.
-    const [linked] = await handle.db
-      .insert(authSignInMethods)
-      .values({ userId: person.userId, providerId: 'github', accountId: `gh-${person.userId}`, createdAt: new Date(Date.now() + 60_000) })
-      .returning({ id: authSignInMethods.id });
-    transport = fakeTransport();
-    analytics = createAnalytics({ transport, log: () => undefined });
-    useAnalytics(analytics);
-    await reportAccountCreated(handle.db, person.userId, { id: linked!.id, providerId: 'github' });
-    await sent();
-    expect(transport.events).toEqual([]);
-    expect(transport.persons).toEqual([]);
+    const fresh = () => {
+      transport = fakeTransport();
+      analytics = createAnalytics({ transport, log: () => undefined });
+      useAnalytics(analytics);
+    };
+    // The library links GitHub inside its own transaction and calls the hook before it commits: the new row is
+    // invisible to the read, which sees only the first method (a count of 1, which read as a first sign-up before).
+    const client = await handle.pool.connect();
+    try {
+      await client.query('begin');
+      const inserted = await client.query<{ id: string }>(
+        `insert into auth_sign_in_methods (user_id, method, method_user_id) values ($1, 'github', $2) returning id`,
+        [person.userId, `gh-${person.userId}`],
+      );
+      fresh();
+      await reportAccountCreated(handle.db, person.userId, { id: inserted.rows[0]!.id, providerId: 'github' });
+      await sent();
+      expect(transport.events).toEqual([]);
+      expect(transport.persons).toEqual([]);
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
 
-    // The earliest method still counts as the sign-up (the same event id: PostHog keeps it once).
-    transport = fakeTransport();
-    analytics = createAnalytics({ transport, log: () => undefined });
-    useAnalytics(analytics);
+    // A first sign-up whose own row is not visible yet still counts, once.
+    const [first] = await handle.db.select({ id: authSignInMethods.id }).from(authSignInMethods).where(eq(authSignInMethods.userId, person.userId));
+    fresh();
     await reportAccountCreated(handle.db, person.userId, { id: first!.id, providerId: 'credential' });
     await sent();
     expect(transport.events.map((e) => [e.event, e.properties])).toEqual([['account_created', { sign_in_method: 'email' }]]);
   });
 
-  it('counts networks_connected inside the gated work: nothing is read for an account turned off', async () => {
+  it('counts networks_connected inside the gated work: for an account turned off, only the gate reads', async () => {
     const person = await api.person();
     await connectBluesky(person);
     await sent();
     const counts = transport.persons.filter((p) => p.distinctId === person.accountId && 'networks_connected' in p.properties);
     expect(counts.at(-1)?.properties).toEqual({ networks_connected: 1 });
 
-    // Turned off before the gate runs: nothing is read or sent.
-    transport = fakeTransport();
-    analytics = createAnalytics({ transport, log: () => undefined });
-    useAnalytics(analytics);
-    await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, person.accountId));
-    refreshNetworksConnected(handle.db, person.accountId);
-    await sent();
-    expect(transport.persons).toEqual([]);
+    // Every read the refresh makes, counted: the gate's, then the count's.
+    let reads = 0;
+    const counted = new Proxy(handle.db, {
+      get(target, name) {
+        const value = Reflect.get(target, name, target) as unknown;
+        if (name === 'select') return (...args: unknown[]) => ((reads += 1), (value as (...a: unknown[]) => unknown).apply(target, args));
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const refresh = async () => {
+      reads = 0;
+      transport = fakeTransport();
+      analytics = createAnalytics({ transport, log: () => undefined });
+      useAnalytics(analytics);
+      refreshNetworksConnected(counted, person.accountId);
+      await sent();
+    };
+    await refresh();
+    expect(reads).toBe(2);
+    expect(transport.persons.map((p) => p.properties)).toEqual([{ networks_connected: 1 }]);
 
+    // Turned off: the gate reads the account and stops; the count is never read, and nothing is sent.
+    await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, person.accountId));
+    await refresh();
+    expect(reads).toBe(1);
+    expect(transport.persons).toEqual([]);
   });
 
   it('sends nothing for an account that turned sharing off', async () => {

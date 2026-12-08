@@ -119,6 +119,9 @@ const defaultSchedule = (job: () => Promise<void>, ms: number): void => {
 /** A deletion PostHog has not accepted this long after the switch or the account's deletion is reported as an error. */
 export const OVERDUE_HOURS = 24;
 
+/** When this process last reported overdue deletions to Sentry; emptied once none is overdue. */
+const overdueIncident: { reportedAt?: number | undefined } = {};
+
 /** Reported to Sentry (by its type only) when deletions at PostHog are overdue. */
 export class AnalyticsDeletionOverdue extends Error {
   constructor() {
@@ -131,9 +134,13 @@ export class AnalyticsDeletionOverdue extends Error {
  * The hourly sweep: asks PostHog again, as `delete-account --analytics --confirm` does, for every deleted account and
  * every account turned off that waits for its yes or got it within the last 7 days, leaving those younger than the
  * wait to the deletion already waiting for them. Then counts deletions still without a yes after `OVERDUE_HOURS`:
- * they are logged and reported as an error. Never throws.
+ * they are logged every sweep and reported as an error once a day while they last. Never throws: a sweep that failed
+ * answers `failed`.
  */
-export async function sweepAnalyticsDeletions(db: Database, deps: SwitchDeps & { batch?: number }): Promise<AnalyticsDeletion> {
+export async function sweepAnalyticsDeletions(
+  db: Database,
+  deps: SwitchDeps & { batch?: number; overdue?: { reportedAt?: number | undefined } },
+): Promise<AnalyticsDeletion> {
   const { deleter } = deps;
   if (deleter.kind === 'off') return { kind: 'off' };
   if (deleter.kind === 'missing') return { kind: 'missing', names: deleter.names };
@@ -152,13 +159,23 @@ export async function sweepAnalyticsDeletions(db: Database, deps: SwitchDeps & {
              and not exists (select 1 from accounts a where a.id = d.account_id))
         )::int as count`)
     ).rows;
+    const incident = deps.overdue ?? overdueIncident;
     if ((overdue?.count ?? 0) > 0) {
       log(`[analytics] ${overdue!.count} deletions at PostHog still not accepted after ${OVERDUE_HOURS} hours. Check PostHog's status and the personal key, then run delete-account --analytics --confirm.`);
-      report(new AnalyticsDeletionOverdue());
+      // Once a day while it lasts: the log says it every hour, Sentry hears it once.
+      const now = Date.now();
+      if (incident.reportedAt === undefined || now - incident.reportedAt >= 24 * 3_600_000) {
+        incident.reportedAt = now;
+        report(new AnalyticsDeletionOverdue());
+      }
+    } else {
+      // Over: the next one is a new incident, reported at once.
+      incident.reportedAt = undefined;
     }
     return result;
   } catch (error) {
-    log(`[analytics] sweep of deletions at PostHog failed: ${error instanceof Error ? error.name : 'unknown'}. The next sweep asks again.`);
-    return { kind: 'done', waiting: 0, again: 0, off: 0, deleted: 0, offDeleted: 0, failed: 0, failure: null, waitedMs: 0 };
+    const failure = error instanceof Error ? error.name : 'unknown';
+    log(`[analytics] sweep of deletions at PostHog failed: ${failure}. The next sweep asks again.`);
+    return { kind: 'failed', failure };
   }
 }

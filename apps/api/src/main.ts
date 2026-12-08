@@ -1,7 +1,8 @@
-import { analyticsFromEnv, deleterFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
+import { analyticsFromEnv, analyticsOn, deleterFromEnv, shutdownAnalytics, useAnalytics } from '@builtiz/analytics';
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
+import { markDeletionReady } from './analytics-ready.js';
 import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
 import { closeErrorReports, startErrorReports } from './error-reports.js';
@@ -38,6 +39,10 @@ async function main(): Promise<void> {
   // hour apart cannot skip it, then hourly.
   setTimeout(() => void sweepAnalyticsDeletions(db, { deleter }), 2 * 60 * 1000).unref();
   setInterval(() => void sweepAnalyticsDeletions(db, { deleter }), 60 * 60 * 1000).unref();
+  // Tells the worker, through the database, whether this API can delete at PostHog: the worker counts only while it
+  // can (analytics-ready.ts). At start, then hourly.
+  await markDeletionReady(db, deleter, analyticsOn());
+  setInterval(() => void markDeletionReady(db, deleter, analyticsOn()), 60 * 60 * 1000).unref();
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
   setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();

@@ -286,7 +286,9 @@ export type AnalyticsDeletion =
    * of the others, and `failed` were not deleted, for the reason in `failure`. `waitedMs` is how long it first waited
    * for events still on their way.
    */
-  | { kind: 'done'; waiting: number; again: number; off: number; deleted: number; offDeleted: number; failed: number; failure: string | null; waitedMs: number };
+  | { kind: 'done'; waiting: number; again: number; off: number; deleted: number; offDeleted: number; failed: number; failure: string | null; waitedMs: number }
+  /** The hourly sweep only: it failed before asking (the database did not answer), for the reason in `failure`. */
+  | { kind: 'failed'; failure: string };
 
 /**
  * Deletes at PostHog what it holds for deleted accounts: those named (right after a deletion), or with none named
@@ -399,6 +401,11 @@ export async function readTurnedOff(db: Database): Promise<TurnedOff[]> {
  * Asks PostHog to delete what it holds for accounts turned off, `size` at a time. Each batch is read again just
  * before its call, so only accounts still off since the same switch are asked: one turned on (or off again) since it
  * was read keeps its person. A yes fills `analytics_deleted_at` for that switch only, keeping an earlier yes's time.
+ *
+ * Known limit: an account turned on in the milliseconds between that read and PostHog's handling of the call loses
+ * the person its turn on just set (its sign-up day, how it signs in, and `account_created`); its next events make the
+ * person again. Asked hourly for the week after the yes, an account meets that window about 168 times, each a few
+ * milliseconds wide. Accepted: the loss is a few properties, and asking for the week covers events that arrive late.
  */
 export async function askTurnedOff(
   db: Database,
