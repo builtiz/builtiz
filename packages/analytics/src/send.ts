@@ -1,6 +1,7 @@
 import { accounts, type Database } from '@builtiz/db';
 import { eq } from 'drizzle-orm';
 import { EVENTS, PERSON, TEST_NETWORK, type EventName, type EventProperties, type PersonProperties } from './events.js';
+import { deleterFromEnv } from './person.js';
 import { eventId } from './seed.js';
 import { posthogTransport, type Transport } from './transport.js';
 
@@ -21,6 +22,7 @@ import { posthogTransport, type Transport } from './transport.js';
  * - **The same row, the same event.** The event's id is made from its seed (`seed.ts`), its time from the row.
  * - **Counted when lost.** Every event not sent (a gate that failed, too many waiting, PostHog down) is counted in
  *   one tally, logged at most once a minute and in full at shutdown.
+ * - **All three keys or nothing.** `POSTHOG_KEY` without the keys that delete at PostHog counts nothing.
  */
 
 /** When the event happened (the row's time) and the row it comes from (the seed of its id). */
@@ -36,6 +38,11 @@ export interface Analytics {
   sendEvent<E extends EventName>(db: Database, accountId: string, event: E, properties: EventProperties<E>, source: EventSource): void;
   /** Updates what PostHog keeps about the account, after the gate. Returns at once; never throws. */
   setPerson(db: Database, accountId: string, properties: PersonProperties): void;
+  /**
+   * Like `setPerson`, but the properties are read by `read` after the gate passes, inside the gated work, so a count
+   * is read only for an account that shares and is as fresh as the moment it leaves. Returns at once; never throws.
+   */
+  setPersonFrom(db: Database, accountId: string, read: () => Promise<PersonProperties>): void;
   /**
    * Waits for the gates already started, then sends what is queued, all within `limitMs` (5 seconds by default).
    * A send after this is dropped and counted.
@@ -72,7 +79,7 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
     db: Database;
     accountId: string;
     what: string;
-    work: () => void;
+    work: () => void | Promise<void>;
     /** Counted as lost when shutdown gave up on it, so a late answer is not counted again. */
     abandoned: boolean;
     done: Promise<void>;
@@ -106,7 +113,7 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
         if (!gate.abandoned) countNotSent(`${gate.what}: after shutdown`);
         return;
       }
-      gate.work();
+      await gate.work();
     } catch (error) {
       if (!gate.abandoned) countNotSent(`${gate.what}: ${error instanceof Error ? error.name : 'unknown'}`);
     }
@@ -126,7 +133,7 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
   };
 
   /** Runs `work` after the gate, in the background. Nothing it does reaches the caller. */
-  const afterGate = (db: Database, accountId: string, what: string, work: () => void): void => {
+  const afterGate = (db: Database, accountId: string, what: string, work: () => void | Promise<void>): void => {
     if (closed) return countNotSent(`${what}: after shutdown`);
     if (waiting.length >= MAX_WAITING) return countNotSent(`${what}: too many waiting`);
     let finish!: () => void;
@@ -173,6 +180,20 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
       }
     },
 
+    setPersonFrom(db, accountId, read) {
+      afterGate(db, accountId, 'person', async () => {
+        const properties = await read();
+        // Read and sent with no wait between them, so the value that leaves is the one just read.
+        const checked = PERSON.safeParse(properties);
+        if (!checked.success) {
+          log('[analytics] refused person properties: they do not match the catalogue.');
+          return;
+        }
+        const fields = checked.data as Record<string, string | number>;
+        if (Object.keys(fields).length > 0 && !closed) transport.setPerson(accountId, fields);
+      });
+    },
+
     async shutdown(limitMs = SHUTDOWN_LIMIT_MS) {
       const deadline = Date.now() + limitMs;
       const left = () => Math.max(0, deadline - Date.now());
@@ -198,17 +219,25 @@ const off: Analytics = {
   on: false,
   sendEvent() {},
   setPerson() {},
+  setPersonFrom() {},
   async shutdown() {},
 };
 
 /**
- * Analytics as the environment sets it: PostHog when `POSTHOG_KEY` is set (the hosted copy's production only),
- * off otherwise.
+ * Analytics as the environment sets it: PostHog only when `POSTHOG_KEY` and the two keys that delete there
+ * (`POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`) are all set (the hosted copy's production only), off otherwise.
+ * Counting without a way to delete would break the switch's promise (turning it off deletes), so with the first key
+ * alone nothing is counted, and the log says which keys are missing. The API and the worker both start this way.
  */
-export function analyticsFromEnv(env: NodeJS.ProcessEnv = process.env, log?: (line: string) => void): Analytics {
+export function analyticsFromEnv(env: NodeJS.ProcessEnv = process.env, log: (line: string) => void = (line) => console.warn(line)): Analytics {
   const key = env.POSTHOG_KEY?.trim();
   if (!key) return off;
-  return createAnalytics({ transport: posthogTransport(key), ...(log ? { log } : {}) });
+  const setup = deleterFromEnv(env);
+  if (setup.kind === 'missing') {
+    log(`[analytics] POSTHOG_KEY is set without ${setup.names.join(' and ')}, so nothing is counted: what is counted could not be deleted. Set ${setup.names.length > 1 ? 'them' : 'it'}, or unset POSTHOG_KEY.`);
+    return off;
+  }
+  return createAnalytics({ transport: posthogTransport(key), log });
 }
 
 /**
@@ -250,6 +279,15 @@ export function sendEvent<E extends EventName>(db: Database, accountId: string, 
 export function setPerson(db: Database, accountId: string, properties: PersonProperties): void {
   try {
     current.setPerson(db, accountId, properties);
+  } catch {
+    // Never reaches the caller.
+  }
+}
+
+/** `Analytics.setPersonFrom` on the process's analytics. Returns at once; never throws. */
+export function setPersonFrom(db: Database, accountId: string, read: () => Promise<PersonProperties>): void {
+  try {
+    current.setPersonFrom(db, accountId, read);
   } catch {
     // Never reaches the caller.
   }

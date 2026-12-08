@@ -120,5 +120,9 @@ services:
       # Measurement (docs/measurement-setup.md, steps 2 and 4): the same values as on the API.
       - key: SENTRY_DSN
         sync: false
-      - key: POSTHOG_KEY # The project key only (step 4e)
+      - key: POSTHOG_KEY # With the two below, as on the API (step 5e): without all three the worker counts nothing
+        sync: false
+      - key: POSTHOG_PERSONAL_API_KEY
+        sync: false
+      - key: POSTHOG_PROJECT_ID
         sync: false

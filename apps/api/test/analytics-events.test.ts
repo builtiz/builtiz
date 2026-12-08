@@ -1,6 +1,6 @@
 import { createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
-import { accounts, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, authSignInMethods, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,8 @@ import { SendError } from '../src/http-client.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { markNeedsReconnecting, type Networks } from '../src/networks/social-accounts.js';
+import { refreshNetworksConnected } from '../src/analytics-events.js';
+import { reportAccountCreated } from '../src/sign-in/accounts.js';
 import { checkPost, publishPost, type NetworkAdapter, type PublisherDeps } from '../src/publisher.js';
 import { sweep } from '../src/sweeper.js';
 import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -247,6 +249,50 @@ describe('events', () => {
     expect(named('post_on_hold').map((e) => e.properties)).toEqual([{ post_id: scheduled, network: 'bluesky', reason: 'needs_reconnecting' }]);
   });
 
+  it('a sign-in method linked later sends no second account_created, and leaves how the person signed up alone', async () => {
+    const person = await api.person();
+    await sent();
+    const [first] = await handle.db.select({ id: authSignInMethods.id }).from(authSignInMethods).where(eq(authSignInMethods.userId, person.userId));
+    // GitHub linked a minute later: the person now has two methods, and this one is not the earliest.
+    const [linked] = await handle.db
+      .insert(authSignInMethods)
+      .values({ userId: person.userId, providerId: 'github', accountId: `gh-${person.userId}`, createdAt: new Date(Date.now() + 60_000) })
+      .returning({ id: authSignInMethods.id });
+    transport = fakeTransport();
+    analytics = createAnalytics({ transport, log: () => undefined });
+    useAnalytics(analytics);
+    await reportAccountCreated(handle.db, person.userId, { id: linked!.id, providerId: 'github' });
+    await sent();
+    expect(transport.events).toEqual([]);
+    expect(transport.persons).toEqual([]);
+
+    // The earliest method still counts as the sign-up (the same event id: PostHog keeps it once).
+    transport = fakeTransport();
+    analytics = createAnalytics({ transport, log: () => undefined });
+    useAnalytics(analytics);
+    await reportAccountCreated(handle.db, person.userId, { id: first!.id, providerId: 'credential' });
+    await sent();
+    expect(transport.events.map((e) => [e.event, e.properties])).toEqual([['account_created', { sign_in_method: 'email' }]]);
+  });
+
+  it('counts networks_connected inside the gated work: nothing is read for an account turned off', async () => {
+    const person = await api.person();
+    await connectBluesky(person);
+    await sent();
+    const counts = transport.persons.filter((p) => p.distinctId === person.accountId && 'networks_connected' in p.properties);
+    expect(counts.at(-1)?.properties).toEqual({ networks_connected: 1 });
+
+    // Turned off before the gate runs: nothing is read or sent.
+    transport = fakeTransport();
+    analytics = createAnalytics({ transport, log: () => undefined });
+    useAnalytics(analytics);
+    await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, person.accountId));
+    refreshNetworksConnected(handle.db, person.accountId);
+    await sent();
+    expect(transport.persons).toEqual([]);
+
+  });
+
   it('sends nothing for an account that turned sharing off', async () => {
     const person = await api.person();
     await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, person.accountId));
@@ -296,6 +342,9 @@ describe('engine safety', () => {
             throw new Error('analytics broke');
           },
           setPerson() {
+            throw new Error('analytics broke');
+          },
+          setPersonFrom() {
             throw new Error('analytics broke');
           },
           shutdown: () => new Promise(() => {}),

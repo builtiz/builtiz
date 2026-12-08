@@ -141,6 +141,13 @@
       "when": 1796698435849,
       "tag": "0019_telegram",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796719799426,
+      "tag": "0020_analytics_deleted",
+      "breakpoints": true
     }
   ]
 }

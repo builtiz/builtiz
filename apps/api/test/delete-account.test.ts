@@ -390,10 +390,10 @@ describe('delete-account', () => {
     const boBefore = await rowsOf(ownerOf(bo));
 
     const dry = await deleteAgain(handle.db, networks, { confirm: false });
-    expect(dry).toEqual({ found: 1, deleted: 0, busy: 0, refused: 0, failed: 0 });
+    expect(dry).toEqual({ found: 1, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, refused: 0, failed: 0 });
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
 
-    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 1, deleted: 1, busy: 0, refused: 0, failed: 0 });
+    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 1, deleted: 1, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, refused: 0, failed: 0 });
     for (const [table, count] of Object.entries(await rowsOf(ownerOf(ada)))) expect(count, table).toBe(0);
     expect(await rowsOf(ownerOf(bo))).toEqual(boBefore);
     // Still one line in the log: the same account, with the time of its latest deletion.
@@ -404,12 +404,12 @@ describe('delete-account', () => {
     await handle.db.insert(socialAccounts).values({ accountId: ada.accountId, network: 'bluesky', networkAccountId: 'did:plc:back', handle: 'ada.test' }).returning().then(async ([row]) => {
       await handle.pool.query(`insert into social_account_secrets (social_account_id, secrets) values ($1, 'sealed')`, [row!.id]);
     });
-    expect(await deleteAgain(handle.db, { ...networks, keys: undefined }, { confirm: true })).toEqual({ found: 1, deleted: 0, busy: 0, refused: 1, failed: 0 });
+    expect(await deleteAgain(handle.db, { ...networks, keys: undefined }, { confirm: true })).toEqual({ found: 1, deleted: 0, busy: 0, noTokenKeys: 1, noAnalyticsKeys: 0, refused: 0, failed: 0 });
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
     await handle.db.delete(accounts).where(eq(accounts.id, ada.accountId));
 
     // With nothing brought back, it finds nothing.
-    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 0, deleted: 0, busy: 0, refused: 0, failed: 0 });
+    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 0, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, refused: 0, failed: 0 });
   });
 });
 
@@ -551,7 +551,7 @@ describe('delete-account and PostHog', () => {
     expect(slept[0]).toBeGreaterThan(50_000);
     // Without the deleting key, --again refuses every account it found.
     await handle.db.insert(accounts).values({ id: ada.accountId });
-    expect(await deleteAgain(handle.db, networks, { confirm: true, analytics: { kind: 'missing', names: ['POSTHOG_PROJECT_ID'] } })).toMatchObject({ found: 1, deleted: 0, refused: 1 });
+    expect(await deleteAgain(handle.db, networks, { confirm: true, analytics: { kind: 'missing', names: ['POSTHOG_PROJECT_ID'] } })).toMatchObject({ found: 1, deleted: 0, noAnalyticsKeys: 1, noTokenKeys: 0, refused: 0 });
     await handle.db.delete(accounts).where(eq(accounts.id, ada.accountId));
   });
 

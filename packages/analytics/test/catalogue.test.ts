@@ -113,6 +113,32 @@ describe('with no key', () => {
   });
 });
 
+describe('POSTHOG_KEY without the keys that delete at PostHog', () => {
+  it('counts nothing, on the API and the worker alike, and the log names what is missing', async () => {
+    const cases: Array<[NodeJS.ProcessEnv, string]> = [
+      [{ POSTHOG_KEY: 'phc_test' }, 'POSTHOG_PERSONAL_API_KEY and POSTHOG_PROJECT_ID'],
+      [{ POSTHOG_KEY: 'phc_test', POSTHOG_PROJECT_ID: '12' }, 'POSTHOG_PERSONAL_API_KEY'],
+      [{ POSTHOG_KEY: 'phc_test', POSTHOG_PERSONAL_API_KEY: 'phx_test' }, 'POSTHOG_PROJECT_ID'],
+      [{ POSTHOG_KEY: 'phc_test', POSTHOG_PERSONAL_API_KEY: 'phx_test', POSTHOG_PROJECT_ID: 'not-a-number' }, 'POSTHOG_PROJECT_ID'],
+    ];
+    for (const [env, missing] of cases) {
+      const lines: string[] = [];
+      const analytics = analyticsFromEnv(env, (line) => lines.push(line));
+      expect(analytics.on).toBe(false);
+      analytics.sendEvent(untouchable, ACCOUNT, 'social_account_disconnected', { network: 'x' }, { seed: ACCOUNT, at: new Date() });
+      await analytics.shutdown();
+      expect(lines).toEqual([`[analytics] POSTHOG_KEY is set without ${missing}, so nothing is counted: what is counted could not be deleted. ${missing.includes(' and ') ? 'Set them' : 'Set it'}, or unset POSTHOG_KEY.`]);
+      expect(lines.join(' ')).not.toContain('phx_test');
+    }
+  });
+
+  it('is on with all three set', async () => {
+    const analytics = analyticsFromEnv({ POSTHOG_KEY: 'phc_test', POSTHOG_PERSONAL_API_KEY: 'phx_test', POSTHOG_PROJECT_ID: '12' }, () => undefined);
+    expect(analytics.on).toBe(true);
+    await analytics.shutdown(100);
+  });
+});
+
 describe('a refused event', () => {
   it('never reaches the database or PostHog, never throws, and is logged by name without its values', () => {
     const transport = fakeTransport();

@@ -255,7 +255,7 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         create: {
           // Not awaited: a slow read for analytics never delays a sign-up. It never throws.
           after: async (method) => {
-            void reportAccountCreated(db, method.userId, method.providerId);
+            void reportAccountCreated(db, method.userId, { id: method.id, providerId: method.providerId });
           },
         },
       },

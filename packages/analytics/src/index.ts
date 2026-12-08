@@ -12,6 +12,7 @@ export {
   MAX_WAITING,
   sendEvent,
   setPerson,
+  setPersonFrom,
   SHUTDOWN_LIMIT_MS,
   shutdownAnalytics,
   useAnalytics,

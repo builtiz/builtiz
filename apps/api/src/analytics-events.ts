@@ -1,7 +1,7 @@
-import { analyticsOn, assistantKind, delayOf, durationOf, leadTimeOf, sendEvent, setPerson, TEST_NETWORK, type AssistantTool, type ToolOutcome } from '@builtiz/analytics';
+import { assistantKind, delayOf, durationOf, leadTimeOf, sendEvent, setPersonFrom, TEST_NETWORK, type AssistantTool, type ToolOutcome } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
 import type { Problem } from '@builtiz/connectors';
-import { accounts, assistants, socialAccounts, type Database, type SocialNetwork } from '@builtiz/db';
+import { assistants, socialAccounts, type Database, type SocialNetwork } from '@builtiz/db';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 
 /**
@@ -94,21 +94,18 @@ export function reportPosted(
 
 /**
  * The person property `networks_connected`: how many social accounts the account has connected (one that needs
- * reconnecting still counts). Read in the background after a connect or a disconnect; nothing waits on it, and
- * with analytics off nothing is read.
+ * reconnecting still counts). Counted inside the gated work, after the gate found the account sharing, and sent
+ * at once: two connects close together each send the count as it is when they leave, never an older one after a
+ * newer. Nothing waits on it, and with analytics off nothing is read.
  */
 export function refreshNetworksConnected(db: Database, accountId: string): void {
-  if (!analyticsOn()) return;
-  void (async () => {
-    // Counted only for an account that shares (the gate reads it again before anything is sent).
-    const [sharing] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), isNull(accounts.analyticsOffAt)));
-    if (!sharing) return;
+  setPersonFrom(db, accountId, async () => {
     const [row] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(socialAccounts)
       .where(and(eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')));
-    setPerson(db, accountId, { networks_connected: row?.count ?? 0 });
-  })().catch(() => undefined);
+    return { networks_connected: row?.count ?? 0 };
+  });
 }
 
 /** The person's answer for an unclear post: "It's on the network" is `post_posted`, "It's not there" `post_failed`. */
@@ -180,16 +177,13 @@ export function reportDraftsApproved(db: Database, accountId: string, count: num
   if (count > 0) afterCommit(() => sendEvent(db, accountId, 'assistant_drafts_approved', { count }, { seed: randomUUID(), at: new Date() }));
 }
 
-/** The person property `assistants_connected`, read in the background for an account that shares, as `networks_connected`. */
+/** The person property `assistants_connected`, counted inside the gated work, as `networks_connected`. */
 function refreshAssistantsConnected(db: Database, accountId: string): void {
-  if (!analyticsOn()) return;
-  void (async () => {
-    const [sharing] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), isNull(accounts.analyticsOffAt)));
-    if (!sharing) return;
+  setPersonFrom(db, accountId, async () => {
     const [row] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(assistants)
       .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)));
-    setPerson(db, accountId, { assistants_connected: row?.count ?? 0 });
-  })().catch(() => undefined);
+    return { assistants_connected: row?.count ?? 0 };
+  });
 }

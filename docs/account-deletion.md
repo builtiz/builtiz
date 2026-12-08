@@ -1,6 +1,6 @@
 # Deleting an account on request
 
-As of 5 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once, so one run meets both clocks.
+As of 8 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once, so one run meets both clocks.
 
 ## Who runs it, and when
 
@@ -42,8 +42,8 @@ What it prints, and what to do:
 | `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
 | `… has more than one person.` | Another person shares the account (not possible today: one person per account) | Nothing was deleted. Decide with the founder |
 | `More than one person signs in with this address…` | Two people's addresses differ only in capitals | Nothing was deleted. Find the right one with the founder |
-| `PostHog: deleted for 1 of 1 deleted accounts, after waiting 60 seconds…` | PostHog accepted the deletion | Run `--analytics --confirm` the next day |
-| `PostHog: deleted for N of M accounts that turned sharing off this week.` | `--analytics` also asked about accounts that turned off "Share how I use Builtiz" in Settings | Nothing more. In the week after migration 0018 every account made before it is listed too: it was turned off then, and nothing was ever sent for it |
+| `PostHog: deleted for 1 of 1 deleted accounts, after waiting 60 seconds…` | PostHog accepted the deletion | Nothing more: the API asks again hourly for 7 days |
+| `PostHog: deleted for N of M accounts that turned sharing off this week.` | `--analytics` also asked about accounts that turned off "Share how I use Builtiz" in Settings | Nothing more. Accounts migration 0018 turned off (made between migrations 0017 and 0018) are listed until PostHog says yes, then for a week: if `POSTHOG_KEY` was set in that time, events may have been sent for them. Accounts migration 0017 turned off are never listed: nothing was ever sent for them |
 | `PostHog: no account waits for it.` | Nothing to ask | Nothing more |
 | `PostHog: would ask about N deleted accounts it has not accepted, again about M…, and about K accounts that turned sharing off this week.` | The `--analytics` dry run | Add `--confirm` |
 | `PostHog: not deleted for N (<reason>)` (exit code 1) | The account is deleted here, but PostHog did not accept, or did not answer; `deleted again meanwhile` means a restore and `--again` deleted it again while it waited | Run `--analytics --confirm` later (below) until it says deleted |
@@ -70,7 +70,7 @@ node apps/api/dist/delete-account-command.js --analytics            # how many d
 node apps/api/dist/delete-account-command.js --analytics --confirm  # ask PostHog again for all of them
 ```
 
-It asks again for every deleted account whose `analytics_deleted_at` is empty, for every one PostHog accepted within the last 7 days (an event can reach PostHog after its yes), and for every account that turned "Share how I use Builtiz" off in the last 7 days and is still off (the API deletes those itself, a minute after the switch and again in its hourly sweep for 3 hours; this covers an API that was down longer), at most 1,000 in one call. It exits 1 while any is still refused. Asking twice does no harm. Run it the day after each deletion, and whenever a deletion printed `PostHog: not deleted`.
+The API asks PostHog again by itself, every hour, as this command does: for every deleted account whose `analytics_deleted_at` is empty, every one PostHog accepted within the last 7 days (an event can reach PostHog after its yes), and every account turned off in "Share how I use Builtiz" whose `accounts.analytics_deleted_at` is empty or within the last 7 days. A deletion still not accepted a day later is logged and reported to Sentry as `AnalyticsDeletionOverdue`. Run the command when that report comes, when a deletion printed `PostHog: not deleted`, or when the API has been down: it asks the same accounts at once, at most 1,000 in one call, and exits 1 while any is still refused. Asking twice does no harm.
 
 ## After a restore from a backup
 

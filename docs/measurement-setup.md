@@ -1,6 +1,6 @@
 # Measurement: turning on the keys
 
-As of 5 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged and off: nothing is counted or reported until the keys below are set (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
+As of 8 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged and off: nothing is counted or reported until the keys below are set (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
 
 1. One prompt to paste into Claude.ai, which drives the browser through the eight steps. Each step can also be followed by hand.
 2. The notice email to people who already have an account, as a draft. Nobody sends it but the owner.
@@ -78,7 +78,7 @@ Step 4. Sentry's uptime monitor on the status check.
   Note: Sentry keeps uptime results in every region, whatever the organisation's region. They hold only
   the address, the answer's status and its timing.
 
-Step 5. The PostHog keys, all three together on the API.
+Step 5. The PostHog keys, all three together on the API and on the worker.
   a. Open eu.posthog.com and sign in. Check that the project for Builtiz's app is in the EU Cloud
      (the address is eu.posthog.com). Report its project ID (a number; not secret).
   b. Project settings, before any key is set:
@@ -92,9 +92,10 @@ Step 5. The PostHog keys, all three together on the API.
   d. Open dashboard.render.com, the API service. Add three environment variables in one save:
      POSTHOG_KEY (the project key, phc_...), POSTHOG_PERSONAL_API_KEY (the personal key) and
      POSTHOG_PROJECT_ID (the number). Place the cursor in each; I paste. Ask for my "yes" before saving.
-  e. Open the worker. Add POSTHOG_KEY only (the same project key). Ask for my "yes" before saving.
-  f. After both restart, read the API's start log once. Report any line that starts with "[analytics]":
-     one that says POSTHOG_KEY is set without the other two means a key is missing.
+  e. Open the worker. Add the same three, with the same values, in one save. Place the cursor in each; I
+     paste. Ask for my "yes" before saving. (Neither service counts anything unless all three are set.)
+  f. After both restart, read the API's and the worker's start logs once. Report any line that starts with
+     "[analytics]": one that says POSTHOG_KEY is set without another key means that service counts nothing.
   g. Sign in to app.builtiz.com and open Settings. Report whether a "Privacy" section shows
      "Share how I use Builtiz". It shows only when all three keys are set on the API.
   h. Open vercel.com, the Builtiz project, Settings > Environment Variables. Check that
@@ -146,10 +147,10 @@ To every person who has an account today. Sent by the owner from Builtiz's own a
 
 ## 3. After each account deletion
 
-The day after each account is deleted (`delete-account`, `docs/account-deletion.md`), run:
+The API asks PostHog again by itself every hour, until PostHog confirms and then for 7 days, and reports a deletion still not confirmed a day later to Sentry as `AnalyticsDeletionOverdue`. When that report comes, or after the API was down, run:
 
 ```sh
 node apps/api/dist/delete-account-command.js --analytics --confirm
 ```
 
-Run it where the API runs (its shell on Render), as `docs/account-deletion.md` does: it needs the API's `DATABASE_URL`, `POSTHOG_KEY`, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID`. It asks PostHog again to delete what it holds for every deleted account PostHog has not confirmed, and for those it confirmed in the last 7 days, and for every account that turned "Share how I use Builtiz" off in the last 7 days.
+Run it where the API runs (its shell on Render), as `docs/account-deletion.md` does: it needs the API's `DATABASE_URL`, `POSTHOG_KEY`, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID`. It asks PostHog again to delete what it holds for every deleted account PostHog has not confirmed, and for those it confirmed in the last 7 days, and the same for every account turned off in "Share how I use Builtiz".

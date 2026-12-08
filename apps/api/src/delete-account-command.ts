@@ -79,10 +79,10 @@ try {
     const networks = await loadNetworks(process.env);
     const tally = await deleteAgain(db, networks, { confirm, analytics });
     console.log(
-      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.refused}. Failed: ${tally.failed}.`,
+      `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.noTokenKeys}. Refused (PostHog keys missing): ${tally.noAnalyticsKeys}. Refused (other): ${tally.refused}. Failed: ${tally.failed}.`,
     );
     if (!confirm && tally.found > 0) console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete them.');
-    if (tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
+    if (tally.noTokenKeys > 0 || tally.noAnalyticsKeys > 0 || tally.refused > 0 || tally.failed > 0) process.exitCode = 1;
     else if (tally.busy > 0) process.exitCode = 2;
     if (confirm && tally.deleted > 0) {
       console.log('[delete-account] Now asking PostHog to delete what the accounts sent since the backup.');

@@ -2,7 +2,7 @@ import { analyticsFromEnv, deleterFromEnv, shutdownAnalytics, useAnalytics } fro
 import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { createApp } from './app.module.js';
-import { sweepTurnedOff } from './analytics-switch.js';
+import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
 import { closeErrorReports, startErrorReports } from './error-reports.js';
 import { loadNetworks } from './networks/networks.js';
@@ -30,15 +30,14 @@ async function main(): Promise<void> {
   // With no mail settings nothing asks for an email to be sent, so the mailer that only keeps them is never used.
   const mailer = signInConfig.mail ? smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from) : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer });
+  // With POSTHOG_KEY but a key that deletes missing, `analyticsFromEnv` counted nothing and said why.
   const deleter = deleterFromEnv(process.env);
-  if (deleter.kind === 'missing') {
-    console.warn(`[analytics] POSTHOG_KEY is set without ${deleter.names.join(' and ')}: accounts are counted, Settings shows no switch, so nobody can turn it off. Set them, or unset POSTHOG_KEY on the API and the worker.`);
-  }
   const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks, analytics: { deleter } });
-  // Accounts turned off whose deletion a restart may have lost (Settings > Privacy).
-  // Once soon after start, so deploys an hour apart cannot skip it, then hourly.
-  setTimeout(() => void sweepTurnedOff(db, { deleter }), 2 * 60 * 1000).unref();
-  setInterval(() => void sweepTurnedOff(db, { deleter }), 60 * 60 * 1000).unref();
+  // Deletions at PostHog not yet accepted, or accepted this week (accounts turned off in Settings > Privacy, and
+  // deleted accounts): asked again until PostHog says yes, then for 7 days. Once soon after start, so deploys an
+  // hour apart cannot skip it, then hourly.
+  setTimeout(() => void sweepAnalyticsDeletions(db, { deleter }), 2 * 60 * 1000).unref();
+  setInterval(() => void sweepAnalyticsDeletions(db, { deleter }), 60 * 60 * 1000).unref();
   await announceFirstPersonCode({ db, config: signInConfig }, { replace: true });
   // A code lasts 24 hours. A copy left waiting longer gets a new one without a restart.
   setInterval(() => void announceFirstPersonCode({ db, config: signInConfig }).catch(() => undefined), 60 * 60 * 1000).unref();

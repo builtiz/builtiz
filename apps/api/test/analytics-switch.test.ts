@@ -1,10 +1,11 @@
-import { createAnalytics, eventId, fakeTransport, posthogDeleter, useAnalytics, type Analytics, type DeleterSetup, type FakeTransport } from '@builtiz/analytics';
+import { createAnalytics, eventId, fakeTransport, posthogDeleter, useAnalytics, type Analytics, type DeleterSetup, type FakeTransport, type PersonDeleter } from '@builtiz/analytics';
 import { startPostHogStandIn, type PostHogStandIn } from '@builtiz/analytics/testing';
-import { accounts, deletedAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, deletedAccounts, MEMBERSHIP_ROLES, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { sweepTurnedOff, type SwitchDeps } from '../src/analytics-switch.js';
+import { AnalyticsDeletionOverdue, sweepAnalyticsDeletions, type SwitchDeps } from '../src/analytics-switch.js';
 import { deleteAnalytics } from '../src/delete-account.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, type TestApp } from './helpers.js';
 
@@ -24,10 +25,12 @@ let before: Analytics;
 const logged: string[] = [];
 /** The background deletions waiting for their time, as the API's timer would hold them. */
 const jobs: Array<() => Promise<void>> = [];
+const reported: Error[] = [];
 const deps: SwitchDeps = {
   deleter: { kind: 'off' },
   log: (line) => logged.push(line),
   schedule: (job) => void jobs.push(job),
+  report: (error) => void reported.push(error),
 };
 
 beforeAll(async () => {
@@ -51,6 +54,7 @@ beforeEach(async () => {
   posthog.received.length = 0;
   posthog.deleteAnswer = { status: 202 };
   logged.length = 0;
+  reported.length = 0;
   jobs.length = 0;
   deps.deleter = setup;
   transport = fakeTransport();
@@ -59,6 +63,8 @@ beforeEach(async () => {
 });
 
 const deletions = () => posthog.received.filter((call) => call.kind === 'delete');
+const deletedAt = async (accountId: string) =>
+  (await handle.db.select({ at: accounts.analyticsDeletedAt }).from(accounts).where(eq(accounts.id, accountId)))[0]?.at ?? null;
 /** Runs the background deletions whose time has come, as the timer would. */
 const runJobs = async () => {
   for (const job of jobs.splice(0)) await job();
@@ -143,7 +149,20 @@ describe('PATCH /api/analytics', () => {
     await ada.agent.patch('/api/analytics').send({ on: false }).expect(200);
     await runJobs();
     expect((await ada.agent.get('/api/analytics').expect(200)).body.on).toBe(false);
-    expect(logged).toEqual(['[analytics] sharing turned off, PostHog did not delete: HTTP 503. The hourly sweep asks again.']);
+    expect(logged).toEqual(['[analytics] sharing turned off, PostHog did not delete: HTTP 503. The hourly sweep asks again until it does.']);
+    expect(await deletedAt(ada.accountId)).toBeNull();
+  });
+
+  it("records PostHog's yes for the switch, and empties it when the switch changes", async () => {
+    const ada = await api.person();
+    await ada.agent.patch('/api/analytics').send({ on: false }).expect(200);
+    expect(await deletedAt(ada.accountId)).toBeNull();
+    await runJobs();
+    expect(await deletedAt(ada.accountId)).toBeInstanceOf(Date);
+    await ada.agent.patch('/api/analytics').send({ on: true }).expect(200);
+    expect(await deletedAt(ada.accountId)).toBeNull();
+    await ada.agent.patch('/api/analytics').send({ on: false }).expect(200);
+    expect(await deletedAt(ada.accountId)).toBeNull();
   });
 
   it('turned on: tells PostHog the sign-up day and how the person signs in, with account_created from the account', async () => {
@@ -171,6 +190,12 @@ describe('PATCH /api/analytics', () => {
     expect(transport.events).toHaveLength(1);
   });
 
+  it('is changed only by an owner: owner is the only role a member can have today', () => {
+    // When another role is added, PATCH /api/analytics must refuse it (the choice is the account's): change the
+    // controller, then this line.
+    expect(MEMBERSHIP_ROLES).toEqual(['owner']);
+  });
+
   it('refuses anything but true or false, with a sentence, and saves nothing', async () => {
     const ada = await api.person();
     for (const body of [{}, { on: 'false' }, { on: null }, [false]]) {
@@ -182,20 +207,102 @@ describe('PATCH /api/analytics', () => {
 });
 
 describe('the hourly sweep', () => {
-  it('asks again for accounts turned off between the wait and 3 hours ago, still off: a restart loses nothing', async () => {
-    const recent = await api.person();
-    const due = await api.person();
-    const old = await api.person();
-    const back = await api.person();
-    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
-    await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, recent.accountId));
-    await handle.db.update(accounts).set({ analyticsOffAt: hoursAgo(1) }).where(eq(accounts.id, due.accountId));
-    await handle.db.update(accounts).set({ analyticsOffAt: hoursAgo(4) }).where(eq(accounts.id, old.accountId));
-    await handle.db.update(accounts).set({ analyticsOffAt: null }).where(eq(accounts.id, back.accountId));
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
+  const turnOff = (accountId: string, offAt: Date | null, deleted: Date | null = null) =>
+    handle.db.update(accounts).set({ analyticsOffAt: offAt, analyticsDeletedAt: deleted }).where(eq(accounts.id, accountId));
 
-    expect(await sweepTurnedOff(handle.db, deps)).toEqual({ asked: 1, deleted: 1 });
-    expect(deletions().map((call) => call.distinctIds)).toEqual([[due.accountId]]);
-    expect(await sweepTurnedOff(handle.db, { ...deps, deleter: { kind: 'off' } })).toEqual({ asked: 0, deleted: 0 });
+  it('asks until PostHog says yes, however long it was down, then for 7 days after; never the young, the turned on or the backfill', async () => {
+    const recent = await api.person();
+    const outage = await api.person();
+    const acceptedLately = await api.person();
+    const acceptedLongAgo = await api.person();
+    const backfill = await api.person();
+    const back = await api.person();
+    await turnOff(recent.accountId, new Date());
+    // Turned off 5 hours ago, through an outage of PostHog longer than the old 3-hour look-back: still asked.
+    await turnOff(outage.accountId, hoursAgo(5));
+    await turnOff(acceptedLately.accountId, hoursAgo(50), hoursAgo(48));
+    await turnOff(acceptedLongAgo.accountId, hoursAgo(9 * 24), hoursAgo(8 * 24));
+    await turnOff(backfill.accountId, hoursAgo(3 * 24), new Date(0));
+    await turnOff(back.accountId, null);
+
+    posthog.deleteAnswer = { status: 503 };
+    expect(await sweepAnalyticsDeletions(handle.db, deps)).toMatchObject({ off: 2, offDeleted: 0, failed: 2, failure: 'HTTP 503' });
+    expect(await deletedAt(outage.accountId)).toBeNull();
+    expect(logged).toContain('[analytics] sweep: PostHog did not delete for 2 accounts: HTTP 503. The next sweep asks again.');
+
+    posthog.deleteAnswer = { status: 202 };
+    posthog.received.length = 0;
+    expect(await sweepAnalyticsDeletions(handle.db, deps)).toMatchObject({ off: 2, offDeleted: 2, failed: 0 });
+    expect(deletions().flatMap((call) => call.distinctIds).sort()).toEqual([outage.accountId, acceptedLately.accountId].sort());
+    const firstYes = await deletedAt(outage.accountId);
+    expect(firstYes).toBeInstanceOf(Date);
+
+    // Asked again within the week, keeping the first yes's time; the backfill is never asked.
+    posthog.received.length = 0;
+    await sweepAnalyticsDeletions(handle.db, deps);
+    expect(deletions().flatMap((call) => call.distinctIds)).toContain(outage.accountId);
+    expect(deletions().flatMap((call) => call.distinctIds)).not.toContain(backfill.accountId);
+    expect(await deletedAt(outage.accountId)).toEqual(firstYes);
+    expect(reported).toEqual([]);
+
+    expect(await sweepAnalyticsDeletions(handle.db, { ...deps, deleter: { kind: 'off' } })).toEqual({ kind: 'off' });
+  });
+
+  it('also asks again for deleted accounts, so no one has to run --analytics by hand', async () => {
+    const ada = await api.person();
+    await handle.db.execute(sql`delete from accounts where id = ${ada.accountId}`);
+    await handle.db.insert(deletedAccounts).values({ accountId: ada.accountId, deletedAt: hoursAgo(5) });
+    expect(await sweepAnalyticsDeletions(handle.db, deps)).toMatchObject({ waiting: 1, deleted: 1 });
+    expect(deletions().map((call) => call.distinctIds)).toEqual([[ada.accountId]]);
+  });
+
+  it('reports deletions PostHog has not accepted a day after the switch, by the error type only', async () => {
+    const ada = await api.person();
+    await turnOff(ada.accountId, hoursAgo(25));
+    posthog.deleteAnswer = { status: 503, body: { detail: 'secret detail' } };
+    await sweepAnalyticsDeletions(handle.db, deps);
+    expect(reported.map((error) => error.constructor)).toEqual([AnalyticsDeletionOverdue]);
+    expect(logged.some((line) => line.startsWith('[analytics] 1 deletions at PostHog still not accepted after 24 hours.'))).toBe(true);
+    expect(logged.join(' ')).not.toContain('secret detail');
+  });
+
+  it('reads each batch again just before its call: an account turned on meanwhile keeps its person', async () => {
+    const ada = await api.person();
+    const bo = await api.person();
+    await turnOff(ada.accountId, hoursAgo(2));
+    await turnOff(bo.accountId, hoursAgo(1));
+    const asked: string[][] = [];
+    const deleter: PersonDeleter = {
+      async deletePersons(ids) {
+        asked.push([...ids]);
+        // Bo turns sharing back on while Ada's batch is with PostHog.
+        await bo.agent.patch('/api/analytics').send({ on: true }).expect(200);
+        return { deleted: true };
+      },
+    };
+    expect(await sweepAnalyticsDeletions(handle.db, { ...deps, deleter: { kind: 'on', deleter }, batch: 1 })).toMatchObject({ off: 1, offDeleted: 1 });
+    expect(asked).toEqual([[ada.accountId]]);
+    expect(await deletedAt(bo.accountId)).toBeNull();
+  });
+
+  it('migration 0020 marks only the accounts migration 0017 turned off, so they are never asked', async () => {
+    const before0017 = await api.person();
+    const alsoBefore = await api.person();
+    const made0018 = await api.person();
+    const byPerson = await api.person();
+    const stamp = hoursAgo(80);
+    await turnOff(before0017.accountId, stamp);
+    await turnOff(alsoBefore.accountId, stamp);
+    await turnOff(made0018.accountId, hoursAgo(79));
+    await turnOff(byPerson.accountId, hoursAgo(30));
+    const file = readFileSync(new URL('../../../packages/db/migrations/0020_analytics_deleted.sql', import.meta.url), 'utf8');
+    const update = file.slice(file.indexOf('UPDATE "accounts"'));
+    await handle.db.execute(sql.raw(update));
+    expect(await deletedAt(before0017.accountId)).toEqual(new Date(0));
+    expect(await deletedAt(alsoBefore.accountId)).toEqual(new Date(0));
+    expect(await deletedAt(made0018.accountId)).toBeNull();
+    expect(await deletedAt(byPerson.accountId)).toBeNull();
   });
 });
 
@@ -204,7 +311,11 @@ describe('delete-account --analytics', () => {
     const ada = await api.person();
     const bo = await api.person();
     await ada.agent.patch('/api/analytics').send({ on: false }).expect(200);
-    await handle.db.update(accounts).set({ analyticsOffAt: new Date(Date.now() - 8 * 24 * 3_600_000) }).where(eq(accounts.id, bo.accountId));
+    // PostHog said yes 8 days ago: past the week of asking again.
+    await handle.db
+      .update(accounts)
+      .set({ analyticsOffAt: new Date(Date.now() - 9 * 24 * 3_600_000), analyticsDeletedAt: new Date(Date.now() - 8 * 24 * 3_600_000) })
+      .where(eq(accounts.id, bo.accountId));
 
     expect(await deleteAnalytics(handle.db, setup, { confirm: false })).toMatchObject({ kind: 'would_delete', off: 1 });
     expect(await deleteAnalytics(handle.db, setup, { confirm: true, waitMs: 0 })).toMatchObject({ off: 1, offDeleted: 1, failed: 0 });
