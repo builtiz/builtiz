@@ -105,11 +105,10 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
   const from: EventSource = { id: billingEventId, eventType: event.eventType, occurredAt: event.occurredAt };
   try {
     if (detail.simulated) {
-      // A simulation tests the path, never a plan. Its outcome is `refused` (or `ignored`), and the log says "simulated:
-      // not applied", apart from a real refusal's "set aside"; `detail.simulated` marks its row.
       // A simulation tests the path, never a plan: its data is a sample, or whatever was typed in Paddle's simulator, so
       // it may name a real subscription, or claim a chargeback that never happened. Paddle is asked, as for any event
-      // (a sample subscription it does not have is set aside below), and nothing is written or canceled either way.
+      // (a sample subscription it does not have is set aside below), and nothing is written or canceled either way. Its
+      // outcome is `refused` (or `ignored`), logged "simulated: not applied", and `detail.simulated` marks its row.
       if (subscriptionId) await deps.provider.subscription(subscriptionId);
       console.log(`[billing] event ${event.eventType} simulated: not applied`);
       return finish(subscriptionId ? 'refused' : 'ignored');
