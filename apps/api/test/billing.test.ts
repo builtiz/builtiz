@@ -10,7 +10,7 @@ import { updateDraftPosts } from '../src/posts.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { releasePlanHolds, saveConnection, type Networks } from '../src/networks/social-accounts.js';
+import { releasePlanHolds, saveConnection, UNREADABLE, type Networks } from '../src/networks/social-accounts.js';
 import { publishPost, type PublisherDeps } from '../src/publisher.js';
 import { forgetEveryone, freshDb, queuedJobs, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
@@ -662,7 +662,8 @@ describe('plans through the API and the worker', () => {
 
   // ---- Found in the independent review of pull request 1 -------------------------------------------------------
 
-  it('Update post against a reconnect of a disconnected account on the same draft never deadlocks: both finish', async () => {
+  for (const waiting of ['on_hold', 'unconfirmed'] as const) {
+  it(`Update post against a reconnect of a disconnected account with a post ${waiting === 'on_hold' ? 'on hold' : 'to check'} on the same draft never deadlocks: both finish`, async () => {
     const maya = await api.person();
     onPlans([[maya, 'builder']]);
     const sky = await account(maya, 'bluesky', 'maya');
@@ -671,7 +672,10 @@ describe('plans through the API and the worker', () => {
     const at = ahead();
     await handle.db.insert(posts).values([
       { accountId: maya.accountId, draftId: made.id, text: 'first words', publishAt: at, socialAccountId: sky, network: 'bluesky', status: 'scheduled' },
-      { accountId: maya.accountId, draftId: made.id, text: 'first words', publishAt: at, socialAccountId: masto, network: 'mastodon', status: 'on_hold', problem: 'disconnected' },
+      waiting === 'on_hold'
+        ? { accountId: maya.accountId, draftId: made.id, text: 'first words', publishAt: at, socialAccountId: masto, network: 'mastodon', status: 'on_hold' as const, problem: 'disconnected' }
+        : // Its answer lost while the account could not be read: the reconnect asks Mastodon again.
+          { accountId: maya.accountId, draftId: made.id, text: 'first words', publishAt: at, socialAccountId: masto, network: 'mastodon', status: 'unconfirmed' as const, problem: 'unclear', lastError: UNREADABLE },
     ]);
     const saved = expectStatus(await maya.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'new words', revision: made.revision }), 200).body as { revision: number };
     const connection = { account: { networkAccountId: 'mastodon-maya', handle: 'maya', name: '', serverUrl: 'https://mastodon.example' }, secrets: { token: 'x' }, signInEndsAt: null };
@@ -704,12 +708,14 @@ describe('plans through the API and the worker', () => {
     expect(connected.kind).toBe('connected');
     expect(updated.kind).toBe('done');
     const after = await handle.db.select().from(posts).where(eq(posts.draftId, made.id));
-    expect(after.map((post) => [post.network, post.status, post.text]).sort()).toEqual([
-      ['bluesky', 'scheduled', 'new words'],
-      // The reconnect finished first, so the post it scheduled again was waiting when Update post copied the words.
-      ['mastodon', 'scheduled', 'new words'],
+    expect(after.map((post) => [post.network, post.status, post.text, post.problem]).sort()).toEqual([
+      ['bluesky', 'scheduled', 'new words', null],
+      // The reconnect finished first: the post it scheduled again was waiting when Update post copied the words; the
+      // post to check is asked of Mastodon again and keeps the words it was sent with.
+      waiting === 'on_hold' ? ['mastodon', 'scheduled', 'new words', null] : ['mastodon', 'unconfirmed', 'first words', null],
     ]);
   });
+  }
 
   it('on Free, an X post kept from a bigger plan can have its words edited with the link it had; adding a link says X needs a plan', async () => {
     const maya = await api.person();
@@ -851,6 +857,9 @@ describe('plans through the API and the worker', () => {
       // Either order: the claim counted first (150 went), or Schedule counted the waiting post (149 + 1): no room.
       expect(scheduled.status, JSON.stringify(scheduled.body)).toBe(400);
       expect(await handle.db.select().from(posts).where(eq(posts.draftId, made.id))).toHaveLength(0);
+    } else {
+      // In the month's last minutes the new post lands in the next month, which has room.
+      expect(scheduled.status, JSON.stringify(scheduled.body)).toBe(201);
     }
   });
 

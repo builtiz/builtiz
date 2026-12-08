@@ -75,14 +75,18 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
  * The account's plan lock: every count of the plan's posts that can write (Schedule, a change to waiting posts, the
  * claim of an X post, a connect) takes it, so two of them cannot both take the month's last post or account place.
  *
- * It is taken after every row lock its transaction needs, and before the per-account advisory lock of
- * `schedule-checks.ts`, which comes last. The rows come first in this order: a draft's row, then social account rows
- * (Schedule holds them shared; a connect locks its own for update), then post rows. So:
- * - Schedule: the draft, the social accounts (shared), the plan, the account's schedule check;
- * - Update post, a new time, Undo, a move: the draft, the post rows, the plan;
- * - the claim of an X post: the post's row, the plan;
- * - a reconnect: the social account's row, its posts on hold, the plan (`planRefusesConnect`).
- * A path that took the plan's lock and then waited for a row would cross one of these.
+ * The order, so no two of them cross: a transaction locks, before the plan's lock, every row that another holder
+ * of the plan's lock could be waiting on; rows it writes after the plan's lock are either locked by it already, or
+ * new, or guarded by a draft's or social account's row it locked before. The per-account advisory lock of
+ * `schedule-checks.ts` comes after the plan's.
+ * - Schedule: the draft's row, the social accounts' rows (shared), the plan, the account's schedule check; then it
+ *   sets aside the draft's own failed or held posts and writes new ones, all guarded by the draft's row.
+ * - Update post, a new time, Undo, a move: the draft's row where it takes one, the post rows, then the plan.
+ * - The claim of an X post: the post's row, then the plan.
+ * - A reconnect of a disconnected account (`planRefusesConnect`): the social account's row, its posts on hold and to
+ *   check (the rows `saveConnection` writes), then the plan.
+ * A path that took the plan's lock and then waited for a row another path holds while waiting for the plan would
+ * deadlock: each crossing found has a test that forces it (`apps/api/test/billing.test.ts`).
  */
 export async function lockPlan(tx: TxDatabase, accountId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`plan:${accountId}`}))`);

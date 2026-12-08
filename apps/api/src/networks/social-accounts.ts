@@ -321,10 +321,11 @@ export async function planRefusesConnect(
   // A reconnect keeps the account it had; what it may post is the plan's to say when it posts.
   const first = await mine();
   if (first && first.status !== 'disconnected') return undefined;
-  // A reconnect of a disconnected account then writes its posts on hold (`saveConnection`): their rows are locked
-  // now, before the plan's lock, as Update post and a new time lock a post's row and then take the plan's. Taking
-  // them after would wait on an Update post that waits on this connect's plan lock (`lockPlan` holds the order).
-  if (first) await tx.select({ id: posts.id }).from(posts).where(and(eq(posts.socialAccountId, first.id), eq(posts.status, 'on_hold'))).for('update');
+  // A reconnect of a disconnected account then writes its posts on hold and its posts waiting to be checked
+  // (`saveConnection`): their rows are locked now, before the plan's lock, as Update post locks every live post of a
+  // draft and then takes the plan's. Taking them after would wait on an Update post that waits on this connect's plan
+  // lock (`lockPlan` holds the order).
+  if (first) await tx.select({ id: posts.id }).from(posts).where(and(eq(posts.socialAccountId, first.id), inArray(posts.status, ['on_hold', 'unconfirmed']))).orderBy(asc(posts.id)).for('update');
   if (network === 'x' && plan.limits.xPostsPerMonth === 0) return 'needs_plan';
   await lockPlan(tx, accountId);
   // Asked again under the plan's lock: the same account connected meanwhile (a second tab) is a reconnect now.
