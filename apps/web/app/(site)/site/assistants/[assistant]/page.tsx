@@ -50,7 +50,8 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   const pictureAlt = captureList.captures.find((one) => one.id === `approvals-${assistant.id}`)?.alt ?? '';
 
   return (
-    <article className="pt-8 pb-20 sm:pt-12 lg:pb-28">
+    // A long file path in a step (~/.config/devin/mcp_config.json) breaks rather than widens the page on a phone.
+    <article className="pt-8 pb-20 [overflow-wrap:break-word] sm:pt-12 lg:pb-28">
       <header className="max-w-[44rem]">
         <p className="text-body font-semibold text-ink-secondary">
           <Link href={ASSISTANTS_HREF} className="underline underline-offset-4">
