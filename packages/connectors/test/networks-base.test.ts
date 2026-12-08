@@ -4,12 +4,14 @@ import { addressNetworkConnector, startAddressNetwork } from '../src/testing/ind
 
 describe('the rules of the three networks the shared base adds', () => {
   it('every network has its rules in its own folder, collected in one list', () => {
-    expect(NETWORKS).toEqual(['bluesky', 'linkedin', 'x', 'mastodon', 'threads']);
+    expect(NETWORKS).toEqual(['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram']);
     expect(RULES.x).toMatchObject({ name: 'X', check: 'words', signIn: 'network-page', renewal: 'builtiz', onePerPost: true, checksBeforeSchedule: true, color: null });
     expect(RULES.mastodon).toMatchObject({ name: 'Mastodon', signIn: 'network-page-by-address', renewal: 'builtiz', color: '#6364FF' });
     expect(RULES.threads).toMatchObject({ name: 'Threads', check: 'exact', publishWaitSeconds: 60, color: null });
     expect(RULES.linkedin).toMatchObject({ preview: { fold: 210 }, removeAccessAt: 'https://www.linkedin.com/mypreferences/d/permitted-services' });
-    for (const network of NETWORKS) expect(RULES[network].readOn).toMatch(/^2026-11-2\d$/);
+    expect(RULES.telegram).toMatchObject({ name: 'Telegram', check: 'none', signIn: 'app-password', renewal: 'builtiz', color: '#2AABEE' });
+    // The base's networks were read in late November; Telegram, which came after it, on 8 Dec 2026.
+    for (const network of NETWORKS) expect(RULES[network].readOn).toMatch(network === 'telegram' ? /^2026-12-08$/ : /^2026-11-2\d$/);
   });
 
   it('an account\'s own limit wins over its network\'s, and an empty one leaves the network\'s', () => {

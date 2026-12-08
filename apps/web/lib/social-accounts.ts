@@ -12,6 +12,7 @@ import { usableLink } from './account-picture';
 import { shownName } from './shown-name';
 import { timeWords } from './schedule-times';
 import { possessive } from './possessive';
+import { TELEGRAM_DISCONNECT_TIP } from './telegram-connect';
 
 // The banner's words and the addresses of the connect form live in a small module of their own, which the frame
 // of every screen loads (lib/connect-form.ts).
@@ -82,6 +83,8 @@ export function disconnectTip(network: PostNetwork): string {
   if (network === 'linkedin') return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${possessive(name)} settings, then "Data privacy", then "Permitted services".`;
   // Meta's help page names the place; the deletion page says the same.
   if (network === 'threads') return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, open ${possessive(name)} settings, then "Website permissions".`;
+  // Telegram's own words live in its own file (lib/telegram-connect.ts).
+  if (network === 'telegram') return TELEGRAM_DISCONNECT_TIP;
   if (RULES[network].signIn === 'app-password') return 'If you only need a new app password, use Reconnect.';
   return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, look for the apps you allowed in ${possessive(name)} settings.`;
 }

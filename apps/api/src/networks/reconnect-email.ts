@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Email, Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
 import { nameForEmail } from './email-name.js';
+import { TELEGRAM_RECONNECT_STEP } from '../telegram-connect.controller.js';
 
 /**
  * The email an account's owner gets, once, when a social account stops accepting Builtiz's sign-in. The app
@@ -38,7 +39,9 @@ export function needsReconnectingEmail(input: {
       : `${input.onHold === 1 ? '1 post is on hold.' : `${input.onHold} posts are on hold.`} Each posts at its time once you reconnect. A post whose time passes first waits for you.`;
   const next = input.cannotPost
     ? `Check your account on ${name}, then reconnect it in Builtiz:`
-    : RULES[input.network].signIn !== 'app-password'
+    : input.network === 'telegram'
+      ? TELEGRAM_RECONNECT_STEP
+      : RULES[input.network].signIn !== 'app-password'
       ? `Reconnect it in Builtiz. You sign in on ${name} again, and it takes about 1 minute:`
       : `Reconnect it in Builtiz. You need a new app password from ${name}, under "App passwords" in its settings:`;
   return {

@@ -173,6 +173,8 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     }
     // Connect and Reconnect, by the network's name. Only the networks this app has a form for.
     if (CONNECT_NETWORKS.has(first as Network)) {
+      // Telegram's form also lists the channels and groups the person's bot was added to, before Connect.
+      if (first === 'telegram' && action === 'chats') return method === 'POST' ? { kind: 'forward', path: '/api/social-accounts/telegram/chats', hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
       return method === 'POST' && action === undefined ? { kind: 'forward', path: `/api/social-accounts/${first}`, hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     }
     if (!UUID.test(first)) return SOCIAL_ACCOUNT_NOT_FOUND;

@@ -66,6 +66,16 @@ export const CONNECT_PROBLEMS = [
   'address_shape',
   /** The address's server answered that it has no such account. */
   'address_not_found',
+  /** A bot token Telegram does not know, or not the shape of one. */
+  'bot_token_refused',
+  /** What the person typed is not a Telegram channel or group: `@name` or its id. */
+  'chat_shape',
+  /** The bot cannot see that channel or group. */
+  'chat_not_found',
+  /** The bot is in the chat but may not post there (a channel: an admin with "Post messages"). */
+  'bot_cannot_post',
+  /** The bot's updates go to a webhook elsewhere, so Builtiz cannot list the chats it was added to. */
+  'bot_in_use',
   /** The person's plan has no posts on this network (X on Free). The engine's, never a connector's. */
   'needs_plan',
   /** The person's plan has its social accounts on this network connected already. The engine's, never a connector's. */
@@ -374,6 +384,14 @@ export type Prepared = Record<string, unknown>;
  */
 export type Found = { externalId: string; url: string; text?: string };
 
+/** A chat a bot was added to: its id, its name, and its @name when it is public. */
+export interface FoundChat {
+  id: string;
+  title: string;
+  username: string | null;
+  kind: 'channel' | 'group';
+}
+
 export interface Connector {
   readonly network: Network;
   readonly rules: NetworkRules;
@@ -410,6 +428,11 @@ export interface Connector {
    * used once and never kept. `codeVerifier`: the verifier of the challenge sent with the person.
    */
   finishConnect?(input: { code: string; returnTo: string; codeVerifier: string; app?: ServerApp | undefined }, ctx: BaseContext): Promise<Connection>;
+  /**
+   * The chats a bot was added to lately, for the person to pick one (Telegram: from the bot's own updates, kept 24
+   * hours). `secret` is what the person pasted (the bot's token); nothing is kept. Throws `ConnectRefused`.
+   */
+  findChats?(secret: string, ctx: BaseContext): Promise<FoundChat[]>;
   /** True when the sign-in should be renewed before it is used at `now`. */
   needsRefresh(secrets: Secrets, now: Date): boolean;
   /**

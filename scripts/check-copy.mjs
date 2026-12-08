@@ -118,6 +118,9 @@ const NETWORK_PAGE_FILES = /^apps\/web\/(lib\/site-networks\.ts|app\/\(site\)\/s
 // The AI assistant pages and the steps they share with Settings (lib/site-assistants.ts) name each assistant and quote
 // its labels and commands, with the key `site.assistants.page`.
 const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app\/\(site\)\/site\/assistants\/)/;
+// Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
+// (decided 8 Dec 2026). Every other rule still applies to them.
+const TELEGRAM_FILES = /(^|\/)telegram-[^/]*\.tsx?$/;
 
 const OK_CONTRACTIONS = new Set(["don't", "doesn't", "didn't", "can't", "couldn't", "won't", "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't", "it's", "you're", "we're", "that's", "there's", "let's"]);
 
@@ -215,7 +218,7 @@ if (ts) {
     const src = parse(file, ts.ScriptKind.TSX);
     // The legal pages name the services Builtiz runs on, as a privacy policy must (docs/ui-copy.md, rule 10).
     const jsxPath = relative(root, file).split(sep).join('/');
-    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : 'web';
+    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : TELEGRAM_FILES.test(jsxPath) ? 'telegram.connect' : 'web';
     const visit = (n) => {
       const where = () => `${relative(root, file)}:${lineOf(src, n)}`;
       if (ts.isJsxText(n)) {
@@ -266,7 +269,7 @@ if (ts) {
     if (/\.(test|spec)\.ts$/.test(file) || file.endsWith('.d.ts') || !PEOPLE_FILES.test(relative(root, file))) continue;
     const src = parse(file, ts.ScriptKind.TS);
     const libPath = relative(root, file).split(sep).join('/');
-    const key = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : 'web';
+    const key = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.test(libPath) ? 'telegram.connect' : 'web';
     const visit = (n) => {
       // An exception's text is checked by step 4 already; an Error's, super's and the console's are for developers.
       if (ts.isNewExpression(n) && /(Exception|Error|Failure|Problem|Refused|Ended)$/.test(n.expression.getText())) return;

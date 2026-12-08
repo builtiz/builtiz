@@ -8,6 +8,8 @@ import { closeConnectForm, useConnectForm } from '../lib/connect-form';
 const ConnectDialog = lazy(() => import('./connect-dialog').then((module) => ({ default: module.ConnectDialog })));
 /** The form for a network connected by address (Mastodon): one field, then the person's own sign-in page. */
 const AddressDialog = lazy(() => import('./address-dialog').then((module) => ({ default: module.AddressDialog })));
+/** Telegram's form: the person's own bot, its token, and where it posts. */
+const TelegramDialog = lazy(() => import('./telegram-dialog').then((module) => ({ default: module.TelegramDialog })));
 
 /**
  * The one connect form of the app, in the frame of every screen. The banner, a post's pane and the Social
@@ -21,7 +23,13 @@ export function ConnectDialogHost() {
   if (!asked) return null;
   return (
     <Suspense fallback={null}>
-      {RULES[asked.network].signIn === 'network-page-by-address' ? <AddressDialog key={asked.turn} asked={asked} /> : <ConnectDialog key={asked.turn} asked={asked} />}
+      {asked.network === 'telegram' ? (
+        <TelegramDialog key={asked.turn} asked={asked} />
+      ) : RULES[asked.network].signIn === 'network-page-by-address' ? (
+        <AddressDialog key={asked.turn} asked={asked} />
+      ) : (
+        <ConnectDialog key={asked.turn} asked={asked} />
+      )}
     </Suspense>
   );
 }

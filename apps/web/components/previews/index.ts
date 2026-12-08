@@ -4,6 +4,7 @@ import { BlueskyPreview } from './bluesky';
 import { LinkedInPreview } from './linkedin';
 import { MastodonPreview } from './mastodon';
 import { PreviewCard } from './preview-card';
+import { TelegramPreview } from './telegram';
 import { ThreadsPreview } from './threads';
 import { XPreview } from './x';
 
@@ -19,6 +20,7 @@ const PREVIEWS: Record<PostNetwork, PreviewComponent> = {
   x: XPreview,
   mastodon: MastodonPreview,
   threads: ThreadsPreview,
+  telegram: TelegramPreview,
 };
 
 export function previewFor(network: PostNetwork): PreviewComponent {

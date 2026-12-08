@@ -1,6 +1,6 @@
 # Connectors: how Builtiz posts to a network
 
-As of 8 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44) and X (#46) are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
+As of 8 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44), X (#46) and Telegram (#92) are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
 
 ## What it does
 
@@ -132,6 +132,35 @@ Tests: `packages/connectors/test/threads.test.ts` (count, links, the answer map,
 - **A publish 114 ms after the container read `FINISHED`: 400, code 24, subcode 4279009, "The requested resource does not exist", "The media with id … cannot be found."** Nothing was posted. Builtiz then published at once and read this as a refusal, so the post would have been marked failed. Since this fix: the publish waits 30 seconds after the container was made, and this answer re-reads the container (published: unclear; otherwise not sent, the same container tried again later), never a failure.
 
 **What the stand-in assumes that Meta does not say** (each to confirm in the live check): a token renewed stays usable until its own end (posts already on their way with it still go); a token that Threads refuses as run out (190, subcode 463) can still be renewed, which the shared suite's two renewal cases rely on (in real use Builtiz renews before the end, tested on its own); a container Threads no longer has answers 100 with subcode 33.
+
+### Telegram
+
+Built 8 Dec 2026 (`packages/connectors/src/telegram/`, #92) against a stand-in Bot API (`testing/telegram-stand-in.ts`), read from Telegram's Bot API reference (version 10.5) on 8 Dec 2026. The research and the two decisions are in `docs/research/2026-12-08-telegram/`. Decided 8 Dec 2026 (Chintan): each person brings their own bot, and it posts to channels and groups. The network stays "soon" on builtiz.com until its live check passes.
+
+- **Connect:** the person makes a bot in BotFather, adds it to the channel as an admin with "Post messages" (or to a group), and pastes its token in Builtiz (`signIn: 'app-password'`; the form sends `botToken` and the chat). Builtiz checks the token (`getMe`), the chat (`getChat`, by `@name` or id) and the bot's rights there (`getChatMember`: a channel needs `can_post_messages`). "Find my channels" (`findChats`, `POST /api/social-accounts/telegram/chats`) lists the channels and groups the bot was added to, read from up to 100 of its pending `my_chat_member` updates (kept 24 hours) with no offset, so none is marked as read (documented). A bot whose updates go to a webhook answers 409 (`bot_in_use`). Not documented, to confirm in the live check: that the 100 are the oldest (a bot in a busy group may then not list a chat it joined later), and that another app long-polling the same bot has its read cut short. The screen always offers typing the @name, and asks for a bot made only for Builtiz. The answer may be up to 5 MB. A reconnect names the account in Builtiz (`socialAccountId`), since a private chat has no @name.
+- **The account:** id = the chat's id; handle = its @name without the @ for a public chat (as every network keeps it), empty for a private one, which is named by its title (as a LinkedIn account by its name). No picture: a chat's picture is fetched through an address that holds the token.
+- **The token is in every address** (`https://api.telegram.org/bot<token>/…`). The connector passes every text that leaves it through `hide` (anything shaped like a token, and `/bot…` paths), and tests prove no answer, detail, log line or stored row holds it in the clear.
+- **Posting:** `sendMessage` with plain text and no `parse_mode`, so nothing needs escaping and Telegram makes links, @names and the link preview itself. 4,096, counted in UTF-16 units (an emoji is 2) until the live check says how Telegram counts.
+- **A lost reply cannot be checked** (`check: 'none'`). sendMessage takes no key, and no method reads a channel's posts or a post by its id. Such a post shows as unclear and the person looks at the chat; Builtiz never sends it again on its own. Whether a bot sees its own posts as updates is not documented: the live check prints it, and if it does, a follow-up settles a lost reply by its words.
+- **Known gaps:** a group that becomes a supergroup gets a new id (`migrate_to_chat_id`): the account asks for a reconnect, but a reconnect still names the old chat, so the person connects the new one as a new account and its posts on hold stay on the old one (the live check prints what `getChat` answers for the old id; a follow-up moves the account to the new id). A renamed public chat keeps its old @name in Builtiz, so a post's link uses it until a reconnect.
+- **Never ends on its own** (`renewal: 'builtiz'`, `needsRefresh` always false). "Renewing" checks the token with `getMe`: after a 401, once, before the account is marked.
+
+| Telegram answers | Builtiz does |
+|---|---|
+| 200 with a `message_id` | Posted, at `t.me/<name>/<id>`, `t.me/c/<id>/<id>` for a private channel or supergroup, no address in a small group |
+| 200 that is not a sent message, 5xx, 408, 409, 425, a body that is not Telegram's, a cut connection | Unknown: unclear, the person checks |
+| 429 | Waits `retry_after`, at least a minute |
+| 401 | Checks the token once (`getMe`): sends again, or asks for a reconnect |
+| 404 (no bot has this token), 403 (the bot was removed), "chat not found", lost admin rights, `migrate_to_chat_id` | Asks for a reconnect; the posts wait on hold |
+| "message is too long" | Too long |
+| Any other 400 | Refused, nothing written |
+| A connection that never opened | Not sent |
+
+Telegram documents `ok`, `error_code` ("subject to change") and `retry_after`, not the words of its errors; the words above are the ones libraries quote, read only where the code cannot tell. The live check prints the real ones.
+
+**Tests:** `packages/connectors/test/telegram.test.ts` (the count, every answer, connect and its refusals, finding chats, a lost reply, no token in any detail) and `apps/api/test/telegram.test.ts` (the shared suite; through the API: offered with no values, connect stored encrypted, the refusals, finding chats, signed-in only, a reconnect by id and only one's own, no token in a log line). In the suite, "the account cannot post" ends as `needs_reconnecting`, as on LinkedIn: Telegram has one refusal for a removed bot.
+
+**Against a real bot:** `pnpm --filter @builtiz/api run telegram-live-check` uses a Telegram account already connected in Builtiz. Without `--post` it reads the bot, the chat and the bot's rights, and records Telegram's real answers to two sends it refuses before posting. `--post` posts one post with a link, an emoji, line breaks and Markdown and HTML characters, says whether the bot sees its own post in its updates and whether Telegram kept the words as sent, deletes it, and deletes it again. `--length` also posts and deletes two long posts to learn how the 4,096 counts. To confirm there: everything in `docs/research/2026-12-08-telegram/study.md`, section 8.
 
 ## The contract
 

@@ -90,7 +90,7 @@ describe('connecting a Bluesky account', () => {
   it('connects with a handle and an app password, and answers the account without anything secret', async () => {
     const person = await api.person();
     const empty = await person.agent.get('/api/social-accounts').expect(200);
-    expect(empty.body).toEqual({ accounts: [], turnedOn: true, offered: ['bluesky', 'mastodon'], onTestNetwork: 0, counted: [] });
+    expect(empty.body).toEqual({ accounts: [], turnedOn: true, offered: ['bluesky', 'mastodon', 'telegram'], onTestNetwork: 0, counted: [] });
 
     const answer = await connect(person, '@Builder.test').expect(200);
     expect(answer.body).toMatchObject({

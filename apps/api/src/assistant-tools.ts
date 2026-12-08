@@ -113,7 +113,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Preview a post on every network',
       description:
-        'Counts a post the way Bluesky, LinkedIn, Mastodon, X and Threads count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. It needs no sign-in and saves nothing.',
+        'Counts a post the way Bluesky, LinkedIn, Mastodon, X, Threads and Telegram count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. It needs no sign-in and saves nothing.',
       inputSchema: z.object({
         text: z.string().max(100_000).describe('The words of the post.'),
         mastodonLimit: z.number().int().min(1).max(100_000).optional().describe('The limit of one Mastodon address, from find_mastodon_limit. Mastodon\'s usual limit is 500.'),
@@ -223,7 +223,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     title: z.string().optional().describe('A title only the person sees, at most 120 characters.'),
     text: z.string().optional().describe('The words every chosen network posts, unless it has its own. At most 10,000 characters.'),
     versions: z
-      .partialRecord(z.enum(['bluesky', 'linkedin', 'x', 'mastodon', 'threads']), z.string().nullable())
+      .partialRecord(z.enum(NETWORKS), z.string().nullable())
       .optional()
       .describe('A network\'s own words, when they should differ from `text`, like `{ "x": "…" }`. In update_draft, `null` removes them.'),
     socialAccountIds: z.array(z.string().uuid()).max(50).optional().describe('The social accounts it should post to, from list_social_accounts.'),

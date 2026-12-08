@@ -1,13 +1,15 @@
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Query, Redirect, Req } from '@nestjs/common';
-import { SOCIAL_NETWORKS, type ConnectProblem, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
-import { RULES } from '@builtiz/connectors';
-import type { Database, SocialAccountRow } from '@builtiz/db';
+import { SOCIAL_NETWORKS, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
+import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
+import { and, eq } from 'drizzle-orm';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
+import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
 import { adoptTestPosts, connect, disconnect, list, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
@@ -37,6 +39,7 @@ const refusals = (name: string): Record<ConnectProblem, string> => ({
   // These two come back only from a network a person connects by their address (Mastodon).
   address_shape: `That is not a ${name} address. ${NOTHING} Send \`address\` as your full address, like @name@mastodon.social.`,
   address_not_found: `Builtiz couldn't find that address. ${NOTHING} Check the spelling of the name and the part after the last @.`,
+  ...TELEGRAM_REFUSALS,
   // These two come only with billing on, from the person's plan.
   needs_plan: `${name} needs a plan. ${NOTHING}`,
   plan_accounts_used: `Your plan's ${name} accounts are all connected. ${NOTHING} Disconnect one to connect another.`,
@@ -112,6 +115,37 @@ export class SocialAccountsController {
     };
   }
 
+  /** A Telegram account of this person's, by its id in Builtiz: the chat it posts to, for a reconnect. */
+  private async telegramChatOf(accountId: string, socialAccountId: string): Promise<string | undefined> {
+    if (!UUID.test(socialAccountId)) return undefined;
+    const [row] = await this.db
+      .select({ chat: socialAccounts.networkAccountId })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, 'telegram')));
+    return row?.chat;
+  }
+
+  /**
+   * The channels and groups a Telegram bot was added to in the last 24 hours, for the person to pick one. The token
+   * is used for this one read and never stored or logged. Counts as a connect try.
+   */
+  @Post('telegram/chats')
+  @HttpCode(200)
+  async telegramChats(@Req() request: object, @Body() body: unknown): Promise<TelegramChats> {
+    const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const token = botTokenOf(input);
+    this.countTry(currentAccount(request));
+    if (!this.networks.keys) throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
+    const connector = this.networks.connectors.telegram;
+    if (!this.networks.offered.includes('telegram') || !connector.findChats) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
+    try {
+      return { chats: await connector.findChats(token, this.networks.base) };
+    } catch (error) {
+      if (error instanceof ConnectorRefused) throw new BadRequestException({ message: refusal(error.problem, 'telegram'), problem: error.problem });
+      throw error;
+    }
+  }
+
   /**
    * Connect, and Reconnect: the same call. The app password is used once, to sign in at Bluesky, and is
    * never stored or logged. Posts on hold whose time is still ahead are scheduled again.
@@ -121,7 +155,8 @@ export class SocialAccountsController {
   async connect(@Req() request: object, @Param('network') network: string, @Body() body: unknown): Promise<Connected> {
     if (!(SOCIAL_NETWORKS as readonly string[]).includes(network)) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
     const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-    const { handle, appPassword } = input;
+    // Telegram's form sends the chat and the bot's token; every other network here, a handle and an app password.
+    const { handle, appPassword } = network === 'telegram' ? await telegramInput(input, (id) => this.telegramChatOf(currentAccount(request), id)) : input;
     if (typeof handle !== 'string' || handle.trim() === '' || handle.length > 300) throw new BadRequestException({ message: refusal('handle_shape', 'bluesky'), problem: 'handle_shape' });
     if (typeof appPassword !== 'string' || appPassword.trim() === '' || appPassword.length > 300) {
       throw new BadRequestException({ message: refusal('main_password', 'bluesky'), problem: 'main_password' });

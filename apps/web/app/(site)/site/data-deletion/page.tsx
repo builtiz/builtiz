@@ -20,6 +20,7 @@ export default function DataDeletionPage() {
   const mastodon = HOSTED_NETWORKS.mastodon === 'live' || BUILT_NOT_OPEN.has('mastodon');
   const x = HOSTED_NETWORKS.x === 'live' || BUILT_NOT_OPEN.has('x');
   const threads = HOSTED_NETWORKS.threads === 'live' || BUILT_NOT_OPEN.has('threads');
+  const telegram = HOSTED_NETWORKS.telegram === 'live' || BUILT_NOT_OPEN.has('telegram');
   const request = `mailto:${PRIVACY_EMAIL}?subject=Delete%20my%20Builtiz%20data`;
   const mail = <A href={request}>{PRIVACY_EMAIL}</A>;
 
@@ -56,6 +57,9 @@ export default function DataDeletionPage() {
             {mastodon ? <li>Mastodon: in Mastodon's settings, look for the apps you allowed, and remove Builtiz.</li> : null}
             {x ? <li>X: in X's settings, open "Apps and sessions", choose Builtiz, and remove its access.</li> : null}
             {threads ? <li>Threads: in Threads' settings, open "Website permissions" and remove Builtiz.</li> : null}
+            {telegram ? (
+              <li>Telegram: in Telegram's settings for your channel or group, open "Administrators" and remove your bot. To stop the bot everywhere, send /token to @BotFather to make a new token. Builtiz then cannot post with the old one.</li>
+            ) : null}
           </List>
         </>
       ),
@@ -101,7 +105,7 @@ export default function DataDeletionPage() {
   return (
     <LegalPage
       title="Delete your Builtiz data"
-      effective="2026-12-05"
+      effective="2026-12-08"
       summary={{
         title: 'How to delete your data',
         body: (
@@ -118,7 +122,7 @@ export default function DataDeletionPage() {
         ),
       }}
       // "Remove Builtiz from a network" only while a network people can use is open on the hosted copy.
-      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin || mastodon || x || threads)}
+      sections={sections.filter((section) => section.id !== 'networks' || bluesky || linkedin || mastodon || x || threads || telegram)}
     />
   );
 }

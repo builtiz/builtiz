@@ -308,8 +308,15 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
   const until = untilWords(account, zone, now);
   const line = words.line ?? until;
   const network = RULES[account.network].name;
-  // LinkedIn names the person, and has no @name: the line under says which kind of account it is.
-  const kind = account.handle ? (account.name ? `${account.name} · ${network}` : network) : `${network} · Personal profile`;
+  // LinkedIn names the person, and has no @name: the line under says which kind of account it is. A private Telegram
+  // channel or group has no @name either: it is named by its title, and the line says it is private.
+  const kind = account.handle
+    ? account.name
+      ? `${account.name} · ${network}`
+      : network
+    : account.network === 'telegram'
+      ? `${network} · Private`
+      : `${network} · Personal profile`;
   return (
     <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-b py-3 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-ring">
       <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="row" />

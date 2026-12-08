@@ -3,6 +3,7 @@ import type { Connector } from './contract.js';
 import { LINKEDIN_DEFAULTS, linkedinConnector, type LinkedInConfig } from './linkedin/index.js';
 import { MASTODON_DEFAULTS, mastodonConnector, type MastodonConfig } from './mastodon/index.js';
 import type { Network } from './rules.js';
+import { TELEGRAM_DEFAULTS, telegramConnector, type TelegramConfig } from './telegram/index.js';
 import { THREADS_DEFAULTS, threadsConnector, type ThreadsConfig } from './threads/index.js';
 import { X_DEFAULTS, xConnector, type XConfig } from './x/index.js';
 
@@ -13,6 +14,7 @@ export * from './linkedin/index.js';
 export * from './x/index.js';
 export * from './mastodon/index.js';
 export * from './threads/index.js';
+export * from './telegram/index.js';
 export { buildLinkPreview, readPage } from './link-preview.js';
 export { notBuiltConnector } from './not-built.js';
 
@@ -25,6 +27,8 @@ export interface ConnectorsConfig {
   mastodon?: Partial<MastodonConfig>;
   /** Builtiz's Meta app for Threads; without it Threads is not offered. */
   threads?: Partial<ThreadsConfig>;
+  /** Where the Bot API answers; each person brings their own bot, so Telegram needs no app values. */
+  telegram?: Partial<TelegramConfig>;
 }
 
 /**
@@ -38,5 +42,6 @@ export function connectors(config: ConnectorsConfig = {}): Record<Network, Conne
     x: xConnector({ clientId: '', clientSecret: '', ...X_DEFAULTS, ...config.x }),
     mastodon: mastodonConnector({ ...MASTODON_DEFAULTS, ...config.mastodon }),
     threads: threadsConnector({ appId: '', appSecret: '', ...THREADS_DEFAULTS, ...config.threads }),
+    telegram: telegramConnector({ ...TELEGRAM_DEFAULTS, ...config.telegram }),
   };
 }

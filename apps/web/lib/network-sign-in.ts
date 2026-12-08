@@ -10,6 +10,7 @@ import { dayWords } from './schedule-times';
 import { shownName } from './shown-name';
 import { possessive } from './possessive';
 import { cannotPostWords } from './social-accounts';
+import { TELEGRAM_CONNECT_LINE } from './telegram-connect';
 
 /** How long before a sign-in ends that Builtiz says so: on the row, in the banner and by email (decided 23 Nov). */
 export const ENDS_SOON_DAYS = 7;
@@ -35,6 +36,7 @@ export function beforeLeaving(network: PostNetwork): string {
 
 /** The line beside Connect for a network with a form here (Bluesky). */
 export function connectLine(network: PostNetwork): string {
+  if (network === 'telegram') return TELEGRAM_CONNECT_LINE;
   return signsInOnItsPage(network) ? beforeLeaving(network) : `You make an app password in ${RULES[network].name}. It is free and takes about 1 minute.`;
 }
 

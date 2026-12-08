@@ -28,6 +28,8 @@ export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: st
   // By name only: any made-up @name could be someone's real X account.
   x: { name: 'Paperkite', handle: '', avatarUrl: null },
   threads: { name: 'Paperkite', handle: 'paperkite', avatarUrl: null },
+  // A channel shows by its name; a public one's @name could be someone's real channel.
+  telegram: { name: 'Paperkite', handle: '', avatarUrl: null },
 };
 
 /** The longest text the demo takes: LinkedIn's limit and a little more, so the over note can show. */
@@ -42,10 +44,10 @@ export interface DemoNetwork {
 
 /**
  * The networks built and tried (against a stand-in or the real network) but not open on the hosted copy yet: the demo
- * shows them marked soon, and the page says they are built. Every network in the registry is built since #46 (X) and
- * #44 (Threads). Add a network here, with its sample account, once its pull request is merged.
+ * shows them marked soon, and the page says they are built. Every network in the registry is built since #46 (X), #44
+ * (Threads) and #92 (Telegram). Add a network here, with its sample account, once its pull request is merged.
  */
-export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['threads']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov, X on 29 Nov; Threads built in #44.
+export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['threads', 'telegram']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov, X on 29 Nov; Threads built in #44, Telegram in #92.
 
 /** The networks the demo shows, in the site's order (`SITE_NETWORK_ORDER`): the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {
