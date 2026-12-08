@@ -38,6 +38,9 @@ describe('connecting on the network\'s own page', () => {
     expect(beforeLeaving('discord')).toBe(DISCORD_STEPS);
     for (const label of ['"Add to server"', '"Manage Server"', '"Add a webhook to"', '"Authorize"']) expect(DISCORD_STEPS).toContain(label);
     expect(DISCORD_STEPS).toContain("ask the Discord server's owner");
+    // One idea per sentence, and no "scroll down" (docs/ui-copy.md, rules 2 and 7).
+    expect(DISCORD_STEPS).not.toMatch(/scroll/i);
+    for (const sentence of DISCORD_STEPS.split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
     // Each sentence names Discord, so none reads as Builtiz's own server or channel.
     for (const sentence of DISCORD_STEPS.split(/(?<=\.) /)) expect(sentence).toMatch(/Discord/);
   });

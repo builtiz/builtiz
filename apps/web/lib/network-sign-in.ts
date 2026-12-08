@@ -26,10 +26,11 @@ export function signsInOnItsPage(network: PostNetwork): boolean {
 
 /**
  * What Discord's page asks, said before the person goes there: the server under "Add to server" (Discord lists only
- * servers where the person has "Manage Server"), the channel under "Add a webhook to", then "Authorize" at the end.
+ * servers where the person has "Manage Server": its authorize page says "This requires you to have Manage Server
+ * permission in the server.", read 8 Dec 2026), the channel under "Add a webhook to", then "Authorize" at the end.
  */
 export const DISCORD_STEPS =
-  'On Discord\'s page, choose your Discord server under "Add to server". Discord lists only the servers where you have "Manage Server", so if yours is missing, ask the Discord server\'s owner. Then under "Add a webhook to", pick the Discord channel Builtiz posts in, scroll down and press "Authorize". Builtiz posts only what you schedule in that Discord channel, and can\'t read it.';
+  'On Discord\'s page, choose your Discord server under "Add to server". Discord lists only the servers where you have "Manage Server". If yours is missing, ask the Discord server\'s owner. Then pick the Discord channel under "Add a webhook to". At the end of Discord\'s page, press "Authorize". Builtiz posts only what you schedule in that Discord channel, and can\'t read it.';
 
 /** One line beside Connect, before the person leaves Builtiz: what Builtiz may do, and when they sign in again. */
 export function beforeLeaving(network: PostNetwork): string {
