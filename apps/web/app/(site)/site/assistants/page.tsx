@@ -11,12 +11,15 @@ import { pageMetadata } from '@/lib/site-seo';
  * hidden: while no assistant is shown (lib/site-assistants.ts), it answers the site's not-found, and no link, footer
  * or sitemap names it. It goes live only once an assistant's steps are tested on the real assistant.
  */
-export const metadata: Metadata = pageMetadata('/assistants');
+export function generateMetadata(): Metadata {
+  // No title or description for a page that answers not-found: the site's not-found brings its own.
+  return shownAssistants().length > 0 ? pageMetadata('/assistants') : {};
+}
 
 const LEAD = 'text-title leading-7 text-ink-secondary';
 
 export default function AssistantsPage() {
-  // Read at build: the site is static, so a test that lapses hides the page at the next build.
+  // Read when the page is drawn: at build, then on the first visit more than a day later (ISR, app/(site)/layout.tsx).
   const shown = shownAssistants();
   if (shown.length === 0) notFound();
 

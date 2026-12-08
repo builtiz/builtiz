@@ -42,7 +42,7 @@ import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
-import { pickerChoices } from '@/lib/site-assistants';
+import { stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
@@ -52,7 +52,7 @@ const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Tr
  * Settings > AI assistants: each connected assistant with what it may do, where it may post and when it was last
  * used, with Change and Disconnect. With none, the address to paste into an assistant.
  */
-export function SettingsAssistants() {
+export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
   const [assistants, setAssistants] = useState<Assistant[] | null | undefined>(undefined);
   const [socialAccounts, setSocialAccounts] = useState<SocialAccount[] | null>(null);
   // Email notices before an assistant posts, the account's setting; null when it couldn't be read (no switch then).
@@ -134,7 +134,7 @@ export function SettingsAssistants() {
                 {emails !== null ? <EmailsSwitch on={emails} onSaved={setEmails} /> : null}
               </div>
             ) : null}
-            <ConnectLine first={assistants.length === 0} />
+            <ConnectLine first={assistants.length === 0} choices={choices} />
           </>
         )}
       </SectionBody>
@@ -204,16 +204,17 @@ function EmailsSwitch({ on, onSaved }: { on: boolean; onSaved: (on: boolean) => 
   );
 }
 
-function ConnectLine({ first }: { first: boolean }) {
+/**
+ * The address to paste, or, once the person picks a shown assistant, that assistant's one step with Copy and the rest
+ * under "More steps" (Register 7 Dec 6). `choices` comes from the server (app/(app)/settings/page.tsx): only the
+ * assistants tested within 90 days, by the server's clock in UTC.
+ */
+function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice[] }) {
   const [address, setAddress] = useState('');
-  // Read in an effect, as the address is: the assistants tested within 90 days of today (lib/site-assistants.ts).
-  const [choices, setChoices] = useState<ReturnType<typeof pickerChoices>>([]);
   const [chosen, setChosen] = useState('');
   const selectId = useId();
   useEffect(() => {
-    const here = serverAddress(window.location.origin);
-    setAddress(here);
-    setChoices(pickerChoices(here, new Date()));
+    setAddress(serverAddress(window.location.origin));
   }, []);
   const copy = async (text: string, what: string) => {
     try {
@@ -224,6 +225,8 @@ function ConnectLine({ first }: { first: boolean }) {
     }
   };
   const choice = choices.find((one) => one.id === chosen) ?? null;
+  const step = choice ? stepWith(choice.step, address) : null;
+  const more = choice ? choice.more.map((one) => stepWith(one, address)) : [];
   return (
     <div className={first ? 'flex flex-col gap-2.5' : 'flex flex-col gap-2.5 border-t pt-3'}>
       {choices.length > 0 ? (
@@ -243,40 +246,51 @@ function ConnectLine({ first }: { first: boolean }) {
           </NativeSelect>
         </div>
       ) : null}
-      {/* Read out when the choice changes: the steps for that assistant, or the address to paste. */}
-      <div aria-live="polite" className="flex flex-col gap-2.5">
-        {choice ? (
-          <ol className="flex flex-col gap-2.5">
-            {choice.steps.map((step, index) => (
-              <li key={step.words} className="flex flex-col gap-1.5">
-                <p className="text-body text-ink-secondary">{`${index + 1}. ${step.words}`}</p>
-                {step.copy ? <CopyLine text={step.copy} label={step.copy === address ? 'Copy the address' : `Copy step ${index + 1}`} onCopy={() => void copy(step.copy!, step.copy === address ? 'address' : 'step')} /> : null}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <>
-            <p className="text-body text-ink-secondary">
-              {first
-                ? 'No AI assistant is connected yet. To connect one, paste this address into your AI assistant. Your assistant then opens Builtiz, and you choose what it may do.'
-                : 'To connect another AI assistant, paste this address into it.'}
-            </p>
-            <CopyLine text={address} label="Copy the address" onCopy={() => void copy(address, 'address')} />
-          </>
-        )}
-      </div>
+      {/* One short line is read out when the choice changes, never the steps themselves. */}
+      <p role="status" className="sr-only">
+        {choice ? `Steps for ${choice.name} below.` : ''}
+      </p>
+      {choice && step ? (
+        <div className="flex flex-col gap-2.5">
+          {/* Numbered like the steps under "More steps", which go on from 2. */}
+          <p className="text-body text-ink-secondary">{more.length > 0 ? `1. ${step.words}` : step.words}</p>
+          {step.copy ? <CopyLine text={step.copy} what={step.copy === address ? 'the address' : 'this step'} onCopy={() => void copy(step.copy!, step.copy === address ? 'address' : 'step')} /> : null}
+          {more.length > 0 ? (
+            <details className="group">
+              <summary className="cursor-pointer text-body font-semibold">More steps</summary>
+              <ol className="mt-2 flex flex-col gap-2">
+                {more.map((one, index) => (
+                  <li key={one.words} className="flex flex-col gap-1">
+                    <p className="text-body text-ink-secondary">{`${index + 2}. ${one.words}`}</p>
+                    {one.copy ? <code className="rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{one.copy}</code> : null}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <p className="text-body text-ink-secondary">
+            {first
+              ? 'No AI assistant is connected yet. To connect one, paste this address into your AI assistant. Your assistant then opens Builtiz, and you choose what it may do.'
+              : 'To connect another AI assistant, paste this address into it.'}
+          </p>
+          <CopyLine text={address} what="the address" onCopy={() => void copy(address, 'address')} />
+        </>
+      )}
     </div>
   );
 }
 
 /** One line of text to copy: an address, a command, or a few lines of settings. */
-function CopyLine({ text, label, onCopy }: { text: string; label: string; onCopy: () => void }) {
+function CopyLine({ text, what, onCopy }: { text: string; what: string; onCopy: () => void }) {
   return (
     <div className="flex min-w-0 items-start gap-2">
       <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</code>
-      <Button variant="secondary" onClick={onCopy} aria-label={label}>
+      <Button variant="secondary" onClick={onCopy}>
         <Copy className="size-4" aria-hidden="true" />
-        Copy
+        Copy<span className="sr-only">{` ${what}`}</span>
       </Button>
     </div>
   );

@@ -118,6 +118,11 @@ const NETWORK_PAGE_FILES = /^apps\/web\/(lib\/site-networks\.ts|app\/\(site\)\/s
 // The AI assistant pages and the steps they share with Settings (lib/site-assistants.ts) name each assistant and quote
 // its labels and commands, with the key `site.assistants.page`.
 const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app\/\(site\)\/site\/assistants\/)/;
+// The steps in lib/site-assistants.ts are shown in Settings too ("Which assistant do you use?"), so they are also read
+// with the key `settings.assistants.steps`: Settings' own rules, plus only the labels below, each quoted exactly as
+// the assistant shows it.
+const SETTINGS_STEP_FILES = /^apps\/web\/lib\/site-assistants\.ts$/;
+const SETTINGS_STEP_LABELS = ['Connectors', 'Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)'];
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
 // (decided 8 Dec 2026). Every other rule still applies to them.
 const TELEGRAM_FILES = /(^|\/)telegram-[^/]*\.tsx?$/;
@@ -128,7 +133,7 @@ const OK_CONTRACTIONS = new Set(["don't", "doesn't", "didn't", "can't", "couldn'
 function checkText(at, key, raw) {
   const text = plainText(raw);
   // The legal pages quote a network's own labels exactly: these, and only these, are the network's words, not Builtiz's.
-  const quoted = key.startsWith('site.assistants.') ? ASSISTANT_QUOTED_LABELS : key.startsWith('site.legal.') || key.startsWith('site.networks.') ? QUOTED_LABELS : [];
+  const quoted = key === 'settings.assistants.steps' ? SETTINGS_STEP_LABELS : key.startsWith('site.assistants.') ? ASSISTANT_QUOTED_LABELS : key.startsWith('site.legal.') || key.startsWith('site.networks.') ? QUOTED_LABELS : [];
   const ours = quoted.reduce((left, label) => left.split(`"${label}"`).join('""'), text);
   for (const b of banned) {
     if (b.allowed.some((p) => key.startsWith(p))) continue;
@@ -270,12 +275,17 @@ if (ts) {
     const src = parse(file, ts.ScriptKind.TS);
     const libPath = relative(root, file).split(sep).join('/');
     const key = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.test(libPath) ? 'telegram.connect' : 'web';
+    // The assistants' steps are shown in Settings too, so they are read a second time with Settings' key.
+    const alsoKey = SETTINGS_STEP_FILES.test(libPath) ? 'settings.assistants.steps' : null;
     const visit = (n) => {
       // An exception's text is checked by step 4 already; an Error's, super's and the console's are for developers.
       if (ts.isNewExpression(n) && /(Exception|Error|Failure|Problem|Refused|Ended)$/.test(n.expression.getText())) return;
       if (ts.isCallExpression(n) && /^(super|console\.\w+)$/.test(n.expression.getText())) return;
       const text = literalText(n);
-      if (text !== null && isSentence(text.trim())) checkText(`${relative(root, file)}:${lineOf(src, n)}`, key, text.trim());
+      if (text !== null && isSentence(text.trim())) {
+        checkText(`${relative(root, file)}:${lineOf(src, n)}`, key, text.trim());
+        if (alsoKey) checkText(`${relative(root, file)}:${lineOf(src, n)}`, alsoKey, text.trim());
+      }
       // An email's subject is read too, whatever its shape: it is the first thing a person sees.
       if (key === 'email.text' && ts.isPropertyAssignment(n) && n.name.getText() === 'subject') {
         const subject = literalText(n.initializer);
@@ -284,6 +294,22 @@ if (ts) {
       ts.forEachChild(n, visit);
     };
     visit(src);
+  }
+}
+
+// 6. A network page promises its labels are read on the network's own pages each month (lib/site-networks.ts,
+// `checkedOn`). Past 31 days, in UTC, it warns: CI shows it on the run, and it fails nothing.
+{
+  const file = 'apps/web/lib/site-networks.ts';
+  const src = readFileSync(join(root, file), 'utf8');
+  const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+  for (const m of src.matchAll(/checkedOn:\s*'(\d{4}-\d{2}-\d{2})'/g)) {
+    const age = Math.round((today - Date.parse(`${m[1]}T00:00:00Z`)) / 86_400_000);
+    if (age > 31) {
+      const line = src.slice(0, m.index).split('\n').length;
+      warnings.push(`${file}:${line}: a network's labels were last read ${age} days ago (${m[1]}); read them again on its own pages and update checkedOn`);
+      if (process.env.GITHUB_ACTIONS) console.log(`::warning file=${file},line=${line}::Network labels last read ${m[1]}, ${age} days ago. Read them again and update checkedOn.`);
+    }
   }
 }
 

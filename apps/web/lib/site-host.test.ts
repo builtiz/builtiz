@@ -81,7 +81,7 @@ describe('hostPlan on the site host', () => {
     for (const path of ['/assistants', '/assistants/', '/assistants/claude-code', '/Assistants']) {
       expect(plan('builtiz.com', path)).toEqual({ kind: 'rewrite', path: `/site${path}`, search: '' });
     }
-    for (const path of ['/assistants/allow', '/assistants/Allow', '/assistants/%61llow', '/assistants/allow/']) {
+    for (const path of ['/assistants/allow', '/assistants/Allow', '/assistants/%61llow', '/assistants/allow/', '/%61ssistants/%41LLOW', '/assistants%2Fallow', '/ASSISTANTS/allow']) {
       expect(plan('builtiz.com', path, '?request=1')).toEqual({ kind: 'redirect', url: `https://app.builtiz.com${path}?request=1` });
     }
     // On the app's host, /assistants/allow is the app's page as before, and nothing under /assistants is the site.

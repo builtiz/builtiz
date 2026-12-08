@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ASSISTANTS, assistantPaths } from './site-assistants';
 import { liveNetworkNames, networksSentence } from './site-claims';
-import { networkPaths } from './site-networks';
+import { networkPages, networkPaths } from './site-networks';
 import { SITE_PAGES } from './site-pages';
 import { assistantSeo, DESCRIPTION_MAX, fullTitle, LINK_PREVIEW, pageMetadata, SITE_SEO, sitePaths, TITLE_MAX, type PageSeo, type SitePath } from './site-seo';
 
@@ -26,6 +26,17 @@ describe('search fields', () => {
     }
     expect(sitePaths()).toEqual(['/', ...SITE_PAGES.map((page) => page.href)]);
     expect(sitePaths(SITE_PAGES, networkPaths())).toEqual(['/', ...networkPaths().map((page) => page.href), ...SITE_PAGES.map((page) => page.href)]);
+  });
+
+  it('counts a network page\'s steps in its description from the page itself, never a number typed in', () => {
+    for (const page of networkPages()) {
+      const description = SITE_SEO[page.href as SitePath]?.description ?? '';
+      const said = description.match(/in (\d+) steps?\b/);
+      if (said) expect(Number(said[1]), page.slug).toBe(page.steps.length);
+    }
+    expect(SITE_SEO['/networks/bluesky'].description).toContain(`in ${networkPages().find((one) => one.slug === 'bluesky')!.steps.length} steps`);
+    const seo = readFileSync(join(__dirname, 'site-seo.ts'), 'utf8');
+    expect(seo).not.toMatch(/in \d+ steps/);
   });
 
   it('keeps every title and description short enough that results do not cut them', () => {

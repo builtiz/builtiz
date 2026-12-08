@@ -11,8 +11,14 @@
 import type { Metadata } from 'next';
 import { liveNetworkNames, networksSentence } from './site-claims';
 import { SITE_PAGES } from './site-pages';
+import { NETWORK_PAGES, stepCount } from './site-networks';
 
 export const SITE_NAME = 'Builtiz';
+
+/** "3 steps": how many steps a network page lists, so a description never says a number its page does not show. */
+function connectSteps(network: keyof typeof NETWORK_PAGES): string {
+  return stepCount(NETWORK_PAGES[network]?.steps.length ?? 0);
+}
 
 /** The template every title but the home page's goes through (app/layout.tsx). */
 export const TITLE_TEMPLATE = '%s, Builtiz';
@@ -55,7 +61,7 @@ export const SITE_SEO = {
   // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.
   '/assistants': {
     title: 'AI assistants that work with Builtiz',
-    description: 'Draft and schedule posts from the AI assistant you already use. Builtiz posts only after your yes in the chat.',
+    description: 'Draft and schedule posts from the AI assistant you already use. You choose what it may do, and where it may post.',
   },
   // The network part of the site (lib/site-networks.ts): the list, then one page per network that is `live`;
   // site-networks.test.ts holds the two lists together.
@@ -65,7 +71,7 @@ export const SITE_SEO = {
   },
   '/networks/bluesky': {
     title: 'Bluesky scheduler for builders',
-    description: 'Schedule Bluesky posts with Builtiz. Connect with an app password in 3 steps. See each post counted the way Bluesky counts it.',
+    description: `Schedule Bluesky posts with Builtiz. Connect with an app password in ${connectSteps('bluesky')}. See each post counted the way Bluesky counts it.`,
   },
   '/networks/mastodon': {
     title: 'Mastodon scheduler for builders',
@@ -73,11 +79,11 @@ export const SITE_SEO = {
   },
   '/networks/linkedin': {
     title: 'LinkedIn scheduler for builders',
-    description: "Schedule posts on your personal LinkedIn profile. See where LinkedIn folds a long post, and connect on LinkedIn's own page in 3 steps.",
+    description: `Schedule posts on your personal LinkedIn profile. See where LinkedIn folds a long post, and connect on LinkedIn's own page in ${connectSteps('linkedin')}.`,
   },
   '/networks/x': {
     title: 'X scheduler for builders',
-    description: "Schedule X posts with Builtiz. It counts a post the way X does, each link as 23 characters. Connect on X's own page in 3 steps.",
+    description: `Schedule X posts with Builtiz. It counts a post the way X does, each link as 23 characters. Connect on X's own page in ${connectSteps('x')}.`,
   },
 } as const satisfies Record<string, PageSeo>;
 
@@ -123,7 +129,7 @@ export function pageMetadata(path: SitePath): Metadata {
 export function assistantSeo(name: string): PageSeo {
   return {
     title: `Builtiz in ${name}: draft and schedule posts`,
-    description: `Connect Builtiz to ${name} and draft posts about what you ship. Builtiz posts only after your yes in the chat.`,
+    description: `Connect Builtiz to ${name} and draft posts about what you ship. You choose what it may do, and where it may post.`,
   };
 }
 
