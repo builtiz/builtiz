@@ -477,6 +477,123 @@ describe('plans through the API and the worker', () => {
     expect(shown.body).toMatchObject({ state: 'on_hold', problem: 'needs_plan' });
     const moved = await maya.agent.patch(`/api/posts/${post.id}`).send({ publishAt: ahead().toISOString() });
     expect(moved.status).toBe(409);
-    expect(moved.body.message).toBe('This post is on hold until a plan covers it. Nothing was posted. Schedule it again on another network.');
+    expect(moved.body.message).toBe('Your plan did not cover this post at its time. Nothing was posted. Schedule it again.');
+  });
+
+  // ---- After the independent review (8 Dec) ---------------------------------------------------------------------
+
+  it('a post the claim held waits for the person: the plan coming back leaves it, and Schedule again sends it once', async () => {
+    const maya = await api.person();
+    onPlans([[maya, 'free']]);
+    // Connected while on Builder, then Free.
+    onPlans([[maya, 'builder']]);
+    const x = await connectedX(maya);
+    const post = await dueOnX(maya, x.id, 'held at its time');
+    onPlans([[maya, 'free']]);
+    expect(await publishPost(deps, post.id)).toBe('on_hold');
+    onPlans([[maya, 'builder']]);
+    // Its time passed: the plan coming back never sends it at a moment the person did not choose.
+    expect(await releasePlanHolds(handle.db, queue, maya.accountId)).toBe(0);
+    expect((await handle.db.select().from(posts).where(eq(posts.id, post.id)))[0]).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
+    // Try again: the same press as Schedule, with a new time.
+    const [d] = await handle.db.select().from(drafts).where(eq(drafts.id, post.draftId));
+    const again = expectStatus(await maya.agent.post(`/api/drafts/${post.draftId}/schedule`).send({ revision: d!.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [x.id] }), 201);
+    const fresh = (again.body.posts as Array<{ id: string; state: string }>).find((one) => one.state === 'scheduled')!;
+    await handle.db.update(posts).set({ publishAt: sql`now() - interval '1 second'` }).where(eq(posts.id, fresh.id));
+    expect((await Promise.all([publishPost(deps, fresh.id), publishPost(deps, fresh.id)])).sort()).toEqual(['posted', 'skipped']);
+    expect(stand.posts.filter((one) => one.text === 'held at its time')).toHaveLength(1);
+  });
+
+  it("at the claim, the month is the post's own UTC month: 150 X posts the month before do not count", async () => {
+    const maya = await api.person();
+    onPlans([[maya, 'builder']]);
+    const x = await connectedX(maya);
+    const post = await dueOnX(maya, x.id, 'first of its month');
+    const monthStart = new Date(Date.UTC(post.publishAt.getUTCFullYear(), post.publishAt.getUTCMonth(), 1));
+    // The last millisecond of the month before.
+    await seed(maya, x.id, 'x', 150, new Date(monthStart.getTime() - 1));
+    expect(await publishPost(deps, post.id)).toBe('posted');
+  });
+
+  it("a reconnect while presses hold the account's row never deadlocks: every Schedule and every reconnect finishes", async () => {
+    const maya = await api.person();
+    onPlans([[maya, 'builder']]);
+    const connection = { account: { networkAccountId: 'did:plc:race', handle: 'race', name: '', serverUrl: 'https://bsky.social' }, secrets: { pass: 'x' }, signInEndsAt: null };
+    const first = await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection);
+    if (first.kind !== 'connected') throw new Error('not connected');
+    const at = ahead();
+    const made = await Promise.all(Array.from({ length: 8 }, (_, i) => draft(maya, `race ${i}`)));
+    const results = await Promise.all([
+      ...made.map((one) => maya.agent.post(`/api/drafts/${one.id}/schedule`).send({ revision: one.revision, publishAt: at.toISOString(), socialAccountIds: [first.row.id] })),
+      ...Array.from({ length: 8 }, () => saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection)),
+    ]);
+    for (const result of results) {
+      if ('status' in result) expect(result.status, JSON.stringify(result.body)).toBe(201);
+      else expect(result.kind).toBe('connected');
+    }
+  });
+
+  it("moving a waiting post to another account is not counted against itself: Free at 15, Bluesky to Mastodon", async () => {
+    const maya = await api.person();
+    onPlans([[maya, 'free']]);
+    const sky = await account(maya, 'bluesky', 'maya');
+    const masto = await account(maya, 'mastodon', 'maya');
+    const at = ahead();
+    await seed(maya, sky, 'bluesky', 14, at, { status: 'scheduled', stepMs: 60_000 });
+    const made = await draft(maya, 'moving over');
+    const scheduled = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at.toISOString(), socialAccountIds: [sky] }), 201);
+    const postId = scheduled.body.posts[0].id as string;
+    const moved = await maya.agent.patch(`/api/posts/${postId}`).send({ socialAccountId: masto });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+  });
+
+  it("the rail does not count twice a place where the draft already has its post", async () => {
+    const maya = await api.person();
+    onPlans([[maya, 'free']]);
+    const sky = await account(maya, 'bluesky', 'maya');
+    const masto = await account(maya, 'mastodon', 'maya');
+    const at = ahead();
+    await seed(maya, sky, 'bluesky', 13, at, { stepMs: 60_000 });
+    const made = await draft(maya, 'add to this post');
+    expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: at.toISOString(), socialAccountIds: [sky] }), 201);
+    // 14 now; adding Mastodon makes 15, which fits, as Schedule itself says.
+    const places = await check(maya, made.id, [{ socialAccountId: sky, text: 'add to this post' }, { socialAccountId: masto, text: 'add to this post' }], at);
+    expect(places[1]).toMatchObject({ leftOut: null, planUses: { used: 15, of: 15 } });
+    const [d] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
+    const added = expectStatus(await maya.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: d!.revision, publishAt: at.toISOString(), socialAccountIds: [sky, masto] }), 201);
+    expect(added.body.leftOut).toEqual([]);
+  });
+
+  it('after a smaller plan, a waiting post can still be edited and moved within its month; a move into a full month is refused', async () => {
+    const maya = await api.person();
+    onPlans([[maya, 'builder']]);
+    const x = await account(maya, 'x', 'maya');
+    const sky = await account(maya, 'bluesky', 'maya');
+    const at = ahead(1, 10);
+    const madeX = await draft(maya, 'on X before the downgrade');
+    const onX = expectStatus(await maya.agent.post(`/api/drafts/${madeX.id}/schedule`).send({ revision: madeX.revision, publishAt: at.toISOString(), socialAccountIds: [x] }), 201).body.posts[0].id as string;
+    await seed(maya, sky, 'bluesky', 20, at, { status: 'scheduled', stepMs: 60_000 });
+    const madeSky = await draft(maya, 'the 21st');
+    const onSky = expectStatus(await maya.agent.post(`/api/drafts/${madeSky.id}/schedule`).send({ revision: madeSky.revision, publishAt: at.toISOString(), socialAccountIds: [sky] }), 201).body.posts[0].id as string;
+    onPlans([[maya, 'free']]);
+    // Same month: an X post and the 21st Bluesky post both move; the plan bites at publish and for new posts.
+    expect((await maya.agent.patch(`/api/posts/${onX}`).send({ publishAt: ahead(1, 12).toISOString() })).status).toBe(200);
+    expect((await maya.agent.patch(`/api/posts/${onSky}`).send({ publishAt: ahead(1, 12).toISOString() })).status).toBe(200);
+    // Into another month that is full: refused.
+    await seed(maya, sky, 'bluesky', 15, ahead(2, 10), { status: 'scheduled', stepMs: 60_000 });
+    const refused = await maya.agent.patch(`/api/posts/${onSky}`).send({ publishAt: ahead(2, 12).toISOString() });
+    expect(refused.status).toBe(400);
+  });
+
+  it('a reconnect does not count posts held for a plan among the posts that need a new time', async () => {
+    const maya = await api.person();
+    onPlans([[maya, 'builder']]);
+    const connection = { account: { networkAccountId: 'did:plc:held', handle: 'held', name: '', serverUrl: 'https://bsky.social' }, secrets: { pass: 'x' }, signInEndsAt: null };
+    const first = await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection);
+    if (first.kind !== 'connected') throw new Error('not connected');
+    await seed(maya, first.row.id, 'bluesky', 1, new Date(Date.now() - 3_600_000), { status: 'on_hold', problem: 'needs_plan' });
+    await seed(maya, first.row.id, 'bluesky', 1, new Date(Date.now() - 3_600_000), { status: 'on_hold', problem: 'needs_reconnecting' });
+    const again = await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection);
+    expect(again).toMatchObject({ kind: 'connected', stillOnHold: 1 });
   });
 });

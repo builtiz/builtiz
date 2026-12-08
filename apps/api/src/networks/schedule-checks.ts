@@ -22,6 +22,14 @@ export type CheckPlace = (
      * (Free's 15) counts them, so one press to three networks cannot pass the last post three times.
      */
     earlier?: readonly SocialNetwork[];
+    /** A waiting post being checked again: left out of every count, wherever it sits now (a move to another account). */
+    postId?: string;
+    /**
+     * A change to a waiting post that adds nothing to the plan's counts (new words, or a new time in the same UTC
+     * month): the plan's own limits do not refuse it (8 Dec 2026, question 3: a smaller plan bites at publish and for
+     * new posts). X's daily cap still does.
+     */
+    keeps?: boolean;
   },
 ) => Promise<ScheduleCheck>;
 
@@ -29,7 +37,17 @@ export type CheckPlace = (
 const READ_MAX = 2000;
 
 export function placeChecker(networks: Networks): CheckPlace {
-  return async (tx, { place, text, publishAt, draftId, lock, earlier = [] }) => {
+  return async (tx, input) => {
+    const answer = await checkWithPlan(networks, tx, input);
+    // A change that adds nothing is never refused by the plan's own limits; X's claim counts it again at its time.
+    const byPlan = answer.kind === 'left_out' && (answer.problem === 'needs_plan' || answer.problem === 'plan_used' || answer.problem === 'allowance_used');
+    if (input.keeps && byPlan && networks.billing && (await networks.billing.planOf(tx, input.place.accountId))) return { kind: 'fits' };
+    return answer;
+  };
+}
+
+async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, publishAt, draftId, lock, earlier = [], postId }: Parameters<CheckPlace>[1]): Promise<ScheduleCheck> {
+  {
     const connector = networks.connectors[place.network];
     // The person's plan, where billing counts this account (BILLING, billing/plans.ts). None: as before plans.
     const plan = networks.billing ? await networks.billing.planOf(tx, place.accountId) : null;
@@ -38,7 +56,7 @@ export function placeChecker(networks: Networks): CheckPlace {
     let planUses: { used: number; of: number } | undefined;
     if (plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0) return { kind: 'left_out', problem: 'needs_plan', until: null };
     if (plan && place.network !== 'x') {
-      const off = await offXCount(tx, plan, { accountId: place.accountId, socialAccountId: place.id, draftId, publishAt, earlier: earlier.filter((network) => network !== 'x').length });
+      const off = await offXCount(tx, plan, { accountId: place.accountId, socialAccountId: place.id, draftId, publishAt, earlier: earlier.filter((network) => network !== 'x').length, ...(postId ? { postId } : {}) });
       if (off?.kind === 'full') return { kind: 'left_out', problem: 'plan_used', until: off.until };
       if (off) planUses = { used: off.used, of: off.of };
     }
@@ -68,14 +86,14 @@ export function placeChecker(networks: Networks): CheckPlace {
             plan: {
               postsPerMonth: plan.limits.xPostsPerMonth,
               linkPostsPerMonth: plan.limits.xLinkPostsPerMonth,
-              postsSince: (since: Date) => planPostsSince(tx, place.accountId, true, since, { draftId, socialAccountId: place.id }),
+              postsSince: (since: Date) => planPostsSince(tx, place.accountId, true, since, { draftId, socialAccountId: place.id, ...(postId ? { postId } : {}) }),
             },
           }
         : {}),
     });
     if (answer.kind === 'fits' && planUses) return { ...answer, planUses };
     return answer;
-  };
+  }
 }
 
 /**
@@ -116,7 +134,13 @@ export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleChe
  * each is asked again, in the same transaction, on an account whose network counts its posts (X). Answers the
  * refusal for the first that no longer fits, so the caller undoes the whole change; undefined when all fit.
  */
-export async function overCount(tx: TxDatabase, check: CheckPlace | undefined, postIds: readonly string[]): Promise<Refusal | undefined> {
+export async function overCount(
+  tx: TxDatabase,
+  check: CheckPlace | undefined,
+  postIds: readonly string[],
+  /** The change adds nothing to the plan's counts (`CheckPlace`'s `keeps`): new words, or a new time in the same UTC month. */
+  keeps = false,
+): Promise<Refusal | undefined> {
   if (!check) return undefined;
   for (const id of postIds) {
     const [row] = await tx
@@ -125,7 +149,7 @@ export async function overCount(tx: TxDatabase, check: CheckPlace | undefined, p
       .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(eq(posts.id, id));
     if (!row) continue;
-    const answer = await check(tx, { place: row.place, text: row.text, publishAt: row.publishAt, draftId: row.draftId, lock: true });
+    const answer = await check(tx, { place: row.place, text: row.text, publishAt: row.publishAt, draftId: row.draftId, lock: true, postId: id, keeps });
     if (answer.kind === 'left_out') return leftOutReason(row.place.network, answer);
   }
   return undefined;

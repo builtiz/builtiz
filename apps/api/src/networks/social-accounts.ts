@@ -228,13 +228,14 @@ export async function saveConnection(
     const [held] = await tx
       .select({ total: sql<number>`count(*)::int` })
       .from(posts)
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold')));
+      // Held for a plan: a new time does not help it, so it is not among the posts said to need one.
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold));
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0 };
   });
   if (result.kind === 'refused') {
     // Nothing was saved: the sign-in the network gave is ended there, so Builtiz keeps none nobody can use.
-    await networks.connectors[network].signOut(account, secrets, networks.base).catch(() => undefined);
+    await networks.connectors[network].signOut(account, secrets, networks.base).catch((error: unknown) => console.log(`[social-accounts] ${network} sign-in of a refused connect not ended: ${error instanceof Error ? error.name : 'error'}`));
     return result;
   }
   const at = new Date();
@@ -304,16 +305,20 @@ export async function planRefusesConnect(
 ): Promise<'needs_plan' | 'plan_accounts_used' | undefined> {
   const plan = networks.billing ? await networks.billing.planOf(tx, accountId) : null;
   if (!plan) return undefined;
-  await lockPlan(tx, accountId);
-  const here = await tx
-    .select({ networkAccountId: socialAccounts.networkAccountId })
-    .from(socialAccounts)
-    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), ne(socialAccounts.status, 'disconnected')));
-  // A reconnect keeps the account it had; what it may post is the plan's to say when it posts.
-  if (networkAccountId !== undefined && here.some((row) => row.networkAccountId === networkAccountId)) return undefined;
+  const here = () =>
+    tx
+      .select({ networkAccountId: socialAccounts.networkAccountId })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), ne(socialAccounts.status, 'disconnected')));
+  // A reconnect keeps the account it had; what it may post is the plan's to say when it posts. Told before the plan's
+  // lock is taken: Schedule holds an account's row shared and then takes the plan's lock, so a reconnect that took the
+  // plan's lock and then wrote that row would wait on Schedule while Schedule waited on it.
+  if (networkAccountId !== undefined && (await here()).some((row) => row.networkAccountId === networkAccountId)) return undefined;
   if (network === 'x' && plan.limits.xPostsPerMonth === 0) return 'needs_plan';
-  return here.length >= plan.limits.socialAccountsPerNetwork ? 'plan_accounts_used' : undefined;
+  await lockPlan(tx, accountId);
+  return (await here()).length >= plan.limits.socialAccountsPerNetwork ? 'plan_accounts_used' : undefined;
 }
+
 
 /**
  * The plan covers the person's X posts again (a plan chosen, a payment made; called by the billing job, pull request

@@ -83,8 +83,12 @@ export const nextMonth = (at: Date): Date => monthOf(at).next;
 /** A post that is on its way or went (never canceled or failed), and not held because the plan did not cover it. */
 const counted = and(notInArray(posts.status, ['canceled', 'failed']), or(ne(posts.status, 'on_hold'), isNull(posts.problem), ne(posts.problem, 'needs_plan')));
 
-/** The post being checked: its own draft on its own social account (Schedule again replaces that post). */
-const notThis = (except: { draftId: string; socialAccountId: string }) => or(ne(posts.draftId, except.draftId), ne(posts.socialAccountId, except.socialAccountId));
+/**
+ * The post being checked: its own draft on its own social account (Schedule again replaces that post), and the
+ * waiting post itself where one is checked again (`postId`: a move to another account leaves it where it was).
+ */
+const notThis = (except: { draftId: string; socialAccountId: string; postId?: string }) =>
+  and(or(ne(posts.draftId, except.draftId), ne(posts.socialAccountId, except.socialAccountId)), except.postId ? ne(posts.id, except.postId) : undefined);
 
 /**
  * The plan's posts on X (`onX`) or on the other networks, of every social account of the person, from `since` to
@@ -95,7 +99,7 @@ export async function planPostsSince(
   accountId: string,
   onX: boolean,
   since: Date,
-  except: { draftId: string; socialAccountId: string },
+  except: { draftId: string; socialAccountId: string; postId?: string },
 ): Promise<Array<{ text: string; publishAt: Date }>> {
   return tx
     .select({ text: posts.text, publishAt: posts.publishAt })
@@ -121,12 +125,12 @@ export async function planPostsSince(
 export async function offXCount(
   tx: Reader,
   plan: PlanInForce,
-  input: { accountId: string; socialAccountId: string; draftId: string; publishAt: Date; earlier: number },
+  input: { accountId: string; socialAccountId: string; draftId: string; publishAt: Date; earlier: number; postId?: string },
 ): Promise<{ kind: 'fits'; used: number; of: number } | { kind: 'full'; until: Date } | undefined> {
   const of = plan.limits.postsPerMonth;
   if (of === null) return undefined;
   const { start, next } = monthOf(input.publishAt);
-  const posted = await planPostsSince(tx, input.accountId, false, start, { draftId: input.draftId, socialAccountId: input.socialAccountId });
+  const posted = await planPostsSince(tx, input.accountId, false, start, { draftId: input.draftId, socialAccountId: input.socialAccountId, ...(input.postId ? { postId: input.postId } : {}) });
   const used = posted.length + input.earlier;
   if (used >= of) return { kind: 'full', until: next };
   return { kind: 'fits', used: used + 1, of };
