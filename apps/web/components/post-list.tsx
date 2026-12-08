@@ -3,7 +3,7 @@
 import type { PostSummary, PostView } from '@builtiz/contracts';
 import { Ellipsis } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -25,6 +25,7 @@ import { Notice } from './notice';
 import { StateBadge } from './post-state';
 import { scheduledByLine } from '@/lib/assistants';
 import { ScheduleSheet } from './schedule-sheet-lazy';
+import { sectionsOf } from '@/lib/list-sections';
 
 /**
  * The Scheduled, the Posted or the Failed list of Write: each row says when first, then what, its state, and holds its
@@ -41,17 +42,24 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
   const giving = useGivingNewTimes();
   // The missed posts in the rows held, never while a search narrows them: the press acts on exactly those.
   const missed = view === 'scheduled' && status === 'ready' ? missedNotice(posts, searching) : null;
-  const ref = useRef<HTMLUListElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const headingId = useId();
   const [keyRow, setKeyRow] = useState<string | null>(null);
   const [moving, setMoving] = useState<PostSummary[] | null>(null);
   /** A post of the row whose "…" opened Change time: the keyboard goes back to that row's button when the sheet closes. Its row's key holds the time, so the post finds it after a change. */
   const movedFrom = useRef<string | null>(null);
   // One row per post as people see it, with a mark per account; it splits when times or states differ (lib/post-groups.ts).
   const groups = useMemo(() => groupRows(posts), [posts]);
+  /** The day group a row is listed under: ahead for scheduled posts, past for the others. */
+  const groupOf = (item: (typeof groups)[number]) => {
+    const row = item.rows[0]!;
+    const time = Date.parse(view === 'posted' ? (row.postedAt ?? row.publishAt) : row.publishAt);
+    return view === 'scheduled' ? aheadGroup(time, zone.shown, now) : pastGroup(time, zone.shown, now);
+  };
   const tabRow = groups.some((group) => group.key === keyRow) ? keyRow : (groups.find((group) => group.draftId === openDraftId)?.key ?? groups[0]?.key);
 
   const moveInList = useCallback(
-    (event: KeyboardEvent<HTMLUListElement>) => {
+    (event: KeyboardEvent<HTMLDivElement>) => {
       if (!(event.target as HTMLElement).matches('[data-row]')) return;
       const to = rowAfterKey(
         groups.map((group) => group.key),
@@ -173,112 +181,112 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
       {status === 'ready' && posts.length > 0 ? (
         <>
           {stale ? <p className="px-4 pt-2.5 text-xs text-ink-secondary">{OUT_OF_DATE}</p> : null}
-          <ul ref={ref} data-keep-scroll={view} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
-            {groups.map((item, index) => {
-              const post = item.rows[0]!;
-              const rows = item.rows;
-              const at = Date.parse(view === 'posted' ? (post.postedAt ?? post.publishAt) : post.publishAt);
-              const groupOf = (row: PostSummary) => {
-                const time = Date.parse(view === 'posted' ? (row.postedAt ?? row.publishAt) : row.publishAt);
-                return view === 'scheduled' ? aheadGroup(time, zone.shown, now) : pastGroup(time, zone.shown, now);
-              };
-              const group = groupOf(post);
-              const before = groups[index - 1]?.rows[0];
-              const startsGroup = !before || groupOf(before) !== group;
-              const open = post.draftId === openDraftId;
-              // A draft split into several rows: each is highlighted, and the first is the one marked as open.
-              const current = open && groups.find((other) => other.draftId === post.draftId) === item;
-              const inTabOrder = item.key === tabRow ? 0 : -1;
-              const actions = rowActions(post.state);
-              const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
-              const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
-              // The heading sits inside the group's first row, so the list holds only rows.
-              return (
-                <li key={item.key} className="flex flex-col gap-0.5">
-                  {startsGroup ? (
-                    <p className={`flex items-baseline justify-between gap-3 px-3 pb-1 text-xs font-semibold text-ink-secondary ${index === 0 ? 'pt-1' : 'pt-2.5'}`}>
-                      {group}
-                      {/* Which zone the times are in, once, at the end of the first heading: the Calendar's words. */}
-                      {index === 0 ? <span className="font-normal text-muted-foreground">{timesInWords(zone.shown)}</span> : null}
-                    </p>
-                  ) : null}
-                  <div
-                    className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
-                  >
-                  <Link
-                    href={`/drafts/${post.draftId}?view=${view}`}
-                    data-row={item.key}
-                    data-post-id={post.id}
-                    data-post-ids={rows.map((row) => row.id).join(' ')}
-                    tabIndex={inTabOrder}
-                    aria-current={current ? 'page' : undefined}
-                    onFocus={() => setKeyRow(item.key)}
-                    className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
-                  >
-                    {/* When first: it is what the person scans this list for. */}
-                    <span className="text-xs font-semibold text-foreground">{rowWords(at, zone.shown, now)}</span>
-                    {/* A post with no title is named by how it starts, as a draft is, so no two rows read the same. */}
-                    <span className={`truncate ${post.title ? 'font-semibold' : 'text-foreground'}`}>{post.title || post.excerpt || 'Untitled post'}</span>
-                    {post.title ? <span className="truncate text-ink-secondary">{post.excerpt}</span> : null}
-                    <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                      {/* The list already says its own state: a row's badge shows only when it differs (On hold in Scheduled, say). */}
-                      {post.state !== view || needsYou(post) ? <StateBadge state={post.state} needsYou={needsYou(post)} /> : null}
-                      {changedHere ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
-                      {/* One mark and name per account: the post goes to each. Three at most, then "+N"; all are said and on hover. */}
-                      <NetworkMarks posts={rows} max={3} named />
-                      {scheduledByLine(rows) ? <span className="max-w-full truncate text-xs text-ink-secondary">{scheduledByLine(rows)}</span> : null}
-                    </span>
-                    {notes.map((note) => (
-                      <span key={note} className="text-xs text-ink-secondary">
-                        {note}
-                      </span>
-                    ))}
-                  </Link>
-                  {actions.length > 0 ? (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          tabIndex={inTabOrder}
-                          data-row-menu={item.key}
-                          aria-label={moreName(post.title || post.excerpt || 'Untitled post', item)}
-                          className="mt-1.5 self-start pointer-coarse:size-11"
+          <div ref={ref} data-keep-scroll={view} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
+            {/* Rows are grouped by day (Today, Earlier…): each group is a heading and its own list. */}
+            {sectionsOf(groups, groupOf).map((section, s) => (
+              <div key={`${section.label}-${section.items[0]!.index}`} className="flex flex-col gap-0.5">
+                <h2
+                  id={`${headingId}-${s}`}
+                  className={`flex items-baseline justify-between gap-3 px-3 pb-1 text-xs font-semibold text-ink-secondary ${s === 0 ? 'pt-1' : 'pt-2.5'}`}
+                >
+                  {section.label}
+                  {/* Which zone the times are in, once, at the end of the first heading: the Calendar's words. */}
+                  {s === 0 ? <span className="font-normal text-muted-foreground">{timesInWords(zone.shown)}</span> : null}
+                </h2>
+                <ul aria-labelledby={`${headingId}-${s}`} className="flex flex-col gap-0.5">
+                  {section.items.map(({ item }) => {
+                    const post = item.rows[0]!;
+                    const rows = item.rows;
+                    const at = Date.parse(view === 'posted' ? (post.postedAt ?? post.publishAt) : post.publishAt);
+                    const open = post.draftId === openDraftId;
+                    // A draft split into several rows: each is highlighted, and the first is the one marked as open.
+                    const current = open && groups.find((other) => other.draftId === post.draftId) === item;
+                    const inTabOrder = item.key === tabRow ? 0 : -1;
+                    const actions = rowActions(post.state);
+                    const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
+                    const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
+                    return (
+                      <li key={item.key}>
+                        <div
+                          className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
                         >
-                          <Ellipsis aria-hidden="true" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {/* A failed post is opened to pick a time and schedule it again. */}
-                        {actions.includes('schedule_again') ? (
-                          <DropdownMenuItem asChild>
-                            <Link href={`/drafts/${post.draftId}?view=${view}`}>Schedule again</Link>
-                          </DropdownMenuItem>
+                        <Link
+                          href={`/drafts/${post.draftId}?view=${view}`}
+                          data-row={item.key}
+                          data-post-id={post.id}
+                          data-post-ids={rows.map((row) => row.id).join(' ')}
+                          tabIndex={inTabOrder}
+                          aria-current={current ? 'page' : undefined}
+                          onFocus={() => setKeyRow(item.key)}
+                          className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
+                        >
+                          {/* When first: it is what the person scans this list for. */}
+                          <span className="text-xs font-semibold text-foreground">{rowWords(at, zone.shown, now)}</span>
+                          {/* A post with no title is named by how it starts, as a draft is, so no two rows read the same. */}
+                          <span className={`truncate ${post.title ? 'font-semibold' : 'text-foreground'}`}>{post.title || post.excerpt || 'Untitled post'}</span>
+                          {post.title ? <span className="truncate text-ink-secondary">{post.excerpt}</span> : null}
+                          <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {/* The list already says its own state: a row's badge shows only when it differs (On hold in Scheduled, say). */}
+                            {post.state !== view || needsYou(post) ? <StateBadge state={post.state} needsYou={needsYou(post)} /> : null}
+                            {changedHere ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
+                            {/* One mark and name per account: the post goes to each. Three at most, then "+N"; all are said and on hover. */}
+                            <NetworkMarks posts={rows} max={3} named />
+                            {scheduledByLine(rows) ? <span className="max-w-full truncate text-xs text-ink-secondary">{scheduledByLine(rows)}</span> : null}
+                          </span>
+                          {notes.map((note) => (
+                            <span key={note} className="text-xs text-ink-secondary">
+                              {note}
+                            </span>
+                          ))}
+                        </Link>
+                        {actions.length > 0 ? (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                tabIndex={inTabOrder}
+                                data-row-menu={item.key}
+                                aria-label={moreName(post.title || post.excerpt || 'Untitled post', item)}
+                                className="mt-1.5 self-start pointer-coarse:size-11"
+                              >
+                                <Ellipsis aria-hidden="true" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {/* A failed post is opened to pick a time and schedule it again. */}
+                              {actions.includes('schedule_again') ? (
+                                <DropdownMenuItem asChild>
+                                  <Link href={`/drafts/${post.draftId}?view=${view}`}>Schedule again</Link>
+                                </DropdownMenuItem>
+                              ) : null}
+                              {actions.includes('change_time') ? <DropdownMenuItem
+                                  onSelect={() => {
+                                    movedFrom.current = post.id;
+                                    setMoving(rows);
+                                  }}
+                                >
+                                  Change time
+                                </DropdownMenuItem> : null}
+                              <DropdownMenuItem onSelect={() => moveToDrafts(post)}>Move to drafts</DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         ) : null}
-                        {actions.includes('change_time') ? <DropdownMenuItem
-                            onSelect={() => {
-                              movedFrom.current = post.id;
-                              setMoving(rows);
-                            }}
-                          >
-                            Change time
-                          </DropdownMenuItem> : null}
-                        <DropdownMenuItem onSelect={() => moveToDrafts(post)}>Move to drafts</DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ) : null}
-                  </div>
-                </li>
-              );
-            })}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
             {next !== null ? (
-              <li className="p-1.5">
+              <div className="p-1.5">
                 <Button variant="secondary" className="w-full" aria-disabled={loadingMore} onClick={() => loadMorePosts(view)}>
                   {loadingMore ? 'Loading more posts…' : 'Show more posts'}
                 </Button>
-              </li>
+              </div>
             ) : null}
-          </ul>
+          </div>
         </>
       ) : null}
       {moving ? (

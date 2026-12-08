@@ -1,6 +1,7 @@
 import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
 import type { Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
+import { reportError } from './error-reports.js';
 import { judge, readSnapshot, type Status } from './status.js';
 import { DB } from './tokens.js';
 
@@ -24,7 +25,9 @@ export class HealthController {
     let result: Status;
     try {
       result = judge(await readSnapshot(this.db));
-    } catch {
+    } catch (error) {
+      // Answered with a 503, so the error filter never sees it: reported here.
+      reportError(error, { where: 'api', route: 'GET /api/status' });
       throw new ServiceUnavailableException({ status: 'failing', problems: ['The database did not answer.'] });
     }
     if (result.status !== 'ok') throw new ServiceUnavailableException(result);
@@ -37,7 +40,8 @@ export class HealthController {
     try {
       await this.db.execute(sql`select 1`);
       return { status: 'ok' };
-    } catch {
+    } catch (error) {
+      reportError(error, { where: 'api', route: 'GET /api/readyz' });
       throw new ServiceUnavailableException({ status: 'database unavailable' });
     }
   }

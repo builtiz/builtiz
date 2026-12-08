@@ -33,50 +33,64 @@ export function errorReportsOn(): boolean {
 
 /**
  * Starts Sentry when `SENTRY_DSN` is set; does nothing otherwise. Call once, first thing in `main`.
- * A DSN Sentry cannot read leaves reports off and says so in the log (Sentry itself would start and send nothing);
- * it never stops the start.
+ * A DSN Sentry cannot read, or a Sentry that cannot load or start, leaves reports off and says so in the log; it
+ * never stops the start.
  */
-export async function startErrorReports(env: NodeJS.ProcessEnv, where: ErrorPlace['where']): Promise<void> {
+export async function startErrorReports(
+  env: NodeJS.ProcessEnv,
+  where: ErrorPlace['where'],
+  /** How Sentry's code is loaded; tests give one that fails. */
+  load: () => Promise<Sentry> = () => import('@sentry/nestjs'),
+): Promise<void> {
   const dsn = env.SENTRY_DSN?.trim();
   if (!dsn || sentry) return;
-  const loaded = await import('@sentry/nestjs');
-  const client = loaded.init({
-    dsn,
-    // Nothing Sentry would add by itself: no HTTP, fetch or database patches, no console or request capture,
-    // no sessions, no process handlers. Only the error's causes, and the same error sent twice in a row sent once.
-    defaultIntegrations: false,
-    integrations: [loaded.linkedErrorsIntegration(), loaded.dedupeIntegration()],
-    sendClientReports: false,
-    // No traces or local debugging tools, whatever the environment says (Sentry reads SENTRY_TRACES_SAMPLE_RATE and
-    // SENTRY_SPOTLIGHT when these are not given).
-    tracesSampleRate: 0,
-    spotlight: false,
-    // Every field set: Sentry's defaults collect much of this, local variables included.
-    dataCollection: {
-      userInfo: false,
-      cookies: false,
-      httpHeaders: false,
-      httpBodies: [],
-      urlQueryParams: false,
-      databaseQueryData: false,
-      queues: false,
-      stackFrameVariables: false,
-      frameContextLines: 0,
-      graphQL: { document: false, variables: false },
-      genAI: { inputs: false, outputs: false },
-      mcp: { inputs: false, outputs: false },
-    },
-    maxBreadcrumbs: 0,
-    // A call to Sentry that hangs never holds anything: the SDK sends in the background, and `closeErrorReports`
-    // waits at most this long when the process stops.
-    shutdownTimeout: 2_000,
-    beforeSend: (event, hint) => scrubEvent(event, hint),
-    beforeBreadcrumb: () => null,
-  });
-  if (!client?.getDsn()) {
-    // Reports are never a reason not to start (the worker would stop posting): off, and said once, loudly.
-    await loaded.close(0).catch(() => undefined);
-    console.error('[errors] SENTRY_DSN is set but Sentry cannot read it, so no errors are reported. Check the value, or unset it.');
+  let loaded: Sentry | undefined;
+  try {
+    loaded = await load();
+    const client = loaded.init({
+      dsn,
+      // Nothing Sentry would add by itself: no HTTP, fetch or database patches, no console or request capture,
+      // no sessions, no process handlers. Only the error's causes, and the same error sent twice in a row sent once.
+      defaultIntegrations: false,
+      integrations: [loaded.linkedErrorsIntegration(), loaded.dedupeIntegration()],
+      sendClientReports: false,
+      // No traces or local debugging tools, whatever the environment says (Sentry reads SENTRY_TRACES_SAMPLE_RATE and
+      // SENTRY_SPOTLIGHT when these are not given).
+      tracesSampleRate: 0,
+      spotlight: false,
+      // Every field set: Sentry's defaults collect much of this, local variables included.
+      dataCollection: {
+        userInfo: false,
+        cookies: false,
+        httpHeaders: false,
+        httpBodies: [],
+        urlQueryParams: false,
+        databaseQueryData: false,
+        queues: false,
+        stackFrameVariables: false,
+        frameContextLines: 0,
+        graphQL: { document: false, variables: false },
+        genAI: { inputs: false, outputs: false },
+        mcp: { inputs: false, outputs: false },
+      },
+      maxBreadcrumbs: 0,
+      // A call to Sentry that hangs never holds anything: the SDK sends in the background, and `closeErrorReports`
+      // waits at most this long when the process stops.
+      shutdownTimeout: 2_000,
+      beforeSend: (event, hint) => scrubEvent(event, hint),
+      beforeBreadcrumb: () => null,
+    });
+    if (!client?.getDsn()) {
+      // Reports are never a reason not to start (the worker would stop posting): off, and said once, loudly.
+      await loaded.close(0).catch(() => undefined);
+      console.error('[errors] SENTRY_DSN is set but Sentry cannot read it, so no errors are reported. Check the value, or unset it.');
+      return;
+    }
+  } catch (error) {
+    // A setup that cannot load or start Sentry (a missing package, an option it refuses): reports stay off, and the
+    // start goes on.
+    await loaded?.close(0).catch(() => undefined);
+    console.error(`[errors] Sentry could not start (${typeOf(error)}), so no errors are reported. The ${where} carries on.`);
     return;
   }
   sentry = loaded;
@@ -114,16 +128,27 @@ export function reportError(error: unknown, place: ErrorPlace): void {
 
 /**
  * Runs one of the worker's jobs and reports an error it did not expect, then throws it on as before, so the queue
- * handles the job exactly as it did without reports. An error while the worker is stopping is not reported: the
- * stop itself ends jobs. (A job the queue ends at its time limit is reported.)
+ * handles the job exactly as it did without reports. `endedByStop` says whether this error is the stop's own (the
+ * worker stopping ended the job); only such an error goes unreported. (A job the queue ends at its time limit is
+ * reported.)
  */
-export async function reportedJob<T>(job: 'publish' | 'check' | 'sweep', run: () => Promise<T>, stopping: () => boolean = () => false): Promise<T> {
+export async function reportedJob<T>(job: 'publish' | 'check' | 'sweep', run: () => Promise<T>, endedByStop: (error: unknown) => boolean = () => false): Promise<T> {
   try {
     return await run();
   } catch (error) {
-    if (!stopping()) reportError(error, { where: 'worker', route: job });
+    if (!endedByStop(error)) reportError(error, { where: 'worker', route: job });
     throw error;
   }
+}
+
+/**
+ * An error the stop itself caused: the worker is stopping, and the error is the abort (an `AbortError`, or the
+ * reason of the job's `signal`, which must have been aborted). Any other error meanwhile is the job's own.
+ */
+export function isStopAbort(stopping: boolean, error: unknown, signal?: AbortSignal): boolean {
+  if (!stopping) return false;
+  if (signal && !signal.aborted) return false;
+  return (signal !== undefined && error === signal.reason) || (error instanceof Error && error.name === 'AbortError');
 }
 
 /** Sends what is waiting, for at most `timeoutMs`, then stops Sentry. Never throws; does nothing when off. */
@@ -211,6 +236,8 @@ const CODE_ROOT = new URL('../../../', import.meta.url).pathname;
 const ownFile = (file: string) => file.startsWith('node:') || file.startsWith(CODE_ROOT) || file.startsWith(`file://${CODE_ROOT}`);
 /** What comes before an error's message on its stack's first line: `Error: `, `DrizzleQueryError: `, `TypeError [ERR_X]: `. */
 const HEADER = /^[\w$.]{0,80}(?: \[[A-Z][A-Z0-9_]{1,59}\])?(?:: )?$/;
+/** The same header at the start of a stack whose error has a message: `Error: `, `TypeError [ERR_X]: `. */
+const HEADER_START = /^[\w$.]{0,80}(?: \[[A-Z][A-Z0-9_]{1,59}\])?: /;
 /** A function's name as V8 writes it (`publishPost`, `async Promise.all`, `Object.<anonymous>`, `new Pool`). */
 const FUNCTION = /^(?:async |new )?[\w$.<>[\]]{1,200}$/;
 
@@ -224,9 +251,11 @@ export function framesOf(error: unknown): StackFrame[] | undefined {
   if (typeof stack !== 'string' || typeof message !== 'string') return undefined;
   let rest: string;
   if (message) {
-    const at = stack.indexOf(message);
-    if (at < 0 || !HEADER.test(stack.slice(0, at))) return undefined;
-    rest = stack.slice(at + message.length);
+    // The header first, then the message right after it: searching for the message could find a short one ("r")
+    // inside the header ("Error: r"), and lose the frames.
+    const head = HEADER_START.exec(stack);
+    if (!head || !stack.startsWith(message, head[0].length)) return undefined;
+    rest = stack.slice(head[0].length + message.length);
     // The message must end its line: a stack written for a longer message holds words past it.
     if (rest !== '' && !rest.startsWith('\n')) return undefined;
   } else {

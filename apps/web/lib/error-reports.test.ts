@@ -148,6 +148,27 @@ describe('when the browser reports', () => {
     expect(sdk.captureException).toHaveBeenCalledWith(error, { tags: { where: 'browser', place: 'promise', screen: 'write' } });
   });
 
+  it('sends at most 10 a minute from one place on one screen, and others still go', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SENTRY_DSN', DSN);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const reports = await fresh();
+      reports.allowErrorReports();
+      for (let i = 0; i < 14; i += 1) reports.reportError(new Error(`${CANARY} ${i}`), 'page');
+      reports.reportError(new Error(CANARY), 'promise');
+      await settle();
+      const tags = sdk.captureException.mock.calls.map((call) => (call[1] as { tags: { place: string } }).tags.place);
+      expect(tags).toEqual([...Array<string>(10).fill('page'), 'promise']);
+      // A minute later the place may report again.
+      vi.setSystemTime(Date.now() + 60_000);
+      reports.reportError(new Error(CANARY), 'page');
+      await settle();
+      expect(sdk.captureException).toHaveBeenCalledTimes(12);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends nothing when Sentry cannot read its address', async () => {
     vi.stubEnv('NEXT_PUBLIC_SENTRY_DSN', 'not-a-dsn');
     sdk.init.mockReturnValue({ getDsn: () => undefined });

@@ -5,6 +5,7 @@ import { publishLane } from './lane.js';
 import { inTransaction, logText, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { reportError } from './error-reports.js';
 import { SendError } from './http-client.js';
 
 export interface NetworkAdapter {
@@ -103,6 +104,17 @@ export async function claimPost(deps: PublisherDeps, postId: string): Promise<Cl
   return result;
 }
 
+/**
+ * A connector answers what a network said as a `SendError`. Anything else it throws (a `TypeError` from a bug in it)
+ * is caught here and recorded like a lost answer, so it would never reach the job's own report: it is reported
+ * here. An error after the job's signal ended it (the worker stopping, or the queue's time limit) is not a bug in
+ * the connector, and is left out.
+ */
+function reportUnexpected(error: unknown, signal: AbortSignal | undefined): void {
+  if (error instanceof SendError || signal?.aborted) return;
+  reportError(error, { where: 'worker', route: 'publish' });
+}
+
 /** Steps 2 to 5: prepare, arm, send once, record. */
 export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?: AbortSignal): Promise<PublishResult> {
   // Prepare: never creates a post, so whatever fails here, nothing was sent. The attempt is still `preparing`.
@@ -110,6 +122,7 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
   try {
     prepared = await deps.network.prepare?.(claimed.post, signal);
   } catch (e) {
+    reportUnexpected(e, signal);
     const said = e instanceof SendError ? e.outcome : 'not_sent';
     // Nothing was sent by this try. Only an earlier try the network cannot rule out (`unclear`) stops it being tried
     // again on its own: the post waits for the person to look, as after a lost reply.
@@ -137,6 +150,7 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
     more = { url: posted.url, ...(posted.text !== undefined ? { text: posted.text } : {}) };
     outcome = 'posted';
   } catch (e) {
+    reportUnexpected(e, signal);
     // Anything that is not a SendError happened after arming, so it may have been sent.
     outcome = e instanceof SendError ? e.outcome : 'unknown';
     error = (e instanceof Error ? e.message : String(e)).slice(0, 500);

@@ -56,14 +56,48 @@ test('an error report from the app holds no canary', async ({ page, traffic, con
   }
 });
 
-test('the public pages never load Sentry, even after an error', async ({ page, traffic }) => {
+test('the public pages never load Sentry, even when a page stops working', async ({ page, traffic }) => {
+  // Every script the site serves, to read for Sentry's own code.
+  const scripts: Array<Promise<string>> = [];
+  page.on('response', (response) => {
+    if (response.request().resourceType() === 'script') scripts.push(response.text().catch(() => ''));
+  });
   await page.goto(`${E2E.siteUrl}/`);
   await page.waitForLoadState('networkidle');
-  await page.evaluate(() => {
-    setTimeout(() => {
-      throw new Error('an error on the public pages');
-    });
+
+  // A render error inside the page, so the site's error screen (app/error.tsx) draws and calls reportError: one of
+  // the page's own components is given a state update that throws, as a bug in it would.
+  const broke = await page.evaluate(() => {
+    const fiberOf = (node: Element) => {
+      const key = Object.keys(node).find((name) => name.startsWith('__reactFiber$'));
+      return key ? (node as unknown as Record<string, unknown>)[key] : undefined;
+    };
+    type Hook = { queue?: { dispatch?: (action: unknown) => void } | null; next: Hook | null };
+    type Fiber = { type: unknown; memoizedState: Hook | null; return: Fiber | null };
+    for (const node of document.querySelectorAll('main *')) {
+      for (let fiber = fiberOf(node) as Fiber | undefined | null; fiber; fiber = fiber.return) {
+        if (typeof fiber.type !== 'function') continue;
+        for (let hook = fiber.memoizedState; hook && typeof hook === 'object'; hook = hook.next) {
+          const dispatch = hook.queue?.dispatch;
+          if (typeof dispatch !== 'function') continue;
+          dispatch(() => {
+            throw new Error('a render error on the public pages');
+          });
+          return true;
+        }
+      }
+    }
+    return false;
   });
-  await page.waitForTimeout(3_000);
+  expect(broke).toBe(true);
+  // The error screen drew, so reportError was called.
+  await expect.poll(() => page.getByText('Sorry, this screen stopped working').isVisible(), { timeout: 10_000 }).toBe(true);
+  // Any chunk reportError could load has been asked for by now.
+  await page.waitForLoadState('networkidle');
+
   expect(traffic.sent.filter(isSentry)).toEqual([]);
+  const bodies = await Promise.all(scripts);
+  expect(bodies.length).toBeGreaterThan(0);
+  // Sentry's SDK keeps its state under `__SENTRY__` and names itself `sentry.javascript.*`: no script holds either.
+  for (const body of bodies) expect(body).not.toMatch(/__SENTRY__|sentry\.javascript/);
 });
