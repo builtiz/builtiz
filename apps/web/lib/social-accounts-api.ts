@@ -1,6 +1,6 @@
 /** Calls to the social accounts API through the web app's proxy, with every answer checked against the shared shapes. */
 
-import { CONNECT_PROBLEMS, isConnected, isConnectStart, isSocialAccounts, isTelegramChats, type Connected, type ConnectStart, type SocialAccount, type SocialAccounts, type SocialNetwork, type TelegramChat } from '@builtiz/contracts';
+import { CONNECT_PROBLEMS, isAccountName, isConnected, isConnectStart, isSocialAccounts, isTelegramChats, type AccountName, type Connected, type ConnectStart, type SocialAccount, type SocialAccounts, type SocialNetwork, type TelegramChat } from '@builtiz/contracts';
 import { currentAccount } from './current-account';
 import { ACCOUNT_HEADER } from './drafts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -38,7 +38,7 @@ export function retryAfterOf(answer: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
-async function send(path: string, init: { method?: 'POST' | 'DELETE'; body?: object } = {}, account: string | null = currentAccount()): Promise<Response> {
+async function send(path: string, init: { method?: 'POST' | 'PUT' | 'DELETE'; body?: object } = {}, account: string | null = currentAccount()): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`/api/social-accounts${path}`, {
@@ -225,5 +225,9 @@ export const moveTestNetworkPosts = async (id: string, account?: string | null) 
  */
 export const undoTestNetworkPostsMove = async (id: string, undo: string, account?: string | null) =>
   readAs(await send(`/${id}/test-network-posts/undo`, { method: 'POST', body: { undo } }, account), isMoved);
+
+/** Names a channel the network does not name (Discord). The same name twice is the same change. */
+export const nameSocialAccount = async (id: string, name: string, account?: string | null): Promise<AccountName> =>
+  readAs(await send(`/${id}/name`, { method: 'PUT', body: { name } }, account), isAccountName);
 
 export const isGone = (problem: unknown) => problem instanceof SocialAccountsProblem && problem.status === 404;

@@ -26,7 +26,10 @@ export function signsInOnItsPage(network: PostNetwork): boolean {
 
 /** One line beside Connect, before the person leaves Builtiz: what Builtiz may do, and when they sign in again. */
 export function beforeLeaving(network: PostNetwork): string {
-  const { name, beforeLeaving: broad, renewal, signInDays } = RULES[network];
+  const { name, beforeLeaving: broad, renewal, signInDays, place } = RULES[network];
+  // A place, not a profile (a Discord channel): the network's page asks which one, and Builtiz reads nothing there.
+  if (network === 'discord') return "On Discord's page, pick the server and the channel. Builtiz posts only what you schedule in that Discord channel, and can't read it.";
+  if (place) return `On ${possessive(name)} page, pick where Builtiz posts. Builtiz posts only what you schedule there, and reads nothing else.`;
   // A network that words its posting permission broadly for every app (LinkedIn) says so before its page does.
   const first = broad ? `${broad} ` : '';
   const again = renewal === 'person' ? ` ${name} asks you to sign in again every ${signInDays ?? 60} days.` : '';
@@ -82,8 +85,12 @@ export function readReturn(search: string): Returned | null {
 /** The message after coming back connected: who, until when, and what happened to posts on hold. */
 export function connectedBackWords(account: Pick<SocialAccount, 'network' | 'handle' | 'name' | 'signInEndsAt'>, returned: { scheduledAgain: number; stillOnHold: number }, zone: string, now: number): { words: string; newTimes: boolean } {
   const network = RULES[account.network].name;
+  const { place } = RULES[account.network];
   const sentences = [
-    account.signInEndsAt
+    // A place the network does not name (a Discord channel) is named next, in Builtiz.
+    place && !account.name && !account.handle
+      ? `${network} ${place} connected.`
+      : account.signInEndsAt
       ? `${network} connected as ${shownName(account)} until ${dayWords(Date.parse(account.signInEndsAt), zone, now)}.`
       : `${network} connected as ${shownName(account)}.`,
   ];
@@ -108,6 +115,10 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
     case 'posting_not_allowed':
       return { words: `${name} didn't give Builtiz permission to post, so nothing was connected. Try again, and allow Builtiz on ${possessive(name)} page.`, tryAgain: true };
     case 'other_account':
+      if (RULES[network].place) {
+        const place = RULES[network].place;
+        return { words: `You picked another ${name} ${place} on ${possessive(name)} page, not the one you asked to reconnect. Nothing was connected. Press Reconnect again, and pick the same ${name} ${place}.`, tryAgain: false };
+      }
       return { words: `You signed in to ${name} as someone else, not the account you asked to reconnect. Nothing was connected. Sign out of ${name}, then press Reconnect again.`, tryAgain: false };
     case 'account_cannot_post': {
       const blocked = cannotPostWords(network);

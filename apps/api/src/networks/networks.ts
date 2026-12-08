@@ -18,11 +18,15 @@ import type { Networks } from './social-accounts.js';
  * self-hosted copy, whose owner pays their own X app: no caps (decided 28 Nov 2026).
  * BILLING, BILLING_ACCOUNTS: plans and their limits (`billing/plans.ts`). Off by default: no plan counts anything.
  * THREADS_APP_ID, THREADS_APP_SECRET: Builtiz's Meta app for Threads. Both set, and Threads built: offered.
+ * DISCORD_POSTING_CLIENT_ID, DISCORD_POSTING_CLIENT_SECRET: Builtiz's Discord application, whose page makes a webhook
+ * in the channel a person picks. Both set, and DISCORD_OFFERED "on": Discord is offered. With the two values but
+ * DISCORD_OFFERED off (the default until its live check passes, as Telegram's), Connect is not offered, while a
+ * Discord channel already connected keeps posting and can still be reconnected (`reconnectable`).
  * Mastodon needs no values of ours: Builtiz registers itself on each server. Offered once it is built.
  * TELEGRAM_OFFERED: "on" offers Telegram (each person brings their own bot, so it needs no app values of ours). Off
  * by default until its live check passes (decided 8 Dec 2026): Connect is not offered, while a Telegram account
  * already connected keeps posting and can still be reconnected.
- * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL: tests and local demos only. A
+ * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL, DISCORD_DEV_URL: tests and local demos only. A
  * stand-in server to call in place of the network; any also lets calls reach this machine. Refused in production.
  * ADDRESS_NETWORK_DEMO_URL: local demos only. A made-up network that signs in by address takes Mastodon's place,
  * so the connect by address can be tried by hand before Mastodon is built (`pnpm --filter @builtiz/api run
@@ -38,7 +42,7 @@ export function onThisMachine(url: string): boolean {
   }
 }
 
-const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'TELEGRAM_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
+const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'DISCORD_DEV_URL', 'TELEGRAM_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
 
 /**
  * `createNetworks` for the API and the worker. The made-up address network lives with the test stand-ins, so it is
@@ -64,6 +68,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
   const linkedin = { clientId: value('LINKEDIN_POSTING_CLIENT_ID'), clientSecret: value('LINKEDIN_POSTING_CLIENT_SECRET') };
   const x = { clientId: value('X_POSTING_CLIENT_ID'), clientSecret: value('X_POSTING_CLIENT_SECRET') };
   const threads = { appId: value('THREADS_APP_ID'), appSecret: value('THREADS_APP_SECRET') };
+  const discord = { clientId: value('DISCORD_POSTING_CLIENT_ID'), clientSecret: value('DISCORD_POSTING_CLIENT_SECRET') };
   const all = connectors({
     ...(dev.BLUESKY_DEV_URL ? { bluesky: { handleLookupUrl: dev.BLUESKY_DEV_URL, plcUrl: `${dev.BLUESKY_DEV_URL}/plc` } } : {}),
     linkedin: { ...linkedin, ...(dev.LINKEDIN_DEV_URL ? { authUrl: dev.LINKEDIN_DEV_URL, apiUrl: dev.LINKEDIN_DEV_URL } : {}) },
@@ -76,6 +81,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
     },
     // Each person brings their own bot, so Telegram needs no app values of Builtiz's.
     telegram: dev.TELEGRAM_DEV_URL ? { apiUrl: dev.TELEGRAM_DEV_URL } : {},
+    discord: { ...discord, ...(dev.DISCORD_DEV_URL ? { authUrl: dev.DISCORD_DEV_URL, apiUrl: dev.DISCORD_DEV_URL } : {}) },
   });
   if (dev.ADDRESS_NETWORK_DEMO_URL) {
     if (!addressNetwork) throw new Error('ADDRESS_NETWORK_DEMO_URL is set, but the address network was not loaded. Start with loadNetworks().');
@@ -89,13 +95,17 @@ export function createNetworks(env: Record<string, string | undefined> = process
     mastodon: true,
     threads: Boolean(threads.appId && threads.appSecret),
     telegram: value('TELEGRAM_OFFERED') === 'on',
+    discord: Boolean(discord.clientId && discord.clientSecret) && value('DISCORD_OFFERED') === 'on',
   };
   // A network whose connector is not built yet is never offered, whatever the environment holds.
   const offered = NETWORKS.filter((network) => configured[network] && !all[network].notBuilt);
+  // Not offered, but with its app values: an account already here can still be reconnected (Discord before its live check).
+  const reconnectable = NETWORKS.filter((network) => network === 'discord' && !offered.includes(network) && Boolean(discord.clientId && discord.clientSecret) && !all[network].notBuilt);
   return {
     billing: readBilling(env),
     keys: readTokenKeys(env.TOKEN_KEYS),
     offered,
+    reconnectable,
     connectors: all,
     base: { http: http ?? guardedHttp({ allowLocal: anyDev }), resolveTxt, now: () => new Date() },
     localServers: anyDev,

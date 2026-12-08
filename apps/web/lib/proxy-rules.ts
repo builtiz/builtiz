@@ -189,6 +189,8 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (!UUID.test(first)) return SOCIAL_ACCOUNT_NOT_FOUND;
     if (action === undefined) return method === 'DELETE' ? { kind: 'forward', path: `/api/social-accounts/${first}`, hasBody: false, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     if (action === 'test-network-posts' && method === 'POST') return { kind: 'forward', path: `/api/social-accounts/${first}/test-network-posts`, hasBody: true, search: 'none' };
+    // The name the person gives a channel the network does not name (Discord).
+    if (action === 'name' && method === 'PUT') return { kind: 'forward', path: `/api/social-accounts/${first}/name`, hasBody: true, search: 'none' };
     return SOCIAL_ACCOUNT_NOT_FOUND;
   }
   if (area === 'assistants') {

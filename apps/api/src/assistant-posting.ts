@@ -5,6 +5,7 @@ import { accounts, assistantActions, assistants, assistantSocialAccounts, authUs
 import type { Queue } from '@builtiz/queue';
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { LiveAssistant } from './assistants.js';
+import { placeNameForEmail } from './networks/email-name.js';
 import { readDraft } from './drafts.js';
 import type { CheckPlace, Refusal } from './networks/schedule-checks.js';
 import { cancel, readPost, readPostsOfDraft, refuseTime, schedule, scheduleRefusal, type ScheduledBy } from './posts.js';
@@ -89,10 +90,18 @@ export async function assistantPostsToday(db: Database | TxDatabase, accountId: 
   return Number(rows[0]?.n ?? 0);
 }
 
-/** A social account as an answer names it: "@name on Bluesky", or "LinkedIn" where there is no @name. */
-function placeName(network: string, handle: string | null | undefined): string {
+/**
+ * A social account as an answer names it: "@name on Bluesky", "LinkedIn" where there is no @name, and a place the
+ * person named by that name ("#releases on Discord"), so two Discord channels read apart.
+ */
+function placeName(network: string, handle: string | null | undefined, given?: string | null, inEmail = false): string {
   const name = network === 'test' || network === 'fake' ? 'the test network' : RULES[network as keyof typeof RULES].name;
-  return handle ? `@${handle} on ${name}` : name;
+  if (handle) return `@${handle} on ${name}`;
+  const place = network === 'test' || network === 'fake' ? undefined : RULES[network as keyof typeof RULES].place;
+  // In an email, a typed name is written only when it is safe there (never a link): else "a Discord channel".
+  const shown = inEmail ? placeNameForEmail(given ?? undefined) : given?.trim();
+  if (place) return shown ? `${shown} on ${name}` : `a ${name} ${place}`;
+  return name;
 }
 
 function list(names: string[]): string {
@@ -300,7 +309,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       const when = live[0] ? cityTime(new Date(live[0].publishAt), timeZone) : undefined;
       const left = (result.leftOut ?? []).map((one) => one.reason).join(' ');
       const already = when
-        ? `This draft is already scheduled for ${when} on ${list(live.map((post) => placeName(post.network, post.socialAccount?.handle)))}. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} To change its time, the person opens it in Builtiz: ${draftLink}`
+        ? `This draft is already scheduled for ${when} on ${list(live.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)))}. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} To change its time, the person opens it in Builtiz: ${draftLink}`
         : `This draft was already posted on those social accounts. ${nothing}`;
       return refused(left ? `${already} ${left}` : already);
     }
@@ -319,7 +328,7 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   const held = written.filter((post) => post.state === 'on_hold');
   const first = written[0]!;
   const at = new Date(first.publishAt);
-  const where = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle)));
+  const where = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)));
   const parts: string[] = [];
   const draftLink = `${appUrl}/drafts/${first.draftId}`;
   if (going.length > 0) {
@@ -339,7 +348,7 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   // Each account on hold by its own name, with what reconnecting does: it posts at its time only if that is still ahead.
   for (const post of held) {
     const network = post.network === 'test' ? 'This network' : RULES[post.network].name;
-    parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle)} is on hold, because ${network} needs reconnecting. It posts at its time only if the person reconnects it first: ${appUrl}/social-accounts`);
+    parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)} is on hold, because ${network} needs reconnecting. It posts at its time only if the person reconnects it first: ${appUrl}/social-accounts`);
   }
   for (const left of leftOut) parts.push(left.reason);
   return {
@@ -358,13 +367,13 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
  */
 async function refuseAccounts(db: Database | TxDatabase, assistant: LiveAssistant, ids: string[], appUrl: string): Promise<Required<Refusal> | undefined> {
   const rows = await (db as Database)
-    .select({ id: socialAccounts.id, network: socialAccounts.network, handle: socialAccounts.handle, allowed: assistantSocialAccounts.socialAccountId })
+    .select({ id: socialAccounts.id, network: socialAccounts.network, handle: socialAccounts.handle, name: socialAccounts.name, allowed: assistantSocialAccounts.socialAccountId })
     .from(socialAccounts)
     .leftJoin(assistantSocialAccounts, and(eq(assistantSocialAccounts.socialAccountId, socialAccounts.id), eq(assistantSocialAccounts.assistantId, assistant.id)))
     .where(and(eq(socialAccounts.accountId, assistant.accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')));
   if (rows.length < ids.length) return { reason: ids.length > 1 ? 'One of those social accounts is not connected.' : 'That social account is not connected.', more: 'Read them with list_social_accounts.' };
   const barred = rows.find((row) => row.allowed === null);
-  if (barred) return { reason: `${sentenceName(assistant.name)} may not post to ${placeName(barred.network, barred.handle)}.`, more: `The person can allow it in Builtiz, in Settings, under AI assistants: ${settingsLink(appUrl)}` };
+  if (barred) return { reason: `${sentenceName(assistant.name)} may not post to ${placeName(barred.network, barred.handle, barred.name)}.`, more: `The person can allow it in Builtiz, in Settings, under AI assistants: ${settingsLink(appUrl)}` };
   return undefined;
 }
 
@@ -392,7 +401,7 @@ export async function unscheduleForAssistant(deps: PostingDeps, assistant: LiveA
       .select({ id: assistantSocialAccounts.socialAccountId })
       .from(assistantSocialAccounts)
       .where(and(eq(assistantSocialAccounts.assistantId, assistant.id), eq(assistantSocialAccounts.socialAccountId, post.socialAccount.id)));
-    if (!allowed) return refused(`${sentenceName(assistant.name)} may not change posts on ${placeName(post.network, post.socialAccount.handle)}. Nothing was changed. The person can allow it in Builtiz, in Settings, under AI assistants: ${settingsLink(appUrl)}`);
+    if (!allowed) return refused(`${sentenceName(assistant.name)} may not change posts on ${placeName(post.network, post.socialAccount.handle, post.socialAccount.name)}. Nothing was changed. The person can allow it in Builtiz, in Settings, under AI assistants: ${settingsLink(appUrl)}`);
     const result = await cancel(tx as unknown as Database, assistant.accountId, id);
     switch (result.kind) {
       case 'not_found':
@@ -404,9 +413,9 @@ export async function unscheduleForAssistant(deps: PostingDeps, assistant: LiveA
       case 'done': {
         // One social account: the same post may still wait on others, and the answer says where.
         const others = (await readPostsOfDraft(tx, assistant.accountId, result.draftId)).filter((one) => one.state === 'scheduled' || one.state === 'on_hold');
-        const still = others.length > 0 ? ` It is still scheduled on ${list(others.map((one) => placeName(one.network, one.socialAccount?.handle)))}.` : '';
+        const still = others.length > 0 ? ` It is still scheduled on ${list(others.map((one) => placeName(one.network, one.socialAccount?.handle, one.socialAccount?.name)))}.` : '';
         const answer: ToolAnswer = {
-          sentence: `Unscheduled the post on ${placeName(post.network, post.socialAccount.handle)}. Nothing will post there.${still} Its draft is in Builtiz: ${appUrl}/drafts/${result.draftId}`,
+          sentence: `Unscheduled the post on ${placeName(post.network, post.socialAccount.handle, post.socialAccount.name)}. Nothing will post there.${still} Its draft is in Builtiz: ${appUrl}/drafts/${result.draftId}`,
           data: { post: { id, state: 'unscheduled' }, draftId: result.draftId, link: `${appUrl}/drafts/${result.draftId}` },
         };
         await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'unschedule_post', requestHash: requestHash('unschedule_post', args), draftId: result.draftId, postId: id, outcome: 'unscheduled', answer });
@@ -433,9 +442,9 @@ export function undoEmail(input: { to: string; assistant: string; posts: Post[];
   const ownWords = input.posts.some((post) => post.text !== first.text) ? '\n\nSome networks post their own words. Builtiz shows them in the post.' : '';
   const held = input.posts.filter((post) => post.state === 'on_hold');
   const going = input.posts.filter((post) => post.state !== 'on_hold');
-  const heldWhere = list(held.map((post) => placeName(post.network, post.socialAccount?.handle)));
+  const heldWhere = list(held.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
   const heldWords = held.length > 0 ? ` On ${heldWhere} it is on hold until you reconnect, and posts at its time only if you reconnect first.` : '';
-  const where = list(going.map((post) => placeName(post.network, post.socialAccount?.handle)));
+  const where = list(going.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
   // Every account on hold: nothing posts at the time unless the person reconnects first, and the email says so.
   const posting = going.length > 0;
   const opening = posting

@@ -1,9 +1,10 @@
+import { PLACE_MOVED } from './social-accounts.js';
 import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database } from '@builtiz/db';
 import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Email, Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
-import { nameForEmail } from './email-name.js';
+import { nameForEmail, placeNameForEmail } from './email-name.js';
 
 /**
  * What the email asks for Telegram, where there is no sign-in page and no app password. Said in Builtiz's words, since
@@ -23,6 +24,8 @@ export function needsReconnectingEmail(input: {
   /** The name the person shows on the network: it stands for the account where there is no @name (LinkedIn). */
   name?: string;
   cannotPost: boolean;
+  /** The account's link now posts where the person did not choose (a Discord webhook moved to another channel). */
+  moved?: boolean;
   onHold: number;
   at: Date;
   timeZone: string | null;
@@ -30,23 +33,34 @@ export function needsReconnectingEmail(input: {
 }): Email {
   const name = RULES[input.network].name;
   // A network with no @name (LinkedIn) is named by the person's name there.
-  const who = input.handle ? `@${input.handle}` : (nameForEmail(input.name) ?? `your ${name} account`);
+  const place = RULES[input.network].place;
+  // A place the person named (a Discord channel) by its name, quoted, when it is safe to write in an email.
+  const given = place ? placeNameForEmail(input.name) : undefined;
+  const who = input.handle ? `@${input.handle}` : place ? (given ? `the ${name} ${place} "${given}"` : `your ${name} ${place}`) : (nameForEmail(input.name) ?? `your ${name} account`);
   const zone = input.timeZone ?? 'UTC';
   const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.at, zone) ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
   const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
   // The first sentence: the fact, that nothing was posted since, and the time with its city.
-  const fact = input.cannotPost
-    ? `${name} says ${who} can't post right now, so nothing was posted there after ${when} (${city}).`
+  const fact = input.moved && place
+    ? `Someone moved Builtiz's link in your ${name} server to another ${place}, so Builtiz stopped posting to ${who} after ${when} (${city}).`
+    : input.cannotPost
+    ? place
+      ? `${name} won't take posts from Builtiz in ${who}, so nothing was posted there after ${when} (${city}).`
+      : `${name} says ${who} can't post right now, so nothing was posted there after ${when} (${city}).`
     : `${name} no longer accepts Builtiz's sign-in for ${who}, so nothing was posted there after ${when} (${city}).`;
   const held =
     input.onHold === 0
       ? 'No post is waiting.'
       : `${input.onHold === 1 ? '1 post is on hold.' : `${input.onHold} posts are on hold.`} Each posts at its time once you reconnect. A post whose time passes first waits for you.`;
   const next = input.cannotPost
-    ? `Check your account on ${name}, then reconnect it in Builtiz:`
+    ? place
+      ? `Builtiz posts only to ${name} text and announcement ${place}s where it may send messages. Check the ${place}'s settings on ${name}, then reconnect it in Builtiz:`
+      : `Check your account on ${name}, then reconnect it in Builtiz:`
     : input.network === 'telegram'
       ? TELEGRAM_RECONNECT_STEP
-      : RULES[input.network].signIn !== 'app-password'
+      : place
+        ? `Reconnect it in Builtiz. You pick the same ${place} on ${name}'s page, and it takes about 1 minute:`
+        : RULES[input.network].signIn !== 'app-password'
       ? `Reconnect it in Builtiz. You sign in on ${name} again, and it takes about 1 minute:`
       : `Reconnect it in Builtiz. You need a new app password from ${name}, under "App passwords" in its settings:`;
   return {
@@ -84,6 +98,7 @@ export async function emailNeedsReconnecting(db: Database, mailer: Mailer, appUr
           handle: account.row.handle,
           name: account.row.name,
           cannotPost: account.row.problem === 'account_cannot_post',
+          moved: account.row.problem === PLACE_MOVED,
           onHold: held?.total ?? 0,
           at: now,
           timeZone: account.timeZone,

@@ -162,6 +162,13 @@
       "when": 1796745108467,
       "tag": "0022_telegram_sender_name",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796748164906,
+      "tag": "0023_discord_network",
+      "breakpoints": true
     }
   ]
 }

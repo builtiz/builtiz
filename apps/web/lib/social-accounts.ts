@@ -85,12 +85,21 @@ export function disconnectTip(network: PostNetwork): string {
   // Said outside Telegram's form, so in Builtiz's words: no "bot token", no "channel" (docs/ui-copy.md).
   if (network === 'telegram') return `Builtiz deletes its sign-in here. To stop it posting on ${name} too, remove what you added for Builtiz in ${name}.`;
   if (RULES[network].signIn === 'app-password') return 'If you only need a new app password, use Reconnect.';
+  // Discord: Builtiz deletes its webhook in the server itself; the deletion page names the same place.
+  if (network === 'discord') return 'Builtiz deletes its sign-in here, and asks Discord to delete its link in your Discord server. Anything left is under "Integrations", then "Webhooks", in the Discord server\'s settings.';
   return `Builtiz deletes its sign-in here. To remove Builtiz on ${name} too, look for the apps you allowed in ${possessive(name)} settings.`;
 }
 
 /** The one sentence pair for a social account its network blocks, the same on every screen. */
 export function cannotPostWords(network: PostNetwork): { what: string; next: string } {
-  const name = RULES[network].name;
+  const { name, place } = RULES[network];
+  // A channel (Discord): its settings, or its kind, keep Builtiz's webhook from posting there.
+  if (place) {
+    return {
+      what: `${name} won't take posts from Builtiz in this ${place}.`,
+      next: `Builtiz posts only to ${name} text and announcement ${place}s where it may send messages. Check the ${place}'s settings on ${name}, or connect a text ${name} ${place}.`,
+    };
+  }
   return { what: `${name} says this account can't post right now.`, next: `Check your account on ${name}.` };
 }
 
@@ -561,7 +570,11 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     const ownPosts = pattern && (!pattern.includes('{handle}') || handle) ? pattern.replace('{handle}', encodeURIComponent(handle)) : undefined;
     return {
       ...none,
-      words: ownPosts ? `We don't know if this was posted on ${name}. Look at your recent posts there, then say which.` : `We don't know if this was posted on ${name}. Check your profile there.`,
+      words: ownPosts
+        ? `We don't know if this was posted on ${name}. Look at your recent posts there, then say which.`
+        : RULES[post.network].place
+          ? `We don't know if this was posted on ${name}. Check the ${name} ${RULES[post.network].place} there.`
+          : `We don't know if this was posted on ${name}. Check your profile there.`,
       link: ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null,
       settle: { yes: `It's on ${name}`, no: "It's not there" },
     };

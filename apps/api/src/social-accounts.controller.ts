@@ -1,16 +1,16 @@
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Query, Redirect, Req } from '@nestjs/common';
-import { SOCIAL_NETWORKS, waitWords, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, waitWords, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, ne } from 'drizzle-orm';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Put, Query, Redirect, Req } from '@nestjs/common';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
 import { placeChecker, refusalSentence } from './networks/schedule-checks.js';
 import { botTokenOf, TELEGRAM_REFUSALS, telegramInput } from './telegram-connect.controller.js';
-import { adoptTestPosts, connect, disconnect, list, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
+import { ACCOUNT_NAME_MAX, adoptTestPosts, connect, disconnect, list, nameAccount, undoAdoptTestPosts, type Networks } from './networks/social-accounts.js';
 import type { SignInConfig } from './sign-in/config.js';
 import type { TokenKeys } from './networks/secrets.js';
 import { DB, NETWORKS, QUEUE, SIGN_IN_CONFIG } from './tokens.js';
@@ -285,6 +285,25 @@ export class SocialAccountsController {
     // Only a return that finished a start counts: a reload of the same address finds no start and is not a new try.
     if (result.kind === 'refused' && finished.startId) reportConnectFailed(this.db, accountId, network as SocialNetwork, result.problem, finished.startId);
     return back(returnPath, { network, problem: result.kind === 'refused' ? result.problem : 'network_unreachable' });
+  }
+
+  /**
+   * Names an account on a network that names nothing itself (a Discord channel), asked once after connecting. The
+   * same name sent twice is the same change.
+   */
+  @Put(':id/name')
+  async name(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<AccountName> {
+    const notFound = () => new NotFoundException("Builtiz couldn't find this social account. Nothing was changed.");
+    if (!UUID.test(id)) throw notFound();
+    const raw = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>).name : undefined;
+    const name = typeof raw === 'string' ? raw.normalize('NFC').replace(/\s+/g, ' ').trim() : '';
+    // eslint-disable-next-line no-control-regex
+    if (name === '' || Array.from(name).length > ACCOUNT_NAME_MAX || /[\u0000-\u001f\u007f]/.test(name)) {
+      throw new BadRequestException({ message: `Give it a name of 1 to ${ACCOUNT_NAME_MAX} characters. Nothing was changed.` });
+    }
+    const row = await nameAccount(this.db, this.networks, currentAccount(request), id.toLowerCase(), name);
+    if (!row) throw notFound();
+    return { id: row.id, name: row.name };
   }
 
   /** Disconnect. Its scheduled posts go on hold and are kept; connecting the same account again schedules them. */

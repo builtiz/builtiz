@@ -4,6 +4,7 @@ import type { SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef } from 'react';
+import { askName } from '../lib/account-name';
 import { refreshCalendar } from '../lib/calendar-store';
 import { newTimesButton } from '../lib/missed-posts';
 import { connectedBackWords, readReturn, refusedBackWords, returnPathOf } from '../lib/network-sign-in';
@@ -53,6 +54,8 @@ export function NetworkReturn() {
       // Connected, but the list could not be read just now: say so plainly, without who and until when.
       if (!account) return say(`${RULES[returned.network].name} connected.`, { tone: 'worked', duration: NEW_TIMES_MS });
       const words = connectedBackWords(account, returned, zone, Date.now());
+      // A channel the network does not name (Discord) is named now, once: a reconnect keeps the name it had.
+      if (!account.name) askName(account, true);
       say(
         words.words,
         // The only confirmation of the connection, said as the page loads and the address is cleaned at once: it stays as

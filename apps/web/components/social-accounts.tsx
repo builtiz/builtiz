@@ -19,6 +19,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
+import { askName, namedByPerson } from '../lib/account-name';
 import { refreshCalendar } from '../lib/calendar-store';
 import { formAsked, openConnectForm } from '../lib/connect-form';
 import { ownedBy } from '../lib/owned-work';
@@ -156,7 +157,7 @@ export function SocialAccountsScreen() {
             aria-disabled={(signsInOnItsPage(network) && leaving) || undefined}
             onClick={() => openConnectForm(null, network)}
           >
-            {signsInOnItsPage(network) && leaving ? leavingWords(network) : accounts.some((account) => account.network === network) ? `Add another ${RULES[network].name} account` : `Connect ${RULES[network].name}`}
+            {signsInOnItsPage(network) && leaving ? leavingWords(network) : accounts.some((account) => account.network === network) ? `Add another ${RULES[network].name} ${RULES[network].place ?? 'account'}` : `Connect ${RULES[network].name}`}
           </Button>
         </li>
       ))}
@@ -309,8 +310,12 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
   const line = words.line ?? until;
   const network = RULES[account.network].name;
   // LinkedIn names the person, and has no @name: the line under says which kind of account it is. A private Telegram
-  // channel or group has no @name either: it is named by its title, and the line says it is private.
-  const kind = account.handle
+  // channel or group has no @name either: it is named by its title, and the line says it is private. A Discord channel
+  // is a place the person named: the line says it is a channel.
+  const place = RULES[account.network].place;
+  const kind = place
+    ? `${network} · ${place[0]!.toUpperCase()}${place.slice(1)}`
+    : account.handle
     ? account.name
       ? `${account.name} · ${network}`
       : network
@@ -342,6 +347,10 @@ function AccountRow({ account, canConnect, busy, zone, leaving, onReconnect, onD
             <DropdownMenuContent align="end">
               {/* A connected account is reconnected from here: after making a new app password in Bluesky. */}
               {account.state === 'connected' && canConnect && !soon ? <DropdownMenuItem onSelect={onReconnect}>Reconnect</DropdownMenuItem> : null}
+              {/* A channel the network does not name (Discord): the person names it, and renames it here. */}
+              {namedByPerson(account.network) && account.state !== 'disconnected' ? (
+                <DropdownMenuItem onSelect={() => askName(account, !account.name)}>{account.name ? 'Rename' : 'Name it'}</DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem disabled={busy} onSelect={onDisconnect}>
                 Disconnect
               </DropdownMenuItem>

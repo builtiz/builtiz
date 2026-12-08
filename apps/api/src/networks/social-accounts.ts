@@ -33,6 +33,8 @@ export interface Networks {
   connectors: Record<Network, Connector>;
   /** The networks this copy can connect: one that signs people in on its own page needs its app's keys. */
   offered: Network[];
+  /** Networks not offered whose accounts already here can still be reconnected (their app values are set). */
+  reconnectable?: Network[];
   /** Undefined when `TOKEN_KEYS` is not set: nothing can be connected. */
   keys: TokenKeys | undefined;
   base: BaseContext;
@@ -124,6 +126,11 @@ export const UNREADABLE = 'The account could not be read: it has no sign-in.';
 async function keepOtherSignIn(db: Database, networks: Networks, accountId: string, network: Network, connection: Connection): Promise<void> {
   const { keys } = networks;
   const connector = networks.connectors[network];
+  // A network that makes a new sign-in at every connect (Discord's webhook, in the other channel): nobody chose it.
+  if (connector.rules.newSignInEachConnect) {
+    await connector.signOut(connection.account, connection.secrets, networks.base).catch(() => undefined);
+    return;
+  }
   // Only a network that keeps one live sign-in per person for an app (X): elsewhere the stored one still works.
   if (!keys || !connector.rules.oneSignInPerPerson) return;
   const kept = await inTransaction(db, async ({ db: tx }) => {
@@ -227,12 +234,19 @@ export async function saveConnection(
         // "Connected since" starts again only when the account was disconnected in between.
         set: {
           ...values,
+          // A name the person gave (a Discord channel's) stays when the network names nothing at a reconnect.
+          ...(networks.connectors[network].rules.namedByPerson && account.name === '' ? { name: sql`${socialAccounts.name}` } : {}),
           ...(possible ? { signInEndsAt: sql`case when ${socialAccounts.signInEndsAt} is not null then ${possible}::timestamptz else null end` } : {}),
           connectedAt: sql`case when ${socialAccounts.status} = 'disconnected' then now() else ${socialAccounts.connectedAt} end`,
         },
       })
       .returning();
     if (!row) throw new Error('The social account could not be saved.');
+    // The sign-in this one replaces, where the network made a new one at this connect (Discord's webhook): ended at
+    // the network once this commits, so nothing of Builtiz's is left there.
+    const [replaced] = networks.connectors[network].rules.newSignInEachConnect
+      ? await tx.select({ secrets: socialAccountSecrets.secrets }).from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id)).for('update')
+      : [];
     const encrypted = keys.encrypt(JSON.stringify(secrets), boundTo(row.id));
     await tx
       .insert(socialAccountSecrets)
@@ -265,7 +279,7 @@ export async function saveConnection(
       // Held for a plan: a new time does not help it, so it is not among the posts said to need one.
       .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold));
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
-    return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0 };
+    return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0, replaced: replaced?.secrets };
   });
   let result: Awaited<ReturnType<typeof write>>;
   try {
@@ -280,10 +294,41 @@ export async function saveConnection(
     await networks.connectors[network].signOut(account, secrets, networks.base).catch((error: unknown) => console.log(`[social-accounts] ${network} sign-in of a refused connect not ended: ${error instanceof Error ? error.name : 'error'}`));
     return result;
   }
+  if (result.replaced) await endReplacedSignIn(db, networks, result.row, result.replaced, secrets);
   const at = new Date();
   afterCommit(() => sendEvent(db, accountId, 'social_account_connected', { network, reconnected: before !== undefined }, { seed: `${result.row.id}:${seedTime(at)}`, at }));
   refreshNetworksConnected(db, accountId);
-  return result;
+  const { replaced: _replaced, ...answer } = result;
+  return answer;
+}
+
+/** Ends at the network a sign-in a reconnect replaced (Discord's earlier webhook), unless it is the same one. */
+async function endReplacedSignIn(db: Database, networks: Networks, row: SocialAccountRow, stored: string, now: Secrets): Promise<void> {
+  try {
+    const earlier = JSON.parse(networks.keys!.decrypt(stored, boundTo(row.id))) as Secrets;
+    if (JSON.stringify(earlier) === JSON.stringify(now)) return;
+    await networks.connectors[row.network].signOut(asNetworkAccount(row), earlier, await contextFor(db, networks, row));
+  } catch {
+    // An earlier sign-in that cannot be read or ended stays where it was; the new one is saved either way.
+  }
+}
+
+/** The most characters of a name the person gives an account (a Discord channel). */
+export const ACCOUNT_NAME_MAX = 60;
+
+/**
+ * Names an account on a network that names nothing itself (`namedByPerson`, Discord). The same call twice is the
+ * same name. Answers the row, or not found for an id that is not the account's or a network that names its accounts.
+ */
+export async function nameAccount(db: Database, networks: Networks, accountId: string, id: string, name: string): Promise<SocialAccountRow | undefined> {
+  const named = (Object.keys(networks.connectors) as Network[]).filter((network) => networks.connectors[network].rules.namedByPerson);
+  if (named.length === 0) return undefined;
+  const [row] = await db
+    .update(socialAccounts)
+    .set({ name })
+    .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), inArray(socialAccounts.network, named)))
+    .returning();
+  return row;
 }
 
 /**
@@ -455,6 +500,9 @@ function reportHeld(db: Database, held: HeldPost[], reason: Problem): void {
   }
 }
 
+/** An account's own reason for a reconnect: its link moved to a place the person did not choose. Never a post's. */
+export const PLACE_MOVED = 'place_moved';
+
 /**
  * The network refused our sign-in for good: the account needs reconnecting, and its scheduled posts go on
  * hold now, so the person sees all of them at once instead of one at each post's time.
@@ -469,6 +517,11 @@ export async function markNeedsReconnecting(
   onMarked?: (socialAccountId: string) => void,
   /** Only while the sign-in's end date has passed: a reconnect that set a new one meanwhile is left alone. */
   onlyIfLapsed = false,
+  /**
+   * Why, when it is not what `problem` says: `place_moved`, the account's link now posts where the person did not
+   * choose (a Discord webhook moved to another channel). Kept on the account for its email; its posts wait as `problem`.
+   */
+  why?: typeof PLACE_MOVED,
 ): Promise<boolean> {
   const result = await inTransaction(db, async ({ db: tx }) => {
     // The social account's row first, then its sign-in: the same order as connect and disconnect, so the
@@ -480,7 +533,7 @@ export async function markNeedsReconnecting(
     }
     const [row] = await tx
       .update(socialAccounts)
-      .set({ status: 'needs_reconnecting', problem })
+      .set({ status: 'needs_reconnecting', problem: why ?? problem })
       .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.status, 'connected'), onlyIfLapsed ? lte(socialAccounts.signInEndsAt, sql`now()`) : undefined))
       .returning({ id: socialAccounts.id, accountId: socialAccounts.accountId, network: socialAccounts.network, at: sql<Date>`now()` });
     if (!row) return 'already' as const;
@@ -658,7 +711,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
       });
     } catch (error) {
       if (error instanceof SignInEnded) {
-        await markNeedsReconnecting(db, account.id, error.problem, undefined, networks.onNeedsReconnecting);
+        await markNeedsReconnecting(db, account.id, error.problem, undefined, networks.onNeedsReconnecting, false, error.moved ? PLACE_MOVED : undefined);
         ended += 1;
       } else {
         // Tried again tomorrow, so an account that keeps failing never stands in front of the others.

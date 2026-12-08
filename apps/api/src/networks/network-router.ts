@@ -5,7 +5,7 @@ import { SendError } from '../http-client.js';
 import type { NetworkAdapter } from '../publisher.js';
 import { contextFor } from './server-apps.js';
 import { isUniqueBreak } from '../unique-break.js';
-import { asNetworkAccount, freshSecrets, markNeedsReconnecting, readForPosting, readStoredSecrets, UNREADABLE, type Networks } from './social-accounts.js';
+import { asNetworkAccount, freshSecrets, markNeedsReconnecting, PLACE_MOVED, readForPosting, readStoredSecrets, UNREADABLE, type Networks } from './social-accounts.js';
 
 /** What `prepare` hands to `publish` for one post. */
 interface Ready {
@@ -20,6 +20,8 @@ interface Ready {
   already?: { externalId: string; url: string; text?: string };
 }
 
+/** Tries of one post refused from in front of the network (an hour apart) before the network is held: a day. */
+export const EDGE_TRIES = 24;
 /** How long the extras of a post (mentions looked up, a link preview) may take before it is sent without them. */
 export const PREPARE_MS = 30_000;
 /**
@@ -162,7 +164,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
     } catch (error) {
       if (error instanceof SignInEnded) {
         // With the pass the network refused, only while it is still the stored one: a reconnect meanwhile is left alone.
-        const marked = await markNeedsReconnecting(db, account.id, error.problem, after && networks.keys ? { secrets: after, keys: networks.keys } : undefined, networks.onNeedsReconnecting);
+        const marked = await markNeedsReconnecting(db, account.id, error.problem, after && networks.keys ? { secrets: after, keys: networks.keys } : undefined, networks.onNeedsReconnecting, false, error.moved ? PLACE_MOVED : undefined);
         // The person reconnected meanwhile: nothing was sent, and the new sign-in is tried later.
         if (!marked) throw new SendError('not_sent', 'the sign-in was replaced while it was being renewed');
         throw new SendError('auth', error.message, undefined, { problem: error.problem });
@@ -374,7 +376,20 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       if (outcome.kind === 'posted') {
         // A post went out: whatever held the network is fixed.
         await db.delete(heldNetworks).where(eq(heldNetworks.network, ready.account.network)).catch(() => undefined);
+        // It went out, but not where the person chose (a Discord webhook moved to another channel): the post is
+        // posted, and the account asks for a reconnect so nothing more goes there. A failure here never unposts it.
+        if (outcome.thenReconnect && networks.keys) {
+          await markNeedsReconnecting(db, ready.account.id, 'needs_reconnecting', { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting, false, PLACE_MOVED).catch((error: unknown) =>
+            console.error(`[publish] ${post.id}: the account that posted elsewhere was not marked: ${text(error).slice(0, 200)}`),
+          );
+        }
         return { externalId: outcome.externalId, url: outcome.url };
+      }
+      // Refused from in front of the network (no code of its own) a day of tries in a row: Builtiz's to fix, not the
+      // person's. The network is held and the owner told once, as when Builtiz's own account cannot post, and the
+      // post says Builtiz can't post there right now. It keeps being tried at the same pace.
+      if (outcome.kind === 'limited' && outcome.fromEdge && post.attempts >= EDGE_TRIES) {
+        outcome = { kind: 'held_by_builtiz', retryAt: outcome.retryAt, detail: `refused from in front of the network ${post.attempts} times: ${outcome.detail}` };
       }
       if (outcome.kind === 'held_by_builtiz') await holdQuietly(db, networks, ready.account.network, outcome.retryAt, outcome.detail);
       if (outcome.kind === 'auth' && outcome.movedTo !== undefined && ready.connector.canPostIn) {
@@ -427,7 +442,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         return 'cannot_check' as const;
       };
       const ended = async (error: SignInEnded, refused?: Secrets) => {
-        const marked = await markNeedsReconnecting(db, account.id, error.problem, refused && networks.keys ? { secrets: refused, keys: networks.keys } : undefined, networks.onNeedsReconnecting);
+        const marked = await markNeedsReconnecting(db, account.id, error.problem, refused && networks.keys ? { secrets: refused, keys: networks.keys } : undefined, networks.onNeedsReconnecting, false, error.moved ? PLACE_MOVED : undefined);
         // Reconnected meanwhile: read again later with the new sign-in.
         if (!marked) throw new Error('the sign-in was replaced while it was being renewed');
         return unreadable();

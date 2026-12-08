@@ -1,6 +1,7 @@
 import type { PostNetwork } from '@builtiz/connectors/rules';
 import type { ComponentType, ReactNode } from 'react';
 import { BlueskyPreview } from './bluesky';
+import { DiscordPreview } from './discord';
 import { LinkedInPreview } from './linkedin';
 import { MastodonPreview } from './mastodon';
 import { PreviewCard } from './preview-card';
@@ -21,6 +22,7 @@ const PREVIEWS: Record<PostNetwork, PreviewComponent> = {
   mastodon: MastodonPreview,
   threads: ThreadsPreview,
   telegram: TelegramPreview,
+  discord: DiscordPreview,
 };
 
 export function previewFor(network: PostNetwork): PreviewComponent {

@@ -101,6 +101,8 @@ export class SignInEnded extends Error {
   constructor(
     readonly problem: Extract<Problem, 'needs_reconnecting' | 'account_cannot_post'>,
     detail: string,
+    /** The sign-in still works, but now posts where the person did not choose (a Discord webhook moved to another channel). */
+    readonly moved = false,
   ) {
     super(detail);
     this.name = 'SignInEnded';
@@ -132,7 +134,11 @@ export class RenewalDeferred extends Error {
 
 /** What one create call led to. `detail` is the network's own text, kept for support and never shown. */
 export type Outcome =
-  | { kind: 'posted'; externalId: string; url: string }
+  /**
+   * `thenReconnect`: the post went out, but not where the person chose (a Discord webhook moved to another channel in
+   * the server's settings). It is posted; the account is then marked as needing a reconnect, so nothing more goes there.
+   */
+  | { kind: 'posted'; externalId: string; url: string; thenReconnect?: boolean }
   /** Provably nothing left this machine, or the network answered before writing anything and trying again is safe. */
   | { kind: 'not_sent'; detail: string }
   /** A definite refusal: it will not work unchanged. */
@@ -143,8 +149,12 @@ export type Outcome =
    * `canPostIn`, and asks the person to reconnect only if the account cannot post there.
    */
   | { kind: 'auth'; expired: boolean; problem: Extract<Problem, 'needs_reconnecting' | 'account_cannot_post'>; detail: string; movedTo?: string }
-  /** The network refused before writing and said when to come back. */
-  | { kind: 'limited'; retryAt: Date; detail: string }
+  /**
+   * The network refused before writing and said when to come back. `fromEdge`: the refusal came from in front of the
+   * network (no code of its own: a block of Builtiz's address), so it is Builtiz's to fix, not the person's. After a day
+   * of such refusals of one post (`EDGE_TRIES`), the engine holds the network and tells the owner (`held_by_builtiz`).
+   */
+  | { kind: 'limited'; retryAt: Date; detail: string; fromEdge?: boolean }
   /** The request may have reached the network: never send again without a check. */
   | {
       kind: 'unknown';

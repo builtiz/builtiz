@@ -52,7 +52,7 @@ export function PreviewCard({ item, extra, className }: { item: PreviewItem; ext
       <AccountPicture network={item.network} avatarUrl={item.account?.avatarUrl} size="row" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <p className="flex min-w-0 flex-col leading-tight">
-          <span className="truncate font-semibold text-foreground">{item.account ? shownName(item.account) : network}</span>
+          <span className="truncate font-semibold text-foreground">{item.account ? shownName({ ...item.account, network: item.network }) : network}</span>
           <span className="text-xs text-muted-foreground">{network}</span>
         </p>
         {item.words.trim() === '' ? (

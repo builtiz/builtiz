@@ -1,5 +1,6 @@
 import { blueskyConnector, BLUESKY_DEFAULTS, type BlueskyConfig } from './bluesky/index.js';
 import type { Connector } from './contract.js';
+import { DISCORD_DEFAULTS, discordConnector, type DiscordConfig } from './discord/index.js';
 import { LINKEDIN_DEFAULTS, linkedinConnector, type LinkedInConfig } from './linkedin/index.js';
 import { MASTODON_DEFAULTS, mastodonConnector, type MastodonConfig } from './mastodon/index.js';
 import type { Network } from './rules.js';
@@ -15,6 +16,7 @@ export * from './x/index.js';
 export * from './mastodon/index.js';
 export * from './threads/index.js';
 export * from './telegram/index.js';
+export * from './discord/index.js';
 export { buildLinkPreview, readPage } from './link-preview.js';
 export { notBuiltConnector } from './not-built.js';
 
@@ -29,6 +31,8 @@ export interface ConnectorsConfig {
   threads?: Partial<ThreadsConfig>;
   /** Where the Bot API answers; each person brings their own bot, so Telegram needs no app values. */
   telegram?: Partial<TelegramConfig>;
+  /** Builtiz's Discord application; without it Discord is not offered. */
+  discord?: Partial<DiscordConfig>;
 }
 
 /**
@@ -43,5 +47,6 @@ export function connectors(config: ConnectorsConfig = {}): Record<Network, Conne
     mastodon: mastodonConnector({ ...MASTODON_DEFAULTS, ...config.mastodon }),
     threads: threadsConnector({ appId: '', appSecret: '', ...THREADS_DEFAULTS, ...config.threads }),
     telegram: telegramConnector({ ...TELEGRAM_DEFAULTS, ...config.telegram }),
+    discord: discordConnector({ clientId: '', clientSecret: '', ...DISCORD_DEFAULTS, ...config.discord }),
   };
 }
