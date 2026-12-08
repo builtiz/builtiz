@@ -279,17 +279,23 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // permission screen, which says why or asks again. Only the browser's own request is checked: Allow re-enters
         // the library's authorize from inside the consent, and that must give the code.
         const fromBrowser = context.request ? new URL(context.request.url).pathname.endsWith('/oauth2/authorize') : false;
-        if (context.path === '/oauth2/authorize' && fromBrowser) {
-          const query = (context.query ?? {}) as Record<string, unknown>;
+        if (context.path === '/oauth2/authorize') {
+          const asked = (context.query ?? {}) as Record<string, unknown>;
+          // Builtiz has one resource, the MCP server. An app that names none (MCP before 2025-06-18) means it: without
+          // this its token has no audience, the MCP server refuses it, and the app asks the person to sign in again
+          // right after Allow. One that names another is still refused by the library.
+          const named = asked.resource !== undefined && asked.resource !== '';
+          const query = named ? asked : { ...asked, resource: config.mcpUrl };
           const redirect = typeof query.redirect_uri === 'string' ? query.redirect_uri : undefined;
           const clientId = typeof query.client_id === 'string' ? query.client_id : undefined;
-          if (redirect && clientId) {
+          if (fromBrowser && redirect && clientId) {
             const refused = addressOf(redirect) === undefined;
             const session = refused ? null : await getSessionFromCtx(context).catch(() => null);
             if (refused || (session && !(await samePlaceAsAllowed(db, session.user.id, clientId, redirect)))) {
               return { context: { query: { ...query, prompt: 'consent' } } };
             }
           }
+          if (!named) return { context: { query } };
         }
         // Where an emailed link leads is ours to say, never the caller's: a stranger must not be able to send a
         // real Builtiz email whose link opens anywhere they choose.
