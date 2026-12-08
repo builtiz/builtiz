@@ -34,8 +34,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
   threads: 'hidden',
   // Built in #92; the live check passed on the hosted copy with a private channel, 8 Dec 2026 (docs/connectors.md).
   telegram: 'live',
-  // Built in #96; hidden, and out of the home demo, until its live check passes on a real server (decided 8 Dec 2026).
-  discord: 'hidden',
+  // Built in #96; the live check passed on the hosted copy with a real server, 8 Dec 2026 (docs/connectors.md).
+  discord: 'live',
 };
 
 /**
@@ -47,6 +47,7 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
   linkedin: 'Builtiz posts to your personal LinkedIn profile. It shows where LinkedIn cuts a long post.',
   x: 'Builtiz posts to your X account. It counts a post the way X does, each link as 23 characters.',
   mastodon: "Builtiz posts to your Mastodon account. It reads your account's own length limit and counts a post the way Mastodon does.",
+  discord: 'Builtiz posts to the Discord channel you pick. It counts each emoji as 2, so a message it accepts is never too long there.',
   telegram: 'Builtiz posts to Telegram for you. It counts each emoji as 2, so a post it accepts is never too long there.',
 };
 

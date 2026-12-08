@@ -44,10 +44,11 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
     await expect(form).toBeVisible();
     return form;
   },
-  // LinkedIn and X sign in on their own sites, so Builtiz has no form for them: the picture is that network's own row
-  // of Social accounts, with what Builtiz may do there and its Connect button (scripts/run.mjs offers both here).
+  // LinkedIn, X and Discord connect on their own sites, so Builtiz has no form for them: the picture is that network's
+  // own row of Social accounts, with what Builtiz may do there and its Connect button (scripts/run.mjs offers them here).
   'connect-linkedin': (page) => networkRow(page, 'LinkedIn'),
   'connect-x': (page) => networkRow(page, 'X'),
+  'connect-discord': (page) => networkRow(page, 'Discord'),
   // The home page's Calendar: the sample week of 22 Nov 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
   // 720, as on its Thursday morning; the phone's picture is Wednesday to Saturday, cut from the same window.
   'calendar-week': async (page) => calendarWeek(page, { x: 0, y: 0, width: 1280, height: 720 }),

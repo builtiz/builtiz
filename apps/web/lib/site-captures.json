@@ -128,6 +128,33 @@
       ]
     },
     {
+      "id": "connect-discord",
+      "file": "apps/web/public/site/captures/connect-discord.webp",
+      "alt": "The Discord row of Social accounts in Builtiz: what Builtiz may do in a Discord channel, and the Connect Discord button.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/discord/rules.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/components/account-picture.tsx",
+        "apps/web/components/top-bar.tsx",
+        "apps/web/components/ui/badge.tsx",
+        "apps/web/components/ui/dropdown-menu.tsx",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/social-accounts.ts",
+        "apps/web/lib/time-zone.ts",
+        "apps/api/src/social-accounts.controller.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts"
+      ]
+    },
+    {
       "id": "connect-telegram",
       "file": "apps/web/public/site/captures/connect-telegram.webp",
       "alt": "The form in Builtiz that connects Telegram: the steps in BotFather, the bot token, and Find my channels.",

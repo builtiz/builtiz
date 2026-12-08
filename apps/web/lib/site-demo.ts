@@ -30,6 +30,8 @@ export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: st
   threads: { name: 'Paperkite', handle: 'paperkite', avatarUrl: null },
   // A channel shows by its name; a public one's @name could be someone's real channel.
   telegram: { name: 'Paperkite', handle: '', avatarUrl: null },
+  // The name a person gives the channel in Builtiz: Discord names none.
+  discord: { name: '#releases', handle: '', avatarUrl: null },
 };
 
 /** The longest text the demo takes: LinkedIn's limit and a little more, so the over note can show. */
@@ -53,10 +55,10 @@ export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>((['threads'
 
 /**
  * Built and connectable on the hosted copy once its app's keys are set, so the privacy policy and the deletion page
- * cover it, but kept out of the demo and every other public page until its live check passes (Discord: decided
- * 8 Dec 2026).
+ * cover it, but kept out of the demo and every other public page until its live check passes (decided 8 Dec 2026).
+ * Discord was here from #96 until it went live on 8 Dec 2026. A network leaves by itself once `HOSTED_NETWORKS` marks it live.
  */
-export const BUILT_NOT_SHOWN: ReadonlySet<Network> = new Set<Network>(['discord']);
+export const BUILT_NOT_SHOWN: ReadonlySet<Network> = new Set<Network>(([] as Network[]).filter((network) => HOSTED_NETWORKS[network] !== 'live'));
 
 /** A network people can connect on the hosted copy before the public pages open it: built, in the demo or not. */
 export function connectableBeforeOpen(network: Network): boolean {
