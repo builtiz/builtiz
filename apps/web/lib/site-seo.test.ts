@@ -1,7 +1,8 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ASSISTANTS, assistantPaths } from './site-assistants';
+import { liveNetworkNames, networksSentence } from './site-claims';
 import { networkPaths } from './site-networks';
 import { SITE_PAGES } from './site-pages';
 import { assistantSeo, DESCRIPTION_MAX, fullTitle, LINK_PREVIEW, pageMetadata, SITE_SEO, sitePaths, TITLE_MAX, type PageSeo, type SitePath } from './site-seo';
@@ -58,5 +59,16 @@ describe('search fields', () => {
 
   it('has the link preview it names, in public/brand', () => {
     expect(existsSync(join(__dirname, '..', 'public', LINK_PREVIEW.url))).toBe(true);
+  });
+
+  it('names the live networks in the link preview, in its words and in its picture', () => {
+    const live = liveNetworkNames();
+    expect(LINK_PREVIEW.alt).toContain(`For ${networksSentence(live)}.`);
+    // The picture is rendered by hand (scripts/brand/README.md): when a network opens or closes, render it again from
+    // the template and update the list beside it.
+    const drawn = (JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'scripts', 'brand', 'link-preview.json'), 'utf8')) as { networks: string[] }).networks;
+    expect(drawn, 'link-preview.png names other networks than the live ones: render it again (scripts/brand/README.md)').toEqual(live);
+    const template = readFileSync(join(__dirname, '..', '..', '..', 'scripts', 'brand', 'link-preview.html'), 'utf8');
+    expect(template).toContain(`For ${networksSentence(drawn)}.`);
   });
 });

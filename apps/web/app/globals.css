@@ -71,7 +71,8 @@
 }
 
 /* The public pages' type (brand direction D): Figtree for text, Fredoka for headings and buttons, Plex Mono for
-   numbers. The fonts load in app/(site)/layout.tsx only, so the app never fetches them. Fredoka's heaviest weight is
+   numbers. Fredoka and Figtree load in app/(site)/layout.tsx, Plex Mono from the home page only
+   (components/site/numbers-font.ts), so the app never fetches them. Fredoka's heaviest weight is
    700, so the 800 of the shared heading sizes reads as 600 here. */
 [data-site] h1,
 [data-site] h2,

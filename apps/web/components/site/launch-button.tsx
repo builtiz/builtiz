@@ -1,6 +1,8 @@
 'use client';
 
 import { cn } from '@/lib/utils';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useEffect, useState, type MouseEvent } from 'react';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
 import { buttonVariants } from '@/components/ui/button';
@@ -9,14 +11,22 @@ import { EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID } from './early-access-form';
 /**
  * The bar's "Email me at launch": it leads to the page's form and puts the cursor in its field. One orange button in
  * view (docs/design-system.md, "Public pages"): it is orange while no other main button (`data-main`) is in view, and
- * quiet (`outline`) while one is, with its width kept and a 150 ms colour change. Without its code it is a plain
- * link to the form.
+ * quiet (`outline`) while one is, with its width kept and a 150 ms colour change. It looks again on each page a visitor
+ * opens, since the bar stays. From another page it moves to the form inside the site, without loading the page again;
+ * without its code it is a plain link to the form.
  */
 export function LaunchButton() {
   const [quiet, setQuiet] = useState(false);
+  // The bar stays as a visitor moves between pages; each page has its own main buttons, or none.
+  const pathname = usePathname();
 
   useEffect(() => {
     const mains = [...document.querySelectorAll('[data-main]')];
+    // Measured at once, so a page arriving with its main button in view never shows two orange buttons for a moment.
+    setQuiet(mains.some((main) => {
+      const box = main.getBoundingClientRect();
+      return box.width > 0 && box.bottom > 0 && box.top < window.innerHeight;
+    }));
     if (mains.length === 0) return;
     const inView = new Set<Element>();
     const watcher = new IntersectionObserver((entries) => {
@@ -28,7 +38,7 @@ export function LaunchButton() {
     });
     for (const main of mains) watcher.observe(main);
     return () => watcher.disconnect();
-  }, []);
+  }, [pathname]);
 
   const go = (event: MouseEvent<HTMLAnchorElement>) => {
     siteEvent(SITE_EVENTS.launchClicked);
@@ -42,7 +52,7 @@ export function LaunchButton() {
   };
 
   return (
-    <a
+    <Link
       data-slot="button"
       href={`/#${EARLY_ACCESS_ID}`}
       onClick={go}
@@ -53,6 +63,6 @@ export function LaunchButton() {
       )}
     >
       Email me at launch
-    </a>
+    </Link>
   );
 }

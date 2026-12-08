@@ -129,14 +129,18 @@ export const PRODUCT_LINES = {
 
 /**
  * The publishing engine's load test, as measured (docs/load-test.md, "The v1 queue core"): the burst run of 22 Nov
- * 2026, against a stand-in network on one development machine. Quoted as measured, with its date; the repeat on the
- * hosted copy is still open, so nothing here speaks of it. A newer run changes these numbers and the date together.
+ * 2026, against a stand-in network on one development machine, with no social account. Quoted as measured, with its
+ * date and what it did not cover (the doc's "What this test does not prove"); the repeat on the hosted copy is still
+ * open, so nothing here speaks of it. A newer run changes these numbers, the date and the caveats together.
  */
 const LOAD_TEST_RUN = { measuredOn: '22 Nov 2026', posts: 500, latestSeconds: 1.03 } as const;
 
+/** What the run did not cover, said beside its numbers: one computer, and posts that went to no real social account. */
+export const LOAD_TEST_CAVEATS = { machine: 'on one computer', account: 'with no real social account' } as const;
+
 export const LOAD_TEST = {
   ...LOAD_TEST_RUN,
-  line: `Tested against a stand-in network on ${LOAD_TEST_RUN.measuredOn}: ${LOAD_TEST_RUN.posts} posts due in the same minute. None was sent twice, and the latest was posted ${LOAD_TEST_RUN.latestSeconds} seconds after its time.`,
+  line: `Tested ${LOAD_TEST_CAVEATS.machine} on ${LOAD_TEST_RUN.measuredOn}, against a stand-in network and ${LOAD_TEST_CAVEATS.account}: ${LOAD_TEST_RUN.posts} posts due in the same minute. None was sent twice, and the latest was posted ${LOAD_TEST_RUN.latestSeconds} seconds after its time.`,
 } as const;
 
 /** The networks Builtiz posts on, as the questions say it: one whole sentence. */

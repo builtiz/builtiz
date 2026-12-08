@@ -1054,7 +1054,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     <Link
       href={connectLinkOf(social.offered).href}
       data-slot="quiet-link"
-      className="rounded-sm text-xs text-link underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+      className="rounded-sm text-xs text-link underline-offset-2 outline-none underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
     >
       {connectLinkOf(social.offered).words}
     </Link>

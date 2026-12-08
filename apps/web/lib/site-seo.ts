@@ -1,13 +1,15 @@
 /**
  * The search fields of every public page (docs/site-guide.md, "Search fields"): its title, its description, its one
  * address, and the link-card tags built from them. A page reads its metadata from `pageMetadata`, so a test
- * (site-seo.test.ts) reads every page's words in one place. Imports nothing from the app, like lib/site-pages.ts.
+ * (site-seo.test.ts) reads every page's words in one place. Imports nothing from the app; the live networks come from
+ * lib/site-claims.ts.
  *
  * The link card's image is the brand kit's link preview (7 Dec 2026), public/brand/link-preview.png, one for every
  * page; the site host serves /brand/ as it is (lib/site-host.ts `isBrandFile`). The X card is the large kind
  * (`summary_large_image`), which shows it.
  */
 import type { Metadata } from 'next';
+import { liveNetworkNames, networksSentence } from './site-claims';
 import { SITE_PAGES } from './site-pages';
 
 export const SITE_NAME = 'Builtiz';
@@ -95,12 +97,15 @@ export function fullTitle(seo: PageSeo): string {
   return seo.whole ? seo.title : TITLE_TEMPLATE.replace('%s', seo.title);
 }
 
-/** The link preview every public page shows in a link card (scripts/brand/README.md). */
+/**
+ * The link preview every public page shows in a link card (scripts/brand/README.md). Its words name the live networks;
+ * the picture names the ones listed in scripts/brand/link-preview.json, and a test fails when the two differ.
+ */
 export const LINK_PREVIEW = {
   url: '/brand/link-preview.png',
   width: 1200,
   height: 630,
-  alt: 'Builtiz: write once, shaped for each network. For Bluesky, Mastodon, LinkedIn and X.',
+  alt: `Builtiz: write once, shaped for each network. For ${networksSentence(liveNetworkNames())}.`,
 } as const;
 
 /**

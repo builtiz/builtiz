@@ -115,4 +115,20 @@ describe('LOAD_TEST, the numbers the home page quotes', () => {
     expect(LOAD_TEST.line).toContain('stand-in network');
     expect(LOAD_TEST.line).not.toMatch(/hosted|app\.builtiz\.com|live/i);
   });
+
+  it('says what the run did not cover, as docs/load-test.md does: one computer, and no real social account', async () => {
+    const { readFileSync } = await import('node:fs');
+    const doc = readFileSync(new URL('../../../docs/load-test.md', import.meta.url), 'utf8');
+    const { LOAD_TEST, LOAD_TEST_CAVEATS } = await import('./site-claims');
+    const day = LOAD_TEST.measuredOn.split(' ').slice(0, 2).join(' ');
+    const row = doc.split('\n').find((line) => line.startsWith('| `burst`') && line.includes(`(${day}`))!;
+    // The doc's own caveats for that run: everything on one machine, and posts with no social account.
+    expect(doc).toMatch(/Everything here runs on one machine/);
+    expect(row).toMatch(/no social account/);
+    expect(row).toMatch(/A post with a social account is not load tested yet/);
+    // And the line on the home page says both, beside the numbers.
+    expect(LOAD_TEST.line).toContain(LOAD_TEST_CAVEATS.machine);
+    expect(LOAD_TEST.line).toContain(LOAD_TEST_CAVEATS.account);
+    expect(LOAD_TEST.line.indexOf(LOAD_TEST_CAVEATS.account)).toBeLessThan(LOAD_TEST.line.indexOf(String(LOAD_TEST.posts)));
+  });
 });

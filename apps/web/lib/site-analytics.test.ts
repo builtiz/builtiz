@@ -8,12 +8,15 @@ import {
   resetAnalyticsForTests,
   SENT_FIELDS,
   SITE_EVENTS,
-  SITE_PATHS,
   siteEvent,
   startAnalytics,
   type AnalyticsClient,
 } from './site-analytics';
-import { sitePaths } from './site-seo';
+import { sitemapPaths, sitemapXml } from './site-crawl';
+import { networkPaths } from './site-networks';
+
+/** The addresses counted: the sitemap's, as the site's layout hands them over. */
+const PAGES = new Set(sitemapPaths());
 
 // A made-up project key in PostHog's shape.
 const PROJECT = 'phc_example';
@@ -45,27 +48,28 @@ describe('analytics is off until the key is set', () => {
 
   it('with no key, never fetches PostHog and counts nothing', async () => {
     const load = vi.fn();
-    expect(await startAnalytics({ key: analyticsKey(undefined), browser: BROWSER, load })).toBeNull();
+    expect(await startAnalytics({ pages: [...PAGES], key: analyticsKey(undefined), browser: BROWSER, load })).toBeNull();
     siteEvent(SITE_EVENTS.demoTyped);
     await Promise.resolve();
     expect(load).not.toHaveBeenCalled();
   });
 
   it('with Do Not Track or Global Privacy Control, never fetches PostHog', async () => {
-    for (const browser of [{ doNotTrack: '1' }, { doNotTrack: 'yes' }, { globalPrivacyControl: true }, undefined]) {
+    for (const browser of [{ doNotTrack: '1' }, { doNotTrack: 'yes' }, { windowDoNotTrack: '1' }, { msDoNotTrack: '1' }, { doNotTrack: 'unspecified', windowDoNotTrack: 'yes' }, { globalPrivacyControl: true }, undefined]) {
       resetAnalyticsForTests();
       const load = vi.fn();
-      expect(await startAnalytics({ key: PROJECT, browser, load })).toBeNull();
+      expect(await startAnalytics({ pages: [...PAGES], key: PROJECT, browser, load })).toBeNull();
       expect(load).not.toHaveBeenCalled();
     }
     expect(browserSaysNo({ doNotTrack: '0', globalPrivacyControl: false })).toBe(false);
+    expect(browserSaysNo({ doNotTrack: null, windowDoNotTrack: null, msDoNotTrack: '0', globalPrivacyControl: false })).toBe(false);
   });
 
   it('with a key, starts PostHog once with the decided settings and the allowlist', async () => {
     const { client, sent } = fakeClient();
     const load = vi.fn(async () => client);
-    await startAnalytics({ key: PROJECT, browser: BROWSER, load });
-    await startAnalytics({ key: PROJECT, browser: BROWSER, load });
+    await startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
+    await startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
     expect(load).toHaveBeenCalledTimes(1);
     expect(client.init).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ before_send: expect.any(Function) }));
     siteEvent(SITE_EVENTS.launchJoined);
@@ -77,18 +81,18 @@ describe('analytics is off until the key is set', () => {
     siteEvent(SITE_EVENTS.demoTyped);
     siteEvent(SITE_EVENTS.demoTyped);
     const { client, sent } = fakeClient();
-    await startAnalytics({ key: PROJECT, browser: BROWSER, load: async () => client });
+    await startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load: async () => client });
     expect(sent).toEqual(['site_demo_typed']);
 
     resetAnalyticsForTests();
     siteEvent(SITE_EVENTS.demoTyped);
     const load = vi.fn();
-    await startAnalytics({ key: null, browser: BROWSER, load });
+    await startAnalytics({ pages: [...PAGES], key: null, browser: BROWSER, load });
     expect(load).not.toHaveBeenCalled();
   });
 
   it('a PostHog code that fails to load breaks nothing', async () => {
-    expect(await startAnalytics({ key: PROJECT, browser: BROWSER, load: () => Promise.reject(new Error('blocked')) })).toBeNull();
+    expect(await startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load: () => Promise.reject(new Error('blocked')) })).toBeNull();
     expect(() => siteEvent(SITE_EVENTS.launchClicked)).not.toThrow();
   });
 });
@@ -123,7 +127,7 @@ describe('what leaves the page', () => {
       properties: { $pathname: '/', text: MARKER, email: 'maya@example.com', $el_text: MARKER, $session_id: 'abc', $elements: [{ text: MARKER }] },
       $set: { email: 'maya@example.com' },
       $set_once: { first: MARKER },
-    });
+    }, PAGES);
     expect(out).not.toBeNull();
     expect(JSON.stringify(out)).not.toContain('MARKER');
     expect(JSON.stringify(out)).not.toContain('maya@');
@@ -134,23 +138,32 @@ describe('what leaves the page', () => {
     const out = keepOnly({
       event: '$pageview',
       properties: { $pathname: '/privacy', $current_url: 'https://builtiz.com/privacy?email=maya@example.com#who', $referrer: 'https://news.example/item?id=1' },
-    });
+    }, PAGES);
     expect(out!.properties).toEqual({ $pathname: '/privacy', $current_url: 'https://builtiz.com/privacy', $referrer: 'https://news.example/' });
   });
 
   it('sends no event that is not the page view or a site event', () => {
     for (const event of ['$autocapture', '$pageleave', '$identify', '$set', '$snapshot', '$exception', 'survey shown', '$web_vitals']) {
-      expect(keepOnly({ event, properties: { $pathname: '/' } })).toBeNull();
+      expect(keepOnly({ event, properties: { $pathname: '/' } }, PAGES)).toBeNull();
     }
-    expect(keepOnly(null)).toBeNull();
+    expect(keepOnly(null, PAGES)).toBeNull();
   });
 
   it('counts only the site\'s real pages, never an address someone typed', () => {
-    expect(keepOnly({ event: '$pageview', properties: { $pathname: '/terms' } })).not.toBeNull();
-    expect(keepOnly({ event: '$pageview', properties: { $pathname: '/terms/' } })).not.toBeNull();
-    expect([...SITE_PATHS]).toEqual(sitePaths());
+    expect(keepOnly({ event: '$pageview', properties: { $pathname: '/terms' } }, PAGES)).not.toBeNull();
+    expect(keepOnly({ event: '$pageview', properties: { $pathname: '/terms/' } }, PAGES)).not.toBeNull();
     for (const $pathname of ['/my-secret-launch-plan', '/site', '/calendar', '', undefined]) {
-      expect(keepOnly({ event: '$pageview', properties: { $pathname } })).toBeNull();
+      expect(keepOnly({ event: '$pageview', properties: { $pathname } }, PAGES)).toBeNull();
+    }
+  });
+
+  it('counts every page the sitemap lists, the networks and each network\'s page too, and nothing more', () => {
+    const listed = [...sitemapXml('https://builtiz.com').matchAll(/<loc>https:\/\/builtiz\.com([^<]*)<\/loc>/g)].map((match) => match[1]);
+    expect([...PAGES].sort()).toEqual(listed.sort());
+    expect(PAGES.has('/networks')).toBe(true);
+    for (const page of networkPaths()) {
+      expect(keepOnly({ event: '$pageview', properties: { $pathname: page.href } }, PAGES)).not.toBeNull();
+      expect(keepOnly({ event: '$pageview', properties: { $pathname: `${page.href}/` } }, PAGES)).not.toBeNull();
     }
   });
 

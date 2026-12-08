@@ -1,30 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import { CONTACT_EMAIL, NETWORK_LINES, PRODUCT_LINES } from './site-claims';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CONTACT_EMAIL } from './site-claims';
+import { isBrandFile } from './site-host';
 import { networkPages } from './site-networks';
-import { homeStructuredData, jsonLd, networkPageStructuredData, networksStructuredData } from './site-structured-data';
+import { homeStructuredData, jsonLd, LOGO, networkPageStructuredData, networksStructuredData } from './site-structured-data';
 
 const data = homeStructuredData('https://builtiz.com');
 const graph = data['@graph'] as Record<string, unknown>[];
 const byType = (type: string) => graph.find((node) => node['@type'] === type)!;
 
 describe('the home page structured data', () => {
-  it('says who Builtiz is and what it is, at the site\'s own address', () => {
-    expect(byType('Organization')).toMatchObject({ name: 'Builtiz', url: 'https://builtiz.com/', email: CONTACT_EMAIL });
-    expect(byType('SoftwareApplication')).toMatchObject({ name: 'Builtiz', url: 'https://builtiz.com/', publisher: { '@id': 'https://builtiz.com/#organization' } });
+  it('says who Builtiz is and names the site, at the site\'s own address', () => {
+    expect(byType('Organization')).toMatchObject({ name: 'Builtiz', url: 'https://builtiz.com/', email: CONTACT_EMAIL, logo: { '@type': 'ImageObject', url: 'https://builtiz.com/apple-icon.png' } });
+    expect(byType('WebSite')).toMatchObject({ name: 'Builtiz', url: 'https://builtiz.com/', publisher: { '@id': 'https://builtiz.com/#organization' } });
     expect(JSON.stringify(data)).not.toContain('/site/');
   });
 
-  it('claims nothing that is not true today: no ratings, reviews, prices or offers, no person', () => {
-    const text = JSON.stringify(data);
-    for (const field of ['aggregateRating', 'review', 'offers', 'price', 'founder', 'author', 'Person', 'sameAs']) {
-      expect(text).not.toContain(`"${field}`);
-    }
+  it('uses a PNG logo that exists, at its real size, on an address the site host serves', () => {
+    const file = join(__dirname, '..', 'app', LOGO.url);
+    const png = readFileSync(file);
+    expect(png.subarray(1, 4).toString()).toBe('PNG');
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([LOGO.size, LOGO.size]);
+    expect(LOGO.size).toBeGreaterThanOrEqual(112);
+    expect(isBrandFile(LOGO.url)).toBe(true);
   });
 
-  it('lists what Builtiz does in the home page\'s own words, and no network\'s line, which is on its own page', () => {
-    const features = byType('SoftwareApplication').featureList as string[];
-    expect(features).toEqual([PRODUCT_LINES.counts, PRODUCT_LINES.ownWords, PRODUCT_LINES.time, PRODUCT_LINES.week, PRODUCT_LINES.once]);
-    for (const line of features) expect(Object.values(NETWORK_LINES)).not.toContain(line);
+  it('claims nothing that is not true today: no app without an offer, no ratings, reviews, prices or offers, no person', () => {
+    const text = JSON.stringify(data);
+    for (const field of ['aggregateRating', 'review', 'offers', 'price', 'founder', 'author', 'Person', 'sameAs', 'SoftwareApplication']) {
+      expect(text).not.toContain(`"${field}`);
+    }
   });
 
   it('cannot end its script early', () => {

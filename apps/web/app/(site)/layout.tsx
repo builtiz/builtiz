@@ -1,10 +1,11 @@
 import type { Metadata } from 'next';
-import { Figtree, Fredoka, IBM_Plex_Mono } from 'next/font/google';
+import { Figtree, Fredoka } from 'next/font/google';
 import type { ReactNode } from 'react';
 import { SiteBar } from '@/components/site/site-bar';
 import { SiteAnalytics } from '@/components/site/site-analytics';
 import { SiteFooter } from '@/components/site/site-footer';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
+import { sitemapPaths } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 
 /**
@@ -16,12 +17,12 @@ const site = readSiteSettings(process.env);
 
 /**
  * The brand's type, on the public pages only (brand direction D, 7 Dec 2026; the app keeps Schibsted Grotesk):
- * Fredoka for headings and buttons, Figtree for text, IBM Plex Mono for numbers. All SIL Open Font License, served
- * from the site's own address like the app's font, so no browser calls a font service.
+ * Fredoka for headings and buttons, Figtree for text, IBM Plex Mono for numbers (only the home page has numbers, so it
+ * loads that one: components/site/numbers-font.ts). All SIL Open Font License, served from the site's own address like
+ * the app's font, so no browser calls a font service.
  */
 const display = Fredoka({ subsets: ['latin'], weight: ['600'], display: 'swap', variable: '--font-fredoka' });
 const text = Figtree({ subsets: ['latin'], display: 'swap', variable: '--font-figtree' });
-const numbers = IBM_Plex_Mono({ subsets: ['latin'], weight: ['400', '500'], display: 'swap', variable: '--font-plex-mono', preload: false });
 
 export const metadata: Metadata = {
   // Links and previews name the site's own address, never the inner one.
@@ -39,13 +40,13 @@ const launch = phaseFrom(process.env.SIGNUPS) === 'prelaunch' && emailListOpen()
 
 export default function SiteLayout({ children }: { children: ReactNode }) {
   return (
-    <div data-site="" className={`${display.variable} ${text.variable} ${numbers.variable} flex min-h-dvh flex-col font-site`}>
+    <div data-site="" className={`${display.variable} ${text.variable} flex min-h-dvh flex-col font-site`}>
       <SiteBar signInHref={signInHref} launch={launch} />
       <main id="main" className="mx-auto w-full max-w-site flex-1 px-4 sm:px-6">
         {children}
       </main>
       <SiteFooter signInHref={signInHref} />
-      <SiteAnalytics />
+      <SiteAnalytics pages={sitemapPaths()} />
     </div>
   );
 }

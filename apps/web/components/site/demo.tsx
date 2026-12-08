@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoWords, findNetworks, networksCount, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
+import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
 const SAY_AFTER_MS = 800;
@@ -84,16 +84,24 @@ export function Demo({ intro }: { intro: ReactNode }) {
       cards.current[0]?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
     });
   };
+  // "{n} more" opens the list and puts the cursor on its first row; with the list already open it only moves the cursor.
   const openList = () => {
+    if (open && firstRow.current) {
+      firstRow.current.focus();
+      firstRow.current.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    // Closed, or open on a search that found nothing: open it with every network, then move to the first.
     focusRow.current = true;
+    setQuery('');
     setOpen(true);
   };
   useEffect(() => {
-    if (open && focusRow.current) {
+    if (open && focusRow.current && firstRow.current) {
       focusRow.current = false;
-      firstRow.current?.focus();
+      firstRow.current.focus();
     }
-  }, [open]);
+  }, [open, query]);
 
   const flow = useCallback(() => {
     const svg = lines.current;
@@ -189,9 +197,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
             <button
               key={moment.id}
               type="button"
-              aria-pressed={text === moment.text}
+              aria-current={text === moment.text ? 'true' : undefined}
               onClick={() => act({ type: 'moment', moment })}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-pressed:bg-accent pointer-coarse:min-h-11"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-[current=true]:bg-accent pointer-coarse:min-h-11"
             >
               {text === moment.text ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
               {moment.label}
@@ -219,9 +227,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
           />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t pt-3 text-body text-muted-foreground">
             <span id="demo-count" data-numbers="">{demoCountLine(text)}</span>
-            {link === 'putWordsBack' ? (
+            {link === 'putWordsBack' || link === 'putOtherWordsBack' ? (
               <button type="button" onClick={() => act({ type: 'putWordsBack' }, true)} className={footLink}>
-                Put my words back
+                {link === 'putOtherWordsBack' ? 'Put my other words back' : 'Put my words back'}
               </button>
             ) : link === 'putSampleBack' ? (
               <button type="button" onClick={() => act({ type: 'putSampleBack' }, true)} className={footLink}>
@@ -253,11 +261,11 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   type="button"
                   onClick={openList}
                   aria-controls="demo-all"
-                  aria-expanded={open}
-                  aria-label={`See the other ${networksCount(overview.over.length - DEMO_PILLS)} it is too long for`}
                   className="inline-flex min-h-8 items-center rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 pointer-coarse:min-h-11"
                 >
+                  {/* The spoken name starts with the words shown (WCAG 2.5.3): "3 more networks it is too long for". */}
                   {`${overview.over.length - DEMO_PILLS} more`}
+                  <span className="sr-only">{` ${overview.over.length - DEMO_PILLS === 1 ? 'network' : 'networks'} it is too long for`}</span>
                 </button>
               </li>
             ) : null}

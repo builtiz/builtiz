@@ -103,6 +103,82 @@ async function orangeFills(page: Page): Promise<number> {
   });
 }
 
+/** How many orange fills are in the window now: what a visitor sees at once. */
+async function orangeInView(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const orange = 'rgb(255, 79, 0)';
+    return [...document.querySelectorAll<HTMLElement>('body *')].filter((element) => {
+      if (getComputedStyle(element).backgroundColor !== orange || !element.checkVisibility()) return false;
+      const box = element.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < window.innerHeight;
+    }).length;
+  });
+}
+
+test('the public pages show one orange button in view while a visitor moves between them in the browser', async ({ page }) => {
+  // Moved by the pages' own links, so the bar stays and only the page under it changes, as for a visitor.
+  await page.goto(`${E2E.siteUrl}/`);
+  const launch = page.getByRole('banner').getByRole('link', { name: 'Email me at launch' });
+  await expect(launch).toBeVisible();
+  // The launch form's own button in view: the bar's turns quiet.
+  const form = page.locator('[data-main]');
+  await form.scrollIntoViewIfNeeded();
+  await expect.poll(() => orangeInView(page)).toBe(1);
+  // To a page with no main button of its own: the bar's is orange again, never none.
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy policy' }).click();
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect.poll(() => orangeInView(page)).toBe(1);
+  await expect.poll(() => launch.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe('rgb(255, 79, 0)');
+  // Through the networks, then home again with its form in view: still one, never two.
+  await page.getByRole('contentinfo').getByRole('link', { name: 'All networks', exact: true }).click();
+  await expect(page).toHaveURL(/\/networks$/);
+  await expect.poll(() => orangeInView(page)).toBe(1);
+  // From a page with no main button, the bar's own link leads to the home page's form, in view on arrival: sampled on
+  // every frame from the press, there is never a moment with two orange buttons (the bar quiet from the first frame).
+  await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy policy' }).click();
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect.poll(() => orangeInView(page)).toBe(1);
+  await page.evaluate(() => {
+    const orange = 'rgb(255, 79, 0)';
+    const most = { value: 0 };
+    (window as unknown as { mostOrange: typeof most }).mostOrange = most;
+    const end = performance.now() + 2000;
+    const sample = () => {
+      const now = [...document.querySelectorAll<HTMLElement>('body *')].filter((element) => {
+        if (getComputedStyle(element).backgroundColor !== orange || !element.checkVisibility()) return false;
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < window.innerHeight;
+      }).length;
+      most.value = Math.max(most.value, now);
+      if (performance.now() < end) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await launch.click();
+  await expect(page.locator('[data-main]')).toBeInViewport();
+  await page.waitForTimeout(2100);
+  expect(await page.evaluate(() => (window as unknown as { mostOrange: { value: number } }).mostOrange.value)).toBe(1);
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(new RegExp(`${E2E.siteUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
+  await page.locator('[data-main]').scrollIntoViewIfNeeded();
+  await expect.poll(() => orangeInView(page)).toBe(1);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(() => orangeInView(page)).toBe(1);
+});
+
+test('the tab icons answer on both hosts, signed out too', async ({ playwright }) => {
+  // Signed out: a browser asks for /favicon.ico before any sign-in, and it must never be sent to the sign-in screen.
+  const request = await playwright.request.newContext();
+  for (const origin of [E2E.appUrl, `http://127.0.0.1:${E2E.webPort}`]) {
+    for (const [path, type] of [['/favicon.ico', /image\/(x-icon|vnd\.microsoft\.icon)/], ['/icon.svg', /image\/svg\+xml/], ['/apple-icon.png', /image\/png/]] as const) {
+      const response = await request.get(`${origin}${path}`, { maxRedirects: 0, headers: origin.includes('127.0.0.1') ? { host: E2E.siteHost } : {} });
+      expect(response.status(), `${origin}${path}`).toBe(200);
+      expect(response.headers()['content-type'], `${origin}${path}`).toMatch(type);
+    }
+  }
+  await request.dispose();
+});
+
 test('the public pages do count visits, so the check above can fail', async ({ page, traffic }) => {
   await page.goto(`${E2E.siteUrl}/`);
   // A page view sent with the build's key: PostHog's code loaded, started and was not stopped as an automated browser.
