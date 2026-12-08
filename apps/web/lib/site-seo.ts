@@ -50,6 +50,11 @@ export const SITE_SEO = {
     title: 'Refund policy',
     description: 'A full refund within 14 days of your first payment for a Builtiz plan.',
   },
+  // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.
+  '/assistants': {
+    title: 'AI assistants that work with Builtiz',
+    description: 'Draft and schedule posts from the AI assistant you already use. Builtiz posts only after your yes in the chat.',
+  },
   // The network part of the site (lib/site-networks.ts): the list, then one page per network that is `live`;
   // site-networks.test.ts holds the two lists together.
   '/networks': {
@@ -78,10 +83,11 @@ export type SitePath = keyof typeof SITE_SEO;
 
 /**
  * The addresses the site has, home first: what the sitemap lists. Every one is drawn today. The network pages come
- * from lib/site-networks.ts, which reads the network rules, so they are passed in (lib/site-crawl.ts does).
+ * from lib/site-networks.ts, which reads the network rules, and the assistants' from lib/site-assistants.ts, so they
+ * are passed in (lib/site-crawl.ts does). A page with search fields but no address here is hidden (`/assistants`).
  */
-export function sitePaths(pages: ReadonlyArray<{ href: string }> = SITE_PAGES, networks: ReadonlyArray<{ href: string }> = []): string[] {
-  return ['/', ...networks.map((page) => page.href), ...pages.map((page) => page.href)];
+export function sitePaths(pages: ReadonlyArray<{ href: string }> = SITE_PAGES, networks: ReadonlyArray<{ href: string }> = [], assistants: ReadonlyArray<{ href: string }> = []): string[] {
+  return ['/', ...networks.map((page) => page.href), ...assistants.map((page) => page.href), ...pages.map((page) => page.href)];
 }
 
 /** The title as a search result and a link card show it. */

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { CONTACT_EMAIL, FEATURES, SITE_PAGES } from '@/lib/site-claims';
+import { ASSISTANTS_HREF, assistantPaths } from '@/lib/site-assistants';
 import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
 
 /**
@@ -12,6 +13,8 @@ export function SiteFooter({ signInHref }: { signInHref: string }) {
   const builtiz = SITE_PAGES.filter((page) => page.group === 'builtiz');
   const legal = SITE_PAGES.filter((page) => page.group === 'legal');
   const networks = networkPages();
+  // Only once an assistant is shown: until then /assistants answers not-found (lib/site-assistants.ts).
+  const assistants = assistantPaths().length > 0;
   const linkClass = 'inline-flex min-h-11 items-center rounded-sm text-ink-secondary underline-offset-4 hover:text-foreground hover:underline sm:min-h-8 pointer-coarse:min-h-11';
 
   return (
@@ -47,6 +50,15 @@ export function SiteFooter({ signInHref }: { signInHref: string }) {
                   </Link>
                 </li>
               ))}
+            </FooterColumn>
+          ) : null}
+          {assistants ? (
+            <FooterColumn title="AI assistants">
+              <li>
+                <Link href={ASSISTANTS_HREF} className={linkClass}>
+                  All assistants
+                </Link>
+              </li>
             </FooterColumn>
           ) : null}
           {legal.length > 0 ? (

@@ -1,0 +1,46 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import { ASSISTANTS_WORDS, shownAssistants } from '@/lib/site-assistants';
+import { checkedWords } from '@/lib/site-networks';
+import { pageMetadata } from '@/lib/site-seo';
+
+/**
+ * The list of AI assistants (builtiz.com/assistants, docs/site-guide.md "AI assistants", picked 7 Dec 2026). Built
+ * hidden: while no assistant is shown (lib/site-assistants.ts), it answers the site's not-found, and no link, footer
+ * or sitemap names it. It goes live only once an assistant's steps are tested on the real assistant.
+ */
+export const metadata: Metadata = pageMetadata('/assistants');
+
+const LEAD = 'text-title leading-7 text-ink-secondary';
+
+export default function AssistantsPage() {
+  // Read at build: the site is static, so a test that lapses hides the page at the next build.
+  const shown = shownAssistants();
+  if (shown.length === 0) notFound();
+
+  return (
+    <article className="pt-8 pb-20 sm:pt-12 lg:pb-28">
+      <header className="max-w-[44rem]">
+        <h1 className="text-hero-phone font-extrabold sm:text-hero">{ASSISTANTS_WORDS.title}</h1>
+        <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{ASSISTANTS_WORDS.lead}</p>
+      </header>
+
+      <ul className="mt-10 flex max-w-[48rem] flex-col divide-y divide-input-edge/30 border-y border-input-edge/30 sm:mt-14">
+        {shown.map((assistant) => (
+          <li key={assistant.id} className="flex min-h-16 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-5">
+            <span className="text-step font-bold">{assistant.name}</span>
+            <span className="text-body text-ink-secondary">
+              {'Last tested '}
+              <time dateTime={assistant.lastTested!}>{checkedWords(assistant.lastTested!)}</time>
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      <dl className="mt-16 max-w-[48rem] sm:mt-20">
+        <dt className="text-title font-semibold">{ASSISTANTS_WORDS.asks.q}</dt>
+        <dd className={`mt-2 ${LEAD}`}>{ASSISTANTS_WORDS.asks.a}</dd>
+      </dl>
+    </article>
+  );
+}

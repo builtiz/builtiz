@@ -1,9 +1,9 @@
-import { readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SITE_PAGES } from './site-claims';
-import { APP_ROUTES, SERVER_ROUTES, hostPlan, isBrandFile, readSiteSettings, siteApiPaths, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
+import { APP_ROUTES, SERVER_ROUTES, SHARED_ROUTES, hostPlan, isBrandFile, readSiteSettings, siteApiPaths, SITE_PREFIX, sameHost, type HostPlan } from './site-host';
 
 const SITE = { siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' };
 
@@ -77,8 +77,27 @@ describe('hostPlan on the site host', () => {
     expect(plan('builtiz.com', '/pricing', '?billing=yearly')).toEqual({ kind: 'rewrite', path: '/site/pricing', search: '?billing=yearly' });
   });
 
+  it('answers /assistants from the site, and sends the app\'s own /assistants/allow to the app', () => {
+    for (const path of ['/assistants', '/assistants/', '/assistants/claude-code', '/Assistants']) {
+      expect(plan('builtiz.com', path)).toEqual({ kind: 'rewrite', path: `/site${path}`, search: '' });
+    }
+    for (const path of ['/assistants/allow', '/assistants/Allow', '/assistants/%61llow', '/assistants/allow/']) {
+      expect(plan('builtiz.com', path, '?request=1')).toEqual({ kind: 'redirect', url: `https://app.builtiz.com${path}?request=1` });
+    }
+    // On the app's host, /assistants/allow is the app's page as before, and nothing under /assistants is the site.
+    expect(plan('app.builtiz.com', '/assistants/allow')).toEqual({ kind: 'next', noindex: true });
+    expect(plan('app.builtiz.com', '/site/assistants')).toEqual({ kind: 'not-found' });
+  });
+
+  it('shares a name only with a route the app has, keeping each sub-address the app answers', () => {
+    for (const [route, kept] of Object.entries(SHARED_ROUTES)) {
+      expect(APP_ROUTES as readonly string[]).toContain(route);
+      for (const sub of kept) expect(existsSync(join(fileURLToPath(new URL('../app', import.meta.url)), '(sign-in)', route, sub)), `${route}/${sub}`).toBe(true);
+    }
+  });
+
   it('sends every known app route to the app, path and query kept', () => {
-    for (const route of APP_ROUTES) {
+    for (const route of APP_ROUTES.filter((name) => !(name in SHARED_ROUTES))) {
       expect(plan('builtiz.com', `/${route}`, '?x=1')).toEqual({ kind: 'redirect', url: `https://app.builtiz.com/${route}?x=1` });
     }
     expect(plan('builtiz.com', '/drafts/1d2e')).toEqual({ kind: 'redirect', url: 'https://app.builtiz.com/drafts/1d2e' });
