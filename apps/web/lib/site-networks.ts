@@ -42,7 +42,7 @@ export interface NetworkPage {
 /** Builtiz's own labels, the same on every page: the Social accounts screen and its Disconnect. */
 const OPEN_SOCIAL_ACCOUNTS = (name: string) => `In Builtiz, open Social accounts and press "Connect ${name}".`;
 const DISCONNECT_IN_BUILTIZ = (name: string) =>
-  `In Builtiz, open Social accounts and press Disconnect on your ${name} account. Builtiz deletes its sign-in at once. Posts you scheduled for it are kept, on hold, until you connect it again.`;
+  `In Builtiz, open Social accounts and press Disconnect on your ${name} account. Builtiz deletes its sign-in at once. Posts you scheduled for it wait, on hold, until you connect it again. Its name, handle and picture stay with your posts.`;
 
 const number = (value: number) => value.toLocaleString('en-US');
 
@@ -90,7 +90,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'What happens if Bluesky does not answer when a post is due?',
-        a: 'Builtiz first checks whether the post is on Bluesky. It sends the post again only when the post is not there, so it never posts twice.',
+        a: 'Builtiz checks whether the post is on Bluesky. If it is there, it shows as posted. If not, it shows as failed, and you can try again. It never posts twice.',
       },
       {
         q: 'Can I connect more than one Bluesky account?',
@@ -113,7 +113,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Mastodon makes the link preview itself, after the post is posted.',
     ],
     access: [
-      "Mastodon's page lists reading your account, reading your posts and writing posts. Builtiz reads only your newest posts, to check that a post it sent arrived.",
+      mastodon.beforeLeaving ?? '',
       'Builtiz reads your Mastodon address, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted.',
     ],
     notDone: [
@@ -141,7 +141,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'What happens if Mastodon does not answer when a post is due?',
-        a: 'Builtiz reads your newest posts to check whether the post arrived. It sends the post again only when the post is not there.',
+        a: 'Builtiz reads your newest posts to check whether the post arrived. If it is there, it shows as posted. If not, it shows as failed, and you can try again.',
       },
     ],
     checkedOn: '2026-12-07',
@@ -216,6 +216,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     notDone: [
       'Builtiz posts text. It does not post images or videos yet.',
       'It posts one post at a time, never a thread of replies.',
+      'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
       'It never replies to anyone, and never sends direct messages.',
     ],
     disconnect: {
@@ -237,7 +238,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'What happens if X does not answer when a post is due?',
-        a: 'Builtiz reads your newest posts on X to check whether the post arrived. It sends the post again only when the post is not there.',
+        a: 'Builtiz reads your newest posts on X to check whether the post arrived. If it is there, it shows as posted. If not, it shows as failed, and you can try again. If it cannot tell, it asks you to look.',
       },
     ],
     checkedOn: '2026-12-07',

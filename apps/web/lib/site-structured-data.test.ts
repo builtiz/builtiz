@@ -34,10 +34,11 @@ describe('the home page structured data', () => {
 
 describe('a network page structured data', () => {
   it('names the page and where it sits: the home page, then the page, and nothing that is not drawn', () => {
-    const page = networkPages()[0]!;
+    for (const page of networkPages()) {
     const graph = networkPageStructuredData('https://builtiz.com', page)['@graph'] as Record<string, unknown>[];
     expect(graph.find((node) => node['@type'] === 'WebPage')).toMatchObject({ url: `https://builtiz.com${page.href}`, name: page.title });
     const crumbs = (graph.find((node) => node['@type'] === 'BreadcrumbList')!.itemListElement as { item: string }[]).map((crumb) => crumb.item);
     expect(crumbs).toEqual(['https://builtiz.com/', `https://builtiz.com${page.href}`]);
+    }
   });
 });

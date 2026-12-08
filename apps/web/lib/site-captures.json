@@ -36,7 +36,8 @@
       "sources": [
         "apps/web/components/social-accounts.tsx",
         "apps/web/lib/network-sign-in.ts",
-        "packages/connectors/src/linkedin/rules.ts"
+        "packages/connectors/src/linkedin/rules.ts",
+        "apps/e2e/tests/captures.capture.ts"
       ]
     },
     {
@@ -46,7 +47,8 @@
       "sources": [
         "apps/web/components/social-accounts.tsx",
         "apps/web/lib/network-sign-in.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "apps/e2e/tests/captures.capture.ts"
       ]
     }
   ]

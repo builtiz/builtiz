@@ -81,8 +81,12 @@ describe('what a network page says', () => {
     expect(networkPage('linkedin')!.faq.map((item) => item.a).join(' ')).toContain(`${RULES.linkedin.signInDays} days`);
   });
 
-  it('says, before a network page opens, what the app says before leaving for it', () => {
-    for (const slug of ['linkedin', 'x'] as const) expect(networkPage(slug)!.access).toContain(RULES[slug].beforeLeaving);
+  it('says what the app says before leaving for a network that words its permission broadly', () => {
+    for (const page of networkPages()) {
+      const broad = RULES[page.slug].beforeLeaving;
+      if (broad) expect(page.access, page.slug).toContain(broad);
+    }
+    expect(networkPages().filter((page) => RULES[page.slug].beforeLeaving).map((page) => page.slug).sort()).toEqual(['linkedin', 'mastodon', 'x']);
   });
 
   it('has 4 questions or more on every page, none asked twice', () => {
@@ -106,7 +110,7 @@ describe('what a network page says', () => {
     for (const page of networkPages()) expect(page.steps.join(' ')).toContain(`"Connect ${page.name}"`);
   });
 
-  it('names the same places on the network to remove Builtiz as the deletion page', () => {
+  it('quotes the same labels on the network to remove Builtiz as the deletion page', () => {
     const deletion = readFileSync(join(web, 'app/(site)/site/data-deletion/page.tsx'), 'utf8');
     for (const page of networkPages()) {
       const line = new RegExp(`<li>${page.name}: ([^<]*)</li>`).exec(deletion)?.[1];
@@ -115,9 +119,15 @@ describe('what a network page says', () => {
     }
   });
 
-  it('says the day it was last checked, within the last month it is read again in', () => {
+  it('says the day its network labels were last checked, as a date', () => {
     for (const page of written) expect(page.checkedOn, page.slug).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(checkedWords('2026-12-07')).toBe('December 7, 2026');
+  });
+});
+
+describe('what the pages promise', () => {
+  it('never says Builtiz sends a post again by itself: a post that is not there shows as failed (apps/api/src/publisher.ts)', () => {
+    for (const page of networkPages()) expect(pageText(page.slug), page.slug).not.toMatch(/(?<!never )sends? (the post|it) again/i);
   });
 });
 

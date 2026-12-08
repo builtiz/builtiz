@@ -109,7 +109,7 @@ const hardCoded = [
   [/[$€£¥]\s?\d/, 'a price'],
   [/\b(PT|PST|PDT|ET|EST|EDT|CT|CST|MT|MST|UTC|GMT|CET|CEST|IST|BST|AEST)\b/, 'a time zone abbreviation'],
 ];
-/** Labels of other sites quoted on the legal pages that hold a word the list bars (X's settings section). */
+/** Labels of other sites quoted on the legal and network pages that hold a word the list bars (X's settings section, Mastodon's "Revoke"). */
 const QUOTED_LABELS = ['Apps and sessions', 'Revoke'];
 // The network pages (lib/site-networks.ts) quote each network's own labels too, with the key `site.networks.page`.
 const NETWORK_PAGE_FILES = /^apps\/web\/(lib\/site-networks\.ts|app\/\(site\)\/site\/networks\/)/;

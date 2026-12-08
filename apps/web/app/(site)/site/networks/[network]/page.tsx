@@ -40,8 +40,6 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
   if (!picture) throw new Error(`No picture for the capture "${page.capture}": import it in pictures.ts.`);
   const size = { width: Math.round(picture.width / 2), height: Math.round(picture.height / 2) };
   const others = networkPages().filter((other) => other.slug !== page.slug);
-  // A picture stands beside the steps; a very wide one goes under them, at its own width.
-  const wide = size.width > size.height * 2.5;
 
   return (
     <>
@@ -60,10 +58,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           </p>
         </header>
 
-        <section
-          aria-labelledby="steps"
-          className={`mt-10 grid grid-cols-[minmax(0,1fr)] gap-10 sm:mt-14 ${wide ? '' : 'lg:grid-cols-[minmax(0,1fr)_minmax(0,22.5rem)] lg:gap-20'}`}
-        >
+        <section aria-labelledby="steps" className="mt-10 grid grid-cols-[minmax(0,1fr)] gap-10 sm:mt-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,22.5rem)] lg:gap-20">
           <div>
             <h2 id="steps" className="sr-only">
               The steps
@@ -75,15 +70,14 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
                     {index + 1}
                   </span>
                   <p className={`max-w-[34rem] ${LEAD} text-foreground`}>
-                    <span className="sr-only">{`Step ${index + 1}. `}</span>
                     {step}
                   </p>
                 </li>
               ))}
             </ol>
           </div>
-          <figure className={`m-0 w-full ${wide ? 'sm:pl-[4.5rem]' : 'max-w-[22.5rem] justify-self-center lg:justify-self-end'}`} style={wide ? { maxWidth: `calc(${size.width}px + 4.5rem)` } : undefined}>
-            <Image src={picture} alt={page.picture.alt} width={size.width} height={size.height} unoptimized className="h-auto w-full rounded-panel shadow-lift" />
+          <figure className="m-0 w-full max-w-[22.5rem] justify-self-center lg:justify-self-end">
+            <Image src={picture} alt={page.picture.alt} width={size.width} height={size.height} unoptimized loading="eager" fetchPriority="high" className="h-auto w-full rounded-panel shadow-lift" />
             <figcaption className="mt-3 text-xs text-muted-foreground">
               {`Builtiz's own screen, as a new account sees it.`}
               {page.captureNote ? ` ${page.captureNote}` : null}

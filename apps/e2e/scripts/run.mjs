@@ -132,7 +132,7 @@ const apiEnv = {
   // values are made up and never reach either network; nothing in the capture job presses their Connect.
   ...(process.env.E2E_CAPTURES === '1'
     ? { LINKEDIN_POSTING_CLIENT_ID: 'capture', LINKEDIN_POSTING_CLIENT_SECRET: 'capture', X_POSTING_CLIENT_ID: 'capture', X_POSTING_CLIENT_SECRET: 'capture' }
-    : {}),
+    : { LINKEDIN_POSTING_CLIENT_ID: null, LINKEDIN_POSTING_CLIENT_SECRET: null, X_POSTING_CLIENT_ID: null, X_POSTING_CLIENT_SECRET: null }),
 };
 let setupCode;
 await start('api', 'node', ['dist/main.js'], {
