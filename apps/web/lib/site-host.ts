@@ -136,7 +136,8 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
   }
 
   if (siteApiPaths(emailList).includes(pathname) || isBrandFile(pathname)) return { kind: 'next', noindex: false };
-  const shared = SHARED_ROUTES[first];
+  // Own names only: `constructor` or `__proto__` must read as no shared name, not as Object's own.
+  const shared = Object.hasOwn(SHARED_ROUTES, first) ? SHARED_ROUTES[first] : undefined;
   const theSites = shared !== undefined && !shared.includes(secondSegment(pathname));
   if (APP_ROUTE_SET.has(first) && appUrl && !theSites) return { kind: 'redirect', url: `${appUrl}${pathname}${search}` };
   return { kind: 'rewrite', path: pathname === '/' ? SITE_PREFIX : `${SITE_PREFIX}${pathname}`, search };

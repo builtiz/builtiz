@@ -4,7 +4,8 @@
  * copy, within the last 90 days (decided 2 Dec 2026). While none is shown, `/assistants` answers the site's
  * not-found and is in no link, footer or sitemap: built, hidden and unlinked.
  *
- * To show one: test its steps on the real assistant, set `state: 'shown'` and `lastTested` to that day, and build its
+ * To show one: test its steps on the real assistant, set `state: 'shown'` and `lastTested` to that day in UTC (the build
+ * counts days in UTC, and a day ahead of it hides the assistant until the next build), and build its
  * own page (`/assistants/{id}`, with the assistant connection slice) in the same pull request. The site is static, so a
  * test that lapses hides the assistant at the next build.
  */
