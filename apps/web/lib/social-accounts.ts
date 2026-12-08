@@ -473,21 +473,28 @@ export interface PostLineWords {
 
 type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt'>>;
 
+/** A month's name, in universal time: a plan counts posts by the UTC month. */
+const monthOf = (at: number) => new Date(at).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+
 /** How long after a send its result may still arrive at the network (the API's own wait, `LATE_SUCCESS_MINUTES`). */
 const LATE_MS = 15 * 60_000;
 
-/** True for a post on hold whose social account is connected again: its time passed while it waited, and it is scheduled again like a failed one. */
-export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount'>): boolean {
-  // Held for a plan (billing on) too: Builtiz holds it at its time, so its time has always passed.
-  return post.state === 'on_hold' && post.socialAccount?.state === 'connected';
+/**
+ * True for a post on hold whose social account is connected again: its time passed while it waited, and it is
+ * scheduled again like a failed one (Try again, and "Give them new times"). Never a post held for a plan: a new time
+ * does not help it, and on a plan with no X Schedule again is refused by the same plan, so it is moved to drafts.
+ */
+export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount' | 'problem'>): boolean {
+  return post.state === 'on_hold' && post.problem !== 'needs_plan' && post.socialAccount?.state === 'connected';
 }
 
 /**
  * Two kinds of waiting never look the same. A post on hold past its time waits for the person, who must pick a
  * new time: its badge says "Needs you". A post on hold for a reconnect says "On hold".
  */
-export function needsYou(post: Pick<Post, 'state' | 'socialAccount'> & Partial<Pick<Post, 'problem'>>): boolean {
-  return heldPastItsTime(post) || unclear(post);
+export function needsYou(post: Pick<Post, 'state' | 'socialAccount' | 'problem'>): boolean {
+  // Held for a plan: only the person can act (a plan, or moving it to drafts), whatever its account's state.
+  return heldPastItsTime(post) || unclear(post) || (post.state === 'on_hold' && post.problem === 'needs_plan');
 }
 
 /** A post whose answer was lost on a network that cannot be asked: only the person can say whether it is there. */
@@ -514,8 +521,14 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   if (post.state === 'on_hold') {
     if (!account) return { ...none, words: REMOVED_ACCOUNT_LINE };
     // Held at its time because the plan did not cover it (billing on: no X on the plan, or its X posts for the month
-    // used). Its time passed, so the person picks a new one; a reconnect never sends it.
-    if (post.problem === 'needs_plan' && account.state === 'connected') return { ...none, words: `Your plan did not cover this ${name} post at its time. Nothing was posted. Pick a time and schedule it again.` };
+    // used). A reconnect never sends it. The screen does not know the plan (it comes with Settings › Plan), so the line
+    // says what is true on every plan, names the month that was counted, and offers what always works: never Schedule
+    // again or Connect again (refused on a plan with no X), never "choose a plan" (wrong on a paid plan whose month is
+    // full). The API, which knows the plan, says more when an edit is refused (posts.controller.ts).
+    if (post.problem === 'needs_plan') {
+      const month = post.publishAt ? ` for ${monthOf(Date.parse(post.publishAt))} (in universal time)` : ' at its time';
+      return { ...none, words: `Your plan had no ${name} posts left${month}. Nothing was posted. Move it to drafts.` };
+    }
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };
     if (account.state === 'disconnected' || post.problem === 'disconnected') {
       return { ...none, words: `${shownName(account)} is disconnected. Nothing was posted.`, action: { label: 'Connect again', accountId: account.id } };
@@ -577,7 +590,7 @@ export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAcc
   if (post.state !== 'on_hold') return null;
   const account = post.socialAccount;
   if (!account) return 'Nothing was posted.';
-  if (post.problem === 'needs_plan' && account.state === 'connected') return 'Not covered by your plan';
+  if (post.problem === 'needs_plan') return 'Not covered by your plan';
   if (account.state === 'connected') return 'Its time passed. Nothing was posted.';
   if (account.state === 'disconnected' || post.problem === 'disconnected') return `${shownName(account)} is disconnected.`;
   return `${RULES[post.network].name} needs reconnecting.`;

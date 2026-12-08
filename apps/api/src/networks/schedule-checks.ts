@@ -1,4 +1,4 @@
-import { RULES, type ScheduleCheck } from '@builtiz/connectors';
+import { RULES, xLinks, type ScheduleCheck } from '@builtiz/connectors';
 import { posts, socialAccounts, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import { and, asc, eq, gte, isNotNull, ne, notInArray, sql } from 'drizzle-orm';
 import { lockPlan, offXCount, planPostsSince } from '../billing/plans.js';
@@ -27,9 +27,12 @@ export type CheckPlace = (
     /**
      * A change to a waiting post that adds nothing to the plan's counts (new words, or a new time in the same UTC
      * month): the plan's counts of posts do not refuse it (8 Dec 2026, question 3: a smaller plan bites at publish and
-     * for new posts). X's daily cap and its posts with links still do (new words may add a link).
+     * for new posts). X's daily cap still does, and its posts with links do only when the new words add a link the
+     * stored post lacked (`textBefore`).
      */
     keeps?: boolean;
+    /** With `keeps`: the post's words before the change. Left out: the words did not change (a new time). */
+    textBefore?: string;
   },
 ) => Promise<ScheduleCheck>;
 
@@ -40,7 +43,7 @@ export function placeChecker(networks: Networks): CheckPlace {
   return (tx, input) => checkWithPlan(networks, tx, input);
 }
 
-async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, publishAt, draftId, lock, earlier = [], postId, keeps = false }: Parameters<CheckPlace>[1]): Promise<ScheduleCheck> {
+async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, publishAt, draftId, lock, earlier = [], postId, keeps = false, textBefore }: Parameters<CheckPlace>[1]): Promise<ScheduleCheck> {
   {
     const connector = networks.connectors[place.network];
     // The person's plan, where billing counts this account (BILLING, billing/plans.ts). None: as before plans.
@@ -48,9 +51,12 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
     // The plan's lock comes before the account's own, so every count that writes takes them in one order.
     if (plan && lock) await lockPlan(tx, place.accountId);
     let planUses: { used: number; of: number } | undefined;
-    // A change that adds nothing to the plan's counts of posts (`keeps`) skips only those counts: X's daily cap and its
-    // posts with links are still asked, since new words may add a link. X's claim counts the post again at its time.
-    if (plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0 && !keeps) return { kind: 'left_out', problem: 'needs_plan', until: null };
+    // A change that adds nothing to the plan's counts of posts (`keeps`) skips those counts. X's daily cap is still
+    // asked, and its posts with links only when the new words add a link the stored post lacked: a post kept as it
+    // was, with the link it had, is not counted against itself. X's claim counts the post again at its time.
+    const addsLink = !keeps || (xLinks(text).length > 0 && xLinks(textBefore ?? text).length === 0);
+    // A plan with no X: a new X post, or new words that add a link, need a plan; never "posts with links used".
+    if (plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0 && addsLink) return { kind: 'left_out', problem: 'needs_plan', until: null };
     if (plan && place.network !== 'x' && !keeps) {
       const off = await offXCount(tx, plan, { accountId: place.accountId, socialAccountId: place.id, draftId, publishAt, earlier: earlier.filter((network) => network !== 'x').length, ...(postId ? { postId } : {}) });
       if (off?.kind === 'full') return { kind: 'left_out', problem: 'plan_used', until: off.until };
@@ -81,13 +87,15 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
         ? {
             plan: {
               postsPerMonth: keeps ? Number.MAX_SAFE_INTEGER : plan.limits.xPostsPerMonth,
-              linkPostsPerMonth: plan.limits.xLinkPostsPerMonth,
+              linkPostsPerMonth: addsLink ? plan.limits.xLinkPostsPerMonth : Number.MAX_SAFE_INTEGER,
               postsSince: (since: Date) => planPostsSince(tx, place.accountId, true, since, { draftId, socialAccountId: place.id, ...(postId ? { postId } : {}) }),
             },
           }
         : {}),
     });
     if (answer.kind === 'fits' && planUses) return { ...answer, planUses };
+    // A plan with no X never answers "posts with links used": X itself needs the plan.
+    if (answer.kind === 'left_out' && answer.problem === 'allowance_used' && plan && place.network === 'x' && plan.limits.xPostsPerMonth === 0) return { kind: 'left_out', problem: 'needs_plan', until: null };
     return answer;
   }
 }
@@ -104,6 +112,18 @@ export interface Refusal {
 /** The refusal as one sentence: what happened, what was done (or not), what to do. */
 export const refusalSentence = (refusal: Refusal, outcome: string): string => [refusal.reason, outcome, refusal.more].filter(Boolean).join(' ');
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * The month a plan's count is used up for, and the month it starts again, by name: counts follow the month in universal
+ * time, so "this month" could name the wrong one (a post months ahead, a person far from universal time). Null: no date.
+ */
+export function planMonths(until: Date | null | undefined): { used: string; next: string } | null {
+  if (!until) return null;
+  const used = new Date(until.getTime() - 1);
+  return { used: MONTHS[used.getUTCMonth()]!, next: MONTHS[until.getUTCMonth()]! };
+}
+
 /**
  * Why a network leaves an account out before Schedule, as the API says it: what happened, and what to do. `now`:
  * Post now, which chose no day, so the day count speaks of today.
@@ -112,7 +132,12 @@ export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleChe
   const name = RULES[network].name;
   // Settings › Plan comes with checkout (billing pull request 4); until then these name no place to choose a plan.
   if (check.problem === 'needs_plan') return { reason: `${name} needs a plan.`, more: 'Post it on your other networks.' };
-  if (check.problem === 'plan_used') return { reason: `Your plan's ${network === 'x' ? 'X posts' : 'posts'} for this month are used.`, more: 'Schedule it for next month.' };
+  if (check.problem === 'plan_used') {
+    const what = network === 'x' ? 'X posts' : 'posts';
+    const months = planMonths(check.until);
+    if (!months) return { reason: `Your plan's ${what} for this month are used.`, more: 'Schedule it for next month.' };
+    return { reason: `Your plan's ${what} for ${months.used} (in universal time) are used.`, more: `Schedule it for ${months.next} or later.` };
+  }
   if (check.problem === 'allowance_used') {
     // "an X", "a LinkedIn": the same words as the screen's button.
     const article = /^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a';
@@ -136,6 +161,8 @@ export async function overCount(
   postIds: readonly string[],
   /** The change adds nothing to the plan's counts (`CheckPlace`'s `keeps`): new words, or a new time in the same UTC month. */
   keeps = false,
+  /** With `keeps` and new words: each post's words before the change, by its id. */
+  textBefore?: ReadonlyMap<string, string>,
 ): Promise<Refusal | undefined> {
   if (!check) return undefined;
   for (const id of postIds) {
@@ -145,7 +172,8 @@ export async function overCount(
       .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(eq(posts.id, id));
     if (!row) continue;
-    const answer = await check(tx, { place: row.place, text: row.text, publishAt: row.publishAt, draftId: row.draftId, lock: true, postId: id, keeps });
+    const before = textBefore?.get(id);
+    const answer = await check(tx, { place: row.place, text: row.text, publishAt: row.publishAt, draftId: row.draftId, lock: true, postId: id, keeps, ...(before !== undefined ? { textBefore: before } : {}) });
     if (answer.kind === 'left_out') return leftOutReason(row.place.network, answer);
   }
   return undefined;

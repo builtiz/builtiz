@@ -17,7 +17,7 @@ import {
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, asc, eq, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import type { TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
@@ -312,7 +312,7 @@ export async function planRefusesConnect(
   const mine = async () => {
     if (networkAccountId === undefined) return undefined;
     const [row] = await tx
-      .select({ status: socialAccounts.status })
+      .select({ id: socialAccounts.id, status: socialAccounts.status })
       .from(socialAccounts)
       .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, networkAccountId)))
       .for('update');
@@ -321,6 +321,11 @@ export async function planRefusesConnect(
   // A reconnect keeps the account it had; what it may post is the plan's to say when it posts.
   const first = await mine();
   if (first && first.status !== 'disconnected') return undefined;
+  // A reconnect of a disconnected account then writes its posts on hold and its posts waiting to be checked
+  // (`saveConnection`): their rows are locked now, before the plan's lock, as Update post locks every live post of a
+  // draft and then takes the plan's. Taking them after would wait on an Update post that waits on this connect's plan
+  // lock (`lockPlan` holds the order).
+  if (first) await tx.select({ id: posts.id }).from(posts).where(and(eq(posts.socialAccountId, first.id), inArray(posts.status, ['on_hold', 'unconfirmed']))).orderBy(asc(posts.id)).for('update');
   if (network === 'x' && plan.limits.xPostsPerMonth === 0) return 'needs_plan';
   await lockPlan(tx, accountId);
   // Asked again under the plan's lock: the same account connected meanwhile (a second tab) is a reconnect now.
@@ -336,25 +341,39 @@ export async function planRefusesConnect(
 
 /**
  * The plan covers the person's X posts again (a plan chosen, a payment made; called by the billing job, pull request
- * 2): posts held for a plan whose time is still ahead are scheduled again, each with its job, on accounts that can
- * post. Held for a plan on an account that needs reconnecting or was disconnected, a post now waits for that
- * instead, so the reconnect schedules it. One whose time passed waits for the person, as after a reconnect. Each is
- * asked again when it is claimed, so a post past the new plan's count is held again then. Answers the posts
- * scheduled again.
+ * 2, and not called by anything until then): posts held for a plan whose time is still ahead are scheduled again,
+ * each with its job, on accounts that can post. Held for a plan, still ahead, on an account that needs reconnecting
+ * or was disconnected, a post now waits for that instead, so the reconnect schedules it. One whose time passed waits
+ * for the person, as after a reconnect, and keeps its plan reason. Each is asked again when it is claimed, so a post
+ * past the new plan's count is held again then. Answers the posts scheduled again.
+ *
+ * The social accounts' rows are read shared first, so a reconnect or a disconnect cannot change one between this
+ * read and the writes; then the posts' rows. The order a reconnect takes (`planRefusesConnect`): accounts, then posts.
  */
 export async function releasePlanHolds(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string): Promise<number> {
   return inTransaction(db, async ({ db: tx, executor }) => {
+    const ahead = sql`${posts.publishAt} > now()`;
+    const heldHere = and(eq(posts.accountId, accountId), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead);
+    const places = await tx
+      .select({ id: socialAccounts.id, status: socialAccounts.status, problem: socialAccounts.problem })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.accountId, accountId), sql`exists (select 1 from ${posts} where ${posts.socialAccountId} = ${socialAccounts.id} and ${heldHere})`))
+      .orderBy(asc(socialAccounts.id))
+      .for('share');
+    const placeOf = new Map(places.map((place) => [place.id, place]));
     const held = await tx
-      .select({ id: posts.id, socialAccountId: posts.socialAccountId, status: socialAccounts.status, problem: socialAccounts.problem })
+      .select({ id: posts.id, socialAccountId: posts.socialAccountId })
       .from(posts)
-      .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
-      .where(and(eq(posts.accountId, accountId), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan')))
-      .for('update', { of: posts });
+      .where(and(heldHere, isNotNull(posts.socialAccountId)))
+      .orderBy(asc(posts.id))
+      .for('update');
     let again = 0;
     for (const post of held) {
-      if (post.status !== 'connected') {
-        const waitsFor: Problem = post.status === 'disconnected' ? 'disconnected' : post.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
-        await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan')));
+      const place = placeOf.get(post.socialAccountId!);
+      if (!place) continue;
+      if (place.status !== 'connected') {
+        const waitsFor: Problem = place.status === 'disconnected' ? 'disconnected' : place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
+        await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead));
         continue;
       }
       const [back] = await tx

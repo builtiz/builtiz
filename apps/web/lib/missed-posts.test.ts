@@ -78,6 +78,8 @@ describe('which posts missed their time', () => {
 
   it('breaks a tie of times by the id, so the order is always the same', () => {
     expect(missedPosts([row('z', 60), row('m', 60), row('a', 60)]).map((post) => post.id)).toEqual(['a', 'm', 'z']);
+    // A post held for a plan is never among them: a new time does not help it ("Give them new times" leaves it out).
+    expect(missedPosts([row('a', 60), row('plan', 30, { network: 'x', socialAccount: { ...account, network: 'x' }, problem: 'needs_plan' })]).map((post) => post.id)).toEqual(['a']);
   });
 });
 

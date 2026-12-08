@@ -382,16 +382,16 @@ describe('what a post says about itself', () => {
     expect(postLine(post({ state: 'on_hold', socialAccount: null })).words).toBe("This post's social account was removed. Nothing was posted.");
   });
 
-  it('on hold for a plan (billing on): says the plan, offers no reconnect, and is a post past its time the person schedules again', () => {
-    const x = (state: 'connected' | 'needs_reconnecting') => post({ network: 'x', state: 'on_hold', problem: 'needs_plan', socialAccount: { id: 'sa-x', network: 'x', handle: 'maya', name: '', state } });
-    expect(postLine(x('connected'))).toEqual({ words: 'Your plan did not cover this X post at its time. Nothing was posted. Pick a time and schedule it again.', action: null, link: null });
-    // Its account needing a reconnect first: the reconnect comes first, with its button.
-    expect(postLine(x('needs_reconnecting'))).toEqual({ words: 'X needs reconnecting. Nothing was posted.', action: { label: 'Reconnect', accountId: 'sa-x' }, link: null });
-    expect(rowNote(x('connected'))).toBe('Not covered by your plan');
-    expect(rowNote(x('needs_reconnecting'))).toBe('X needs reconnecting.');
-    expect(heldPastItsTime(x('connected'))).toBe(true);
-    expect(needsYou(x('connected'))).toBe(true);
-    expect(heldPastItsTime(x('needs_reconnecting'))).toBe(false);
+  it('on hold for a plan (billing on): names the counted month, offers Move to drafts only, and is never a post past its time to schedule again', () => {
+    const x = (state: 'connected' | 'needs_reconnecting' | 'disconnected') => post({ network: 'x', state: 'on_hold', problem: 'needs_plan', publishAt: '2027-01-31T23:30:00.000Z', socialAccount: { id: 'sa-x', network: 'x', handle: 'maya', name: '', state } });
+    // Neither Connect again nor a reconnect sends it, and the screen does not know the plan: what is true on every plan.
+    for (const state of ['connected', 'needs_reconnecting', 'disconnected'] as const) {
+      expect(postLine(x(state))).toEqual({ words: 'Your plan had no X posts left for January (in universal time). Nothing was posted. Move it to drafts.', action: null, link: null });
+      expect(rowNote(x(state))).toBe('Not covered by your plan');
+      expect(needsYou(x(state))).toBe(true);
+      // No Try again and no "Give them new times": a new time does not help it.
+      expect(heldPastItsTime(x(state))).toBe(false);
+    }
   });
 
   it('on hold with its account connected again: it needs the person, who picks a new time in the same pane', () => {

@@ -40,6 +40,14 @@ export function leftOutSentence(
   return `${fact}${young} ${action}`;
 }
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** The month a plan's count is used up for, and the month it starts again, from the reset instant (a UTC month's start). */
+export function planMonths(resetAt: number): { used: string; next: string } | null {
+  if (!Number.isFinite(resetAt)) return null;
+  return { used: MONTHS[new Date(resetAt - 1).getUTCMonth()]!, next: MONTHS[new Date(resetAt).getUTCMonth()]! };
+}
+
 function said(
   network: SocialNetwork,
   leftOut: NonNullable<PlaceCheck['leftOut']>,
@@ -58,6 +66,10 @@ function said(
   if (leftOut.problem === 'plan_used') {
     const what = network === 'x' ? `${name} posts` : 'posts';
     if (until) return { fact: `Your plan has no ${what} left until ${until}, so this will not post on ${name}.`, action: 'Choose a later time.' };
+    // The month by name: counts follow the month in universal time, so "this month" could be the wrong one (a post
+    // months ahead, a person far from universal time).
+    const months = planMonths(resetAt);
+    if (months) return { fact: `Your plan's ${what} for ${months.used} (in universal time) are used, so this will not post on ${name}.`, action: `Schedule it for ${months.next} or later.` };
     return { fact: `Your plan's ${what} for this month are used, so this will not post on ${name}.`, action: 'Schedule it for next month.' };
   }
   if (leftOut.problem === 'allowance_used') {

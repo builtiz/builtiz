@@ -83,7 +83,10 @@ export async function startConnect(
   const connector = networks.connectors[network];
   if (!connector.signInAddress || !networks.offered.includes(network)) return { kind: 'not_offered' };
   // A new connect the plan refuses is said before the person leaves for the network's page (X on Free); the return
-  // asks again (`saveConnection`), so this is never the only check.
+  // asks again (`saveConnection`), so this is never the only check. Before the network's page Builtiz cannot know
+  // who will sign in, so a start without `socialAccountId` is a new account: at the plan's limit it is refused, even
+  // if the person meant to sign in again as an account already here. That account's own Reconnect button sends its
+  // `socialAccountId`, which is never refused here, and its return is a reconnect (`planRefusesConnect`).
   if (!input.socialAccountId && networks.billing) {
     const refused = await inTransaction(db, ({ db: tx }) => planRefusesConnect(tx, networks, accountId, network));
     if (refused) return { kind: 'refused', problem: refused };

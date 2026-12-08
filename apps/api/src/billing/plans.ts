@@ -1,7 +1,8 @@
 import { PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
 import { xLinks } from '@builtiz/connectors';
 import { posts, type Database, type Post, type TxDatabase } from '@builtiz/db';
-import { and, eq, gte, inArray, isNotNull, lt, ne, notInArray, or, isNull, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, lt, ne, not, notInArray, or, isNull, sql } from 'drizzle-orm';
+import { nothingCanStillPost } from '../late-success.js';
 
 /**
  * Plans and their limits in the engine (the billing slice, pull request 1; `docs/research/2026-12-08-billing`).
@@ -10,11 +11,18 @@ import { and, eq, gte, inArray, isNotNull, lt, ne, notInArray, or, isNull, sql }
  * `live`. Off, nothing here applies and every count is as it was before plans: no plan, no lock, no new refusal.
  * BILLING_ACCOUNTS: with `sandbox`, the only accounts plans apply to, comma-separated account ids; everyone else
  * keeps today's behaviour. Until the provider's subscriptions table exists (pull request 2), an id may carry its plan
- * (`<id>=builder`); without one it is on Free. `live` reads plans from subscriptions only, so until then every
- * account is on Free there, and an `=plan` is refused at start-up: an address can never grant a paid plan on live.
+ * (`<id>=builder`); without one it is on Free. `live` reads plans from subscriptions only, so it is refused at start-up
+ * until they exist (`SUBSCRIPTIONS_READY`), and an `=plan` is refused with it: an address can never grant a paid plan
+ * on live.
  */
 export const BILLING_MODES = ['off', 'sandbox', 'live'] as const;
 export type BillingMode = (typeof BILLING_MODES)[number];
+
+/**
+ * Whether plans can be read from the payment provider's subscriptions. False until billing pull request 2 adds them
+ * and flips this: `live` would otherwise put every paying person on Free.
+ */
+export const SUBSCRIPTIONS_READY = false;
 
 type Reader = Database | TxDatabase;
 
@@ -50,6 +58,7 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
     if (plan !== undefined && mode === 'live') throw new Error('BILLING_ACCOUNTS cannot name a plan with BILLING=live: plans come from the payment provider there.');
     listed.set(id, (plan as PlanName | undefined) ?? 'free');
   }
+  if (mode === 'live' && !SUBSCRIPTIONS_READY) throw new Error('BILLING=live needs the payment provider\'s subscriptions, which are not built yet. Use off or sandbox.');
   if (mode === 'sandbox') {
     return {
       mode,
@@ -64,8 +73,20 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
 
 /**
  * The account's plan lock: every count of the plan's posts that can write (Schedule, a change to waiting posts, the
- * claim of an X post) takes it, so two of them cannot both take the month's last post. Taken before any lock on one
- * social account (`schedule-checks.ts`), and by the claim after the post's own row: always in that order.
+ * claim of an X post, a connect) takes it, so two of them cannot both take the month's last post or account place.
+ *
+ * The order, so no two of them cross: a transaction locks, before the plan's lock, every row that another holder
+ * of the plan's lock could be waiting on; rows it writes after the plan's lock are either locked by it already, or
+ * new, or guarded by a draft's or social account's row it locked before. The per-account advisory lock of
+ * `schedule-checks.ts` comes after the plan's.
+ * - Schedule: the draft's row, the social accounts' rows (shared), the plan, the account's schedule check; then it
+ *   sets aside the draft's own failed or held posts and writes new ones, all guarded by the draft's row.
+ * - Update post, a new time, Undo, a move: the draft's row where it takes one, the post rows, then the plan.
+ * - The claim of an X post: the post's row, then the plan.
+ * - A reconnect of a disconnected account (`planRefusesConnect`): the social account's row, its posts on hold and to
+ *   check (the rows `saveConnection` writes), then the plan.
+ * A path that took the plan's lock and then waited for a row another path holds while waiting for the plan would
+ * deadlock: each crossing found has a test that forces it (`apps/api/test/billing.test.ts`).
  */
 export async function lockPlan(tx: TxDatabase, accountId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`plan:${accountId}`}))`);
@@ -80,8 +101,20 @@ const monthOf = (at: Date) => {
 /** The first instant of the UTC month after `at`: when a month's count starts again. */
 export const nextMonth = (at: Date): Date => monthOf(at).next;
 
-/** A post that is on its way or went (never canceled or failed), and not held because the plan did not cover it. */
-const counted = and(notInArray(posts.status, ['canceled', 'failed']), or(ne(posts.status, 'on_hold'), isNull(posts.problem), ne(posts.problem, 'needs_plan')));
+/**
+ * A failed post that may still turn out posted: a try armed within `LATE_SUCCESS_MINUTES` whose outcome is not one
+ * that sent nothing. The plan counts it, so a late success never takes a post past the month's count.
+ */
+const mayStillPost = and(eq(posts.status, 'failed'), not(nothingCanStillPost));
+
+/**
+ * A post that is on its way or went (never canceled, nor failed for good), and not held because the plan did not
+ * cover it.
+ */
+const counted = or(
+  and(notInArray(posts.status, ['canceled', 'failed']), or(ne(posts.status, 'on_hold'), isNull(posts.problem), ne(posts.problem, 'needs_plan'))),
+  mayStillPost,
+);
 
 /**
  * The post being checked: its own draft on its own social account (Schedule again replaces that post), and the
@@ -161,7 +194,7 @@ export function planHold(billing: Billing | undefined): ((tx: TxDatabase, post: 
           gte(posts.publishAt, start),
           lt(posts.publishAt, next),
           eq(posts.network, 'x'),
-          inArray(posts.status, ['posted', 'publishing', 'unconfirmed']),
+          or(inArray(posts.status, ['posted', 'publishing', 'unconfirmed']), mayStillPost),
           ne(posts.id, post.id),
         ),
       );

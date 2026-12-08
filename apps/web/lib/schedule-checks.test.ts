@@ -71,5 +71,8 @@ describe('the check before Schedule with a plan (billing on)', () => {
     expect(leftOutSentence('x', { problem: 'needs_plan', until: null }, '@maya')).toBe('X needs a plan, so this will not post there. Post it on your other networks.');
     expect(leftOutSentence('bluesky', { problem: 'plan_used', until: null }, '@maya')).toBe("Your plan's posts for this month are used, so this will not post on Bluesky. Schedule it for next month.");
     expect(leftOutSentence('x', { problem: 'plan_used', until: null }, '@maya')).toBe("Your plan's X posts for this month are used, so this will not post on X. Schedule it for next month.");
+    // A month further than the next reset, or no zone: the month by name, in universal time, never "this month".
+    expect(leftOutSentence('x', { problem: 'plan_used', until: '2027-03-01T00:00:00.000Z' }, '@maya')).toBe("Your plan's X posts for February (in universal time) are used, so this will not post on X. Schedule it for March or later.");
+    expect(leftOutSentence('bluesky', { problem: 'plan_used', until: '2027-01-01T00:00:00.000Z' }, '@maya', false, { zone: 'America/Los_Angeles', now: Date.parse('2026-08-10T12:00:00Z') })).toBe("Your plan's posts for December (in universal time) are used, so this will not post on Bluesky. Schedule it for January or later.");
   });
 });
