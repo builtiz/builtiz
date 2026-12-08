@@ -1,5 +1,6 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
+import { ArrowRight } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
@@ -12,8 +13,8 @@ import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { pageMetadata } from '@/lib/site-seo';
-import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
+import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 
@@ -91,7 +92,7 @@ export default function SiteHome() {
               </h2>
               <p className="mt-5 text-lead">
                 <Link href={NETWORKS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
-                  See all networks
+                  All networks
                 </Link>
               </p>
             </div>
@@ -101,11 +102,11 @@ export default function SiteHome() {
                 <li key={page.slug}>
                   <Link href={page.href} className="group flex min-h-14 items-center gap-4 py-4">
                     <NetworkIcon network={page.slug} className="size-5 shrink-0" />
-                    <span className="flex-1 text-step font-bold underline-offset-4 group-hover:underline">{page.name}</span>
-                    <span className="hidden text-body text-ink-secondary sm:block">{page.title}</span>
-                    <span aria-hidden="true" className="text-title text-ink-secondary">
-                      →
+                    <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                      <span className="text-step font-bold underline-offset-4 group-hover:underline">{page.name}</span>
+                      <span className="text-body text-ink-secondary">{page.title}</span>
                     </span>
+                    <ArrowRight aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
                   </Link>
                 </li>
               ))}

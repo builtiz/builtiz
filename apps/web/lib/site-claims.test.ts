@@ -50,7 +50,7 @@ describe('the hosted networks', () => {
     expect(liveNetworkNames()).toEqual(['Bluesky', 'Mastodon', 'LinkedIn', 'X']);
   });
 
-  it('give every network that is not hidden its line for the home page', () => {
+  it('give every network that is not hidden its line for its network page', () => {
     for (const network of NETWORKS.filter((n) => HOSTED_NETWORKS[n] !== 'hidden')) {
       expect(NETWORK_LINES[network], `add a line for "${network}" to NETWORK_LINES`).toBeTruthy();
     }

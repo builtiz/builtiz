@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { NetworkIcon } from '@/components/network-mark';
@@ -46,14 +47,14 @@ export default function NetworksPage() {
                 <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-card shadow-card">
                   <NetworkIcon network={page.slug} className="size-5" />
                 </span>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-step font-bold underline-offset-4 group-hover:underline">{page.name}</span>
-                  <span className="text-body text-ink-secondary">{page.counts}</span>
+                <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-6">
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="text-step font-bold underline-offset-4 group-hover:underline">{page.name}</span>
+                    <span className="text-body text-ink-secondary">{page.counts}</span>
+                  </span>
+                  <span className="mt-1 text-body font-semibold text-ink-secondary sm:mt-0 sm:shrink-0">{page.title}</span>
                 </span>
-                <span className="hidden shrink-0 text-body font-semibold text-ink-secondary sm:block">{page.title}</span>
-                <span aria-hidden="true" className="shrink-0 text-title text-ink-secondary">
-                  →
-                </span>
+                <ArrowRight aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
               </Link>
             </li>
           ))}
@@ -61,12 +62,10 @@ export default function NetworksPage() {
 
         {soon ? (
           <section aria-labelledby="next" className="mt-16 max-w-[48rem] sm:mt-20">
-            <dl>
-              <dt id="next" className="text-title font-semibold">
-                Which networks are next?
-              </dt>
-              <dd className={`mt-2 ${LEAD}`}>{soon}</dd>
-            </dl>
+            <h2 id="next" className="text-title font-semibold">
+              Which networks are next?
+            </h2>
+            <p className={`mt-2 ${LEAD}`}>{soon}</p>
           </section>
         ) : null}
       </article>

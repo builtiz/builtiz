@@ -106,23 +106,23 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           </div>
         </section>
 
-        {others.length > 0 ? (
-          <nav aria-labelledby="others" className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
-            <h2 id="others" className={H2}>
-              Other networks
-            </h2>
+        <nav aria-labelledby="others" className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
+          <h2 id="others" className={H2}>
+            {others.length > 0 ? 'Other networks' : 'Networks'}
+          </h2>
+          {others.length > 0 ? (
             <ul className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-3">
               {others.map((other) => (
                 <OtherNetwork key={other.slug} page={other} />
               ))}
             </ul>
-            <p className="mt-5 text-lead">
-              <Link href={NETWORKS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
-                See all networks
-              </Link>
-            </p>
-          </nav>
-        ) : null}
+          ) : null}
+          <p className="mt-5 text-lead">
+            <Link href={NETWORKS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+              All networks
+            </Link>
+          </p>
+        </nav>
       </article>
     </>
   );

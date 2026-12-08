@@ -23,7 +23,7 @@ describe('the home page structured data', () => {
 
   it('lists what Builtiz does in the home page\'s own words, and no network\'s line, which is on its own page', () => {
     const features = byType('SoftwareApplication').featureList as string[];
-    for (const line of features) expect(Object.values(PRODUCT_LINES)).toContain(line);
+    expect(features).toEqual([PRODUCT_LINES.counts, PRODUCT_LINES.ownWords, PRODUCT_LINES.time, PRODUCT_LINES.week, PRODUCT_LINES.once]);
     for (const line of features) expect(Object.values(NETWORK_LINES)).not.toContain(line);
   });
 

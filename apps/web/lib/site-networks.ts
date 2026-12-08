@@ -48,6 +48,13 @@ const DISCONNECT_IN_BUILTIZ = (name: string) =>
 
 const number = (value: number) => value.toLocaleString('en-US');
 
+/** Where LinkedIn folds a long post, from its rules: a page never says "about 0". */
+function linkedinFold(): number {
+  const fold = RULES.linkedin.preview?.fold;
+  if (!fold) throw new Error('LinkedIn has no fold in its rules: its page says where a post folds.');
+  return fold;
+}
+
 const bluesky = RULES.bluesky;
 const linkedin = RULES.linkedin;
 const mastodon = RULES.mastodon;
@@ -152,7 +159,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   linkedin: {
     slug: 'linkedin',
-    counts: `${number(linkedin.text.max)} characters, folded after about ${number(linkedin.preview?.fold ?? 0)}`,
+    counts: `${number(linkedin.text.max)} characters, folded after about ${number(linkedinFold())}`,
     steps: [
       OPEN_SOCIAL_ACCOUNTS('LinkedIn'),
       'LinkedIn\'s own sign-in page opens. Sign in if it asks, then press "Allow".',
@@ -162,7 +169,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     captureNote: "LinkedIn's own sign-in page opens next.",
     limits: [
       `A LinkedIn post holds ${number(linkedin.text.max)} characters. Builtiz counts every character, so a post it accepts is never refused for its length.`,
-      `LinkedIn shows about the first ${number(linkedin.preview?.fold ?? 0)} characters in the feed, then "…see more". Builtiz shows where your post folds before you schedule it.`,
+      `LinkedIn shows about the first ${number(linkedinFold())} characters in the feed, then "…see more". Builtiz shows where your post folds before you schedule it.`,
       'LinkedIn makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
     ],
     access: [
@@ -292,8 +299,7 @@ export function connectTitle(name: string, steps: number): string {
 export const NETWORKS_HREF = '/networks';
 
 /** The addresses of the network part of the site, the list first: what the sitemap and the search fields hold. */
-export function networkPaths(): { href: string }[] {
-  const pages = networkPages();
+export function networkPaths(pages: readonly { href: string }[] = networkPages()): { href: string }[] {
   return pages.length > 0 ? [{ href: NETWORKS_HREF }, ...pages] : [];
 }
 

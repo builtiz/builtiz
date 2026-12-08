@@ -35,8 +35,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
 };
 
 /**
- * One sentence per network on the home page, said only while the network is `live`. A network gets its line when it
- * stops being `hidden`; a test checks that none is shown without one.
+ * One sentence per network, said on its network page (lib/site-networks.ts; on the home page until 8 Dec 2026), only
+ * while the network is `live`. A network gets its line when it stops being `hidden`; a test checks none is without.
  */
 export const NETWORK_LINES: Partial<Record<Network, string>> = {
   bluesky: 'Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does.',

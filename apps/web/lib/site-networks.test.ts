@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 import captureList from './site-captures.json';
-import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER } from './site-claims';
+import { HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksSentence, SITE_NETWORK_ORDER } from './site-claims';
 import { checkedWords, connectTitle, NETWORK_PAGES, NETWORKS_HREF, networkPage, networkPages, networkPaths, type NetworkPage } from './site-networks';
 import { SITE_SEO } from './site-seo';
 
@@ -62,10 +62,17 @@ describe('the list of networks', () => {
     expect(NETWORKS_HREF).toBe('/networks');
     expect(networkPaths().map((one) => one.href)).toEqual(['/networks', ...networkPages().map((page) => page.href)]);
     expect(SITE_SEO).toHaveProperty(['/networks']);
+    // Typed in the search fields, which import nothing: held to the live networks here.
+    expect(SITE_SEO['/networks'].description).toContain(networksSentence(liveNetworkNames()));
+  });
+
+  it('has no address at all while there is no network page, so nothing links to a missing page', () => {
+    expect(networkPaths([])).toEqual([]);
   });
 
   it('gives each row what Builtiz counts there, with the registry\'s number', () => {
     for (const page of networkPages()) expect(page.counts, page.slug).toContain(RULES[page.slug].text.max.toLocaleString('en-US'));
+    expect(networkPage('linkedin')!.counts).toContain(`about ${RULES.linkedin.preview?.fold}`);
   });
 });
 
