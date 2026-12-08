@@ -33,7 +33,7 @@ export function onThisMachine(url: string): boolean {
   }
 }
 
-const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
+const DEV_NAMES = ['BLUESKY_DEV_URL', 'LINKEDIN_DEV_URL', 'X_DEV_URL', 'MASTODON_DEV_URL', 'THREADS_DEV_URL', 'TELEGRAM_DEV_URL', 'ADDRESS_NETWORK_DEMO_URL'] as const;
 
 /**
  * `createNetworks` for the API and the worker. The made-up address network lives with the test stand-ins, so it is
@@ -69,6 +69,8 @@ export function createNetworks(env: Record<string, string | undefined> = process
       ...threads,
       ...(dev.THREADS_DEV_URL ? { authUrl: dev.THREADS_DEV_URL, apiUrl: dev.THREADS_DEV_URL, publishAfterMs: Number(value('THREADS_DEV_PUBLISH_AFTER_MS') || 0) } : {}),
     },
+    // Each person brings their own bot, so Telegram needs no app values of Builtiz's.
+    telegram: dev.TELEGRAM_DEV_URL ? { apiUrl: dev.TELEGRAM_DEV_URL } : {},
   });
   if (dev.ADDRESS_NETWORK_DEMO_URL) {
     if (!addressNetwork) throw new Error('ADDRESS_NETWORK_DEMO_URL is set, but the address network was not loaded. Start with loadNetworks().');
@@ -81,6 +83,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
     x: Boolean(x.clientId && x.clientSecret),
     mastodon: true,
     threads: Boolean(threads.appId && threads.appSecret),
+    telegram: true,
   };
   // A network whose connector is not built yet is never offered, whatever the environment holds.
   const offered = NETWORKS.filter((network) => configured[network] && !all[network].notBuilt);

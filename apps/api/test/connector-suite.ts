@@ -357,8 +357,9 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       const id = await newPost(account);
       harness.next('takedown');
       expect(await publishPost(deps, id)).toBe('on_hold');
-      // LinkedIn answers one refusal for both (403): signing in again is the way out either way.
-      const problem = harness.network === 'linkedin' ? 'needs_reconnecting' : 'account_cannot_post';
+      // LinkedIn and Telegram answer one refusal for both (403; on Telegram, the bot removed from the channel):
+      // signing in again is the way out either way.
+      const problem = harness.network === 'linkedin' || harness.network === 'telegram' ? 'needs_reconnecting' : 'account_cannot_post';
       expect(await row(id)).toMatchObject({ status: 'on_hold', problem });
       expect(await social(account.id)).toMatchObject({ status: 'needs_reconnecting', problem });
     });

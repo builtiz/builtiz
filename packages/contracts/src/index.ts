@@ -140,7 +140,7 @@ export interface Post {
 }
 
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
-export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads'] as const;
+export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export type PostNetwork = SocialNetwork | 'test';
 
@@ -223,8 +223,34 @@ export const CONNECT_PROBLEMS = [
   'other_account',
   'address_shape',
   'address_not_found',
+  'bot_token_refused',
+  'chat_shape',
+  'chat_not_found',
+  'bot_cannot_post',
+  'bot_in_use',
 ] as const;
 export type ConnectProblem = (typeof CONNECT_PROBLEMS)[number];
+
+/** A Telegram channel or group a bot was added to: its id, its name, its @name when public. */
+export interface TelegramChat {
+  id: string;
+  title: string;
+  username: string | null;
+  kind: 'channel' | 'group';
+}
+
+/** The answer to listing the chats a Telegram bot was added to in the last 24 hours, newest first. */
+export interface TelegramChats {
+  chats: TelegramChat[];
+}
+
+export function isTelegramChats(value: unknown): value is TelegramChats {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.chats) &&
+    value.chats.every((chat) => isRecord(chat) && isText(chat.id) && isText(chat.title) && (chat.username === null || isText(chat.username)) && (chat.kind === 'channel' || chat.kind === 'group'))
+  );
+}
 
 /** The answer to starting a connect on a network's own sign-in page: where to send the person. */
 export interface ConnectStart {

@@ -113,7 +113,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Preview a post on every network',
       description:
-        'Counts a post the way Bluesky, LinkedIn, Mastodon, X and Threads count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. It needs no sign-in and saves nothing.',
+        'Counts a post the way Bluesky, LinkedIn, Mastodon, X, Threads and Telegram count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. It needs no sign-in and saves nothing.',
       inputSchema: z.object({
         text: z.string().max(100_000).describe('The words of the post.'),
         mastodonLimit: z.number().int().min(1).max(100_000).optional().describe('The limit of one Mastodon address, from find_mastodon_limit. Mastodon\'s usual limit is 500.'),

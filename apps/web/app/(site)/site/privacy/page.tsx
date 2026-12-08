@@ -9,7 +9,7 @@ import { pageMetadata } from '@/lib/site-seo';
  * Google, X, LinkedIn, Paddle, GDPR Article 13 and the other privacy laws on the study's list (the 25 Nov decision: no
  * personal name). Every sentence says what Builtiz does today: a network's block shows while it is live on the hosted
  * copy (lib/site-claims.ts), or built and connectable there before the landing page opens it (`BUILT_NOT_OPEN`,
- * lib/site-demo.ts: Mastodon from #45 until it went live on 28 Nov 2026, X from #46 until 29 Nov; Threads from #44), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
+ * lib/site-demo.ts: Mastodon from #45 until it went live on 28 Nov 2026, X from #46 until 29 Nov; Threads from #44; Telegram from #92), so the page covers an account before anyone can connect it. Paddle's lines (the reseller that handles payment details as its own controller, and
  * the billing records it keeps by law) join it in the pull request that turns `FEATURES.billing` on. Its text is read by the copy
  * check with the legal key, where the names of the services Builtiz runs on are allowed.
  */
@@ -23,6 +23,7 @@ export default function PrivacyPage() {
   const mastodon = HOSTED_NETWORKS.mastodon === 'live' || BUILT_NOT_OPEN.has('mastodon');
   const x = HOSTED_NETWORKS.x === 'live' || BUILT_NOT_OPEN.has('x');
   const threads = HOSTED_NETWORKS.threads === 'live' || BUILT_NOT_OPEN.has('threads');
+  const telegram = HOSTED_NETWORKS.telegram === 'live' || BUILT_NOT_OPEN.has('telegram');
   const mail = <A href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</A>;
   const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
 
@@ -78,7 +79,7 @@ export default function PrivacyPage() {
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
 
-          {bluesky || linkedin || mastodon || x || threads ? (
+          {bluesky || linkedin || mastodon || x || threads || telegram ? (
             <>
               <H3>The networks you connect</H3>
               <List>
@@ -115,6 +116,14 @@ export default function PrivacyPage() {
                     Threads: your Threads username, name, picture and account ID. Also the sign-in Threads gives Builtiz when you allow it there, and
                     the day that sign-in ends. That sign-in lets Builtiz read those details, read your posts and post as you, and nothing more.
                     Builtiz reads only your newest posts, to check that a post it sent arrived.
+                  </li>
+                ) : null}
+                {telegram ? (
+                  <li>
+                    Telegram: your bot's token, and the name, @name and ID of the channel or group your bot posts to. Builtiz has no sign-in of
+                    your own Telegram account. The token lets Builtiz post as your bot, only where you made it an admin or a member. Builtiz
+                    uses it only to check the bot and post. When you ask Builtiz to find your channels, it reads your bot's newest updates once.
+                    It keeps only the channels and groups your bot was added to, and drops everything else.
                   </li>
                 ) : null}
                 <li>For each post: its link on the network, and whether it was posted.</li>
@@ -410,7 +419,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-05"
+      effective="2026-12-08"
       summary={{
         title: 'In short',
         body: (

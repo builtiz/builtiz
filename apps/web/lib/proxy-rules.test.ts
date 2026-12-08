@@ -80,6 +80,9 @@ describe('what the proxy passes on', () => {
   it('passes on the social accounts calls by name, and nothing else under social accounts', () => {
     expect(planCall(call('GET', 'social-accounts'))).toEqual({ kind: 'forward', path: '/api/social-accounts', hasBody: false, search: 'none' });
     expect(planCall(call('POST', 'social-accounts/bluesky'))).toEqual({ kind: 'forward', path: '/api/social-accounts/bluesky', hasBody: true, search: 'none' });
+    expect(planCall(call('POST', 'social-accounts/telegram'))).toEqual({ kind: 'forward', path: '/api/social-accounts/telegram', hasBody: true, search: 'none' });
+    // Telegram's form lists the chats its bot was added to; no other network has this address.
+    expect(planCall(call('POST', 'social-accounts/telegram/chats'))).toEqual({ kind: 'forward', path: '/api/social-accounts/telegram/chats', hasBody: true, search: 'none' });
     expect(planCall(call('DELETE', `social-accounts/${ID}`))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}`, hasBody: false, search: 'none' });
     expect(planCall(call('POST', `social-accounts/${ID}/test-network-posts`))).toEqual({ kind: 'forward', path: `/api/social-accounts/${ID}/test-network-posts`, hasBody: true, search: 'none' });
     for (const [method, path] of [
@@ -88,6 +91,9 @@ describe('what the proxy passes on', () => {
       ['GET', 'social-accounts/bluesky'],
       ['DELETE', 'social-accounts/bluesky'],
       ['POST', 'social-accounts/bluesky/more'],
+      ['GET', 'social-accounts/telegram/chats'],
+      ['POST', 'social-accounts/bluesky/chats'],
+      ['POST', 'social-accounts/telegram/more'],
       ['POST', 'social-accounts/x'],
       ['POST', 'social-accounts/..'],
       ['GET', `social-accounts/${ID}`],

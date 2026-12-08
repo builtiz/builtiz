@@ -1,0 +1,275 @@
+import { randomUUID } from 'node:crypto';
+import {
+  ConnectRefused,
+  HttpFailure,
+  SignInEnded,
+  type BaseContext,
+  type CallContext,
+  type Connector,
+  type FoundChat,
+  type HttpAnswer,
+  type NetworkAccount,
+  type Outcome,
+  type Secrets,
+} from '../contract.js';
+import { overLimit } from '../rules.js';
+import { TELEGRAM_RULES } from './rules.js';
+
+/**
+ * Telegram, through the person's own bot (read 8 Dec 2026 from the Bot API reference, version 10.5). Every call
+ * carries the bot's token in its address (`https://api.telegram.org/bot<token>/METHOD`), so no address is ever put
+ * in a `detail`, an error or a log line, and every text that leaves this file is passed through `hide` first.
+ */
+export interface TelegramConfig {
+  /** Where the Bot API answers. A stand-in's address in tests and demos. */
+  apiUrl: string;
+}
+
+export const TELEGRAM_DEFAULTS: TelegramConfig = { apiUrl: 'https://api.telegram.org' };
+
+const CALL_TIMEOUT_MS = 10_000;
+const SEND_TIMEOUT_MS = 20_000;
+/** A bot token as BotFather makes them: the bot's number, a colon, then letters. */
+const TOKEN = /^\d{3,15}:[A-Za-z0-9_-]{30,64}$/;
+/** A public channel's or group's username, as Telegram allows them. */
+const USERNAME = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
+/** A chat's id: a channel's and a supergroup's start with -100. */
+const CHAT_ID = /^-?\d{1,20}$/;
+
+type ApiBody = { ok?: unknown; result?: unknown; error_code?: unknown; description?: unknown; parameters?: { retry_after?: unknown; migrate_to_chat_id?: unknown } };
+
+function read(answer: HttpAnswer): ApiBody {
+  try {
+    const value: unknown = JSON.parse(answer.body.toString('utf8'));
+    return typeof value === 'object' && value !== null ? (value as ApiBody) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Takes anything shaped like a bot token out of a text, so no detail, error or log line can carry one. */
+export function hide(text: string): string {
+  return text.replace(/\d{3,15}:[A-Za-z0-9_-]{20,}/g, '[token]').replace(/\/bot[^/\s]*/g, '/bot[token]');
+}
+
+/** Telegram's own words for an answer, on one line, for the log and support. Never the address, so never the token. */
+function detail(answer: HttpAnswer): string {
+  const body = read(answer);
+  const plain = (value: unknown, max: number) => hide(String(value)).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').slice(0, max);
+  return `answered ${answer.status}${body.description !== undefined ? `: ${plain(body.description, 200)}` : ''}`;
+}
+
+const description = (answer: HttpAnswer) => String(read(answer).description ?? '').toLowerCase();
+
+/** When Telegram asked us to come back: its `retry_after`, at least a minute and at most a day away. */
+function retryAt(answer: HttpAnswer, now: Date): Date {
+  const after = Number(read(answer).parameters?.retry_after);
+  const ms = Number.isFinite(after) && after > 0 ? after * 1000 : 60_000;
+  return new Date(now.getTime() + Math.min(Math.max(ms, 60_000), 86_400_000));
+}
+
+/** The address of a post, where Telegram gives one: a public chat by its username, a channel or supergroup by its id. */
+export function postAddress(account: Pick<NetworkAccount, 'networkAccountId' | 'handle'>, messageId: number): string {
+  // A public chat's handle is its @name without the @; a private one has none.
+  if (USERNAME.test(account.handle)) return `https://t.me/${account.handle}/${messageId}`;
+  const id = account.networkAccountId;
+  if (id.startsWith('-100')) return `https://t.me/c/${id.slice(4)}/${messageId}`;
+  // A small group has no address for its messages: the post links to nothing.
+  return '';
+}
+
+/**
+ * What each answer to a sendMessage means. Telegram documents `ok`, `error_code` ("subject to change") and
+ * `retry_after`, not its words; the words are read only where the code alone cannot tell.
+ */
+export function classifyTelegramSend(answer: HttpAnswer, account: Pick<NetworkAccount, 'networkAccountId' | 'handle'>, now: Date): Outcome {
+  const body = read(answer);
+  const text = detail(answer);
+  if (answer.status === 200) {
+    const result = body.result as { message_id?: unknown } | undefined;
+    if (body.ok === true && typeof result?.message_id === 'number' && Number.isSafeInteger(result.message_id)) {
+      return { kind: 'posted', externalId: `${account.networkAccountId}:${result.message_id}`, url: postAddress(account, result.message_id) };
+    }
+    // A 200 that is not a sent message (a proxy's page, a cut body): it may have posted.
+    return { kind: 'unknown', detail: `${text}, not a sent message` };
+  }
+  if (answer.status === 429) return { kind: 'limited', retryAt: retryAt(answer, now), detail: text };
+  // Something between us and Telegram may have passed the request on: it may have posted.
+  if (answer.status >= 500 || answer.status === 408 || answer.status === 409 || answer.status === 425 || body.ok !== false) return { kind: 'unknown', detail: text };
+  // 401: the token was replaced in BotFather or the bot deleted, or something between us said so. Nothing was
+  // posted; the engine checks the token once (`refresh`, getMe) and either sends again or asks for a reconnect.
+  if (answer.status === 401) return { kind: 'auth', expired: true, problem: 'needs_reconnecting', detail: text };
+  // 404: no bot has a token of this shape.
+  if (answer.status === 404) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
+  // 403: the bot was removed from the channel, or may no longer post there. The person adds it again and reconnects.
+  if (answer.status === 403) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
+  const words = description(answer);
+  // The group became a supergroup with a new id, or the chat is gone: nothing was posted, and the person connects it again.
+  if (body.parameters?.migrate_to_chat_id !== undefined || words.includes('chat not found') || words.includes('not enough rights') || words.includes('have no rights') || words.includes('administrator rights')) {
+    return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
+  }
+  if (words.includes('too long')) return { kind: 'rejected', problem: 'too_long', detail: text };
+  return { kind: 'rejected', problem: 'refused', detail: text };
+}
+
+export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): Connector {
+  const method = (token: string, name: string) => `${config.apiUrl}/bot${token}/${name}`;
+
+  /** One call to the Bot API. Throws `HttpFailure` with the token taken out of its words. */
+  async function call(ctx: BaseContext, token: string, name: string, json: unknown, timeoutMs = CALL_TIMEOUT_MS, signal?: AbortSignal): Promise<HttpAnswer> {
+    try {
+      return await ctx.http.request({ method: 'POST', url: method(token, name), json, timeoutMs, maxBytes: 200_000, ...(signal ? { signal } : {}) });
+    } catch (error) {
+      if (error instanceof HttpFailure) throw new HttpFailure(error.sent, hide(error.message));
+      throw new Error(hide(error instanceof Error ? error.message : String(error)));
+    }
+  }
+
+  async function result<T>(ctx: BaseContext, token: string, name: string, json: unknown): Promise<{ answer: HttpAnswer; value: T | undefined }> {
+    const answer = await call(ctx, token, name, json);
+    const body = read(answer);
+    return { answer, value: answer.status === 200 && body.ok === true ? (body.result as T) : undefined };
+  }
+
+  return {
+    network: 'telegram',
+    rules: TELEGRAM_RULES,
+    // Telegram takes no key of ours; this one only names the post in Builtiz's own records.
+    newPostKey: () => randomUUID(),
+
+    /**
+     * `password` is the bot's token; `handle` the channel or group: `@name` for a public one, or its id. Checks that
+     * the token is a bot's, that the chat exists, and that the bot may post there.
+     */
+    async connect(input, ctx) {
+      const token = input.password.trim();
+      if (!TOKEN.test(token)) throw new ConnectRefused('bot_token_refused', 'not the shape of a bot token');
+      const typed = input.handle.trim().replace(/^https:\/\/t\.me\//i, '').replace(/^@/, '');
+      if (!USERNAME.test(typed) && !CHAT_ID.test(typed)) throw new ConnectRefused('chat_shape', 'not a username or a chat id');
+      const chatRef = CHAT_ID.test(typed) ? typed : `@${typed}`;
+      try {
+        const me = await result<{ id?: unknown; is_bot?: unknown }>(ctx, token, 'getMe', {});
+        if (me.answer.status === 401 || me.answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(me.answer));
+        if (me.answer.status === 429) throw new ConnectRefused('limited', detail(me.answer));
+        if (!me.value || typeof me.value.id !== 'number' || me.value.is_bot !== true) throw new ConnectRefused('network_unreachable', detail(me.answer));
+        const botId = me.value.id;
+
+        const chat = await result<{ id?: unknown; type?: unknown; title?: unknown; username?: unknown }>(ctx, token, 'getChat', { chat_id: chatRef });
+        if (chat.answer.status === 429) throw new ConnectRefused('limited', detail(chat.answer));
+        if (chat.answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(chat.answer));
+        if (!chat.value || typeof chat.value.id !== 'number') throw new ConnectRefused('chat_not_found', detail(chat.answer));
+        const type = String(chat.value.type);
+        if (type !== 'channel' && type !== 'supergroup' && type !== 'group') throw new ConnectRefused('chat_not_found', `a ${type} chat`);
+
+        const member = await result<{ status?: unknown; can_post_messages?: unknown; can_send_messages?: unknown }>(ctx, token, 'getChatMember', { chat_id: chat.value.id, user_id: botId });
+        if (member.answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(member.answer));
+        const status = String(member.value?.status ?? '');
+        const mayPost =
+          type === 'channel'
+            ? status === 'administrator' && member.value?.can_post_messages === true
+            : status === 'administrator' || status === 'creator' || status === 'member' || (status === 'restricted' && member.value?.can_send_messages === true);
+        if (!mayPost) throw new ConnectRefused('bot_cannot_post', `the bot is ${status || 'not a member'}`);
+
+        const username = typeof chat.value.username === 'string' && USERNAME.test(chat.value.username) ? chat.value.username : '';
+        const title = typeof chat.value.title === 'string' ? Array.from(chat.value.title.trim()).slice(0, 100).join('') : '';
+        const account: NetworkAccount = {
+          networkAccountId: String(chat.value.id),
+          // A public chat by its @name, kept without the @ as every network's handle is; a private one has no @name
+          // and is named by its title, as LinkedIn's accounts are by their name.
+          handle: username,
+          name: title || String(chat.value.id),
+          serverUrl: config.apiUrl,
+        };
+        return { account, secrets: { botToken: token }, signInEndsAt: null };
+      } catch (error) {
+        if (error instanceof HttpFailure) throw new ConnectRefused('network_unreachable', error.message);
+        throw error;
+      }
+    },
+
+    /**
+     * The channels and groups the bot was made a member or admin of in the last 24 hours, newest first, read from its
+     * own updates without an offset, so nothing is taken from anyone else reading them. Updates of any other kind
+     * (a person's chat with the bot) are read and dropped, never kept.
+     */
+    async findChats(secret, ctx): Promise<FoundChat[]> {
+      const token = secret.trim();
+      if (!TOKEN.test(token)) throw new ConnectRefused('bot_token_refused', 'not the shape of a bot token');
+      let answer: HttpAnswer;
+      try {
+        answer = await call(ctx, token, 'getUpdates', { limit: 100, timeout: 0 });
+      } catch (error) {
+        if (error instanceof HttpFailure) throw new ConnectRefused('network_unreachable', error.message);
+        throw error;
+      }
+      if (answer.status === 401 || answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(answer));
+      // 409: a webhook is set, so getUpdates is refused ("mutually exclusive").
+      if (answer.status === 409) throw new ConnectRefused('bot_in_use', detail(answer));
+      if (answer.status === 429) throw new ConnectRefused('limited', detail(answer));
+      const body = read(answer);
+      if (answer.status !== 200 || body.ok !== true || !Array.isArray(body.result)) throw new ConnectRefused('network_unreachable', detail(answer));
+      const chats = new Map<string, FoundChat | null>();
+      for (const update of body.result as Array<{ my_chat_member?: { chat?: Record<string, unknown>; new_chat_member?: { status?: unknown } } }>) {
+        const change = update.my_chat_member;
+        const chat = change?.chat;
+        if (!chat || typeof chat.id !== 'number') continue;
+        const type = String(chat.type);
+        if (type !== 'channel' && type !== 'supergroup' && type !== 'group') continue;
+        const id = String(chat.id);
+        chats.delete(id);
+        const status = String(change.new_chat_member?.status ?? '');
+        // The last change wins: a bot added and then removed is not listed.
+        if (status !== 'administrator' && status !== 'member') {
+          chats.set(id, null);
+          continue;
+        }
+        const title = typeof chat.title === 'string' ? Array.from(chat.title.trim()).slice(0, 100).join('') : '';
+        const username = typeof chat.username === 'string' && USERNAME.test(chat.username) ? chat.username : null;
+        chats.set(id, { id, title: title || id, username, kind: type === 'channel' ? 'channel' : 'group' });
+      }
+      return [...chats.values()].filter((chat): chat is FoundChat => chat !== null).reverse();
+    },
+
+    // A bot token never ends on its own.
+    needsRefresh: () => false,
+
+    /** Checks the token still works (after a refused send). A 401 or 404 means it was replaced or the bot deleted. */
+    async refresh(_account, secrets, ctx) {
+      const answer = await call(ctx, secrets.botToken ?? '', 'getMe', {});
+      if (answer.status === 401 || answer.status === 404) throw new SignInEnded('needs_reconnecting', detail(answer));
+      if (answer.status !== 200 || read(answer).ok !== true) throw new Error(`check ${detail(answer)}`);
+      return { botToken: secrets.botToken ?? '' };
+    },
+
+    // Builtiz cannot end a bot's token: the person replaces it in BotFather. Disconnect deletes it on our side.
+    signOut: async () => undefined,
+
+    async prepare(_ctx, content) {
+      if (overLimit('telegram', content.text) > 0) return { kind: 'rejected', problem: 'too_long', detail: 'over the length Telegram takes' };
+      if (content.text.trim() === '') return { kind: 'rejected', problem: 'refused', detail: 'no words' };
+      return { prepared: { text: content.text } };
+    },
+
+    async publish(ctx: CallContext, prepared, _postKey, signal): Promise<Outcome> {
+      let answer: HttpAnswer;
+      try {
+        // Plain text: no `parse_mode`, so nothing needs escaping, and Telegram makes links and the preview itself.
+        answer = await call(ctx, ctx.secrets.botToken ?? '', 'sendMessage', { chat_id: ctx.account.networkAccountId, text: prepared.text }, SEND_TIMEOUT_MS, signal);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
+      }
+      return classifyTelegramSend(answer, ctx.account, ctx.now());
+    },
+
+    /** Used by the live check only. `keyOrId` is the post's id as Builtiz keeps it: `<chat>:<message>`. */
+    async deletePost(ctx, keyOrId) {
+      const messageId = Number(keyOrId.split(':').pop());
+      const answer = await call(ctx, ctx.secrets.botToken ?? '', 'deleteMessage', { chat_id: ctx.account.networkAccountId, message_id: messageId });
+      if (answer.status !== 200 || read(answer).ok !== true) throw new Error(`delete ${detail(answer)}`);
+    },
+
+    // No method reads a channel's posts or a post by its id: only the person can say.
+    findPost: async () => 'cannot_check',
+  };
+}

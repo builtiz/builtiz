@@ -85,7 +85,7 @@ describe('which networks are offered', () => {
   });
 
   it('offers the made-up address network in Mastodon\'s place only for a local demo, and never in production', () => {
-    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector).offered).toEqual(['bluesky', 'mastodon']);
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector).offered).toEqual(['bluesky', 'mastodon', 'telegram']);
     expect(() => createNetworks({ ADDRESS_NETWORK_DEMO_URL: stand.url, NODE_ENV: 'production' })).toThrow(/tests and local demos/);
     expect(() => createNetworks({ X_DEV_URL: 'https://example.com' })).toThrow(/on this machine/);
   });

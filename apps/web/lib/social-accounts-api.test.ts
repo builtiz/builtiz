@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, disconnectSocialAccount, listSocialAccounts, moveTestNetworkPosts, refusalOf, SocialAccountsProblem, undoTestNetworkPostsMove } from './social-accounts-api';
+import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, connectTelegram, disconnectSocialAccount, findTelegramChats, listSocialAccounts, moveTestNetworkPosts, refusalOf, SocialAccountsProblem, undoTestNetworkPostsMove } from './social-accounts-api';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const account = { id: ID, network: 'bluesky', handle: 'demo.bsky.social', name: 'Demo', avatarUrl: null, state: 'connected', problem: null, signInEndsAt: null, textMax: null,
@@ -77,6 +77,48 @@ describe('Connect', () => {
     await expect(connectBluesky({ handle: 'demo', appPassword: 'abcd-efgh-ijkl-mnop' }, 'acc-1')).rejects.toMatchObject({ problem: 'other' });
     answerWith(json(503, { message: 'Social accounts are not turned on.' }));
     await expect(connectBluesky({ handle: 'demo', appPassword: 'abcd-efgh-ijkl-mnop' }, 'acc-1')).rejects.toMatchObject({ problem: 'turned_off' });
+  });
+});
+
+describe('Telegram', () => {
+  const TOKEN = '7000000001:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0';
+
+  it('connects with the chat and the bot token, or reconnects by the account, once, for the account it is meant for', async () => {
+    const connected = () => json(200, { account: { ...account, network: 'telegram', handle: 'my_channel' }, scheduledAgain: 0, nextAt: null, stillOnHold: 0 });
+    const fetched = answerWith(connected());
+    await connectTelegram({ botToken: TOKEN, handle: '@my_channel' }, 'acc-1');
+    const [address, init] = fetched.mock.calls[0]!;
+    expect(address).toBe('/api/social-accounts/telegram');
+    expect(JSON.parse(String(init.body))).toEqual({ botToken: TOKEN, handle: '@my_channel' });
+    expect(init.headers).toMatchObject({ 'x-builtiz-client': 'web', 'x-builtiz-account': 'acc-1' });
+    const again = answerWith(connected());
+    await connectTelegram({ botToken: TOKEN, socialAccountId: ID }, 'acc-1');
+    expect(JSON.parse(String(again.mock.calls[0]![1].body))).toEqual({ botToken: TOKEN, socialAccountId: ID });
+  });
+
+  it('answers the problem the API named, never the token, and "not known" when nothing answered', async () => {
+    answerWith(json(400, { message: 'Words.', problem: 'bot_cannot_post' }));
+    const refused = await connectTelegram({ botToken: TOKEN, handle: '@my_channel' }, 'acc-1').catch((problem: unknown) => problem);
+    expect((refused as ConnectRefused).problem).toBe('bot_cannot_post');
+    expect(JSON.stringify(refused) + String(refused)).not.toContain(TOKEN);
+    answerWith(new Error('offline'));
+    await expect(connectTelegram({ botToken: TOKEN, handle: '@my_channel' }, 'acc-1')).rejects.toMatchObject({ problem: 'not_known' });
+  });
+
+  it('finds the chats the bot was added to, and reads each refusal', async () => {
+    const chats = [{ id: '-1001', title: 'News', username: 'news_chan', kind: 'channel' }];
+    const fetched = answerWith(json(200, { chats }));
+    expect(await findTelegramChats(TOKEN, 'acc-1')).toEqual(chats);
+    expect(fetched.mock.calls[0]![0]).toBe('/api/social-accounts/telegram/chats');
+    expect(JSON.parse(String(fetched.mock.calls[0]![1].body))).toEqual({ botToken: TOKEN });
+    for (const problem of ['bot_token_refused', 'bot_in_use', 'limited', 'network_unreachable']) {
+      answerWith(json(400, { message: 'Words.', problem }));
+      await expect(findTelegramChats(TOKEN, 'acc-1')).rejects.toMatchObject({ problem });
+    }
+    answerWith(json(200, { chats: [{ id: '-1', title: 'x', username: null, kind: 'private' }] }));
+    await expect(findTelegramChats(TOKEN, 'acc-1')).rejects.toMatchObject({ problem: 'other' });
+    answerWith(new Error('offline'));
+    await expect(findTelegramChats(TOKEN, 'acc-1')).rejects.toMatchObject({ problem: 'not_known' });
   });
 });
 

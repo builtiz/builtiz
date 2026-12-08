@@ -1,6 +1,6 @@
 /** Calls to the social accounts API through the web app's proxy, with every answer checked against the shared shapes. */
 
-import { CONNECT_PROBLEMS, isConnected, isConnectStart, isSocialAccounts, type Connected, type ConnectStart, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { CONNECT_PROBLEMS, isConnected, isConnectStart, isSocialAccounts, isTelegramChats, type Connected, type ConnectStart, type SocialAccount, type SocialAccounts, type SocialNetwork, type TelegramChat } from '@builtiz/contracts';
 import { currentAccount } from './current-account';
 import { ACCOUNT_HEADER } from './drafts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -93,6 +93,44 @@ export async function connectBluesky(input: { handle: string; appPassword: strin
   if (!response.ok) throw new ConnectRefused(refusalOf(response.status, answer));
   if (!isConnected(answer)) throw new ConnectRefused('other');
   return answer;
+}
+
+/**
+ * Connect Telegram, and its Reconnect: the bot's token, with the channel or group (`handle`) for a new one, or the
+ * Telegram account in Builtiz (`socialAccountId`) for a reconnect, whose chat the API knows. The token goes in this one
+ * request's body and nowhere else, and is never part of a problem this throws. As `connectBluesky`, no answer is
+ * `not_known`.
+ */
+export async function connectTelegram(input: { botToken: string; handle: string } | { botToken: string; socialAccountId: string }, account?: string | null): Promise<Connected> {
+  let response: Response;
+  try {
+    response = await send('/telegram', { method: 'POST', body: input }, account);
+  } catch {
+    throw new ConnectRefused('not_known');
+  }
+  if (answerNotKnown(response.status)) throw new ConnectRefused('not_known');
+  const answer: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new ConnectRefused(refusalOf(response.status, answer));
+  if (!isConnected(answer)) throw new ConnectRefused('other');
+  return answer;
+}
+
+/**
+ * The channels and groups a Telegram bot was added to in the last 24 hours, newest first. Changes nothing, so no
+ * answer is `not_known` only in name: the form says to try again. The token is sent in this request only.
+ */
+export async function findTelegramChats(botToken: string, account?: string | null): Promise<TelegramChat[]> {
+  let response: Response;
+  try {
+    response = await send('/telegram/chats', { method: 'POST', body: { botToken } }, account);
+  } catch {
+    throw new ConnectRefused('not_known');
+  }
+  if (answerNotKnown(response.status)) throw new ConnectRefused('not_known');
+  const answer: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new ConnectRefused(refusalOf(response.status, answer));
+  if (!isTelegramChats(answer)) throw new ConnectRefused('other');
+  return answer.chats;
 }
 
 /**
