@@ -43,11 +43,11 @@ describe('the hosted networks', () => {
     expect(Object.keys(HOSTED_NETWORKS).sort()).toEqual([...NETWORKS].sort());
   });
 
-  it('name only the live ones, in the site order: Bluesky, Mastodon, LinkedIn, Threads, then X', () => {
+  it('name only the live ones, in the site order: Bluesky, Mastodon, LinkedIn, Threads, Telegram, then X', () => {
     expect([...SITE_NETWORK_ORDER].sort()).toEqual([...NETWORKS].sort());
     const live = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live');
     expect(liveNetworkNames()).toEqual(live.map((network) => RULES[network].name));
-    expect(liveNetworkNames()).toEqual(['Bluesky', 'Mastodon', 'LinkedIn', 'X']);
+    expect(liveNetworkNames()).toEqual(['Bluesky', 'Mastodon', 'LinkedIn', 'Telegram', 'X']);
   });
 
   it('give every network that is not hidden its line for its network page', () => {

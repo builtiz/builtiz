@@ -59,6 +59,7 @@ const bluesky = RULES.bluesky;
 const linkedin = RULES.linkedin;
 const mastodon = RULES.mastodon;
 const x = RULES.x;
+const telegram = RULES.telegram;
 
 export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   bluesky: {
@@ -257,7 +258,58 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     checkedOn: '2026-12-07',
   },
   threads: null,
-  telegram: null,
+  telegram: {
+    slug: 'telegram',
+    counts: `${number(telegram.text.max)} characters, each emoji counted as 2`,
+    steps: [
+      'In Telegram, open @BotFather and send /newbot. Give your bot a name and a username, and copy the token BotFather gives you.',
+      'Open your channel or group, then "Administrators", then "Add Admin". Choose your bot and leave "Post messages" on.',
+      `${OPEN_SOCIAL_ACCOUNTS('Telegram')} Paste the bot token, press "Find my channels", choose your channel or group, and press "Connect".`,
+    ],
+    capture: 'connect-telegram',
+    limits: [
+      `A Telegram post holds ${number(telegram.text.max)} characters. Builtiz counts each emoji as 2, so a post Builtiz accepts is never too long there.`,
+      'Builtiz sends your words as you wrote them. Telegram turns links, @names and hashtags into links itself.',
+      'Telegram makes the link preview itself, from the first link in the post.',
+    ],
+    access: [
+      'Builtiz posts as your own bot, made by you in BotFather. In a channel, the post shows as the channel. In a group, it shows as your bot.',
+      "Builtiz keeps your bot's token encrypted, your bot's name, and the name, @name and ID of the channel or group. It uses the token only to check the bot, list your channels and post. It has no sign-in of your own Telegram account.",
+    ],
+    notDone: [
+      'Builtiz posts text, with the link preview Telegram makes. It does not post images or videos yet.',
+      'It posts one post at a time, never a thread of replies.',
+      "To list your channels and groups, it reads your bot's recent updates and keeps none of them. It never reads your members or sends direct messages.",
+      'It cannot choose a topic in a group with topics.',
+    ],
+    disconnect: {
+      builtiz: DISCONNECT_IN_BUILTIZ('Telegram'),
+      network: 'In Telegram, open your channel or group, then "Administrators", and remove your bot. To stop the bot everywhere, send /token to @BotFather to make a new token.',
+    },
+    faq: [
+      {
+        q: 'Why do I need my own bot?',
+        a: 'Telegram lets apps post only through a bot. With your own bot, only you decide where it posts, and you can stop it at any time in BotFather.',
+      },
+      {
+        q: 'Can I post to a private channel?',
+        a: 'Yes. Add your bot to the private channel as an admin, then press "Find my channels" in Builtiz. Builtiz lists the channels your bot joined, or that had a post, in the last day. You can also type the channel\'s number.',
+      },
+      {
+        q: 'Will I have to connect Telegram again later?',
+        a: "No. A bot token does not end on its own. You connect again only if you make a new token in BotFather or remove the bot from the channel.",
+      },
+      {
+        q: 'What if my group becomes a supergroup?',
+        a: 'Telegram gives the group a new ID. Builtiz follows it there by itself, as long as your bot may still post in it. If not, Builtiz asks you to reconnect.',
+      },
+      {
+        q: 'What happens if Telegram does not answer when a post is due?',
+        a: 'Telegram gives no way to check a post afterwards. So Builtiz shows the post as unclear and asks you to look at your channel. It never posts twice.',
+      },
+    ],
+    checkedOn: '2026-12-08',
+  },
   discord: null,
 };
 

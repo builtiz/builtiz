@@ -47,7 +47,9 @@ export interface DemoNetwork {
  * shows them marked soon, and the page says they are built. Every network in the registry is built since #46 (X), #44
  * (Threads) and #92 (Telegram). Add a network here, with its sample account, once its pull request is merged.
  */
-export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['threads', 'telegram']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov, X on 29 Nov; Threads built in #44, Telegram in #92.
+// LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov, X on 29 Nov; Threads built in #44, Telegram in #92. A network
+// leaves this list by itself when `HOSTED_NETWORKS` marks it live, so opening one is one line there.
+export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>((['threads', 'telegram'] as const).filter((network) => HOSTED_NETWORKS[network] !== 'live'));
 
 /**
  * Built and connectable on the hosted copy once its app's keys are set, so the privacy policy and the deletion page

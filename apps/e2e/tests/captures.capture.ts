@@ -30,6 +30,13 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
     await expect(form).toBeVisible();
     return form;
   },
+  'connect-telegram': async (page) => {
+    await page.goto('/social-accounts');
+    await page.getByRole('button', { name: 'Connect Telegram' }).click();
+    const form = page.getByRole('dialog');
+    await expect(form).toBeVisible();
+    return form;
+  },
   'connect-mastodon': async (page) => {
     await page.goto('/social-accounts');
     await page.getByRole('button', { name: 'Connect Mastodon' }).click();

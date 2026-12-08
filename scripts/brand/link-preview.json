@@ -1,4 +1,4 @@
 {
   "about": "The networks apps/web/public/brand/link-preview.png names, rendered from scripts/brand/link-preview.html. site-seo.test.ts fails when they are not the live networks: render the picture again and update this list.",
-  "networks": ["Bluesky", "Mastodon", "LinkedIn", "X"]
+  "networks": ["Bluesky", "Mastodon", "LinkedIn", "Telegram", "X"]
 }
