@@ -1,5 +1,5 @@
 import { reportDraftsApproved } from './analytics-events.js';
-import type { ApprovalDraft, Approvals, CanceledMany, ScheduledOne } from '@builtiz/contracts';
+import type { ApprovalDraft, Approvals, CanceledMany, Post, PostState, ScheduledOne } from '@builtiz/contracts';
 import { assistants, draftTexts, drafts, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
@@ -90,8 +90,9 @@ export interface ApproveItem {
 
 /**
  * Approve all: each draft scheduled as the Schedule button schedules it, each in its own transaction, in the order
- * sent. A draft already scheduled answers its posts again, so pressing twice (or a lost answer sent again) makes no
- * second post. Each draft answers on its own: scheduled, or refused with the sentence that says why.
+ * sent. Each draft answers on its own: scheduled with the posts this press wrote (the only ones its Undo moves back),
+ * already scheduled before this press (pressed twice, a lost answer sent again, another tab, or an assistant after
+ * the person's yes: nothing is written and nothing is the Undo's), or refused with the sentence that says why.
  */
 export async function scheduleMany(
   db: Database,
@@ -105,25 +106,44 @@ export async function scheduleMany(
   try {
     for (const item of items) {
       const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check);
-      if (result.kind === 'created') approved += 1;
-      if (result.kind === 'created' || result.kind === 'existing') {
-        results.push({ id: item.id, outcome: 'scheduled', posts: result.posts, leftOut: result.leftOut ?? [] });
+      if (result.kind === 'created') {
+        approved += 1;
+        const mine = result.posts.filter((post) => result.written.includes(post.id));
+        const keepsOthers = result.posts.some((post) => !result.written.includes(post.id) && post.state !== 'failed');
+        results.push({ id: item.id, outcome: 'scheduled', posts: mine, leftOut: result.leftOut, keepsOthers });
+      } else if (result.kind === 'existing') {
+        results.push({ id: item.id, outcome: 'already', ...alreadyAs(result.posts, item.socialAccountIds), leftOut: result.leftOut ?? [] });
       } else {
         // Said on the Approvals screen, where the next step is on the row itself.
         const reason =
-          result.kind === 'not_found'
-            ? "Builtiz couldn't find this draft. It may have been deleted. Nothing was scheduled."
-            : result.kind === 'changed_elsewhere'
-              ? 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.'
-              : scheduleRefusal(result, 'Nothing was scheduled.');
+          result.kind === 'changed_elsewhere'
+            ? 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.'
+            : scheduleRefusal(result, 'Nothing was scheduled.');
         results.push({ id: item.id, outcome: 'refused', reason });
       }
     }
   } finally {
-    // Drafts this press scheduled, also when a later one failed; one pressed again (already scheduled) is not counted twice.
+    // Drafts this press scheduled, also when a later one failed; one already scheduled is not counted again.
     reportDraftsApproved(db, accountId, approved);
   }
   return results;
+}
+
+/**
+ * How a draft scheduled before the press stands on the accounts pressed: waiting (scheduled, with its earliest time),
+ * on hold, posting (or being checked) or posted. A waiting post is named first, as the one the person can still act on.
+ */
+function alreadyAs(live: readonly Post[], socialAccountIds: readonly string[]): { state: PostState; publishAt: string | null } {
+  const pressed = live.filter((post) => post.socialAccount !== null && socialAccountIds.includes(post.socialAccount.id));
+  const shown = pressed.length > 0 ? pressed : live;
+  const earliest = (state: PostState) => {
+    const times = shown.filter((post) => post.state === state).map((post) => post.publishAt);
+    return times.length > 0 ? times.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null;
+  };
+  for (const state of ['scheduled', 'on_hold', 'posting', 'checking', 'posted'] as const) {
+    if (shown.some((post) => post.state === state)) return { state, publishAt: state === 'scheduled' ? earliest(state) : null };
+  }
+  return { state: 'posted', publishAt: null };
 }
 
 /**

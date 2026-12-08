@@ -202,10 +202,11 @@ export function refuseTwoOnOne(places: ReadonlyArray<{ id: string; network: Soci
 
 export type ScheduleResult =
   /**
-   * At least one new post was written. `posts`: every live post of the draft. `leftOut`: chosen accounts whose
-   * network's count was full; nothing was written for them, and they stay chosen.
+   * At least one new post was written. `posts`: every live post of the draft. `written`: the ids of the posts this
+   * press wrote, the only ones its Undo may move back. `leftOut`: chosen accounts whose network's count was full;
+   * nothing was written for them, and they stay chosen.
    */
-  | { kind: 'created'; posts: Post[]; leftOut: ScheduleLeftOut[] }
+  | { kind: 'created'; posts: Post[]; written: string[]; leftOut: ScheduleLeftOut[] }
   /**
    * Every chosen place already has a live post: Schedule was pressed twice, or in two tabs. Or the rest of them were
    * full (`leftOut`) and at least one chosen place has its live post: a second press after one left an account out.
@@ -225,7 +226,7 @@ export type ScheduleResult =
 export function scheduleRefusal(result: Exclude<ScheduleResult, { kind: 'created' | 'existing' }>, nothing: string): string {
   switch (result.kind) {
     case 'not_found':
-      return "Builtiz couldn't find this draft. It may have been deleted.";
+      return `Builtiz couldn't find this draft. It may have been deleted. ${nothing}`;
     case 'changed_elsewhere':
       return `This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then schedule it.`;
     case 'not_yet':
@@ -408,7 +409,7 @@ export async function schedule(
       const all = await readPostsOfDraft(tx, accountId, draftId);
       // The assistant's record of what it did, in the same transaction: the daily limit counts it.
       if (by) await by.afterWrite(tx, all.filter((post) => written.includes(post.id)), leftOut);
-      return { kind: 'created', posts: all, leftOut };
+      return { kind: 'created', posts: all, written, leftOut };
     }),
   );
   if (result.kind === 'created') reportScheduled(db, accountId, scheduled, input.publishAt === 'now');

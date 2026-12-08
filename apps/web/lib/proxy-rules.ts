@@ -66,7 +66,15 @@ export const SEARCH_NAMES = {
 } as const;
 
 const NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this address, so nothing was changed." };
-const DRAFT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this draft. It may have been deleted." };
+/**
+ * The API's own sentence for a missing draft (posts.ts, `scheduleRefusal`), with the outcome of a change asked for: a
+ * read has none to say.
+ */
+const draftNotFound = (method: string): Plan => ({
+  kind: 'refuse',
+  status: 404,
+  message: method === 'GET' || method === 'HEAD' ? "Builtiz couldn't find this draft. It may have been deleted." : "Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.",
+});
 const POST_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this post. It may have been moved to drafts." };
 const ASSISTANT_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this AI assistant. It may already be disconnected." };
 const SAVED_CHOICE_NOT_FOUND: Plan = { kind: 'refuse', status: 404, message: "Builtiz couldn't find this saved choice. It may have been deleted." };
@@ -112,9 +120,10 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   // Approvals: the drafts AI assistants wrote, Approve all, and its Undo (docs/architecture.md, "AI assistants").
   if (area === 'approvals' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' } : NOT_FOUND;
   if (area === 'drafts' && rest.length === 1 && rest[0] === 'schedule-many') {
-    return method === 'POST' ? { kind: 'forward', path: '/api/drafts/schedule-many', hasBody: true, search: 'none' } : DRAFT_NOT_FOUND;
+    return method === 'POST' ? { kind: 'forward', path: '/api/drafts/schedule-many', hasBody: true, search: 'none' } : draftNotFound(method);
   }
-  // The Undo in the email for an AI assistant's Post now: open without sign-in; the secret is in the body.
+  // The Undo in the email for an AI assistant's post due within the hour, Post now included: open without sign-in;
+  // the secret is in the body.
   if (area === 'undo-links' && rest.length === 1) {
     if (!UUID.test(rest[0]!)) return NOT_FOUND;
     return method === 'POST' ? { kind: 'forward', path: `/api/undo-links/${rest[0]!.toLowerCase()}`, hasBody: true, search: 'none' } : NOT_FOUND;
@@ -127,16 +136,16 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     // A whole post's calls, each by its one method: Schedule, Undo of a delete, Move to drafts, Update post, and
     // where it posts (the social accounts ticked).
     const named = action !== undefined && DRAFT_ACTIONS[action] === method;
-    if (more.length > 0 || (action !== undefined && !named) || (id !== undefined && !UUID.test(id))) return DRAFT_NOT_FOUND;
+    if (more.length > 0 || (action !== undefined && !named) || (id !== undefined && !UUID.test(id))) return draftNotFound(method);
     if (!id) {
       if (method === 'GET') return { kind: 'forward', path: '/api/drafts', hasBody: false, search: 'drafts-list' };
       if (method === 'POST') return { kind: 'forward', path: '/api/drafts', hasBody: true, search: 'none' };
-      return DRAFT_NOT_FOUND;
+      return draftNotFound(method);
     }
     if (named) return { kind: 'forward', path: `/api/drafts/${id}/${action}`, hasBody: true, search: 'none' };
     if (method === 'GET' || method === 'DELETE') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: false, search: 'none' };
     if (method === 'PATCH') return { kind: 'forward', path: `/api/drafts/${id}`, hasBody: true, search: 'none' };
-    return DRAFT_NOT_FOUND;
+    return draftNotFound(method);
   }
   if (area === 'posts') {
     const [id, action, ...more] = rest;

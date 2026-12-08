@@ -58,13 +58,30 @@ export const describeRequest = (request: string) => send<AssistantRequest>('GET'
  * read the account's setting (`emailsBeforePosts` not null): it is the account's setting, and "Drafts only", or a
  * setting that couldn't be read, leaves it as it is.
  */
-export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, emailsBeforePosts: boolean | null) =>
-  send('POST', 'assistants/allow', isAssistantRedirect, { request, ...choice, ...(choice.canPost && emailsBeforePosts !== null ? { assistantPostEmails: emailsBeforePosts } : {}) }, true);
+export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, emails: EmailBox) =>
+  send('POST', 'assistants/allow', isAssistantRedirect, { request, ...choice, ...emailSettingToSend(choice.canPost, emails) }, true);
+
+/** The permission screen's email box: the account's setting as the screen read it, and as it is ticked now. */
+export interface EmailBox {
+  read: boolean | null;
+  ticked: boolean | null;
+}
+
+/**
+ * The email setting Allow sends: only when posting is chosen and the person changed the box. The setting is the
+ * account's, for every assistant, so a box left as it was read never writes back a value another tab or Settings
+ * may have changed since.
+ */
+export function emailSettingToSend(canPost: boolean, box: EmailBox): { assistantPostEmails?: boolean } {
+  return canPost && box.ticked !== null && box.ticked !== box.read ? { assistantPostEmails: box.ticked } : {};
+}
 /** Settings' switch: email notices before an AI assistant posts, for the whole account. */
 export const saveEmailsBeforePosts = (on: boolean) => send('PATCH', 'account', isAccountSettings, { assistantPostEmails: on });
 
-/** The permission screen's box, ticked while the account keeps email notices on. One setting for every assistant. */
-export const EMAIL_BOX_LABEL = 'Email me before this assistant posts';
+/**
+ * The permission screen's box, ticked while the account keeps email notices on. One setting for every assistant, so
+ * it is named as Settings names it.
+ */
 export function emailBoxHint(name: string): string {
   return `Before ${name} posts now or within the hour, Builtiz emails you a link to undo it. This applies to all your AI assistants.`;
 }

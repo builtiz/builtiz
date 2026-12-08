@@ -331,6 +331,14 @@ function codeOf(error: unknown): string | undefined {
   return typeof code === 'string' && CODE.test(code) ? code : undefined;
 }
 
+/**
+ * An error said for a log line, from the same allowlist as Sentry: its type and its first code, never its message
+ * or stack (a failed query's message holds its parameters, which can be a person's words).
+ */
+export function errorLabel(error: unknown): string {
+  return `${typeOf(error)}${codeLabel(codesOf(error)[0])}`;
+}
+
 function codesOf(error: unknown): string[] {
   return errorChain(error).map(codeOf).filter((code): code is string => code !== undefined);
 }

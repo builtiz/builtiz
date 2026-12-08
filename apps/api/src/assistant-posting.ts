@@ -475,7 +475,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * the same conditional update as Move to drafts, so the claim and the Undo never both win.
  */
 export async function undoByLink(db: Database, id: string, token: string): Promise<UndoLinkAnswer> {
-  const none: UndoLinkAnswer = { outcome: 'unknown', moved: 0, kept: 0 };
+  const none: UndoLinkAnswer = { outcome: 'unknown', moved: 0, kept: 0, checking: 0 };
   if (!UUID.test(id) || token.length < 20 || token.length > 100) return none;
   const tokenHash = hashToken(token);
   return inTransaction(db, async ({ db: tx }) => {
@@ -487,17 +487,21 @@ export async function undoByLink(db: Database, id: string, token: string): Promi
     if (!used) {
       const [row] = await tx.select({ usedAt: undoLinks.usedAt }).from(undoLinks).where(and(eq(undoLinks.id, id.toLowerCase()), eq(undoLinks.tokenHash, tokenHash)));
       if (!row) return none;
-      return { outcome: row.usedAt ? 'used' : 'ended', moved: 0, kept: 0 };
+      return { outcome: row.usedAt ? 'used' : 'ended', moved: 0, kept: 0, checking: 0 };
     }
     let moved = 0;
     let kept = 0;
+    let checking = 0;
     for (const postId of used.postIds) {
       const result = await cancel(tx as unknown as Database, used.accountId, postId);
       if (result.kind === 'done') moved += 1;
-      else if (result.kind === 'too_late' || result.kind === 'not_yet') kept += 1;
+      else if (result.kind === 'too_late') kept += 1;
+      // A send whose reply was lost: it may still turn out posted, so it is neither moved nor said to have started.
+      else if (result.kind === 'not_yet') checking += 1;
       // not_found: already moved back in Builtiz, which is what the person wanted.
     }
-    return { outcome: kept === 0 ? 'undone' : moved === 0 ? 'too_late' : 'partly', moved, kept };
+    const stayed = kept + checking;
+    return { outcome: stayed === 0 ? 'undone' : moved === 0 ? 'too_late' : 'partly', moved, kept, checking };
   });
 }
 

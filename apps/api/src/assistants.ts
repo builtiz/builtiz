@@ -102,16 +102,20 @@ export async function assistantClient(db: Database, clientId: string, redirectUr
 }
 
 /**
- * Where a return address leads, as a person can read it, or nothing when Builtiz will not send a code there: a web
- * host; "an app on this computer" for 127.0.0.1; an app's own link only in a form that cannot reach another
+ * Where a return address leads, as a person can read it, or nothing when Builtiz will not send a code there: an https
+ * host; "an app on this computer" for 127.0.0.1, localhost or [::1] (http or https); an app's own link only in a form that cannot reach another
  * computer. Any other scheme is refused: too many open a browser or fetch from the network (`googlechrome://`,
  * `webcal://`), so only an allowlist holds.
  *   - The private-use form of RFC 8252 (a reverse-domain scheme with no host, `com.example.app:/callback`).
  *   - A few apps' own schemes with a host, by name (`APP_SCHEMES`: Cursor's `cursor://anysphere.cursor-mcp/…`).
  */
 export function addressOf(redirectUri: string): string | undefined {
-  const host = hostOf(redirectUri);
-  if (host) return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host) ? ON_THIS_COMPUTER : host;
+  const web = webOf(redirectUri);
+  if (web) {
+    if (/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(web.host)) return ON_THIS_COMPUTER;
+    // Plain http only to this computer: anywhere else, the code could be read on its way.
+    return web.secure ? web.host : undefined;
+  }
   let url: URL;
   try {
     url = new URL(redirectUri);
@@ -154,11 +158,11 @@ export async function samePlaceAsAllowed(db: Database, userId: string, clientId:
 /** The address of an app on the person's computer, as the permission screen and Settings say it. */
 export const ON_THIS_COMPUTER = 'an app on this computer';
 
-function hostOf(value: string): string | undefined {
+function webOf(value: string): { host: string; secure: boolean } | undefined {
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
-    return url.host;
+    return { host: url.host, secure: url.protocol === 'https:' };
   } catch {
     return undefined;
   }
@@ -261,8 +265,10 @@ export async function allowAssistant(
       .from(assistants)
       .where(and(eq(assistants.accountId, input.accountId), eq(assistants.clientId, input.client.clientId), isNull(assistants.disconnectedAt)))
       .for('update');
-    // Allowed to do more than before (posting), or through another place: told to the person like a new connection.
-    const widened = Boolean(live) && ((input.canPost && !live!.canPost) || live!.address !== input.client.address);
+    // Allowed to do more than before (posting, or posting to a social account it could not use), or through another place: told
+    // to the person like a new connection.
+    const before = live ? (await tx.select({ id: assistantSocialAccounts.socialAccountId }).from(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, live.id))).map((row) => row.id) : [];
+    const widened = Boolean(live) && ((input.canPost && !live!.canPost) || live!.address !== input.client.address || (input.canPost && wanted.some((id) => !before.includes(id))));
     let id: string;
     if (live) {
       id = live.id;

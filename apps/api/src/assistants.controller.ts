@@ -48,7 +48,7 @@ function readSocialAccountIds(value: unknown, required: boolean): string[] | und
   return [...new Set((value as string[]).map((id) => id.toLowerCase()))];
 }
 
-/** The permission screen's "Email me before this assistant posts", sent only with posting chosen; the account's setting. */
+/** The permission screen's "Email me before an AI assistant posts", sent only with posting chosen and the box changed; the account's setting. */
 function readAssistantPostEmails(value: unknown): boolean | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'boolean') {

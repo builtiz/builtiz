@@ -1,6 +1,6 @@
 import type { AssistantTool } from '@builtiz/analytics';
 import { reportToolCalled } from './analytics-events.js';
-import { reportError } from './error-reports.js';
+import { errorLabel, reportError } from './error-reports.js';
 import type { Http } from '@builtiz/connectors';
 import { NETWORKS, RULES, countText, linksOver, overLimit, textMaxOf } from '@builtiz/connectors/rules';
 import { POST_VIEWS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
@@ -38,9 +38,6 @@ const INSTRUCTIONS =
 /** Tools that answer without sign-in. Every other tool needs a connected assistant. */
 export const FREE_TOOLS: ReadonlySet<string> = new Set(['preview_post', 'find_mastodon_limit']);
 
-/** How long a repeated call gets the same answer instead of acting again (assistant-posting.ts). */
-export { REPEAT_MINUTES };
-
 export { requestHash };
 
 /** Tools that schedule, post or unschedule: they need the `posts` scope, which "Drafts only" does not grant. */
@@ -58,12 +55,16 @@ export interface ToolDeps {
   caller?: string;
   /** What schedule_post, post_now and unschedule_post need beyond the database. */
   posting: Omit<PostingDeps, 'db' | 'appUrl'>;
-  /** The scopes the token carries. The posting tools need `posts` (mcp-server.ts asks the host for it first). */
+  /** The scopes the token carries. The posting tools need `posts` (mcp-server.ts asks the host for it first); left out, they are refused. */
   scopes?: readonly string[];
 }
 
 const CANNOT_ANSWER = "Builtiz couldn't confirm whether this worked. Read it again with get_draft or list_posts before you try again, or the person can check in Builtiz.";
-const NO_POSTS_SCOPE = 'This AI assistant was connected before it was allowed to schedule and post. Nothing was changed. Connect Builtiz again in your AI assistant to use the new permission.';
+/**
+ * The sentence when the person allowed posting after the assistant connected with "Drafts only": said by a posting
+ * tool and by the MCP server's step-up (mcp-server.ts).
+ */
+export const ASK_FOR_MORE = 'This AI assistant was connected before it was allowed to schedule and post. Nothing was changed. Connect Builtiz again in your AI assistant to use the new permission.';
 const NOT_SIGNED_IN = 'Builtiz needs you to connect this AI assistant first. Nothing was changed. Connect Builtiz in your AI assistant, then try again.';
 
 /** A tool's answer: a sentence, then the data as JSON, also given as structured content. */
@@ -97,7 +98,8 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         result = await run(deps.assistant, args);
       } catch (error) {
         // A database that did not answer, a lock that timed out: said in words, never the library's text.
-        (deps.posting.log ?? console.error)(`An assistant tool failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+        // Its type and code only: a failed query's message holds its parameters, which can be the post's words.
+        (deps.posting.log ?? console.error)(`An assistant tool failed: ${tool}, ${errorLabel(error)}`);
         result = refuse(CANNOT_ANSWER);
         failed = true;
         reportError(error, { where: 'api', route: `tool-${tool.replaceAll('_', '-')}` });
@@ -292,7 +294,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
   const toResult = (one: ToolAnswer): CallToolResult => (one.refused ? refuse(one.sentence) : answer(one.sentence, one.data));
   /** The token's ceiling, checked again here: mcp-server.ts answers it with a step-up before a call reaches a tool. */
   // "Drafts only" is answered in its own words by the tool, so only an assistant allowed to post is held to the scope.
-  const mayPost = (assistant: LiveAssistant) => !assistant.canPost || deps.scopes === undefined || deps.scopes.includes('posts');
+  const mayPost = (assistant: LiveAssistant) => !assistant.canPost || (deps.scopes ?? []).includes('posts');
   const postingArgs = {
     draftId: z.string().uuid().describe('The draft to post, from create_draft or list_drafts.'),
     revision: z.number().int().min(1).max(2_147_483_647).describe('The revision you showed the person, from get_draft. If the draft changed since, nothing is posted.'),
@@ -308,7 +310,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ ...postingArgs, publishAt: z.string().max(40).describe('When it posts, with its offset, like `2026-12-08T09:05:00-08:00`.') }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Schedule a post' },
     },
-    forAssistant('schedule_post', async (assistant, args: { draftId: string; revision: number; publishAt: string; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, false)) : refuse(NO_POSTS_SCOPE))),
+    forAssistant('schedule_post', async (assistant, args: { draftId: string; revision: number; publishAt: string; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, false)) : refuse(ASK_FOR_MORE))),
   );
 
   server.registerTool(
@@ -320,7 +322,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object(postingArgs),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Post now' },
     },
-    forAssistant('post_now', async (assistant, args: { draftId: string; revision: number; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, true)) : refuse(NO_POSTS_SCOPE))),
+    forAssistant('post_now', async (assistant, args: { draftId: string; revision: number; socialAccountIds?: string[] }) => (mayPost(assistant) ? toResult(await scheduleForAssistant(posting, assistant, args, true)) : refuse(ASK_FOR_MORE))),
   );
 
   server.registerTool(
@@ -332,7 +334,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       inputSchema: z.object({ id: z.string().uuid().describe('The post, from list_posts or get_draft.') }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Unschedule a post' },
     },
-    forAssistant('unschedule_post', async (assistant, args: { id: string }) => (mayPost(assistant) ? toResult(await unscheduleForAssistant(posting, assistant, args)) : refuse(NO_POSTS_SCOPE))),
+    forAssistant('unschedule_post', async (assistant, args: { id: string }) => (mayPost(assistant) ? toResult(await unscheduleForAssistant(posting, assistant, args)) : refuse(ASK_FOR_MORE))),
   );
 
   server.registerTool(

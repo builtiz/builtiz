@@ -148,6 +148,13 @@
       "when": 1796719799426,
       "tag": "0020_analytics_deleted",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796743072505,
+      "tag": "0021_old_assistant_refresh",
+      "breakpoints": true
     }
   ]
 }

@@ -5,7 +5,7 @@ import type { Http } from '@builtiz/connectors';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request as HttpRequest, Response as HttpResponse } from 'express';
-import { buildMcpServer, FREE_TOOLS, POSTING_TOOLS, type ToolDeps } from './assistant-tools.js';
+import { ASK_FOR_MORE, buildMcpServer, FREE_TOOLS, POSTING_TOOLS, type ToolDeps } from './assistant-tools.js';
 import { liveAssistant, type LiveAssistant } from './assistants.js';
 import { CallLimit } from './call-limit.js';
 import { reportError } from './error-reports.js';
@@ -219,9 +219,6 @@ export function callsAny(body: string, tools: ReadonlySet<string>): boolean {
     return method === 'tools/call' && typeof params?.name === 'string' && tools.has(params.name);
   });
 }
-
-/** The sentence when the person allowed posting after the assistant connected with "Drafts only". */
-export const ASK_FOR_MORE = 'This AI assistant was connected before it was allowed to schedule and post. Nothing was changed. Connect Builtiz again in your AI assistant to use the new permission.';
 
 /** 403 with the challenge that asks the host to sign in again for the `posts` scope (MCP's step-up). */
 function askForMore(config: SignInConfig): Response {

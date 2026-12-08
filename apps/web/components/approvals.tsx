@@ -147,7 +147,8 @@ export function Approvals() {
       return;
     }
     const results = answer.value.results;
-    const done = new Set(results.filter((one) => one.outcome === 'scheduled').map((one) => one.id));
+    // A draft scheduled before this press (another tab, an assistant after the person's yes) leaves the list too.
+    const done = new Set(results.filter((one) => one.outcome !== 'refused').map((one) => one.id));
     const left = drafts.filter((draft) => !done.has(draft.id));
     setDrafts(left);
     // The rows the button was in may be gone: the keyboard goes to the list's heading, never to the page's foot.
@@ -166,7 +167,9 @@ export function Approvals() {
     });
     const made = postsMade(results);
     // Undo only: a second button leaves no room for the words on a phone.
-    say(resultWords(results), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : { tone: 'failed' });
+    const anyRefused = results.some((one) => one.outcome === 'refused');
+    // A draft already scheduled before the press is no failure: with nothing new made, only a refusal reads as one.
+    say(resultWords(results, zone, Date.now()), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : anyRefused ? { tone: 'failed' } : { tone: 'worked' });
     // The rows still waiting come back with their newest revision, and any beyond the first 100 appear.
     void load();
   };
@@ -174,8 +177,8 @@ export function Approvals() {
   const undo = async (made: ReturnType<typeof postsMade>) => {
     const answer = await cancelMany(made.map((post) => post.id));
     if (answer.kind === 'ok') {
-      const { canceled, kept } = postsBack(made, answer.value);
-      say(undoneWords(canceled, kept), { tone: 'worked' });
+      const { canceled, kept, stillScheduled } = postsBack(made, answer.value);
+      say(undoneWords(canceled, kept, stillScheduled), { tone: 'worked' });
       // The link the keyboard may be on goes with the empty screen: the keyboard goes to the list's heading.
       if (allApprovedNow.current) window.setTimeout(() => heading.current?.focus(), 0);
       setAllApproved(false);

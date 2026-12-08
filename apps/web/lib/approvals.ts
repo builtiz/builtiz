@@ -5,7 +5,7 @@
 
 import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type ScheduledOne } from '@builtiz/contracts';
 import { send } from './assistants';
-import { EARLIEST_AHEAD_MS, refuseTime } from './schedule-times';
+import { EARLIEST_AHEAD_MS, refuseTime, whenWords } from './schedule-times';
 
 export const listApprovals = () => send('GET', 'approvals', isApprovals);
 export const scheduleMany = (items: ApproveItem[]) => send('POST', 'drafts/schedule-many', isScheduledMany, { items });
@@ -75,48 +75,104 @@ export function nothingReady(waiting: number, skipped: number, refused = 0): str
 const posts = (n: number) => (n === 1 ? '1 post' : `${n} posts`);
 
 /**
- * The message after Approve all: how many were scheduled, how many need the person, and what did not go as pressed:
- * a post that waits on hold for a reconnect, or a social account a network left out (X's daily cap). A left-out
- * account alone says the network's own sentence.
+ * The message after Approve all: how many were scheduled, how many were already scheduled before this press (by
+ * another tab or an assistant after the person's yes), how many need the person, and what did not go as pressed: a
+ * post that waits on hold for a reconnect, or a social account a network left out (X's daily cap). A left-out
+ * account alone says the network's own sentence. Times are said in `zone`.
  */
-export function resultWords(results: readonly ScheduledOne[]): string {
+export function resultWords(results: readonly ScheduledOne[], zone: string, now: number): string {
   const scheduled = results.flatMap((one) => (one.outcome === 'scheduled' ? [one] : []));
+  const already = results.flatMap((one) => (one.outcome === 'already' ? [one] : []));
   const done = scheduled.length;
-  const refused = results.length - done;
+  const refused = results.length - done - already.length;
   const needs = refused === 1 ? '1 post needs you.' : `${refused} posts need you.`;
-  const parts = [done === 0 ? 'Nothing was scheduled.' : `Scheduled ${posts(done)}.`, refused > 0 ? needs : ''];
+  const parts = [done > 0 ? `Scheduled ${posts(done)}.` : already.length === 0 ? 'Nothing was scheduled.' : ''];
+  if (already.length === 1) parts.push(alreadyWords(already[0]!, zone, now));
+  else if (already.length > 1) parts.push(`${already.length} posts were already scheduled or posted, so nothing was changed for them. Open Scheduled to see them.`);
+  if (refused > 0) parts.push(needs);
   const onHold = scheduled.filter((one) => one.posts.some((post) => post.state === 'on_hold')).length;
   if (onHold > 0) parts.push(onHold === 1 ? '1 post is on hold until you reconnect its social account.' : `${onHold} posts are on hold until you reconnect their social accounts.`);
-  const leftOut = scheduled.flatMap((one) => one.leftOut);
+  const leftOut = [...scheduled, ...already].flatMap((one) => one.leftOut);
   if (leftOut.length === 1) parts.push(leftOut[0]!.reason);
   else if (leftOut.length > 1) parts.push(`${leftOut.length} social accounts were left out. Open Scheduled to see which.`);
   return parts.filter(Boolean).join(' ');
 }
 
-/** The posts Approve all made, for its Undo: every waiting post of each draft it scheduled, with its draft. */
-export function postsMade(results: readonly ScheduledOne[]): Array<{ id: string; draftId: string }> {
+/** One draft scheduled before the press, said as its post stands: an on-hold post's time may have passed, so none is said. */
+function alreadyWords(one: Extract<ScheduledOne, { outcome: 'already' }>, zone: string, now: number): string {
+  switch (one.state) {
+    case 'scheduled':
+      return one.publishAt === null ? '1 post was already scheduled, so nothing was changed.' : `1 post was already scheduled for ${whenWords(Date.parse(one.publishAt), zone, now)}, so nothing was changed.`;
+    case 'on_hold':
+      return '1 post was already scheduled and is on hold until you reconnect its social account, so nothing was changed.';
+    case 'posting':
+    case 'checking':
+      return '1 post was already posting, so nothing was changed.';
+    default:
+      return '1 post was already posted, so nothing was changed.';
+  }
+}
+
+/**
+ * The posts Approve all made, for its Undo: each waiting post this press wrote, with its draft. A draft already
+ * scheduled before the press gives none: its posts are not this press's to move back.
+ */
+export function postsMade(results: readonly ScheduledOne[]): MadePost[] {
   return results.flatMap((one) =>
-    one.outcome === 'scheduled' ? one.posts.filter((post) => post.state === 'scheduled' || post.state === 'on_hold').map((post) => ({ id: post.id, draftId: one.id })) : [],
+    one.outcome === 'scheduled'
+      ? one.posts.filter((post) => post.state === 'scheduled' || post.state === 'on_hold').map((post) => ({ id: post.id, draftId: one.id, keepsOthers: one.keepsOthers === true }))
+      : [],
   );
+}
+
+/** A post Approve all made, with its draft, and whether the draft keeps live posts this press did not make. */
+export interface MadePost {
+  id: string;
+  draftId: string;
+  keepsOthers: boolean;
 }
 
 /**
  * What the Undo did, counted as a person counts posts: one draft on two social accounts is one post. A post is back
- * when every one of its accounts' posts moved back; one that had started on any account stays.
+ * when every one of its accounts' posts moved back; one that had started on any account stays (`kept`). A post moved
+ * back whose draft still has posts this press did not make (an assistant's, another tab's) stays in Scheduled on
+ * those (`stillScheduled`), so it does not wait here again.
  */
-export function postsBack(made: ReadonlyArray<{ id: string; draftId: string }>, answer: CanceledMany): { canceled: number; kept: number } {
+export function postsBack(made: readonly MadePost[], answer: CanceledMany): { canceled: number; kept: number; stillScheduled: number } {
   const kept = new Set(answer.kept.map((one) => one.id));
-  const drafts = new Map<string, boolean>();
-  for (const post of made) drafts.set(post.draftId, (drafts.get(post.draftId) ?? true) && !kept.has(post.id));
-  const back = [...drafts.values()].filter(Boolean).length;
-  return { canceled: back, kept: drafts.size - back };
+  const drafts = new Map<string, { back: boolean; keepsOthers: boolean }>();
+  for (const post of made) {
+    const before = drafts.get(post.draftId) ?? { back: true, keepsOthers: false };
+    drafts.set(post.draftId, { back: before.back && !kept.has(post.id), keepsOthers: before.keepsOthers || post.keepsOthers });
+  }
+  const all = [...drafts.values()];
+  return {
+    canceled: all.filter((one) => one.back && !one.keepsOthers).length,
+    kept: all.filter((one) => !one.back).length,
+    stillScheduled: all.filter((one) => one.back && one.keepsOthers).length,
+  };
 }
 
 /** The message after Undo. */
-export function undoneWords(canceled: number, kept: number): string {
-  if (kept === 0) return canceled === 1 ? 'Moved 1 post back. It waits here again.' : `Moved ${canceled} posts back. They wait here again.`;
-  const stays = kept === 1 ? '1 post was already posting or posted, so it was not moved.' : `${kept} posts were already posting or posted, so they were not moved.`;
-  return canceled === 0 ? `Nothing was moved back. ${stays}` : `Moved ${posts(canceled)} back. ${stays}`;
+export function undoneWords(canceled: number, kept: number, stillScheduled = 0): string {
+  const parts: string[] = [];
+  if (canceled > 0) {
+    // With posts that were not moved, "back" says enough; alone, the person is told where to find them.
+    if (kept > 0) parts.push(`Moved ${posts(canceled)} back.`);
+    else parts.push(canceled === 1 ? 'Moved 1 post back. It waits here again.' : `Moved ${canceled} posts back. They wait here again.`);
+  }
+  if (stillScheduled > 0) {
+    parts.push(
+      stillScheduled === 1
+        ? 'Moved 1 post back from the social accounts you approved. It stays in Scheduled on the ones it had before.'
+        : `Moved ${stillScheduled} posts back from the social accounts you approved. They stay in Scheduled on the ones they had before.`,
+    );
+  }
+  if (kept > 0) {
+    if (parts.length === 0) parts.push('Nothing was moved back.');
+    parts.push(kept === 1 ? '1 post was already posting or posted, so it was not moved.' : `${kept} posts were already posting or posted, so they were not moved.`);
+  }
+  return parts.join(' ');
 }
 
 /** Waiting rows past the ones shown. */
