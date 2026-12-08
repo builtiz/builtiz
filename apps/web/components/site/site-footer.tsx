@@ -1,20 +1,23 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { CONTACT_EMAIL, FEATURES, SITE_PAGES } from '@/lib/site-claims';
+import { networkPages } from '@/lib/site-networks';
 
 /**
  * The foot of every public page: one white card with a column per group, each under its own heading. A column
- * shows only links to pages that exist; Legal is not drawn while it has none. Builtiz always holds Sign in.
+ * shows only links to pages that exist; Networks and Legal are not drawn while they have none. Builtiz always holds
+ * Sign in. Networks lists each network page, in the site's order (lib/site-networks.ts).
  */
 export function SiteFooter({ signInHref }: { signInHref: string }) {
   const builtiz = SITE_PAGES.filter((page) => page.group === 'builtiz');
   const legal = SITE_PAGES.filter((page) => page.group === 'legal');
+  const networks = networkPages();
   const linkClass = 'inline-flex min-h-11 items-center rounded-sm text-ink-secondary underline-offset-4 hover:text-foreground hover:underline sm:min-h-8 pointer-coarse:min-h-11';
 
   return (
     <footer className="mx-auto w-full max-w-site px-4 pb-10 sm:px-6">
       <div className="rounded-2xl bg-card px-6 py-8 shadow-card sm:px-8">
-        <nav aria-label="Footer" className="flex flex-col gap-8 sm:flex-row sm:gap-24">
+        <nav aria-label="Footer" className="flex flex-col gap-8 sm:flex-row sm:flex-wrap sm:gap-x-16 sm:gap-y-8 lg:gap-x-24">
           <FooterColumn title="Builtiz">
             {builtiz.map((page) => (
               <li key={page.href}>
@@ -30,6 +33,17 @@ export function SiteFooter({ signInHref }: { signInHref: string }) {
               </a>
             </li>
           </FooterColumn>
+          {networks.length > 0 ? (
+            <FooterColumn title="Networks">
+              {networks.map((page) => (
+                <li key={page.href}>
+                  <Link href={page.href} className={linkClass}>
+                    {page.name}
+                  </Link>
+                </li>
+              ))}
+            </FooterColumn>
+          ) : null}
           {legal.length > 0 ? (
             <FooterColumn title="Legal">
               {legal.map((page) => (

@@ -1,0 +1,293 @@
+/**
+ * The network pages of the public site (builtiz.com/networks/{network}), one per network that is `live` on the hosted
+ * copy (docs/site-guide.md, "Network"). Picked 7 Dec 2026 (Register, 7 Dec 8): each page is titled
+ * "Connect {network} in {n} steps" and shows a real capture of Builtiz's own screen for it, never another company's.
+ *
+ * Everything a page says is written here, per network, by hand: the registry (packages/connectors/src/rules.ts) has
+ * no fields for steps, access or what Builtiz does not do. Numbers come from the registry, never retyped. A network's
+ * own labels are quoted exactly as it shows them, and `checkedOn` is the day they were last read on its own pages;
+ * they are read again every month. What Builtiz keeps and how to remove it says the same as the privacy policy and
+ * the deletion page (site-networks.test.ts holds them together).
+ *
+ * Typed over every network, `null` for one with no page: a test fails when a `live` network has none, and when a
+ * network that is not `live` has one.
+ */
+import { RULES, type Network } from '@builtiz/connectors/rules';
+import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER } from './site-claims';
+import captureList from './site-captures.json';
+
+export interface NetworkPage {
+  /** The page's address under /networks: the registry's id. */
+  slug: Network;
+  /** The steps a person takes, in order, quoting each network's own labels. The page's title counts them. */
+  steps: string[];
+  /** The picture beside the steps: a capture from site-captures.json, by its id. */
+  capture: string;
+  /** One line under the picture, when the capture stops before the network's own page. */
+  captureNote?: string;
+  /** What a post may hold there and how Builtiz counts it, with the registry's numbers. */
+  limits: string[];
+  /** What Builtiz may do with the account, and what it keeps. */
+  access: string[];
+  /** What Builtiz does not do on this network. */
+  notDone: string[];
+  /** How to disconnect: in Builtiz first, then on the network itself. */
+  disconnect: { builtiz: string; network: string };
+  /** At least 4 questions, each true today and written for this network. */
+  faq: { q: string; a: string }[];
+  /** The day the network's own labels on this page were last read on its own pages, as `YYYY-MM-DD`. */
+  checkedOn: string;
+}
+
+/** Builtiz's own labels, the same on every page: the Social accounts screen and its Disconnect. */
+const OPEN_SOCIAL_ACCOUNTS = (name: string) => `In Builtiz, open Social accounts and press "Connect ${name}".`;
+const DISCONNECT_IN_BUILTIZ = (name: string) =>
+  `In Builtiz, open Social accounts and press Disconnect on your ${name} account. Builtiz deletes its sign-in at once. Posts you scheduled for it wait, on hold, until you connect it again. Its name, handle and picture stay with your posts.`;
+
+const number = (value: number) => value.toLocaleString('en-US');
+
+const bluesky = RULES.bluesky;
+const linkedin = RULES.linkedin;
+const mastodon = RULES.mastodon;
+const x = RULES.x;
+
+export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
+  bluesky: {
+    slug: 'bluesky',
+    steps: [
+      'In Bluesky, open Settings, then "Privacy and security", then "App passwords". Press "Add App Password" and name it Builtiz. Leave "Allow access to your direct messages" off.',
+      OPEN_SOCIAL_ACCOUNTS('Bluesky'),
+      'Type your Bluesky handle, such as name.bsky.social, paste the app password, and press "Connect".',
+    ],
+    capture: 'connect-bluesky',
+    limits: [
+      `A Bluesky post holds ${number(bluesky.text.max)} characters, counted the way you see them: one emoji is one character. Builtiz counts the same way as you type.`,
+      'A post over the limit cannot be scheduled for Bluesky. Builtiz shows how much is over, and you can give Bluesky its own, shorter words.',
+      'Bluesky makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
+    ],
+    access: [
+      'Builtiz uses the app password once, to sign in, and does not keep it. It keeps the sign-in Bluesky gives it, encrypted, and renews it itself.',
+      'Builtiz reads your handle, display name, picture and account ID, and posts what you schedule. It never reads your feed or your messages.',
+    ],
+    notDone: [
+      'Builtiz posts text, with a link preview. It does not post images or videos yet.',
+      'It posts one post at a time, never a thread of replies.',
+      'It never replies to anyone, and never sends direct messages.',
+      'You sign in with an app password. Bluesky\'s own sign-in page is not offered yet.',
+    ],
+    disconnect: {
+      builtiz: DISCONNECT_IN_BUILTIZ('Bluesky'),
+      network: 'In Bluesky, open Settings, then "Privacy and security", then "App passwords". Press the bin next to the one you made for Builtiz, then "Delete". Builtiz can no longer sign in with it.',
+    },
+    faq: [
+      {
+        q: 'Why an app password, not my Bluesky password?',
+        a: 'You can delete an app password on Bluesky at any time, without changing your own password. Builtiz then cannot sign in. Never type your main Bluesky password into Builtiz.',
+      },
+      {
+        q: 'Will I have to connect Bluesky again later?',
+        a: 'No. Builtiz renews its sign-in itself, so your account stays connected until you disconnect it or delete the app password.',
+      },
+      {
+        q: 'What happens if Bluesky does not answer when a post is due?',
+        a: 'Builtiz checks whether the post is on Bluesky. If it is there, it shows as posted. If not, it shows as failed, and you can try again. It never posts twice.',
+      },
+      {
+        q: 'Can I connect more than one Bluesky account?',
+        a: 'Yes. Make an app password in each account, then press "Add another Bluesky account" in Social accounts.',
+      },
+    ],
+    checkedOn: '2026-12-07',
+  },
+  mastodon: {
+    slug: 'mastodon',
+    steps: [
+      OPEN_SOCIAL_ACCOUNTS('Mastodon'),
+      'Type your Mastodon address, such as @name@mastodon.social, and press "Continue".',
+      'The sign-in page for your Mastodon account opens. Sign in if it asks, then press "Authorize". You come back to Builtiz, connected.',
+    ],
+    capture: 'connect-mastodon',
+    limits: [
+      `Each Mastodon account has its own length limit, most often ${number(mastodon.text.max)} characters. Builtiz reads your account's own limit when you connect, and counts to it.`,
+      'Builtiz counts a post the way Mastodon does. Every link counts as 23 characters, and a mention like @name@mastodon.social counts only as @name.',
+      'Mastodon makes the link preview itself, after the post is posted.',
+    ],
+    access: [
+      mastodon.beforeLeaving ?? '',
+      'Builtiz reads your Mastodon address, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted.',
+    ],
+    notDone: [
+      'Builtiz posts text with your account\'s own default visibility. It has no content warning or visibility choice per post.',
+      'It does not post images or videos yet.',
+      'It posts one post at a time, never a thread of replies.',
+      'It never replies to anyone, and never sends direct messages.',
+    ],
+    disconnect: {
+      builtiz: `${DISCONNECT_IN_BUILTIZ('Mastodon')} Disconnect also ends Builtiz's sign-in on Mastodon.`,
+      network: 'In Mastodon, open "Preferences", then "Account", then "Authorized apps". Press "Revoke" next to Builtiz.',
+    },
+    faq: [
+      {
+        q: 'Does Builtiz work with my Mastodon address?',
+        a: 'Builtiz works with any Mastodon address, such as @name@mastodon.social or @name@fosstodon.org. Type the whole address, with both parts.',
+      },
+      {
+        q: 'My account allows longer posts than 500 characters. Does Builtiz know?',
+        a: 'Yes. Builtiz reads your account\'s own limit when you connect, and counts to that limit.',
+      },
+      {
+        q: 'Will I have to connect Mastodon again later?',
+        a: "No. Mastodon's sign-in does not end on its own. It ends only when you disconnect, or remove Builtiz in Mastodon.",
+      },
+      {
+        q: 'What happens if Mastodon does not answer when a post is due?',
+        a: 'Builtiz reads your newest posts to check whether the post arrived. If it is there, it shows as posted. If not, it shows as failed, and you can try again.',
+      },
+    ],
+    checkedOn: '2026-12-07',
+  },
+  linkedin: {
+    slug: 'linkedin',
+    steps: [
+      OPEN_SOCIAL_ACCOUNTS('LinkedIn'),
+      'LinkedIn\'s own sign-in page opens. Sign in if it asks, then press "Allow".',
+      'You come back to Builtiz, and your LinkedIn profile shows in Social accounts.',
+    ],
+    capture: 'connect-linkedin',
+    captureNote: "LinkedIn's own sign-in page opens next.",
+    limits: [
+      `A LinkedIn post holds ${number(linkedin.text.max)} characters. Builtiz counts every character, so a post it accepts is never refused for its length.`,
+      `LinkedIn shows about the first ${number(linkedin.preview?.fold ?? 0)} characters in the feed, then "…see more". Builtiz shows where your post folds before you schedule it.`,
+      'LinkedIn makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
+    ],
+    access: [
+      linkedin.beforeLeaving ?? '',
+      'Builtiz reads your name, picture and member ID. It posts what you schedule on your personal profile, and keeps the sign-in encrypted.',
+    ],
+    notDone: [
+      'Builtiz posts on your personal profile only, not on a company page.',
+      'A mention of a LinkedIn member is posted as plain text, not as a link to them.',
+      'It does not post images or videos yet.',
+      'It never comments, and never sends messages.',
+    ],
+    disconnect: {
+      builtiz: DISCONNECT_IN_BUILTIZ('LinkedIn'),
+      network: 'In LinkedIn, open "Settings & Privacy", then "Data privacy", then "Permitted services". Press "Remove" next to Builtiz.',
+    },
+    faq: [
+      {
+        q: 'Why does LinkedIn ask me to sign in again?',
+        a: `LinkedIn ends an app's sign-in after ${linkedin.signInDays ?? 60} days and gives no way to renew it. Builtiz emails you a week before, and you press Reconnect.`,
+      },
+      {
+        q: 'What happens to my posts if the sign-in ends?',
+        a: 'Posts due after it ends wait, on hold. When you reconnect, Builtiz schedules the ones still ahead again.',
+      },
+      {
+        q: 'What happens if LinkedIn does not answer when a post is due?',
+        a: 'LinkedIn does not let Builtiz read your posts. So Builtiz asks you to look at your recent posts there and say whether it posted. It never sends it again on its own.',
+      },
+      {
+        q: 'Can Builtiz post to my company page?',
+        a: 'No. LinkedIn lets an app like Builtiz post only on your personal profile.',
+      },
+    ],
+    checkedOn: '2026-12-07',
+  },
+  x: {
+    slug: 'x',
+    steps: [
+      OPEN_SOCIAL_ACCOUNTS('X'),
+      "X's own sign-in page opens. Sign in if it asks, then allow Builtiz to post for you.",
+      'You come back to Builtiz, and your X account shows in Social accounts.',
+    ],
+    capture: 'connect-x',
+    captureNote: "X's own sign-in page opens next.",
+    limits: [
+      `An X post holds ${number(x.text.max)} characters, counted the way X does. Most letters count 1, and every link 23.`,
+      'Chinese, Japanese and Korean characters count 2 each on X, and so does each emoji.',
+      'Builtiz counts the same way as you type, and shows how much is over. You can give X its own, shorter words.',
+      'X makes the link preview itself.',
+    ],
+    access: [
+      x.beforeLeaving ?? '',
+      'Builtiz reads your username, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted, and renews it.',
+    ],
+    notDone: [
+      'Builtiz posts text. It does not post images or videos yet.',
+      'It posts one post at a time, never a thread of replies.',
+      'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
+      'It never replies to anyone, and never sends direct messages.',
+    ],
+    disconnect: {
+      builtiz: `${DISCONNECT_IN_BUILTIZ('X')} Disconnect also ends Builtiz's sign-in on X.`,
+      network: 'In X, open "Settings and privacy", then "Security and account access", then "Apps and sessions", then "Connected apps". Choose Builtiz and remove its access.',
+    },
+    faq: [
+      {
+        q: 'How many posts can I schedule on X?',
+        a: 'X charges Builtiz for each post. So an X account has a daily limit on posts, and a monthly limit on posts with a link. Builtiz tells you before you schedule a post past one.',
+      },
+      {
+        q: 'Why does a short link count as 23 characters?',
+        a: 'X counts every link as 23 characters, however long it is. Builtiz counts it the same way, so the number you see is the number X sees.',
+      },
+      {
+        q: 'Will I have to connect X again later?',
+        a: 'No. Builtiz renews its sign-in itself, so your account stays connected until you disconnect it or remove Builtiz on X.',
+      },
+      {
+        q: 'What happens if X does not answer when a post is due?',
+        a: 'Builtiz reads your newest posts on X to check whether the post arrived. If it is there, it shows as posted. If not, it shows as failed, and you can try again. If it cannot tell, it asks you to look.',
+      },
+    ],
+    checkedOn: '2026-12-07',
+  },
+  threads: null,
+};
+
+/** A network's page, with what the page draws from elsewhere: its name, its line, its title and its capture. */
+export interface ShownNetworkPage extends NetworkPage {
+  name: string;
+  href: string;
+  title: string;
+  line: string;
+  /** The capture's file, from the repository's root as site-captures.json names it, and its words for a screen reader. */
+  picture: { file: string; alt: string };
+}
+
+/** The pages drawn today: only for a network that is `live`, in the site's order. */
+export function networkPages(): ShownNetworkPage[] {
+  return SITE_NETWORK_ORDER.flatMap((network) => {
+    const page = NETWORK_PAGES[network];
+    if (!page || HOSTED_NETWORKS[network] !== 'live') return [];
+    const capture = captureList.captures.find((one) => one.id === page.capture);
+    if (!capture) throw new Error(`The network page "${network}" names a capture that is not in site-captures.json: "${page.capture}".`);
+    const name = RULES[network].name;
+    return [
+      {
+        ...page,
+        name,
+        href: `/networks/${network}`,
+        title: connectTitle(name, page.steps.length),
+        line: NETWORK_LINES[network] ?? '',
+        picture: { file: capture.file, alt: capture.alt },
+      },
+    ];
+  });
+}
+
+/** "Connect Bluesky in 3 steps", or "in 1 step". */
+export function connectTitle(name: string, steps: number): string {
+  return `Connect ${name} in ${steps} ${steps === 1 ? 'step' : 'steps'}`;
+}
+
+/** One page by its address, or null when there is none drawn. */
+export function networkPage(slug: string): ShownNetworkPage | null {
+  return networkPages().find((page) => page.slug === slug) ?? null;
+}
+
+/** "December 7, 2026", as the legal pages write a date. */
+export function checkedWords(day: string): string {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}

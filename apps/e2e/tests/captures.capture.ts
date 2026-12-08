@@ -37,16 +37,30 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
     await expect(form).toBeVisible();
     return form;
   },
+  // LinkedIn and X sign in on their own sites, so Builtiz has no form for them: the picture is that network's own row
+  // of Social accounts, with what Builtiz may do there and its Connect button (scripts/run.mjs offers both here).
+  'connect-linkedin': (page) => networkRow(page, 'LinkedIn'),
+  'connect-x': (page) => networkRow(page, 'X'),
   // The home page's Calendar: the sample week of 22 Nov 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
   // 720, as on its Thursday morning; the phone's picture is Wednesday to Saturday, cut from the same window.
   'calendar-week': async (page) => calendarWeek(page, { x: 0, y: 0, width: 1280, height: 720 }),
   'calendar-week-phone': async (page) => calendarWeek(page, { x: 573, y: 145, width: 470, height: 350 }),
 };
 
+/** A network's row in Social accounts, drawn on its own card so the picture reads as one piece of the screen. */
+async function networkRow(page: Page, name: string): Promise<Locator> {
+  await page.goto('/social-accounts');
+  const button = page.getByRole('button', { name: `Connect ${name}`, exact: true });
+  await expect(button).toBeVisible();
+  const row = page.getByRole('listitem').filter({ has: button });
+  await row.evaluate((element) => element.setAttribute('data-capture', ''));
+  return row;
+}
+
 /**
  * Puts the sample week into this run's database once, for the account the set-up made. The posts keep the states the
  * seed gives them, as on that Thursday, only because the capture run starts no worker to post or sweep them. It runs
- * after the connect forms (listed first), which must show an account with no Bluesky connected.
+ * after the connect forms and rows (listed first), which must show an account with no Bluesky connected.
  */
 let seeded = false;
 function seedSampleWeek(): void {
@@ -91,7 +105,7 @@ for (const capture of list.captures) {
     // Only the form: the page and the dimmed layer behind it are hidden, so its round corners stay clear.
     else await page.addStyleTag({
       content:
-        '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog]{visibility:visible}',
+        '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog],[data-capture]{visibility:visible} [data-capture]{background:var(--card);border-radius:16px;padding:22px;width:360px}',
     });
     await page.evaluate(() => document.fonts.ready);
     const png = form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });

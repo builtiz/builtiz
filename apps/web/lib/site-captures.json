@@ -30,6 +30,28 @@
       ]
     },
     {
+      "id": "connect-linkedin",
+      "file": "apps/web/public/site/captures/connect-linkedin.webp",
+      "alt": "The LinkedIn row of Social accounts in Builtiz: what Builtiz may do with your LinkedIn account, and the Connect LinkedIn button.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "apps/e2e/tests/captures.capture.ts"
+      ]
+    },
+    {
+      "id": "connect-x",
+      "file": "apps/web/public/site/captures/connect-x.webp",
+      "alt": "The X row of Social accounts in Builtiz: what Builtiz may do with your X account, and the Connect X button.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/x/rules.ts",
+        "apps/e2e/tests/captures.capture.ts"
+      ]
+    },
+    {
       "id": "calendar-week",
       "file": "apps/web/public/site/calendar-week.webp",
       "alt": "The Calendar in Builtiz, showing one week of Bluesky posts with their times. One post failed, and two drafts wait at the side.",

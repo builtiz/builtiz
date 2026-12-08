@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CONTACT_EMAIL, liveNetworks, NETWORK_LINES } from './site-claims';
-import { homeStructuredData, jsonLd } from './site-structured-data';
+import { networkPages } from './site-networks';
+import { homeStructuredData, jsonLd, networkPageStructuredData } from './site-structured-data';
 
 const data = homeStructuredData('https://builtiz.com');
 const graph = data['@graph'] as Record<string, unknown>[];
@@ -28,5 +29,16 @@ describe('the home page structured data', () => {
 
   it('cannot end its script early', () => {
     expect(jsonLd({ name: '</script><script>alert(1)</script>' })).not.toContain('</script>');
+  });
+});
+
+describe('a network page structured data', () => {
+  it('names the page and where it sits: the home page, then the page, and nothing that is not drawn', () => {
+    for (const page of networkPages()) {
+    const graph = networkPageStructuredData('https://builtiz.com', page)['@graph'] as Record<string, unknown>[];
+    expect(graph.find((node) => node['@type'] === 'WebPage')).toMatchObject({ url: `https://builtiz.com${page.href}`, name: page.title });
+    const crumbs = (graph.find((node) => node['@type'] === 'BreadcrumbList')!.itemListElement as { item: string }[]).map((crumb) => crumb.item);
+    expect(crumbs).toEqual(['https://builtiz.com/', `https://builtiz.com${page.href}`]);
+    }
   });
 });

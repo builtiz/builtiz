@@ -1,6 +1,6 @@
 # UI copy: how Builtiz talks to people
 
-As of 5 Dec 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
+As of 8 Dec 2026. Every word Builtiz shows a person follows this page: screens, emails, API and MCP answers, and the words Builtiz writes with AI for the person (chat replies, habit names, summaries). Drafts are the builder's own words and follow their voice, not this page.
 
 `pnpm check:copy` (`scripts/check-copy.mjs`) checks the rules a script can check. CI runs it on every pull request.
 
@@ -245,7 +245,8 @@ The pages on builtiz.com (`apps/web/app/(site)`), decided 25 Nov 2026. The same 
 | Create account, and Sign in while sign-ups are open | By creating an account, you agree to the Terms of service. The Privacy policy says what Builtiz does with your data. (on a copy with public pages; on Sign in, because a first sign-in with Google or GitHub makes an account) |
 | Account menu | Privacy policy (on a copy with public pages; opens the site's page in a new tab) |
 | The site's not-found | Page not found (the tab) · Builtiz has no page here · Check the address, or start from the home page. · Home page |
-| Bar and footer | Skip to the page · Sign in · Builtiz · Legal (Privacy policy · Delete your data · Terms of service · Refund policy) · Contact · hello@builtiz.com · Builtiz is open source under the AGPL-3.0 license. (once the code is public) |
+| Network pages | The words are in `apps/web/lib/site-networks.ts`, checked with the key `site.networks.page`, where a network's own label in quotes may hold a word Builtiz never uses itself (`QUOTED_LABELS`: "Apps and sessions", "Revoke"). Connect {network} in {n} steps · The steps (heard by screen readers) · {Network}'s own labels last checked {date}. · Builtiz's own screen, as a new account sees it. · {Network}'s own sign-in page opens next. (LinkedIn, X) · Headings: What a post holds on {network} · What Builtiz can do · What Builtiz does not do · How to disconnect · Questions · Other networks |
+| Bar and footer | Skip to the page · Sign in · Builtiz · Networks (each network page, by name) · Legal (Privacy policy · Delete your data · Terms of service · Refund policy) · Contact · hello@builtiz.com · Builtiz is open source under the AGPL-3.0 license. (once the code is public) |
 
 ## More networks: the shared base (25 Nov 2026)
 

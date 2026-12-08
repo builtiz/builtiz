@@ -4,6 +4,8 @@
  * `app/(site)/site/sitemap.xml` only send it. They live inside the site's folder, so on the app's host
  * (app.builtiz.com) `/robots.txt` and `/sitemap.xml` answer not-found, and its pages keep `noindex` (lib/site-host.ts).
  */
+import { networkPages } from './site-networks';
+import { SITE_PAGES } from './site-pages';
 import { sitePaths } from './site-seo';
 
 /**
@@ -52,7 +54,7 @@ export function robotsTxt(origin: string): string {
 }
 
 /** Every public page that exists, at its one address on the site's host, and nothing else. */
-export function sitemapXml(origin: string, paths: string[] = sitePaths()): string {
+export function sitemapXml(origin: string, paths: string[] = sitePaths(SITE_PAGES, networkPages())): string {
   const urls = paths.map((path) => `  <url><loc>${origin}${path === '/' ? '/' : path}</loc></url>`);
   return ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', ...urls, '</urlset>', ''].join('\n');
 }
