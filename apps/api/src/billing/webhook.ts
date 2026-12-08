@@ -41,7 +41,12 @@ export function paddleWebhook(deps: WebhookDeps | undefined): (request: Request,
     if (!deps) return answer(response, 404, 'Billing is not turned on for this copy of Builtiz.');
     if (request.method !== 'POST') return answer(response, 405, 'This address takes only POST.');
     readRaw(request, response, (problem?: unknown) => {
-      if (problem) return answer(response, (problem as { type?: unknown }).type === 'entity.too.large' ? 413 : 400, 'The request could not be read.');
+      if (problem) {
+        // The body reader's own kind of failure (body-parser's `type`, such as `entity.too.large`), never the body.
+        const type = (problem as { type?: unknown }).type;
+        console.log(`[billing] webhook refused: body unreadable (${typeof type === 'string' && /^[a-z.]{1,40}$/.test(type) ? type : 'unknown'})`);
+        return answer(response, type === 'entity.too.large' ? 413 : 400, 'The request could not be read.');
+      }
       const body: unknown = request.body;
       const rawBody = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
       const checked = verifyPaddleSignature(rawBody, request.headers['paddle-signature'], deps.secrets, (deps.now ?? Date.now)());

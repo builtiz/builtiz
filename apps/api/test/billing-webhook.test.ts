@@ -202,6 +202,31 @@ describe('the webhook and its job', () => {
     }
   });
 
+  it('logs a body that cannot be read by its kind alone, and a simulation sent to a live copy as a bad id', async () => {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
+    try {
+      // Over the 100 KB limit: 413, logged by its kind, with none of the body.
+      const big = JSON.stringify({ event_id: paddleId('evt'), filler: `MARKER-${'x'.repeat(110_000)}` });
+      expect((await deliver(big, signPaddle(big, stand.secret, Math.floor(Date.now() / 1000)))).status).toBe(413);
+      expect(lines.at(-1)).toBe('[billing] webhook refused: body unreadable (entity.too.large)');
+      expect(lines.join('\n')).not.toContain('MARKER');
+      // A live copy: Paddle's simulator's id is refused, 400 and said why, and nothing is recorded.
+      const live = await startPaddleStandIn('live');
+      const liveProvider = paddleProvider(readPaddle(paddleEnv(live), 'live'));
+      const liveApp = await testApp(handle, queue, { networks, billingWebhook: { db: handle.db, queue, provider: liveProvider, secrets: [live.secret] } });
+      const simulated = webhook(live.secret, 'subscription.created', standInSubscription(PRICES.builderMonth, null), { eventId: `ntfsimevt_${paddleId('x').slice(2)}` });
+      const answer = await request(liveApp.app.getHttpServer()).post('/api/billing/webhook/paddle').set('content-type', 'application/json').set('paddle-signature', simulated.signature).send(simulated.body);
+      expect(answer.status).toBe(400);
+      expect(lines.at(-1)).toBe('[billing] webhook refused: event could not be read (bad id)');
+      expect(await handle.db.select().from(billingEvents)).toHaveLength(0);
+      await liveApp.close();
+      await live.close();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("takes Paddle's simulated events on the sandbox only, marked so their job changes nothing", async () => {
     const simulatedId = `ntfsimevt_${paddleId('x').slice(2)}`;
     const sub = standInSubscription(PRICES.builderMonth, null);
@@ -301,7 +326,11 @@ describe('the webhook and its job', () => {
     const [before] = await handle.db.select().from(subscriptions);
     // Paddle would now answer canceled, yet the simulation writes nothing: only a real event brings that in.
     stand.subscriptions.set(real.id, { ...real, status: 'canceled', updated_at: new Date(Date.now() + 5000).toISOString() });
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     expect(await workBillingEvent(deps, (await received('subscription.canceled', real, simulated())).id)).toBe('refused');
+    log.mockRestore();
+    expect(lines).toContain('[billing] event subscription.canceled simulated: not applied');
     // A simulated approved chargeback on it: nothing is canceled at Paddle and the plan stays.
     stand.subscriptions.set(real.id, real);
     stand.calls.length = 0;
