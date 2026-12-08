@@ -56,9 +56,10 @@ export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>((['threads'
 /**
  * Built and connectable on the hosted copy once its app's keys are set, so the privacy policy and the deletion page
  * cover it, but kept out of the demo and every other public page until its live check passes (decided 8 Dec 2026).
- * Discord was here from #96 until it went live on 8 Dec 2026. A network leaves by itself once `HOSTED_NETWORKS` marks it live.
+ * Empty: Discord was here from #96 until it went live on 8 Dec 2026. Add a network here when one is built ahead of
+ * its live check, and take it out in the change that marks it live in `HOSTED_NETWORKS`.
  */
-export const BUILT_NOT_SHOWN: ReadonlySet<Network> = new Set<Network>(([] as Network[]).filter((network) => HOSTED_NETWORKS[network] !== 'live'));
+export const BUILT_NOT_SHOWN: ReadonlySet<Network> = new Set<Network>();
 
 /** A network people can connect on the hosted copy before the public pages open it: built, in the demo or not. */
 export function connectableBeforeOpen(network: Network): boolean {

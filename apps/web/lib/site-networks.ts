@@ -338,7 +338,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     disconnect: {
       builtiz: 'In Builtiz, open Social accounts and press Disconnect on your Discord channel. Builtiz asks Discord to delete its link at once. Posts you scheduled for it wait, on hold, until you connect it again.',
-      network: 'In Discord, open your server\'s settings, then "Integrations", then "Webhooks", and delete the one named Builtiz.',
+      network: 'In Discord, open your server\'s settings, then "Integrations", then "Webhooks", and delete the one Builtiz made.',
     },
     faq: [
       {

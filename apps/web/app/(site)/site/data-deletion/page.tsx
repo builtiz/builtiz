@@ -61,7 +61,7 @@ export default function DataDeletionPage() {
             {telegram ? (
               <li>Telegram: in Telegram's settings for your channel or group, open "Administrators" and remove your bot. To stop the bot everywhere, send /token to @BotFather to make a new token. Builtiz then cannot post with the old one.</li>
             ) : null}
-            {discord ? <li>Discord: in Discord's settings for your server, open "Integrations", then "Webhooks", and delete the one named Builtiz.</li> : null}
+            {discord ? <li>Discord: in Discord's settings for your server, open "Integrations", then "Webhooks", and delete the one Builtiz made.</li> : null}
           </List>
         </>
       ),
