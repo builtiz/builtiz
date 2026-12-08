@@ -915,5 +915,23 @@ describe('the webhook and its job', () => {
       expect(started).toHaveLength(1);
       expect(started[0]).toMatchObject({ properties: expect.objectContaining({ plan: 'builder', billing_interval: 'month' }) });
     });
+
+    it('a plan changed, then ended by a chargeback, on live: one subscription_changed, one subscription_canceled and one payment_refunded', async () => {
+      const maya = await api.person();
+      const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+      live.subscriptions.set(sub.id, sub);
+      checkouts.set(sub.id, maya.accountId);
+      await workBillingEvent(liveDeps, (await recorded('subscription.created', sub.id, 'live')).id);
+      live.subscriptions.set(sub.id, { ...sub, items: [{ recurring: true, price: { id: PRICES.proMonth } }], updated_at: new Date(Date.now() + 5000).toISOString() });
+      await workBillingEvent(liveDeps, (await recorded('subscription.updated', sub.id, 'live')).id);
+      const chargeback = { kind: 'adjustment', action: 'chargeback', status: 'approved', type: null, transactionId: null };
+      expect(await workBillingEvent(liveDeps, (await recorded('adjustment.created', sub.id, 'live', chargeback)).id)).toBe('applied');
+      await analytics.shutdown(5_000);
+      const named = (name: string) => transport.events.filter((event) => event.event === name && event.distinctId === maya.accountId);
+      expect(named('subscription_started')).toHaveLength(1);
+      expect(named('subscription_changed')).toEqual([expect.objectContaining({ properties: { from_plan: 'builder', plan: 'pro', billing_interval: 'month' } })]);
+      expect(named('subscription_canceled')).toEqual([expect.objectContaining({ properties: expect.objectContaining({ plan: 'pro', tenure_days: 0 }) })]);
+      expect(named('payment_refunded')).toEqual([expect.objectContaining({ properties: { plan: 'pro' } })]);
+    });
   });
 });

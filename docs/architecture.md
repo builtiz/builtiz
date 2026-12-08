@@ -563,14 +563,14 @@ Posts on Builtiz's test network send nothing. The free tools (`preview_post`, `f
 
 ### Dashboards
 
-Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition, activation, retention, posting health, AI assistants and revenue. Each tile names its one source, so a number is never counted from two places, and the dashboards can be rebuilt from this list (steps in `docs/measurement-setup.md`). Every tile built on app events filters out accounts whose person property `internal` is true (set by hand in PostHog on Builtiz's own and test accounts). The site's events carry no person and no `internal`, and adding one would need an id or a mark kept in the browser, which the site never keeps. So they are kept clean another way: the site counts only on its own host (`$host` is builtiz.com; the pages exist on no other), automated browsers are dropped by PostHog's own filter (it found the test runner's headless Chromium a bot, 8 Dec), and Builtiz's own browsers turn on Global Privacy Control (or Do Not Track), which the site honours by sending nothing. Each site tile filters `$host` = `builtiz.com`. A funnel or retention tile names the event of its own step; `account_created` is its start. Builtiz's test network sends nothing, so no filter is needed for it.
+Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition, activation, retention, posting health, AI assistants and revenue. Each tile names its one source, so a number is never counted from two places, and the dashboards can be rebuilt from this list (steps in `docs/measurement-setup.md`). Every tile built on app events filters out accounts whose person property `internal` is true (set by hand in PostHog on Builtiz's own and test accounts). The site's events carry no person and no `internal`, and adding one would need an id or a mark kept in the browser, which the site never keeps. So they are kept clean another way: the site counts only on its own host (`$host` is builtiz.com; the pages exist on no other), automated browsers are dropped by PostHog's own filter (it found the test runner's headless Chromium a bot, 8 Dec), and Builtiz's own browsers turn on Global Privacy Control (or Do Not Track), which the site honours by sending nothing. Each site tile filters `$host` = `builtiz.com`. Its limit: a browser of Builtiz's own without Global Privacy Control, or someone testing from another device, is counted as a visitor, so the site tiles are a little high until launch; turning it on in every browser that visits builtiz.com for Builtiz is on the pre-launch checklist (`docs/measurement-setup.md`, step 6). A funnel or retention tile names the event of its own step; `account_created` is its start. Builtiz's test network sends nothing, so no filter is needed for it.
 
 **Acquisition.** Site counts are cookieless and a lower bound (ad blockers stop some), and cannot be joined to accounts: they sit beside `account_created` by day, in aggregate.
 
 | Tile | Source | How |
 |---|---|---|
 | Site visits by day | `$pageview` (the public pages) | Trend, unique visitors per day, by `$pathname` |
-| Where visits come from | `$pageview` | Trend by `$referring_domain` and `utm_source`, leaving out `builtiz.com` (a visit's later pages keep the site it came from; a reload or a link from the app names builtiz.com). Sent since 8 Dec: before, `save_referrer: false` sent no referrer |
+| Where visits come from | `$pageview` | Unique visitors by `$referring_domain` and `utm_source`, leaving out `builtiz.com`: never a plain count of pageviews, since the referrer is kept for the visit and rides on every later pageview of it (and a reload or a link from the app names builtiz.com). Sent since 8 Dec: before, `save_referrer: false` sent no referrer |
 | Demo tried | `site_demo_typed` | Trend per day |
 | "Email me at launch" pressed | `site_launch_clicked` | Trend per day |
 | Launch-list sign-ups | `site_launch_joined` | Trend per day |
@@ -630,6 +630,22 @@ Six dashboards in PostHog (decided 2 Dec 2026, the measurement row): acquisition
 | Refunds | `payment_refunded` | Trend by `plan` |
 | Plan limits reached | `plan_limit_reached` (not built yet) | Trend by `limit` |
 | Monthly recurring revenue | The payment provider's dashboard (not built yet) | Read there, not in PostHog |
+
+**Which tiles have data** (checked 8 Dec 2026, every tile above: is the event sent by the code, and what is left). "Sent" means the code sends it, with a test, once the keys are on and the account shares; production shows nothing yet for the app tiles because no account is counted (migrations 0017 and 0018 turned every existing account off, sign-ups are off), and PostHog lists an event for a tile only after it received it once.
+
+| Dashboard | Tiles and events | Sent today? | Left |
+|---|---|---|---|
+| Acquisition | Site visits, demo, "Email me at launch", sign-ups (`$pageview`, `site_demo_typed`, `site_launch_clicked`, `site_launch_joined`) | Yes, once `NEXT_PUBLIC_POSTHOG_KEY` is set at build | None |
+| Acquisition | Where visits come from (`$referring_domain`) | Yes, since 8 Dec (`save_referrer: true`) | None |
+| Acquisition | Accounts made by `sign_in_method` (`account_created`) | Yes (`analytics-events.test.ts`) | Data once an account shares. An account turned on later sends it dated on its creation day |
+| Activation | `account_created`, `social_account_connected`, `post_scheduled`, `post_posted`, `social_account_connect_failed` | Yes (`analytics-events.test.ts` walks each) | Data once an account shares |
+| Retention | `post_scheduled`; accounts deleted from `deleted_accounts` | Yes; the table is read in the database | The deleted-accounts count is a query in the database, never a PostHog tile |
+| Posting health | `post_posted` (`delay`, `attempts`), `post_failed` (`reason`, `retryable`), `post_unconfirmed`, `post_on_hold`, `social_account_needs_reconnecting` | Yes (`analytics-events.test.ts`) | Data once an account shares. The worker counts only while the API has marked it can delete at PostHog |
+| Posting health | Is posting working (Sentry's uptime monitor on `/api/status`) | Not in PostHog | The monitor is set up by hand (`docs/measurement-setup.md`, step 4) |
+| AI assistants | `assistant_connected`, `assistant_disconnected`, `assistant_tool_called`, `assistant_drafts_approved`, `post_scheduled` with `made_by` | Yes (`analytics-events.test.ts`) | Data once an account shares |
+| Revenue | `subscription_started`, `subscription_changed`, `subscription_canceled`, `payment_refunded` | Only with `BILLING=live`, by design: production is on the sandbox, so none is sent yet (`billing-webhook.test.ts`, "revenue events, live only", tests all four since 8 Dec) | Data after go-live |
+| Revenue | `checkout_started`, `plan_limit_reached` | No: not built | Checkout (billing pull request 4) and the limit's own pull request |
+| Revenue | Monthly recurring revenue | Read at Paddle | None |
 
 ## Error reports
 
