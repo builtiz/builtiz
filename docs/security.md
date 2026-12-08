@@ -11,6 +11,7 @@ As of 27 Nov 2026 (open items moved out; the checks below are as of 19 to 22 Nov
 | Finding | Why it is skipped | Added |
 | --- | --- | --- |
 | `8adf70c…:docs/research/2026-12-04-measurement/handover.md:generic-api-key:265` | A research note quoted a made-up test key (`phc_` followed by sample text) from a test file. It was never a real key. The line was reworded the next day, but the squash-merged commit stays in `dev`'s history, which cannot be rewritten on a shared branch | 3 Dec 2026, Chintan's yes |
+| `8eb901e…:apps/web/lib/telegram-connect.test.ts:telegram-bot-api-token:20`, `…social-accounts-api.test.ts:…:84`, `…packages/connectors/test/telegram.test.ts:…:93` and `:94` | Telegram's tests (#92) wrote made-up bot tokens in a real token's shape. None was ever a real token. The tests now build them at runtime (#97), but the squash-merged commit stays in `dev`'s history. One line per spot, since the scan does not say which it caught | 8 Dec 2026, Chintan's yes ("gitleaks ok") |
 
 ## What was checked and found
 
