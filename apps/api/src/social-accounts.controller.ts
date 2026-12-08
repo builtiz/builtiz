@@ -37,6 +37,9 @@ const refusals = (name: string): Record<ConnectProblem, string> => ({
   // These two come back only from a network a person connects by their address (Mastodon).
   address_shape: `That is not a ${name} address. ${NOTHING} Send \`address\` as your full address, like @name@mastodon.social.`,
   address_not_found: `Builtiz couldn't find that address. ${NOTHING} Check the spelling of the name and the part after the last @.`,
+  // These two come only with billing on, from the person's plan.
+  needs_plan: `${name} needs a plan. ${NOTHING}`,
+  plan_accounts_used: `Your plan's ${name} accounts are all connected. ${NOTHING} Disconnect one to connect another.`,
 });
 const refusal = (problem: ConnectProblem, network: SocialNetwork) => refusals(RULES[network].name)[problem];
 
@@ -95,13 +98,17 @@ export class SocialAccountsController {
   /** The account's social accounts, oldest first. Never what Builtiz holds to post as the person. */
   @Get()
   async list(@Req() request: object): Promise<SocialAccounts> {
-    const { accounts, onTestNetwork } = await list(this.db, currentAccount(request));
+    const accountId = currentAccount(request);
+    const { accounts, onTestNetwork } = await list(this.db, accountId);
+    // A plan that counts posts on every network (Free's 15, billing on) has every network checked before Schedule.
+    const plan = this.networks.billing ? await this.networks.billing.planOf(this.db, accountId) : null;
+    const everyNetwork = plan?.limits.postsPerMonth != null;
     return {
       accounts: accounts.map(({ row, onHold }) => toSocialAccount(row, onHold)),
       turnedOn: this.networks.keys !== undefined,
       offered: this.networks.offered,
       onTestNetwork,
-      counted: this.networks.offered.filter((network) => this.networks.connectors[network].beforeSchedule !== undefined),
+      counted: this.networks.offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
     };
   }
 

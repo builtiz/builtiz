@@ -40,6 +40,8 @@ export const PROBLEMS = [
    * there: nothing new was posted. The person edits the words.
    */
   'duplicate',
+  /** The person's plan does not cover the post when it is due (an X post on Free, or past the month's X posts). The engine's, never a connector's: it waits on hold until the plan does. */
+  'needs_plan',
 ] as const;
 export type Problem = (typeof PROBLEMS)[number];
 
@@ -64,6 +66,10 @@ export const CONNECT_PROBLEMS = [
   'address_shape',
   /** The address's server answered that it has no such account. */
   'address_not_found',
+  /** The person's plan has no posts on this network (X on Free). The engine's, never a connector's. */
+  'needs_plan',
+  /** The person's plan has its social accounts on this network connected already. The engine's, never a connector's. */
+  'plan_accounts_used',
 ] as const;
 export type ConnectProblem = (typeof CONNECT_PROBLEMS)[number];
 
@@ -251,6 +257,10 @@ export const SCHEDULE_PROBLEMS = [
   'allowance_used',
   /** The account's posts for the day are used (X: 25 a day, 10 in its first week). */
   'daily_cap',
+  /** The plan in force has no posts on this network (Free has no X). The engine says it before the connector is asked. */
+  'needs_plan',
+  /** The plan's posts on this network for that month are used (X's monthly posts; Free's 15 elsewhere). */
+  'plan_used',
 ] as const;
 export type ScheduleProblem = (typeof SCHEDULE_PROBLEMS)[number];
 
@@ -263,7 +273,12 @@ export type AllowanceKind = (typeof ALLOWANCE_KINDS)[number];
  * of your 25 X posts with links this month."); or `left_out`, with why, and when it fits again where that is known.
  */
 export type ScheduleCheck =
-  | { kind: 'fits'; uses?: { kind: AllowanceKind; used: number; of: number } | undefined }
+  | {
+      kind: 'fits';
+      uses?: { kind: AllowanceKind; used: number; of: number } | undefined;
+      /** What the post uses of the plan's posts that month, when `ScheduleInput.plan` was given. */
+      planUses?: { used: number; of: number } | undefined;
+    }
   | {
       kind: 'left_out';
       problem: ScheduleProblem;
@@ -285,6 +300,22 @@ export interface ScheduleInput {
    * The account's live posts (scheduled, on their way, or posted) with a time from `since` on, the post being
    * checked not among them. Read by the engine; the connector counts them its own way.
    */
+  postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
+  /**
+   * The person's plan, where billing counts this account's posts: its monthly counts replace the connector's own
+   * defaults (X: 25 posts with links per account), and are counted across the plan, not the one account. Left out:
+   * no plan counts here (billing off, or the account not in it), and the connector counts as before.
+   */
+  plan?: PlanCount | undefined;
+}
+
+/** A plan's monthly counts for one network, and the plan's posts there, read by the engine. */
+export interface PlanCount {
+  /** Posts a month on this network across the plan. */
+  postsPerMonth: number;
+  /** Of those, posts with a link (X). */
+  linkPostsPerMonth: number;
+  /** The plan's live posts on this network (every social account of the person) from `since` on, the post being checked not among them. */
   postsSince(since: Date): Promise<Array<{ text: string; publishAt: Date }>>;
 }
 

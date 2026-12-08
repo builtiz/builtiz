@@ -156,7 +156,7 @@ export interface PostSocialAccount {
 }
 
 /** Why a post failed, is on hold, or waits. Never a network's own text. */
-export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate'] as const;
+export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan'] as const;
 export type PostProblem = (typeof POST_PROBLEMS)[number];
 
 /** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */
@@ -223,6 +223,10 @@ export const CONNECT_PROBLEMS = [
   'other_account',
   'address_shape',
   'address_not_found',
+  /** The plan in force has no X (Free): X needs a plan. */
+  'needs_plan',
+  /** The plan's social accounts on this network are all connected. */
+  'plan_accounts_used',
 ] as const;
 export type ConnectProblem = (typeof CONNECT_PROBLEMS)[number];
 
@@ -235,8 +239,11 @@ export function isConnectStart(value: unknown): value is ConnectStart {
   return isRecord(value) && isText(value.address) && /^https?:\/\//.test(value.address);
 }
 
-/** Why a network leaves an account out of a post before Schedule (X: its allowance or its day's posts are used). */
-export const SCHEDULE_PROBLEMS = ['allowance_used', 'daily_cap'] as const;
+/**
+ * Why an account is left out of a post before Schedule: X's allowance or its day's posts are used; the plan in force
+ * has no X (`needs_plan`); the plan's posts for that month are used (`plan_used`: X's monthly posts, or Free's 15).
+ */
+export const SCHEDULE_PROBLEMS = ['allowance_used', 'daily_cap', 'needs_plan', 'plan_used'] as const;
 export type ScheduleProblem = (typeof SCHEDULE_PROBLEMS)[number];
 /** What an allowance counts. */
 export const ALLOWANCE_KINDS = ['link_posts'] as const;
@@ -249,6 +256,11 @@ export interface PlaceCheck {
   leftOut: { problem: ScheduleProblem; until: string | null; firstWeekPerDay?: number } | null;
   /** What the post uses of an allowance, when it uses one: "Uses 1 of your 25 link posts this month". */
   uses: { kind: AllowanceKind; used: number; of: number } | null;
+  /**
+   * With billing on for the account: what the post uses of the plan's posts that month ("Post 12 of your 150 X posts
+   * this month"), on X or on Free's other networks. Left out (or null) when no plan counts this account's posts.
+   */
+  planUses?: { used: number; of: number } | null;
 }
 
 export interface ScheduleCheckAnswer {
@@ -264,7 +276,8 @@ export function isScheduleCheckAnswer(value: unknown): value is ScheduleCheckAns
         isRecord(place) &&
         isText(place.socialAccountId) &&
         (place.leftOut === null || (isRecord(place.leftOut) && isOneOf(SCHEDULE_PROBLEMS, place.leftOut.problem) && (place.leftOut.until === null || isText(place.leftOut.until)))) &&
-        (place.uses === null || (isRecord(place.uses) && isOneOf(ALLOWANCE_KINDS, place.uses.kind) && typeof place.uses.used === 'number' && typeof place.uses.of === 'number')),
+        (place.uses === null || (isRecord(place.uses) && isOneOf(ALLOWANCE_KINDS, place.uses.kind) && typeof place.uses.used === 'number' && typeof place.uses.of === 'number')) &&
+        (place.planUses === undefined || place.planUses === null || (isRecord(place.planUses) && typeof place.planUses.used === 'number' && typeof place.planUses.of === 'number')),
     )
   );
 }
@@ -854,3 +867,30 @@ export interface UndoLinkAnswer {
 export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
   return isRecord(value) && (UNDO_LINK_OUTCOMES as readonly unknown[]).includes(value.outcome) && typeof value.moved === 'number' && typeof value.kept === 'number';
 }
+
+/** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). The prices live at the payment provider. */
+export const PLAN_NAMES = ['free', 'builder', 'pro'] as const;
+export type PlanName = (typeof PLAN_NAMES)[number];
+
+/**
+ * What a plan allows, the same in every country (2 Dec 2026). Each post to each social account counts, by the post's
+ * own time in the UTC month (8 Dec 2026, question 5). X's two monthly counts are the plan's, across all the
+ * account's X accounts; X's daily cap stays per X account (`docs/connectors.md`).
+ */
+export interface PlanLimits {
+  /** X posts a month across the plan. 0: the plan has no X. */
+  xPostsPerMonth: number;
+  /** Of those, posts with a link. */
+  xLinkPostsPerMonth: number;
+  /** Posts a month on the networks other than X. Null: no limit. */
+  postsPerMonth: number | null;
+  /** Social accounts connected on one network. */
+  socialAccountsPerNetwork: number;
+}
+
+/** One edit here changes the pricing page, the app and the API. */
+export const PLANS: Readonly<Record<PlanName, Readonly<PlanLimits>>> = {
+  free: { xPostsPerMonth: 0, xLinkPostsPerMonth: 0, postsPerMonth: 15, socialAccountsPerNetwork: 1 },
+  builder: { xPostsPerMonth: 150, xLinkPostsPerMonth: 25, postsPerMonth: null, socialAccountsPerNetwork: 2 },
+  pro: { xPostsPerMonth: 300, xLinkPostsPerMonth: 60, postsPerMonth: null, socialAccountsPerNetwork: 5 },
+};

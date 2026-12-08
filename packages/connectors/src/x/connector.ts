@@ -34,8 +34,8 @@ export interface XConfig {
   authUrl: string;
   apiUrl: string;
   /**
-   * Posts with a link an account may schedule a month (25 for now; the pricing slice sets each plan's number, decided 27 Nov 2026). Until
-   * plans are built, every account has Builder's.
+   * Posts with a link an account may schedule a month, where no plan counts them (billing off, or an account billing
+   * does not cover yet): Builder's 25 (decided 27 Nov 2026). With a plan, `ScheduleInput.plan` says the number.
    */
   linkPostsPerMonth: number;
   /** Posts an account may schedule for one day, and in its first week on Builtiz (decided 25 Nov 2026: 25 and 10). */
@@ -360,23 +360,35 @@ const dayStart = (at: Date) => new Date(Date.UTC(at.getUTCFullYear(), at.getUTCM
 /**
  * X's counts before Schedule (decided 25 Nov 2026): posts with a link a month, and posts a day (fewer in the
  * account's first week on Builtiz). Counted by the post's own time, in UTC: the month and the day the post goes in.
+ * With a plan (`input.plan`, billing on for the person): the plan's X posts a month and its posts with a link, both
+ * counted across every X account of the plan, in place of the 25 per account; the daily cap stays per account.
  */
 export async function xScheduleCheck(config: Pick<XConfig, 'linkPostsPerMonth' | 'postsPerDay' | 'postsPerDayFirstWeek'>, input: ScheduleInput): Promise<ScheduleCheck> {
-  const { text, publishAt, postsSince } = input;
+  const { text, publishAt, postsSince, plan } = input;
   const day = dayStart(publishAt);
   const nextDay = new Date(day.getTime() + 86_400_000);
   const month = monthStart(publishAt);
   const nextMonth = new Date(Date.UTC(publishAt.getUTCFullYear(), publishAt.getUTCMonth() + 1, 1));
-  const since = new Date(Math.min(day.getTime(), month.getTime()));
+  const inMonth = (post: { publishAt: Date }) => post.publishAt >= month && post.publishAt < nextMonth;
+  // Without a plan, one read covers the day and the month; with one, the month is the plan's own read.
+  const since = plan ? day : new Date(Math.min(day.getTime(), month.getTime()));
   const all = await postsSince(since);
   const firstWeek = publishAt.getTime() < input.connectedAt.getTime() + FIRST_WEEK_MS;
   const perDay = firstWeek ? config.postsPerDayFirstWeek : config.postsPerDay;
   const thatDay = all.filter((post) => post.publishAt >= day && post.publishAt < nextDay).length;
   if (thatDay >= perDay) return { kind: 'left_out', problem: 'daily_cap', until: nextDay, ...(firstWeek ? { firstWeekPerDay: perDay } : {}) };
-  if (xLinks(text).length === 0) return { kind: 'fits' };
-  const linked = all.filter((post) => post.publishAt >= month && post.publishAt < nextMonth && xLinks(post.text).length > 0).length;
-  if (linked >= config.linkPostsPerMonth) return { kind: 'left_out', problem: 'allowance_used', until: nextMonth };
-  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: config.linkPostsPerMonth } };
+  const monthPosts = plan ? (await plan.postsSince(month)).filter(inMonth) : all.filter(inMonth);
+  let planUses: { used: number; of: number } | undefined;
+  if (plan) {
+    if (monthPosts.length >= plan.postsPerMonth) return { kind: 'left_out', problem: 'plan_used', until: nextMonth };
+    planUses = { used: monthPosts.length + 1, of: plan.postsPerMonth };
+  }
+  const withPlan = planUses ? { planUses } : {};
+  if (xLinks(text).length === 0) return { kind: 'fits', ...withPlan };
+  const allowance = plan ? plan.linkPostsPerMonth : config.linkPostsPerMonth;
+  const linked = monthPosts.filter((post) => xLinks(post.text).length > 0).length;
+  if (linked >= allowance) return { kind: 'left_out', problem: 'allowance_used', until: nextMonth };
+  return { kind: 'fits', uses: { kind: 'link_posts', used: linked + 1, of: allowance }, ...withPlan };
 }
 
 /**

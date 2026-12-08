@@ -474,8 +474,9 @@ type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | '
 const LATE_MS = 15 * 60_000;
 
 /** True for a post on hold whose social account is connected again: its time passed while it waited, and it is scheduled again like a failed one. */
-export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount'>): boolean {
-  return post.state === 'on_hold' && post.socialAccount?.state === 'connected';
+export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount'> & Partial<Pick<Post, 'problem'>>): boolean {
+  // Held for a plan (billing on) is not past its time: it waits for the plan, and says so.
+  return post.state === 'on_hold' && post.problem !== 'needs_plan' && post.socialAccount?.state === 'connected';
 }
 
 /**
@@ -509,6 +510,8 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   const none: PostLineWords = { words: null, action: null, link: null };
   if (post.state === 'on_hold') {
     if (!account) return { ...none, words: REMOVED_ACCOUNT_LINE };
+    // Held at its time because the plan did not cover it (billing on): it waits for the plan, not for a reconnect.
+    if (post.problem === 'needs_plan') return { ...none, words: `${name} needs a plan. Nothing was posted. This post waits, and goes at its time if a plan covers it by then.` };
     if (account.state === 'connected') return { ...none, words: `${name} was not connected at this post's time. Nothing was posted. Pick a time and schedule it again.` };
     if (account.state === 'disconnected' || post.problem === 'disconnected') {
       return { ...none, words: `${shownName(account)} is disconnected. Nothing was posted.`, action: { label: 'Connect again', accountId: account.id } };
@@ -570,6 +573,7 @@ export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAcc
   if (post.state !== 'on_hold') return null;
   const account = post.socialAccount;
   if (!account) return 'Nothing was posted.';
+  if (post.problem === 'needs_plan') return `${RULES[post.network].name} needs a plan`;
   if (account.state === 'connected') return 'Its time passed. Nothing was posted.';
   if (account.state === 'disconnected' || post.problem === 'disconnected') return `${shownName(account)} is disconnected.`;
   return `${RULES[post.network].name} needs reconnecting.`;

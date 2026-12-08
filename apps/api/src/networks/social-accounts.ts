@@ -17,7 +17,8 @@ import {
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, asc, eq, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { lockPlan, type Billing } from '../billing/plans.js';
 import type { TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
 import { contextFor, reencryptServerApps } from './server-apps.js';
@@ -46,6 +47,8 @@ export interface Networks {
   localServers?: boolean;
   /** Tests only: how long a post's extras may take, in place of 30 seconds. */
   prepareMs?: number;
+  /** Plans and their limits (BILLING, `billing/plans.ts`). Undefined: billing is off, and nothing counts a plan. */
+  billing?: Billing | undefined;
 }
 
 const boundTo = (socialAccountId: string) => `social_account_secrets:${socialAccountId}:secrets`;
@@ -165,6 +168,10 @@ export async function saveConnection(
     .from(socialAccounts)
     .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, account.networkAccountId)));
   const result = await inTransaction(db, async ({ db: tx, executor }) => {
+    // The plan's social accounts on this network (billing on): counted under the plan lock, so two connects at once
+    // cannot both take the last one. A reconnect of an account still here is not a new one, and is never refused.
+    const refusal = await planRefusesConnect(tx, networks, accountId, network, account.networkAccountId);
+    if (refusal) return { kind: 'refused' as const, problem: refusal };
     const values = {
       handle: account.handle,
       name: account.name,
@@ -203,7 +210,8 @@ export async function saveConnection(
     const again = await tx
       .update(posts)
       .set({ status: 'scheduled', problem: null, notBefore: null })
-      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), sql`${posts.publishAt} > now()`))
+      // A post held because the plan does not cover it waits for the plan, never for a reconnect (`releasePlanHolds`).
+      .where(and(eq(posts.socialAccountId, row.id), eq(posts.status, 'on_hold'), notPlanHold, sql`${posts.publishAt} > now()`))
       .returning({ id: posts.id, publishAt: posts.publishAt });
     for (const post of again) await queue.schedulePublish(post.id, row.id, post.publishAt, executor);
     // A post left waiting for the person only because its account could not be read (disconnected, a sign-in that
@@ -224,6 +232,11 @@ export async function saveConnection(
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0 };
   });
+  if (result.kind === 'refused') {
+    // Nothing was saved: the sign-in the network gave is ended there, so Builtiz keeps none nobody can use.
+    await networks.connectors[network].signOut(account, secrets, networks.base).catch(() => undefined);
+    return result;
+  }
   const at = new Date();
   afterCommit(() => sendEvent(db, accountId, 'social_account_connected', { network, reconnected: before !== undefined }, { seed: `${result.row.id}:${seedTime(at)}`, at }));
   refreshNetworksConnected(db, accountId);
@@ -271,6 +284,71 @@ export async function signOutAtNetwork(db: Database, networks: Networks, row: So
   } catch {
     return false;
   }
+}
+
+/** Not a post held for a plan: a reconnect never releases those (`releasePlanHolds` does). */
+const notPlanHold = or(isNull(posts.problem), ne(posts.problem, 'needs_plan'));
+
+/**
+ * Whether the person's plan refuses connecting this network account (billing on): X on a plan with no X
+ * (`needs_plan`), or a new social account past the plan's accounts on the network (`plan_accounts_used`). A network
+ * account that is here and not disconnected is a reconnect, never refused. `networkAccountId` left out (a start on the
+ * network's page, before Builtiz knows who signs in): asked as a new account. Takes the plan lock.
+ */
+export async function planRefusesConnect(
+  tx: TxDatabase,
+  networks: Networks,
+  accountId: string,
+  network: Network,
+  networkAccountId?: string,
+): Promise<'needs_plan' | 'plan_accounts_used' | undefined> {
+  const plan = networks.billing ? await networks.billing.planOf(tx, accountId) : null;
+  if (!plan) return undefined;
+  await lockPlan(tx, accountId);
+  const here = await tx
+    .select({ networkAccountId: socialAccounts.networkAccountId })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), ne(socialAccounts.status, 'disconnected')));
+  // A reconnect keeps the account it had; what it may post is the plan's to say when it posts.
+  if (networkAccountId !== undefined && here.some((row) => row.networkAccountId === networkAccountId)) return undefined;
+  if (network === 'x' && plan.limits.xPostsPerMonth === 0) return 'needs_plan';
+  return here.length >= plan.limits.socialAccountsPerNetwork ? 'plan_accounts_used' : undefined;
+}
+
+/**
+ * The plan covers the person's X posts again (a plan chosen, a payment made; called by the billing job, pull request
+ * 2): posts held for a plan whose time is still ahead are scheduled again, each with its job, on accounts that can
+ * post. Held for a plan on an account that needs reconnecting or was disconnected, a post now waits for that
+ * instead, so the reconnect schedules it. One whose time passed waits for the person, as after a reconnect. Each is
+ * asked again when it is claimed, so a post past the new plan's count is held again then. Answers the posts
+ * scheduled again.
+ */
+export async function releasePlanHolds(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string): Promise<number> {
+  return inTransaction(db, async ({ db: tx, executor }) => {
+    const held = await tx
+      .select({ id: posts.id, socialAccountId: posts.socialAccountId, status: socialAccounts.status, problem: socialAccounts.problem })
+      .from(posts)
+      .innerJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
+      .where(and(eq(posts.accountId, accountId), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan')))
+      .for('update', { of: posts });
+    let again = 0;
+    for (const post of held) {
+      if (post.status !== 'connected') {
+        const waitsFor: Problem = post.status === 'disconnected' ? 'disconnected' : post.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
+        await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan')));
+        continue;
+      }
+      const [back] = await tx
+        .update(posts)
+        .set({ status: 'scheduled', problem: null, notBefore: null })
+        .where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`))
+        .returning({ id: posts.id, publishAt: posts.publishAt });
+      if (!back) continue;
+      await queue.schedulePublish(back.id, post.socialAccountId!, back.publishAt, executor);
+      again += 1;
+    }
+    return again;
+  });
 }
 
 /** A post put on hold, as the event about it needs it. */

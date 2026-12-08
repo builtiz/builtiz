@@ -337,12 +337,17 @@ export async function schedule(
       const waitSeconds = by?.postNowSeconds ?? POST_NOW_SECONDS;
       if (check) {
         const when = input.publishAt === 'now' ? new Date(Date.now() + waitSeconds * 1000) : input.publishAt;
+        // The places this press already let through, not written yet: a plan's monthly count includes them.
+        const earlier: SocialNetwork[] = [];
         for (const place of [...due]) {
           if (!place) continue;
           const row = await readForNewPost(tx, accountId, place.id);
           if (!row) return { kind: 'refused', reason: notConnected(1) };
-          const answer = await check(tx, { place: row, text: words(place.network), publishAt: when, draftId, lock: true });
-          if (answer.kind !== 'left_out') continue;
+          const answer = await check(tx, { place: row, text: words(place.network), publishAt: when, draftId, lock: true, earlier });
+          if (answer.kind !== 'left_out') {
+            earlier.push(place.network);
+            continue;
+          }
           // Another network in the same press: used-up posts with links are fixed by a version of its own without the link.
           const withOthers = places.some((other) => other !== null && other.network !== place.network);
           const refusal = leftOutReason(place.network, answer, input.publishAt === 'now', withOthers);
@@ -439,14 +444,18 @@ export async function checkPlaces(
     const [draft] = await tx.select({ id: drafts.id }).from(drafts).where(and(eq(drafts.id, draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)));
     if (!draft) return { kind: 'not_found' };
     const answers: PlaceCheck[] = [];
+    // As Schedule counts them: the places before this one that fit are counted toward a plan's month.
+    const earlier: SocialNetwork[] = [];
     for (const { socialAccountId, text } of places) {
       const place = await readForNewPost(tx, accountId, socialAccountId);
       if (!place) continue;
-      const answer = await check(tx, { place, text, publishAt, draftId, lock: false });
+      const answer = await check(tx, { place, text, publishAt, draftId, lock: false, earlier });
+      if (answer.kind === 'fits') earlier.push(place.network);
       answers.push({
         socialAccountId,
         leftOut: answer.kind === 'left_out' ? { problem: answer.problem, until: answer.until?.toISOString() ?? null, ...(answer.firstWeekPerDay ? { firstWeekPerDay: answer.firstWeekPerDay } : {}) } : null,
         uses: answer.kind === 'fits' ? (answer.uses ?? null) : null,
+        ...(answer.kind === 'fits' && answer.planUses ? { planUses: answer.planUses } : {}),
       });
     }
     return { kind: 'done', places: answers };

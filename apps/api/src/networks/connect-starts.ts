@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ConnectRefused, type Connection, type Network, type ServerApp } from '@builtiz/connectors';
-import { connectStarts, socialAccounts, type Database } from '@builtiz/db';
+import { connectStarts, inTransaction, socialAccounts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
-import { saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
+import { planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
 /**
  * The sign-in round trip, for a network that signs people in on its own page
@@ -63,7 +63,10 @@ export type StartResult =
   | { kind: 'turned_off' }
   | { kind: 'not_offered' }
   | { kind: 'not_found' }
-  /** A network signed in by address: the address could not be used (`address_shape`, `address_not_found`, `network_unreachable`). */
+  /**
+   * A network signed in by address: the address could not be used (`address_shape`, `address_not_found`,
+   * `network_unreachable`). With billing on: the plan refuses a new account there (`needs_plan`, `plan_accounts_used`).
+   */
   | { kind: 'refused'; problem: ConnectRefused['problem'] };
 
 export async function startConnect(
@@ -79,6 +82,12 @@ export async function startConnect(
   if (!keys) return { kind: 'turned_off' };
   const connector = networks.connectors[network];
   if (!connector.signInAddress || !networks.offered.includes(network)) return { kind: 'not_offered' };
+  // A new connect the plan refuses is said before the person leaves for the network's page (X on Free); the return
+  // asks again (`saveConnection`), so this is never the only check.
+  if (!input.socialAccountId && networks.billing) {
+    const refused = await inTransaction(db, ({ db: tx }) => planRefusesConnect(tx, networks, accountId, network));
+    if (refused) return { kind: 'refused', problem: refused };
+  }
   let serverUrl: string | null = null;
   let typed = typeof input.address === 'string' ? input.address : undefined;
   if (input.socialAccountId) {
