@@ -58,7 +58,7 @@ export default function DataDeletionPage() {
             {x ? <li>X: in X's settings, open "Apps and sessions", choose Builtiz, and remove its access.</li> : null}
             {threads ? <li>Threads: in Threads' settings, open "Website permissions" and remove Builtiz.</li> : null}
             {telegram ? (
-              <li>Telegram: in Telegram's settings for your channel or group, open "Administrators" and remove your bot. To stop the bot everywhere, send /token to @BotFather to replace its token. Builtiz then cannot post with it.</li>
+              <li>Telegram: in Telegram's settings for your channel or group, open "Administrators" and remove your bot. To stop the bot everywhere, open @BotFather, send /mybots, choose your bot, and replace its token there. Builtiz then cannot post with it.</li>
             ) : null}
           </List>
         </>

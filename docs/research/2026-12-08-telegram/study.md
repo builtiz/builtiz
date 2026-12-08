@@ -33,7 +33,7 @@ As of 8 Dec 2026. Facts only, each with its source and the day it was read; the 
 ## 5. Who the bot is, and who owns the channel
 
 - **Every call carries the token in its address:** `https://api.telegram.org/bot<token>/METHOD_NAME` (`#making-requests`). A logged address, an error that quotes it, or a file address (`/file/bot<token>/…`, for a channel's picture) leaks the token.
-- A bot token looks like `123456:ABC-DEF…`; "it can be used by anyone to control your bot" (features, "BotFather"). BotFather's `/token` makes a new one; the old one stops working.
+- A bot token looks like `123456:ABC-DEF…`; "it can be used by anyone to control your bot" (features, "BotFather"). BotFather's `/token` makes a new one; the old one stops working. (Its /mybots menu also replaces a bot's token, which the deletion page points to; to confirm in BotFather.)
 - `getMe` answers the bot (since 10.5 a `BotFullInfo`). `getChat` answers the chat. `getChatMember` "is only guaranteed to work for other users if the bot is an administrator in the chat". `ChatMemberAdministrator.can_post_messages`: "True, if the administrator can post messages in the channel …; for channels only" (`#chatmemberadministrator`).
 - `my_chat_member`: "The bot's chat member status was updated in a chat", with `from`, the "Performer of the action" (`#chatmemberupdated`). A bot learns a private channel's id this way, from its updates.
 - **In a channel, a post shows as the channel**, not as the bot: `Message.from` "may be empty for messages sent to channels"; an author's name shows only as `author_signature` when the channel signs posts. In a group, a bot's message shows under the bot's name.

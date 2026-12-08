@@ -6,6 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { createNetworks } from '../src/networks/networks.js';
+import { needsReconnectingEmail } from '../src/networks/reconnect-email.js';
 import { describeConnector, type Harness } from './connector-suite.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
 
@@ -73,6 +74,19 @@ afterAll(async () => {
 
 const secretPart = (token: string) => token.split(':')[1]!;
 
+describe('the email when a Telegram account needs reconnecting', () => {
+  it('asks for the bot to be an admin again and its token, never an app password or a sign-in page', () => {
+    const mail = needsReconnectingEmail({ to: 'a@b.test', network: 'telegram', handle: 'builtiz_news', cannotPost: false, onHold: 1, at: new Date('2026-12-08T10:00:00Z'), timeZone: 'Asia/Kolkata', link: 'https://app.builtiz.test/x' });
+    expect(mail.subject).toBe('Telegram needs reconnecting');
+    expect(mail.text).toContain('@builtiz_news');
+    expect(mail.text).toContain('Check that your bot is still an admin of your channel or group, then reconnect it in Builtiz with its bot token:');
+    expect(mail.text).not.toMatch(/app password|sign in on Telegram/i);
+    const privateChat = needsReconnectingEmail({ to: 'a@b.test', network: 'telegram', handle: '', name: 'Team notes', cannotPost: false, onHold: 0, at: new Date('2026-12-08T10:00:00Z'), timeZone: null, link: 'https://x.test' });
+    expect(privateChat.text).toContain('Team notes');
+    expect(privateChat.text).not.toContain('@');
+  });
+});
+
 describe('connecting Telegram through the API', () => {
   it('is offered with no app values of ours', () => {
     expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }).offered).toContain('telegram');
@@ -135,17 +149,26 @@ describe('connecting Telegram through the API', () => {
 
   it('writes no token in a log line, even when Telegram cannot be reached', async () => {
     const lines: string[] = [];
-    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));
-    const warn = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));
+    const keep = (...args: unknown[]) => void lines.push(args.map((arg) => (arg instanceof Error ? `${arg.message} ${arg.stack}` : String(arg))).join(' '));
+    const spies = (['log', 'warn', 'error', 'info'] as const).map((level) => vi.spyOn(console, level).mockImplementation(keep));
+    // An API whose Telegram never answers: nothing listens on this port.
+    const down = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: 'http://127.0.0.1:65530' }) });
     try {
       const person = await api.person();
       await person.agent.post('/api/social-accounts/telegram').send({ handle: '@nobody_here', botToken: bot.token }).expect(400);
       await person.agent.post('/api/social-accounts/telegram').send({ handle: `@${news.username}`, botToken: `${bot.id}:${'q'.repeat(35)}` }).expect(400);
+      const unreachable = await down.person();
+      const answer = await unreachable.agent.post('/api/social-accounts/telegram').send({ handle: `@${news.username}`, botToken: bot.token }).expect(400);
+      expect(answer.body.problem).toBe('network_unreachable');
+      const chats = await unreachable.agent.post('/api/social-accounts/telegram/chats').send({ botToken: bot.token }).expect(400);
+      expect(JSON.stringify([answer.body, chats.body])).not.toContain(secretPart(bot.token));
     } finally {
-      spy.mockRestore();
-      warn.mockRestore();
+      for (const spy of spies) spy.mockRestore();
+      await down.close();
     }
+    expect(lines.length).toBeGreaterThan(0);
     expect(lines.join('\n')).not.toContain(secretPart(bot.token));
     expect(lines.join('\n')).not.toContain('q'.repeat(35));
   });
+
 });

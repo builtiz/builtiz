@@ -77,8 +77,8 @@ export function Field({ label, aside, hint, children }: { label: string; aside?:
   );
 }
 
-/** A password field with a control to show what was typed. */
-export function PasswordInput(props: ComponentProps<typeof Input>) {
+/** A password field with a control to show what was typed. `showLabel` names that control for what the field holds. */
+export function PasswordInput({ showLabel = 'Show password', ...props }: ComponentProps<typeof Input> & { showLabel?: string }) {
   const [shown, setShown] = useState(false);
   return (
     <div className="relative">
@@ -87,7 +87,7 @@ export function PasswordInput(props: ComponentProps<typeof Input>) {
         type="button"
         onClick={() => setShown(!shown)}
         aria-pressed={shown}
-        aria-label="Show password"
+        aria-label={showLabel}
         className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-lg text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         {shown ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}

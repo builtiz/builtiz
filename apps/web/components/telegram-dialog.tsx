@@ -292,6 +292,7 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
             {(props) => (
               <>
                 <PasswordInput
+                  showLabel="Show bot token"
                   {...props}
                   ref={tokenField}
                   name="bot-token"

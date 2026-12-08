@@ -122,8 +122,8 @@ export default function PrivacyPage() {
                   <li>
                     Telegram: your bot's token, and the name, @name and ID of the channel or group your bot posts to. Builtiz has no sign-in of
                     your own Telegram account. The token lets Builtiz post as your bot, only where you made it an admin or a member. Builtiz
-                    uses it only to check the bot and post. When you ask Builtiz to find your channels, it reads your bot's newest updates once.
-                    It keeps only the channels and groups your bot was added to, and drops everything else.
+                    uses it only to check the bot and post. When you ask Builtiz to find your channels, it reads your bot's recent updates once.
+                    It shows you the channels and groups your bot was added to, and keeps none of them. It keeps only the one you connect.
                   </li>
                 ) : null}
                 <li>For each post: its link on the network, and whether it was posted.</li>

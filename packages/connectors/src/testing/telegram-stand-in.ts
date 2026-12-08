@@ -42,6 +42,8 @@ export interface TelegramStandInChat {
   type: 'channel' | 'supergroup' | 'group';
   title: string;
   username: string | null;
+  /** A group's own rule for its members: false when only admins may send. */
+  membersMaySend?: boolean;
 }
 
 export interface TelegramStandIn {
@@ -55,11 +57,13 @@ export interface TelegramStandIn {
   addChat(chat: Omit<TelegramStandInChat, 'id'> & { id?: number }): TelegramStandInChat;
   /** Makes the bot an admin of the chat; `canPost: false` leaves "Post messages" off. Adds a `my_chat_member` update. */
   addAdmin(bot: TelegramStandInBot, chat: TelegramStandInChat, options?: { canPost?: boolean }): void;
+  /** Makes the bot a plain member of a group. */
+  addMember(bot: TelegramStandInBot, chat: TelegramStandInChat): void;
   /** Takes the bot out of the chat. */
   remove(bot: TelegramStandInBot, chat: TelegramStandInChat): void;
   /** The bot's updates go to a webhook elsewhere: getUpdates answers 409, as Telegram does. */
   setWebhook(bot: TelegramStandInBot): void;
-  /** BotFather's `/token`: the old token stops working; answers the new one. */
+  /** BotFather's "Revoke current token": the old token stops working; answers the new one. */
   replaceToken(bot: TelegramStandInBot): string;
   next(...steps: TelegramSendStep[]): void;
   /** Live messages in a chat, with these words when given. */
@@ -94,7 +98,7 @@ const fail = (response: ServerResponse, status: number, description: string, par
 export async function startTelegramStandIn(options: { port?: number } = {}): Promise<TelegramStandIn> {
   const bots = new Map<string, TelegramStandInBot>();
   const chats = new Map<number, TelegramStandInChat>();
-  const admins = new Map<string, { canPost: boolean }>();
+  const admins = new Map<string, { canPost: boolean; member?: boolean }>();
   const updates = new Map<number, Array<{ update_id: number; my_chat_member: unknown }>>();
   const lastId = new Map<number, number>();
   const webhooks = new Set<number>();
@@ -126,6 +130,10 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
       admins.set(memberKey(bot.id, chat.id), { canPost: opts.canPost ?? true });
       memberUpdate(bot, chat, 'administrator');
     },
+    addMember(bot, chat) {
+      admins.set(memberKey(bot.id, chat.id), { canPost: chat.membersMaySend !== false, member: true });
+      memberUpdate(bot, chat, 'member');
+    },
     remove(bot, chat) {
       admins.delete(memberKey(bot.id, chat.id));
       memberUpdate(bot, chat, 'left');
@@ -155,6 +163,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
     updates.set(bot.id, list);
   };
   const chatJson = (chat: TelegramStandInChat) => ({ id: chat.id, type: chat.type, title: chat.title, ...(chat.username ? { username: chat.username } : {}) });
+  const chatFull = (chat: TelegramStandInChat) => ({ ...chatJson(chat), ...(chat.type !== 'channel' ? { permissions: { can_send_messages: chat.membersMaySend !== false } } : {}) });
   const chatOf = (ref: unknown): TelegramStandInChat | undefined => {
     if (typeof ref === 'string' && ref.startsWith('@')) return [...chats.values()].find((chat) => chat.username?.toLowerCase() === ref.slice(1).toLowerCase());
     return chats.get(Number(ref));
@@ -180,9 +189,10 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
       const chat = chatOf(body.chat_id);
       const member = chat ? admins.get(memberKey(bot.id, chat.id)) : undefined;
       if (!chat || !member) return fail(response, 400, 'Bad Request: chat not found');
-      if (name === 'getChat') return ok(response, chatJson(chat));
+      if (name === 'getChat') return ok(response, chatFull(chat));
       if (name === 'getChatMember') {
         if (Number(body.user_id) !== bot.id) return fail(response, 400, 'Bad Request: user not found');
+        if (member.member) return ok(response, { status: 'member', user: { id: bot.id, is_bot: true } });
         return ok(response, { status: 'administrator', user: { id: bot.id, is_bot: true }, ...(chat.type === 'channel' ? { can_post_messages: member.canPost } : {}) });
       }
       if (name === 'sendMessage') {
@@ -194,6 +204,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
         if (step === 'refused') return fail(response, 400, 'Bad Request: message text is empty');
         if (step === 'error_unsent') return fail(response, 500, 'Internal Server Error');
         if (chat.type === 'channel' && !member.canPost) return fail(response, 400, 'Bad Request: need administrator rights in the channel chat');
+        if (member.member && !member.canPost) return fail(response, 400, 'Bad Request: not enough rights to send text messages to the chat');
         const text = String(body.text ?? '');
         if (text.trim() === '') return fail(response, 400, 'Bad Request: message text is empty');
         if (text.length > 4096) return fail(response, 400, 'Bad Request: message is too long');

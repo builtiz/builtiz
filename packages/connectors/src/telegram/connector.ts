@@ -116,9 +116,9 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
   const method = (token: string, name: string) => `${config.apiUrl}/bot${token}/${name}`;
 
   /** One call to the Bot API. Throws `HttpFailure` with the token taken out of its words. */
-  async function call(ctx: BaseContext, token: string, name: string, json: unknown, timeoutMs = CALL_TIMEOUT_MS, signal?: AbortSignal): Promise<HttpAnswer> {
+  async function call(ctx: BaseContext, token: string, name: string, json: unknown, timeoutMs = CALL_TIMEOUT_MS, signal?: AbortSignal, maxBytes = 200_000): Promise<HttpAnswer> {
     try {
-      return await ctx.http.request({ method: 'POST', url: method(token, name), json, timeoutMs, maxBytes: 200_000, ...(signal ? { signal } : {}) });
+      return await ctx.http.request({ method: 'POST', url: method(token, name), json, timeoutMs, maxBytes, ...(signal ? { signal } : {}) });
     } catch (error) {
       if (error instanceof HttpFailure) throw new HttpFailure(error.sent, hide(error.message));
       throw new Error(hide(error instanceof Error ? error.message : String(error)));
@@ -154,8 +154,10 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
         if (!me.value || typeof me.value.id !== 'number' || me.value.is_bot !== true) throw new ConnectRefused('network_unreachable', detail(me.answer));
         const botId = me.value.id;
 
-        const chat = await result<{ id?: unknown; type?: unknown; title?: unknown; username?: unknown }>(ctx, token, 'getChat', { chat_id: chatRef });
+        const chat = await result<{ id?: unknown; type?: unknown; title?: unknown; username?: unknown; permissions?: { can_send_messages?: unknown } }>(ctx, token, 'getChat', { chat_id: chatRef });
         if (chat.answer.status === 429) throw new ConnectRefused('limited', detail(chat.answer));
+        // The token stopped working between the two calls (replaced in BotFather): said as the token, not the chat.
+        if (chat.answer.status === 401 || chat.answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(chat.answer));
         if (chat.answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(chat.answer));
         if (!chat.value || typeof chat.value.id !== 'number') throw new ConnectRefused('chat_not_found', detail(chat.answer));
         const type = String(chat.value.type);
@@ -163,11 +165,15 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
 
         const member = await result<{ status?: unknown; can_post_messages?: unknown; can_send_messages?: unknown }>(ctx, token, 'getChatMember', { chat_id: chat.value.id, user_id: botId });
         if (member.answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(member.answer));
+        if (member.answer.status === 429) throw new ConnectRefused('limited', detail(member.answer));
+        if (member.answer.status === 401 || member.answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(member.answer));
         const status = String(member.value?.status ?? '');
+        // In a group, a plain member may send only where the group lets its members send (its `permissions`).
+        const membersMaySend = chat.value.permissions?.can_send_messages !== false;
         const mayPost =
           type === 'channel'
             ? status === 'administrator' && member.value?.can_post_messages === true
-            : status === 'administrator' || status === 'creator' || status === 'member' || (status === 'restricted' && member.value?.can_send_messages === true);
+            : status === 'administrator' || status === 'creator' || (status === 'member' && membersMaySend) || (status === 'restricted' && member.value?.can_send_messages === true);
         if (!mayPost) throw new ConnectRefused('bot_cannot_post', `the bot is ${status || 'not a member'}`);
 
         const username = typeof chat.value.username === 'string' && USERNAME.test(chat.value.username) ? chat.value.username : '';
@@ -188,16 +194,19 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
     },
 
     /**
-     * The channels and groups the bot was made a member or admin of in the last 24 hours, newest first, read from its
-     * own updates without an offset, so nothing is taken from anyone else reading them. Updates of any other kind
-     * (a person's chat with the bot) are read and dropped, never kept.
+     * The channels and groups the bot was made a member or admin of lately, newest first, read from the first 100 of
+     * its pending updates (kept 24 hours) without an offset, so none is marked as read. Another app reading the same
+     * bot's updates at that moment has its own read cut short (Telegram answers it 409), so the screen asks for a bot
+     * made only for Builtiz. A bot with many pending updates (a busy group) may not list a chat it joined later: the
+     * person types its @name instead. Updates of any other kind are read and dropped, never kept.
      */
     async findChats(secret, ctx): Promise<FoundChat[]> {
       const token = secret.trim();
       if (!TOKEN.test(token)) throw new ConnectRefused('bot_token_refused', 'not the shape of a bot token');
       let answer: HttpAnswer;
       try {
-        answer = await call(ctx, token, 'getUpdates', { limit: 100, timeout: 0 });
+        // 100 updates may hold long messages: a larger answer than any other call reads.
+        answer = await call(ctx, token, 'getUpdates', { limit: 100, timeout: 0 }, CALL_TIMEOUT_MS, undefined, 5_000_000);
       } catch (error) {
         if (error instanceof HttpFailure) throw new ConnectRefused('network_unreachable', error.message);
         throw error;
@@ -209,7 +218,7 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
       const body = read(answer);
       if (answer.status !== 200 || body.ok !== true || !Array.isArray(body.result)) throw new ConnectRefused('network_unreachable', detail(answer));
       const chats = new Map<string, FoundChat | null>();
-      for (const update of body.result as Array<{ my_chat_member?: { chat?: Record<string, unknown>; new_chat_member?: { status?: unknown } } }>) {
+      for (const update of body.result as Array<{ my_chat_member?: { chat?: Record<string, unknown>; new_chat_member?: { status?: unknown; can_send_messages?: unknown } } }>) {
         const change = update.my_chat_member;
         const chat = change?.chat;
         if (!chat || typeof chat.id !== 'number') continue;
@@ -218,8 +227,8 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
         const id = String(chat.id);
         chats.delete(id);
         const status = String(change.new_chat_member?.status ?? '');
-        // The last change wins: a bot added and then removed is not listed.
-        if (status !== 'administrator' && status !== 'member') {
+        // The last change wins: a bot added and then removed is not listed. A restricted bot is listed if it may send.
+        if (status !== 'administrator' && status !== 'member' && !(status === 'restricted' && change.new_chat_member?.can_send_messages === true)) {
           chats.set(id, null);
           continue;
         }

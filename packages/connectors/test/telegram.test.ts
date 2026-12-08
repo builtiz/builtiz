@@ -209,6 +209,38 @@ describe('Telegram against a stand-in', () => {
     await expect(connector.findChats!(`${bot.id}:${'y'.repeat(35)}`, base)).rejects.toMatchObject({ problem: 'bot_token_refused' });
   });
 
+  it('connects a group where the bot is a plain member, and refuses one where only admins may send', async () => {
+    const open = stand.addChat({ type: 'supergroup', title: 'Open group', username: 'open_group_x' });
+    stand.addMember(bot, open);
+    expect((await connector.connect!({ handle: '@open_group_x', password: bot.token }, base)).account.name).toBe('Open group');
+    const closed = stand.addChat({ type: 'supergroup', title: 'Closed group', username: 'closed_group_x', membersMaySend: false });
+    stand.addMember(bot, closed);
+    expect(await refused('@closed_group_x', bot.token)).toBe('bot_cannot_post');
+  });
+
+  it('says a limit or a refused token as such when it comes at the chat or the rights check', async () => {
+    const scripted = (fail: 'getChat' | 'getChatMember', status: number): Http => ({
+      async request(request) {
+        const method = request.url.split('/').pop()!;
+        if (method === fail) return answer(status, { ok: false, error_code: status, description: 'scripted', parameters: { retry_after: 5 } });
+        if (method === 'getMe') return answer(200, { ok: true, result: { id: 1, is_bot: true } });
+        if (method === 'getChat') return answer(200, { ok: true, result: { id: -1001, type: 'channel', title: 'C' } });
+        return answer(200, { ok: true, result: { status: 'administrator', can_post_messages: true } });
+      },
+    });
+    const problem = async (http: Http) => ((await connector.connect!({ handle: '@some_channel', password: bot.token }, { ...base, http }).catch((e: unknown) => e)) as ConnectRefused).problem;
+    expect(await problem(scripted('getChat', 401))).toBe('bot_token_refused');
+    expect(await problem(scripted('getChatMember', 429))).toBe('limited');
+    expect(await problem(scripted('getChatMember', 401))).toBe('bot_token_refused');
+  });
+
+  it('lists the chats of a bot whose updates are large, and a restricted bot that may send', async () => {
+    const big = { ok: true, result: Array.from({ length: 100 }, (_, i) => ({ update_id: i, message: { text: 'x'.repeat(4000) } })) };
+    big.result.push({ update_id: 101, my_chat_member: { chat: { id: -1009, type: 'supergroup', title: 'Busy' }, new_chat_member: { status: 'restricted', can_send_messages: true } } } as never);
+    const http: Http = { request: async () => answer(200, big) };
+    expect(await connector.findChats!(bot.token, { ...base, http })).toEqual([{ id: '-1009', title: 'Busy', username: null, kind: 'group' }]);
+  });
+
   it('a bot taken out of the channel asks for a reconnect, with nothing posted', async () => {
     const call = await ctx();
     stand.remove(bot, news);
