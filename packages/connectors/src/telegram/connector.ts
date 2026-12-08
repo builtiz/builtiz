@@ -259,8 +259,9 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
      * pending updates (kept 24 hours) without an offset, so none is marked as read. A channel is also listed from a
      * post in it (`channel_post`, `edited_channel_post`), which a bot receives only as the channel's admin: a bot
      * added more than a day ago is found once someone posts there. Connect checks the bot's rights either way. A
-     * `my_chat_member` change for a chat decides it over any post, the last one winning, so a bot that was removed
-     * stays unlisted. Telegram answers the oldest first
+     * chat named by any `my_chat_member` change is decided by those changes alone, the last one winning, whatever
+     * posts come before or after it: a bot that was removed stays unlisted. No `allowed_updates` is sent, so the bot's
+     * own setting is kept: a bot told elsewhere to receive only some kinds may receive no `channel_post`. Telegram answers the oldest first
      * ("updates starting with the earliest unconfirmed update are returned"), so a bot with many pending updates, in a
      * busy group, may not list a chat it joined later. Not documented, to confirm in the live check: that another app
      * long-polling the same bot has its read cut short. Either way
@@ -301,7 +302,8 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
       for (const update of body.result as Update[]) {
         const change = update.my_chat_member;
         if (!change) {
-          // A post in a channel: the bot is its admin. Listed unless a change for that chat was read.
+          // A post in a channel: the bot is its admin. Listed unless a member change names that chat (read before or
+          // after this post: a later change takes the chat out of the list again, below).
           const chat = (update.channel_post ?? update.edited_channel_post)?.chat;
           if (!chat || typeof chat.id !== 'number' || chat.type !== 'channel') continue;
           const id = String(chat.id);
