@@ -5,6 +5,7 @@ import { publishLane } from './lane.js';
 import { inTransaction, logText, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { reportError } from './error-reports.js';
 import { SendError } from './http-client.js';
 
 export interface NetworkAdapter {
@@ -36,6 +37,8 @@ export interface PublisherDeps {
    * is written. Undefined: billing is off, and the claim is as it always was.
    */
   holdFor?: (tx: TxDatabase, post: Post) => Promise<'needs_plan' | undefined>;
+  /** True once the worker is stopping: a publish its stop ends is not reported as a timeout. */
+  stopping?: () => boolean;
 }
 
 export type PublishResult = 'posted' | 'skipped' | 'paused' | 'abandoned' | 'not_sent' | 'failed' | 'unconfirmed' | 'on_hold' | 'limited' | 'held';
@@ -103,6 +106,29 @@ export async function claimPost(deps: PublisherDeps, postId: string): Promise<Cl
   return result;
 }
 
+/** Reported, by its type only, when the queue's time limit ended a publish: a connector that hung. */
+export class PublishTimedOut extends Error {
+  constructor() {
+    super('publish timed out');
+    this.name = 'PublishTimedOut';
+  }
+}
+
+/**
+ * A connector answers what a network said as a `SendError`. Anything else it throws (a `TypeError` from a bug in it)
+ * is caught here and recorded like a lost answer, so it would never reach the job's own report: it is reported
+ * here. A publish the job's signal ended is reported as `PublishTimedOut`, tagged with the network, when the queue's
+ * time limit ended it (a connector that hung); the worker's own stop is not reported. Nothing of the post is sent.
+ */
+function reportUnexpected(deps: PublisherDeps, post: Post, error: unknown, signal: AbortSignal | undefined): void {
+  if (signal?.aborted) {
+    if (!deps.stopping?.()) reportError(new PublishTimedOut(), { where: 'worker', route: 'publish', ...(post.network ? { network: post.network } : {}) });
+    return;
+  }
+  if (error instanceof SendError) return;
+  reportError(error, { where: 'worker', route: 'publish' });
+}
+
 /** Steps 2 to 5: prepare, arm, send once, record. */
 export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?: AbortSignal): Promise<PublishResult> {
   // Prepare: never creates a post, so whatever fails here, nothing was sent. The attempt is still `preparing`.
@@ -110,6 +136,7 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
   try {
     prepared = await deps.network.prepare?.(claimed.post, signal);
   } catch (e) {
+    reportUnexpected(deps, claimed.post, e, signal);
     const said = e instanceof SendError ? e.outcome : 'not_sent';
     // Nothing was sent by this try. Only an earlier try the network cannot rule out (`unclear`) stops it being tried
     // again on its own: the post waits for the person to look, as after a lost reply.
@@ -137,6 +164,7 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
     more = { url: posted.url, ...(posted.text !== undefined ? { text: posted.text } : {}) };
     outcome = 'posted';
   } catch (e) {
+    reportUnexpected(deps, claimed.post, e, signal);
     // Anything that is not a SendError happened after arming, so it may have been sent.
     outcome = e instanceof SendError ? e.outcome : 'unknown';
     error = (e instanceof Error ? e.message : String(e)).slice(0, 500);

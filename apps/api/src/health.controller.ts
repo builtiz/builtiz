@@ -1,6 +1,7 @@
 import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
 import type { Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
+import { outageOver, reportOutage } from './error-reports.js';
 import { judge, readSnapshot, type Status } from './status.js';
 import { DB } from './tokens.js';
 
@@ -24,7 +25,11 @@ export class HealthController {
     let result: Status;
     try {
       result = judge(await readSnapshot(this.db));
-    } catch {
+      outageOver('status');
+    } catch (error) {
+      // Answered with a 503, so the error filter never sees it: reported here, once per outage (the uptime check
+      // polls it every minute).
+      reportOutage('status', error, { where: 'api', route: 'GET /api/status' });
       throw new ServiceUnavailableException({ status: 'failing', problems: ['The database did not answer.'] });
     }
     if (result.status !== 'ok') throw new ServiceUnavailableException(result);
@@ -38,6 +43,8 @@ export class HealthController {
       await this.db.execute(sql`select 1`);
       return { status: 'ok' };
     } catch {
+      // Not reported: the host polls this every few seconds, and its 503 already tells the host. /api/status reports
+      // the same outage, once.
       throw new ServiceUnavailableException({ status: 'database unavailable' });
     }
   }

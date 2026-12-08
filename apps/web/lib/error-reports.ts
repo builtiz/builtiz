@@ -46,6 +46,22 @@ interface Reporter {
 let allowed = false;
 let reporter: Promise<Reporter | undefined> | undefined;
 
+/** At most this many reports a minute from one place on one screen, as on the server: a loop cannot spend the quota. */
+export const PER_MINUTE = 10;
+const recent = new Map<string, { since: number; count: number }>();
+
+/** Whether one more report from this place and screen fits in this minute; counts it when it does. */
+function fits(key: string, now: number): boolean {
+  const window = recent.get(key);
+  if (!window || now - window.since >= 60_000) {
+    recent.set(key, { since: now, count: 1 });
+    return true;
+  }
+  if (window.count >= PER_MINUTE) return false;
+  window.count += 1;
+  return true;
+}
+
 /** Called by `ErrorReports` as the app's and the sign-in screens' frame draws. Nothing else allows reports. */
 export function allowErrorReports(): void {
   allowed = true;
@@ -53,7 +69,8 @@ export function allowErrorReports(): void {
 
 /**
  * Reports an error a screen did not expect. Returns at once and never throws. Does nothing without
- * `NEXT_PUBLIC_SENTRY_DSN` at build, outside the app and the sign-in screens, or on the site's own address.
+ * `NEXT_PUBLIC_SENTRY_DSN` at build, outside the app and the sign-in screens, or on the site's own address. At most
+ * `PER_MINUTE` a minute from one place on one screen; the rest are dropped.
  */
 export function reportError(error: unknown, place: BrowserErrorPlace): void {
   const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
@@ -61,6 +78,7 @@ export function reportError(error: unknown, place: BrowserErrorPlace): void {
   const site = process.env.BUILTIZ_SITE_URL;
   if (site && sameOrigin(site, window.location.origin)) return;
   const screen = screenOf(window.location.pathname);
+  if (!fits(`${place} ${screen}`, Date.now())) return;
   reporter ??= loadReporter(dsn);
   void reporter.then((loaded) => loaded?.capture(error, place, screen)).catch(() => undefined);
 }

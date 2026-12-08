@@ -3,7 +3,7 @@ import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { watchDeletionReady } from './analytics-ready.js';
 import { requireEnv } from './config.js';
-import { closeErrorReports, reportedJob, startErrorReports } from './error-reports.js';
+import { closeErrorReports, isStopAbort, reportedJob, startErrorReports } from './error-reports.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
@@ -79,18 +79,20 @@ async function main(): Promise<void> {
   if (!networks.keys) console.log('[worker] TOKEN_KEYS is not set: posts for social accounts wait on hold until it is');
   const network = networkRouter(db, networks, fakeNetworkUrl ? new HttpFakeNetwork(fakeNetworkUrl) : new FakeNetwork());
   const holdFor = planHold(networks.billing);
-  const deps: PublisherDeps = { db, network, queue, paused: () => paused, ...(holdFor ? { holdFor } : {}) };
-  // Set once a stop begins: what the stop itself ends is not reported as an error.
+  // Set once a stop begins: the abort the stop itself causes is not reported as an error; anything else is, the
+  // queue's own errors while it shuts down included, on purpose: a stop that fails is worth seeing, and at most 10 a
+  // minute from one job leave.
   let stopping = false;
-  const isStopping = () => stopping;
+  const deps: PublisherDeps = { db, network, queue, paused: () => paused, stopping: () => stopping, ...(holdFor ? { holdFor } : {}) };
+  const endedByStop = (error: unknown) => isStopAbort(stopping, error);
 
   await queue.startPublishWorker(async ({ postId }, signal) => {
-    // Only a publish the stop itself ended goes unreported; one that failed for its own reason meanwhile is reported.
-    const result = await reportedJob('publish', () => publishPost(deps, postId, signal), () => stopping && signal.aborted);
+    // Only the stop's own abort goes unreported; any other error, even one thrown while stopping, is reported.
+    const result = await reportedJob('publish', () => publishPost(deps, postId, signal), (error) => isStopAbort(stopping, error, signal));
     if (result !== 'posted' && result !== 'skipped') console.log(`[worker] ${postId}: ${result}`);
   });
   await queue.startCheckWorker(async ({ postId }) => {
-    const result = await reportedJob('check', () => checkPost(deps, postId), isStopping);
+    const result = await reportedJob('check', () => checkPost(deps, postId), endedByStop);
     console.log(`[worker] check ${postId}: ${result}`);
   });
   let lastPruned = 0;
@@ -120,7 +122,7 @@ async function main(): Promise<void> {
     if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
     if (Object.values(result).some((n) => n > 0)) console.log(`[worker] sweep ${JSON.stringify(result)}`);
   };
-  await queue.startSweeper(() => reportedJob('sweep', sweepOnce, isStopping));
+  await queue.startSweeper(() => reportedJob('sweep', sweepOnce, endedByStop));
   // The status check reads this heartbeat to tell that the worker is alive.
   const stopHeartbeat = startHeartbeat(db);
   console.log(`[worker] started: ${concurrency} at once${paused ? ', publishing paused' : ''}`);

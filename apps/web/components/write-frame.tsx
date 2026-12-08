@@ -4,7 +4,7 @@ import { Ellipsis, Plus, Search } from 'lucide-react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { say } from '../lib/toasts';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -18,6 +18,7 @@ import { deleteWithUndo } from '../lib/delete-draft';
 import { createDraft, newId, readDraft, TITLE_MAX } from '../lib/drafts-api';
 import { timeAgo } from '../lib/draft-list';
 import { ageGroup, LIST_WORDS, listFolds, rowAfterKey } from '../lib/draft-list';
+import { sectionsOf } from '../lib/list-sections';
 import { loadDrafts, loadMoreDrafts, searchDrafts, useDrafts } from '../lib/drafts-store';
 import { flushOpenDraft } from '../lib/use-draft-saver';
 import { EmptyState } from './empty-state';
@@ -67,7 +68,8 @@ export function WriteFrame({ children }: { children: ReactNode }) {
   const lists: WriteList[] = anyFailed ? ['drafts', 'scheduled', 'posted', 'failed'] : ['drafts', 'scheduled', 'posted'];
   const countOf = (name: WriteList) => (name === 'drafts' ? total : (totals?.[name] ?? null));
   const searching = search.trim() !== '';
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const headingId = useId();
   /** The row the keyboard is on. The list is one Tab stop; arrow keys move inside it. */
   const [keyRow, setKeyRow] = useState<string | null>(null);
   const tabRow = drafts.some((draft) => draft.id === keyRow) ? keyRow : drafts.some((draft) => draft.id === openId) ? openId : drafts[0]?.id;
@@ -78,7 +80,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
   }, [drafts.length, path, router, searching, status, total, view]);
 
   const moveInList = useCallback(
-    (event: KeyboardEvent<HTMLUListElement>) => {
+    (event: KeyboardEvent<HTMLDivElement>) => {
       // Only from a row itself. Keys pressed in a row's open menu belong to the menu.
       if (!(event.target as HTMLElement).matches('[data-row]')) return;
       const to = rowAfterKey(
@@ -235,67 +237,69 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                 </EmptyState>
               ) : null}
               {status === 'ready' && count > 0 ? (
-                <ul ref={list} data-keep-scroll="drafts" onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
-                  {drafts.map((draft, index) => {
-                    const open = draft.id === openId;
-                    const inTabOrder = draft.id === tabRow ? 0 : -1;
-                    // Rows are grouped by age, so a long list can be scanned: a heading starts each group.
-                    const group = ageGroup(draft.updatedAt, now);
-                    const before = drafts[index - 1];
-                    const startsGroup = !before || ageGroup(before.updatedAt, now) !== group;
-                    // The heading sits inside the group's first row, so the list holds only rows.
-                    return (
-                      <li key={draft.id} className="flex flex-col gap-0.5">
-                        {startsGroup ? (
-                          <p className={`px-3 pb-1 text-xs font-semibold text-ink-secondary ${index === 0 ? 'pt-1' : 'pt-2.5'}`}>{group}</p>
-                        ) : null}
-                        <div
-                          className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
-                        >
-                        <Link
-                          href={`/drafts/${draft.id}`}
-                          data-row={draft.id}
-                          tabIndex={inTabOrder}
-                          aria-current={open ? 'page' : undefined}
-                          onFocus={() => setKeyRow(draft.id)}
-                          className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
-                        >
-                          {/* A draft with no title is named by how it starts, so no two rows read the same. */}
-                          <span className={`truncate ${draft.title ? 'font-semibold' : 'text-foreground'}`}>{draft.title || draft.excerpt || 'Untitled draft'}</span>
-                          {draft.title ? <span className="truncate text-ink-secondary">{draft.excerpt || 'No text yet'}</span> : null}
-                          <span className="text-xs text-ink-secondary">{`Edited ${timeAgo(draft.updatedAt, now)}`}</span>
-                        </Link>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              tabIndex={inTabOrder}
-                              aria-label={`More for ${draft.title || draft.excerpt || 'Untitled draft'}`}
-                              className="self-start mt-1.5 pointer-coarse:size-11"
+                <div ref={list} data-keep-scroll="drafts" onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
+                  {/* Rows are grouped by age, so a long list can be scanned: each group is a heading and its own list. */}
+                  {sectionsOf(drafts, (draft) => ageGroup(draft.updatedAt, now)).map((section, at) => (
+                    <div key={`${section.label}-${section.items[0]!.index}`} className="flex flex-col gap-0.5">
+                      <h2 id={`${headingId}-${at}`} className={`px-3 pb-1 text-xs font-semibold text-ink-secondary ${at === 0 ? 'pt-1' : 'pt-2.5'}`}>
+                        {section.label}
+                      </h2>
+                      <ul aria-labelledby={`${headingId}-${at}`} className="flex flex-col gap-0.5">
+                        {section.items.map(({ item: draft }) => {
+                          const open = draft.id === openId;
+                          const inTabOrder = draft.id === tabRow ? 0 : -1;
+                          return (
+                            <li key={draft.id}>
+                            <div
+                              className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
                             >
-                              <Ellipsis aria-hidden="true" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onSelect={() => void duplicate(draft.id)}>Duplicate draft</DropdownMenuItem>
-                            <DropdownMenuItem variant="destructive" onSelect={() => void onDelete(draft.id)}>
-                              Delete draft
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                        </div>
-                      </li>
-                    );
-                  })}
+                            <Link
+                              href={`/drafts/${draft.id}`}
+                              data-row={draft.id}
+                              tabIndex={inTabOrder}
+                              aria-current={open ? 'page' : undefined}
+                              onFocus={() => setKeyRow(draft.id)}
+                              className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
+                            >
+                              {/* A draft with no title is named by how it starts, so no two rows read the same. */}
+                              <span className={`truncate ${draft.title ? 'font-semibold' : 'text-foreground'}`}>{draft.title || draft.excerpt || 'Untitled draft'}</span>
+                              {draft.title ? <span className="truncate text-ink-secondary">{draft.excerpt || 'No text yet'}</span> : null}
+                              <span className="text-xs text-ink-secondary">{`Edited ${timeAgo(draft.updatedAt, now)}`}</span>
+                            </Link>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  tabIndex={inTabOrder}
+                                  aria-label={`More for ${draft.title || draft.excerpt || 'Untitled draft'}`}
+                                  className="self-start mt-1.5 pointer-coarse:size-11"
+                                >
+                                  <Ellipsis aria-hidden="true" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onSelect={() => void duplicate(draft.id)}>Duplicate draft</DropdownMenuItem>
+                                <DropdownMenuItem variant="destructive" onSelect={() => void onDelete(draft.id)}>
+                                  Delete draft
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                            </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
                   {next !== null ? (
-                    <li className="p-1.5">
+                    <div className="p-1.5">
                       <Button variant="secondary" className="w-full" disabled={loadingMore} onClick={loadMoreDrafts}>
                         {loadingMore ? 'Loading more drafts…' : 'Show more drafts'}
                       </Button>
-                    </li>
+                    </div>
                   ) : null}
-                </ul>
+                </div>
               ) : null}
             </TabsContent>
             {lists.slice(1).map((name) => (

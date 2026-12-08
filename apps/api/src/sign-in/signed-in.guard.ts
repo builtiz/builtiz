@@ -2,6 +2,7 @@ import type { CanActivate, ExecutionContext } from '@nestjs/common';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { Database } from '@builtiz/db';
 import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { outageOver, reportOutage } from '../error-reports.js';
 import { notSignedIn, SIGNED_IN, type SignedIn } from '../account.js';
 import { NOT_THROUGH_THE_APP } from '../proxy-secret.js';
 import { accountOf, ensureAccountFor } from './accounts.js';
@@ -58,9 +59,14 @@ export class SignedInGuard implements CanActivate {
     if (isOpenPath(request.path)) return true;
     // If the sign-in library fails instead of answering (a database that does not answer), the caller gets our
     // sentence, never the library's, and is not told they are signed out: their sign-in may be fine.
-    const found = await this.signIn.api.getSession({ headers: fromNodeHeaders(request.headers), returnHeaders: true }).catch(() => {
+    // The failure is reported first: answered with a 503, it never reaches the error filter. Once per outage: every
+    // request meets this check, so a database down for an hour would otherwise report on every call.
+    const found = await this.signIn.api.getSession({ headers: fromNodeHeaders(request.headers), returnHeaders: true }).catch((error: unknown) => {
+      const path = (request as { route?: { path?: unknown } }).route?.path;
+      reportOutage('sign-in-check', error, { where: 'api', ...(typeof path === 'string' ? { route: `${request.method} ${path}` } : {}) });
       throw new ServiceUnavailableException('Builtiz could not answer right now, so nothing was changed. Try again in 1 minute.');
     });
+    outageOver('sign-in-check');
     const session = found.response;
     if (!session) throw notSignedIn();
     // On a day the sign-in is used it is renewed, and the browser's cookie is renewed with it.
