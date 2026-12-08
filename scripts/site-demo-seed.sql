@@ -1,9 +1,9 @@
 -- The sample week behind the landing page's Calendar picture (apps/web/public/site/calendar-week*.webp).
--- Run on a demo database only, never on the one tests use, after one account exists (set :acc to its id):
+-- The capture job runs it on its own database and retakes both pictures (`pnpm --filter @builtiz/e2e captures`,
+-- apps/e2e/tests/captures.capture.ts): the week of 22 Nov 2026 at 1280 x 720 at 2x, as on its Thursday at 9:30 AM;
+-- the phone picture is Wednesday to Saturday, cut from the same window. A change to this file retakes them.
+-- By hand, on a demo database only, never on the one tests use, after one account exists (set :acc to its id):
 --   psql "$DEMO_DATABASE_URL" -v acc=<account id> -f scripts/site-demo-seed.sql
--- Then sign in on the app as that account, open /calendar?view=week on the week of 22 Nov 2026 at 1280 x 720, and
--- take the window at 2x (the Next.js badge hidden). The desktop picture is the whole window; the phone picture is
--- Wednesday to Saturday, cut from the same capture (x 1146, y 290, 940 x 700 at 2x). Both are WebP at quality 80.
 -- Paperkite is a sample product at a reserved address (.example); the social account here cannot post.
 -- Bluesky only: a picture on the site shows only networks open on the hosted copy (lib/site-claims.ts).
 
