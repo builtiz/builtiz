@@ -26,7 +26,7 @@ node apps/api/dist/delete-account-command.js --email person@example.com
 node apps/api/dist/delete-account-command.js --email person@example.com --confirm
 ```
 
-On a machine with the repo, `pnpm --filter @builtiz/api delete-account -- --email … [--confirm]` does the same. The command uses `DIRECT_DATABASE_URL` when it is set, else `DATABASE_URL`, `TOKEN_KEYS` to end each network sign-in, and, where `POSTHOG_KEY` is set, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID` to delete what PostHog holds.
+On a machine with the repo, `pnpm --filter @builtiz/api delete-account -- --email … [--confirm]` does the same. The command uses `DIRECT_DATABASE_URL` when it is set, else `DATABASE_URL`, `TOKEN_KEYS` to end each network sign-in, the billing settings to end a paid plan at Paddle first (`BILLING`, `X_POST_CAPS`, `PADDLE_API_KEY`, `PADDLE_WEBHOOK_SECRETS` and the four `PADDLE_PRICE_*`, as on the API's host), and, where `POSTHOG_KEY` is set, `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_ID` to delete what PostHog holds.
 
 **PostHog.** After the account is deleted, the command waits about a minute, so an event sent just before the deletion has reached PostHog (PostHog deletes only the events it holds when asked), then asks PostHog to delete the account's person, its events and any recordings, and prints how long it waited. If PostHog could not be reached for a while, an event can arrive later still, so **the next day, run `--analytics --confirm`** (below): it asks PostHog again for every deletion PostHog accepted in the past 7 days. PostHog deletes the person within minutes and the events at a quiet time (weekends); copies in its backups expire within 30 days. The dry run never asks PostHog anything.
 
@@ -40,6 +40,8 @@ What it prints, and what to do:
 | `A post of this account is being sent, or another change holds its rows. Nothing was deleted.` (exit code 2) | The worker is sending one of their posts, or a schedule or a sign-in refresh held a row past 5 seconds | Run it again in 1 minute |
 | `… sign-ins ended at their network: N of M` with N less than M | A network did not answer, or offers no way to end a sign-in (LinkedIn) | Say in the reply where to remove Builtiz on that network |
 | `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
+| `… pays for a plan on Paddle's sandbox (or live), and billing is not set up here …` (exit code 1) | The account has a subscription that is not canceled, and this shell has no billing settings, so its plan could not be ended first | Nothing was deleted. Run it on the API's host, or set the settings the line names. The 24-hour clock still runs: if billing cannot be set up in time, cancel the subscription in Paddle's dashboard, then run it again |
+| `… and Paddle did not end it …` (exit code 1) | Paddle could not be reached, refused, or did not answer canceled | Nothing was deleted. Run it again in a few minutes; if it fails again, cancel the subscription in Paddle's dashboard, then run it again |
 | `… has more than one person.` | Another person shares the account (not possible today: one person per account) | Nothing was deleted. Decide with the founder |
 | `More than one person signs in with this address…` | Two people's addresses differ only in capitals | Nothing was deleted. Find the right one with the founder |
 | `PostHog: deleted for 1 of 1 deleted accounts, after waiting 60 seconds…` | PostHog accepted the deletion | Nothing more: the API asks again hourly for 7 days |

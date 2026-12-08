@@ -1,0 +1,258 @@
+import { onThisMachine } from '../networks/networks.js';
+import type { BillingInterval, BillingProvider, PaidPlan, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, SubscriptionStatus, WebhookEnvelope } from './provider.js';
+import { ProviderError } from './provider.js';
+
+/**
+ * Paddle Billing (`docs/research/2026-12-08-billing/study.md`, section 1; field names read from Paddle's API
+ * reference on 8 Dec 2026). A few `fetch` calls, no SDK. Server-side only: the API key never reaches a browser.
+ *
+ * PADDLE_API_KEY: the API key. Sandbox keys start `pdl_sdbx_apikey_`, live keys `pdl_live_apikey_`: the API refuses to
+ * start when the key's world is not the one BILLING names, so a sandbox key never runs live, nor the reverse.
+ * PADDLE_WEBHOOK_SECRETS: the webhook destination's secret key, and the previous one during a rotation (comma-separated).
+ * PADDLE_PRICE_BUILDER_MONTH, PADDLE_PRICE_BUILDER_YEAR, PADDLE_PRICE_PRO_MONTH, PADDLE_PRICE_PRO_YEAR: the four prices.
+ * PADDLE_FOUNDING_DISCOUNT_MONTH, PADDLE_FOUNDING_DISCOUNT_YEAR: the two founding-member discounts (optional).
+ * PADDLE_DEV_URL: tests and local demos only, a stand-in on this machine in place of Paddle's API. Refused in production.
+ */
+export interface PaddleConfig {
+  env: ProviderEnv;
+  apiKey: string;
+  apiUrl: string;
+  webhookSecrets: string[];
+  prices: Record<string, { plan: PaidPlan; billingInterval: BillingInterval }>;
+  foundingDiscounts: string[];
+}
+
+const PRICE = /^pri_[a-z0-9]{26}$/;
+const DISCOUNT = /^dsc_[a-z0-9]{26}$/;
+const KEY = /^pdl_(live|sdbx)_apikey_[A-Za-z0-9_]{20,120}$/;
+/** Ids Builtiz puts in an address: checked by shape first, so a webhook can never steer a call elsewhere. */
+export const SUBSCRIPTION_ID = /^sub_[a-z0-9]{26}$/;
+export const TRANSACTION_ID = /^txn_[a-z0-9]{26}$/;
+
+/** Reads Paddle's settings for BILLING's world. Throws a sentence naming the setting that is wrong; never prints a key. */
+export function readPaddle(env: Record<string, string | undefined>, world: ProviderEnv): PaddleConfig {
+  const value = (name: string) => env[name]?.trim() ?? '';
+  const apiKey = value('PADDLE_API_KEY');
+  if (!KEY.test(apiKey)) throw new Error('PADDLE_API_KEY is missing or is not a Paddle API key.');
+  const keyWorld = apiKey.startsWith('pdl_sdbx_') ? 'sandbox' : 'live';
+  if (keyWorld !== world) throw new Error(`PADDLE_API_KEY is a ${keyWorld} key, and BILLING is ${world}. Use a ${world} key.`);
+  const webhookSecrets = value('PADDLE_WEBHOOK_SECRETS').split(',').map((one) => one.trim()).filter(Boolean);
+  if (webhookSecrets.length === 0 || webhookSecrets.length > 2 || webhookSecrets.some((one) => one.length < 16)) {
+    throw new Error('PADDLE_WEBHOOK_SECRETS holds the webhook destination\'s secret key, and the previous one while it changes.');
+  }
+  const prices: PaddleConfig['prices'] = {};
+  for (const [name, plan, billingInterval] of [
+    ['PADDLE_PRICE_BUILDER_MONTH', 'builder', 'month'],
+    ['PADDLE_PRICE_BUILDER_YEAR', 'builder', 'year'],
+    ['PADDLE_PRICE_PRO_MONTH', 'pro', 'month'],
+    ['PADDLE_PRICE_PRO_YEAR', 'pro', 'year'],
+  ] as const) {
+    const id = value(name);
+    if (!PRICE.test(id)) throw new Error(`${name} is missing or is not a Paddle price id (pri_...).`);
+    if (prices[id]) throw new Error(`${name} names the same price as another plan.`);
+    prices[id] = { plan, billingInterval };
+  }
+  const foundingDiscounts = ['PADDLE_FOUNDING_DISCOUNT_MONTH', 'PADDLE_FOUNDING_DISCOUNT_YEAR'].map(value).filter(Boolean);
+  for (const id of foundingDiscounts) if (!DISCOUNT.test(id)) throw new Error('PADDLE_FOUNDING_DISCOUNT_MONTH and PADDLE_FOUNDING_DISCOUNT_YEAR name Paddle discount ids (dsc_...).');
+  const dev = value('PADDLE_DEV_URL');
+  if (dev) {
+    if (env.NODE_ENV === 'production') throw new Error('PADDLE_DEV_URL is for tests and local demos. Remove it in production.');
+    // Paddle's key goes wherever this points: only to this machine.
+    if (!onThisMachine(dev)) throw new Error('PADDLE_DEV_URL must be an address on this machine, such as http://127.0.0.1:4650.');
+  }
+  const apiUrl = dev || (world === 'sandbox' ? 'https://sandbox-api.paddle.com' : 'https://api.paddle.com');
+  return { env: world, apiKey, apiUrl: apiUrl.replace(/\/+$/, ''), webhookSecrets, prices, foundingDiscounts };
+}
+
+const STATUS: Record<string, SubscriptionStatus> = { active: 'active', trialing: 'active', past_due: 'past_due', paused: 'paused', canceled: 'canceled' };
+const ADJUSTMENT_ACTIONS = ['refund', 'credit', 'chargeback', 'chargeback_reverse', 'chargeback_warning', 'chargeback_warning_reverse', 'credit_reverse'] as const;
+const ADJUSTMENT_STATUSES = ['pending_approval', 'approved', 'rejected', 'reversed'] as const;
+
+const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
+const date = (value: unknown): Date | null => {
+  if (typeof value !== 'string') return null;
+  const at = new Date(value);
+  return Number.isFinite(at.getTime()) ? at : null;
+};
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Paddle's subscription entity in Builtiz's words. Throws `ProviderError('refused')` for one that is not its shape. */
+export function readSubscription(data: unknown, prices: PaddleConfig['prices']): ProviderSubscription {
+  const sub = record(data);
+  const id = text(sub.id);
+  const customerId = text(sub.customer_id);
+  const status = STATUS[String(sub.status)];
+  const updatedAt = date(sub.updated_at);
+  if (!id || !SUBSCRIPTION_ID.test(id) || !customerId || !status || !updatedAt) throw new ProviderError('refused', 'a subscription not in Paddle\'s shape');
+  // The account id is the one Builtiz's server put in the checkout's custom data (pull request 4), copied to the subscription.
+  const named = text(record(sub.custom_data).account_id);
+  const accountId = named && ACCOUNT_ID.test(named.toLowerCase()) ? named.toLowerCase() : null;
+  const items = Array.isArray(sub.items) ? sub.items.map(record) : [];
+  // The item that is one of Builtiz's four prices, else the first recurring one (which `priceOf` then refuses).
+  const priceIds = items.filter((item) => item.recurring !== false).map((item) => text(record(item.price).id)).filter((one): one is string => one !== null);
+  const priceId = priceIds.find((one) => prices[one]) ?? priceIds[0] ?? null;
+  const change = record(sub.scheduled_change);
+  const endsAt = change.action === 'cancel' ? date(change.effective_at) : null;
+  return {
+    id,
+    customerId,
+    accountId,
+    status,
+    priceId,
+    currentPeriodEndsAt: date(record(sub.current_billing_period).ends_at),
+    endsAt,
+    discountId: text(record(sub.discount).id),
+    discountEndsAt: date(record(sub.discount).ends_at),
+    updatedAt,
+  };
+}
+
+const AMOUNT = /^\d{1,18}$/;
+const amount = (value: unknown): bigint | null => (typeof value === 'string' && AMOUNT.test(value) ? BigInt(value) : null);
+
+/**
+ * Paddle's transaction entity, read with its adjustments (`include=adjustments`), in Builtiz's words: what was paid
+ * (`details.totals.grand_total`) and what approved refunds gave back (each one's `totals.total`), in the currency's
+ * smallest unit. Throws `ProviderError('refused')` for one that is not its shape. The field names are checked on the
+ * sandbox (pull request body, "Risks").
+ */
+export function readTransaction(data: unknown): ProviderTransaction {
+  const txn = record(data);
+  const id = text(txn.id);
+  const paid = amount(record(record(txn.details).totals).grand_total);
+  if (!id || !TRANSACTION_ID.test(id) || paid === null) throw new ProviderError('refused', 'a transaction not in Paddle\'s shape');
+  const subscriptionId = text(txn.subscription_id);
+  let refunded = 0n;
+  for (const one of Array.isArray(txn.adjustments) ? txn.adjustments.map(record) : []) {
+    if (one.action !== 'refund' || one.status !== 'approved') continue;
+    const total = amount(record(one.totals).total);
+    if (total === null) throw new ProviderError('refused', 'a refund not in Paddle\'s shape');
+    refunded += total;
+  }
+  return {
+    id,
+    subscriptionId: subscriptionId && SUBSCRIPTION_ID.test(subscriptionId) ? subscriptionId : null,
+    periodEndsAt: date(record(txn.billing_period).ends_at),
+    paid,
+    refunded,
+  };
+}
+
+/** A webhook's body in Builtiz's words. Null when it is not Paddle's envelope. */
+export function readPaddleEnvelope(rawBody: Buffer): WebhookEnvelope | null {
+  let body: Record<string, unknown>;
+  try {
+    body = record(JSON.parse(rawBody.toString('utf8')));
+  } catch {
+    return null;
+  }
+  const eventId = text(body.event_id);
+  const eventType = text(body.event_type);
+  const occurredAt = date(body.occurred_at);
+  if (!eventId || !/^evt_[a-z0-9]{26}$/.test(eventId) || !eventType || eventType.length > 100 || !occurredAt) return null;
+  const data = record(body.data);
+  let event: ProviderEvent = { kind: 'ignored' };
+  if (eventType.startsWith('subscription.')) {
+    const id = text(data.id);
+    event = id && SUBSCRIPTION_ID.test(id) ? { kind: 'subscription', subscriptionId: id } : { kind: 'ignored' };
+  } else if (eventType === 'adjustment.created' || eventType === 'adjustment.updated') {
+    const subscriptionId = text(data.subscription_id);
+    const action = (ADJUSTMENT_ACTIONS as readonly string[]).includes(String(data.action)) ? (data.action as (typeof ADJUSTMENT_ACTIONS)[number]) : 'other';
+    const status = (ADJUSTMENT_STATUSES as readonly string[]).includes(String(data.status)) ? (data.status as (typeof ADJUSTMENT_STATUSES)[number]) : 'other';
+    const type = data.type === 'full' || data.type === 'partial' ? data.type : null;
+    const transactionId = text(data.transaction_id);
+    event = {
+      kind: 'adjustment',
+      subscriptionId: subscriptionId && SUBSCRIPTION_ID.test(subscriptionId) ? subscriptionId : null,
+      action,
+      status,
+      type,
+      transactionId: transactionId && TRANSACTION_ID.test(transactionId) ? transactionId : null,
+    };
+  }
+  return { eventId, eventType, occurredAt, event };
+}
+
+/** How long one call to Paddle may take: the job is tried again after. */
+const CALL_MS = 15_000;
+
+export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = fetch): BillingProvider {
+  async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+    let answer: Response;
+    try {
+      answer = await fetchImpl(`${config.apiUrl}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${config.apiKey}`, 'paddle-version': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        signal: AbortSignal.timeout(CALL_MS),
+        redirect: 'error',
+      });
+    } catch (error) {
+      throw new ProviderError('retry', `paddle ${method} unreachable: ${error instanceof Error ? error.name : 'error'}`);
+    }
+    let json: Record<string, unknown> = {};
+    try {
+      json = record(await answer.json());
+    } catch {
+      // An answer that is not JSON (a proxy's page): only its status is read.
+    }
+    // Only the status and Paddle's code are logged: answers hold the person's email and address.
+    const code = text(record(json.error).code) ?? 'none';
+    if (answer.ok) return json.data;
+    if (answer.status === 404 || code === 'not_found') throw new ProviderError('not_found', `paddle ${method} 404 ${code}`, 404);
+    // Busy or down; a key just rotated or revoked (401, 403); a subscription locked for a moment (409): tried again,
+    // never set aside for good after Paddle already had its 200. A "try again" is only logged, except a 401 or 403:
+    // the key needs a person, so the job reports it to Sentry at once (`workBillingEvent`).
+    if (answer.status === 429 || answer.status >= 500 || answer.status === 401 || answer.status === 403 || answer.status === 409) {
+      throw new ProviderError('retry', `paddle ${method} ${answer.status} ${code}`, answer.status);
+    }
+    throw new ProviderError('refused', `paddle ${method} ${answer.status} ${code}`, answer.status);
+  }
+
+  const checkedId = (id: string, shape = SUBSCRIPTION_ID) => {
+    if (!shape.test(id)) throw new ProviderError('refused', 'not a Paddle id of the expected shape');
+    return id;
+  };
+  const subscription = async (id: string) => readSubscription(await call('GET', `/subscriptions/${checkedId(id)}`), config.prices);
+
+  return {
+    provider: 'paddle',
+    env: config.env,
+    readEnvelope: readPaddleEnvelope,
+    subscription,
+    async cancelNow(id) {
+      try {
+        return readSubscription(await call('POST', `/subscriptions/${checkedId(id)}/cancel`, { effective_from: 'immediately' }), config.prices);
+      } catch (error) {
+        // Paddle refuses to cancel a subscription that is canceled already (whatever status it answers): read it, and
+        // if it is, that is done; otherwise the refusal stands.
+        if (error instanceof ProviderError && error.kind !== 'not_found') {
+          const now = await subscription(id).catch(() => undefined);
+          if (now?.status === 'canceled') return now;
+        }
+        throw error;
+      }
+    },
+    async transaction(id) {
+      return readTransaction(await call('GET', `/transactions/${checkedId(id, TRANSACTION_ID)}?include=adjustments`));
+    },
+    priceOf(priceId) {
+      return config.prices[priceId] ?? null;
+    },
+    isFounding(discountId) {
+      return config.foundingDiscounts.includes(discountId);
+    },
+  };
+}
+
+/**
+ * The provider for the API and the worker, from the environment, when BILLING is on. Undefined when it is off. Throws
+ * (and the process does not start) when a key is missing or of the other world: billing on with no way to read the
+ * provider would leave plans stale without a sign.
+ */
+export function loadBillingProvider(env: Record<string, string | undefined>, mode: ProviderEnv | undefined): { provider: BillingProvider; webhookSecrets: string[] } | undefined {
+  if (!mode) return undefined;
+  const config = readPaddle(env, mode);
+  return { provider: paddleProvider(config), webhookSecrets: config.webhookSecrets };
+}

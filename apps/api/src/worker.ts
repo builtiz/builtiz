@@ -3,7 +3,7 @@ import { connectionSettings, createDb } from '@builtiz/db';
 import { createQueue } from '@builtiz/queue';
 import { watchDeletionReady } from './analytics-ready.js';
 import { requireEnv } from './config.js';
-import { closeErrorReports, isStopAbort, reportedJob, startErrorReports } from './error-reports.js';
+import { closeErrorReports, isStopAbort, reportedJob, reportError, startErrorReports } from './error-reports.js';
 import { FakeNetwork } from './fake-network.js';
 import { HttpFakeNetwork } from './http-fake-network.js';
 import { emailHeldNetwork } from './networks/held-email.js';
@@ -17,7 +17,10 @@ import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-pos
 import { forgetSpentTokens, forgetUnallowedClients } from './assistants.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
-import { planHold } from './billing/plans.js';
+import { graceEndedWithPostsWaiting, planHold } from './billing/plans.js';
+import { loadBillingProvider } from './billing/paddle.js';
+import { reportBillingAlarm, settlePlanPosts, sweepBillingEvents, workBillingEvent, type BillingSweepMemory } from './billing/billing-job.js';
+import { ProviderError } from './billing/provider.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { sweep } from './sweeper.js';
 
@@ -95,6 +98,19 @@ async function main(): Promise<void> {
     const result = await reportedJob('check', () => checkPost(deps, postId), endedByStop);
     console.log(`[worker] check ${postId}: ${result}`);
   });
+  // The payment provider's webhooks (BILLING on): each recorded event's job reads the provider and applies its state.
+  const paddle = loadBillingProvider(process.env, networks.billing?.mode);
+  const billingDeps = paddle && networks.billing ? { db, queue, billing: networks.billing, provider: paddle.provider } : undefined;
+  if (billingDeps) {
+    await queue.startBillingWorker(async ({ billingEventId }) => {
+      // A "try again" (Paddle busy, a post being changed) is expected: logged, thrown for the queue's retry, not
+      // reported. What needs a person (a refused key, a second subscription, one with no account) the job reports itself.
+      const outcome = await reportedJob('billing', () => workBillingEvent(billingDeps, billingEventId).catch((error: unknown) => (error instanceof ProviderError && error.kind === 'retry' ? (`retry: ${error.message}` as const) : Promise.reject(error))), endedByStop);
+      console.log(`[worker] billing event ${billingEventId}: ${outcome}`);
+      if (outcome.startsWith('retry:')) throw new Error(outcome);
+    });
+  }
+  const billingSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
   let lastPruned = 0;
   const sweepOnce = async () => {
     const result = await sweep(deps);
@@ -117,6 +133,23 @@ async function main(): Promise<void> {
       const old = await forgetOldAssistantActions(db);
       const ended = await forgetEndedUndoLinks(db);
       if (old > 0 || ended > 0) console.log(`[worker] old assistant records removed: ${old}, ended undo links: ${ended}`);
+    }
+    // A failed payment's 7 days ended since the last sweep: the account's X posts past the plan now wait, ahead of their time.
+    if (billingDeps) {
+      for (const accountId of await graceEndedWithPostsWaiting(db, billingDeps.billing)) {
+        // One account's failure never stops the others, nor the rest of the sweep.
+        await settlePlanPosts(billingDeps, accountId).catch((error: unknown) => {
+          // A post being changed meanwhile: the next sweep settles it. Anything else is reported.
+          if (!(error instanceof ProviderError && error.kind === 'retry')) reportError(error, { where: 'worker', route: 'billing' });
+        });
+      }
+      // Events whose job never finished (its retries spent while the provider was down): queued again, and reported.
+      try {
+        const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen);
+        if (swept.requeued > 0) console.error(`[worker] billing events queued again after their job did not finish: ${swept.requeued}`);
+      } catch (error) {
+        reportError(error, { where: 'worker', route: 'billing' });
+      }
     }
     const reminded = (await remind?.()) ?? 0;
     if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);

@@ -1022,3 +1022,97 @@ export const undoLinks = pgTable(
   },
   (t) => [index('undo_links_account_idx').on(t.accountId), index('undo_links_draft_id_idx').on(t.draftId), index('undo_links_expires_at_idx').on(t.expiresAt)],
 ).enableRLS();
+
+/** Billing (`apps/api/src/billing`): the payment provider, and which of its two worlds a row came from. */
+export const PROVIDERS = ['paddle', 'dodo'] as const;
+export const PROVIDER_ENVS = ['sandbox', 'live'] as const;
+export const SUBSCRIPTION_PLANS = ['builder', 'pro'] as const;
+export const BILLING_INTERVALS = ['month', 'year'] as const;
+/** As the provider holds it, in Builtiz's words: a scheduled cancel stays `active` until its date. */
+export const SUBSCRIPTION_STATUSES = ['active', 'past_due', 'paused', 'canceled'] as const;
+
+/**
+ * One row per subscription at the payment provider: what the account pays for. Written only by the billing job from
+ * the provider's own current state (never from a webhook's body), and only when that state is newer than the one
+ * applied (`provider_updated_at`). The account's plan is read from here (`planOf`): `active` or `past_due` in the
+ * world BILLING names, else Free. A sandbox row never grants anything on live.
+ */
+export const subscriptions = pgTable(
+  'subscriptions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    provider: text('provider').$type<(typeof PROVIDERS)[number]>().notNull(),
+    providerEnv: text('provider_env').$type<(typeof PROVIDER_ENVS)[number]>().notNull(),
+    /** The provider's id for the subscription (Paddle: `sub_…`). */
+    providerSubscriptionId: text('provider_subscription_id').notNull(),
+    /** The provider's id for the paying customer (Paddle: `ctm_…`), for its own billing page. */
+    providerCustomerId: text('provider_customer_id').notNull(),
+    plan: text('plan').$type<(typeof SUBSCRIPTION_PLANS)[number]>().notNull(),
+    billingInterval: text('billing_interval').$type<(typeof BILLING_INTERVALS)[number]>().notNull(),
+    status: text('status').$type<(typeof SUBSCRIPTION_STATUSES)[number]>().notNull(),
+    /** When the time paid for ends (the next renewal). Empty while paused or canceled. */
+    currentPeriodEndsAt: timestamp('current_period_ends_at', { withTimezone: true, precision: 3 }),
+    /** A cancel the person scheduled for this time; the plan runs until then. Empty if none. */
+    endsAt: timestamp('ends_at', { withTimezone: true, precision: 3 }),
+    /** When a payment first failed in this spell of `past_due`: X keeps the plan for 7 days from it (8 Dec 2026). */
+    pastDueSince: timestamp('past_due_since', { withTimezone: true, precision: 3 }),
+    /** The founding-member discount applies. */
+    founding: boolean('founding').notNull().default(false),
+    /** When the founding discount ends. Empty if none. */
+    foundingEndsAt: timestamp('founding_ends_at', { withTimezone: true, precision: 3 }),
+    /** The provider's own time of the state written here: an older state never replaces a newer one. */
+    providerUpdatedAt: timestamp('provider_updated_at', { withTimezone: true, precision: 3 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('subscriptions_provider_check', sql`${t.provider} in (${oneOf(PROVIDERS)})`),
+    check('subscriptions_provider_env_check', sql`${t.providerEnv} in (${oneOf(PROVIDER_ENVS)})`),
+    check('subscriptions_plan_check', sql`${t.plan} in (${oneOf(SUBSCRIPTION_PLANS)})`),
+    check('subscriptions_billing_interval_check', sql`${t.billingInterval} in (${oneOf(BILLING_INTERVALS)})`),
+    check('subscriptions_status_check', sql`${t.status} in (${oneOf(SUBSCRIPTION_STATUSES)})`),
+    uniqueIndex('subscriptions_provider_id_idx').on(t.provider, t.providerEnv, t.providerSubscriptionId),
+    // At most one subscription an account pays for, per world: a second one is canceled at once (stress case 5).
+    uniqueIndex('subscriptions_one_live_idx').on(t.accountId, t.providerEnv).where(sql`${t.status} <> 'canceled'`),
+    index('subscriptions_account_idx').on(t.accountId),
+  ],
+).enableRLS();
+
+/** What the billing job made of a webhook: still to do, applied, older than what was applied, or set aside. */
+export const BILLING_EVENT_OUTCOMES = ['received', 'applied', 'older', 'unmatched', 'refused', 'ignored'] as const;
+
+/**
+ * Each webhook received from the payment provider, signed: recorded once by its id, then worked by a queued job. No
+ * body and no person data are kept: the job reads the provider's current state itself.
+ */
+export const billingEvents = pgTable(
+  'billing_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    provider: text('provider').$type<(typeof PROVIDERS)[number]>().notNull(),
+    providerEnv: text('provider_env').$type<(typeof PROVIDER_ENVS)[number]>().notNull(),
+    /** The provider's id for the event (Paddle: `evt_…`): a repeat of it changes nothing. */
+    eventId: text('event_id').notNull(),
+    eventType: text('event_type').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true, precision: 3 }).notNull(),
+    /** The subscription it is about (Paddle: `sub_…`), for the job. Empty when it names none. */
+    providerSubscriptionId: text('provider_subscription_id'),
+    /** What the event is, read from its body when it came, for the job (an adjustment's action, status and type). */
+    detail: jsonb('detail').$type<Record<string, string | null>>(),
+    /** The account it was matched to by the job. Empty while it matches none; kept empty when the account is deleted. */
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'set null' }),
+    outcome: text('outcome').$type<(typeof BILLING_EVENT_OUTCOMES)[number]>().notNull().default('received'),
+    receivedAt: timestamp('received_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    doneAt: timestamp('done_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    check('billing_events_provider_check', sql`${t.provider} in (${oneOf(PROVIDERS)})`),
+    check('billing_events_provider_env_check', sql`${t.providerEnv} in (${oneOf(PROVIDER_ENVS)})`),
+    check('billing_events_outcome_check', sql`${t.outcome} in (${oneOf(BILLING_EVENT_OUTCOMES)})`),
+    uniqueIndex('billing_events_event_idx').on(t.provider, t.providerEnv, t.eventId),
+    index('billing_events_account_idx').on(t.accountId),
+  ],
+).enableRLS();

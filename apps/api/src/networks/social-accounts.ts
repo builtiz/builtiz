@@ -16,7 +16,7 @@ import {
   type Secrets,
 } from '@builtiz/connectors';
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
-import type { Queue } from '@builtiz/queue';
+import type { Queue, SqlExecutor } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { isUniqueBreak } from '../unique-break.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
@@ -427,7 +427,7 @@ export async function planRefusesConnect(
 
 /**
  * The plan covers the person's X posts again (a plan chosen, a payment made; called by the billing job, pull request
- * 2, and not called by anything until then): posts held for a plan whose time is still ahead are scheduled again,
+ * 2): posts held for a plan whose time is still ahead are scheduled again,
  * each with its job, on accounts that can post. Held for a plan, still ahead, on an account that needs reconnecting
  * or was disconnected, a post now waits for that instead, so the reconnect schedules it. One whose time passed waits
  * for the person, as after a reconnect, and keeps its plan reason. Each is asked again when it is claimed, so a post
@@ -437,42 +437,61 @@ export async function planRefusesConnect(
  * read and the writes; then the posts' rows. The order a reconnect takes (`planRefusesConnect`): accounts, then posts.
  */
 export async function releasePlanHolds(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string): Promise<number> {
-  return inTransaction(db, async ({ db: tx, executor }) => {
-    const ahead = sql`${posts.publishAt} > now()`;
-    const heldHere = and(eq(posts.accountId, accountId), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead);
-    const places = await tx
-      .select({ id: socialAccounts.id, status: socialAccounts.status, problem: socialAccounts.problem })
-      .from(socialAccounts)
-      .where(and(eq(socialAccounts.accountId, accountId), sql`exists (select 1 from ${posts} where ${posts.socialAccountId} = ${socialAccounts.id} and ${heldHere})`))
-      .orderBy(asc(socialAccounts.id))
-      .for('share');
-    const placeOf = new Map(places.map((place) => [place.id, place]));
-    const held = await tx
-      .select({ id: posts.id, socialAccountId: posts.socialAccountId })
-      .from(posts)
-      .where(and(heldHere, isNotNull(posts.socialAccountId)))
-      .orderBy(asc(posts.id))
-      .for('update');
-    let again = 0;
-    for (const post of held) {
-      const place = placeOf.get(post.socialAccountId!);
-      if (!place) continue;
-      if (place.status !== 'connected') {
-        const waitsFor: Problem = place.status === 'disconnected' ? 'disconnected' : place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
-        await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead));
-        continue;
-      }
-      const [back] = await tx
-        .update(posts)
-        .set({ status: 'scheduled', problem: null, notBefore: null })
-        .where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`))
-        .returning({ id: posts.id, publishAt: posts.publishAt });
-      if (!back) continue;
-      await queue.schedulePublish(back.id, post.socialAccountId!, back.publishAt, executor);
-      again += 1;
+  return inTransaction(db, ({ db: tx, executor }) => releasePlanHoldsIn(tx, executor, queue, accountId));
+}
+
+/**
+ * `releasePlanHolds` inside a caller's transaction. The billing job's settle calls it under the plan's lock with the
+ * posts' rows already locked, so it reads the social accounts without waiting (`noWait`): a reconnect holding one
+ * ends that try at once (`55P03`), and the job tries again, never one of two that wait on each other.
+ */
+export async function releasePlanHoldsIn(
+  tx: TxDatabase,
+  executor: SqlExecutor,
+  queue: Pick<Queue, 'schedulePublish'>,
+  accountId: string,
+  options: {
+    /** Only these posts (the ones the plan in force covers). Left out: every hold for a plan. */
+    only?: readonly string[];
+    noWait?: boolean;
+  } = {},
+): Promise<number> {
+  const { only, noWait = false } = options;
+  if (only && only.length === 0) return 0;
+  const ahead = sql`${posts.publishAt} > now()`;
+  const heldHere = and(eq(posts.accountId, accountId), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead, only ? inArray(posts.id, [...only]) : undefined);
+  const places = await tx
+    .select({ id: socialAccounts.id, status: socialAccounts.status, problem: socialAccounts.problem })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), sql`exists (select 1 from ${posts} where ${posts.socialAccountId} = ${socialAccounts.id} and ${heldHere})`))
+    .orderBy(asc(socialAccounts.id))
+    .for('share', noWait ? { noWait: true } : {});
+  const placeOf = new Map(places.map((place) => [place.id, place]));
+  const held = await tx
+    .select({ id: posts.id, socialAccountId: posts.socialAccountId })
+    .from(posts)
+    .where(and(heldHere, isNotNull(posts.socialAccountId)))
+    .orderBy(asc(posts.id))
+    .for('update', noWait ? { noWait: true } : {});
+  let again = 0;
+  for (const post of held) {
+    const place = placeOf.get(post.socialAccountId!);
+    if (!place) continue;
+    if (place.status !== 'connected') {
+      const waitsFor: Problem = place.status === 'disconnected' ? 'disconnected' : place.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting';
+      await tx.update(posts).set({ problem: waitsFor }).where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), ahead));
+      continue;
     }
-    return again;
-  });
+    const [back] = await tx
+      .update(posts)
+      .set({ status: 'scheduled', problem: null, notBefore: null })
+      .where(and(eq(posts.id, post.id), eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`))
+      .returning({ id: posts.id, publishAt: posts.publishAt });
+    if (!back) continue;
+    await queue.schedulePublish(back.id, post.socialAccountId!, back.publishAt, executor);
+    again += 1;
+  }
+  return again;
 }
 
 /** A post put on hold, as the event about it needs it. */

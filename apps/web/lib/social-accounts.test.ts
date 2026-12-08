@@ -1,6 +1,7 @@
 import type { Connected, Post, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
 import {
+  heldAheadForPlan,
   bannerFor,
   cannotPostWords,
   checkBeforeSending,
@@ -394,6 +395,28 @@ describe('what a post says about itself', () => {
       // No Try again and no "Give them new times": a new time does not help it.
       expect(heldPastItsTime(x(state))).toBe(false);
     }
+  });
+
+  it('held ahead of its time on another network after a refund (decided 8 Dec): names Free, the network and the month, and offers no new time', () => {
+    const now = Date.parse('2026-12-08T12:00:00Z');
+    const ahead = (publishAt: string) =>
+      post({ network: 'linkedin', state: 'on_hold', problem: 'needs_plan', publishAt, socialAccount: { id: 'sa-li', network: 'linkedin', handle: 'maya', name: 'Maya', state: 'connected' } });
+    // The 1st of January in Los Angeles is still December by the plan's UTC count: the month is the count's.
+    const held = ahead('2026-12-31T23:30:00Z');
+    expect(heldAheadForPlan(held, now)).toBe(true);
+    expect(postLine(held, { zone: 'America/Los_Angeles', now })).toEqual({
+      words: 'Free covers 15 posts a month on networks other than X. This LinkedIn post is past them for December, so it will not be posted. Move it to drafts, or choose a plan.',
+      action: null,
+      link: null,
+    });
+    expect(rowNote(held)).toBe('Not covered by your plan');
+    // No Try again and no "Needs you": a new time would be refused the same way.
+    expect(heldPastItsTime(held)).toBe(false);
+    // Once its time passed, it says what every hold for a plan says.
+    const passed = ahead('2026-12-01T09:00:00Z');
+    expect(heldAheadForPlan(passed, now)).toBe(false);
+    expect(heldPastItsTime(passed)).toBe(false);
+    expect(postLine(passed, { zone: 'UTC', now }).words).toBe('Your plan had no LinkedIn posts left for December (in universal time). Nothing was posted. Move it to drafts.');
   });
 
   it('on hold with its account connected again: it needs the person, who picks a new time in the same pane', () => {

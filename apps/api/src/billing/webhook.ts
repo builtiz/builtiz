@@ -1,0 +1,91 @@
+import { billingEvents, inTransaction, type Database } from '@builtiz/db';
+import type { Queue } from '@builtiz/queue';
+import { and, eq } from 'drizzle-orm';
+import { raw, type Request, type Response } from 'express';
+import { reportError } from '../error-reports.js';
+import type { EventDetail } from './billing-job.js';
+import { verifyPaddleSignature } from './paddle-signature.js';
+import type { BillingProvider } from './provider.js';
+
+/** Where Paddle sends its webhooks: the API's own address, never the web app's proxy (`OPEN_PATHS` reason below). */
+export const PADDLE_WEBHOOK_PATH = '/api/billing/webhook/paddle';
+
+export interface WebhookDeps {
+  db: Database;
+  queue: Pick<Queue, 'scheduleBillingEvent'>;
+  provider: BillingProvider;
+  /** The webhook destination's secret, and the previous one while it changes. */
+  secrets: readonly string[];
+  now?: () => number;
+}
+
+/**
+ * `POST /api/billing/webhook/paddle` (stress cases 1 to 3). Mounted before the JSON body reader, since the signature
+ * is over the bytes as sent, and outside the proxy's secret and the signed-in guard: Paddle calls the API itself,
+ * and the signature is what proves it. Undefined deps (BILLING off): the address answers 404.
+ *
+ * 1. The raw body is read (at most 100 KB, the API's limit) and its signature checked before anything else: a bad,
+ *    old or missing one is answered 400 and recorded nowhere.
+ * 2. In one transaction the event is recorded by its id (`billing_events`, `received`) and its job queued. A repeat
+ *    of an event already worked changes nothing; a repeat of one still `received` (its job lost) queues it again.
+ * 3. Paddle gets 200 at once (it waits 5 seconds); the job asks Paddle for the current state (`billing-job.ts`).
+ *    Anything that fails before the commit answers 503, so Paddle sends the event again.
+ */
+export function paddleWebhook(deps: WebhookDeps | undefined): (request: Request, response: Response) => void {
+  const readRaw = raw({ type: () => true, limit: '100kb' });
+  const answer = (response: Response, status: number, message: string) => {
+    if (!response.headersSent) response.status(status).json({ message });
+  };
+  return (request, response) => {
+    if (!deps) return answer(response, 404, 'Billing is not turned on for this copy of Builtiz.');
+    if (request.method !== 'POST') return answer(response, 405, 'This address takes only POST.');
+    readRaw(request, response, (problem?: unknown) => {
+      if (problem) return answer(response, (problem as { type?: unknown }).type === 'entity.too.large' ? 413 : 400, 'The request could not be read.');
+      const body: unknown = request.body;
+      const rawBody = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
+      const checked = verifyPaddleSignature(rawBody, request.headers['paddle-signature'], deps.secrets, (deps.now ?? Date.now)());
+      if (!checked.ok) {
+        console.log(`[billing] webhook refused: signature ${checked.why}`);
+        return answer(response, 400, 'The signature does not match.');
+      }
+      const envelope = deps.provider.readEnvelope(rawBody);
+      if (!envelope) return answer(response, 400, 'The event could not be read.');
+      const { event } = envelope;
+      const detail: EventDetail =
+        event.kind === 'adjustment'
+          ? { kind: 'adjustment', action: event.action, status: event.status, type: event.type, transactionId: event.transactionId }
+          : { kind: event.kind };
+      const subscriptionId = event.kind === 'subscription' || event.kind === 'adjustment' ? event.subscriptionId : null;
+      inTransaction(deps.db, async ({ db: tx, executor }) => {
+        const [inserted] = await tx
+          .insert(billingEvents)
+          .values({
+            provider: deps.provider.provider,
+            providerEnv: deps.provider.env,
+            eventId: envelope.eventId,
+            eventType: envelope.eventType,
+            occurredAt: envelope.occurredAt,
+            providerSubscriptionId: subscriptionId,
+            detail,
+          })
+          .onConflictDoNothing()
+          .returning({ id: billingEvents.id });
+        let id = inserted?.id;
+        if (!id) {
+          // Seen before: queued again only while its job has not finished (a job lost before it ran).
+          const [waiting] = await tx
+            .select({ id: billingEvents.id })
+            .from(billingEvents)
+            .where(and(eq(billingEvents.provider, deps.provider.provider), eq(billingEvents.providerEnv, deps.provider.env), eq(billingEvents.eventId, envelope.eventId), eq(billingEvents.outcome, 'received')));
+          id = waiting?.id;
+        }
+        if (id) await deps.queue.scheduleBillingEvent(id, executor);
+      })
+        .then(() => answer(response, 200, 'Received.'))
+        .catch((error: unknown) => {
+          reportError(error, { where: 'api', route: `POST ${PADDLE_WEBHOOK_PATH}` });
+          answer(response, 503, 'Not recorded. Send it again.');
+        });
+    });
+  };
+}

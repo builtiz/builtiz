@@ -153,7 +153,7 @@ export function outageOver(name: string): void {
  * worker stopping ended the job); only such an error goes unreported. (A job the queue ends at its time limit is
  * reported.)
  */
-export async function reportedJob<T>(job: 'publish' | 'check' | 'sweep', run: () => Promise<T>, endedByStop: (error: unknown) => boolean = () => false): Promise<T> {
+export async function reportedJob<T>(job: 'publish' | 'check' | 'sweep' | 'billing', run: () => Promise<T>, endedByStop: (error: unknown) => boolean = () => false): Promise<T> {
   try {
     return await run();
   } catch (error) {

@@ -1,0 +1,47 @@
+import { createHmac } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { SIGNATURE_TOLERANCE_SECONDS, signPaddle, verifyPaddleSignature } from '../src/billing/paddle-signature.js';
+
+/** Paddle's webhook signature, checked by hand (stress case 2). The check through the real app is in billing-webhook.test.ts. */
+describe("Paddle's webhook signature", () => {
+  const secret = 'pdl_ntfset_01test_secret_value';
+  const body = Buffer.from('{"event_id":"evt_01","event_type":"subscription.updated","data":{"id":"sub_01"}}');
+  const now = 1_765_000_000_000;
+  const ts = Math.floor(now / 1000);
+
+  it('takes a good signature, and one of two during a secret rotation', () => {
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts), [secret], now)).toEqual({ ok: true });
+    const other = createHmac('sha256', 'the-old-secret').update(`${ts}:`).update(body).digest('hex');
+    const both = `${signPaddle(body, secret, ts)};h1=${other}`;
+    expect(verifyPaddleSignature(body, both, [secret], now)).toEqual({ ok: true });
+    expect(verifyPaddleSignature(body, `ts=${ts};h1=${other};${signPaddle(body, secret, ts).split(';')[1]}`, [secret], now)).toEqual({ ok: true });
+    // Builtiz's own two secrets while it rotates: either one.
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts), ['the-new-one', secret], now)).toEqual({ ok: true });
+  });
+
+  it('refuses a wrong secret, a changed body, and a body written again from its JSON', () => {
+    expect(verifyPaddleSignature(body, signPaddle(body, 'not-the-secret', ts), [secret], now)).toEqual({ ok: false, why: 'mismatch' });
+    const changed = Buffer.from(body.toString().replace('sub_01', 'sub_02'));
+    expect(verifyPaddleSignature(changed, signPaddle(body, secret, ts), [secret], now)).toEqual({ ok: false, why: 'mismatch' });
+    const rewritten = Buffer.from(JSON.stringify(JSON.parse(body.toString()), null, 1));
+    expect(verifyPaddleSignature(rewritten, signPaddle(body, secret, ts), [secret], now)).toEqual({ ok: false, why: 'mismatch' });
+  });
+
+  it('refuses a timestamp outside the window, either way, and takes one just inside it', () => {
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - SIGNATURE_TOLERANCE_SECONDS - 1), [secret], now)).toEqual({ ok: false, why: 'old' });
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts + SIGNATURE_TOLERANCE_SECONDS + 1), [secret], now)).toEqual({ ok: false, why: 'old' });
+    expect(verifyPaddleSignature(body, signPaddle(body, secret, ts - SIGNATURE_TOLERANCE_SECONDS), [secret], now)).toEqual({ ok: true });
+  });
+
+  it('refuses a missing header, a header sent twice, and every shape that is not ts and h1', () => {
+    const good = signPaddle(body, secret, ts);
+    expect(verifyPaddleSignature(body, undefined, [secret], now)).toEqual({ ok: false, why: 'missing' });
+    expect(verifyPaddleSignature(body, '', [secret], now)).toEqual({ ok: false, why: 'missing' });
+    expect(verifyPaddleSignature(body, [good, good], [secret], now)).toEqual({ ok: false, why: 'shape' });
+    for (const bad of [`h1=${good.split('h1=')[1]}`, `ts=${ts}`, `ts=${ts};h1=xyz`, `ts=abc;h1=${good.split('h1=')[1]}`, `ts=${ts};ts=${ts};h1=${good.split('h1=')[1]}`, 'garbage', `${good};=x`]) {
+      expect(verifyPaddleSignature(body, bad, [secret], now), bad).toMatchObject({ ok: false });
+    }
+    // With no secret set, nothing passes.
+    expect(verifyPaddleSignature(body, good, [], now)).toEqual({ ok: false, why: 'mismatch' });
+  });
+});

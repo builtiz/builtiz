@@ -5,7 +5,7 @@
  * what these answer. Every sentence is whole, with placeholders (docs/ui-copy.md rule 15).
  */
 
-import type { Connected, ConnectProblem, Post, PostSummary, SocialAccount } from '@builtiz/contracts';
+import { PLANS, type Connected, type ConnectProblem, type Post, type PostSummary, type SocialAccount } from '@builtiz/contracts';
 import { countText, overLimit, RULES, type CountFunction, type PostNetwork } from '@builtiz/connectors/rules';
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import { usableLink } from './account-picture';
@@ -497,6 +497,15 @@ export function heldPastItsTime(post: Pick<Post, 'state' | 'socialAccount' | 'pr
 }
 
 /**
+ * A post on another network than X held ahead of its time because a refund or a chargeback ended the plan (decided
+ * 8 Dec 2026: then every network is limited to Free). Scheduling it again would be refused the same way: the person
+ * moves it to drafts, or chooses a plan, which sends it at its time.
+ */
+export function heldAheadForPlan(post: Partial<Pick<Post, 'state' | 'network' | 'problem' | 'publishAt'>>, now = Date.now()): boolean {
+  return post.state === 'on_hold' && post.problem === 'needs_plan' && post.network !== undefined && post.network !== 'x' && post.publishAt !== undefined && Date.parse(post.publishAt) > now;
+}
+
+/**
  * Two kinds of waiting never look the same. A post on hold past its time waits for the person, who must pick a
  * new time: its badge says "Needs you". A post on hold for a reconnect says "On hold".
  */
@@ -532,7 +541,12 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     // used). A reconnect never sends it. The screen does not know the plan (it comes with Settings › Plan), so the line
     // says what is true on every plan, names the month that was counted, and offers what always works: never Schedule
     // again or Connect again (refused on a plan with no X), never "choose a plan" (wrong on a paid plan whose month is
-    // full). The API, which knows the plan, says more when an edit is refused (posts.controller.ts).
+    // full). The API, which knows the plan, says more when an edit is refused (posts.controller.ts). The exception: a
+    // post on another network than X held ahead of its time, which only a refund or a chargeback does, so the account
+    // is on Free (decided 8 Dec 2026).
+    if (account.state === 'connected' && heldAheadForPlan(post, when?.now)) {
+      return { ...none, words: `Free covers ${PLANS.free.postsPerMonth} posts a month on networks other than X. This ${name} post is past them for ${monthOf(Date.parse(post.publishAt!))}, so it will not be posted. Move it to drafts, or choose a plan.` };
+    }
     if (post.problem === 'needs_plan') {
       const month = post.publishAt ? ` for ${monthOf(Date.parse(post.publishAt))} (in universal time)` : ' at its time';
       return { ...none, words: `Your plan had no ${name} posts left${month}. Nothing was posted. Move it to drafts.` };

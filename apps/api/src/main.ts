@@ -7,6 +7,7 @@ import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
 import { closeErrorReports, startErrorReports } from './error-reports.js';
 import { loadNetworks } from './networks/networks.js';
+import { loadBillingProvider } from './billing/paddle.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { readSignInConfig } from './sign-in/config.js';
@@ -33,7 +34,9 @@ async function main(): Promise<void> {
   const signIn = createSignIn({ db, config: signInConfig, mailer });
   // With POSTHOG_KEY but a key that deletes missing, `analyticsFromEnv` counted nothing and said why.
   const deleter = deleterFromEnv(process.env);
-  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks, analytics: { deleter } });
+  const paddle = loadBillingProvider(process.env, networks.billing?.mode);
+  const billingWebhook = paddle ? { db, queue, provider: paddle.provider, secrets: paddle.webhookSecrets } : undefined;
+  const app = await createApp({ db, queue, proxySecrets, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}) });
   // Deletions at PostHog not yet accepted, or accepted this week (accounts turned off in Settings > Privacy, and
   // deleted accounts): asked again until PostHog says yes, then for 7 days. Once soon after start, so deploys an
   // hour apart cannot skip it, then hourly.

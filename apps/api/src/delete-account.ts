@@ -1,6 +1,7 @@
 import { DELETE_BATCH, IN_FLIGHT_MS, type DeleterSetup, type PersonDeleter } from '@builtiz/analytics';
-import { inTransaction, socialAccounts, socialAccountSecrets, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
-import { eq, sql } from 'drizzle-orm';
+import { inTransaction, socialAccounts, socialAccountSecrets, subscriptions, type Database, type SocialAccountRow, type TxDatabase } from '@builtiz/db';
+import { and, eq, ne, sql } from 'drizzle-orm';
+import { ProviderError, type BillingProvider, type ProviderEnv } from './billing/provider.js';
 import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
 
 /**
@@ -50,13 +51,62 @@ export type DeletionReport =
   /** The account has network sign-ins, and `TOKEN_KEYS` is not set here, so they could not be ended. Nothing was deleted. */
   | { kind: 'no_keys'; accountId: string | null }
   /** `POSTHOG_KEY` is set here without what deletes at PostHog (`names`), so the account's analytics could not be deleted. Nothing was deleted. */
-  | { kind: 'no_analytics_keys'; names: string[] };
+  | { kind: 'no_analytics_keys'; names: string[] }
+  /**
+   * The account pays for a plan that could not be ended first. Nothing was deleted. `billing_off`: billing is not set
+   * up where the command runs, so the provider of the plan's world (`world`) could not be asked; `failed`: the provider
+   * could not be reached, refused, or did not answer canceled.
+   */
+  | { kind: 'plan_not_ended'; accountId: string; reason: 'billing_off' | 'failed'; world: ProviderEnv };
 
 /** What the deletion needs from analytics: how this process deletes at PostHog (`deleterFromEnv`). */
 export interface DeletionOptions {
   confirm: boolean;
   analytics?: DeleterSetup;
+  /** The payment provider of this world (BILLING on), which ends the account's plan before anything is deleted. */
+  billing?: BillingProvider | undefined;
 }
+
+/**
+ * Stress case 21: a deleted account must not go on paying. Before the deletion, each subscription of the account
+ * that is not canceled, in the world the provider here serves, is ended at the provider at once (`cancelNow`); one the
+ * provider no longer has, or has canceled, is done. Rows of the other world are left: that world's provider ends its
+ * own. Any other failure, or a plan with no provider here to end it, stops the deletion. Only with `confirm`: the dry
+ * run changes nothing anywhere.
+ */
+async function endPlans(db: Database, accountId: string, options: DeletionOptions): Promise<true | { reason: 'billing_off' | 'failed'; world: ProviderEnv }> {
+  if (!options.confirm) return true;
+  const paying = await db
+    .select({ id: subscriptions.providerSubscriptionId, provider: subscriptions.provider, providerEnv: subscriptions.providerEnv })
+    .from(subscriptions)
+    .where(and(eq(subscriptions.accountId, accountId), ne(subscriptions.status, 'canceled')));
+  for (const row of paying) {
+    if (options.billing && (row.provider !== options.billing.provider || row.providerEnv !== options.billing.env)) continue;
+    if (!options.billing) return { reason: 'billing_off', world: row.providerEnv };
+    try {
+      const ended = await options.billing.cancelNow(row.id);
+      if (ended.status !== 'canceled') {
+        console.error(`[delete-account] The plan of account ${accountId} was not ended: the provider answered ${ended.status}.`);
+        return { reason: 'failed', world: row.providerEnv };
+      }
+    } catch (error) {
+      if (error instanceof ProviderError && error.kind === 'not_found') continue;
+      console.error(`[delete-account] The plan of account ${accountId} could not be ended: ${error instanceof Error ? error.message : 'error'}.`);
+      return { reason: 'failed', world: row.providerEnv };
+    }
+  }
+  return true;
+}
+
+/** The settings billing reads (`readBilling`, `readPaddle`), named from the code. */
+export const BILLING_SETTINGS = (world?: string) =>
+  `${world ? `BILLING=${world}` : 'BILLING'}, X_POST_CAPS=on, PADDLE_API_KEY, PADDLE_WEBHOOK_SECRETS, PADDLE_PRICE_BUILDER_MONTH, PADDLE_PRICE_BUILDER_YEAR, PADDLE_PRICE_PRO_MONTH and PADDLE_PRICE_PRO_YEAR`;
+
+/** Why a paying account was not deleted, and what to do: deletion has a legal deadline, so the line names each setting. */
+export const planNotEnded = (report: Extract<DeletionReport, { kind: 'plan_not_ended' }>) =>
+  report.reason === 'billing_off'
+    ? `[delete-account] Account ${report.accountId} pays for a plan on Paddle's ${report.world}, and billing is not set up here, so the plan could not be ended first. Nothing was deleted. Run it on the API's host, or set ${BILLING_SETTINGS(report.world)} here as they are there.`
+    : `[delete-account] Account ${report.accountId} pays for a plan on Paddle's ${report.world}, and Paddle did not end it (it could not be reached, refused, or did not answer canceled). Nothing was deleted. Run it again in a few minutes, or cancel the subscription in Paddle's dashboard first, then run it again.`;
 
 /** The address as the sign-in library and the launch list store it. */
 export function storedEmail(email: string): string {
@@ -87,6 +137,11 @@ export async function deleteAccount(db: Database, networks: Networks, email: str
       return { kind: 'no_account', removed };
     }
     return deleteRows(tx, person.account_id, [person.id], address);
+  }, options, async () => {
+    const rows = await db.execute(
+      sql`select 1 from subscriptions s join memberships m on m.account_id = s.account_id join auth_users u on u.id = m.user_id where lower(u.email) = ${address} and s.status <> 'canceled' limit 1`,
+    );
+    return rows.rows.length > 0;
   });
 }
 
@@ -100,6 +155,8 @@ export interface AgainTally {
   busy: number;
   noTokenKeys: number;
   noAnalyticsKeys: number;
+  /** Accounts that pay for a plan the provider could not end first. */
+  planNotEnded: number;
   refused: number;
   failed: number;
 }
@@ -110,7 +167,7 @@ export interface AgainTally {
  */
 export async function deleteAgain(db: Database, networks: Networks, options: DeletionOptions): Promise<AgainTally> {
   const back = await db.execute<{ account_id: string }>(sql`select d.account_id from deleted_accounts d join accounts a on a.id = d.account_id order by d.deleted_at`);
-  const tally: AgainTally = { found: back.rows.length, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, refused: 0, failed: 0 };
+  const tally: AgainTally = { found: back.rows.length, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, planNotEnded: 0, refused: 0, failed: 0 };
   // Without the key that deletes at PostHog, what the restored accounts sent since the backup could not be deleted there.
   if (options.analytics?.kind === 'missing') return { ...tally, noAnalyticsKeys: tally.found };
   for (const { account_id: accountId } of back.rows) {
@@ -125,7 +182,7 @@ export async function deleteAgain(db: Database, networks: Networks, options: Del
         members.rows.map((row) => row.user_id),
         members.rows.map((row) => row.email),
       );
-    }).catch((error: unknown) => {
+    }, options, async () => (await db.execute(sql`select 1 from subscriptions where account_id = ${accountId} and status <> 'canceled' limit 1`)).rows.length > 0).catch((error: unknown) => {
       // Counted and named by its code only: the error's words can carry the account's addresses.
       console.error(`[delete-account] Account ${accountId} failed: code ${codeOf(error) ?? 'none'}.`);
       return undefined;
@@ -135,9 +192,17 @@ export async function deleteAgain(db: Database, networks: Networks, options: Del
     else if (report.kind === 'busy') tally.busy += 1;
     else if (report.kind === 'no_keys') tally.noTokenKeys += 1;
     else if (report.kind === 'no_analytics_keys') tally.noAnalyticsKeys += 1;
+    else if (report.kind === 'plan_not_ended') tally.planNotEnded += 1;
     else if (report.kind !== 'would_delete') tally.refused += 1;
   }
   return tally;
+}
+
+/** Ends the first, look-only run of a deletion's body: its report says whose account it is. */
+class NamedOnly extends Error {
+  constructor(readonly report: DeletionReport) {
+    super('named only');
+  }
 }
 
 interface Plan {
@@ -146,7 +211,41 @@ interface Plan {
   signIns: { row: SocialAccountRow; stored: string }[];
 }
 
-async function run(db: Database, networks: Networks, confirm: boolean, body: (tx: TxDatabase) => Promise<DeletionReport | Plan>): Promise<DeletionReport> {
+async function run(
+  db: Database,
+  networks: Networks,
+  confirm: boolean,
+  body: (tx: TxDatabase) => Promise<DeletionReport | Plan>,
+  options: DeletionOptions = { confirm },
+  /** Whether the account may pay for a plan (a subscription that is not canceled). False: nothing to end first. */
+  paying: () => Promise<boolean> = async () => false,
+): Promise<DeletionReport> {
+  // The plan ends first, outside the deletion's transaction (it is a call to the provider), and only when the
+  // deletion would go through: the same body runs once to look, and is rolled back. Anything else it answers (busy, a
+  // shared account, no TOKEN_KEYS) is the answer, with the plan left alone; an error there is too. A plan that could
+  // not be ended stops everything.
+  if (confirm && (await paying())) {
+    let looked: DeletionReport;
+    try {
+      looked = await inTransaction(db, async ({ db: tx }) => {
+        const result = await body(tx);
+        const planned = 'report' in result ? result : { report: result, signIns: [] };
+        if (planned.report.kind === 'deleted' && planned.signIns.length > 0 && !networks.keys) throw new NamedOnly({ kind: 'no_keys', accountId: planned.report.accountId });
+        throw new NamedOnly(planned.report);
+      });
+    } catch (error) {
+      if (!(error instanceof NamedOnly)) {
+        if (['55P03', '40P01'].includes(codeOf(error) ?? '')) return { kind: 'busy', accountId: null };
+        throw error;
+      }
+      looked = error.report;
+    }
+    if (looked.kind !== 'deleted') return looked;
+    if (looked.accountId) {
+      const ended = await endPlans(db, looked.accountId, options);
+      if (ended !== true) return { kind: 'plan_not_ended', accountId: looked.accountId, ...ended };
+    }
+  }
   let plan: Plan;
   try {
     plan = await inTransaction(db, async ({ db: tx }) => {
@@ -219,7 +318,9 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from assistant_social_accounts x join assistants a on a.id = x.assistant_id where a.account_id = ${accountId}) as assistant_social_accounts,
         (select count(*) from assistant_actions where account_id = ${accountId}) as assistant_actions,
         (select count(*) from undo_links where account_id = ${accountId}) as undo_links,
+        (select count(*) from subscriptions where account_id = ${accountId}) as subscriptions,
         (select count(*) from memberships where account_id = ${accountId}) as memberships`);
+    // A payment provider's event keeps its record, its account emptied by the cascade (`billing_events.account_id`).
     for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);
   }
 

@@ -1,0 +1,540 @@
+import { xLinks } from '@builtiz/connectors';
+import { accounts, billingEvents, inTransaction, posts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
+import type { Queue, SqlExecutor } from '@builtiz/queue';
+import { and, asc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import { afterCommit } from '../analytics-events.js';
+import { codeOf } from '../delete-account.js';
+import { reportError } from '../error-reports.js';
+import { releasePlanHoldsIn } from '../networks/social-accounts.js';
+import { lockPlan, type Billing, type PlanInForce } from './plans.js';
+import { ProviderError, type BillingProvider, type ProviderSubscription } from './provider.js';
+import { reportRevenue, type RevenueChange } from './revenue-events.js';
+
+/**
+ * The work of a payment provider's webhook, queued by the route once the event is recorded (`billing_events`,
+ * `received`). The event's body is never trusted for state: the job asks the provider for the subscription's current
+ * state and writes it only when newer than what is stored (`provider_updated_at`), so repeats, events out of order
+ * and two jobs at once all end on the newest state. Then the account's X posts follow the plan in force
+ * (`settlePlanPosts`). Stress cases 1, 5 to 11 and 22 (`docs/research/2026-12-08-billing/stress-cases.md`).
+ */
+export interface BillingDeps {
+  db: Database;
+  queue: Pick<Queue, 'schedulePublish'>;
+  billing: Billing;
+  provider: BillingProvider;
+  /** Where what needs a person goes: Sentry (`reportBillingAlarm`) unless a test listens. */
+  alarm?: Alarm;
+  /**
+   * On live, the only source of a new subscription's account: the checkout Builtiz's server made (a server-side
+   * record of each checkout, pull request 4). Until it exists, only tests pass one: the worker passes none, so on live
+   * a new subscription is bound to no account (`unmatched`, and reported), never by the unsigned `custom_data` alone.
+   */
+  checkoutAccountOf?: (subscriptionId: string) => Promise<string | null>;
+}
+
+/**
+ * What in billing needs a person, each reported to Sentry by its code alone (`error-reports.ts` sends no message): no
+ * person's data, no key. The sentence is for the log.
+ */
+export const BILLING_ALARMS = {
+  BILLING_KEY_REFUSED: "Paddle refused Builtiz's API key (401 or 403): check PADDLE_API_KEY and its permissions",
+  BILLING_EVENT_STUCK: 'a webhook event is still not applied a day after it came: its job ran out of tries',
+  BILLING_EVENT_ABANDONED: 'a webhook event is still not applied 4 days after it came: the sweep no longer queues it',
+  BILLING_SECOND_SUBSCRIPTION: 'a second subscription for one account was canceled at Paddle: refund it by hand in the dashboard',
+  BILLING_UNMATCHED: 'a subscription that is not canceled matches no account: find it in the dashboard',
+} as const;
+export type BillingAlarmCode = keyof typeof BILLING_ALARMS;
+export type Alarm = (code: BillingAlarmCode) => void;
+
+/** Each alarm under its own route, so a burst of one (a revoked key on every event) never hides the others. */
+const ALARM_ROUTE: Record<BillingAlarmCode, string> = {
+  BILLING_KEY_REFUSED: 'billing-key',
+  BILLING_EVENT_STUCK: 'billing-stuck',
+  BILLING_EVENT_ABANDONED: 'billing-abandoned',
+  BILLING_SECOND_SUBSCRIPTION: 'billing-second',
+  BILLING_UNMATCHED: 'billing-unmatched',
+};
+
+export class BillingAlarm extends Error {
+  constructor(readonly code: BillingAlarmCode) {
+    super(BILLING_ALARMS[code]);
+    this.name = 'BillingAlarm';
+  }
+}
+
+/** Logs the alarm and reports it to Sentry (with `SENTRY_DSN`). */
+export const reportBillingAlarm: Alarm = (code) => {
+  console.error(`[billing] ${BILLING_ALARMS[code]} (${code})`);
+  reportError(new BillingAlarm(code), { where: 'worker', route: ALARM_ROUTE[code] });
+};
+
+type Outcome = 'applied' | 'older' | 'unmatched' | 'refused' | 'ignored';
+
+/** What the route read from the event's body when it came, kept with the event for the job. */
+export type EventDetail =
+  | { kind: 'subscription' }
+  | { kind: 'adjustment'; action: string; status: string; type: string | null; transactionId?: string | null }
+  | { kind: 'ignored' };
+
+/**
+ * Works one recorded event. Throws on a provider that cannot be reached now, so the queue tries again. The event is
+ * marked done only once everything it causes is done (the subscription written and the account's posts settled), so
+ * a crash or a failure in between leaves it `received`, and the next try finishes it: writing the same state again
+ * changes nothing, and settling is idempotent.
+ */
+export async function workBillingEvent(deps: BillingDeps, billingEventId: string): Promise<Outcome | 'done_before'> {
+  const [event] = await deps.db.select().from(billingEvents).where(eq(billingEvents.id, billingEventId));
+  if (!event || event.outcome !== 'received') return 'done_before';
+  const finish = async (outcome: Outcome, accountId: string | null = null) => {
+    await deps.db
+      .update(billingEvents)
+      .set({ outcome, accountId, doneAt: sql`now()` })
+      .where(and(eq(billingEvents.id, billingEventId), eq(billingEvents.outcome, 'received')));
+    return outcome;
+  };
+  // A row of another world. Not reachable through the route, which records each event under its own provider's world
+  // once its signature matched: each world's destination signs with its own secret (`PADDLE_WEBHOOK_SECRETS`), and
+  // that is the real guard. Kept for a row written any other way.
+  if (event.provider !== deps.provider.provider || event.providerEnv !== deps.provider.env) return finish('refused');
+  const detail = (event.detail ?? { kind: 'ignored' }) as EventDetail;
+  const subscriptionId = event.providerSubscriptionId;
+  const from: EventSource = { id: billingEventId, eventType: event.eventType, occurredAt: event.occurredAt };
+  try {
+    if (detail.kind === 'subscription' && subscriptionId) {
+      const state = await deps.provider.subscription(subscriptionId);
+      const done = await applyState(deps, state, from);
+      return finish(done.outcome, done.accountId);
+    }
+    if (detail.kind === 'adjustment' && subscriptionId && (await endsThePlan(deps, detail, subscriptionId))) {
+      // The current period's payment refunded in full, or a chargeback, approved: the plan ends at once (stress cases 9 and 10).
+      let state = await deps.provider.subscription(subscriptionId);
+      if (state.status !== 'canceled') state = await canceled(deps.provider, subscriptionId);
+      // Decided 8 Dec 2026: a refund or a chargeback limits every network to Free, not only X.
+      const done = await applyState(deps, state, from, 0, { allNetworks: true });
+      // Sent whatever the write found (the cancel's own event may have written it first): once per event, on live.
+      const price = state.priceId ? deps.provider.priceOf(state.priceId) : null;
+      if (deps.billing.mode === 'live' && done.accountId && price) {
+        const accountId = done.accountId;
+        // Seeded by the subscription: a refund's two approved events (created, then updated) send it once.
+        afterCommit(() => reportRevenue(deps.db, { accountId, before: null, after: { plan: price.plan, status: 'canceled', billingInterval: price.billingInterval }, refunded: true, eventId: `refund:${subscriptionId}` }));
+      }
+      return finish(done.outcome === 'older' ? 'applied' : done.outcome, done.accountId);
+    }
+    return finish('ignored');
+  } catch (error) {
+    // The key refused: tried again like any "try again", and reported at once, since only a person can fix it.
+    if (error instanceof ProviderError && (error.status === 401 || error.status === 403)) (deps.alarm ?? reportBillingAlarm)('BILLING_KEY_REFUSED');
+    if (error instanceof ProviderError && error.kind !== 'retry') {
+      // A subscription the provider does not have (a simulated event), or an answer it refused: final, and logged.
+      console.log(`[billing] event ${event.eventType} set aside: ${error.message}`);
+      return finish('refused');
+    }
+    throw error;
+  }
+}
+
+/** Ends a subscription now at the provider; anything but a canceled state back is tried again. */
+async function canceled(provider: BillingProvider, subscriptionId: string): Promise<ProviderSubscription> {
+  const state = await provider.cancelNow(subscriptionId);
+  if (state.status !== 'canceled') throw new ProviderError('retry', 'the provider answered the cancel with a state that is not canceled');
+  return state;
+}
+
+/**
+ * Only these may end a plan: an approved refund, and an approved chargeback. A refund waiting for approval, a credit,
+ * a chargeback's warning or a reversal changes nothing; after a reversal the person can choose a plan again.
+ */
+export function mayEndThePlan(detail: Extract<EventDetail, { kind: 'adjustment' }>): boolean {
+  return (detail.action === 'refund' || detail.action === 'chargeback') && detail.status === 'approved';
+}
+
+/**
+ * Whether an approved adjustment ends the plan. A chargeback does. A refund ends it only when the payment of the
+ * period running now is refunded in full, whatever the refunds' types: partial refunds that add up to the whole
+ * payment end it, and a full refund of an older period's payment does not (the period paid now still stands). The
+ * payment is read from the provider with its approved refunds. An event recorded before its payment was kept with it
+ * ends the plan only as a full refund, as before.
+ */
+async function endsThePlan(deps: BillingDeps, detail: Extract<EventDetail, { kind: 'adjustment' }>, subscriptionId: string): Promise<boolean> {
+  if (!mayEndThePlan(detail)) return false;
+  if (detail.action === 'chargeback') return true;
+  if (!detail.transactionId) return detail.type === 'full';
+  const payment = await deps.provider.transaction(detail.transactionId);
+  if (payment.subscriptionId !== subscriptionId || !payment.periodEndsAt) return false;
+  // The database's clock, as for every promise of time here.
+  const [clock] = await deps.db.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
+  if (payment.periodEndsAt.getTime() <= new Date(clock!.now).getTime()) return false;
+  // A full refund gives back the whole payment by itself; only partials are summed.
+  if (detail.type === 'full') return true;
+  return payment.paid > 0n && payment.refunded >= payment.paid;
+}
+
+/** The event a state was read for: its row (revenue events are seeded by it), its type and when it happened at the provider. */
+interface EventSource {
+  id: string;
+  eventType: string;
+  occurredAt: Date;
+}
+
+const UNIQUE_VIOLATION = '23505';
+
+type Written = { outcome: Exclude<Outcome, 'ignored'>; accountId: string | null };
+
+/**
+ * Writes the provider's current state of a subscription, if newer, then settles the account's X posts. A second live
+ * subscription for an account (two checkouts) is the newcomer's to lose, but only after the other one is read from
+ * the provider: one already ended there (its own event still on its way) is written first, and the newcomer stays
+ * (stress case 5). A price Builtiz does not sell: a new subscription grants nothing, and a known one keeps its stored
+ * plan while its status and dates follow the provider (a price taken out of the settings never keeps a plan paid).
+ */
+async function applyState(deps: BillingDeps, state: ProviderSubscription, from: EventSource | null, depth = 0, settle: SettleOptions = {}): Promise<Written> {
+  const { db, provider } = deps;
+  const alarm = deps.alarm ?? reportBillingAlarm;
+  if (depth > 3) throw new ProviderError('retry', 'subscriptions kept changing while being written');
+  let change: RevenueChange | undefined;
+  let other: string | undefined;
+  const written = await inTransaction(db, async ({ db: tx }): Promise<Written> => {
+    change = undefined;
+    other = undefined;
+    const [existing] = await tx
+      .select()
+      .from(subscriptions)
+      .where(and(eq(subscriptions.provider, provider.provider), eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, state.id)))
+      .for('update');
+    // The account comes from the stored row; a row never moves to another account. A new subscription's account: on
+    // the sandbox, the one its unsigned `custom_data` names (set by Builtiz's checkout, which anyone could imitate);
+    // on live, only a checkout Builtiz's server recorded (pull request 4), never `custom_data` alone.
+    if (existing && state.accountId && state.accountId !== existing.accountId) console.log(`[billing] subscription ${state.id} names another account now: kept on its own`);
+    let accountId = existing?.accountId ?? null;
+    if (!existing) accountId = provider.env === 'live' ? ((await deps.checkoutAccountOf?.(state.id)) ?? null) : state.accountId;
+    if (!existing && provider.env === 'live' && !accountId && state.accountId) console.log(`[billing] subscription ${state.id} names an account only in its custom data: not bound on live`);
+    const [account] = accountId ? await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, accountId)).for('share') : [];
+    if (!accountId || !account) {
+      console.log(`[billing] subscription ${state.id} matches no account: nothing changed`);
+      // Someone may be paying for nothing: a person looks for it in Paddle's dashboard.
+      if (state.status !== 'canceled') alarm('BILLING_UNMATCHED');
+      return { outcome: 'unmatched', accountId: null };
+    }
+    const sold = state.priceId ? provider.priceOf(state.priceId) : null;
+    const price = sold ?? (existing ? { plan: existing.plan, billingInterval: existing.billingInterval } : null);
+    if (!price) {
+      console.log(`[billing] subscription ${state.id} has a price Builtiz does not sell: nothing changed`);
+      return { outcome: 'refused', accountId };
+    }
+    if (!sold) console.log(`[billing] subscription ${state.id} has a price Builtiz does not sell now: its plan is kept, its status follows`);
+    // The same state again (a retry after a failure later on) is written already: its posts are still settled below.
+    if (existing && existing.providerUpdatedAt.getTime() >= state.updatedAt.getTime()) {
+      // Another event of the same change may have written it first, with the time it was read: the failed payment's
+      // own event still brings its time back to when it failed (the earliest seen).
+      if (from?.eventType === 'subscription.past_due' && existing.status === 'past_due' && existing.pastDueSince) {
+        await tx
+          .update(subscriptions)
+          .set({ pastDueSince: sql`date_trunc('milliseconds', least(${subscriptions.pastDueSince}, ${from.occurredAt.toISOString()}::timestamptz, now()))` })
+          .where(eq(subscriptions.id, existing.id));
+      }
+      return { outcome: existing.providerUpdatedAt.getTime() > state.updatedAt.getTime() ? 'older' : 'applied', accountId };
+    }
+    if (state.status !== 'canceled' && existing?.status !== 'canceled') {
+      const [live] = await tx
+        .select({ id: subscriptions.providerSubscriptionId })
+        .from(subscriptions)
+        .where(and(eq(subscriptions.accountId, accountId), eq(subscriptions.providerEnv, provider.env), ne(subscriptions.status, 'canceled'), ne(subscriptions.providerSubscriptionId, state.id)))
+        .for('update');
+      if (live) {
+        other = live.id;
+        return { outcome: 'refused', accountId };
+      }
+    }
+    // When the payment failed: the earliest past due seen. A `subscription.past_due` event says when (its
+    // `occurred_at`, never later than now); any other event read past due says now. Never before the stored state
+    // that was not past due, so an event queued again days later cannot shorten the 7 days; a later sighting never
+    // moves it on.
+    const at = (value: Date) => sql`${value.toISOString()}::timestamptz`;
+    const failedAt = from?.eventType === 'subscription.past_due' ? sql`least(${at(from.occurredAt)}, now())` : sql`now()`;
+    const seen = existing && existing.status !== 'past_due' ? sql`greatest(${failedAt}, ${at(existing.providerUpdatedAt)})` : failedAt;
+    const earliest = existing?.status === 'past_due' && existing.pastDueSince ? sql`least(${at(existing.pastDueSince)}, ${seen})` : seen;
+    const pastDueSince = state.status === 'past_due' ? sql`date_trunc('milliseconds', ${earliest})` : null;
+    const founding = (existing?.founding ?? false) || (state.discountId !== null && provider.isFounding(state.discountId));
+    const foundingEndsAt = state.discountId !== null && provider.isFounding(state.discountId) ? state.discountEndsAt : (existing?.foundingEndsAt ?? null);
+    const values = {
+      providerCustomerId: state.customerId,
+      plan: price.plan,
+      billingInterval: price.billingInterval,
+      status: state.status,
+      currentPeriodEndsAt: state.currentPeriodEndsAt,
+      endsAt: state.endsAt,
+      pastDueSince,
+      founding,
+      foundingEndsAt,
+      providerUpdatedAt: state.updatedAt,
+      updatedAt: sql`now()`,
+    };
+    const rows = await tx
+      .insert(subscriptions)
+      .values({ accountId, provider: provider.provider, providerEnv: provider.env, providerSubscriptionId: state.id, ...values })
+      .onConflictDoUpdate({
+        target: [subscriptions.provider, subscriptions.providerEnv, subscriptions.providerSubscriptionId],
+        set: values,
+        setWhere: sql`${subscriptions.providerUpdatedAt} < excluded.provider_updated_at`,
+      })
+      .returning({ id: subscriptions.id });
+    // Another job wrote a state as new or newer between the read and the write: this one changed nothing.
+    if (rows.length === 0) return { outcome: 'older', accountId };
+    change = {
+      accountId,
+      before: existing ? { plan: existing.plan, status: existing.status, billingInterval: existing.billingInterval, createdAt: existing.createdAt } : null,
+      after: { plan: price.plan, status: state.status, billingInterval: price.billingInterval },
+      refunded: false,
+      eventId: from?.id ?? state.id,
+    };
+    return { outcome: 'applied', accountId };
+  }).catch((error: unknown) => {
+    // Two first states for one account written at once: the queue tries again, and the second is then the newcomer.
+    if (codeOf(error) === UNIQUE_VIOLATION) throw new ProviderError('retry', 'two subscriptions for one account at once');
+    throw error;
+  });
+  if (other) {
+    // The other one as the provider holds it now: ended there already, it is written first, and this one goes in.
+    const otherState = await provider.subscription(other).catch((error: unknown) => {
+      if (error instanceof ProviderError && error.kind === 'not_found') return undefined;
+      throw error;
+    });
+    // Only an ended one makes room: a paused one still holds the account's one live place, so the new one is canceled.
+    if (!otherState || otherState.status === 'canceled') {
+      if (otherState) await applyState(deps, otherState, null, depth + 1);
+      else await db.update(subscriptions).set({ status: 'canceled', updatedAt: sql`now()` }).where(and(eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, other)));
+      return applyState(deps, state, from, depth + 1, settle);
+    }
+    // Paid for, and canceled without a refund: checkout (pull request 4) refuses a new one while another is live or
+    // paused, so this path is for two checkouts at once; the person is refunded by hand in Paddle's dashboard.
+    console.error(`[billing] a second subscription ${state.id} for one account: canceled at the provider; refund it by hand`);
+    alarm('BILLING_SECOND_SUBSCRIPTION');
+    const ended = state.status === 'canceled' ? state : await canceled(provider, state.id);
+    await applyState(deps, ended, null, depth + 1);
+    return { outcome: 'refused', accountId: written.accountId };
+  }
+  if (written.accountId && (written.outcome === 'applied' || written.outcome === 'older')) {
+    // The write has committed: its revenue event goes now, before the settle, so a settle that fails (and is tried
+    // again, finding the same state written) does not lose it. A crash in between does.
+    const report = change;
+    if (deps.billing.mode === 'live' && report) afterCommit(() => reportRevenue(db, report));
+    await settlePlanPosts(deps, written.accountId, settle);
+  }
+  return written;
+}
+
+export interface SettleOptions {
+  /**
+   * The plan ended by a full refund or an approved chargeback (decided 8 Dec 2026: a refund or chargeback limits all
+   * networks to Free): the posts on the other networks past the plan's monthly posts are held ahead too.
+   */
+  allNetworks?: boolean;
+}
+
+/**
+ * The account's X posts follow the plan in force now (8 Dec 2026, question 3): held for a plan and still ahead,
+ * they go back to waiting when the plan covers them; waiting past what the plan covers in their UTC month, they are
+ * held ahead of their time, so the person sees it days before and the plan coming back sends them. Posts that went or
+ * are going count first; the rest in the order of their time. Idempotent.
+ *
+ * The other networks: held ahead only when a refund or a chargeback ended the plan (`allNetworks`), past the plan's
+ * posts a month (Free's 15, counted as Schedule counts them, every network but X together). An ordinary cancel, a
+ * pause or the end of a failed payment's 7 days hold only X. Every settle releases such holds the plan now covers,
+ * so a plan taken again sends them.
+ *
+ * The plan is read under the plan's lock, so two jobs one after the other settle by the newest plan. It never waits
+ * for a post's row (see below), so it cannot be one of two changes that wait on each other.
+ */
+export async function settlePlanPosts(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string, options: SettleOptions = {}): Promise<{ released: number; held: number }> {
+  return settleIn(deps, accountId, options).catch((error: unknown) => {
+    // A row or the plan's lock held past the lock's timeout: tried again, as when a row is held.
+    if (codeOf(error) === '55P03') throw new ProviderError('retry', "an account's post was being changed while its plan was settled");
+    throw error;
+  });
+}
+
+function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string, options: SettleOptions): Promise<{ released: number; held: number }> {
+  return inTransaction(deps.db, async ({ db: tx, executor }) => {
+    await lockPlan(tx, accountId);
+    // The plan's lock first, then the posts' rows without waiting: a claim or an edit holds a post's row and then asks
+    // for the plan's lock, and Schedule again or a reconnect hold the plan's lock and then write a post's row. The
+    // settle is the side that yields: a row someone holds ends this try at once, and the job or the sweep tries again.
+    await tx
+      .select({ id: posts.id })
+      .from(posts)
+      .where(and(eq(posts.accountId, accountId), inArray(posts.status, ['scheduled', 'on_hold']), sql`${posts.publishAt} > now()`))
+      .orderBy(asc(posts.id))
+      .for('update', { noWait: true });
+    const plan = await deps.billing.planOf(tx, accountId);
+    if (!plan) return { released: 0, held: 0 };
+    const onX = await planOfPosts(tx, plan, accountId);
+    const offX = await planOfOtherPosts(tx, plan, accountId);
+    const release = [...onX.release, ...offX.release];
+    const hold = [...onX.hold, ...(options.allNetworks ? offX.hold : [])];
+    const released = await releasePlanHoldsIn(tx, executor as SqlExecutor, deps.queue, accountId, { only: release, noWait: true });
+    const held = await holdAhead(tx, hold);
+    return { released, held: held.length };
+  });
+}
+
+async function holdAhead(tx: TxDatabase, ids: string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const held = await tx
+    .update(posts)
+    .set({ status: 'on_hold', problem: 'needs_plan' })
+    .where(and(inArray(posts.id, ids), eq(posts.status, 'scheduled'), sql`${posts.publishAt} > now()`))
+    .returning({ id: posts.id });
+  return held.map((row) => row.id);
+}
+
+/**
+ * Which of the account's waiting X posts the plan covers in their UTC month: posts that went or are going take their
+ * place first, then the waiting ones (and those held ahead for a plan) in the order of their time. Answers the held
+ * ones it now covers (`release`) and the waiting ones it does not (`hold`): each post is placed once, so a second
+ * settle changes nothing.
+ */
+async function planOfPosts(tx: TxDatabase, plan: PlanInForce, accountId: string): Promise<{ release: string[]; hold: string[] }> {
+  // The database's clock, the one `holdAhead` and the claim read.
+  const [clock] = await tx.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
+  const now = new Date(clock!.now);
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const rows = await tx
+    .select({ id: posts.id, text: posts.text, publishAt: posts.publishAt, status: posts.status, problem: posts.problem })
+    .from(posts)
+    .where(and(eq(posts.accountId, accountId), eq(posts.network, 'x'), gte(posts.publishAt, monthStart), inArray(posts.status, ['posted', 'publishing', 'unconfirmed', 'scheduled', 'on_hold'])))
+    .orderBy(asc(posts.publishAt), asc(posts.id));
+  const went = (status: string) => status === 'posted' || status === 'publishing' || status === 'unconfirmed';
+  const ahead = (row: (typeof rows)[number]) => row.publishAt.getTime() > now.getTime();
+  // A hold for a plan whose time passed waits for the person: it takes no place.
+  const placed = rows.filter((row) => !(row.status === 'on_hold' && row.problem === 'needs_plan' && !ahead(row)));
+  const ordered = [...placed.filter((row) => went(row.status)), ...placed.filter((row) => !went(row.status))];
+  const used = new Map<string, { all: number; links: number }>();
+  const release: string[] = [];
+  const hold: string[] = [];
+  for (const row of ordered) {
+    const month = `${row.publishAt.getUTCFullYear()}-${row.publishAt.getUTCMonth()}`;
+    const count = used.get(month) ?? { all: 0, links: 0 };
+    used.set(month, count);
+    const linked = xLinks(row.text).length > 0;
+    const fits = count.all < plan.limits.xPostsPerMonth && (!linked || count.links < plan.limits.xLinkPostsPerMonth);
+    const heldForPlan = row.status === 'on_hold' && row.problem === 'needs_plan';
+    if (fits || went(row.status)) {
+      count.all += 1;
+      if (linked) count.links += 1;
+      if (heldForPlan) release.push(row.id);
+      continue;
+    }
+    // Waiting for a reconnect: left as it is (its claim asks the plan again). Only a post still ahead is held.
+    if (row.status === 'scheduled' && ahead(row)) hold.push(row.id);
+  }
+  return { release, hold };
+}
+
+/**
+ * The same placing for the posts on every other network together (Free's posts a month, as `offXCount` counts them
+ * before Schedule): posts that went or are going first, then the rest in the order of their time. A plan with no such
+ * limit covers them all. Answers the holds it now covers (`release`) and the waiting posts past it (`hold`).
+ */
+async function planOfOtherPosts(tx: TxDatabase, plan: PlanInForce, accountId: string): Promise<{ release: string[]; hold: string[] }> {
+  const [clock] = await tx.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
+  const now = new Date(clock!.now);
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const rows = await tx
+    .select({ id: posts.id, publishAt: posts.publishAt, status: posts.status, problem: posts.problem })
+    .from(posts)
+    .where(
+      and(
+        eq(posts.accountId, accountId),
+        ne(posts.network, 'x'),
+        ne(posts.network, 'fake'),
+        isNotNull(posts.socialAccountId),
+        gte(posts.publishAt, monthStart),
+        inArray(posts.status, ['posted', 'publishing', 'unconfirmed', 'scheduled', 'on_hold']),
+      ),
+    )
+    .orderBy(asc(posts.publishAt), asc(posts.id));
+  const went = (status: string) => status === 'posted' || status === 'publishing' || status === 'unconfirmed';
+  const ahead = (row: (typeof rows)[number]) => row.publishAt.getTime() > now.getTime();
+  const heldForPlan = (row: (typeof rows)[number]) => row.status === 'on_hold' && row.problem === 'needs_plan';
+  const of = plan.limits.postsPerMonth;
+  if (of === null) return { release: rows.filter((row) => heldForPlan(row) && ahead(row)).map((row) => row.id), hold: [] };
+  // A hold whose time passed waits for the person: it takes no place.
+  const placed = rows.filter((row) => !(heldForPlan(row) && !ahead(row)));
+  const ordered = [...placed.filter((row) => went(row.status)), ...placed.filter((row) => !went(row.status))];
+  const used = new Map<string, number>();
+  const release: string[] = [];
+  const hold: string[] = [];
+  for (const row of ordered) {
+    const month = `${row.publishAt.getUTCFullYear()}-${row.publishAt.getUTCMonth()}`;
+    const count = used.get(month) ?? 0;
+    if (count < of || went(row.status)) {
+      used.set(month, count + 1);
+      if (heldForPlan(row)) release.push(row.id);
+      continue;
+    }
+    if (row.status === 'scheduled' && ahead(row)) hold.push(row.id);
+  }
+  return { release, hold };
+}
+
+/**
+ * Events still `received` a day after they came, and no older than 4 days: their job ran out of its tries (about a
+ * day, the provider down for long) or was lost. The worker's sweep queues them again about once an hour (in the first
+ * 5 minutes past each full hour they waited), and logs how many; a repeat is harmless, since a job does nothing for an
+ * event already done.
+ */
+export async function stuckBillingEvents(db: Database): Promise<string[]> {
+  const rows = await db
+    .select({ id: billingEvents.id })
+    .from(billingEvents)
+    .where(
+      and(
+        eq(billingEvents.outcome, 'received'),
+        sql`${billingEvents.receivedAt} < now() - interval '1 day'`,
+        sql`${billingEvents.receivedAt} > now() - interval '4 days'`,
+        sql`extract(epoch from now() - ${billingEvents.receivedAt})::bigint % 3600 < 300`,
+      ),
+    )
+    .limit(500);
+  return rows.map((row) => row.id);
+}
+
+/** What this process already reported, so each stuck or abandoned event is reported once (a restart reports again). */
+export interface BillingSweepMemory {
+  stuck: Set<string>;
+  abandoned: Set<string>;
+}
+
+/**
+ * The worker's sweep for billing events: queues again those whose job ran out of tries (`stuckBillingEvents`), only
+ * when no job of theirs is waiting, retrying or running, and reports what needs a person. By age, not by the hourly
+ * window, so a worker that was down still reports: an event still `received` a day after it came (`BILLING_EVENT_STUCK`)
+ * and one 4 days after (`BILLING_EVENT_ABANDONED`: no longer queued again), each once per process, in one report per
+ * sweep.
+ */
+export async function sweepBillingEvents(
+  db: Database,
+  queue: Pick<Queue, 'billingEventQueued' | 'scheduleBillingEvent'>,
+  alarm: Alarm,
+  seen: BillingSweepMemory,
+): Promise<{ requeued: number; stuck: number; abandoned: number }> {
+  const again: string[] = [];
+  for (const id of await stuckBillingEvents(db)) if (!(await queue.billingEventQueued(id))) again.push(id);
+  for (const id of again) await queue.scheduleBillingEvent(id);
+  const rows = await db
+    .select({ id: billingEvents.id, abandoned: sql<boolean>`${billingEvents.receivedAt} <= now() - interval '4 days'` })
+    .from(billingEvents)
+    .where(and(eq(billingEvents.outcome, 'received'), sql`${billingEvents.receivedAt} < now() - interval '1 day'`))
+    .orderBy(asc(billingEvents.receivedAt))
+    .limit(1000);
+  const stuck = rows.filter((row) => !row.abandoned).map((row) => row.id);
+  const abandoned = rows.filter((row) => row.abandoned).map((row) => row.id);
+  const newStuck = stuck.filter((id) => !seen.stuck.has(id)).length;
+  const newAbandoned = abandoned.filter((id) => !seen.abandoned.has(id)).length;
+  // Only the events still stuck are remembered: one applied meanwhile is forgotten.
+  seen.stuck = new Set(stuck);
+  seen.abandoned = new Set(abandoned);
+  if (newStuck > 0) alarm('BILLING_EVENT_STUCK');
+  if (newAbandoned > 0) alarm('BILLING_EVENT_ABANDONED');
+  return { requeued: again.length, stuck: newStuck, abandoned: newAbandoned };
+}

@@ -69,6 +69,8 @@ export const DURATIONS = ['under_1s', '1s_to_5s', 'over_5s'] as const;
 export type Duration = (typeof DURATIONS)[number];
 
 const id = z.uuid();
+const paidPlan = z.enum(['builder', 'pro']);
+const billingInterval = z.enum(['month', 'year']);
 const problem = z.enum(PROBLEMS);
 
 /** Each event and its fields. `.strict()`: a field not listed is refused, never passed along. */
@@ -104,6 +106,11 @@ export const EVENTS = {
     duration: z.enum(DURATIONS),
   }),
   assistant_drafts_approved: z.strictObject({ count: z.int().min(1).max(10_000) }),
+  // Revenue (docs/architecture.md, Revenue): from the billing job once the provider's state is written, live only.
+  subscription_started: z.strictObject({ plan: paidPlan, billing_interval: billingInterval }),
+  subscription_changed: z.strictObject({ from_plan: paidPlan, plan: paidPlan, billing_interval: billingInterval }),
+  subscription_canceled: z.strictObject({ plan: paidPlan, tenure_days: z.int().min(0).max(100_000) }),
+  payment_refunded: z.strictObject({ plan: paidPlan }),
 } as const;
 
 export type EventName = keyof typeof EVENTS;

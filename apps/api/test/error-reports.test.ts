@@ -5,6 +5,7 @@ import type { ErrorEvent } from '@sentry/nestjs';
 import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { reportBillingAlarm } from '../src/billing/billing-job.js';
 import { closeErrorReports, errorLabel, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
@@ -103,6 +104,18 @@ describe('error reports', () => {
       expect(event).not.toHaveProperty(left);
     }
     for (const frame of values.flatMap((value) => value.stacktrace?.frames ?? [])) expect(Object.keys(frame)).not.toContain('vars');
+  });
+
+  it("reports billing's alarms by their code and their own route, with none of their sentence", async () => {
+    sentry.envelopes.length = 0;
+    reportBillingAlarm('BILLING_KEY_REFUSED');
+    reportBillingAlarm('BILLING_SECOND_SUBSCRIPTION');
+    const events = expectClean(await sentry.waitFor(2));
+    expect(events.map((event) => [event.exception!.values!.at(-1)!.type, event.exception!.values!.at(-1)!.value, event.tags])).toEqual([
+      ['BillingAlarm', 'code BILLING_KEY_REFUSED', { where: 'worker', route: 'billing-key' }],
+      ['BillingAlarm', 'code BILLING_SECOND_SUBSCRIPTION', { where: 'worker', route: 'billing-second' }],
+    ]);
+    for (const envelope of sentry.envelopes) expect(envelope.raw).not.toContain('PADDLE_API_KEY');
   });
 
   it('does not report a refusal', async () => {

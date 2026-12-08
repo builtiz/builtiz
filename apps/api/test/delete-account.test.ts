@@ -41,6 +41,8 @@ const TABLES: Record<string, string | null> = {
   assistant_social_accounts: 'select count(*) from assistant_social_accounts x join assistants a on a.id = x.assistant_id where a.account_id = $1',
   assistant_actions: 'select count(*) from assistant_actions where account_id = $1',
   undo_links: 'select count(*) from undo_links where account_id = $1',
+  // What the account paid for: ended at the provider first, then deleted with the account.
+  subscriptions: 'select count(*) from subscriptions where account_id = $1',
   auth_oauth_refresh_tokens: 'select count(*) from auth_oauth_refresh_tokens where user_id::text = any($2)',
   auth_oauth_access_tokens: 'select count(*) from auth_oauth_access_tokens where user_id::text = any($2)',
   auth_oauth_consents: 'select count(*) from auth_oauth_consents where user_id::text = any($2)',
@@ -62,6 +64,9 @@ const TABLES: Record<string, string | null> = {
   job_runs: null,
   server_apps: null,
   held_networks: null,
+  // Each webhook the payment provider sent: kept, its account emptied (`on delete set null`), with no payload or
+  // person data, so the record of what was received stands. The test below checks the account is gone from it.
+  billing_events: null,
 };
 
 let handle: DbHandle;
@@ -153,6 +158,11 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome) values ($1, 'done', 'posted')`, [post!.id]);
   await handle.db.insert(savedChoices).values({ id: randomUUID(), accountId: person.accountId, name: 'Everywhere', socialAccountIds: [socialAccountId] });
   await handle.db.insert(connectStarts).values({ accountId: person.accountId, network: 'linkedin', stateHash: randomUUID() });
+  await handle.pool.query(
+    `insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, 'ctm_x', 'builder', 'month', 'canceled', now())`,
+    [person.accountId, `sub_${randomUUID()}`],
+  );
+  await handle.pool.query(`insert into billing_events (provider, provider_env, event_id, event_type, occurred_at, account_id, outcome) values ('paddle', 'sandbox', $1, 'subscription.created', now(), $2, 'applied')`, [`evt_${randomUUID()}`, person.accountId]);
   // An AI assistant allowed on the account, with its tokens, as the library keeps them.
   const clientId = `https://assistant-${randomUUID()}.test/client.json`;
   await handle.pool.query(`insert into auth_oauth_clients (client_id, redirect_addresses) values ($1, '{https://assistant.test/cb}')`, [clientId]);
@@ -390,10 +400,10 @@ describe('delete-account', () => {
     const boBefore = await rowsOf(ownerOf(bo));
 
     const dry = await deleteAgain(handle.db, networks, { confirm: false });
-    expect(dry).toEqual({ found: 1, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, refused: 0, failed: 0 });
+    expect(dry).toEqual({ found: 1, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, planNotEnded: 0, refused: 0, failed: 0 });
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
 
-    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 1, deleted: 1, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, refused: 0, failed: 0 });
+    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 1, deleted: 1, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, planNotEnded: 0, refused: 0, failed: 0 });
     for (const [table, count] of Object.entries(await rowsOf(ownerOf(ada)))) expect(count, table).toBe(0);
     expect(await rowsOf(ownerOf(bo))).toEqual(boBefore);
     // Still one line in the log: the same account, with the time of its latest deletion.
@@ -404,12 +414,12 @@ describe('delete-account', () => {
     await handle.db.insert(socialAccounts).values({ accountId: ada.accountId, network: 'bluesky', networkAccountId: 'did:plc:back', handle: 'ada.test' }).returning().then(async ([row]) => {
       await handle.pool.query(`insert into social_account_secrets (social_account_id, secrets) values ($1, 'sealed')`, [row!.id]);
     });
-    expect(await deleteAgain(handle.db, { ...networks, keys: undefined }, { confirm: true })).toEqual({ found: 1, deleted: 0, busy: 0, noTokenKeys: 1, noAnalyticsKeys: 0, refused: 0, failed: 0 });
+    expect(await deleteAgain(handle.db, { ...networks, keys: undefined }, { confirm: true })).toEqual({ found: 1, deleted: 0, busy: 0, noTokenKeys: 1, noAnalyticsKeys: 0, planNotEnded: 0, refused: 0, failed: 0 });
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
     await handle.db.delete(accounts).where(eq(accounts.id, ada.accountId));
 
     // With nothing brought back, it finds nothing.
-    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 0, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, refused: 0, failed: 0 });
+    expect(await deleteAgain(handle.db, networks, { confirm: true })).toEqual({ found: 0, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, planNotEnded: 0, refused: 0, failed: 0 });
   });
 });
 

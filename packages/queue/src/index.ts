@@ -9,6 +9,7 @@ import { PgBoss, type ConstructorOptions, type Job } from 'pg-boss';
 export const PUBLISH_QUEUE = 'publish-post';
 export const CHECK_QUEUE = 'check-post';
 export const SWEEP_QUEUE = 'sweep';
+export const BILLING_QUEUE = 'billing-event';
 
 /** A publish job carries only the post's ID; the worker reads everything else when it runs. */
 export interface PublishJobData {
@@ -16,6 +17,10 @@ export interface PublishJobData {
 }
 export interface CheckJobData {
   postId: string;
+}
+/** A billing job carries only the `billing_events` row's id; the job reads the provider's state itself. */
+export interface BillingJobData {
+  billingEventId: string;
 }
 
 /** Runs raw SQL on a caller's connection, typically inside the caller's transaction. */
@@ -25,6 +30,7 @@ export interface SqlExecutor {
 
 export type PublishHandler = (data: PublishJobData, signal: AbortSignal) => Promise<void>;
 export type CheckHandler = (data: CheckJobData) => Promise<void>;
+export type BillingHandler = (data: BillingJobData) => Promise<void>;
 
 export interface Queue {
   stop(): Promise<void>;
@@ -38,6 +44,14 @@ export interface Queue {
   schedulePublish(postId: string, lane: string, at: Date, executor?: SqlExecutor): Promise<string | null>;
   /** Queues a read-only check of an unconfirmed post. Safe to send twice. */
   scheduleCheck(postId: string, at: Date, executor?: SqlExecutor): Promise<string | null>;
+  /**
+   * Queues the work of a payment provider's webhook, recorded in `billing_events`. Safe to send twice: the job does
+   * nothing for an event already worked. With `executor`, written in the caller's transaction.
+   */
+  scheduleBillingEvent(billingEventId: string, executor?: SqlExecutor): Promise<string | null>;
+  startBillingWorker(handler: BillingHandler): Promise<void>;
+  /** Whether a billing event already has a job waiting, retrying or running: then it is not queued again. */
+  billingEventQueued(billingEventId: string): Promise<boolean>;
   startPublishWorker(handler: PublishHandler): Promise<void>;
   startCheckWorker(handler: CheckHandler): Promise<void>;
   /** Runs `handler` on the sweep schedule (every 5 minutes), one run at a time across all workers. */
@@ -88,6 +102,15 @@ const CHECK_SETTINGS = {
   expireInSeconds: 120,
 } as const;
 
+// The provider's answer can be slow or down for a while: growing waits up to an hour, for about a day in all. A run
+// only reads the provider and writes the newest state, so a repeat is harmless.
+const BILLING_SETTINGS = {
+  retryLimit: 30,
+  retryDelay: 30,
+  retryBackoff: true,
+  retryDelayMax: 3600,
+  expireInSeconds: 120,
+} as const;
 const SWEEP_SETTINGS = { policy: 'singleton', retryLimit: 0, expireInSeconds: 240 } as const;
 export const SWEEP_CRON = '*/5 * * * *';
 
@@ -147,6 +170,7 @@ export async function installQueue(connectionString: string, options: { ssl?: Qu
       [PUBLISH_QUEUE, PUBLISH_SETTINGS],
       [CHECK_QUEUE, CHECK_SETTINGS],
       [SWEEP_QUEUE, SWEEP_SETTINGS],
+      [BILLING_QUEUE, BILLING_SETTINGS],
     ] as const) {
       const existing = await boss.getQueue(name);
       if (!existing) {
@@ -208,6 +232,18 @@ export async function createQueue(connectionString: string, options: QueueOption
       return boss.send(CHECK_QUEUE, { postId } satisfies CheckJobData, {
         startAfter: at,
         ...(executor ? { db: executor } : {}),
+      });
+    },
+    async scheduleBillingEvent(billingEventId, executor) {
+      return boss.send(BILLING_QUEUE, { billingEventId } satisfies BillingJobData, { ...(executor ? { db: executor } : {}) });
+    },
+    async billingEventQueued(billingEventId) {
+      const jobs = await boss.findJobs<BillingJobData>(BILLING_QUEUE, { data: { billingEventId }, limit: 20 });
+      return jobs.some((job) => job.state === 'created' || job.state === 'retry' || job.state === 'active');
+    },
+    async startBillingWorker(handler) {
+      await boss.work<BillingJobData>(BILLING_QUEUE, { pollingIntervalSeconds: 2, localConcurrency: 2 }, async (jobs) => {
+        for (const job of jobs) await handler(job.data);
       });
     },
     async startPublishWorker(handler) {
