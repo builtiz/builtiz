@@ -39,14 +39,14 @@ Measured on a production build in a clean headless browser (`apps/web/CLAUDE.md`
 
 ## The map
 
-Built today: the home page, `/networks`, the network pages and the four legal pages. Everything else below is decided (2 Dec, the list pages 7 Dec) and built one pull request at a time.
+Built today: the home page, `/networks`, the network pages and the four legal pages; `/assistants` is built hidden. Everything else below is decided (2 Dec, the list pages 7 Dec) and built one pull request at a time.
 
 | Page | Address | State |
 | --- | --- | --- |
 | Home | `/` | Built; changes below |
 | Networks | `/networks` | Built: one row per live network, each to its page |
 | Network | `/networks/{network}` (`/networks/bluesky`) | Built, one per live network (Bluesky, Mastodon, LinkedIn, X) |
-| AI assistants | `/assistants` | To build hidden: not linked or listed until an assistant can reach the hosted copy and its page is tested |
+| AI assistants | `/assistants` | Built hidden (8 Dec): not linked or listed, and answers not-found, until an assistant's steps are tested on the real assistant |
 | AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | To build with the assistant connection slice |
 | Assistant x network | `/assistants/{assistant}/{network}` | To build, tested pairs only |
 | Free tool | `/tools/{tool}`: `/tools/post-preview`, `/tools/mastodon-character-limit` | To build |
@@ -148,9 +148,9 @@ Not built yet from the 2 Dec template: the demo set to that network (it needs a 
 
 **Purpose:** one list of the assistants Builtiz works with, each to its page (picked 7 Dec). Built hidden: the page answers the site's not-found and is in no link, footer or sitemap until an assistant can reach the hosted copy (the firewall rule for `/mcp`, `/.well-known/*` and `/api/auth/oauth2/*`) and its page is tested.
 
-**Sections, in order:** `h1`, one sentence on drafting from the assistant a person already uses; one row per shown assistant, its name, "Last tested {date}" and a link; "Will it post without asking me?" answered; the main button.
+**Built hidden 8 Dec 2026** (`app/(site)/site/assistants/page.tsx`, words in `ASSISTANTS_WORDS`). The firewall rule is live (7 Dec), so what keeps it hidden is that no assistant's steps are tested yet. On the site host, `/assistants` is the site's and `/assistants/allow` stays the app's (`SHARED_ROUTES` in `lib/site-host.ts`). **Sections, in order:** `h1` ("Draft posts from your AI assistant"), one sentence on drafting from the assistant a person already uses; one row per shown assistant, its name and "Last tested {date}" (the link to its page joins in the pull request that builds that page); "Will it post without asking me?" answered; the main button is the bar's.
 
-**Data:** `ASSISTANTS` (shown ones only). **Search:** title "AI assistants that work with Builtiz, Builtiz"; BreadcrumbList; in the sitemap and the footer only while shown. **Tests:** hidden while no assistant is shown; a row only for a shown assistant.
+**Data:** `ASSISTANTS` and `shownAssistants()` (`lib/site-assistants.ts`): shown only while `state` is `shown` and `lastTested` is within 90 days, at build. **Search:** title "AI assistants that work with Builtiz, Builtiz" (its fields are in `SITE_SEO` already); BreadcrumbList joins in the pull request that shows the first assistant; in the sitemap and the footer ("AI assistants", "All assistants") only while shown. **Tests (`site-assistants.test.ts`):** hidden today; the 90 days, counted by the calendar; nothing in the sitemap while hidden; `site-host.test.ts` for the shared name. The static site hides a lapsed test only at its next build: the daily scheduled rebuild ("AI assistant" below, a connected piece) comes with the first shown assistant.
 
 ### AI assistant (`/assistants/{assistant}`)
 

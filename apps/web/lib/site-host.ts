@@ -37,6 +37,26 @@ export const APP_ROUTES = [
 const APP_ROUTE_SET: ReadonlySet<string> = new Set(APP_ROUTES);
 
 /**
+ * Top-level names that both the app and the site answer under. The app keeps the sub-addresses listed here (the page
+ * where a person allows an AI assistant, `/assistants/allow`, on the app's host); on the site host every other address
+ * under the name is the site's: `/assistants` is the site's list of AI assistants (docs/site-guide.md, "AI
+ * assistants"), which answers the site's not-found while it is hidden.
+ */
+export const SHARED_ROUTES: Readonly<Record<string, readonly string[]>> = {
+  assistants: ['allow'],
+};
+
+/** The second part of a path, decoded and in lower case, like the first. */
+function secondSegment(pathname: string): string {
+  const second = pathname.split('/')[2] ?? '';
+  try {
+    return decodeURIComponent(second).toLowerCase();
+  } catch {
+    return second.toLowerCase();
+  }
+}
+
+/**
  * Files that are the same on every host and carry no page: the brand's files in public/brand (the link preview, the
  * wordmark, the icon) and the phone's home-screen icon. The site host serves them as they are, never under `/site`.
  */
@@ -116,7 +136,10 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
   }
 
   if (siteApiPaths(emailList).includes(pathname) || isBrandFile(pathname)) return { kind: 'next', noindex: false };
-  if (APP_ROUTE_SET.has(first) && appUrl) return { kind: 'redirect', url: `${appUrl}${pathname}${search}` };
+  // Own names only: `constructor` or `__proto__` must read as no shared name, not as Object's own.
+  const shared = Object.hasOwn(SHARED_ROUTES, first) ? SHARED_ROUTES[first] : undefined;
+  const theSites = shared !== undefined && !shared.includes(secondSegment(pathname));
+  if (APP_ROUTE_SET.has(first) && appUrl && !theSites) return { kind: 'redirect', url: `${appUrl}${pathname}${search}` };
   return { kind: 'rewrite', path: pathname === '/' ? SITE_PREFIX : `${SITE_PREFIX}${pathname}`, search };
 }
 

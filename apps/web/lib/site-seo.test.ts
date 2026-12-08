@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { assistantPaths } from './site-assistants';
 import { networkPaths } from './site-networks';
 import { SITE_PAGES } from './site-pages';
 import { DESCRIPTION_MAX, fullTitle, LINK_PREVIEW, pageMetadata, SITE_SEO, sitePaths, TITLE_MAX, type PageSeo, type SitePath } from './site-seo';
@@ -9,7 +10,9 @@ const pages = Object.entries(SITE_SEO) as [SitePath, PageSeo][];
 
 describe('search fields', () => {
   it('has a title and description for every page that exists, and for no other', () => {
-    expect(Object.keys(SITE_SEO).sort()).toEqual(sitePaths(SITE_PAGES, networkPaths()).sort());
+    // `/assistants` has its fields ready and is drawn only once an assistant is shown (lib/site-assistants.ts).
+    const hidden = assistantPaths().length === 0 ? ['/assistants'] : [];
+    expect(Object.keys(SITE_SEO).sort()).toEqual([...sitePaths(SITE_PAGES, networkPaths(), assistantPaths()), ...hidden].sort());
     expect(sitePaths()).toEqual(['/', ...SITE_PAGES.map((page) => page.href)]);
     expect(sitePaths(SITE_PAGES, networkPaths())).toEqual(['/', ...networkPaths().map((page) => page.href), ...SITE_PAGES.map((page) => page.href)]);
   });
