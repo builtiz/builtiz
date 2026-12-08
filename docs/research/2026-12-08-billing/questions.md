@@ -33,7 +33,7 @@ As of 8 Dec 2026. Five questions, asked once. The prices, the plans, the free pl
 
 **Why it needs you:** it decides whether Builtiz ever skips a post a person scheduled, and what it costs Builtiz on X.
 
-**Found (`study.md`, section 3):** of the schedulers studied, the ones that say anything keep scheduled posts on a downgrade and limit only new ones, or pause the extra channels. X charges Builtiz for every post (the 19 Nov row), so a canceled plan's X posts are a cost with no plan behind it.
+**Found (`study.md`, section 3):** the schedulers differ. Buffer keeps publishing posts already scheduled; Publer deletes them all; Later drops the posts beyond the smaller plan's volume; Postiz stops publishing and does not catch up; Typefully and Hypefury do not say. X charges Builtiz for every post (the 19 Nov row), so a canceled plan's X posts are a cost with no plan behind it.
 
 | Option | Pros | Cons |
 | --- | --- | --- |
