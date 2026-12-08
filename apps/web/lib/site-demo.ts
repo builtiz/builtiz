@@ -5,10 +5,10 @@
  * Nothing typed is sent or kept.
  */
 
-import { NETWORKS, overLimit, RULES, countText, type Network } from '@builtiz/connectors/rules';
+import { overLimit, RULES, countText, type Network } from '@builtiz/connectors/rules';
 import { countNoteOf, LINKEDIN_FOLD, previewOf } from './network-words';
 import { markedParts } from './posted-text';
-import { HOSTED_NETWORKS } from './site-claims';
+import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
 
 /**
  * The sample post the demo starts with. A sample product (Paperkite, at a reserved address no one owns), labelled
@@ -47,9 +47,9 @@ export interface DemoNetwork {
  */
 export const BUILT_NOT_OPEN: ReadonlySet<Network> = new Set<Network>(['threads']); // LinkedIn went live on 26 Nov 2026, Mastodon on 28 Nov, X on 29 Nov; Threads built in #44.
 
-/** The networks the demo shows, in the registry's order: the ones open on the hosted copy first, then the built ones. */
+/** The networks the demo shows, in the site's order (`SITE_NETWORK_ORDER`): the ones open on the hosted copy first, then the built ones. */
 export function demoNetworks(): DemoNetwork[] {
-  const all = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network)).map((network) => ({ network, name: RULES[network].name, soon: HOSTED_NETWORKS[network] !== 'live' }));
+  const all = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network)).map((network) => ({ network, name: RULES[network].name, soon: HOSTED_NETWORKS[network] !== 'live' }));
   return [...all.filter((one) => !one.soon), ...all.filter((one) => one.soon)];
 }
 

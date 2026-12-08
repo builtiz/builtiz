@@ -50,7 +50,12 @@ export const SITE_SEO = {
     title: 'Refund policy',
     description: 'A full refund within 14 days of your first payment for a Builtiz plan.',
   },
-  // The network pages (lib/site-networks.ts), one per network that is `live`; site-networks.test.ts holds the two lists together.
+  // The network part of the site (lib/site-networks.ts): the list, then one page per network that is `live`;
+  // site-networks.test.ts holds the two lists together.
+  '/networks': {
+    title: 'Networks Builtiz posts to',
+    description: 'Where Builtiz posts: Bluesky, Mastodon, LinkedIn and X. How Builtiz counts a post on each, and how to connect it.',
+  },
   '/networks/bluesky': {
     title: 'Bluesky scheduler for builders',
     description: 'Schedule Bluesky posts with Builtiz. Connect with an app password in 3 steps. See each post counted the way Bluesky counts it.',

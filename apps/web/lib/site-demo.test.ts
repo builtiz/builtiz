@@ -3,13 +3,14 @@ import { describe, expect, it } from 'vitest';
 // The connectors' own source, read in the test only: the page itself never loads them.
 import { connectors } from '../../../packages/connectors/src/index.ts';
 import { BUILT_NOT_OPEN, DEMO_BOX_START, DEMO_MOMENTS, DEMO_TEXT_MAX, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, type DemoMoment, demoCountLine, demoFoldLine, demoNetworks, demoNote, demoOverview, demoStates, demoSummary, findNetworks, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
-import { HOSTED_NETWORKS } from './site-claims';
+import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
 
 describe('demoNetworks', () => {
   it('shows the networks open on the hosted copy first, then the built ones marked soon, and never one not built', () => {
     const shown = demoNetworks();
-    const expected = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network));
-    expect(shown.map((one) => one.network).sort()).toEqual([...expected].sort());
+    const expected = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network));
+    // In the site's order, the open ones first: the same order as the names under the headline.
+    expect(shown.map((one) => one.network)).toEqual([...expected.filter((n) => HOSTED_NETWORKS[n] === 'live'), ...expected.filter((n) => HOSTED_NETWORKS[n] !== 'live')]);
     for (const one of shown) expect(one.soon).toBe(HOSTED_NETWORKS[one.network] !== 'live');
     const firstSoon = shown.findIndex((one) => one.soon);
     if (firstSoon >= 0) expect(shown.slice(firstSoon).every((one) => one.soon)).toBe(true);

@@ -1,6 +1,6 @@
-import { NETWORKS } from '@builtiz/connectors/rules';
+import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
-import { emailListOpen, FEATURES, PRIVACY_HREF, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
+import { emailListOpen, FEATURES, PRIVACY_HREF, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, SITE_NETWORK_ORDER, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
 
 describe('phaseFrom', () => {
   it('is open only when sign-ups are open', () => {
@@ -43,12 +43,14 @@ describe('the hosted networks', () => {
     expect(Object.keys(HOSTED_NETWORKS).sort()).toEqual([...NETWORKS].sort());
   });
 
-  it('name only the live ones, in the registry order', () => {
-    const live = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live');
-    expect(liveNetworkNames()).toHaveLength(live.length);
+  it('name only the live ones, in the site order: Bluesky, Mastodon, LinkedIn, Threads, then X', () => {
+    expect([...SITE_NETWORK_ORDER].sort()).toEqual([...NETWORKS].sort());
+    const live = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live');
+    expect(liveNetworkNames()).toEqual(live.map((network) => RULES[network].name));
+    expect(liveNetworkNames()).toEqual(['Bluesky', 'Mastodon', 'LinkedIn', 'X']);
   });
 
-  it('give every network that is not hidden its line for the home page', () => {
+  it('give every network that is not hidden its line for its network page', () => {
     for (const network of NETWORKS.filter((n) => HOSTED_NETWORKS[n] !== 'hidden')) {
       expect(NETWORK_LINES[network], `add a line for "${network}" to NETWORK_LINES`).toBeTruthy();
     }

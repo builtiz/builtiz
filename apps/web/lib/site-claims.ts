@@ -9,7 +9,7 @@
  * that makes it true.
  */
 
-import { NETWORKS, RULES, type Network } from '@builtiz/connectors/rules';
+import { RULES, type Network } from '@builtiz/connectors/rules';
 
 export { phaseFrom, phaseMismatch, type Phase } from './site-phase';
 
@@ -35,8 +35,8 @@ export const HOSTED_NETWORKS: Record<Network, HostedState> = {
 };
 
 /**
- * One sentence per network on the home page, said only while the network is `live`. A network gets its line when it
- * stops being `hidden`; a test checks that none is shown without one.
+ * One sentence per network, said on its network page (lib/site-networks.ts; on the home page until 8 Dec 2026), only
+ * while the network is `live`. A network gets its line when it stops being `hidden`; a test checks none is without.
  */
 export const NETWORK_LINES: Partial<Record<Network, string>> = {
   bluesky: 'Builtiz posts to your Bluesky account. It counts the length of a post the way Bluesky does.',
@@ -48,22 +48,23 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
 /**
  * The order the site names networks in (decided 2 Dec 2026: X last, since X now markets its own "post once,
  * everywhere"). The registry's order (`NETWORKS`) is for code. Typed over every network, so a new one is placed here.
- * The network pages and the footer read it; the home page's names and demo switch to it with the home page's rows.
+ * Every list of networks on the site reads it: the home page's names, rows and demo, /networks, the network pages
+ * and the footer.
  */
 export const SITE_NETWORK_ORDER = ['bluesky', 'mastodon', 'linkedin', 'threads', 'x'] as const satisfies readonly Network[];
 
-/** The networks people can use on the hosted copy, each with its name and its line, in the registry's order. */
+/** The networks people can use on the hosted copy, each with its name and its line, in the site's order. */
 export function liveNetworks(): { network: Network; name: string; line: string }[] {
-  return NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live').map((network) => ({
+  return SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live').map((network) => ({
     network,
     name: RULES[network].name,
     line: NETWORK_LINES[network] ?? '',
   }));
 }
 
-/** The names of the networks people can use on the hosted copy, in the registry's order. */
+/** The names of the networks people can use on the hosted copy, in the site's order. */
 export function liveNetworkNames(): string[] {
-  return NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live').map((network) => RULES[network].name);
+  return liveNetworks().map((network) => network.name);
 }
 
 /** "Bluesky", "Bluesky and LinkedIn", "Bluesky, LinkedIn and X". */

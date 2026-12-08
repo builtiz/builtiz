@@ -39,12 +39,12 @@ Measured on a production build in a clean headless browser (`apps/web/CLAUDE.md`
 
 ## The map
 
-Built today: the home page, the network pages and the four legal pages. Everything else below is decided (2 Dec, the list pages 7 Dec) and built one pull request at a time.
+Built today: the home page, `/networks`, the network pages and the four legal pages. Everything else below is decided (2 Dec, the list pages 7 Dec) and built one pull request at a time.
 
 | Page | Address | State |
 | --- | --- | --- |
 | Home | `/` | Built; changes below |
-| Networks | `/networks` | To build: one row per live network, each to its page |
+| Networks | `/networks` | Built: one row per live network, each to its page |
 | Network | `/networks/{network}` (`/networks/bluesky`) | Built, one per live network (Bluesky, Mastodon, LinkedIn, X) |
 | AI assistants | `/assistants` | To build hidden: not linked or listed until an assistant can reach the hosted copy and its page is tested |
 | AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | To build with the assistant connection slice |
@@ -62,8 +62,8 @@ Addresses are lowercase, words joined by hyphens, with the registry's id for a n
 
 - **Today** (`SiteBar`, `docs/design-system.md`): the mark, "How it works", the pages that exist, a quiet "Sign in", and "Email me at launch". No menu at any width.
 - **With the new pages,** the bar and the footer change shape. The options are wireframed (Menu and footer A, B, C) and Chintan picks one before any code. Until then the bar stays as it is, and each new page is reached from the footer and the home page.
-- **The footer lists every page that exists,** from data, never typed by hand: Builtiz (How it works, Pricing, Changelog, Docs, Sign in), Networks (each live network's page), AI assistants (each shown assistant page), Free tools, Legal, Contact. A group with no page is not drawn. `SITE_PAGES` (`lib/site-pages.ts`) keeps its two groups and imports nothing; `SiteFooter` adds the Networks group from `networkPages()` (built; `/networks` joins it first once it exists), and the AI assistants and Free tools groups from `ASSISTANTS` and `SITE_TOOLS` (`lib/site-tools.ts`, to build).
-- **Order of networks on the site:** Bluesky, Mastodon, LinkedIn, Threads, then X (decided 2 Dec: X now markets its own "post once, everywhere"). The registry's order (`NETWORKS`: bluesky, linkedin, x, mastodon, threads) is for code. The site reads `SITE_NETWORK_ORDER` in `lib/site-claims.ts` (built with the network pages, which read it, as the footer does), typed over every network, filtered by `HOSTED_NETWORKS`; Threads shows only once it is `live`. `liveNetworks()`, `liveNetworkNames()` and the demo's cards (`demoNetworks` in `lib/site-demo.ts`) all switch to it in the pull request with the home page's network rows, so the headline, the demo and the cards agree; the test in `site-claims.test.ts` that pins the registry's order changes with them.
+- **The footer lists every page that exists,** from data, never typed by hand: Builtiz (How it works, Pricing, Changelog, Docs, Sign in), Networks (each live network's page), AI assistants (each shown assistant page), Free tools, Legal, Contact. A group with no page is not drawn. `SITE_PAGES` (`lib/site-pages.ts`) keeps its two groups and imports nothing; `SiteFooter` adds the Networks group ("All networks" to `/networks` first, then each page from `networkPages()`), and the AI assistants and Free tools groups from `ASSISTANTS` and `SITE_TOOLS` (`lib/site-tools.ts`, to build).
+- **Order of networks on the site:** Bluesky, Mastodon, LinkedIn, Threads, then X (decided 2 Dec: X now markets its own "post once, everywhere"). The registry's order (`NETWORKS`: bluesky, linkedin, x, mastodon, threads) is for code. The site reads `SITE_NETWORK_ORDER` in `lib/site-claims.ts` (built with the network pages, which read it, as the footer does), typed over every network, filtered by `HOSTED_NETWORKS`; Threads shows only once it is `live`. `liveNetworks()`, `liveNetworkNames()` and the demo's cards (`demoNetworks` in `lib/site-demo.ts`) switched to it with the home page's network rows (8 Dec), so the headline, the demo and the cards agree; `site-claims.test.ts` and `site-demo.test.ts` pin the site's order.
 
 ## Search fields, the same for every page
 
@@ -91,7 +91,7 @@ Each template lists its purpose, its sections in order, its data, its components
 1. Headline, subline, and the live networks named under it, "for Bluesky, Mastodon, LinkedIn and X" (new; from `SITE_NETWORK_ORDER`, never typed). A line on the result for the person (new).
 2. The demo, as A3 (new, picked 7 Dec). Over the box, after "Start from a sample:", moment chips that fill it with a sample: a release, a fix, launch day, a milestone. A chip fills the box only when pressed, and "Put my words back" undoes it (`demoBox` in `lib/site-demo.ts`: the visitor's own words are held until put back, an edited sample too); a chip does nothing while code loads, so keys typed early stay. After the box, one summary line in the app's words ("Too long for 2 of 5 networks.", "Too long for 1 of 5 networks.", and "Fits on all 5 networks." when nothing is too long), a note pill for each network that is too long (the first 3, then "{n} more", which opens the list), a folded line "See all {n} networks" with how many it fits on ("Fits on {n}"), and the card of the first network that is too long, else the first network. Pressing a pill or a row shows that network's card. Counts come from `demoNetworks()` and the demo's rules, never typed, so it holds any number of networks; past 12 the opened list has a field to find one. A phone shows one card; from 1024 px up to three, stacked, with their dashed lines. Folds count as fitting; the card and its row say where the post folds. Checked at 375 and 1280 px like every page, and at 320 and 390 px for the phone.
 3. How it works.
-4. Where Builtiz posts (new, drawn once the network pages exist): one plain row per live network, its name and a link to its network page, and "See all networks" to `/networks`. No line per network here: `NETWORK_LINES` moves to the network pages (picked 7 Dec).
+4. Where Builtiz posts (built 8 Dec): one plain row per live network, its name and a link to its network page, and "All networks" to `/networks`. No line per network here: `NETWORK_LINES` moved to the network pages (picked 7 Dec), and the structured data's `featureList` now holds `PRODUCT_LINES`.
 5. See your whole week (the Calendar capture).
 6. It posts once, with the load-test numbers (new): as `apps/web/PRODUCT.md` words them, measured "against a stand-in network": 0 posts sent twice in every scenario, and 500 posts due in one minute, the latest 1.03 seconds after its time (22 Nov 2026). Held as a constant beside `PRODUCT_LINES` with its date; the repeat on the hosted copy is still open, so nothing claims it.
 7. The promises.
@@ -112,9 +112,9 @@ The A3 pull request also changes `apps/web/DESIGN.md` ("The demo" and Layout's f
 
 **Purpose:** one place that lists where Builtiz posts, for a visitor who wants to check their network before reading more (picked 7 Dec).
 
-**Sections, in order:** `h1` ("Where Builtiz posts"), one sentence; one row per live network in site order, with its name, what Builtiz counts there (from the registry's rules, a few words, never `NETWORK_LINES`, which belongs to the network page) and a link to its page; the question "Which networks are next?" answered with `soonAnswer`, as the home page's questions do; the main button. Built once the network pages exist, so every row has a page to link to.
+**Built 8 Dec 2026** (`app/(site)/site/networks/page.tsx`). **Sections, in order:** `h1` ("Where Builtiz posts"), one sentence (`networksAnswer`); one row per live network in site order, with its name, what Builtiz counts there (`counts` in `NETWORK_PAGES`, with the registry's numbers, never `NETWORK_LINES`, which belongs to the network page) and a link to its page; the question "Which networks are next?" answered with `soonAnswer`, as the home page's questions do; the main button is the bar's. Drawn only while a network page exists (`networkPages()`), so every row has a page to link to.
 
-**Data:** `liveNetworks()`, the registry's rules, `soonAnswer`. **Search:** title "Networks Builtiz posts to, Builtiz"; BreadcrumbList; linked from the home page's "See all networks" and the footer's Networks group. **Tests:** its rows equal the live networks in site order; every row links to a page that exists.
+**Data:** `networkPages()`, the registry's rules, `soonAnswer`. **Search:** title "Networks Builtiz posts to, Builtiz"; CollectionPage and BreadcrumbList; linked from the home page's "All networks" and the footer's Networks group. **Tests:** its rows equal the live networks in site order; every row links to a page that exists.
 
 ### Network (`/networks/{network}`)
 
@@ -130,7 +130,7 @@ The A3 pull request also changes `apps/web/DESIGN.md` ("The demo" and Layout's f
 5. What Builtiz does not do on this network (from the connector's known limits: no threads, no images yet).
 6. How to disconnect, in Builtiz and in the network's own settings (the same places as the deletion page; a test holds them together).
 7. Questions written for this network (at least 4, each true and different).
-8. Other networks (links). The main button is the bar's (before launch "Email me at launch").
+8. Other networks (links) and "All networks". The main button is the bar's (before launch "Email me at launch").
 
 Not built yet from the 2 Dec template: the demo set to that network (it needs a one-network mode of `Demo`, and its code weighs on the page), and "Start free" with the network chosen, at launch.
 
@@ -140,7 +140,7 @@ Not built yet from the 2 Dec template: the demo set to that network (it needs a 
 
 **Components:** the page's own sections, built from the tokens; `NetworkIcon`; `SiteFooter`.
 
-**Search:** title "{Network} scheduler for builders, Builtiz"; WebPage and BreadcrumbList (home, then the page; `/networks` joins once it exists); in the sitemap and the footer from `networkPages()`; links to the other network pages, and later to the assistant x network pages for that network.
+**Search:** title "{Network} scheduler for builders, Builtiz"; WebPage and BreadcrumbList (home, `/networks`, then the page); in the sitemap from `networkPaths()` and the footer from `networkPages()`; links to the other network pages, and later to the assistant x network pages for that network.
 
 **Tests (`site-networks.test.ts`):** every network that is `live` has a page, and the test fails when one is missing; no page for a network that is not `live`; the site's order; the title counts the steps; the limits come from the registry; the disconnect lines name the deletion page's places; 4 questions or more; every capture is in the job's list and imported; the page overlap check over the pages' words.
 

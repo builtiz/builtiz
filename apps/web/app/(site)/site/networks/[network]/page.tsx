@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
-import { checkedWords, networkPage, networkPages, type ShownNetworkPage } from '@/lib/site-networks';
+import { checkedWords, NETWORKS_HREF, networkPage, networkPages, type ShownNetworkPage } from '@/lib/site-networks';
 import { pageMetadata, type SitePath } from '@/lib/site-seo';
 import { jsonLd, networkPageStructuredData } from '@/lib/site-structured-data';
 import { NETWORK_PICTURES } from './pictures';
@@ -106,18 +106,23 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           </div>
         </section>
 
-        {others.length > 0 ? (
-          <nav aria-labelledby="others" className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
-            <h2 id="others" className={H2}>
-              Other networks
-            </h2>
+        <nav aria-labelledby="others" className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
+          <h2 id="others" className={H2}>
+            {others.length > 0 ? 'Other networks' : 'Networks'}
+          </h2>
+          {others.length > 0 ? (
             <ul className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-3">
               {others.map((other) => (
                 <OtherNetwork key={other.slug} page={other} />
               ))}
             </ul>
-          </nav>
-        ) : null}
+          ) : null}
+          <p className="mt-5 text-lead">
+            <Link href={NETWORKS_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+              All networks
+            </Link>
+          </p>
+        </nav>
       </article>
     </>
   );

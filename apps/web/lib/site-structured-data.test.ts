@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CONTACT_EMAIL, liveNetworks, NETWORK_LINES } from './site-claims';
+import { CONTACT_EMAIL, NETWORK_LINES, PRODUCT_LINES } from './site-claims';
 import { networkPages } from './site-networks';
-import { homeStructuredData, jsonLd, networkPageStructuredData } from './site-structured-data';
+import { homeStructuredData, jsonLd, networkPageStructuredData, networksStructuredData } from './site-structured-data';
 
 const data = homeStructuredData('https://builtiz.com');
 const graph = data['@graph'] as Record<string, unknown>[];
@@ -21,10 +21,10 @@ describe('the home page structured data', () => {
     }
   });
 
-  it('lists only the networks people can use, in the page\'s own words', () => {
+  it('lists what Builtiz does in the home page\'s own words, and no network\'s line, which is on its own page', () => {
     const features = byType('SoftwareApplication').featureList as string[];
-    expect(features).toEqual(liveNetworks().map((network) => network.line));
-    for (const line of features) expect(Object.values(NETWORK_LINES)).toContain(line);
+    expect(features).toEqual([PRODUCT_LINES.counts, PRODUCT_LINES.ownWords, PRODUCT_LINES.time, PRODUCT_LINES.week, PRODUCT_LINES.once]);
+    for (const line of features) expect(Object.values(NETWORK_LINES)).not.toContain(line);
   });
 
   it('cannot end its script early', () => {
@@ -33,12 +33,21 @@ describe('the home page structured data', () => {
 });
 
 describe('a network page structured data', () => {
-  it('names the page and where it sits: the home page, then the page, and nothing that is not drawn', () => {
+  it('names the page and where it sits: the home page, the list of networks, then the page', () => {
     for (const page of networkPages()) {
     const graph = networkPageStructuredData('https://builtiz.com', page)['@graph'] as Record<string, unknown>[];
     expect(graph.find((node) => node['@type'] === 'WebPage')).toMatchObject({ url: `https://builtiz.com${page.href}`, name: page.title });
     const crumbs = (graph.find((node) => node['@type'] === 'BreadcrumbList')!.itemListElement as { item: string }[]).map((crumb) => crumb.item);
-    expect(crumbs).toEqual(['https://builtiz.com/', `https://builtiz.com${page.href}`]);
+    expect(crumbs).toEqual(['https://builtiz.com/', 'https://builtiz.com/networks', `https://builtiz.com${page.href}`]);
     }
+  });
+});
+
+describe('the list of networks structured data', () => {
+  it('names the list and where it sits: the home page, then the list', () => {
+    const graph = networksStructuredData('https://builtiz.com')['@graph'] as Record<string, unknown>[];
+    expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({ url: 'https://builtiz.com/networks' });
+    const crumbs = (graph.find((node) => node['@type'] === 'BreadcrumbList')!.itemListElement as { item: string }[]).map((crumb) => crumb.item);
+    expect(crumbs).toEqual(['https://builtiz.com/', 'https://builtiz.com/networks']);
   });
 });

@@ -1,12 +1,12 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { CONTACT_EMAIL, FEATURES, SITE_PAGES } from '@/lib/site-claims';
-import { networkPages } from '@/lib/site-networks';
+import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
 
 /**
  * The foot of every public page: one white card with a column per group, each under its own heading. A column
  * shows only links to pages that exist; Networks and Legal are not drawn while they have none. Builtiz always holds
- * Sign in. Networks lists each network page, in the site's order (lib/site-networks.ts).
+ * Sign in. Networks lists the list of networks, then each network page, in the site's order (lib/site-networks.ts).
  */
 export function SiteFooter({ signInHref }: { signInHref: string }) {
   const builtiz = SITE_PAGES.filter((page) => page.group === 'builtiz');
@@ -35,6 +35,11 @@ export function SiteFooter({ signInHref }: { signInHref: string }) {
           </FooterColumn>
           {networks.length > 0 ? (
             <FooterColumn title="Networks">
+              <li>
+                <Link href={NETWORKS_HREF} className={linkClass}>
+                  All networks
+                </Link>
+              </li>
               {networks.map((page) => (
                 <li key={page.href}>
                   <Link href={page.href} className={linkClass}>
