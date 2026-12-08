@@ -488,7 +488,16 @@ describe('plans through the API and the worker', () => {
     expect(shown.body).toMatchObject({ state: 'on_hold', problem: 'needs_plan' });
     const moved = await maya.agent.patch(`/api/posts/${post.id}`).send({ publishAt: ahead().toISOString() });
     expect(moved.status).toBe(409);
-    expect(moved.body.message).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+    // On a paid plan whose month was full: the month by name and the next one, never "choose a plan".
+    const next = new Date(Date.UTC(post.publishAt.getUTCFullYear(), post.publishAt.getUTCMonth() + 1, 1));
+    expect(moved.body.message).toBe(`Your plan's X posts for ${monthName(post.publishAt)} (in universal time) were used up at this post's time. Nothing was posted. Schedule it for ${monthName(next)} or later, or move it to drafts.`);
+    // On a plan with no X, Schedule again would be refused by the same plan: what always works.
+    onPlans([[maya, 'free']]);
+    const onFree = await maya.agent.patch(`/api/posts/${post.id}`).send({ publishAt: ahead().toISOString() });
+    expect(onFree.status).toBe(409);
+    expect(onFree.body.message).toBe('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
+    // Move to drafts works for it.
+    expect((await maya.agent.post(`/api/posts/${post.id}/cancel`)).status).toBe(200);
   });
 
   // ---- After the independent review (8 Dec) ---------------------------------------------------------------------

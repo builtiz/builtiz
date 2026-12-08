@@ -378,6 +378,8 @@ export async function schedule(
       if (input.publishAt === 'now') {
         const fresh = await postNowAt();
         if (fresh.toISOString().slice(0, 10) === when.toISOString().slice(0, 10)) publishAt = fresh;
+        // Rare: the wait crossed midnight UTC, so the Undo window is shorter by the wait. Logged with no personal data.
+        else console.log(`[schedule] post now kept the checked time across midnight UTC: undo window ${Math.round((when.getTime() - (fresh.getTime() - waitSeconds * 1000)) / 1000)} s of ${waitSeconds} s`);
       }
       const written: string[] = [];
       for (const place of due) {

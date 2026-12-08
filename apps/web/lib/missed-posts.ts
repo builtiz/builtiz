@@ -30,7 +30,7 @@ import { heldPastItsTime } from './social-accounts';
 /** The most rows the press after a reconnect reads. */
 export const MISSED_MAX = 200;
 
-type Row = Pick<PostSummary, 'id' | 'draftId' | 'state' | 'publishAt' | 'socialAccount'>;
+type Row = Pick<PostSummary, 'id' | 'draftId' | 'state' | 'publishAt' | 'socialAccount' | 'problem'>;
 
 /** The posts that missed their time, in the order of their original times (the id breaks a tie, as the list's order does). */
 export function missedPosts<T extends Row>(posts: readonly T[]): T[] {

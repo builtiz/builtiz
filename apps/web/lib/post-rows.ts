@@ -312,7 +312,7 @@ export interface WholePane {
   publishAt: string | null;
 }
 
-const canAgain = (post: Pick<Post, 'state' | 'socialAccount'>) => post.state === 'failed' || heldPastItsTime(post);
+const canAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem'>) => post.state === 'failed' || heldPastItsTime(post);
 
 /**
  * The pane for the whole post. While a post waits, or one can be scheduled again, the draft is edited and the words go

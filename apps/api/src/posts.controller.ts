@@ -20,6 +20,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
+import type { PlanInForce } from './billing/plans.js';
 import type { Networks } from './networks/social-accounts.js';
 import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listPosts, listPostsBetween, readPost, restore, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
@@ -82,11 +83,25 @@ function readRevision(value: unknown, nothing: string): number {
   return value;
 }
 
+const monthName = (at: Date) => at.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+
+/**
+ * A post held for a plan, said by the plan in force now. With X on the plan, its month was full: the month is named
+ * and the next one offered. On a plan with no X (or none known), Schedule again and a reconnect of X are refused by
+ * the same plan, so what always works is said.
+ */
+export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, plan: PlanInForce | null | undefined): string {
+  if (plan && post.network === 'x' && plan.limits.xPostsPerMonth > 0) {
+    const at = new Date(post.publishAt);
+    const next = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1));
+    return `Your plan's X posts for ${monthName(at)} (in universal time) were used up at this post's time. Nothing was posted. Schedule it for ${monthName(next)} or later, or move it to drafts.`;
+  }
+  return 'Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.';
+}
+
 /** A post that is posting, checking or posted can no longer change. A failed one is moved to drafts instead. */
 function tooLate(post: ApiPost, edit = false): ConflictException {
   if (post.state === 'failed') return new ConflictException('This post failed. Nothing was posted. Schedule it again to send it.');
-  // Schedule again (and, on Free, a reconnect of X) would be refused by the same plan: what always works is said.
-  if (post.state === 'on_hold' && post.problem === 'needs_plan') return new ConflictException('Your plan did not cover this post at its time. Nothing was posted. Move it to drafts, or choose a plan.');
   if (post.state === 'on_hold') return new ConflictException('This post is on hold. Nothing was posted. Reconnect its social account, or schedule it again.');
   if (edit && post.state === 'posted') return new ConflictException(TOO_LATE_EDIT);
   if (post.state === 'posted') return new ConflictException('This post was posted. Nothing was changed.');
@@ -101,9 +116,18 @@ export class PostsController {
   constructor(
     @Inject(DB) private readonly db: Database,
     @Inject(QUEUE) private readonly queue: Queue,
-    @Inject(NETWORKS) networks: Networks,
+    @Inject(NETWORKS) private readonly networks: Networks,
   ) {
     this.check = placeChecker(networks);
+  }
+
+  /** `tooLate`, with a post held for a plan said by the person's plan in force (billing on). */
+  private async late(request: object, post: ApiPost, edit = false): Promise<ConflictException> {
+    if (post.state === 'on_hold' && post.problem === 'needs_plan') {
+      const plan = this.networks.billing ? await this.networks.billing.planOf(this.db, currentAccount(request)) : null;
+      return new ConflictException(planHoldRefusal(post, plan));
+    }
+    return tooLate(post, edit);
   }
 
   /**
@@ -239,7 +263,7 @@ export class PostsController {
       if (moved.kind === 'done') return moved.post;
       if (moved.kind === 'not_found') throw postNotFound();
       if (moved.kind === 'refused') throw new BadRequestException(refusalSentence(moved, nothing));
-      throw tooLate(moved.post);
+      throw await this.late(request, moved.post);
     }
     if (socialAccountId) throw new BadRequestException(`Builtiz changes a post's time or its social account, one at a time. ${nothing} Send \`publishAt\` or \`socialAccountId\`, not both.`);
     const publishAt = readTime(input.publishAt, nothing);
@@ -250,7 +274,7 @@ export class PostsController {
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
     if (result.kind === 'changed_elsewhere') throw new ConflictException(`This post's time changed somewhere else. ${nothing}`);
-    throw tooLate(result.post);
+    throw await this.late(request, result.post);
   }
 
   /** Update post: copies the draft's words at `revision` into the post, which keeps its time. */
@@ -267,7 +291,7 @@ export class PostsController {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
-    throw tooLate(result.post, true);
+    throw await this.late(request, result.post, true);
   }
 
   /**
@@ -285,7 +309,7 @@ export class PostsController {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
     }
     // Said for a post that started or posted, when there is one: a failed post kept beside it is not why.
-    throw tooLate(result.kept.find((post) => post.state !== 'failed' && post.state !== 'on_hold') ?? result.kept[0]!);
+    throw await this.late(request, result.kept.find((post) => post.state !== 'failed' && post.state !== 'on_hold') ?? result.kept[0]!);
   }
 
   /** Update post for the whole post: every post still waiting takes the draft's words for its network at `revision`. */
@@ -302,7 +326,7 @@ export class PostsController {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
-    throw tooLate(result.post, true);
+    throw await this.late(request, result.post, true);
   }
 
   /** Move to drafts: the post will never post, and its draft is back in Drafts. */
@@ -316,7 +340,7 @@ export class PostsController {
     if (result.kind === 'not_yet') {
       throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
     }
-    throw tooLate(result.post);
+    throw await this.late(request, result.post);
   }
 
   /**

@@ -51,6 +51,19 @@ describe('the post pane, one row per account', () => {
     expect(postRows([{ ...held, socialAccount: { ...LINKED, state: 'connected' } }])[0]?.next).toEqual({ kind: 'try_again', label: 'Try again on LinkedIn' });
   });
 
+  it('never offers Try again on a post held for a plan, whatever its account: a new time does not help, and on a plan with no X it is refused', () => {
+    const X: PostSocialAccount = { id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' };
+    for (const state of ['connected', 'needs_reconnecting', 'disconnected'] as const) {
+      const held = post({ ...X, state }, { state: 'on_hold', problem: 'needs_plan', publishAt: '2026-12-10T12:00:00.000Z' });
+      const [row] = postRows([held]);
+      expect(row?.next).toBeNull();
+      expect(row?.line).toEqual({ words: 'Your plan had no X posts left for December (in universal time). Nothing was posted. Move it to drafts.', action: null, link: null });
+    }
+    // Beside a failed post, the failed one still offers it: only the plan's hold does not.
+    const rows = postRows([post({ id: 'x', network: 'x', handle: 'maya', name: '', state: 'connected' }, { state: 'on_hold', problem: 'needs_plan' }), post(LINKED, { id: 'p-l', state: 'failed', problem: 'refused' })]);
+    expect(rows.map((one) => one.next?.kind ?? null)).toEqual([null, 'try_again']);
+  });
+
   it('offers the two answers when only the person can tell', () => {
     const rows = postRows([post(LINKED, { state: 'checking', problem: 'unclear' })]);
     expect(rows[0]?.next).toEqual({ kind: 'settle', yes: "It's on LinkedIn", no: "It's not there" });
