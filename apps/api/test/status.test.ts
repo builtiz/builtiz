@@ -135,11 +135,39 @@ describe('recording runs', () => {
       const later = await handle.pool.query(`select last_run_at from job_runs where name = 'worker'`);
       expect(later.rows[0].last_run_at.getTime()).toBeGreaterThan(first.rows[0].last_run_at.getTime());
     } finally {
-      stop();
+      // Waits for a beat already on its way, so nothing is written after this.
+      await stop();
     }
     const stopped = await handle.pool.query(`select last_run_at from job_runs where name = 'worker'`);
     await new Promise((resolve) => setTimeout(resolve, 200));
     const after = await handle.pool.query(`select last_run_at from job_runs where name = 'worker'`);
     expect(after.rows[0].last_run_at.getTime()).toBe(stopped.rows[0].last_run_at.getTime());
+  });
+
+  it('waits, when stopped, for a beat already on its way, and starts none after', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    let written = false;
+    // The first beat's write is held until after stop is called: the race, made to happen.
+    const record = async (db: typeof handle.db) => {
+      calls += 1;
+      if (calls === 1) await held;
+      await recordRun(db, 'worker', 30);
+      written = true;
+    };
+    const stop = startHeartbeat(handle.db, 20, record);
+    const stopping = stop();
+    let settled = false;
+    void stopping.then(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(settled).toBe(false);
+    expect(written).toBe(false);
+    release();
+    await stopping;
+    expect(written).toBe(true);
+    expect(calls).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls).toBe(1);
   });
 });

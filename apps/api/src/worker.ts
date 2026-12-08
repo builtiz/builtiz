@@ -163,9 +163,11 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     console.log(`[worker] ${signal} received, finishing posts in flight`);
     stopping = true;
-    stopHeartbeat();
+    // No beat starts from here; one already on its way is awaited below, beside the posts, before the database closes.
+    const heartbeatStopped = stopHeartbeat();
     readyWatch?.stop();
     await queue.stop();
+    await heartbeatStopped;
     // An email to the owner about a hold, sent beside its post: finished before the database closes, or its claim is kept and no email ever goes.
     await ownerTold();
     // The events of the posts just settled, last: posts first, then at most 5 seconds for analytics, before the

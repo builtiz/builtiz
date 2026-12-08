@@ -16,15 +16,31 @@ export async function recordRun(db: Database, name: string, periodSeconds: numbe
 /**
  * The worker's heartbeat: one beat at once, then one every interval. A beat that
  * fails is logged and the next one tries again; it never stops the worker.
- * Returns a function that stops it.
+ * Returns a function that stops it: no beat starts once it is called, and the promise it returns settles once every
+ * beat already on its way has been written. A shutdown calls it first and awaits it just before the database closes.
+ * `record` is the write itself; a test passes one it can hold, to make the race happen.
  */
-export function startHeartbeat(db: Database, intervalMs = HEARTBEAT_SECONDS * 1000): () => void {
+export function startHeartbeat(
+  db: Database,
+  intervalMs = HEARTBEAT_SECONDS * 1000,
+  record: (db: Database) => Promise<void> = (database) => recordRun(database, 'worker', HEARTBEAT_SECONDS),
+): () => Promise<void> {
+  const inFlight = new Set<Promise<void>>();
+  let stopped = false;
   const beat = () => {
-    recordRun(db, 'worker', HEARTBEAT_SECONDS).catch((error: unknown) => {
-      console.error(`[worker] heartbeat failed: ${logText(error)}`);
-    });
+    if (stopped) return;
+    const write: Promise<void> = record(db)
+      .catch((error: unknown) => {
+        console.error(`[worker] heartbeat failed: ${logText(error)}`);
+      })
+      .finally(() => inFlight.delete(write));
+    inFlight.add(write);
   };
   beat();
   const timer = setInterval(beat, intervalMs);
-  return () => clearInterval(timer);
+  return async () => {
+    stopped = true;
+    clearInterval(timer);
+    await Promise.all([...inFlight]);
+  };
 }
