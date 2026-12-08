@@ -33,7 +33,7 @@ As of 8 Dec 2026. Facts only, each with its source and the day it was read; the 
 ## 5. Who the bot is, and who owns the channel
 
 - **Every call carries the token in its address:** `https://api.telegram.org/bot<token>/METHOD_NAME` (`#making-requests`). A logged address, an error that quotes it, or a file address (`/file/bot<token>/…`, for a channel's picture) leaks the token.
-- A bot token looks like `123456:ABC-DEF…`; "it can be used by anyone to control your bot" (features, "BotFather"). BotFather's `/token` makes a new one; the old one stops working. (Its /mybots menu also replaces a bot's token, which the deletion page points to; to confirm in BotFather.)
+- A bot token looks like `123456:ABC-DEF…`; "it can be used by anyone to control your bot" (features, "BotFather"). BotFather's `/token` makes a new one; the old one stops working. ("If your existing token is compromised or you lost it for some reason, use the /token command to generate a new one", features, "Generating an authentication token", read again 8 Dec 2026.)
 - `getMe` answers the bot (since 10.5 a `BotFullInfo`). `getChat` answers the chat. `getChatMember` "is only guaranteed to work for other users if the bot is an administrator in the chat". `ChatMemberAdministrator.can_post_messages`: "True, if the administrator can post messages in the channel …; for channels only" (`#chatmemberadministrator`).
 - `my_chat_member`: "The bot's chat member status was updated in a chat", with `from`, the "Performer of the action" (`#chatmemberupdated`). A bot learns a private channel's id this way, from its updates.
 - **In a channel, a post shows as the channel**, not as the bot: `Message.from` "may be empty for messages sent to channels"; an author's name shows only as `author_signature` when the channel signs posts. In a group, a bot's message shows under the bot's name.
@@ -60,3 +60,5 @@ As of 8 Dec 2026. Facts only, each with its source and the day it was read; the 
 3. The exact words and codes of: a bot removed from the channel, a bot without "Post messages", a channel that does not exist, a revoked token, a 429.
 4. Whether leading and trailing spaces and line breaks are kept.
 5. That a channel post shows as the channel, with no bot name.
+6. Whether `getUpdates` with no offset answers the oldest 100 pending updates (the review recalled so), and whether a second `getUpdates` cuts short another app's long poll on the same bot (also recalled).
+7. What `getChat` answers for a group's old id after it became a supergroup (`migrate_to_chat_id`).

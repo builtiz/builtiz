@@ -63,7 +63,7 @@ export interface TelegramStandIn {
   remove(bot: TelegramStandInBot, chat: TelegramStandInChat): void;
   /** The bot's updates go to a webhook elsewhere: getUpdates answers 409, as Telegram does. */
   setWebhook(bot: TelegramStandInBot): void;
-  /** BotFather's "Revoke current token": the old token stops working; answers the new one. */
+  /** BotFather's `/token`: a new token, and the old one stops working; answers the new one. */
   replaceToken(bot: TelegramStandInBot): string;
   next(...steps: TelegramSendStep[]): void;
   /** Live messages in a chat, with these words when given. */

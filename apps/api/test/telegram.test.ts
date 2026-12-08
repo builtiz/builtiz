@@ -132,6 +132,22 @@ describe('connecting Telegram through the API', () => {
     expect((await person.agent.post('/api/social-accounts/telegram/chats').send({ botToken: bot.token }).expect(400)).body.problem).toBe('bot_in_use');
   });
 
+  it('lets two people connect the same channel, each with their own bot, as two accounts that never touch', async () => {
+    const first = await api.person();
+    const second = await api.person();
+    const otherBot = stand.addBot(`bot_${Math.random().toString(36).slice(2, 8)}`);
+    stand.addAdmin(otherBot, news);
+    const one = await first.agent.post('/api/social-accounts/telegram').send({ handle: `@${news.username}`, botToken: bot.token }).expect(200);
+    const two = await second.agent.post('/api/social-accounts/telegram').send({ handle: `@${news.username}`, botToken: otherBot.token }).expect(200);
+    expect(one.body.account.id).not.toBe(two.body.account.id);
+    expect((await first.agent.get('/api/social-accounts').expect(200)).body.accounts.map((row: { id: string }) => row.id)).toEqual([one.body.account.id]);
+    expect((await second.agent.get('/api/social-accounts').expect(200)).body.accounts.map((row: { id: string }) => row.id)).toEqual([two.body.account.id]);
+    // Neither can reconnect the other's, and each keeps its own bot's token.
+    await second.agent.post('/api/social-accounts/telegram').send({ socialAccountId: one.body.account.id, botToken: otherBot.token }).expect(404);
+    const rows = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.networkAccountId, String(news.id)));
+    expect(rows).toHaveLength(2);
+  });
+
   it('is for signed-in people only', async () => {
     await api.browser().post('/api/social-accounts/telegram/chats').send({ botToken: bot.token }).expect(401);
   });

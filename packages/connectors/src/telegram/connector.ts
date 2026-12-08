@@ -194,11 +194,12 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
     },
 
     /**
-     * The channels and groups the bot was made a member or admin of lately, newest first, read from the first 100 of
-     * its pending updates (kept 24 hours) without an offset, so none is marked as read. Another app reading the same
-     * bot's updates at that moment has its own read cut short (Telegram answers it 409), so the screen asks for a bot
-     * made only for Builtiz. A bot with many pending updates (a busy group) may not list a chat it joined later: the
-     * person types its @name instead. Updates of any other kind are read and dropped, never kept.
+     * The channels and groups the bot was made a member or admin of lately, newest first, read from up to 100 of its
+     * pending updates (kept 24 hours) without an offset, so none is marked as read. Not documented, to confirm in the
+     * live check: that Telegram answers the oldest 100 (so a bot with many pending updates, in a busy group, may not
+     * list a chat it joined later), and that another app long-polling the same bot has its read cut short. Either way
+     * the screen offers typing the @name, and asks for a bot made only for Builtiz. Updates of any other kind are read
+     * and dropped, never kept.
      */
     async findChats(secret, ctx): Promise<FoundChat[]> {
       const token = secret.trim();

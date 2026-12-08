@@ -56,7 +56,7 @@ Every message about a post uses one of these, word for word:
 
 | Say | Means | Never say |
 | --- | --- | --- |
-| Network | X, LinkedIn, Bluesky, Mastodon or Threads. The network is always "Threads", with a capital; a chain of replies is "a thread" | platform, provider, integration |
+| Network | X, LinkedIn, Bluesky, Mastodon, Threads or Telegram. The network is always "Threads", with a capital; a chain of replies is "a thread" | platform, provider, integration |
 | X account (with @name) | A person's account on a network, connected to Builtiz. The list is "Social accounts" | channel, connection, integration |
 | Builtiz app | What Builtiz registers on a network: the page a person agrees to there (Builtiz's LinkedIn, X or Meta app). On Mastodon it is made by itself, once per server (`server_apps`) | client, OAuth app, integration |
 | Brand account | @builtiz on a network, where Builtiz markets itself. To Builtiz it is one more connected account | official account, company account |
