@@ -68,6 +68,7 @@ function answer(request: NextRequest, plan: HostPlan): NextResponse {
 }
 
 export const config = {
-  // Everything but the build's own files and the tab's icon: those are the same on every host and carry no page.
-  matcher: ['/((?!_next/static|_next/image|icon\\.svg$).*)'],
+  // Everything but the build's own files and the tab's icons (`icon.svg`, and `favicon.ico` for browsers and tools that
+  // ask for it by name): those are the same on every host and carry no page.
+  matcher: ['/((?!_next/static|_next/image|icon\\.svg$|favicon\\.ico$).*)'],
 };
