@@ -19,6 +19,9 @@ import type { Networks } from './social-accounts.js';
  * BILLING, BILLING_ACCOUNTS: plans and their limits (`billing/plans.ts`). Off by default: no plan counts anything.
  * THREADS_APP_ID, THREADS_APP_SECRET: Builtiz's Meta app for Threads. Both set, and Threads built: offered.
  * Mastodon needs no values of ours: Builtiz registers itself on each server. Offered once it is built.
+ * TELEGRAM_OFFERED: "on" offers Telegram (each person brings their own bot, so it needs no app values of ours). Off
+ * by default until its live check passes (decided 8 Dec 2026): Connect is not offered, while a Telegram account
+ * already connected keeps posting and can still be reconnected.
  * BLUESKY_DEV_URL, LINKEDIN_DEV_URL, X_DEV_URL, MASTODON_DEV_URL, THREADS_DEV_URL: tests and local demos only. A
  * stand-in server to call in place of the network; any also lets calls reach this machine. Refused in production.
  * ADDRESS_NETWORK_DEMO_URL: local demos only. A made-up network that signs in by address takes Mastodon's place,
@@ -85,7 +88,7 @@ export function createNetworks(env: Record<string, string | undefined> = process
     x: Boolean(x.clientId && x.clientSecret),
     mastodon: true,
     threads: Boolean(threads.appId && threads.appSecret),
-    telegram: true,
+    telegram: value('TELEGRAM_OFFERED') === 'on',
   };
   // A network whose connector is not built yet is never offered, whatever the environment holds.
   const offered = NETWORKS.filter((network) => configured[network] && !all[network].notBuilt);

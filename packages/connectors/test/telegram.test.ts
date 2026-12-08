@@ -54,6 +54,9 @@ describe('what each answer to a sendMessage means', () => {
   it('gives a private channel the members-only address, and a small group none', () => {
     expect(telegramPostAddress({ networkAccountId: '-1001234567890', handle: '' }, 3)).toBe('https://t.me/c/1234567890/3');
     expect(telegramPostAddress({ networkAccountId: '-4012345', handle: '' }, 3)).toBe('');
+    // A small group's id can start with -100 too: only -100 and 10 digits or more is a channel's or supergroup's.
+    expect(telegramPostAddress({ networkAccountId: '-1001234567', handle: '' }, 3)).toBe('');
+    expect(telegramPostAddress({ networkAccountId: '-1000000001', handle: '' }, 3)).toBe('');
   });
 
   it('a 200 that is not a sent message, a 5xx, 408, 409 or a body that is not Telegram\'s is unknown, never sent again unchecked', () => {
@@ -77,8 +80,24 @@ describe('what each answer to a sendMessage means', () => {
       answer(400, { ok: false, description: 'Bad Request: chat not found' }),
       answer(400, { ok: false, description: 'Bad Request: need administrator rights in the channel chat' }),
       answer(400, { ok: false, description: 'Bad Request: group chat was upgraded to a supergroup chat', parameters: { migrate_to_chat_id: -1009 } }),
+      // The chat is gone or the bot lost its rights: Telegram's words today, in any case.
+      answer(400, { ok: false, description: 'Bad Request: group chat was deactivated' }),
+      answer(400, { ok: false, description: 'Bad Request: CHAT_RESTRICTED' }),
+      answer(400, { ok: false, description: 'Bad Request: CHAT_ADMIN_REQUIRED' }),
+      answer(400, { ok: false, description: 'Bad Request: TOPIC_CLOSED' }),
+      answer(400, { ok: false, description: 'Bad Request: CHAT_WRITE_FORBIDDEN' }),
     ]) {
       expect(classifyTelegramSend(reply, channel, now)).toMatchObject({ kind: 'auth', expired: false, problem: 'needs_reconnecting' });
+    }
+  });
+
+  it('a group that became a supergroup names its new id, for the engine to follow; a strange id is not followed', () => {
+    const moved = (value: unknown) => classifyTelegramSend(answer(400, { ok: false, description: 'Bad Request: group chat was upgraded to a supergroup chat', parameters: { migrate_to_chat_id: value } }), { networkAccountId: '-4012345', handle: '' }, now);
+    expect(moved(-1001234567890)).toEqual({ kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: expect.any(String), movedTo: '-1001234567890' });
+    for (const odd of ['-1001234567890', 12, -4012345, 1.5, null]) {
+      const outcome = moved(odd);
+      expect(outcome).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting' });
+      expect(outcome).not.toHaveProperty('movedTo');
     }
   });
 
@@ -121,7 +140,8 @@ describe('Telegram against a stand-in', () => {
   it('connects a public channel by @name, a t.me address or its id, and keeps the token as the sign-in', async () => {
     for (const handle of ['@builtiz_news', 'builtiz_news', 'https://t.me/builtiz_news', String(news.id)]) {
       const connection = await connector.connect!({ handle, password: ` ${bot.token} ` }, base);
-      expect(connection.account).toEqual({ networkAccountId: String(news.id), handle: 'builtiz_news', name: 'Builtiz news', serverUrl: stand.url });
+      // In a channel the channel is the sender, so no sender name is kept.
+      expect(connection.account).toEqual({ networkAccountId: String(news.id), handle: 'builtiz_news', name: 'Builtiz news', serverUrl: stand.url, senderName: null });
       expect(connection.secrets).toEqual({ botToken: bot.token });
       expect(connection.signInEndsAt).toBeNull();
     }
@@ -142,6 +162,11 @@ describe('Telegram against a stand-in', () => {
     const quiet = stand.addChat({ type: 'channel', title: 'Quiet', username: 'quiet_channel' });
     stand.addAdmin(bot, quiet, { canPost: false });
     expect(await refused('@quiet_channel', bot.token)).toBe('bot_cannot_post');
+    // A public channel the bot is not in: Telegram answers it by its @name, and the bot has "left" it.
+    stand.addChat({ type: 'channel', title: 'Elsewhere', username: 'elsewhere_channel' });
+    expect(await refused('@elsewhere_channel', bot.token)).toBe('bot_cannot_post');
+    // An invite link names no chat a bot can find.
+    expect(await refused('https://t.me/+AbCdEf123', bot.token)).toBe('chat_shape');
   });
 
   it('a connect that cannot reach Telegram says so, without the token', async () => {
@@ -234,6 +259,9 @@ describe('Telegram against a stand-in', () => {
     expect(await problem(scripted('getChat', 401))).toBe('bot_token_refused');
     expect(await problem(scripted('getChatMember', 429))).toBe('limited');
     expect(await problem(scripted('getChatMember', 401))).toBe('bot_token_refused');
+    // The wait Telegram asked for travels with the refusal, for the "try again" sentence.
+    const wait = (await connector.connect!({ handle: '@some_channel', password: bot.token }, { ...base, http: scripted('getChatMember', 429) }).catch((e: unknown) => e)) as ConnectRefused;
+    expect(wait.retryAfterSeconds).toBe(5);
   });
 
   it('lists the chats of a bot whose updates are large, and a restricted bot that may send', async () => {
@@ -248,5 +276,53 @@ describe('Telegram against a stand-in', () => {
     stand.remove(bot, news);
     expect(await connector.publish(call, { text: 'hi' }, 'k')).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting' });
     expect(stand.messagesIn(news.id)).toBe(0);
+  });
+
+  it('in a group, keeps the bot as the sender', async () => {
+    const team = stand.addChat({ type: 'supergroup', title: 'Team', username: 'team_group_x' });
+    stand.addMember(bot, team);
+    expect((await connector.connect!({ handle: '@team_group_x', password: bot.token }, base)).account.senderName).toBe('builtiz_news_bot');
+  });
+
+  it('follows a group that became a supergroup, at connect and when a send finds it', async () => {
+    const small = stand.addChat({ type: 'group', title: 'Small team', username: null });
+    stand.addAdmin(bot, small);
+    const before = await connector.connect!({ handle: String(small.id), password: bot.token }, base);
+    expect(before.account.networkAccountId).toBe(String(small.id));
+    expect(before).not.toHaveProperty('movedFrom');
+    const big = stand.upgrade(small);
+    // A send to the old id answers the new one, and nothing is posted.
+    const call = { ...base, account: before.account, secrets: before.secrets };
+    expect(await connector.publish(call, { text: 'hi' }, 'k')).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting', movedTo: String(big.id) });
+    expect(stand.messages).toHaveLength(0);
+    expect(await connector.canPostIn!(call, String(big.id))).toBe(true);
+    // Connecting by the old id lands on the new one, and says where it came from.
+    const after = await connector.connect!({ handle: String(small.id), password: bot.token }, base);
+    expect(after.account).toMatchObject({ networkAccountId: String(big.id), name: 'Small team', senderName: 'builtiz_news_bot' });
+    expect(after.movedFrom).toBe(String(small.id));
+  });
+
+  it('does not follow a supergroup the bot was left out of, or one it cannot see', async () => {
+    const small = stand.addChat({ type: 'group', title: 'Small team', username: null });
+    stand.addAdmin(bot, small);
+    const before = await connector.connect!({ handle: String(small.id), password: bot.token }, base);
+    const big = stand.upgrade(small, { keepBot: false });
+    const call = { ...base, account: before.account, secrets: before.secrets };
+    expect(await connector.canPostIn!(call, String(big.id))).toBe(false);
+    expect(await connector.canPostIn!(call, '-1009999999999')).toBe(false);
+    // Telegram could not be asked: thrown, so the post is tried again later.
+    const down = telegramConnector({ apiUrl: 'http://127.0.0.1:65530' });
+    await expect(down.canPostIn!(call, String(big.id))).rejects.toThrow(/could not be checked/);
+  });
+
+  it("reads the oldest 100 updates (Telegram's docs: the earliest unconfirmed first), so a chat joined after them is not listed", async () => {
+    const busy = stand.addChat({ type: 'supergroup', title: 'Busy', username: null });
+    stand.addMember(bot, busy);
+    for (let i = 0; i < 120; i += 1) stand.addMessageUpdate(bot, busy, `message ${i}`);
+    const late = stand.addChat({ type: 'channel', title: 'Late', username: 'late_channel' });
+    stand.addAdmin(bot, late);
+    const listed = (await connector.findChats!(bot.token, base)).map((chat) => chat.title);
+    expect(listed).toContain('Busy');
+    expect(listed).not.toContain('Late');
   });
 });

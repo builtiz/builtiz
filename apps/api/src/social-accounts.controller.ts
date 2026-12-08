@@ -1,10 +1,10 @@
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, HttpException, Inject, NotFoundException, Param, Post, Query, Redirect, Req } from '@nestjs/common';
-import { SOCIAL_NETWORKS, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, waitWords, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import type { Queue } from '@builtiz/queue';
 import { currentAccount } from './account.js';
 import { finishConnect, startConnect } from './networks/connect-starts.js';
@@ -46,6 +46,17 @@ const refusals = (name: string): Record<ConnectProblem, string> => ({
 });
 const refusal = (problem: ConnectProblem, network: SocialNetwork) => refusals(RULES[network].name)[problem];
 
+/**
+ * A refused connect's answer: its sentence and its code. A network that said how long to wait (Telegram's
+ * `retry_after`) has that wait in the sentence, and in `retryAfter` (seconds) for the web app's own sentence.
+ */
+function refusedAnswer(problem: ConnectProblem, network: SocialNetwork, retryAfterSeconds?: number): { message: string; problem: ConnectProblem; retryAfter?: number } {
+  if (problem === 'limited' && retryAfterSeconds !== undefined) {
+    return { message: `${RULES[network].name} asked Builtiz to wait. ${NOTHING} Try again in ${waitWords(retryAfterSeconds)}.`, problem, retryAfter: retryAfterSeconds };
+  }
+  return { message: refusal(problem, network), problem };
+}
+
 /** True for a network whose Connect sends the person to its own sign-in page (with or without their address first). */
 const signsInOnItsPage = (network: SocialNetwork) => RULES[network].signIn === 'network-page' || RULES[network].signIn === 'network-page-by-address';
 
@@ -53,8 +64,10 @@ function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
   return {
     id: row.id,
     network: row.network,
+    networkAccountId: row.networkAccountId,
     handle: row.handle,
     name: row.name,
+    senderName: row.senderName,
     avatarUrl: row.avatarUrl,
     state: row.status,
     problem: row.status === 'needs_reconnecting' ? (row.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting') : null,
@@ -115,13 +128,17 @@ export class SocialAccountsController {
     };
   }
 
-  /** A Telegram account of this person's, by its id in Builtiz: the chat it posts to, for a reconnect. */
+  /**
+   * A Telegram account of this person's, by its id in Builtiz: the chat it posts to, for a reconnect. While Telegram is
+   * not offered (TELEGRAM_OFFERED off), only an account still here counts: a disconnected one would be a new connect.
+   */
   private async telegramChatOf(accountId: string, socialAccountId: string): Promise<string | undefined> {
     if (!UUID.test(socialAccountId)) return undefined;
+    const offered = this.networks.offered.includes('telegram');
     const [row] = await this.db
       .select({ chat: socialAccounts.networkAccountId })
       .from(socialAccounts)
-      .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, 'telegram')));
+      .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, 'telegram'), offered ? undefined : ne(socialAccounts.status, 'disconnected')));
     return row?.chat;
   }
 
@@ -141,7 +158,7 @@ export class SocialAccountsController {
     try {
       return { chats: await connector.findChats(token, this.networks.base) };
     } catch (error) {
-      if (error instanceof ConnectorRefused) throw new BadRequestException({ message: refusal(error.problem, 'telegram'), problem: error.problem });
+      if (error instanceof ConnectorRefused) throw new BadRequestException(refusedAnswer(error.problem, 'telegram', error.retryAfterSeconds));
       throw error;
     }
   }
@@ -155,6 +172,11 @@ export class SocialAccountsController {
   async connect(@Req() request: object, @Param('network') network: string, @Body() body: unknown): Promise<Connected> {
     if (!(SOCIAL_NETWORKS as readonly string[]).includes(network)) throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
     const input = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    // A network not offered here takes no new account; one already connected can still be reconnected (Telegram, until
+    // its live check passes: TELEGRAM_OFFERED).
+    if (network === 'telegram' && !this.networks.offered.includes('telegram') && typeof input.socialAccountId !== 'string') {
+      throw new NotFoundException(`Builtiz can't connect that network. ${NOTHING}`);
+    }
     // Telegram's form sends the chat and the bot's token; every other network here, a handle and an app password.
     const { handle, appPassword } = network === 'telegram' ? await telegramInput(input, (id) => this.telegramChatOf(currentAccount(request), id)) : input;
     if (typeof handle !== 'string' || handle.trim() === '' || handle.length > 300) throw new BadRequestException({ message: refusal('handle_shape', 'bluesky'), problem: 'handle_shape' });
@@ -170,7 +192,7 @@ export class SocialAccountsController {
     }
     if (result.kind === 'refused') {
       reportConnectFailed(this.db, accountId, network as SocialNetwork, result.problem);
-      throw new BadRequestException({ message: refusal(result.problem, network as SocialNetwork), problem: result.problem });
+      throw new BadRequestException(refusedAnswer(result.problem, network as SocialNetwork, result.retryAfterSeconds));
     }
     return {
       account: toSocialAccount(result.row, result.stillOnHold),

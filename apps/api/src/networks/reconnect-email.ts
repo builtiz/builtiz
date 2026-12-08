@@ -4,7 +4,12 @@ import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Email, Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
 import { nameForEmail } from './email-name.js';
-import { TELEGRAM_RECONNECT_STEP } from '../telegram-connect.controller.js';
+
+/**
+ * What the email asks for Telegram, where there is no sign-in page and no app password. Said in Builtiz's words, since
+ * an email is not the Telegram form (docs/ui-copy.md): the form, once open, names the bot and its token.
+ */
+export const TELEGRAM_RECONNECT_STEP = 'Check on Telegram that Builtiz may still post where it posts. Then reconnect it in Builtiz, and follow the steps it shows:';
 
 /**
  * The email an account's owner gets, once, when a social account stops accepting Builtiz's sign-in. The app

@@ -26,8 +26,9 @@ function Marked({ text }: { text: string }) {
 }
 
 /**
- * How a post looks where the person's bot posts it on Telegram: the place's own name as the sender (its title, the
- * name Telegram shows), its @name under it when it is public, then the words with every line break kept and the
+ * How a post looks where the person's bot posts it on Telegram. In a channel the channel is the sender: its title,
+ * and its @name under it when it is public. In a group the bot is the sender (`senderName`, read at connect), with
+ * the group's @name or title under it. Then the words with every line break kept and the
  * links as links. Telegram makes the preview of the first link itself, under the words (`extra`). Words past
  * Telegram's 4,096, counted as Telegram counts (an emoji is 2), are marked as not posted. No time is drawn: the
  * preview has no post time to show, and a clock read here would be wrong for a scheduled post.
@@ -36,8 +37,10 @@ export function TelegramPreview({ item, extra, className }: { item: PreviewItem;
   const { shown, cut } = previewOf('telegram', item.words, item.account?.textMax);
   const network = RULES.telegram.name;
   const handle = item.account?.handle ?? '';
-  const name = item.account?.name?.trim() || handle || network;
-  const under = handle ? `@${handle}` : network;
+  const place = item.account?.name?.trim() || handle || network;
+  const sender = item.account?.senderName?.trim() || '';
+  const name = sender || place;
+  const under = handle ? `@${handle}` : sender ? place : network;
   return (
     <article aria-label={`${network} preview`} className={cn('flex min-w-0 gap-3 rounded-[10px] border bg-card p-3', className)}>
       <AccountPicture network="telegram" avatarUrl={item.account?.avatarUrl} size="row" />

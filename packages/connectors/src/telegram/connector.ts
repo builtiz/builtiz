@@ -13,6 +13,7 @@ import {
   type Secrets,
 } from '../contract.js';
 import { overLimit } from '../rules.js';
+import { BOT_TOKEN as TOKEN, isChannelOrSupergroupId, readChat, USERNAME } from './chat.js';
 import { TELEGRAM_RULES } from './rules.js';
 
 /**
@@ -29,12 +30,6 @@ export const TELEGRAM_DEFAULTS: TelegramConfig = { apiUrl: 'https://api.telegram
 
 const CALL_TIMEOUT_MS = 10_000;
 const SEND_TIMEOUT_MS = 20_000;
-/** A bot token as BotFather makes them: the bot's number, a colon, then letters. */
-const TOKEN = /^\d{3,15}:[A-Za-z0-9_-]{30,64}$/;
-/** A public channel's or group's username, as Telegram allows them. */
-const USERNAME = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
-/** A chat's id: a channel's and a supergroup's start with -100. */
-const CHAT_ID = /^-?\d{1,20}$/;
 
 type ApiBody = { ok?: unknown; result?: unknown; error_code?: unknown; description?: unknown; parameters?: { retry_after?: unknown; migrate_to_chat_id?: unknown } };
 
@@ -61,20 +56,55 @@ function detail(answer: HttpAnswer): string {
 
 const description = (answer: HttpAnswer) => String(read(answer).description ?? '').toLowerCase();
 
+/** Telegram's `retry_after`, in whole seconds, when it gave one. */
+function retryAfterSeconds(answer: HttpAnswer): number | undefined {
+  const after = Number(read(answer).parameters?.retry_after);
+  return Number.isFinite(after) && after > 0 ? Math.ceil(after) : undefined;
+}
+
 /** When Telegram asked us to come back: its `retry_after`, at least a minute and at most a day away. */
 function retryAt(answer: HttpAnswer, now: Date): Date {
-  const after = Number(read(answer).parameters?.retry_after);
-  const ms = Number.isFinite(after) && after > 0 ? after * 1000 : 60_000;
+  const ms = (retryAfterSeconds(answer) ?? 60) * 1000;
   return new Date(now.getTime() + Math.min(Math.max(ms, 60_000), 86_400_000));
 }
+
+/** "Wait" at connect, with how long Telegram asked for. */
+const limited = (answer: HttpAnswer) => new ConnectRefused('limited', detail(answer), retryAfterSeconds(answer));
+
+/**
+ * The new id of a group that became a supergroup (`parameters.migrate_to_chat_id`), when Telegram gave one that is a
+ * chat's id and not the one asked about.
+ */
+export function movedChatId(answer: HttpAnswer, from: string): string | undefined {
+  const value = read(answer).parameters?.migrate_to_chat_id;
+  const id = typeof value === 'number' && Number.isSafeInteger(value) && value < 0 ? String(value) : undefined;
+  return id !== undefined && id !== from ? id : undefined;
+}
+
+/**
+ * Telegram's words for a chat the bot can no longer post in, or that is gone: nothing was posted, and the person
+ * checks the bot's place there, then reconnects. Read in lower case. The words are the ones the API answers today
+ * (`CHAT_ADMIN_REQUIRED` and the rest); Telegram does not document them.
+ */
+const CANNOT_POST_THERE = [
+  'chat not found',
+  'not enough rights',
+  'have no rights',
+  'administrator rights',
+  'deactivated',
+  'chat_restricted',
+  'chat_admin_required',
+  'chat_write_forbidden',
+  'topic_closed',
+];
 
 /** The address of a post, where Telegram gives one: a public chat by its username, a channel or supergroup by its id. */
 export function postAddress(account: Pick<NetworkAccount, 'networkAccountId' | 'handle'>, messageId: number): string {
   // A public chat's handle is its @name without the @; a private one has none.
   if (USERNAME.test(account.handle)) return `https://t.me/${account.handle}/${messageId}`;
   const id = account.networkAccountId;
-  if (id.startsWith('-100')) return `https://t.me/c/${id.slice(4)}/${messageId}`;
-  // A small group has no address for its messages: the post links to nothing.
+  if (isChannelOrSupergroupId(id)) return `https://t.me/c/${id.slice(4)}/${messageId}`;
+  // A small group has no address for its messages (its id may start with -100 too): the post links to nothing.
   return '';
 }
 
@@ -104,8 +134,12 @@ export function classifyTelegramSend(answer: HttpAnswer, account: Pick<NetworkAc
   // 403: the bot was removed from the channel, or may no longer post there. The person adds it again and reconnects.
   if (answer.status === 403) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
   const words = description(answer);
-  // The group became a supergroup with a new id, or the chat is gone: nothing was posted, and the person connects it again.
-  if (body.parameters?.migrate_to_chat_id !== undefined || words.includes('chat not found') || words.includes('not enough rights') || words.includes('have no rights') || words.includes('administrator rights')) {
+  // The group became a supergroup with a new id: nothing was posted. The engine follows the new id when the bot may
+  // post there, and asks the person to reconnect only when it may not.
+  const movedTo = movedChatId(answer, account.networkAccountId);
+  if (movedTo !== undefined) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text, movedTo };
+  // The chat is gone, or the bot may no longer post there: nothing was posted, and the person reconnects it.
+  if (body.parameters?.migrate_to_chat_id !== undefined || CANNOT_POST_THERE.some((said) => words.includes(said))) {
     return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: text };
   }
   if (words.includes('too long')) return { kind: 'rejected', problem: 'too_long', detail: text };
@@ -131,6 +165,47 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
     return { answer, value: answer.status === 200 && body.ok === true ? (body.result as T) : undefined };
   }
 
+  type Chat = { id: number; type: 'channel' | 'supergroup' | 'group'; title?: unknown; username?: unknown; permissions?: { can_send_messages?: unknown } };
+
+  /**
+   * The chat as Telegram has it, by `@name` or id. A group that became a supergroup answers its new id
+   * (`migrate_to_chat_id`), which is read once in its place: `movedFrom` is then the id asked about. Throws
+   * `ConnectRefused`.
+   */
+  async function chatFor(ctx: BaseContext, token: string, chatRef: string): Promise<{ chat: Chat; movedFrom?: string }> {
+    let chat = await result<Partial<Chat>>(ctx, token, 'getChat', { chat_id: chatRef });
+    let movedFrom: string | undefined;
+    const movedTo = chat.value ? undefined : movedChatId(chat.answer, chatRef);
+    if (movedTo !== undefined) {
+      movedFrom = chatRef;
+      chat = await result<Partial<Chat>>(ctx, token, 'getChat', { chat_id: movedTo });
+    }
+    if (chat.answer.status === 429) throw limited(chat.answer);
+    // The token stopped working between the two calls (replaced in BotFather): said as the token, not the chat.
+    if (chat.answer.status === 401 || chat.answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(chat.answer));
+    if (chat.answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(chat.answer));
+    if (!chat.value || typeof chat.value.id !== 'number') throw new ConnectRefused('chat_not_found', detail(chat.answer));
+    const type = String(chat.value.type);
+    if (type !== 'channel' && type !== 'supergroup' && type !== 'group') throw new ConnectRefused('chat_not_found', `a ${type} chat`);
+    return { chat: { ...chat.value, id: chat.value.id, type }, ...(movedFrom ? { movedFrom } : {}) };
+  }
+
+  /** Whether the bot may post in the chat: an admin with "Post messages" in a channel; in a group, any member the group lets send. */
+  async function accessIn(ctx: BaseContext, token: string, chat: Chat, botId: number): Promise<{ mayPost: boolean; status: string }> {
+    const member = await result<{ status?: unknown; can_post_messages?: unknown; can_send_messages?: unknown }>(ctx, token, 'getChatMember', { chat_id: chat.id, user_id: botId });
+    if (member.answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(member.answer));
+    if (member.answer.status === 429) throw limited(member.answer);
+    if (member.answer.status === 401 || member.answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(member.answer));
+    const status = String(member.value?.status ?? '');
+    // In a group, a plain member may send only where the group lets its members send (its `permissions`).
+    const membersMaySend = chat.permissions?.can_send_messages !== false;
+    const mayPost =
+      chat.type === 'channel'
+        ? status === 'administrator' && member.value?.can_post_messages === true
+        : status === 'administrator' || status === 'creator' || (status === 'member' && membersMaySend) || (status === 'restricted' && member.value?.can_send_messages === true);
+    return { mayPost, status };
+  }
+
   return {
     network: 'telegram',
     rules: TELEGRAM_RULES,
@@ -144,49 +219,35 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
     async connect(input, ctx) {
       const token = input.password.trim();
       if (!TOKEN.test(token)) throw new ConnectRefused('bot_token_refused', 'not the shape of a bot token');
-      const typed = input.handle.trim().replace(/^https:\/\/t\.me\//i, '').replace(/^@/, '');
-      if (!USERNAME.test(typed) && !CHAT_ID.test(typed)) throw new ConnectRefused('chat_shape', 'not a username or a chat id');
-      const chatRef = CHAT_ID.test(typed) ? typed : `@${typed}`;
+      // The same reader as the web app's form. An invite link names no chat a bot can find.
+      const typed = readChat(input.handle);
+      if (!typed.ok) throw new ConnectRefused('chat_shape', `not a username or a chat id (${typed.problem})`);
       try {
-        const me = await result<{ id?: unknown; is_bot?: unknown }>(ctx, token, 'getMe', {});
+        const me = await result<{ id?: unknown; is_bot?: unknown; first_name?: unknown }>(ctx, token, 'getMe', {});
         if (me.answer.status === 401 || me.answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(me.answer));
-        if (me.answer.status === 429) throw new ConnectRefused('limited', detail(me.answer));
+        if (me.answer.status === 429) throw limited(me.answer);
         if (!me.value || typeof me.value.id !== 'number' || me.value.is_bot !== true) throw new ConnectRefused('network_unreachable', detail(me.answer));
         const botId = me.value.id;
+        const botName = typeof me.value.first_name === 'string' ? Array.from(me.value.first_name.trim()).slice(0, 100).join('') : '';
 
-        const chat = await result<{ id?: unknown; type?: unknown; title?: unknown; username?: unknown; permissions?: { can_send_messages?: unknown } }>(ctx, token, 'getChat', { chat_id: chatRef });
-        if (chat.answer.status === 429) throw new ConnectRefused('limited', detail(chat.answer));
-        // The token stopped working between the two calls (replaced in BotFather): said as the token, not the chat.
-        if (chat.answer.status === 401 || chat.answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(chat.answer));
-        if (chat.answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(chat.answer));
-        if (!chat.value || typeof chat.value.id !== 'number') throw new ConnectRefused('chat_not_found', detail(chat.answer));
-        const type = String(chat.value.type);
-        if (type !== 'channel' && type !== 'supergroup' && type !== 'group') throw new ConnectRefused('chat_not_found', `a ${type} chat`);
+        const { chat, movedFrom } = await chatFor(ctx, token, typed.chat);
+        const type = chat.type;
+        const access = await accessIn(ctx, token, chat, botId);
+        if (!access.mayPost) throw new ConnectRefused('bot_cannot_post', `the bot is ${access.status || 'not a member'}`);
 
-        const member = await result<{ status?: unknown; can_post_messages?: unknown; can_send_messages?: unknown }>(ctx, token, 'getChatMember', { chat_id: chat.value.id, user_id: botId });
-        if (member.answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(member.answer));
-        if (member.answer.status === 429) throw new ConnectRefused('limited', detail(member.answer));
-        if (member.answer.status === 401 || member.answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(member.answer));
-        const status = String(member.value?.status ?? '');
-        // In a group, a plain member may send only where the group lets its members send (its `permissions`).
-        const membersMaySend = chat.value.permissions?.can_send_messages !== false;
-        const mayPost =
-          type === 'channel'
-            ? status === 'administrator' && member.value?.can_post_messages === true
-            : status === 'administrator' || status === 'creator' || (status === 'member' && membersMaySend) || (status === 'restricted' && member.value?.can_send_messages === true);
-        if (!mayPost) throw new ConnectRefused('bot_cannot_post', `the bot is ${status || 'not a member'}`);
-
-        const username = typeof chat.value.username === 'string' && USERNAME.test(chat.value.username) ? chat.value.username : '';
-        const title = typeof chat.value.title === 'string' ? Array.from(chat.value.title.trim()).slice(0, 100).join('') : '';
+        const username = typeof chat.username === 'string' && USERNAME.test(chat.username) ? chat.username : '';
+        const title = typeof chat.title === 'string' ? Array.from(chat.title.trim()).slice(0, 100).join('') : '';
         const account: NetworkAccount = {
-          networkAccountId: String(chat.value.id),
+          networkAccountId: String(chat.id),
           // A public chat by its @name, kept without the @ as every network's handle is; a private one has no @name
           // and is named by its title, as LinkedIn's accounts are by their name.
           handle: username,
-          name: title || String(chat.value.id),
+          name: title || String(chat.id),
           serverUrl: config.apiUrl,
+          // In a group the bot is the sender; in a channel, the channel is.
+          senderName: type === 'channel' ? null : botName || null,
         };
-        return { account, secrets: { botToken: token }, signInEndsAt: null };
+        return { account, secrets: { botToken: token }, signInEndsAt: null, ...(movedFrom ? { movedFrom } : {}) };
       } catch (error) {
         if (error instanceof HttpFailure) throw new ConnectRefused('network_unreachable', error.message);
         throw error;
@@ -195,9 +256,10 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
 
     /**
      * The channels and groups the bot was made a member or admin of lately, newest first, read from up to 100 of its
-     * pending updates (kept 24 hours) without an offset, so none is marked as read. Not documented, to confirm in the
-     * live check: that Telegram answers the oldest 100 (so a bot with many pending updates, in a busy group, may not
-     * list a chat it joined later), and that another app long-polling the same bot has its read cut short. Either way
+     * pending updates (kept 24 hours) without an offset, so none is marked as read. Telegram answers the oldest first
+     * ("updates starting with the earliest unconfirmed update are returned"), so a bot with many pending updates, in a
+     * busy group, may not list a chat it joined later. Not documented, to confirm in the live check: that another app
+     * long-polling the same bot has its read cut short. Either way
      * the screen offers typing the @name, and asks for a bot made only for Builtiz. Updates of any other kind are read
      * and dropped, never kept.
      */
@@ -215,7 +277,7 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
       if (answer.status === 401 || answer.status === 404) throw new ConnectRefused('bot_token_refused', detail(answer));
       // 409: a webhook is set, so getUpdates is refused ("mutually exclusive").
       if (answer.status === 409) throw new ConnectRefused('bot_in_use', detail(answer));
-      if (answer.status === 429) throw new ConnectRefused('limited', detail(answer));
+      if (answer.status === 429) throw limited(answer);
       const body = read(answer);
       if (answer.status !== 200 || body.ok !== true || !Array.isArray(body.result)) throw new ConnectRefused('network_unreachable', detail(answer));
       const chats = new Map<string, FoundChat | null>();
@@ -238,6 +300,27 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
         chats.set(id, { id, title: title || id, username, kind: type === 'channel' ? 'channel' : 'group' });
       }
       return [...chats.values()].filter((chat): chat is FoundChat => chat !== null).reverse();
+    },
+
+    /**
+     * After a send answered that the group became a supergroup: whether the bot may post under the new id. Reads the
+     * chat and the bot's place in it, as connect does; posts nothing. A refusal is a "no"; anything Telegram could
+     * not answer throws, so the post is tried again later.
+     */
+    async canPostIn(ctx, networkAccountId) {
+      const token = ctx.secrets.botToken ?? '';
+      // A bot's id is the number its token starts with.
+      const botId = Number(token.split(':')[0]);
+      if (!TOKEN.test(token) || !Number.isSafeInteger(botId)) return false;
+      try {
+        const { chat, movedFrom } = await chatFor(ctx, token, networkAccountId);
+        // Moved again on the way: the next send says so, and is followed then.
+        if (movedFrom) return false;
+        return (await accessIn(ctx, token, chat, botId)).mayPost;
+      } catch (error) {
+        if (error instanceof ConnectRefused && (error.problem === 'chat_not_found' || error.problem === 'bot_token_refused')) return false;
+        throw new Error(`the moved chat could not be checked: ${hide(error instanceof Error ? error.message : String(error))}`);
+      }
     },
 
     // A bot token never ends on its own.

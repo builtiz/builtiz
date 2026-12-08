@@ -33,6 +33,9 @@
       ],
       "@builtiz/connectors/rules": [
         "../../packages/connectors/src/rules.ts"
+      ],
+      "@builtiz/connectors/telegram-chat": [
+        "../../packages/connectors/src/telegram/chat.ts"
       ]
     }
   },

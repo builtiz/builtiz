@@ -15,6 +15,10 @@
       "types": "./dist/rules.d.ts",
       "default": "./dist/rules.js"
     },
+    "./telegram-chat": {
+      "types": "./dist/telegram/chat.d.ts",
+      "default": "./dist/telegram/chat.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"

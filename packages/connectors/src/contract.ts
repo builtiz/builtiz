@@ -88,6 +88,8 @@ export class ConnectRefused extends Error {
     readonly problem: ConnectProblem,
     /** For the log and support. Never holds a password or a pass. */
     detail: string,
+    /** `limited`: how many seconds the network asked Builtiz to wait, when it said. */
+    readonly retryAfterSeconds?: number,
   ) {
     super(detail);
     this.name = 'ConnectRefused';
@@ -135,8 +137,12 @@ export type Outcome =
   | { kind: 'not_sent'; detail: string }
   /** A definite refusal: it will not work unchanged. */
   | { kind: 'rejected'; problem: Problem; detail: string }
-  /** The sign-in was refused before anything was written. `expired`: a refresh may help. */
-  | { kind: 'auth'; expired: boolean; problem: Extract<Problem, 'needs_reconnecting' | 'account_cannot_post'>; detail: string }
+  /**
+   * The sign-in was refused before anything was written. `expired`: a refresh may help. `movedTo`: the network says
+   * the account now has a new id (a Telegram group that became a supergroup); the engine follows it once with
+   * `canPostIn`, and asks the person to reconnect only if the account cannot post there.
+   */
+  | { kind: 'auth'; expired: boolean; problem: Extract<Problem, 'needs_reconnecting' | 'account_cannot_post'>; detail: string; movedTo?: string }
   /** The network refused before writing and said when to come back. */
   | { kind: 'limited'; retryAt: Date; detail: string }
   /** The request may have reached the network: never send again without a check. */
@@ -220,6 +226,11 @@ export interface NetworkAccount {
   serverUrl: string;
   /** The address of the picture the person shows on the network, when they have one. */
   avatarUrl?: string | null;
+  /**
+   * The name its posts show as sent by, when it is not the account's own (a Telegram group: the person's bot). Read
+   * at connect. Null or absent: the account's name.
+   */
+  senderName?: string | null;
 }
 
 /**
@@ -373,6 +384,11 @@ export interface Connection {
   possibleSignInEndsAt?: Date;
   /** The account's own text limit, where it differs from its network's (a Mastodon server's, X Premium's). */
   textMax?: number | null;
+  /**
+   * The id the person asked for, when the network had moved it to `account.networkAccountId` (a Telegram group that
+   * became a supergroup). A Builtiz account kept under the old id is the same one: it is moved, never doubled.
+   */
+  movedFrom?: string;
 }
 
 /** What `prepare` built: everything `publish` needs, so the create is one call. */
@@ -433,6 +449,11 @@ export interface Connector {
    * hours). `secret` is what the person pasted (the bot's token); nothing is kept. Throws `ConnectRefused`.
    */
   findChats?(secret: string, ctx: BaseContext): Promise<FoundChat[]>;
+  /**
+   * Whether the account's sign-in may post in `networkAccountId`, the new id a send answered as `movedTo`. Reads only,
+   * never posts. Throws when the network could not be asked.
+   */
+  canPostIn?(ctx: CallContext, networkAccountId: string): Promise<boolean>;
   /** True when the sign-in should be renewed before it is used at `now`. */
   needsRefresh(secrets: Secrets, now: Date): boolean;
   /**

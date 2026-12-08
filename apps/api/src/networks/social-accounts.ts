@@ -18,6 +18,7 @@ import {
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { isUniqueBreak } from '../unique-break.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
 import type { TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
@@ -59,6 +60,7 @@ export const asNetworkAccount = (row: SocialAccountRow): NetworkAccount => ({
   name: row.name,
   serverUrl: row.serverUrl,
   avatarUrl: row.avatarUrl,
+  senderName: row.senderName,
 });
 
 export type ConnectResult =
@@ -71,7 +73,7 @@ export type ConnectResult =
       /** Posts still on hold, because their time passed while the account could not post. */
       stillOnHold: number;
     }
-  | { kind: 'refused'; problem: ConnectRefused['problem'] }
+  | { kind: 'refused'; problem: ConnectRefused['problem']; retryAfterSeconds?: number | undefined }
   | { kind: 'turned_off' };
 
 /**
@@ -96,7 +98,7 @@ export async function connect(
   } catch (error) {
     if (error instanceof ConnectRefused) {
       console.log(`[social-accounts] connect refused: ${error.problem} (${error.message})`);
-      return { kind: 'refused', problem: error.problem };
+      return { kind: 'refused', problem: error.problem, retryAfterSeconds: error.retryAfterSeconds };
     }
     throw error;
   }
@@ -166,8 +168,38 @@ export async function saveConnection(
   const [before] = await db
     .select({ id: socialAccounts.id })
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, account.networkAccountId)));
-  const result = await inTransaction(db, async ({ db: tx, executor }) => {
+    .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...(connection.movedFrom ? [connection.movedFrom] : [])])));
+  const write = () => inTransaction(db, async ({ db: tx, executor }) => {
+    // The network moved the account to a new id: the account kept here under the old one is moved with it, under its
+    // row lock, so it keeps its posts and is never doubled.
+    if (connection.movedFrom) {
+      const [old] = await tx
+        .select({ id: socialAccounts.id })
+        .from(socialAccounts)
+        .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, connection.movedFrom)))
+        .for('update');
+      const [taken] = await tx
+        .select({ id: socialAccounts.id })
+        .from(socialAccounts)
+        .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), eq(socialAccounts.networkAccountId, account.networkAccountId)))
+        .for('update');
+      if (old && !taken) await tx.update(socialAccounts).set({ networkAccountId: account.networkAccountId }).where(eq(socialAccounts.id, old.id));
+      if (old && taken) {
+        // The new id is already another account here (connected on its own): the two are one. The old one's posts that
+        // are not settled move to it (a draft already going there keeps its own post): waiting, being sent, or
+        // checking. The old one is disconnected, so a reconnect of either ends with one connected account and no post
+        // left on the other. A send in flight records its outcome on the post wherever it now is; one that finds the
+        // chat moved answers not_sent (the old account is no longer connected), and goes again from the new one.
+        await holdScheduled(tx, old.id, 'needs_reconnecting');
+        await tx.execute(sql`
+          update posts set social_account_id = ${taken.id}
+          where posts.social_account_id = ${old.id}
+            and (posts.status in ('publishing', 'unconfirmed') or (posts.status = 'on_hold' and posts.problem is distinct from 'needs_plan'))
+            and not exists (select 1 from posts other where other.draft_id = posts.draft_id and other.social_account_id = ${taken.id} and other.status <> 'canceled')`);
+        await tx.update(socialAccounts).set({ status: 'disconnected', problem: null, disconnectedAt: sql`now()` }).where(eq(socialAccounts.id, old.id));
+        await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, old.id));
+      }
+    }
     // The plan's social accounts on this network (billing on): counted under the plan lock, so two connects at once
     // cannot both take the last one. A reconnect of an account still here is not a new one, and is never refused.
     const refusal = await planRefusesConnect(tx, networks, accountId, network, account.networkAccountId);
@@ -176,6 +208,7 @@ export async function saveConnection(
       handle: account.handle,
       name: account.name,
       avatarUrl: account.avatarUrl ?? null,
+      senderName: account.senderName ?? null,
       serverUrl: account.serverUrl,
       status: 'connected' as const,
       problem: null,
@@ -234,6 +267,14 @@ export async function saveConnection(
     const nextAt = again.map((post) => post.publishAt).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
     return { kind: 'connected' as const, row, scheduledAgain: again.length, nextAt, stillOnHold: held?.total ?? 0 };
   });
+  let result: Awaited<ReturnType<typeof write>>;
+  try {
+    result = await write();
+  } catch (error) {
+    // A move raced a connect of the new id, which took it first: written again, now as the case where both are here.
+    if (!connection.movedFrom || !isUniqueBreak(error, 'social_accounts_account_network_idx')) throw error;
+    result = await write();
+  }
   if (result.kind === 'refused') {
     // Nothing was saved: the sign-in the network gave is ended there, so Builtiz keeps none nobody can use.
     await networks.connectors[network].signOut(account, secrets, networks.base).catch((error: unknown) => console.log(`[social-accounts] ${network} sign-in of a refused connect not ended: ${error instanceof Error ? error.name : 'error'}`));

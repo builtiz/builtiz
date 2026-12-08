@@ -1,9 +1,10 @@
 import { PassExpired, SignInEnded, type AppContext, type CallContext, type Connector, type Outcome, type Prepared, type Secrets } from '@builtiz/connectors';
-import { heldNetworks, posts, publishAttempts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
+import { heldNetworks, inTransaction, posts, publishAttempts, socialAccounts, type Database, type Post, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { SendError } from '../http-client.js';
 import type { NetworkAdapter } from '../publisher.js';
 import { contextFor } from './server-apps.js';
+import { isUniqueBreak } from '../unique-break.js';
 import { asNetworkAccount, freshSecrets, markNeedsReconnecting, readForPosting, readStoredSecrets, UNREADABLE, type Networks } from './social-accounts.js';
 
 /** What `prepare` hands to `publish` for one post. */
@@ -85,6 +86,29 @@ async function holdQuietly(db: Database, networks: Networks, network: SocialAcco
 }
 
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Moves a social account to the new id its network answered for it (a Telegram group that became a supergroup), once
+ * the network says it may post there. In one transaction, under the account's row lock, and only while the row still
+ * has the id the send used: a reconnect or another send that moved it first wins. Answers whether the post may go
+ * again: true when the account is now at the new id, false when another account here already has that id.
+ */
+export async function moveSocialAccount(db: Database, account: Pick<SocialAccountRow, 'id' | 'networkAccountId'>, to: string): Promise<boolean> {
+  return inTransaction(db, async ({ db: tx }) => {
+    const [row] = await tx.select().from(socialAccounts).where(eq(socialAccounts.id, account.id)).for('update');
+    if (!row) return false;
+    if (row.networkAccountId === to) return true;
+    // Changed meanwhile to something else (reconnected elsewhere): the next try reads it as it is now.
+    if (row.networkAccountId !== account.networkAccountId) return true;
+    const [taken] = await tx
+      .select({ id: socialAccounts.id })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.accountId, row.accountId), eq(socialAccounts.network, row.network), eq(socialAccounts.networkAccountId, to)));
+    if (taken) return false;
+    await tx.update(socialAccounts).set({ networkAccountId: to }).where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.networkAccountId, account.networkAccountId)));
+    return true;
+  });
+}
 
 /**
  * Hands each post to its network. A post with a social account goes through
@@ -353,6 +377,28 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         return { externalId: outcome.externalId, url: outcome.url };
       }
       if (outcome.kind === 'held_by_builtiz') await holdQuietly(db, networks, ready.account.network, outcome.retryAt, outcome.detail);
+      if (outcome.kind === 'auth' && outcome.movedTo !== undefined && ready.connector.canPostIn) {
+        // The account moved to a new id at the network (a group that became a supergroup), before anything was
+        // written. Followed once, only where the sign-in may post: the post goes again at its next try, to the new id.
+        let mayPost: boolean;
+        try {
+          mayPost = await ready.connector.canPostIn({ ...ctx, secrets: used }, outcome.movedTo);
+        } catch (error) {
+          throw new SendError('not_sent', `the account moved at the network and could not be checked there: ${text(error)}`);
+        }
+        let moved = false;
+        try {
+          moved = mayPost && (await moveSocialAccount(db, ready.account, outcome.movedTo));
+        } catch (error) {
+          // A connect of the new id took it first: nothing was posted, and the next try finds it taken.
+          if (!isUniqueBreak(error, 'social_accounts_account_network_idx')) throw new SendError('not_sent', `the account could not be moved: ${text(error)}`);
+          throw new SendError('not_sent', 'the new id was connected meanwhile');
+        }
+        if (moved) {
+          console.log(`[publish] ${post.id}: social account ${ready.account.id} moved to its new id at the network`);
+          throw new SendError('not_sent', 'the account moved to a new id at the network; the post goes again there');
+        }
+      }
       if (outcome.kind === 'auth') {
         // Only while the refused sign-in is still the stored one. If the person reconnected meanwhile, nothing
         // is marked and the post is tried again with the new sign-in: the refusal came before any write.

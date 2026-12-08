@@ -76,7 +76,7 @@ describe('which networks are offered', () => {
   it('never offers a network that is not built, whatever the environment holds', () => {
     // Every network's app values set: each built network is offered, and none that is not built. Named by no
     // network, so a network's own pull request never edits this test.
-    const built = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_POSTING_CLIENT_ID: 'id', LINKEDIN_POSTING_CLIENT_SECRET: 'secret', X_POSTING_CLIENT_ID: 'id', X_POSTING_CLIENT_SECRET: 'secret', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret' });
+    const built = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, LINKEDIN_POSTING_CLIENT_ID: 'id', LINKEDIN_POSTING_CLIENT_SECRET: 'secret', X_POSTING_CLIENT_ID: 'id', X_POSTING_CLIENT_SECRET: 'secret', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret', TELEGRAM_OFFERED: 'on' });
     expect(built.offered).toEqual(NETWORKS.filter((network) => !built.connectors[network].notBuilt));
     for (const network of built.offered) expect(built.connectors[network].notBuilt, network).toBeUndefined();
     const stubbed = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
@@ -85,7 +85,7 @@ describe('which networks are offered', () => {
   });
 
   it('offers the made-up address network in Mastodon\'s place only for a local demo, and never in production', () => {
-    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector).offered).toEqual(['bluesky', 'mastodon', 'telegram']);
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector).offered).toEqual(['bluesky', 'mastodon']);
     expect(() => createNetworks({ ADDRESS_NETWORK_DEMO_URL: stand.url, NODE_ENV: 'production' })).toThrow(/tests and local demos/);
     expect(() => createNetworks({ X_DEV_URL: 'https://example.com' })).toThrow(/on this machine/);
   });
