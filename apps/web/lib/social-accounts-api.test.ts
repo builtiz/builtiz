@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, connectTelegram, disconnectSocialAccount, findTelegramChats, listSocialAccounts, moveTestNetworkPosts, refusalOf, SocialAccountsProblem, undoTestNetworkPostsMove } from './social-accounts-api';
 
 const ID = '11111111-2222-4333-8444-555555555555';
-const account = { id: ID, network: 'bluesky', handle: 'demo.bsky.social', name: 'Demo', avatarUrl: null, state: 'connected', problem: null, signInEndsAt: null, textMax: null,
+const account = { id: ID, network: 'bluesky', networkAccountId: 'did:plc:demo', handle: 'demo.bsky.social', name: 'Demo', senderName: null, avatarUrl: null, state: 'connected', problem: null, signInEndsAt: null, textMax: null,
   connectedAt: '2026-11-20T10:00:00Z', onHold: 0 };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 

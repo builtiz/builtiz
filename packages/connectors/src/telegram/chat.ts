@@ -1,0 +1,49 @@
+/**
+ * How Builtiz reads what a person types for Telegram: a bot token, and a channel or group. One copy for the API (the
+ * connector) and the web app's form (`@builtiz/connectors/telegram-chat`), so both read a chat the same way. Plain
+ * code with no Node imports: it runs in the browser too.
+ */
+
+/** A bot token as BotFather makes them: the bot's number, a colon, then letters. */
+export const BOT_TOKEN = /^\d{3,15}:[A-Za-z0-9_-]{30,64}$/;
+/** A public channel's or group's @name, as Telegram allows them. */
+export const USERNAME = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
+/** A chat's id, as a person may type it. */
+export const CHAT_ID = /^-?\d{1,20}$/;
+/**
+ * The id of a channel or a supergroup: -100 and then the chat's own number, which has 10 digits or more today. A
+ * small group's id is negative too, and can start with -100 (-1001234567), so the prefix alone does not tell them apart.
+ */
+const CHANNEL_OR_SUPERGROUP_ID = /^-100\d{10,}$/;
+/** A t.me address, with or without https:// and www., and a slash at the end. */
+const T_ME = /^(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.me\/(.+?)\/?$/i;
+
+export function looksLikeBotToken(typed: string): boolean {
+  return BOT_TOKEN.test(typed.trim());
+}
+
+/** True for the id of a channel or supergroup, whose posts have an address on t.me. */
+export function isChannelOrSupergroupId(id: string): boolean {
+  return CHANNEL_OR_SUPERGROUP_ID.test(id);
+}
+
+/** Why a typed chat cannot be read: nothing typed, an invite link (it names no chat a bot can find), or another shape. */
+export type ChatShapeProblem = 'no_chat' | 'invite_link' | 'chat_shape';
+
+/**
+ * A typed channel or group as the Bot API reads it: `@name`, `name`, a t.me address (with or without https://, a
+ * slash at the end, or a post's address, which names its chat first) or a chat's id.
+ */
+export function readChat(typed: string): { ok: true; chat: string } | { ok: false; problem: ChatShapeProblem } {
+  let value = typed.trim();
+  if (value === '') return { ok: false, problem: 'no_chat' };
+  const link = T_ME.exec(value);
+  if (link) {
+    value = link[1]!;
+    if (value.startsWith('+') || /^joinchat\//i.test(value)) return { ok: false, problem: 'invite_link' };
+    value = value.split('/')[0]!;
+  }
+  if (CHAT_ID.test(value)) return { ok: true, chat: value };
+  const name = value.replace(/^@/, '');
+  return USERNAME.test(name) ? { ok: true, chat: `@${name}` } : { ok: false, problem: 'chat_shape' };
+}

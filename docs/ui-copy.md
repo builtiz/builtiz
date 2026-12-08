@@ -113,7 +113,7 @@ Every message about a post uses one of these, word for word:
 | API key | The API keys page, the activity log, the key's security emails, the API docs | "An API key lets your own scripts use Builtiz. Keep it secret, like a password." |
 | What a key can do | Creating an API key | "Can read" and "Can read and create drafts", never "scope" |
 | MCP, server address | The AI assistants page and its setup steps | "Builtiz works with AI assistants that support MCP, a standard way for AI apps to connect to other apps. Paste this address into your assistant." |
-| Telegram channel, group, bot, bot token, admin, BotFather | The Telegram connect form and its refusals (files named `telegram-*`, read with the key `telegram.connect`), and the network and legal pages, which quote each network's own words. Decided 8 Dec 2026 (Chintan, "Allow, scoped") | "A bot token is the key BotFather gives your bot. Builtiz keeps it locked and uses it only to post." "Channel" and "group" are Telegram's own words for where the bot posts; the account in Builtiz is still a "Telegram account" |
+| Telegram channel, group, bot, bot token, admin, BotFather | The Telegram connect form and its refusals only (`components/telegram-dialog.tsx`, `lib/telegram-connect.ts` and the API's `TELEGRAM_REFUSALS`, read with the key `telegram.connect`; any other file is read as usual, emails too), and the network and legal pages, which quote each network's own words. Decided 8 Dec 2026 ("Allow, scoped") | "A bot token is the key BotFather gives your bot. Builtiz keeps it locked and uses it only to post." "Channel" and "group" are Telegram's own words for where the bot posts; the account in Builtiz is still a "Telegram account" |
 | Bluesky app password | The Bluesky connect form | "An app password is a separate password you make in Bluesky, under "App passwords" in its settings. Never enter your main Bluesky password here." |
 | X developer app, X's own labels | The page for using your own X developer app | Numbered steps that quote X's labels |
 | Webhook, server, SMTP, setting names | The self-host guide and self-host pages | Written for the person running the server, still in plain sentences |
@@ -404,6 +404,10 @@ provider* | name it: X, LinkedIn
 platform* | network
 integration* | social account
 channel* | X account, social account | telegram., site.legal., site.networks.
+bot | Telegram account | telegram., site.legal., site.networks.
+bots | Telegram accounts | telegram., site.legal., site.networks.
+BotFather | never shown | telegram., site.legal., site.networks.
+admin* | never shown | telegram., site.legal., site.networks., site.assistants.
 callback* | X's own label | settings.ownXApp.
 tier | X Premium
 facet* | link preview

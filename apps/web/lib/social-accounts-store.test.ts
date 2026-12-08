@@ -18,8 +18,10 @@ const { postsSeen } = await import('./posts-seen');
 const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   id: 'sa-1',
   network: 'bluesky',
+  networkAccountId: 'network-id-1',
   handle: 'demo.bsky.social',
   name: 'Demo',
+  senderName: null,
   avatarUrl: null,
   state: 'connected',
   problem: null,

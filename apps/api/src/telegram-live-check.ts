@@ -20,8 +20,9 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  * sent, looks for it among the bot's own updates (does a bot see its own posts? that decides whether a lost reply can
  * ever be settled by its words), then deletes it and deletes it again to record that answer. --length also posts two
  * long posts, 4,096 UTF-16 units of emoji and 4,096 characters with emoji, and deletes both: how Telegram counts.
- * --keep-seconds 60 waits a minute before deleting. SOCIAL_ACCOUNT_ID picks the account when more than one Telegram
- * account is connected. With TELEGRAM_DEV_URL set it runs against the stand-in instead.
+ * --keep-seconds 60 waits a minute before deleting. SOCIAL_ACCOUNT_ID names the Telegram account to use, always: the
+ * check never picks one by itself, so it cannot post in a chat nobody chose. With TELEGRAM_DEV_URL set it runs against
+ * the stand-in instead.
  */
 const args = process.argv.slice(2);
 const posting = args.includes('--post');
@@ -31,6 +32,10 @@ const keepSeconds = keepAt >= 0 ? Math.min(Math.max(Number(args[keepAt + 1]) || 
 const { DATABASE_URL: databaseUrl, TOKEN_KEYS: tokenKeys, TELEGRAM_DEV_URL: devUrl, SOCIAL_ACCOUNT_ID: chosen } = process.env;
 if (!databaseUrl || !tokenKeys) {
   console.log('Set DATABASE_URL and TOKEN_KEYS: the same values as the API. Nothing was posted.');
+  process.exit(2);
+}
+if (!chosen) {
+  console.log('Set SOCIAL_ACCOUNT_ID to the Telegram account to check (its id in Builtiz). Nothing was posted.');
   process.exit(2);
 }
 if (devUrl && (process.env.NODE_ENV === 'production' || !onThisMachine(devUrl))) {
@@ -70,9 +75,9 @@ try {
   const rows = await db
     .select()
     .from(socialAccounts)
-    .where(and(eq(socialAccounts.network, 'telegram'), eq(socialAccounts.status, 'connected'), ...(chosen ? [eq(socialAccounts.id, chosen)] : [])));
+    .where(and(eq(socialAccounts.network, 'telegram'), eq(socialAccounts.status, 'connected'), eq(socialAccounts.id, chosen)));
   if (rows.length !== 1) {
-    console.log(rows.length === 0 ? 'No connected Telegram account was found. Connect one in Builtiz first. Nothing was posted.' : `${rows.length} Telegram accounts are connected. Set SOCIAL_ACCOUNT_ID to one of: ${rows.map((r) => `${r.id} (${r.handle})`).join(', ')}. Nothing was posted.`);
+    console.log('No connected Telegram account has that SOCIAL_ACCOUNT_ID. Connect one in Builtiz first, or check the id. Nothing was posted.');
     process.exit(2);
   }
   const row = rows[0]!;
@@ -151,15 +156,35 @@ try {
 
   if (lengths) {
     // 2,048 emoji: 4,096 UTF-16 units, 2,048 characters. Then 4,096 characters of which some are emoji: over 4,096 units.
+    const whileLong = () => {
+      console.log('\nStopped while posting a long post. Look at the chat and delete any long post of rockets if it is there.');
+      process.exit(130);
+    };
+    process.once('SIGINT', whileLong);
     for (const [name, long] of [
       ['4,096 UTF-16 units (2,048 emoji)', '🚀'.repeat(2048)],
       ['4,096 characters with emoji (4,196 UTF-16 units)', `${'🚀'.repeat(100)}${'a'.repeat(3996)}`],
     ] as const) {
-      const sent = await call('sendMessage', { chat_id: row.networkAccountId, text: long });
-      info(`a post of ${name}`, sent.status === 200 ? 'accepted' : words(sent));
+      // As --post does: a send with no clear answer may have posted, so the person is told to look, and it fails.
+      let sent: HttpAnswer;
+      try {
+        sent = await call('sendMessage', { chat_id: row.networkAccountId, text: long });
+      } catch (error) {
+        step(`a post of ${name}`, false, `no answer: ${error instanceof Error ? error.message : 'unknown'}. Look at the chat and delete it if it is there`);
+        continue;
+      }
       const id = read(sent).result?.message_id;
-      if (typeof id === 'number') await call('deleteMessage', { chat_id: row.networkAccountId, message_id: id });
+      if (sent.status === 200 && read(sent).ok === true && typeof id === 'number') {
+        info(`a post of ${name}`, 'accepted');
+        const gone = await call('deleteMessage', { chat_id: row.networkAccountId, message_id: id }).catch(() => undefined);
+        if (!gone || gone.status !== 200) step(`delete the post of ${name}`, false, `${gone ? words(gone) : 'no answer'}. Delete it by hand`);
+      } else if (sent.status >= 500 || sent.status === 200 || read(sent).ok !== false) {
+        step(`a post of ${name}`, false, `${words(sent)}: unclear. Look at the chat and delete it if it is there`);
+      } else {
+        info(`a post of ${name}`, `refused, nothing posted: ${words(sent)}`);
+      }
     }
+    process.off('SIGINT', whileLong);
   }
 } catch (error) {
   step('the run stopped early', false, error instanceof Error ? error.message : 'unknown');

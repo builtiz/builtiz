@@ -253,7 +253,14 @@ describe('a problem', () => {
     expect(telegramProblemWords('chat_not_found', 'connect', '@my_channel')).toBe("Your bot can't see @my_channel. Add the bot to it as an admin, then try again.");
     expect(telegramProblemWords('chat_not_found', 'connect', '')).toBe("Your bot can't see that channel or group. Add the bot to it as an admin, then try again.");
     expect(telegramProblemWords('bot_cannot_post', 'connect', 'Paperkite team')).toBe('Your bot can\'t post in Paperkite team. Make the bot an admin there, with "Post messages" on.');
-    expect(telegramProblemWords('limited', 'connect')).toBe('Telegram asked Builtiz to wait. Nothing was connected. Try again in 1 minute.');
+    expect(telegramProblemWords('limited', 'connect')).toBe('Telegram asked Builtiz to wait. Nothing was connected. Try again in 5 minutes.');
+    // The wait Telegram named travels to the sentence: whole minutes, at least 1, and hours from 2 hours on.
+    expect(telegramProblemWords('limited', 'connect', '', 'connect', 140)).toBe('Telegram asked Builtiz to wait. Nothing was connected. Try again in 3 minutes.');
+    expect(telegramProblemWords('limited', 'find', '', 'connect', 5)).toBe('Telegram asked Builtiz to wait. Try again in 1 minute.');
+    expect(telegramProblemWords('limited', 'find', '', 'connect', 3 * 3600 + 1)).toBe('Telegram asked Builtiz to wait. Try again in 4 hours.');
+    // Past 48 hours, in days: never "Try again in 300 hours".
+    expect(telegramProblemWords('limited', 'find', '', 'connect', 48 * 3600)).toBe('Telegram asked Builtiz to wait. Try again in 48 hours.');
+    expect(telegramProblemWords('limited', 'find', '', 'connect', 300 * 3600)).toBe('Telegram asked Builtiz to wait. Try again in about 13 days.');
     expect(telegramProblemWords('not_known', 'connect')).toBe('Builtiz could not tell if it connected. Check the list, then try again.');
     // Find changes nothing, so it never says "Nothing was connected" or "Check the list".
     expect(telegramProblemWords('not_known', 'find')).toBe("Builtiz couldn't list your channels right now. Try again in 1 minute.");
@@ -287,36 +294,23 @@ describe('a problem', () => {
 });
 
 describe('after a connect that got no answer', () => {
-  it('matches the row by account on a reconnect, by @name when public, else by title', () => {
+  it('matches the row by account on a reconnect, by chat id where the form knows it, else by @name; never by title', () => {
     const rows = [
-      { id: 'a', network: 'telegram' as const, handle: 'My_Channel', name: 'My channel' },
-      { id: 'b', network: 'telegram' as const, handle: '', name: 'Paperkite team' },
-      { id: 'c', network: 'bluesky' as const, handle: 'my_channel', name: '' },
+      { id: 'a', network: 'telegram' as const, networkAccountId: '-1001111111111', handle: 'My_Channel' },
+      { id: 'b', network: 'telegram' as const, networkAccountId: '-1002222222222', handle: '' },
+      // Another private chat with the same title as b: only the id tells them apart.
+      { id: 'd', network: 'telegram' as const, networkAccountId: '-1003333333333', handle: '' },
+      { id: 'c', network: 'bluesky' as const, networkAccountId: '-1002222222222', handle: 'my_channel' },
     ];
-    expect(rows.filter(isThisChat({ reconnectId: 'b', chat: null, title: null })).map((row) => row.id)).toEqual(['b']);
-    expect(
-      rows
-        .filter(
-          isThisChat({
-            reconnectId: null,
-            chat: '@my_channel',
-            title: 'My channel',
-          }),
-        )
-        .map((row) => row.id),
-    ).toEqual(['a']);
-    expect(
-      rows
-        .filter(
-          isThisChat({
-            reconnectId: null,
-            chat: '-1002',
-            title: 'Paperkite team',
-          }),
-        )
-        .map((row) => row.id),
-    ).toEqual(['b']);
-    expect(rows.filter(isThisChat({ reconnectId: null, chat: '-1002', title: null })).map((row) => row.id)).toEqual([]);
+    const match = (sent: Parameters<typeof isThisChat>[0]) => rows.filter(isThisChat(sent)).map((row) => row.id);
+    expect(match({ reconnectId: 'b', chat: null, chatId: null })).toEqual(['b']);
+    expect(match({ reconnectId: null, chat: '@my_channel', chatId: null })).toEqual(['a']);
+    // Chosen from the list: matched by the chat's id, whatever was sent.
+    expect(match({ reconnectId: null, chat: '-1002222222222', chatId: '-1002222222222' })).toEqual(['b']);
+    expect(match({ reconnectId: null, chat: '@my_channel', chatId: '-1001111111111' })).toEqual(['a']);
+    // Typed as an id.
+    expect(match({ reconnectId: null, chat: '-1003333333333', chatId: null })).toEqual(['d']);
+    expect(match({ reconnectId: null, chat: '-1009', chatId: null })).toEqual([]);
   });
 });
 
@@ -325,18 +319,16 @@ describe('a Telegram account, named', () => {
     const { shownName } = await import('./shown-name');
     expect(
       shownName({
-        network: 'telegram',
         handle: 'my_channel',
         name: 'My channel',
       }),
     ).toBe('@my_channel');
     expect(
       shownName({
-        network: 'telegram',
         handle: '',
         name: 'Paperkite team',
       }),
     ).toBe('Paperkite team');
-    expect(shownName({ network: 'bluesky', handle: 'demo.bsky.social' })).toBe('@demo.bsky.social');
+    expect(shownName({ handle: 'demo.bsky.social' })).toBe('@demo.bsky.social');
   });
 });

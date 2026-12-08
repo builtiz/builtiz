@@ -23,9 +23,19 @@ export class SocialAccountsProblem extends Error {
 
 /** A connect that did not work, as one of the cases the form has a sentence for. */
 export class ConnectRefused extends Error {
-  constructor(readonly problem: FormProblem) {
+  constructor(
+    readonly problem: FormProblem,
+    /** `limited`: how many seconds the network asked Builtiz to wait, when it said (`retryAfter` in the answer). */
+    readonly retryAfter?: number,
+  ) {
     super(`Connect was refused: ${problem}.`);
   }
+}
+
+/** The wait a refusal names, in seconds, when the API gave one. */
+export function retryAfterOf(answer: unknown): number | undefined {
+  const value = typeof answer === 'object' && answer !== null ? (answer as { retryAfter?: unknown }).retryAfter : undefined;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 async function send(path: string, init: { method?: 'POST' | 'DELETE'; body?: object } = {}, account: string | null = currentAccount()): Promise<Response> {
@@ -110,7 +120,7 @@ export async function connectTelegram(input: { botToken: string; handle: string 
   }
   if (answerNotKnown(response.status)) throw new ConnectRefused('not_known');
   const answer: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new ConnectRefused(refusalOf(response.status, answer));
+  if (!response.ok) throw new ConnectRefused(refusalOf(response.status, answer), retryAfterOf(answer));
   if (!isConnected(answer)) throw new ConnectRefused('other');
   return answer;
 }
@@ -128,7 +138,7 @@ export async function findTelegramChats(botToken: string, account?: string | nul
   }
   if (answerNotKnown(response.status)) throw new ConnectRefused('not_known');
   const answer: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new ConnectRefused(refusalOf(response.status, answer));
+  if (!response.ok) throw new ConnectRefused(refusalOf(response.status, answer), retryAfterOf(answer));
   if (!isTelegramChats(answer)) throw new ConnectRefused('other');
   return answer.chats;
 }

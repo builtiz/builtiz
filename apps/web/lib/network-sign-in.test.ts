@@ -10,8 +10,10 @@ const days = (n: number) => new Date(NOW + n * 86_400_000).toISOString();
 const linkedin = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   id: ID,
   network: 'linkedin',
+  networkAccountId: 'network-id-1',
   handle: '',
   name: 'Maya Chen',
+  senderName: null,
   avatarUrl: null,
   state: 'connected',
   problem: null,

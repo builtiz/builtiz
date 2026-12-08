@@ -8,11 +8,14 @@ import type { AddressInfo } from 'node:net';
  * `{ ok, result }` or `{ ok: false, error_code, description, parameters? }`. It keeps a ledger of every message it
  * stored, so a test counts what "Telegram" really has. It is never used in production.
  *
- * What it does as Telegram does: `getMe`, `getChat` (by `@username` or id), `getChatMember` (a channel needs an
- * admin with `can_post_messages`), `sendMessage` (1 to 4,096 UTF-16 units, no key, message ids counting up per
- * chat), `deleteMessage`, and `getUpdates` (the `my_chat_member` updates of the chats a bot was added to; read
- * without an offset, nothing is taken away). The words of its errors are the ones libraries quote; Telegram does
- * not document them.
+ * What it does as Telegram does: `getMe`, `getChat` (by `@username` or id; a public chat answers by its @name even
+ * to a bot that is not in it, whose `getChatMember` is then `left`), `getChatMember` (a channel needs an admin with
+ * `can_post_messages`), `sendMessage` (1 to 4,096 UTF-16 units, no key, message ids counting up per chat),
+ * `deleteMessage`, and `getUpdates` (oldest first, at most `limit`, 1 to 100, default 100; an `offset` takes away the
+ * updates before it; `allowed_updates` is kept as the bot's setting until a later call names others, and an empty
+ * list means every kind). A group that became a supergroup (`upgrade`) answers its old id with 400 and
+ * `parameters.migrate_to_chat_id`, for getChat and sendMessage alike. The words of its errors are the ones libraries
+ * quote; Telegram does not document them.
  *
  * Faults, scripted with `next` for the following sendMessage calls: `lost_reply` (stored, then the connection is
  * cut), `error_after` (stored, then 500), `error_unsent` (500, nothing stored), `limited` (429 with `retry_after`),
@@ -61,6 +64,15 @@ export interface TelegramStandIn {
   addMember(bot: TelegramStandInBot, chat: TelegramStandInChat): void;
   /** Takes the bot out of the chat. */
   remove(bot: TelegramStandInBot, chat: TelegramStandInChat): void;
+  /** A message in a chat the bot is in, as an update of another kind (`message`), so a busy group fills the bot's updates. */
+  addMessageUpdate(bot: TelegramStandInBot, chat: TelegramStandInChat, text: string): void;
+  /**
+   * A group becomes a supergroup with a new id: the old id answers 400 with `migrate_to_chat_id`. The bot keeps its
+   * place unless `keepBot` is false. Answers the new supergroup.
+   */
+  upgrade(chat: TelegramStandInChat, options?: { keepBot?: boolean }): TelegramStandInChat;
+  /** The kinds of update the bot last asked for (`allowed_updates`), or undefined when it never said. */
+  allowedUpdates(bot: TelegramStandInBot): string[] | undefined;
   /** The bot's updates go to a webhook elsewhere: getUpdates answers 409, as Telegram does. */
   setWebhook(bot: TelegramStandInBot): void;
   /** BotFather's `/token`: a new token, and the old one stops working; answers the new one. */
@@ -99,7 +111,10 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
   const bots = new Map<string, TelegramStandInBot>();
   const chats = new Map<number, TelegramStandInChat>();
   const admins = new Map<string, { canPost: boolean; member?: boolean }>();
-  const updates = new Map<number, Array<{ update_id: number; my_chat_member: unknown }>>();
+  const updates = new Map<number, Array<{ update_id: number; my_chat_member?: unknown; message?: unknown }>>();
+  const allowed = new Map<number, string[]>();
+  /** Old group id → its supergroup's id. */
+  const migrated = new Map<number, number>();
   const lastId = new Map<number, number>();
   const webhooks = new Set<number>();
   const script: TelegramSendStep[] = [];
@@ -137,6 +152,30 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
     remove(bot, chat) {
       admins.delete(memberKey(bot.id, chat.id));
       memberUpdate(bot, chat, 'left');
+    },
+    addMessageUpdate(bot, chat, text) {
+      nextUpdate += 1;
+      const list = updates.get(bot.id) ?? [];
+      list.push({ update_id: nextUpdate, message: { message_id: nextUpdate, chat: chatJson(chat), date: Math.floor(Date.now() / 1000), text } });
+      updates.set(bot.id, list);
+    },
+    upgrade(chat, opts = {}) {
+      if (chat.type !== 'group') throw new Error('only a group becomes a supergroup');
+      nextChat += 1;
+      const made: TelegramStandInChat = { ...chat, type: 'supergroup', id: Number(`-100${nextChat}`) };
+      chats.delete(chat.id);
+      chats.set(made.id, made);
+      migrated.set(chat.id, made.id);
+      for (const [key, value] of [...admins]) {
+        const [botId, chatId] = key.split('/');
+        if (Number(chatId) !== chat.id) continue;
+        admins.delete(key);
+        if (opts.keepBot !== false) admins.set(memberKey(Number(botId), made.id), value);
+      }
+      return made;
+    },
+    allowedUpdates(bot) {
+      return allowed.get(bot.id);
     },
     setWebhook(bot) {
       webhooks.add(bot.id);
@@ -184,10 +223,35 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
       }
       if (name === 'getUpdates') {
         if (webhooks.has(bot.id)) return fail(response, 409, "Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first");
-        return ok(response, updates.get(bot.id) ?? []);
+        // Kept as the bot's setting, as Telegram keeps it: a call that names none uses the last one named.
+        if (Array.isArray(body.allowed_updates)) allowed.set(bot.id, body.allowed_updates.map(String));
+        const kinds = allowed.get(bot.id) ?? [];
+        // An offset confirms every update before it: they are taken away for good.
+        const offset = Number(body.offset);
+        let list = updates.get(bot.id) ?? [];
+        if (Number.isInteger(offset) && offset > 0) {
+          list = list.filter((update) => update.update_id >= offset);
+          updates.set(bot.id, list);
+        }
+        const limit = body.limit === undefined ? 100 : Math.min(Math.max(Number(body.limit) || 100, 1), 100);
+        const wanted = list.filter((update) => kinds.length === 0 || kinds.some((kind) => kind in update));
+        return ok(response, [...wanted].sort((a, b) => a.update_id - b.update_id).slice(0, limit));
+      }
+      const moved = migrated.get(Number(body.chat_id));
+      if (moved !== undefined && (name === 'getChat' || name === 'sendMessage' || name === 'getChatMember')) {
+        if (name === 'sendMessage') stand.sends += 1;
+        return fail(response, 400, 'Bad Request: group chat was upgraded to a supergroup chat', { migrate_to_chat_id: moved });
       }
       const chat = chatOf(body.chat_id);
       const member = chat ? admins.get(memberKey(bot.id, chat.id)) : undefined;
+      // A public chat answers getChat by its @name to any bot, and getChatMember says the bot has left it.
+      const publicByName = chat !== undefined && chat.username !== null && typeof body.chat_id === 'string' && body.chat_id.startsWith('@');
+      if (chat && !member && publicByName && name === 'getChat') return ok(response, chatFull(chat));
+      if (chat && !member && chat.username !== null && name === 'getChatMember' && Number(body.user_id) === bot.id) return ok(response, { status: 'left', user: { id: bot.id, is_bot: true } });
+      if (chat && !member && chat.username !== null && name === 'sendMessage') {
+        stand.sends += 1;
+        return fail(response, 403, `Forbidden: bot is not a member of the ${chat.type === 'channel' ? 'channel' : 'supergroup'} chat`);
+      }
       if (!chat || !member) return fail(response, 400, 'Bad Request: chat not found');
       if (name === 'getChat') return ok(response, chatFull(chat));
       if (name === 'getChatMember') {

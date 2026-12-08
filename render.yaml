@@ -66,6 +66,8 @@ services:
         sync: false
       - key: THREADS_APP_SECRET
         sync: false
+      - key: TELEGRAM_OFFERED # "on" offers Connect Telegram. Off until its live check passes; connected accounts keep posting
+        sync: false
       # Measurement (docs/measurement-setup.md, steps 2 and 5). Each is off until its value is set in the dashboard.
       - key: SENTRY_DSN # Error reports to Sentry (EU). The same value on the API and the worker
         sync: false
@@ -107,6 +109,8 @@ services:
       - key: THREADS_APP_ID # The same values as on the API
         sync: false
       - key: THREADS_APP_SECRET
+        sync: false
+      - key: TELEGRAM_OFFERED # The same value as on the API
         sync: false
       - key: OWNER_EMAIL # Told once when Builtiz's own account at a network cannot post (X out of credit). Needs the mail settings below
         sync: false

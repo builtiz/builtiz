@@ -124,8 +124,11 @@ const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app
 const SETTINGS_STEP_FILES = /^apps\/web\/lib\/site-assistants\.ts$/;
 const SETTINGS_STEP_LABELS = ['Connectors', 'Add custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)'];
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
-// (decided 8 Dec 2026). Every other rule still applies to them.
-const TELEGRAM_FILES = /(^|\/)telegram-[^/]*\.tsx?$/;
+// (decided 8 Dec 2026, "Allow, scoped"): only these two files, and in the API only the `TELEGRAM_REFUSALS` object.
+// Every other rule still applies to them, and any other file named telegram-* is read like every file.
+const TELEGRAM_FILES = new Set(['apps/web/components/telegram-dialog.tsx', 'apps/web/lib/telegram-connect.ts']);
+const TELEGRAM_REFUSALS_FILE = 'apps/api/src/telegram-connect.controller.ts';
+const TELEGRAM_REFUSALS = 'TELEGRAM_REFUSALS';
 
 const OK_CONTRACTIONS = new Set(["don't", "doesn't", "didn't", "can't", "couldn't", "won't", "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't", "it's", "you're", "we're", "that's", "there's", "let's"]);
 
@@ -223,7 +226,7 @@ if (ts) {
     const src = parse(file, ts.ScriptKind.TSX);
     // The legal pages name the services Builtiz runs on, as a privacy policy must (docs/ui-copy.md, rule 10).
     const jsxPath = relative(root, file).split(sep).join('/');
-    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : TELEGRAM_FILES.test(jsxPath) ? 'telegram.connect' : 'web';
+    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(jsxPath) ? 'telegram.connect' : 'web';
     const visit = (n) => {
       const where = () => `${relative(root, file)}:${lineOf(src, n)}`;
       if (ts.isJsxText(n)) {
@@ -269,15 +272,22 @@ if (ts) {
   }
 
   // 5. Sentences in plain code (see SENTENCE_DIRS). Comments are not read; strings in tests are not either.
-  const isSentence = (t) => /^(\{value\}|[A-Z0-9"“])/.test(t) && /[.?…]["”]?$/.test(t) && words(t).length >= 3 && !/^[A-Z_]+$/.test(t);
+  // A sentence ends with ".", "?" or "…", or with ":" where it leads to what follows (an email's link).
+  const isSentence = (t) => /^(\{value\}|[A-Z0-9"“])/.test(t) && /[.?…:]["”]?$/.test(t) && words(t).length >= 3 && !/^[A-Z_]+$/.test(t);
   for (const file of SENTENCE_DIRS.flatMap((d) => walk(join(root, d), '.ts'))) {
     if (/\.(test|spec)\.ts$/.test(file) || file.endsWith('.d.ts') || !PEOPLE_FILES.test(relative(root, file))) continue;
     const src = parse(file, ts.ScriptKind.TS);
     const libPath = relative(root, file).split(sep).join('/');
-    const key = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.test(libPath) ? 'telegram.connect' : 'web';
+    const fileKey = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
     // The assistants' steps are shown in Settings too, so they are read a second time with Settings' key.
     const alsoKey = SETTINGS_STEP_FILES.test(libPath) ? 'settings.assistants.steps' : null;
-    const visit = (n) => {
+    const visit = (n, inRefusals = false) => {
+      // Telegram's refusals, and only they, say Telegram's words in the API.
+      if (libPath === TELEGRAM_REFUSALS_FILE && ts.isVariableDeclaration(n) && n.name.getText() === TELEGRAM_REFUSALS) {
+        ts.forEachChild(n, (child) => visit(child, true));
+        return;
+      }
+      const key = inRefusals ? 'telegram.connect' : fileKey;
       // An exception's text is checked by step 4 already; an Error's, super's and the console's are for developers.
       if (ts.isNewExpression(n) && /(Exception|Error|Failure|Problem|Refused|Ended)$/.test(n.expression.getText())) return;
       if (ts.isCallExpression(n) && /^(super|console\.\w+)$/.test(n.expression.getText())) return;
@@ -291,7 +301,7 @@ if (ts) {
         const subject = literalText(n.initializer);
         if (subject !== null) checkText(`${relative(root, file)}:${lineOf(src, n)}`, 'email.subject', subject);
       }
-      ts.forEachChild(n, visit);
+      ts.forEachChild(n, (child) => visit(child, inRefusals));
     };
     visit(src);
   }

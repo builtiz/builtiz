@@ -167,9 +167,16 @@ export type SocialAccountState = (typeof SOCIAL_ACCOUNT_STATES)[number];
 export interface SocialAccount {
   id: string;
   network: SocialNetwork;
+  /**
+   * The account's permanent id at the network (a Telegram chat's id), so a connect whose answer was lost can find it.
+   * Absent from an API older than the web app (the two deploy apart).
+   */
+  networkAccountId?: string;
   handle: string;
   /** The name the person shows on the network. May be empty. */
   name: string;
+  /** The name its posts show as sent by, when it is not the account's own (a Telegram group: the person's bot). Null or absent: its name. */
+  senderName?: string | null;
   /** The address of the picture the person shows on the network. Null when they have none. */
   avatarUrl: string | null;
   state: SocialAccountState;
@@ -400,13 +407,28 @@ function hasPlace(value: Record<string, unknown>): boolean {
   );
 }
 
+/**
+ * How long to wait, as a person reads it: whole minutes, at least 1; whole hours from 2 hours on; "about N days" past
+ * 48 hours. One rule for the API's refusals and the web app's sentences. No wait named: 5 minutes, as every network's
+ * "asked Builtiz to wait".
+ */
+export function waitWords(seconds?: number): string {
+  const minutes = seconds === undefined ? 5 : Math.max(1, Math.ceil(seconds / 60));
+  if (minutes < 120) return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+  const hours = Math.ceil(minutes / 60);
+  if (hours <= 48) return `${hours} hours`;
+  return `about ${Math.round(hours / 24)} days`;
+}
+
 export function isSocialAccount(value: unknown): value is SocialAccount {
   return (
     isRecord(value) &&
     isText(value.id) &&
     isOneOf(SOCIAL_NETWORKS, value.network) &&
+    (value.networkAccountId === undefined || isText(value.networkAccountId)) &&
     isText(value.handle) &&
     isText(value.name) &&
+    (value.senderName === undefined || value.senderName === null || isText(value.senderName)) &&
     (value.avatarUrl === null || isText(value.avatarUrl)) &&
     isOneOf(SOCIAL_ACCOUNT_STATES, value.state) &&
     (value.problem === null || value.problem === 'needs_reconnecting' || value.problem === 'account_cannot_post') &&

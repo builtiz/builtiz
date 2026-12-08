@@ -1,6 +1,7 @@
 import { refuseTwoOnOne } from './posts.js';
 import type { SavedChoice } from '@builtiz/contracts';
 import { accounts, inTransaction, SAVED_CHOICES_MAX, savedChoices, socialAccounts, type Database } from '@builtiz/db';
+import { isUniqueBreak } from './unique-break.js';
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 
 /**
@@ -106,10 +107,3 @@ export async function deleteSavedChoice(db: Database, accountId: string, id: str
   return rows.length > 0;
 }
 
-function isUniqueBreak(error: unknown, constraint: string): boolean {
-  for (let current: unknown = error; current && typeof current === 'object'; current = (current as { cause?: unknown }).cause) {
-    const { code, constraint: name } = current as { code?: unknown; constraint?: unknown };
-    if (code === '23505' && name === constraint) return true;
-  }
-  return false;
-}

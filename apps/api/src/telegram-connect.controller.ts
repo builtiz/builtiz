@@ -17,9 +17,6 @@ export const TELEGRAM_REFUSALS: Record<Extract<ConnectProblem, 'bot_token_refuse
   bot_in_use: `Builtiz can't list the chats of this bot, because another app gets its updates. ${NOTHING} Type the channel's @name, or make a new bot for Builtiz.`,
 };
 
-/** What the "needs reconnecting" email asks for Telegram, where there is no sign-in page and no app password. */
-export const TELEGRAM_RECONNECT_STEP = 'Check that your bot is still an admin of your channel or group, then reconnect it in Builtiz with its bot token:';
-
 const refuse = (problem: keyof typeof TELEGRAM_REFUSALS) => new BadRequestException({ message: TELEGRAM_REFUSALS[problem], problem });
 
 /** The bot's token from a Telegram form, or a refusal in Telegram's words. */

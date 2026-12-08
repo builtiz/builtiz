@@ -17,7 +17,7 @@ import { AccountPicture } from '../account-picture';
 export interface PreviewItem {
   key: string;
   network: PostNetwork;
-  account: (Pick<SocialAccount, 'handle' | 'name' | 'avatarUrl'> & { id?: string; textMax?: number | null }) | null;
+  account: (Pick<SocialAccount, 'handle' | 'name' | 'avatarUrl'> & { id?: string; textMax?: number | null; senderName?: string | null }) | null;
   /** The words this network posts (its own, else the shared words; once posted, the words that went). */
   words: string;
 }

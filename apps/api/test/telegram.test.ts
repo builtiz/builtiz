@@ -2,13 +2,23 @@ import { connectors as realConnectors, type Connector } from '@builtiz/connector
 import { startTelegramStandIn, type TelegramStandIn, type TelegramStandInBot, type TelegramStandInChat } from '@builtiz/connectors/testing';
 import { posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
+import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { needsReconnectingEmail } from '../src/networks/reconnect-email.js';
+import { publishPost, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
+
+/** The same person, signed in on another copy of the API (the same database). */
+async function signedInOn(app: TestApp, email: string) {
+  const agent = app.browser();
+  await agent.post('/api/auth/sign-in/email').send({ email, password: TEST_PASSWORD }).expect(200);
+  return agent;
+}
 
 /**
  * Telegram, against a stand-in Bot API (`packages/connectors/src/testing/telegram-stand-in.ts`): the shared suite,
@@ -57,7 +67,7 @@ beforeAll(async () => {
   await forgetEveryone(handle);
   queue = await createQueue(testDatabaseUrl(), { role: 'api' });
   stand = await startTelegramStandIn();
-  api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: stand.url }) });
+  api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: stand.url, TELEGRAM_OFFERED: 'on' }) });
 });
 beforeEach(async () => {
   await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts} cascade`);
@@ -75,12 +85,14 @@ afterAll(async () => {
 const secretPart = (token: string) => token.split(':')[1]!;
 
 describe('the email when a Telegram account needs reconnecting', () => {
-  it('asks for the bot to be an admin again and its token, never an app password or a sign-in page', () => {
+  it("asks for the bot to be an admin again and its key, in Builtiz's words, never an app password or a sign-in page", () => {
     const mail = needsReconnectingEmail({ to: 'a@b.test', network: 'telegram', handle: 'builtiz_news', cannotPost: false, onHold: 1, at: new Date('2026-12-08T10:00:00Z'), timeZone: 'Asia/Kolkata', link: 'https://app.builtiz.test/x' });
     expect(mail.subject).toBe('Telegram needs reconnecting');
     expect(mail.text).toContain('@builtiz_news');
-    expect(mail.text).toContain('Check that your bot is still an admin of your channel or group, then reconnect it in Builtiz with its bot token:');
+    expect(mail.text).toContain('Check on Telegram that Builtiz may still post where it posts. Then reconnect it in Builtiz, and follow the steps it shows:');
     expect(mail.text).not.toMatch(/app password|sign in on Telegram/i);
+    // Telegram's own words stay in its connect form: an email says neither.
+    expect(mail.text).not.toMatch(/token|channel|\bbot\b|admin|BotFather/i);
     const privateChat = needsReconnectingEmail({ to: 'a@b.test', network: 'telegram', handle: '', name: 'Team notes', cannotPost: false, onHold: 0, at: new Date('2026-12-08T10:00:00Z'), timeZone: null, link: 'https://x.test' });
     expect(privateChat.text).toContain('Team notes');
     expect(privateChat.text).not.toContain('@');
@@ -88,8 +100,45 @@ describe('the email when a Telegram account needs reconnecting', () => {
 });
 
 describe('connecting Telegram through the API', () => {
-  it('is offered with no app values of ours', () => {
-    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }).offered).toContain('telegram');
+  it('is offered with no app values of ours, only once TELEGRAM_OFFERED is on', () => {
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }).offered).not.toContain('telegram');
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_OFFERED: 'yes' }).offered).not.toContain('telegram');
+    expect(createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_OFFERED: 'on' }).offered).toContain('telegram');
+  });
+
+  it('while not offered, takes no new Telegram account, and still reconnects one already here', async () => {
+    const person = await api.person();
+    const first = await person.agent.post('/api/social-accounts/telegram').send({ handle: `@${news.username}`, botToken: bot.token }).expect(200);
+    const closed = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: stand.url }) });
+    try {
+      const other = await closed.person();
+      expect((await other.agent.get('/api/social-accounts').expect(200)).body.offered).not.toContain('telegram');
+      await other.agent.post('/api/social-accounts/telegram').send({ handle: `@${news.username}`, botToken: bot.token }).expect(404);
+      await other.agent.post('/api/social-accounts/telegram/chats').send({ botToken: bot.token }).expect(404);
+      // The same person on the closed copy: their account is still theirs to reconnect.
+      const again = await (await signedInOn(closed, person.email)).post('/api/social-accounts/telegram').send({ socialAccountId: first.body.account.id, botToken: bot.token }).expect(200);
+      expect(again.body.account.id).toBe(first.body.account.id);
+    } finally {
+      await closed.close();
+    }
+  });
+
+  it('says how long Telegram asked Builtiz to wait', async () => {
+    const person = await api.person();
+    const busy = await testApp(handle, queue, {
+      networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: stand.url, TELEGRAM_OFFERED: 'on' }, {
+        request: async () => ({ status: 429, headers: {}, body: Buffer.from(JSON.stringify({ ok: false, error_code: 429, description: 'Too Many Requests: retry after 140', parameters: { retry_after: 140 } })) }),
+      }),
+    });
+    try {
+      const asked = await signedInOn(busy, person.email);
+      const answer = await asked.post('/api/social-accounts/telegram').send({ handle: `@${news.username}`, botToken: bot.token }).expect(400);
+      expect(answer.body).toMatchObject({ problem: 'limited', retryAfter: 140, message: 'Telegram asked Builtiz to wait. Nothing was connected. Try again in 3 minutes.' });
+      const chats = await asked.post('/api/social-accounts/telegram/chats').send({ botToken: bot.token }).expect(400);
+      expect(chats.body).toMatchObject({ problem: 'limited', retryAfter: 140 });
+    } finally {
+      await busy.close();
+    }
   });
 
   it('connects a channel by its @name with the bot token, stored encrypted, and never answers the token', async () => {
@@ -168,7 +217,7 @@ describe('connecting Telegram through the API', () => {
     const keep = (...args: unknown[]) => void lines.push(args.map((arg) => (arg instanceof Error ? `${arg.message} ${arg.stack}` : String(arg))).join(' '));
     const spies = (['log', 'warn', 'error', 'info'] as const).map((level) => vi.spyOn(console, level).mockImplementation(keep));
     // An API whose Telegram never answers: nothing listens on this port.
-    const down = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: 'http://127.0.0.1:65530' }) });
+    const down = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: 'http://127.0.0.1:65530', TELEGRAM_OFFERED: 'on' }) });
     try {
       const person = await api.person();
       await person.agent.post('/api/social-accounts/telegram').send({ handle: '@nobody_here', botToken: bot.token }).expect(400);
@@ -186,5 +235,177 @@ describe('connecting Telegram through the API', () => {
     expect(lines.join('\n')).not.toContain(secretPart(bot.token));
     expect(lines.join('\n')).not.toContain('q'.repeat(35));
   });
+});
 
+describe('a Telegram group that became a supergroup', () => {
+  const networks = () => createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: stand.url, TELEGRAM_OFFERED: 'on' });
+  const deps = (): PublisherDeps => ({ db: handle.db, network: networkRouter(handle.db, networks(), new FakeNetwork()), queue });
+  const row = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
+  const account = async (id: string) => (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0]!;
+
+  async function connectedGroup(options: { keepBot?: boolean } = {}) {
+    const person = await api.person();
+    const small = stand.addChat({ type: 'group', title: 'Small team', username: null });
+    stand.addAdmin(bot, small);
+    const connected = await person.agent.post('/api/social-accounts/telegram').send({ handle: String(small.id), botToken: bot.token }).expect(200);
+    // In a group the bot is the sender, and the preview says so.
+    expect(connected.body.account).toMatchObject({ networkAccountId: String(small.id), senderName: bot.username });
+    const social = await account(connected.body.account.id);
+    const post = await seedPost(handle, { text: 'Shipped the new release', publishAt: new Date(Date.now() - 1_000), accountId: social.accountId, socialAccountId: social.id, network: 'telegram' });
+    const big = stand.upgrade(small, options);
+    return { person, small, big, social, post };
+  }
+
+  it('follows the new id when the bot may post there, and the post goes once, at its next try', async () => {
+    const { small, big, social, post } = await connectedGroup();
+    expect(await publishPost(deps(), post.id)).toBe('not_sent');
+    expect(stand.messagesIn(big.id) + stand.messagesIn(small.id)).toBe(0);
+    expect(await account(social.id)).toMatchObject({ networkAccountId: String(big.id), status: 'connected' });
+    expect(await row(post.id)).toMatchObject({ status: 'scheduled' });
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, post.id));
+    expect(await publishPost(deps(), post.id)).toBe('posted');
+    expect(stand.messagesIn(big.id, 'Shipped the new release')).toBe(1);
+    expect(stand.messagesIn(small.id)).toBe(0);
+  });
+
+  it('asks for a reconnect when the bot was left out of the supergroup, with nothing posted', async () => {
+    const { small, big, social, post } = await connectedGroup({ keepBot: false });
+    expect(await publishPost(deps(), post.id)).toBe('on_hold');
+    expect(stand.messagesIn(big.id) + stand.messagesIn(small.id)).toBe(0);
+    expect(await account(social.id)).toMatchObject({ status: 'needs_reconnecting', networkAccountId: social.networkAccountId });
+  });
+
+  it('asks for a reconnect when the supergroup is already another account here, never doubling it', async () => {
+    const { person, big, social, post } = await connectedGroup();
+    const there = await person.agent.post('/api/social-accounts/telegram').send({ handle: String(big.id), botToken: bot.token }).expect(200);
+    expect(there.body.account.id).not.toBe(social.id);
+    expect(await publishPost(deps(), post.id)).toBe('on_hold');
+    expect(await account(social.id)).toMatchObject({ status: 'needs_reconnecting', networkAccountId: social.networkAccountId });
+    expect(stand.messagesIn(big.id)).toBe(0);
+  });
+
+  it('a reconnect of the old account, when the new id is already another account here, leaves one account with the waiting post', async () => {
+    const { person, big, social, post } = await connectedGroup();
+    const there = await person.agent.post('/api/social-accounts/telegram').send({ handle: String(big.id), botToken: bot.token }).expect(200);
+    expect(await publishPost(deps(), post.id)).toBe('on_hold');
+    const again = await person.agent.post('/api/social-accounts/telegram').send({ socialAccountId: social.id, botToken: bot.token }).expect(200);
+    expect(again.body.account).toMatchObject({ id: there.body.account.id, state: 'connected' });
+    expect(await account(social.id)).toMatchObject({ status: 'disconnected' });
+    // The post waits on the account that is connected now: its time passed, so it waits for the person, never lost.
+    expect(await row(post.id)).toMatchObject({ socialAccountId: there.body.account.id, status: 'on_hold' });
+    expect((await person.agent.get('/api/social-accounts').expect(200)).body.accounts.filter((a: { state: string }) => a.state === 'connected')).toHaveLength(1);
+    expect(stand.messagesIn(big.id)).toBe(0);
+  });
+
+  it('two sends that find the move at once move the account once, and each post goes once', async () => {
+    const { big, social, post } = await connectedGroup();
+    const second = await seedPost(handle, { text: 'And the changelog', publishAt: new Date(Date.now() - 1_000), accountId: social.accountId, socialAccountId: social.id, network: 'telegram' });
+    // The first to find the move moves it; the other either found it too (not_sent) or read the account once it had
+    // moved, and posted to the new id at once. Either way nothing went to the old id, and nothing went twice.
+    const first = await Promise.all([publishPost(deps(), post.id), publishPost(deps(), second.id)]);
+    expect(first).toContain('not_sent');
+    for (const result of first) expect(['not_sent', 'posted']).toContain(result);
+    expect(await account(social.id)).toMatchObject({ networkAccountId: String(big.id), status: 'connected' });
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.accountId, social.accountId));
+    const again = await Promise.all([post.id, second.id].map(async (id) => ((await row(id)).status === 'posted' ? 'posted' : publishPost(deps(), id))));
+    expect(again).toEqual(['posted', 'posted']);
+    expect(stand.messagesIn(big.id, 'Shipped the new release')).toBe(1);
+    expect(stand.messagesIn(big.id, 'And the changelog')).toBe(1);
+  });
+
+  it('a send that moves the account while the new id is being connected never breaks: one account per id, nothing posted', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const { person, big, small, social, post } = await connectedGroup();
+      const [sent, connected] = await Promise.all([
+        publishPost(deps(), post.id),
+        person.agent.post('/api/social-accounts/telegram').send({ handle: String(big.id), botToken: bot.token }),
+      ]);
+      expect(['not_sent', 'on_hold']).toContain(sent);
+      expect(connected.status).toBe(200);
+      const rows = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, social.accountId));
+      expect(new Set(rows.map((r) => r.networkAccountId)).size).toBe(rows.length);
+      expect(stand.messagesIn(big.id) + stand.messagesIn(small.id)).toBe(0);
+    }
+  });
+
+  /**
+   * Forces the race a test cannot time: the next write that changes a social account's id fails as if a connect of the
+   * new id had taken it first (the unique index), once. A sequence counts, since a rolled-back delete would not.
+   */
+  async function breakNextMove<T>(run: () => Promise<T>): Promise<T> {
+    await handle.pool.query(`
+      drop sequence if exists test_break_seq;
+      create sequence test_break_seq;
+      create or replace function test_break_move() returns trigger language plpgsql as $$
+      begin
+        if new.network_account_id is distinct from old.network_account_id and nextval('test_break_seq') = 1 then
+          raise unique_violation using constraint = 'social_accounts_account_network_idx', message = 'forced by the test';
+        end if;
+        return new;
+      end $$;
+      drop trigger if exists test_break_move on social_accounts;
+      create trigger test_break_move before update on social_accounts for each row execute function test_break_move();`);
+    try {
+      return await run();
+    } finally {
+      await handle.pool.query('drop trigger if exists test_break_move on social_accounts; drop function if exists test_break_move(); drop sequence if exists test_break_seq;');
+    }
+  }
+
+  it('a send whose move loses to a connect of the new id is not_sent, never unclear, and goes at its next try', async () => {
+    const { big, social, post } = await connectedGroup();
+    expect(await breakNextMove(() => publishPost(deps(), post.id))).toBe('not_sent');
+    expect(await row(post.id)).toMatchObject({ status: 'scheduled', lastError: 'the new id was connected meanwhile' });
+    expect(await account(social.id)).toMatchObject({ networkAccountId: social.networkAccountId, status: 'connected' });
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, post.id));
+    expect(await publishPost(deps(), post.id)).toBe('not_sent');
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, post.id));
+    expect(await publishPost(deps(), post.id)).toBe('posted');
+    expect(stand.messagesIn(big.id, 'Shipped the new release')).toBe(1);
+  });
+
+  it('a reconnect whose move loses to a connect of the new id is written again, and still lands on the same account', async () => {
+    const { person, big, social } = await connectedGroup();
+    const again = await breakNextMove(() => person.agent.post('/api/social-accounts/telegram').send({ socialAccountId: social.id, botToken: bot.token }));
+    expect(again.status).toBe(200);
+    expect(again.body.account).toMatchObject({ id: social.id, networkAccountId: String(big.id) });
+  });
+
+  it('merging the two accounts moves posts being sent or checked too, never leaving one on the disconnected account', async () => {
+    const { person, big, social, post } = await connectedGroup();
+    const checking = await seedPost(handle, { text: 'Was this posted?', publishAt: new Date(Date.now() - 60_000), accountId: social.accountId, socialAccountId: social.id, network: 'telegram', status: 'unconfirmed' });
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
+    const there = await person.agent.post('/api/social-accounts/telegram').send({ handle: String(big.id), botToken: bot.token }).expect(200);
+    // Not merged yet: connecting the new id on its own leaves the old account as it was.
+    expect(await row(post.id)).toMatchObject({ socialAccountId: social.id });
+    await person.agent.post('/api/social-accounts/telegram').send({ socialAccountId: social.id, botToken: bot.token }).expect(200);
+    expect(await account(social.id)).toMatchObject({ status: 'disconnected' });
+    expect(await row(post.id)).toMatchObject({ socialAccountId: there.body.account.id, status: 'publishing' });
+    expect(await row(checking.id)).toMatchObject({ socialAccountId: there.body.account.id, status: 'unconfirmed' });
+  });
+
+  it('while Telegram is not offered, a disconnected account cannot be reconnected: that would be a new connect', async () => {
+    const { person, social } = await connectedGroup();
+    await person.agent.delete(`/api/social-accounts/${social.id}`).expect(200);
+    const closed = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, TELEGRAM_DEV_URL: stand.url }) });
+    try {
+      const agent = await signedInOn(closed, person.email);
+      await agent.post('/api/social-accounts/telegram').send({ socialAccountId: social.id, botToken: bot.token }).expect(404);
+    } finally {
+      await closed.close();
+    }
+    // Offered, the same reconnect works.
+    await person.agent.post('/api/social-accounts/telegram').send({ socialAccountId: social.id, botToken: bot.token }).expect(200);
+  });
+
+  it('a reconnect, or connecting the old id again, moves the same account to the new id', async () => {
+    const { person, big, social } = await connectedGroup();
+    const again = await person.agent.post('/api/social-accounts/telegram').send({ socialAccountId: social.id, botToken: bot.token }).expect(200);
+    expect(again.body.account).toMatchObject({ id: social.id, networkAccountId: String(big.id) });
+    const second = await connectedGroup();
+    const typed = await second.person.agent.post('/api/social-accounts/telegram').send({ handle: String(second.small.id), botToken: bot.token }).expect(200);
+    expect(typed.body.account.id).toBe(second.social.id);
+    const rows = await handle.db.select().from(socialAccounts).where(and(eq(socialAccounts.accountId, second.social.accountId), eq(socialAccounts.network, 'telegram')));
+    expect(rows.map((r) => r.networkAccountId)).toEqual([String(second.big.id)]);
+  });
 });

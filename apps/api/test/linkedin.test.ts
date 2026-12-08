@@ -70,11 +70,11 @@ describe('connecting LinkedIn', () => {
   it('is offered only when its app keys are set', async () => {
     const person = await api.person();
     const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200);
-    expect(listed.body.offered).toEqual(['bluesky', 'linkedin', 'mastodon', 'telegram']);
+    expect(listed.body.offered).toEqual(['bluesky', 'linkedin', 'mastodon']);
     const without = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }) });
     try {
       const other = await without.person();
-      expect((await other.agent.get('/api/social-accounts')).body.offered).toEqual(['bluesky', 'mastodon', 'telegram']);
+      expect((await other.agent.get('/api/social-accounts')).body.offered).toEqual(['bluesky', 'mastodon']);
       expect(expectStatus(await other.agent.post('/api/social-accounts/linkedin/start').send({}), 503).body.message).toContain('not set up');
     } finally {
       await without.close();

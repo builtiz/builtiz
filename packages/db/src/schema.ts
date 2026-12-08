@@ -323,6 +323,11 @@ export const socialAccounts = pgTable(
     name: text('name').notNull().default(''),
     /** The address of the picture the person shows on the network, read when they connect. Empty when they have none. */
     avatarUrl: text('avatar_url'),
+    /**
+     * The name its posts show as sent by, when it is not the account's own: in a Telegram group, the person's bot.
+     * Read at connect. Empty: the account's name (a channel, and every other network).
+     */
+    senderName: text('sender_name'),
     /** Where the account's data lives at the network (Bluesky: the person's own server). */
     serverUrl: text('server_url').notNull().default(''),
     status: text('status').$type<SocialAccountStatus>().notNull().default('connected'),

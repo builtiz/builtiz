@@ -41,8 +41,10 @@ const NOW = Date.parse('2026-11-22T18:00:00Z');
 const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   id: 'sa-1',
   network: 'bluesky',
+  networkAccountId: 'network-id-1',
   handle: 'demo.bsky.social',
   name: 'Demo Builder',
+  senderName: null,
   avatarUrl: null,
   state: 'connected',
   problem: null,

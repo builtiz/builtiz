@@ -46,6 +46,8 @@ interface Shown {
   step: TelegramStep;
   /** The channel or group it is about, as the person knows it, kept so the sentence does not change while they type. */
   chat: string;
+  /** `limited`: the seconds Telegram asked Builtiz to wait, when it said. */
+  retryAfter?: number;
 }
 
 /**
@@ -106,8 +108,8 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
       else if (to === 'find') (chatField.current ?? findButton.current)?.focus();
     });
 
-  const refuse = (problem: TelegramProblem, step: TelegramStep, chat = '') => {
-    setShown({ problem, step, chat });
+  const refuse = (problem: TelegramProblem, step: TelegramStep, chat = '', retryAfter?: number) => {
+    setShown({ problem, step, chat, ...(retryAfter !== undefined ? { retryAfter } : {}) });
     if (emptiesToken(problem)) setToken('');
     if (opensTyping(problem)) setTyping(true);
     focusField(telegramFieldOf(problem, step, reconnect));
@@ -144,7 +146,7 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
     } catch (failure) {
       if (!open.current || mine !== turn.current) return;
       setWaiting(null);
-      refuse(failure instanceof ConnectRefused ? failure.problem : 'other', 'find');
+      refuse(failure instanceof ConnectRefused ? failure.problem : 'other', 'find', '', failure instanceof ConnectRefused ? failure.retryAfter : undefined);
     }
   };
 
@@ -211,7 +213,7 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
         isThisChat({
           reconnectId: account?.id ?? null,
           chat: checked.chat,
-          title: !typing && chosen ? chosen.title : null,
+          chatId: !typing && chosen ? chosen.id : null,
         }),
       );
       // The token has done its job here: Builtiz keeps its own copy, this form keeps none.
@@ -221,11 +223,11 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
       setWaiting(null);
       const next = failure instanceof ConnectRefused ? failure.problem : 'other';
       if (next === 'not_known') loadSocialAccounts(true);
-      refuse(next, 'connect', about);
+      refuse(next, 'connect', about, failure instanceof ConnectRefused ? failure.retryAfter : undefined);
     }
   };
 
-  const sentence = shown ? telegramProblemWords(shown.problem, shown.step, shown.chat, kind) : null;
+  const sentence = shown ? telegramProblemWords(shown.problem, shown.step, shown.chat, kind, shown.retryAfter) : null;
   const problemAt = (where: 'token' | 'chat' | 'find') =>
     field === where && sentence ? (
       <p id={ids.problem} role="alert" className="mt-1.5 text-body text-not-posted-foreground">

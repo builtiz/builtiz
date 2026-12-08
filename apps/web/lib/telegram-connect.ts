@@ -4,26 +4,17 @@
  * (telegram-connect.test.ts); the dialog (components/telegram-dialog.tsx) only shows what this answers.
  *
  * Telegram's own words are needed here ("channel", "group", "bot", "bot token", "admin", "BotFather", "Post
- * messages"), so they are kept in files named `telegram-*` only. Every other screen says "Telegram account".
+ * messages"), so they are kept in this file and the dialog only (`pnpm check:copy` allows them in these two, by
+ * name). Every other screen says "Telegram account"; a sentence shown outside the form lives in its screen's file.
  */
-import type { SocialAccount, TelegramChat } from '@builtiz/contracts';
+import { waitWords, type SocialAccount, type TelegramChat } from '@builtiz/contracts';
+import { looksLikeBotToken, readChat as readTypedChat } from '@builtiz/connectors/telegram-chat';
 import { cannotPostWords, NOT_TURNED_ON, type FormKind, type FormProblem } from './social-accounts';
+
+export { looksLikeBotToken };
 
 /** Where a person makes a bot: BotFather, Telegram's own bot for making bots. Opens in a new tab. */
 export const BOTFATHER_ADDRESS = 'https://t.me/BotFather';
-
-/** A bot token as BotFather makes them: the bot's number, a colon, then letters. The same shape the API checks. */
-const BOT_TOKEN = /^\d{3,15}:[A-Za-z0-9_-]{30,64}$/;
-/** A public channel's or group's @name, as Telegram allows them. */
-const USERNAME = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
-/** A chat's id: a channel's and a supergroup's start with -100. */
-const CHAT_ID = /^-?\d{1,20}$/;
-/** A t.me address, with or without https:// and www., and a slash at the end. */
-const T_ME = /^(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.me\/(.+?)\/?$/i;
-
-export function looksLikeBotToken(typed: string): boolean {
-  return BOT_TOKEN.test(typed.trim());
-}
 
 // ---------------------------------------------------------------------------------------------------------
 // The words of the form
@@ -62,12 +53,6 @@ export const TELEGRAM_WORDS = {
   group: 'Group',
 } as const;
 
-/** The line under Telegram on the Social accounts screen, beside "Connect Telegram". */
-export const TELEGRAM_CONNECT_LINE = 'You make a bot in Telegram with BotFather. It is free and takes about 2 minutes.';
-
-/** Under Disconnect: the bot stays in the channel or group until the person takes it out. */
-export const TELEGRAM_DISCONNECT_TIP = 'Builtiz deletes the bot token here. To stop the bot on Telegram too, remove it from your channel or group.';
-
 /** How many chats Find answered, told to screen readers. */
 export function foundWords(count: number): string {
   if (count === 0) return 'Builtiz found no channel or group for this bot.';
@@ -97,21 +82,10 @@ export function firstChoice(chats: readonly Pick<TelegramChat, 'id'>[]): string 
 /**
  * A typed channel or group as the API reads it: `@name`, `name`, a t.me address (with or without https://, a slash at
  * the end) or a chat's id. An invite link (`t.me/+…`, `t.me/joinchat/…`) names no chat the bot can find, so the
- * person is sent to the list instead.
+ * person is sent to the list instead. The same reader as the API's (`@builtiz/connectors/telegram-chat`).
  */
 export function readChat(typed: string): { ok: true; chat: string } | { ok: false; problem: TelegramProblem } {
-  let value = typed.trim();
-  if (value === '') return { ok: false, problem: 'no_chat' };
-  const link = T_ME.exec(value);
-  if (link) {
-    value = link[1]!;
-    if (value.startsWith('+') || /^joinchat\//i.test(value)) return { ok: false, problem: 'invite_link' };
-    // A post's address (t.me/name/12) names its chat first.
-    value = value.split('/')[0]!;
-  }
-  if (CHAT_ID.test(value)) return { ok: true, chat: value };
-  const name = value.replace(/^@/, '');
-  return USERNAME.test(name) ? { ok: true, chat: `@${name}` } : { ok: false, problem: 'chat_shape' };
+  return readTypedChat(typed);
 }
 
 /** Everything the form can say went wrong: the API's own cases, and the ones caught before anything is sent. */
@@ -179,9 +153,10 @@ export function opensTyping(problem: TelegramProblem): boolean {
 
 /**
  * The sentence for a problem. `chat`: the channel or group it is about, as the person knows it (an @name or a title),
- * or empty when not known. `kind`: a reconnect names no field to fix.
+ * or empty when not known. `kind`: a reconnect names no field to fix. `retryAfter`: the seconds Telegram asked Builtiz
+ * to wait, when it said.
  */
-export function telegramProblemWords(problem: TelegramProblem, step: TelegramStep, chat = '', kind: FormKind = 'connect'): string {
+export function telegramProblemWords(problem: TelegramProblem, step: TelegramStep, chat = '', kind: FormKind = 'connect', retryAfter?: number): string {
   const it = chat.trim() || 'that channel or group';
   switch (problem) {
     case 'no_token':
@@ -207,7 +182,8 @@ export function telegramProblemWords(problem: TelegramProblem, step: TelegramSte
       return `${words.what} ${words.next}`;
     }
     case 'limited':
-      return step === 'find' ? 'Telegram asked Builtiz to wait. Try again in 1 minute.' : 'Telegram asked Builtiz to wait. Nothing was connected. Try again in 1 minute.';
+      // The wait Telegram named (`retry_after`), else the API's 5 minutes.
+      return step === 'find' ? `Telegram asked Builtiz to wait. Try again in ${waitWords(retryAfter)}.` : `Telegram asked Builtiz to wait. Nothing was connected. Try again in ${waitWords(retryAfter)}.`;
     case 'needs_plan':
       return 'Telegram needs a plan. Nothing was connected.';
     case 'plan_accounts_used':
@@ -229,16 +205,16 @@ export function telegramProblemWords(problem: TelegramProblem, step: TelegramSte
 
 /**
  * After a connect that got no answer: which row of the list read since would be this one. A reconnect knows its
- * account. A new one is matched by what Telegram shows for it: a public chat's @name, else a private chat's title,
- * which is weaker (two private chats may share a title, so only one never listed before is taken).
+ * account. A new one is matched by its chat's id where the form knows it (a chat chosen from the list, or an id
+ * typed), else by a public chat's @name. Never by a title: two private chats may share one.
  */
-export function isThisChat(sent: { reconnectId: string | null; chat: string | null; title: string | null }): (account: Pick<SocialAccount, 'id' | 'network' | 'handle' | 'name'>) => boolean {
+export function isThisChat(sent: { reconnectId: string | null; chat: string | null; chatId: string | null }): (account: Pick<SocialAccount, 'id' | 'network' | 'networkAccountId' | 'handle'>) => boolean {
   return (account) => {
     if (sent.reconnectId) return account.id === sent.reconnectId;
     if (account.network !== 'telegram') return false;
-    // A public chat's handle is its @name without the @; a private one has none, and is known by its title.
-    const handle = account.handle.toLowerCase();
-    if (sent.chat?.startsWith('@')) return handle === sent.chat.slice(1).toLowerCase();
-    return handle === '' && sent.title !== null && account.name.toLowerCase() === sent.title.toLowerCase();
+    const id = sent.chatId ?? (sent.chat !== null && /^-?\d+$/.test(sent.chat) ? sent.chat : null);
+    if (id !== null) return account.networkAccountId === id;
+    // A public chat's handle is its @name without the @.
+    return sent.chat?.startsWith('@') === true && account.handle.toLowerCase() === sent.chat.slice(1).toLowerCase();
   };
 }
