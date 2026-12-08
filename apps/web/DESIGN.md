@@ -196,7 +196,7 @@ The app's tokens that the public pages do not use are not listed here. Those are
 A cool grey canvas, near-black ink, one signal orange (the brand's accent since 7 Dec 2026), and three pastel pairs for state.
 
 ### Primary
-- **Signal orange** (`primary`, #FF4F00): the main button of the page, and nothing else.
+- **Signal orange** (`primary`, #FF4F00): the main button of the page, and nothing else, save the two dots of the wordmark's i's in the bar (`components/wordmark.tsx`), which are the brand's mark, not a fill.
 - **Black on orange** (`primary-foreground`, #111111): the words on the orange button, 5.7 to 1 (white would be 3.3).
 - **Link** (`link`, #C23800): links in running text, and links and hashtags inside a post preview. 5.4 to 1 on white.
 - **Ink** (`foreground`): the focus ring and the ring of the box to type in.
@@ -227,14 +227,14 @@ Network marks keep their network's own colour (Bluesky #1185FE, LinkedIn #0A66C2
 
 **Display Font:** Fredoka 600 (with Figtree, system-ui, sans-serif): headings and buttons
 **Body Font:** Figtree 400 to 700 (with system-ui, sans-serif)
-**Numbers:** IBM Plex Mono 400 and 500: counts marked `data-numbers`, such as the demo's count line
+**Numbers:** IBM Plex Mono 400: counts marked `data-numbers`, such as the demo's count line
 
-All three are SIL Open Font License, loaded in `app/(site)/layout.tsx` only and served from the site's own address. **Character:** rounded, friendly headings over a plain, open text face; numbers set like a measuring tool. Fredoka stops at 700, so every heading size reads as 600 here.
+All three are SIL Open Font License and served from the site's own address: Fredoka and Figtree from `app/(site)/layout.tsx`, Plex Mono from the home page only (`components/site/numbers-font.ts`), the one page with numbers, where it is preloaded. **Character:** rounded, friendly headings over a plain, open text face; numbers set like a measuring tool. Fredoka stops at 700, so every heading size reads as 600 here.
 
 ### Hierarchy
 - **Display** (`landing`, 600, 64/66, -0.035em; `landing-phone` 40/44, -0.03em under 1024px): the landing page's one `h1`. It is held to about 12 characters a line.
-- **Headline** (`statement`, 600, 36/44, -0.02em from 640px; `display` 24/32 under it): a section's `h2`, and the numeral of a step.
-- **Statement sentence** (`statement` at 600 from 640px; `promise` 26/36, -0.015em under it): a sentence set large on the canvas, such as the promises.
+- **Headline** (`statement`, Fredoka 600, 36/44, -0.02em from 640px; `display` 24/32 under it): a section's `h2`. The numeral of a step has the same size in Figtree 800.
+- **Statement sentence** (`statement`, Figtree 700, from 640px; `promise` 26/36, -0.015em under it): a sentence set large on the canvas, such as the promises and the demo's "Too long for…".
 - **Title** (`step`, 600, 22/32, -0.01em): the heading of one step.
 - **Body** (`title`, 400, 17/28): reading text on a page, in secondary ink, held to between 30rem and 38rem wide. Also the words in the box to type in, in ink. At 600 it is a question in the list of questions.
 - **Label** (`lead`, 15px): button words and the email field's label at 600, bar links at 500. At 15/24 and 400 it is the words inside a network card.
@@ -307,14 +307,14 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 ### Inputs / Fields
 - **Email field:** white, 48px tall, 14px corners, a 1px field-edge border, 17px text. It always has a visible label above it.
 - **Error:** a rose border and a soft rose ring. The problem is one rose line under the form. The thanks is a green line with a tick. Both sit in a place of fixed height, so nothing moves.
-- **The box to type in:** a plain text box with no edge of its own, inside the write box. Its label is visible. A hairline under the words splits off the count line and one blue underlined link.
+- **The box to type in:** a plain text box with no edge of its own, inside the write box. Its label is visible. A hairline under the words splits off the count line and one dark orange (`link`) underlined link.
 
 ### Navigation
 - **Bar:** the mark at the left leads home. Links at the right are 15px medium in secondary ink, 44px tall, with 10px corners. Hover fills the link with hover grey and turns the words to ink. There is no menu at any width.
 - **Footer:** one white card, a column per group under a 13px semibold heading. Links are secondary ink and underline on hover.
 
 ### The demo
-The page's signature piece. Four moment chips (a release, a fix, launch day, a milestone) over a box to type in, each filling the box with a sample post; then one large sentence on how many networks the post is too long for ("Too long for 2 of 5 networks.", or "Fits on all 5 networks."), a note pill for each network it is too long for (the first 3, then "{n} more"), and a white line "See all {n} networks" that opens every network as a row, with a field to find one past 12. Pressing a pill or a row shows that network's card: the app's own `PreviewCard`, drawn larger, with its note pill. A phone shows one card; from 1024px up to three, the chosen one first, and a dashed line runs from the box to each. The dashes move toward the cards for one second on arrival and after each change. With reduced motion they do not move.
+The page's signature piece. Four moment chips (a release, a fix, launch day, a milestone) over a box to type in, each filling the box with a sample post; then one large sentence on how many networks the post is too long for ("Too long for {n} of {total} networks.", or "Fits on all {total} networks.", counted from the demo's networks, never typed), a note pill for each network it is too long for (the first 3, then "{n} more"), and a white line "See all {n} networks" that opens every network as a row, with a field to find one past 12. Pressing a pill or a row shows that network's card: the app's own `PreviewCard`, drawn larger, with its note pill. A phone shows one card; from 1024px up to three, the chosen one first, and a dashed line runs from the box to each. The dashes move toward the cards for one second on arrival and after each change. With reduced motion they do not move.
 
 ### The product, shown as itself
 The Calendar is a real capture in a 20px panel with no window frame. The sample list of posts uses the app's own badges and marks. Both are out of the tab order. Each has one sentence for screen readers and a visible caption that says the posts are samples.
