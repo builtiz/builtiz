@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { assistants, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -509,25 +509,32 @@ describe('tokens for something else', () => {
     await callMcp(bare.body.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_social_accounts', arguments: {} } }).expect(401);
   });
 
-  it('migration 0020 revokes a refresh token with no resource: its renewal is refused, a new sign-in works, other tokens renew', async () => {
+  it('the old-refresh migration revokes a refresh token with no resource: its renewal is refused, a new sign-in works, other tokens renew', async () => {
     const ada = await api.person();
     const old = await connect(ada);
     const bea = await api.person();
     const current = await connect(bea, { name: 'Cursor' });
+    // A sign-in from before 8 Dec: neither the refresh token nor the yes it rests on names the MCP server.
     await handle.db.update(authOauthRefreshTokens).set({ resources: null }).where(eq(authOauthRefreshTokens.clientId, old.clientId));
-    const migration = readFileSync(fileURLToPath(new URL('../../../packages/db/migrations/0020_old_assistant_refresh.sql', import.meta.url)), 'utf8');
+    await handle.db.update(authOauthConsents).set({ resources: null }).where(eq(authOauthConsents.clientId, old.clientId));
+    const folder = fileURLToPath(new URL('../../../packages/db/migrations/', import.meta.url));
+    const file = readdirSync(folder).find((name) => name.endsWith('_old_assistant_refresh.sql'))!;
+    const migration = readFileSync(`${folder}${file}`, 'utf8');
     await handle.pool.query(migration);
     const refused = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: old.refreshToken!, client_id: old.clientId }).expect(400);
     expect(refused.body.error).toBe('invalid_grant');
     // A token that names the MCP server is left as it was.
     const renewed = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: current.refreshToken!, client_id: current.clientId, resource: TEST_MCP_URL }).expect(200);
     await callMcp(renewed.body.access_token).expect(200);
-    // The host signs in again, as it does after a refused renewal: the person's yes still stands, so the code comes
-    // straight back, and its token is one the MCP server takes.
+    // The host signs in again, as it does after a refused renewal. The old yes names no resource, so the permission
+    // screen shows once more; its Allow gives a token the MCP server takes.
     const { verifier, challenge } = pkce();
     const query = new URLSearchParams({ response_type: 'code', client_id: old.clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'again', scope: 'offline_access drafts posts' });
     const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
-    const back = new URL(opened.headers.location as string, api.config.appUrl);
+    const screen = new URL(opened.headers.location as string, api.config.appUrl);
+    expect(screen.pathname).toBe('/assistants/allow');
+    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: screen.search.slice(1), canPost: true, socialAccountIds: [] }).expect(200);
+    const back = new URL(allowed.body.url as string);
     expect(back.origin + back.pathname).toBe(REDIRECT);
     const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier, client_id: old.clientId }).expect(200);
     await callMcp(tokens.body.access_token).expect(200);

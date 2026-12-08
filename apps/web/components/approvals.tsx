@@ -167,7 +167,9 @@ export function Approvals() {
     });
     const made = postsMade(results);
     // Undo only: a second button leaves no room for the words on a phone.
-    say(resultWords(results, zone, Date.now()), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : { tone: 'failed' });
+    const anyRefused = results.some((one) => one.outcome === 'refused');
+    // A draft already scheduled before the press is no failure: with nothing new made, only a refusal reads as one.
+    say(resultWords(results, zone, Date.now()), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : anyRefused ? { tone: 'failed' } : { tone: 'worked' });
     // The rows still waiting come back with their newest revision, and any beyond the first 100 appear.
     void load();
   };

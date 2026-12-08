@@ -420,6 +420,19 @@ describe('Approvals', () => {
     }
   });
 
+  it("Approve all after an assistant scheduled the draft: said as already scheduled at the assistant's time, nothing for the Undo", async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { text: 'Assistant first', socialAccountIds: [bluesky] });
+    const id = made.data.draft.id as string;
+    expect((await tool(token, 'schedule_post', { draftId: id, revision: 1, publishAt: inHours(7), socialAccountIds: [bluesky] })).isError).toBe(false);
+    const [assistantPost] = await handle.db.select().from(posts);
+    const approved = await ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200);
+    expect(approved.body.results).toEqual([{ id, outcome: 'already', publishAt: assistantPost!.publishAt.toISOString(), leftOut: [] }]);
+    expect(await handle.db.select().from(posts)).toHaveLength(1);
+  });
+
   it("Approve all on a draft an assistant already scheduled on one account: the Undo moves back only the new account's post", async () => {
     const ada = await api.person();
     const first = await socialAccount(ada, 'first.test');
