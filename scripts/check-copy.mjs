@@ -110,7 +110,9 @@ const hardCoded = [
   [/\b(PT|PST|PDT|ET|EST|EDT|CT|CST|MT|MST|UTC|GMT|CET|CEST|IST|BST|AEST)\b/, 'a time zone abbreviation'],
 ];
 /** Labels of other sites quoted on the legal pages that hold a word the list bars (X's settings section). */
-const QUOTED_LABELS = ['Apps and sessions'];
+const QUOTED_LABELS = ['Apps and sessions', 'Revoke'];
+// The network pages (lib/site-networks.ts) quote each network's own labels too, with the key `site.networks.page`.
+const NETWORK_PAGE_FILES = /^apps\/web\/(lib\/site-networks\.ts|app\/\(site\)\/site\/networks\/)/;
 
 const OK_CONTRACTIONS = new Set(["don't", "doesn't", "didn't", "can't", "couldn't", "won't", "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't", "it's", "you're", "we're", "that's", "there's", "let's"]);
 
@@ -118,7 +120,7 @@ const OK_CONTRACTIONS = new Set(["don't", "doesn't", "didn't", "can't", "couldn'
 function checkText(at, key, raw) {
   const text = plainText(raw);
   // The legal pages quote a network's own labels exactly: these, and only these, are the network's words, not Builtiz's.
-  const ours = key.startsWith('site.legal.') ? QUOTED_LABELS.reduce((left, label) => left.split(`"${label}"`).join('""'), text) : text;
+  const ours = key.startsWith('site.legal.') || key.startsWith('site.networks.') ? QUOTED_LABELS.reduce((left, label) => left.split(`"${label}"`).join('""'), text) : text;
   for (const b of banned) {
     if (b.allowed.some((p) => key.startsWith(p))) continue;
     const m = ours.match(b.re);
@@ -206,7 +208,8 @@ if (ts) {
   for (const file of JSX_DIRS.flatMap((d) => walk(join(root, d), '.tsx'))) {
     const src = parse(file, ts.ScriptKind.TSX);
     // The legal pages name the services Builtiz runs on, as a privacy policy must (docs/ui-copy.md, rule 10).
-    const jsxKey = LEGAL_FILES.test(relative(root, file).split(sep).join('/')) ? 'site.legal.page' : 'web';
+    const jsxPath = relative(root, file).split(sep).join('/');
+    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : 'web';
     const visit = (n) => {
       const where = () => `${relative(root, file)}:${lineOf(src, n)}`;
       if (ts.isJsxText(n)) {
@@ -256,7 +259,7 @@ if (ts) {
   for (const file of SENTENCE_DIRS.flatMap((d) => walk(join(root, d), '.ts'))) {
     if (/\.(test|spec)\.ts$/.test(file) || file.endsWith('.d.ts') || !PEOPLE_FILES.test(relative(root, file))) continue;
     const src = parse(file, ts.ScriptKind.TS);
-    const key = /email|reminder/i.test(file) ? 'email.text' : 'web';
+    const key = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(relative(root, file).split(sep).join('/')) ? 'site.networks.page' : 'web';
     const visit = (n) => {
       // An exception's text is checked by step 4 already; an Error's, super's and the console's are for developers.
       if (ts.isNewExpression(n) && /(Exception|Error|Failure|Problem|Refused|Ended)$/.test(n.expression.getText())) return;

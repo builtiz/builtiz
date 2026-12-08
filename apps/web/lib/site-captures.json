@@ -28,6 +28,26 @@
         "apps/web/lib/address-connect.ts",
         "packages/connectors/src/mastodon/rules.ts"
       ]
+    },
+    {
+      "id": "connect-linkedin",
+      "file": "apps/web/public/site/captures/connect-linkedin.webp",
+      "alt": "The LinkedIn row of Social accounts in Builtiz: what Builtiz may do with your LinkedIn account, and the Connect LinkedIn button.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/linkedin/rules.ts"
+      ]
+    },
+    {
+      "id": "connect-x",
+      "file": "apps/web/public/site/captures/connect-x.webp",
+      "alt": "The X row of Social accounts in Builtiz: what Builtiz may do with your X account, and the Connect X button.",
+      "sources": [
+        "apps/web/components/social-accounts.tsx",
+        "apps/web/lib/network-sign-in.ts",
+        "packages/connectors/src/x/rules.ts"
+      ]
     }
   ]
 }

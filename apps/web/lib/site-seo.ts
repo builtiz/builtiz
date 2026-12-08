@@ -50,13 +50,33 @@ export const SITE_SEO = {
     title: 'Refund policy',
     description: 'A full refund within 14 days of your first payment for a Builtiz plan.',
   },
+  // The network pages (lib/site-networks.ts), one per network that is `live`; site-networks.test.ts holds the two lists together.
+  '/networks/bluesky': {
+    title: 'Bluesky scheduler for builders',
+    description: 'Schedule Bluesky posts with Builtiz. Connect with an app password in 3 steps. See each post counted the way Bluesky counts it.',
+  },
+  '/networks/mastodon': {
+    title: 'Mastodon scheduler for builders',
+    description: "Schedule Mastodon posts on any Mastodon address. Builtiz reads your account's own length limit and counts a post the way Mastodon does.",
+  },
+  '/networks/linkedin': {
+    title: 'LinkedIn scheduler for builders',
+    description: "Schedule posts on your personal LinkedIn profile. See where LinkedIn folds a long post, and connect on LinkedIn's own page in 3 steps.",
+  },
+  '/networks/x': {
+    title: 'X scheduler for builders',
+    description: "Schedule X posts with Builtiz. It counts a post the way X does, each link as 23 characters. Connect on X's own page in 3 steps.",
+  },
 } as const satisfies Record<string, PageSeo>;
 
 export type SitePath = keyof typeof SITE_SEO;
 
-/** The addresses the site has, home first: what the sitemap lists. Every one is drawn today. */
-export function sitePaths(pages: ReadonlyArray<{ href: string }> = SITE_PAGES): string[] {
-  return ['/', ...pages.map((page) => page.href)];
+/**
+ * The addresses the site has, home first: what the sitemap lists. Every one is drawn today. The network pages come
+ * from lib/site-networks.ts, which reads the network rules, so they are passed in (lib/site-crawl.ts does).
+ */
+export function sitePaths(pages: ReadonlyArray<{ href: string }> = SITE_PAGES, networks: ReadonlyArray<{ href: string }> = []): string[] {
+  return ['/', ...networks.map((page) => page.href), ...pages.map((page) => page.href)];
 }
 
 /** The title as a search result and a link card show it. */

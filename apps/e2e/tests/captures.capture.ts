@@ -32,7 +32,21 @@ const steps: Record<string, (page: Page) => Promise<Locator>> = {
     await expect(form).toBeVisible();
     return form;
   },
+  // LinkedIn and X sign in on their own sites, so Builtiz has no form for them: the picture is that network's own row
+  // of Social accounts, with what Builtiz may do there and its Connect button (scripts/run.mjs offers both here).
+  'connect-linkedin': (page) => networkRow(page, 'LinkedIn'),
+  'connect-x': (page) => networkRow(page, 'X'),
 };
+
+/** A network's row in Social accounts, drawn on its own card so the picture reads as one piece of the screen. */
+async function networkRow(page: Page, name: string): Promise<Locator> {
+  await page.goto('/social-accounts');
+  const button = page.getByRole('button', { name: `Connect ${name}`, exact: true });
+  await expect(button).toBeVisible();
+  const row = page.getByRole('listitem').filter({ has: button });
+  await row.evaluate((element) => element.setAttribute('data-capture', ''));
+  return row;
+}
 
 // As on a laptop: the form at its own width, as the public pages show it beside the steps.
 test.use({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
@@ -47,7 +61,7 @@ for (const capture of list.captures) {
     // Only the form: the page and the dimmed layer behind it are hidden, so its round corners stay clear.
     await page.addStyleTag({
       content:
-        '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog]{visibility:visible}',
+        '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog],[data-capture]{visibility:visible} [data-capture]{background:var(--card);border-radius:16px;padding:22px;width:360px}',
     });
     await page.evaluate(() => document.fonts.ready);
     const png = await form.screenshot({ animations: 'disabled', omitBackground: true });

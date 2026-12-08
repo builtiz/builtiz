@@ -45,6 +45,13 @@ export const NETWORK_LINES: Partial<Record<Network, string>> = {
   mastodon: "Builtiz posts to your Mastodon account. It reads your account's own length limit and counts a post the way Mastodon does.",
 };
 
+/**
+ * The order the site names networks in (decided 2 Dec 2026: X last, since X now markets its own "post once,
+ * everywhere"). The registry's order (`NETWORKS`) is for code. Typed over every network, so a new one is placed here.
+ * The network pages and the footer read it; the home page's names and demo switch to it with the home page's rows.
+ */
+export const SITE_NETWORK_ORDER = ['bluesky', 'mastodon', 'linkedin', 'threads', 'x'] as const satisfies readonly Network[];
+
 /** The networks people can use on the hosted copy, each with its name and its line, in the registry's order. */
 export function liveNetworks(): { network: Network; name: string; line: string }[] {
   return NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live').map((network) => ({
