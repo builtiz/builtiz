@@ -7,8 +7,9 @@
  *
  * To show one: test its steps on the real assistant, fix any step the test showed wrong, and set `lastTested` to that day, in UTC (days are counted in UTC; a day ahead of it hides
  * the assistant). That one line draws its row, its page, its footer link and sitemap lines and its step in Settings.
- * The site's pages and sitemap are rebuilt at least once a day (`revalidate` in app/(site)/layout.tsx and the
- * sitemap), and Settings reads the list on the server for each visit, so a test that lapses hides it within a day.
+ * The site's pages and sitemap are redrawn on the first visit more than a day after their last drawing (ISR,
+ * `revalidate` in app/(site)/layout.tsx and the sitemap), so a lapsed test is hidden from the visit after that redraw;
+ * Settings reads the list on the server for each visit, so it hides there at once.
  *
  * Each step is the assistant's own: its labels quoted exactly and its commands as its maker writes them, read from its
  * maker's documentation on the day in `source.readOn`. A step is UNTESTED until `lastTested` is set.
@@ -45,7 +46,7 @@ export interface Assistant {
 export const TEST_GOOD_DAYS = 90;
 
 /**
- * The first six, decided 2 Dec 2026, in that order, then the four Chintan added on 8 Dec 2026. Every step was read from
+ * The first six, decided 2 Dec 2026, in that order, then the four added on 8 Dec 2026. Every step was read from
  * its maker's documentation on 8 Dec 2026. All are UNTESTED: none has been tried on the real assistant against the
  * hosted copy yet.
  */
@@ -90,7 +91,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-08' },
   },
   {
-    // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026 (Chintan, 8 Dec: "Grok Build").
+    // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026.
     id: 'grok-build',
     name: 'Grok Build',
     // UNTESTED. Re-read 8 Dec 2026: its page names ~/.cursor/mcp.json ("Create ~/.cursor/mcp.json in your home
@@ -128,7 +129,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     ],
     source: { url: 'https://antigravity.google/docs/mcp', readOn: '2026-12-08' },
   },
-  // Added by Chintan on 8 Dec 2026.
+  // Added on 8 Dec 2026.
   {
     id: 'chatgpt',
     name: 'ChatGPT',
@@ -234,14 +235,15 @@ export function pickerChoices(day: Date, all: readonly Assistant[] = ASSISTANTS)
 }
 
 /**
- * The list page's words, said only once an assistant is shown. The answer is the assistant connection's promise as the
- * app and the terms make it (apps/web/PRODUCT.md): a yes in the chat, only allowed accounts, 10 a day, Undo.
+ * The list page's words, said only once an assistant is shown. The answer says what the terms say: Builtiz tells every
+ * assistant to wait for the yes in the chat but cannot see the chat, then what Builtiz enforces itself (allowed
+ * accounts, 10 a day, Unschedule).
  */
 export const ASSISTANTS_WORDS = {
   title: 'Draft posts from your AI assistant',
   lead: 'Connect Builtiz to the AI assistant you already use. Ask it to draft a post about what you shipped, and approve it in Builtiz.',
   asks: {
     q: 'Will it post without asking me?',
-    a: 'No. An assistant schedules or posts only after your yes in the chat. It posts only to the social accounts you allowed for it. All your assistants together post at most 10 times a day. You can undo anything an assistant schedules before it posts.',
+    a: 'Builtiz tells every assistant to show you the words and wait for your yes in the chat. Builtiz cannot see your chat, so it also sets limits. An assistant posts only to the social accounts you allowed for it. All your assistants together post at most 10 times a day. You can unschedule anything an assistant schedules before it posts',
   },
 } as const;

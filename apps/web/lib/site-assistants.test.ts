@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ASSISTANT_PAGES } from './site-assistant-pages';
+import { ASSISTANT_CAN, ASSISTANT_PAGES } from './site-assistant-pages';
 import captureList from './site-captures.json';
-import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, assistantHref, assistantPaths, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
+import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, assistantPaths, isShown, pickerChoices, shownAssistants, stepWith, TEST_GOOD_DAYS, type Assistant } from './site-assistants';
 import { sitemapXml } from './site-crawl';
 import { SHARED_ROUTES } from './site-host';
 import { networkPages } from './site-networks';
-import { SITE_SEO } from './site-seo';
+import { assistantSeo, SITE_SEO } from './site-seo';
 
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`);
 const one = ASSISTANTS[1]!;
@@ -101,16 +101,22 @@ describe('what every assistant needs before it can be shown', () => {
     }
   });
 
-  it('promises only what Builtiz does: it relies on the yes in the chat and never asks again itself', () => {
-    // Builtiz has no second question before a post: the yes in the chat is the one it needs, plus Undo (PRODUCT.md).
+  it('promises only what Builtiz does: it cannot see the chat, so no page guarantees the yes there', () => {
+    // Builtiz tells every assistant to wait for the yes in the chat, but cannot see the chat (the terms; PRODUCT.md).
+    // A page names what Builtiz enforces itself: allowed accounts, 10 a day, Unschedule, the emailed Undo.
+    const guarantees = [/Builtiz asks/i, /as well as Builtiz/i, /\bonly after\b/i, /Builtiz (schedules|posts|never posts)/i, /Nothing is posted until/i, /^No\. (It|An assistant) (schedules|posts|drafts|saves)/];
+    const shared = [...ASSISTANT_CAN, ASSISTANTS_WORDS.lead, ASSISTANTS_WORDS.asks.q, ASSISTANTS_WORDS.asks.a, SITE_SEO[ASSISTANTS_HREF].title, SITE_SEO[ASSISTANTS_HREF].description];
+    const texts: [string, string][] = shared.map((text) => ['shared', text]);
     for (const assistant of ASSISTANTS) {
       const page = ASSISTANT_PAGES[assistant.id]!;
-      const text = [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
-      expect(text, assistant.id).not.toMatch(/Builtiz asks/i);
-      expect(text, assistant.id).not.toMatch(/as well as Builtiz/i);
+      const seo = assistantSeo(assistant.name);
+      for (const text of [page.lead, assistant.step.words, ...assistant.steps.map((step) => step.words), ...page.limits, ...page.prompts, page.disconnect, ...page.faq.flatMap((item) => [item.q, item.a]), seo.title, seo.description]) {
+        texts.push([assistant.id, text]);
+      }
       // Builtiz keeps no reason for a failed post that an assistant can read.
       expect(page.prompts.join(' '), assistant.id).not.toMatch(/\bwhy\b/i);
     }
+    for (const [where, text] of texts) for (const guarantee of guarantees) expect(text, where).not.toMatch(guarantee);
   });
 
   it('keeps every assistant picture out of public/, so none has an address before its page is shown', () => {

@@ -61,7 +61,7 @@ export const SITE_SEO = {
   // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.
   '/assistants': {
     title: 'AI assistants that work with Builtiz',
-    description: 'Draft and schedule posts from the AI assistant you already use. Builtiz posts only after your yes in the chat.',
+    description: 'Draft and schedule posts from the AI assistant you already use. You choose what it may do, and where it may post.',
   },
   // The network part of the site (lib/site-networks.ts): the list, then one page per network that is `live`;
   // site-networks.test.ts holds the two lists together.
@@ -129,7 +129,7 @@ export function pageMetadata(path: SitePath): Metadata {
 export function assistantSeo(name: string): PageSeo {
   return {
     title: `Builtiz in ${name}: draft and schedule posts`,
-    description: `Connect Builtiz to ${name} and draft posts about what you ship. Builtiz posts only after your yes in the chat.`,
+    description: `Connect Builtiz to ${name} and draft posts about what you ship. You choose what it may do, and where it may post.`,
   };
 }
 

@@ -20,12 +20,14 @@ export interface AssistantPage {
 
 /**
  * What any connected assistant can do in Builtiz, the same for every assistant: the assistant connection as built
- * (apps/web/PRODUCT.md, docs/architecture.md): read, draft, and schedule or post only after a yes in the chat.
+ * (apps/web/PRODUCT.md, docs/architecture.md, the terms): read, draft, and schedule or post if allowed. Builtiz tells
+ * every assistant to wait for the person's yes in the chat, but cannot see the chat, so no page promises that yes: it
+ * names what Builtiz itself enforces (allowed accounts, 10 a day, Unschedule, the emailed Undo).
  */
 export const ASSISTANT_CAN = [
   'It reads your drafts, your posts and your social accounts in Builtiz.',
   'It writes drafts, which wait in Approvals until you approve them. It can change drafts, yours too.',
-  'It schedules, posts or unschedules only after your yes in the chat, and only on the accounts you allowed.',
+  'It schedules, posts or unschedules only if you allowed it, and only on the accounts you chose. Builtiz tells it to wait for your yes in the chat, but cannot see your chat.',
   'All your assistants together post at most 10 times a day. You can undo anything an assistant schedules before it posts.',
 ] as const;
 
@@ -50,7 +52,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Does Claude need a paid plan for this?', a: 'No. The free plan can add one custom connector, and Builtiz can be that one.' },
       { q: 'Can my whole team use it?', a: 'Yes, on a Team or Enterprise plan. An owner adds Builtiz once, and each person connects their own Builtiz account.' },
       { q: 'Does Claude see my other drafts?', a: 'It can read your drafts and posts in Builtiz while it is connected, to work with them. It never reads your feed or your messages on a network.' },
-      { q: 'Where do the drafts it writes go?', a: 'To Approvals in Builtiz, marked "From Claude". Nothing is posted until you approve it, or say yes in the chat.' },
+      { q: 'Where do the drafts it writes go?', a: 'To Approvals in Builtiz, marked "From Claude", where you approve them.' },
     ],
   },
   'claude-code': {
@@ -68,7 +70,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: 'In Claude Code, type /mcp, choose builtiz, and press "Clear authentication". To remove it too, run claude mcp remove builtiz.',
     faq: [
       { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code reads what it already reads in your project. Builtiz gets only the draft it writes, never your code.' },
-      { q: 'Can it schedule without me?', a: 'No. It schedules only after your yes in the terminal. You can undo it in Builtiz before it posts.' },
+      { q: 'Can it schedule without me?', a: 'Builtiz tells it to show you the post and wait for your yes in the terminal. Claude Code also asks before it uses a tool, unless you allowed it. You can unschedule the post in Builtiz.' },
       { q: 'What if the browser does not open?', a: 'Type /mcp again and choose builtiz. Claude Code shows the sign-in link to open yourself.' },
       { q: 'Does it work in every project?', a: 'It works where you added Builtiz. Add it once more in a project that has its own list.' },
     ],
@@ -87,7 +89,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: "Remove the [mcp_servers.builtiz] lines from Codex's config.toml.",
     faq: [
       { q: 'Where is config.toml?', a: 'In the .codex folder in your home folder: ~/.codex/config.toml.' },
-      { q: 'Does Codex post on its own?', a: 'No. It saves drafts for you to approve, and schedules only after your yes in the chat.' },
+      { q: 'Does Codex post on its own?', a: 'It saves drafts for you to approve. Builtiz tells it to wait for your yes before it schedules, though Builtiz cannot see your chat.' },
       { q: 'Do I need a browser to sign in?', a: 'Yes, once. Codex opens Builtiz in your browser, where you choose what it may do.' },
       { q: 'Can I use it in the editor too?', a: 'Yes. The editor extension reads the same settings, so Builtiz is there once it is added.' },
     ],
@@ -106,9 +108,11 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: 'Remove the builtiz lines from ~/.cursor/mcp.json.',
     faq: [
       { q: 'Should I add it for one project or all of them?', a: 'Add it in your home folder to have it everywhere, or in one project to keep it there.' },
+      // Grok Build's page, read 8 Dec 2026 (docs.grok.com/build/agents-window/mcp): "Hosted Cloud Agents don't read
+      // ~/.cursor/mcp.json. They use the servers configured at cursor.com/agents and your team's servers."
       { q: 'Does it work in cloud agents?', a: 'Not from the file in your home folder. Cloud agents use the servers set up for them in your Grok Build account.' },
       { q: 'I use Cursor. Is this the same?', a: 'Yes. Cursor is now called Grok Build, from the same maker. It still reads ~/.cursor/mcp.json.' },
-      { q: 'Will Grok Build post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in its chat.' },
+      { q: 'Will Grok Build post without asking?', a: 'Builtiz tells it to ask you first in its chat. Builtiz cannot see that chat, so you can also unschedule any post in Builtiz.' },
       { q: 'How does it sign in?', a: 'Grok Build opens Builtiz in your browser the first time, where you choose what it may do.' },
     ],
   },
@@ -127,7 +131,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     faq: [
       { q: 'Do I need Copilot?', a: 'Yes. Builtiz works with Copilot in VS Code.' },
       { q: 'My organization blocks it. What now?', a: 'Ask whoever runs Copilot for your organization to allow it. Builtiz cannot change that setting.' },
-      { q: 'Does it post on its own?', a: 'No. It saves drafts for you to approve, and schedules only after your yes in the chat.' },
+      { q: 'Does it post on its own?', a: 'It saves drafts for you to approve. Before it schedules, Builtiz tells it to wait for your yes in the chat.' },
       { q: 'Why does VS Code ask me to sign in?', a: 'Builtiz needs to know who you are, then you choose what VS Code may do. It happens once.' },
     ],
   },
@@ -145,7 +149,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     disconnect: 'Open "Manage MCP Servers" and "View raw config" again, remove the builtiz lines and save.',
     faq: [
       { q: 'Where is the settings file?', a: 'Open the agent panel\'s "…" menu, then "MCP Servers", "Manage MCP Servers" and "View raw config".' },
-      { q: 'Does the agent post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in the chat.' },
+      { q: 'Does the agent post without asking?', a: 'Builtiz tells it to show you the words and wait for your yes. It can post only to the accounts you allowed.' },
       { q: 'Can I use it in one workspace only?', a: 'Yes. Add it to the workspace file instead of the one in your home folder.' },
       { q: 'What can it read in Builtiz?', a: 'Your drafts, your posts and your social accounts in Builtiz. Nothing from your networks themselves.' },
     ],
@@ -166,7 +170,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     faq: [
       { q: 'Which ChatGPT plan do I need?', a: 'Business, Enterprise or Edu, to draft and schedule. Pro can read your Builtiz drafts and posts, but not write.' },
       { q: 'Can I add it on my phone?', a: 'No. Add it in ChatGPT on the web. Its page says the phone apps cannot.' },
-      { q: 'Why does ChatGPT ask me to confirm?', a: 'ChatGPT asks before some actions, depending on its permissions. Builtiz schedules or posts only after your yes in the chat, and you can undo it before it posts.' },
+      { q: 'Why does ChatGPT ask me to confirm?', a: 'ChatGPT asks before some actions, depending on its permissions. Builtiz tells it to show you the words and wait for your yes, but it cannot see your chat. You can unschedule any post in Builtiz before it posts. With email notices on, you get an Undo link for a post due within 1 hour.' },
       { q: 'Is this the ChatGPT app directory?', a: 'No. You add Builtiz yourself, by its address. A listing in ChatGPT\'s directory comes later.' },
     ],
   },
@@ -186,7 +190,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'I use Windsurf. Is this the same?', a: 'Yes. Devin Desktop is the new name for Windsurf, from the same maker.' },
       { q: 'Builtiz says "Needs authentication". What now?', a: 'Press "Authenticate" beside it in Customize, then "MCPs". Your browser opens Builtiz to sign in.' },
       { q: 'My team cannot add it. Why?', a: 'An admin may allow only servers from a list. Ask them to add Builtiz to it.' },
-      { q: 'Will it post on its own?', a: 'No. It drafts for you to approve, and schedules only after your yes in the chat.' },
+      { q: 'Will it post on its own?', a: 'It drafts for you to approve. Builtiz tells it to wait for your yes before it schedules, and allows at most 10 posts a day.' },
     ],
   },
   'gemini-cli': {
@@ -205,7 +209,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Can I use it without paying Google?', a: 'No. Free and Google One users now get Antigravity CLI instead.' },
       { q: 'How do I sign in again?', a: 'Type /mcp auth builtiz in Gemini CLI. Your browser opens Builtiz.' },
       { q: 'Does it send my code to Builtiz?', a: 'No. Builtiz gets only the drafts it writes, never your files.' },
-      { q: 'Will it schedule without asking?', a: 'No. It schedules only after your yes in the chat, and you can undo it in Builtiz.' },
+      { q: 'Will it schedule without asking?', a: 'Builtiz tells it to ask you in the chat first. You can unschedule a post in Builtiz until it posts.' },
     ],
   },
   zed: {
@@ -223,7 +227,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     faq: [
       { q: 'Can I add it in settings.json instead?', a: 'Yes. Add builtiz under "context_servers" with its address as "url".' },
       { q: 'Why does Zed ask me to sign in?', a: 'Builtiz needs to know who you are, then you choose what Zed may do. It happens once.' },
-      { q: 'Does it post without asking?', a: 'No. It drafts for you to approve, and schedules only after your yes in the chat.' },
+      { q: 'Does it post without asking?', a: 'It drafts for you to approve. Builtiz tells it to wait for your yes, and you can unschedule any post in Builtiz.' },
       { q: 'What can it see in Builtiz?', a: 'Your drafts, your posts and your social accounts in Builtiz, while it is connected.' },
     ],
   },

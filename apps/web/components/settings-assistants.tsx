@@ -252,7 +252,8 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
       </p>
       {choice && step ? (
         <div className="flex flex-col gap-2.5">
-          <p className="text-body text-ink-secondary">{step.words}</p>
+          {/* Numbered like the steps under "More steps", which go on from 2. */}
+          <p className="text-body text-ink-secondary">{more.length > 0 ? `1. ${step.words}` : step.words}</p>
           {step.copy ? <CopyLine text={step.copy} what={step.copy === address ? 'the address' : 'this step'} onCopy={() => void copy(step.copy!, step.copy === address ? 'address' : 'step')} /> : null}
           {more.length > 0 ? (
             <details className="group">

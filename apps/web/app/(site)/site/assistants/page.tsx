@@ -19,7 +19,7 @@ export function generateMetadata(): Metadata {
 const LEAD = 'text-title leading-7 text-ink-secondary';
 
 export default function AssistantsPage() {
-  // Read when the page is drawn: at build, then at most a day later (app/(site)/layout.tsx), so a lapsed test hides it.
+  // Read when the page is drawn: at build, then on the first visit more than a day later (ISR, app/(site)/layout.tsx).
   const shown = shownAssistants();
   if (shown.length === 0) notFound();
 

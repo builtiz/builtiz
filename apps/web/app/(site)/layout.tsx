@@ -16,9 +16,10 @@ import { readSiteSettings } from '@/lib/site-host';
 const site = readSiteSettings(process.env);
 
 /**
- * Every public page is drawn again at most a day after its last drawing (ISR). The AI assistant pages, their row in
- * the footer and the sitemap depend on today's date in UTC (lib/site-assistants.ts, 90 days after a test), so a test
- * that lapses hides its pages within a day, with no new build. Next uses the lowest `revalidate` of a route's layouts
+ * Every public page is redrawn (ISR) on the first visit more than a day after its last drawing: that visit still gets
+ * the old page, and the next one gets the new. The AI assistant pages, their row in the footer and the sitemap depend
+ * on today's date in UTC (lib/site-assistants.ts, 90 days after a test), so a lapsed test is hidden from the first
+ * visit after that redraw, with no new build. Next uses the lowest `revalidate` of a route's layouts
  * and page, so this holds for every page under it.
  */
 export const revalidate = 86400;
