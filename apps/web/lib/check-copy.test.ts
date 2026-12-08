@@ -21,6 +21,9 @@ function copyOfRepo(files: Record<string, string>): string {
   mkdirSync(join(root, 'apps/web'), { recursive: true });
   copyFileSync(join(repo, 'apps/web/package.json'), join(root, 'apps/web/package.json'));
   symlinkSync(join(repo, 'apps/web/node_modules'), join(root, 'apps/web/node_modules'));
+  // The check also reads the network pages' dates (step 6), so the copy holds that file as the repo has it.
+  mkdirSync(join(root, 'apps/web/lib'), { recursive: true });
+  copyFileSync(join(repo, 'apps/web/lib/site-networks.ts'), join(root, 'apps/web/lib/site-networks.ts'));
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
