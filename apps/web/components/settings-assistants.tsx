@@ -399,8 +399,8 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
 
 /**
  * "May post to", then the pictures of those social accounts side by side (never overlapping: each picture's corner
- * badge says its network); each one's name on hover, all of them for screen readers, and in Change, with "(needs
- * reconnecting)" beside one that does (`mayPostToName`).
+ * badge says its network); each one's name on hover and all of them for screen readers, with "(needs reconnecting)"
+ * after one that does (`mayPostToName`), and in Change.
  */
 function MayPostTo({ accounts }: { accounts: SocialAccount[] }) {
   const words = accounts.map(mayPostToName);

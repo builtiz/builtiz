@@ -290,13 +290,14 @@ export function disconnectedLine(name: string, count: number): string | null {
 }
 
 /**
- * When social accounts it may post to need reconnecting: they stay chosen, and its posts there wait on hold, posting at
- * their time only if the person reconnects first (apps/api/src/posts.ts), so the row says how many and where. The same
- * words when the network said the account can't post: Social accounts names both "Needs reconnecting", with Reconnect.
+ * When social accounts it may post to need reconnecting: they stay chosen, and its posts there wait on hold. A reconnect
+ * sends only those whose time is still ahead (apps/api/src/networks/social-accounts.ts), so the row says how many, where,
+ * and that. The same words when the network said the account can't post: Social accounts names both "Needs
+ * reconnecting", and says there what that one needs.
  */
 export function reconnectLine(name: string, count: number): string | null {
   if (count <= 0) return null;
   return count === 1
-    ? `1 social account you chose for ${name} needs reconnecting. Posts from ${name} there wait on hold until you reconnect it in Social accounts.`
-    : `${count} social accounts you chose for ${name} need reconnecting. Posts from ${name} there wait on hold until you reconnect them in Social accounts.`;
+    ? `1 social account you chose for ${name} needs reconnecting in Social accounts. Posts from ${name} there wait on hold, and post at their time only if you reconnect first.`
+    : `${count} social accounts you chose for ${name} need reconnecting in Social accounts. Posts from ${name} there wait on hold, and post at their time only if you reconnect first.`;
 }
