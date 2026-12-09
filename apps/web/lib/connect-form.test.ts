@@ -87,4 +87,9 @@ describe('the one connect form', () => {
     expect(readFormForTest()?.accountId).toBeNull();
     expect(readFormForTest()?.turn).toBe(first!.turn + 1);
   });
+
+  it("opens Discord's box first for a new Discord channel: its page asks for steps a person must know before going", () => {
+    openConnectForm(null, 'discord');
+    expect(readFormForTest()).toMatchObject({ accountId: null, network: 'discord' });
+  });
 });

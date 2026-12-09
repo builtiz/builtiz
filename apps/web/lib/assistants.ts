@@ -116,7 +116,7 @@ export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
 /** What a connected assistant may do, in one line for its row in Settings. */
 export function choiceLine(canPost: boolean): string {
-  return canPost ? 'May schedule after you confirm in the chat' : 'Drafts only';
+  return canPost ? 'May schedule after you confirm' : 'Drafts only';
 }
 
 /**
@@ -130,9 +130,14 @@ export function startingChoice(connected: Assistant | null, socialAccountIds: re
   return { canPost: true, socialAccountIds: [...socialAccountIds] };
 }
 
-/** The social accounts a Settings row names: up to 3, then how many more. */
-export function accountsShown<T>(accounts: readonly T[], max = 3): { shown: T[]; more: number } {
-  return { shown: accounts.slice(0, max), more: Math.max(0, accounts.length - max) };
+/**
+ * How many social accounts an assistant may post to, out of all those connected: a count, never a list of names, so
+ * the row stays one line (the names are in Change).
+ */
+export function accountsLine(chosen: number, total: number): string {
+  if (chosen <= 0) return 'No social accounts chosen yet';
+  if (chosen >= total) return total === 1 ? '1 social account' : total === 2 ? 'Both social accounts' : `All ${total} social accounts`;
+  return `${chosen} of ${total} social accounts`;
 }
 
 /** "Connected Fri, Dec 4", in the account's time zone, with the year only when it is not this year. */
@@ -141,13 +146,21 @@ export function connectedLine(connectedAt: string, now: number, zone: string): s
 }
 
 /**
- * A Settings row's last line: when it was connected and last used. From Allow until its app collects its sign-in
- * (seconds; at most 15 minutes, after which an app that never did is no longer listed), that Builtiz waits for the app.
+ * A Settings row's one line: what it may do, how many social accounts (with posting; none when they could not be
+ * read), and when it was last used. From Allow until its app collects its sign-in (seconds; at most 15 minutes, after
+ * which an app that never did is no longer listed), that Builtiz waits for the app.
  */
-export function timeLine(assistant: Pick<Assistant, 'name' | 'connectedAt' | 'lastUsedAt' | 'signInFinished'>, now: number, zone: string): string {
+export function rowLine(
+  assistant: Pick<Assistant, 'name' | 'canPost' | 'lastUsedAt' | 'signInFinished'>,
+  accounts: { chosen: number; total: number } | null,
+  now: number,
+  zone: string,
+): string {
   // Only false: an API a few minutes older than this web app does not send it.
-  if (assistant.signInFinished === false) return `Allowed ${dateWords(dayOf(Date.parse(assistant.connectedAt), zone), dayOf(now, zone))} · Waiting for ${assistant.name} to finish connecting…`;
-  return `${connectedLine(assistant.connectedAt, now, zone)} · ${lastUsedLine(assistant.lastUsedAt, now, zone)}`;
+  const time = assistant.signInFinished === false ? `Waiting for ${assistant.name} to finish connecting…` : lastUsedLine(assistant.lastUsedAt, now, zone);
+  const parts = [choiceLine(assistant.canPost)];
+  if (assistant.canPost && accounts) parts.push(accountsLine(accounts.chosen, accounts.total));
+  return [...parts, time].join(' · ');
 }
 
 /**

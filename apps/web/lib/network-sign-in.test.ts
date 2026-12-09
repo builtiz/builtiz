@@ -1,6 +1,6 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { beforeLeaving, connectedBackWords, connectLine, DISCORD_STEPS, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
+import { beforeLeaving, CONNECT_NOTE, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
 import { shownName } from './shown-name';
 
 const NOW = Date.parse('2026-11-23T18:00:00Z');
@@ -33,16 +33,31 @@ describe('naming an account', () => {
 });
 
 describe('connecting on the network\'s own page', () => {
-  it("says what Discord's page asks before the person goes there, in Discord's own labels", () => {
-    expect(connectLine('discord')).toBe(DISCORD_STEPS);
-    expect(beforeLeaving('discord')).toBe(DISCORD_STEPS);
-    for (const label of ['"Add to server"', '"Manage Server"', '"Add a webhook to"', '"Authorize"']) expect(DISCORD_STEPS).toContain(label);
-    expect(DISCORD_STEPS).toContain("ask the Discord server's owner");
+  it("says what Discord's page asks in a box before the person goes there, in Discord's own labels", () => {
+    const sentences = [...DISCORD_BOX.steps.flatMap((step) => step.split(/(?<=\.) /)), DISCORD_BOX.after];
+    const all = sentences.join(' ');
+    for (const label of ['"Add to server"', '"Manage Server"', '"Add a webhook to"', '"Authorize"']) expect(all).toContain(label);
+    expect(all).toContain("ask the Discord server's owner");
+    expect(DISCORD_BOX.title).toBe('Connect Discord');
+    expect(DISCORD_BOX.button).toBe('Continue');
     // One idea per sentence, and no "scroll down" (docs/ui-copy.md, rules 2 and 7).
-    expect(DISCORD_STEPS).not.toMatch(/scroll/i);
-    for (const sentence of DISCORD_STEPS.split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
+    expect(all).not.toMatch(/scroll/i);
+    for (const sentence of sentences) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
     // Each sentence names Discord, so none reads as Builtiz's own server or channel.
-    for (const sentence of DISCORD_STEPS.split(/(?<=\.) /)) expect(sentence).toMatch(/Discord/);
+    for (const sentence of sentences) expect(sentence).toMatch(/Discord/);
+    expect(DISCORD_BOX.after).toBe("Builtiz posts only what you schedule in that Discord channel, and can't read it.");
+  });
+
+  it('says once, under every network, what a network page may list and what Builtiz does', () => {
+    expect(CONNECT_NOTE).toBe("A network's page may list more than Builtiz uses. Builtiz posts only what you schedule, and reads only your profile and newest posts.");
+    for (const sentence of CONNECT_NOTE.split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
+  });
+
+  it('names each network\'s connect button by what it adds: a first account, another account, or another place', () => {
+    expect(connectButtonName('bluesky', false)).toBe('Connect Bluesky');
+    expect(connectButtonName('bluesky', true)).toBe('Add another Bluesky account');
+    expect(connectButtonName('discord', true)).toBe('Add another Discord channel');
+    expect(connectButtonName('x', false)).toBe('Connect X');
   });
 
   it('is how LinkedIn connects, and Bluesky is not', () => {

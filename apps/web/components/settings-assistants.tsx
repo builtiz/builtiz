@@ -1,10 +1,9 @@
 'use client';
 
 import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@builtiz/contracts';
-import { Copy } from 'lucide-react';
+import { Copy, Ellipsis } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
-import { NetworkIcon } from '@/components/network-mark';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { SettingSwitch } from '@/components/setting-switch';
 import {
@@ -18,14 +17,14 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  accountsShown,
   changeAssistant,
   changeLine,
-  choiceLine,
+  connectedLine,
   disconnectAssistant,
   disconnectedLine,
   disconnectWords,
@@ -34,17 +33,16 @@ import {
   emailsSavedLine,
   listAssistants,
   postsTodayLine,
+  rowLine,
   savedLine,
   saveEmailsBeforePosts,
   serverAddress,
-  timeLine,
   waitingHint,
   waitingUntil,
 } from '@/lib/assistants';
 import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
-import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { say } from '@/lib/toasts';
@@ -55,8 +53,8 @@ const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Tr
 const WAITING_READ_MS = 5_000;
 
 /**
- * Settings > AI assistants: each connected assistant with what it may do, where it may post and when it was last
- * used, with Change and Disconnect. With none, the address to paste into an assistant.
+ * Settings > AI assistants: each connected assistant in one line (what it may do, how many social accounts, when it
+ * was last used), with Change, and Disconnect in its "…" menu. With none, the address to paste into an assistant.
  */
 export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
   const [assistants, setAssistants] = useState<Assistant[] | null | undefined>(undefined);
@@ -153,7 +151,11 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
                     assistant={assistant}
                     socialAccounts={socialAccounts}
                     onChange={() => open(() => setChanging(assistant))}
-                    onDisconnect={() => open(() => setAsking(assistant))}
+                    onDisconnect={(from) => {
+                      // Back to the row's "…" button afterwards: the menu item that was pressed is gone.
+                      opener.current = from;
+                      setAsking(assistant);
+                    }}
                   />
                 ))}
               </ul>
@@ -188,7 +190,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
       <AlertDialog open={asking !== null} onOpenChange={(isOpen) => (isOpen ? undefined : setAsking(null))}>
         <AlertDialogContent
           onCloseAutoFocus={(event) => {
-            // After Keep connected or Escape, back to the row's Disconnect; after Disconnect the row is gone and the
+            // After Keep connected or Escape, back to the row's "…"; after Disconnect the row is gone and the
             // keyboard goes to the section's heading (`disconnect`).
             event.preventDefault();
             if (opener.current?.isConnected) opener.current.focus();
@@ -327,54 +329,49 @@ function CopyLine({ text, what, onCopy }: { text: string; what: string; onCopy: 
   );
 }
 
-function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { assistant: Assistant; socialAccounts: SocialAccount[] | null; onChange: () => void; onDisconnect: () => void }) {
+/**
+ * One assistant: its name and where it connects, then one line (lib/assistants.ts `rowLine`). Which social accounts it
+ * may post to is a count here; their names are in Change. Disconnect is in the "…" menu, as on Social accounts.
+ */
+function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { assistant: Assistant; socialAccounts: SocialAccount[] | null; onChange: () => void; onDisconnect: (from: HTMLElement | null) => void }) {
   const { shown: zone } = useTimeZone();
-  const now = Date.now();
-  // A disconnected social account can no longer be posted to, so it is not listed as one it may post to.
-  const accounts = (socialAccounts ?? []).filter((account) => assistant.socialAccountIds.includes(account.id) && account.state !== 'disconnected');
+  const menu = useRef<HTMLButtonElement>(null);
+  // A disconnected social account can no longer be posted to, so it is counted in neither number.
+  const connected = socialAccounts?.filter((account) => account.state !== 'disconnected') ?? null;
+  const accounts = connected ? { chosen: connected.filter((account) => assistant.socialAccountIds.includes(account.id)).length, total: connected.length } : null;
   return (
-    <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
-      <div className="flex min-w-0 flex-col gap-0.5">
+    <li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <p className="text-body [overflow-wrap:anywhere]">
           <span className="font-semibold">{assistant.name}</span> <span className="text-muted-foreground">· {assistant.address}</span>
         </p>
-        <p className="text-body text-ink-secondary">{choiceLine(assistant.canPost)}</p>
-        {assistant.canPost ? (
-          socialAccounts === null ? (
-            <p className="text-body text-ink-secondary">Builtiz couldn't load its social accounts.</p>
-          ) : accounts.length > 0 ? (
-            <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-body text-ink-secondary">
-              {accountsShown(accounts).shown.map((account) => (
-                <span key={account.id} className="inline-flex min-w-0 items-center gap-1.5">
-                  <NetworkIcon network={account.network} className="size-3.5 shrink-0" />
-                  <span className="truncate">{shownName(account)}</span>
-                </span>
-              ))}
-              {accountsShown(accounts).more > 0 ? <span>and {accountsShown(accounts).more} more</span> : null}
-            </p>
-          ) : (
-            <p className="text-body text-ink-secondary">No social accounts chosen yet</p>
-          )
-        ) : null}
+        <p className="text-body text-ink-secondary">{rowLine(assistant, accounts, Date.now(), zone)}</p>
         {assistant.canPost && disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts) ? (
           <p className="text-body text-ink-secondary">{disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts)}</p>
         ) : null}
-        <p className="text-xs text-muted-foreground">{timeLine(assistant, now, zone)}</p>
         {assistant.signInFinished === false ? <p className="text-body text-ink-secondary">{waitingHint(assistant.name)}</p> : null}
       </div>
-      <div className="flex shrink-0 gap-2">
-        <Button variant="secondary" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
           Change
         </Button>
-        <Button variant="secondary" onClick={onDisconnect} aria-label={`Disconnect ${assistant.name}`}>
-          Disconnect
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button ref={menu} variant="ghost" size="icon" aria-label={`More for ${assistant.name}`} className="pointer-coarse:size-11">
+              <Ellipsis aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => onDisconnect(menu.current)}>Disconnect</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </li>
   );
 }
 
 function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assistant: Assistant; socialAccounts: SocialAccount[] | null; onClose: () => void; onSaved: (saved: Assistant) => void }) {
+  const { shown: zone } = useTimeZone();
   const [choice, setChoice] = useState<Choice>({ canPost: assistant.canPost, socialAccountIds: assistant.socialAccountIds });
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -403,6 +400,8 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
         <DialogHeader>
           <DialogTitle className="[overflow-wrap:anywhere]">Change what {assistant.name} may do</DialogTitle>
           <DialogDescription>{changeLine(assistant)}</DialogDescription>
+          {/* Moved here from the row, which says only when it was last used. */}
+          {assistant.signInFinished !== false ? <p className="text-xs text-muted-foreground">{connectedLine(assistant.connectedAt, Date.now(), zone)}</p> : null}
         </DialogHeader>
         <form
           className="flex min-w-0 flex-col gap-4"
