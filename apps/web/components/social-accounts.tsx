@@ -27,8 +27,8 @@ import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
-import { connectLine, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
-import { useLeaving } from '../lib/network-sign-in-go';
+import { CONNECT_NOTE, connectButtonName, endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
+import { useLeaving, useLeavingTo } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
 import { loadSocialAccounts, socialAccountDisconnected, testNetworkPostsMoved, useSocialAccounts } from '../lib/social-accounts-store';
@@ -63,6 +63,7 @@ export function SocialAccountsScreen() {
   const { status, accounts, turnedOn, offered, onTestNetwork } = social;
   const zone = useTimeZone().shown;
   const leaving = useLeaving();
+  const leavingTo = useLeavingTo();
 
   // The count of posts on the test network changes elsewhere (a post is scheduled or posted): this screen reads
   // the list once more, behind what it shows, each time it is opened.
@@ -138,30 +139,36 @@ export function SocialAccountsScreen() {
     requestAnimationFrame(() => list.current?.focus());
   };
 
-  /** One row per network this copy can connect: its mark, what connecting means, and its button. */
+  /**
+   * A tile per network this copy can connect: its mark and name, and "Channel" under a network where Builtiz posts to
+   * a place (Discord). What each network asks is in its own form, or said once under all of them (`CONNECT_NOTE`).
+   */
   const networks = (
-    <ul className="flex flex-col gap-3">
-      {offered.map((network: SocialNetwork) => (
-        <li key={network} className="flex flex-wrap items-start gap-x-3 gap-y-2">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-ink-secondary">
-            <NetworkIcon network={network} className="size-4" />
-          </span>
-          <span className="flex min-w-0 flex-1 basis-48 flex-col">
-            <span className="font-semibold">{RULES[network].name}</span>
-            <span className="max-w-[60ch] text-xs text-ink-secondary">{connectLine(network)}</span>
-          </span>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="ml-auto pointer-coarse:h-11"
-            aria-disabled={(signsInOnItsPage(network) && leaving) || undefined}
-            onClick={() => openConnectForm(null, network)}
-          >
-            {signsInOnItsPage(network) && leaving ? leavingWords(network) : accounts.some((account) => account.network === network) ? `Add another ${RULES[network].name} ${RULES[network].place ?? 'account'}` : `Connect ${RULES[network].name}`}
-          </Button>
-        </li>
-      ))}
-    </ul>
+    // 3 tiles across, 4 once the card is wide enough: the card's own width decides, not the window's.
+    <div className="@container/networks">
+      <ul className="grid grid-cols-3 gap-2 @min-[440px]/networks:grid-cols-4">
+        {offered.map((network: SocialNetwork) => {
+          const going = leavingTo === network;
+          const { name, place } = RULES[network];
+          return (
+            <li key={network} className="flex">
+              <Button
+                variant="outline"
+                className="h-auto min-h-19 w-full flex-col justify-start gap-1.5 px-2 py-3 text-center whitespace-normal aria-disabled:cursor-wait aria-disabled:opacity-60"
+                aria-label={going ? leavingWords(network) : connectButtonName(network, accounts.some((account) => account.network === network))}
+                aria-disabled={leaving || undefined}
+                // While the browser leaves for one network, the others wait: no form opens over a page that is going.
+                onClick={() => (leaving ? undefined : openConnectForm(null, network))}
+              >
+                <NetworkIcon network={network} className="size-5" />
+                <span className="font-semibold">{going ? leavingWords(network) : name}</span>
+                {place && !going ? <span className="text-xs text-muted-foreground">{`${place[0]!.toUpperCase()}${place.slice(1)}`}</span> : null}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 
   return (
@@ -247,6 +254,7 @@ export function SocialAccountsScreen() {
             <div className="flex flex-col gap-3 px-4 py-4 sm:px-[22px]">
               <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
               {networks}
+              <p className="text-xs text-ink-secondary">{CONNECT_NOTE}</p>
             </div>
           </Section>
         ) : null}

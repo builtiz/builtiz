@@ -1,4 +1,4 @@
-import { ASSISTANT_SIGN_IN_MINUTES } from '@builtiz/contracts';
+import { ASSISTANT_SIGN_IN_MINUTES, ON_THIS_COMPUTER } from '@builtiz/contracts';
 import { reportAssistantConnected, reportAssistantsDisconnected } from './analytics-events.js';
 import { assistantPostsToday } from './assistant-posting.js';
 import {
@@ -150,7 +150,7 @@ export function addressOf(redirectUri: string): string | undefined {
   const privateUse = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$/.test(scheme) && scheme.length <= 100 && url.host === '' && !redirectUri.slice(scheme.length + 1).startsWith('//');
   const named = APP_SCHEMES.get(scheme);
   if (!privateUse && !(named && url.host === named)) return undefined;
-  return `an app on this computer that opens ${scheme}: links`;
+  return `${ON_THIS_COMPUTER} that opens ${scheme}: links`;
 }
 
 /** Apps' own schemes that carry a host, allowed by name with the one host checked for each (Cursor's sign-in return). */
@@ -178,9 +178,6 @@ export async function samePlaceAsAllowed(db: Database, userId: string, clientId:
     .where(and(eq(assistants.clientId, clientId), eq(assistants.userId, userId), isNull(assistants.disconnectedAt)));
   return !live || live.address === addressOf(redirectUri);
 }
-
-/** The address of an app on the person's computer, as the permission screen and Settings say it. */
-export const ON_THIS_COMPUTER = 'an app on this computer';
 
 function webOf(value: string): { host: string; secure: boolean } | undefined {
   try {

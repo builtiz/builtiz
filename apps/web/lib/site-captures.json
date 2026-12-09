@@ -78,7 +78,7 @@
     {
       "id": "connect-linkedin",
       "file": "apps/web/public/site/captures/connect-linkedin.webp",
-      "alt": "The LinkedIn row of Social accounts in Builtiz: what Builtiz may do with your LinkedIn account, and the Connect LinkedIn button.",
+      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on LinkedIn, and what Builtiz may do there.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
         "apps/web/lib/network-sign-in.ts",
@@ -104,7 +104,7 @@
     {
       "id": "connect-x",
       "file": "apps/web/public/site/captures/connect-x.webp",
-      "alt": "The X row of Social accounts in Builtiz: what Builtiz may do with your X account, and the Connect X button.",
+      "alt": "The networks to connect in Social accounts in Builtiz, with the pointer on X, and what Builtiz may do there.",
       "sources": [
         "apps/web/components/social-accounts.tsx",
         "apps/web/lib/network-sign-in.ts",
@@ -130,8 +130,9 @@
     {
       "id": "connect-discord",
       "file": "apps/web/public/site/captures/connect-discord.webp",
-      "alt": "The Discord row of Social accounts in Builtiz: what Builtiz may do in a Discord channel, and the Connect Discord button.",
+      "alt": "The box in Builtiz before Discord's page opens: the three steps on Discord's page, and Continue to Discord.",
       "sources": [
+        "apps/web/components/discord-dialog.tsx",
         "apps/web/components/social-accounts.tsx",
         "apps/web/lib/network-sign-in.ts",
         "packages/connectors/src/discord/rules.ts",
@@ -151,7 +152,8 @@
         "packages/connectors/src/bluesky/rules.ts",
         "packages/connectors/src/linkedin/rules.ts",
         "packages/connectors/src/mastodon/rules.ts",
-        "packages/connectors/src/x/rules.ts"
+        "packages/connectors/src/x/rules.ts",
+        "apps/web/components/connect-dialog-host.tsx"
       ]
     },
     {

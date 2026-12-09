@@ -8,13 +8,14 @@ import { NetworkIcon } from './network-mark';
 /**
  * A social account's face, beside its @name: the picture the person shows on the network when Builtiz has its
  * address and it loads, else the network's mark alone, exactly as before there were pictures. Decoration: the
- * @name beside it is the name, so the picture has no words of its own.
+ * @name beside it is the name, so the picture has no words of its own; where it stands without one (after "May post
+ * to" in Settings > AI assistants), the caller names each account on hover and to screen readers.
  *
  * - `row`: one circle of 36 px. The picture fills it, with the network's mark as a badge on its corner.
  *   Without a picture: the mark in its own colour, in a white circle. The box has one size either way, so nothing moves.
  * - `chip`: the mark first, then the picture at the mark's size. Without a picture: the mark alone.
- * - `avatar`: a 24 px circle, the composer's account chips and its preview: the picture with the mark as a badge
- *   on its corner, or the mark in its own colour in a white circle.
+ * - `avatar`: a 24 px circle, the composer's account chips and its preview, and Settings > AI assistants: the
+ *   picture with the mark as a badge on its corner, or the mark in its own colour in a white circle.
  *
  * Which address may be shown is plain code (lib/account-picture.ts): https only. The address is whatever https
  * address the person's own server on the network gives, which may be any host, so it is a plain `<img>` that

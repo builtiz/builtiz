@@ -4,6 +4,7 @@ import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 import captureList from './site-captures.json';
 import { HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksSentence, SITE_NETWORK_ORDER } from './site-claims';
+import { DISCORD_BOX } from './network-sign-in';
 import { barLinks, checkedWords, connectTitle, NETWORK_PAGES, NETWORKS_HREF, networkPage, networkPages, networkPaths, type NetworkPage } from './site-networks';
 import { SITE_SEO } from './site-seo';
 import { SITE_PAGES } from './site-pages';
@@ -126,8 +127,12 @@ describe('what a network page says', () => {
     }
   });
 
-  it('quotes Builtiz own button for the network the way the app writes it', () => {
-    for (const page of networkPages()) expect(page.steps.join(' ')).toContain(`"Connect ${page.name}"`);
+  it('quotes Builtiz own button for the network the way the app writes it: its tile shows the network name', () => {
+    for (const page of networkPages()) expect(page.steps.join(' ')).toContain(`open Social accounts and press "${page.name}"`);
+  });
+
+  it("quotes the button of Discord's box the way the app writes it", () => {
+    expect(networkPage('discord')?.steps.join(' ')).toContain(`Press "${DISCORD_BOX.button}".`);
   });
 
   it('quotes the same labels on the network to remove Builtiz as the deletion page', () => {

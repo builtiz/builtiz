@@ -126,7 +126,9 @@ function set(next: OpenForm | null): void {
 export function openConnectForm(accountId: string | null, network: SocialNetwork = 'bluesky'): void {
   const target = (accountId ? socialAccountsNow().accounts.find((account) => account.id === accountId)?.network : undefined) ?? network;
   const signIn = RULES[target].signIn;
-  if (signIn === 'network-page' || (signIn === 'network-page-by-address' && accountId)) {
+  // A new Discord channel opens its box first: Discord's page asks for steps the person must know before going.
+  const goesStraight = signIn === 'network-page' ? accountId !== null || target !== 'discord' : signIn === 'network-page-by-address' && accountId !== null;
+  if (goesStraight) {
     void import('./network-sign-in-go').then(
       (module) => module.goToNetworkSignIn(target, accountId),
       () => void import('./toasts').then((toasts) => toasts.failureToast(`Builtiz couldn't open ${RULES[target].name}. Nothing changed. Try again in 1 minute.`)),

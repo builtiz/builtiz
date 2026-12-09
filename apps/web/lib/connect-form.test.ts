@@ -1,6 +1,10 @@
 import type { SocialAccount } from '@builtiz/contracts';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bannerFor, bannerShownAt, closeConnectForm, formAsked, openConnectForm, readFormForTest, reconnectAddress } from './connect-form';
+import { goToNetworkSignIn } from './network-sign-in-go';
+
+// The trip to a network's page, which leaves the page in a browser: only whether it was asked for is checked here.
+vi.mock('./network-sign-in-go', () => ({ goToNetworkSignIn: vi.fn(async () => undefined) }));
 
 const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   id: 'sa-1',
@@ -73,7 +77,10 @@ describe('what an address opens', () => {
 });
 
 describe('the one connect form', () => {
-  afterEach(() => closeConnectForm());
+  afterEach(() => {
+    closeConnectForm();
+    vi.mocked(goToNetworkSignIn).mockClear();
+  });
 
   it('opens for one social account at a time, and each opening is a form of its own', () => {
     openConnectForm('sa-2');
@@ -86,5 +93,19 @@ describe('the one connect form', () => {
     openConnectForm(null);
     expect(readFormForTest()?.accountId).toBeNull();
     expect(readFormForTest()?.turn).toBe(first!.turn + 1);
+  });
+
+  it("opens Discord's box first for a new Discord channel: its page asks for steps a person must know before going", async () => {
+    openConnectForm(null, 'discord');
+    expect(readFormForTest()).toMatchObject({ accountId: null, network: 'discord' });
+    // The trip would start after an import: wait past it, so "not called" means it never started.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(goToNetworkSignIn).not.toHaveBeenCalled();
+  });
+
+  it("sends a Discord reconnect straight to Discord's page, from the banner or a post: the person has seen the steps once", async () => {
+    openConnectForm('sa-9', 'discord');
+    expect(readFormForTest()).toBeNull();
+    await vi.waitFor(() => expect(goToNetworkSignIn).toHaveBeenCalledWith('discord', 'sa-9'));
   });
 });

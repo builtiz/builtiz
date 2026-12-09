@@ -10,6 +10,8 @@ const ConnectDialog = lazy(() => import('./connect-dialog').then((module) => ({ 
 const AddressDialog = lazy(() => import('./address-dialog').then((module) => ({ default: module.AddressDialog })));
 /** Telegram's form: the person's own bot, its token, and where it posts. */
 const TelegramDialog = lazy(() => import('./telegram-dialog').then((module) => ({ default: module.TelegramDialog })));
+/** Discord's box before a new Discord channel: the steps its page asks for, then Continue to that page. */
+const DiscordDialog = lazy(() => import('./discord-dialog').then((module) => ({ default: module.DiscordDialog })));
 
 /**
  * The one connect form of the app, in the frame of every screen. The banner, a post's pane and the Social
@@ -25,6 +27,8 @@ export function ConnectDialogHost() {
     <Suspense fallback={null}>
       {asked.network === 'telegram' ? (
         <TelegramDialog key={asked.turn} asked={asked} />
+      ) : asked.network === 'discord' ? (
+        <DiscordDialog key={asked.turn} asked={asked} />
       ) : RULES[asked.network].signIn === 'network-page-by-address' ? (
         <AddressDialog key={asked.turn} asked={asked} />
       ) : (
