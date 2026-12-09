@@ -75,10 +75,12 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       const shared = serverInHash(window.location.hash);
       const box = field.current;
       if (!shared || !box) return;
-      // When the page opens, words typed before its code loaded stay: a shared lookup fills only an untouched field.
-      if (opening && box.value !== box.defaultValue && box.value !== shared) return;
-      box.value = shared;
-      void lookUp(shared, true);
+      // When the page opens, words typed before its code loaded stay: a shared lookup fills only an untouched field,
+      // or one that names the same server (a browser can put back what was typed before a reload).
+      const same = mastodonHost(box.value) === shared;
+      if (opening && box.value !== box.defaultValue && !same) return;
+      if (!same) box.value = shared;
+      void lookUp(box.value, true);
     };
     const onHashChange = () => openShared(false);
     openShared(true);
