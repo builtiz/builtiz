@@ -1,6 +1,6 @@
 # Measurement: turning on the keys
 
-As of 8 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged and off: nothing is counted or reported until the keys below are set (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
+As of 9 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged, and its keys are set on the hosted copy: PostHog counts from the API, the worker and the site, and Sentry is on. Without the keys below nothing is counted or reported (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
 
 1. One prompt to paste into Claude.ai, which drives the browser through the eight steps. Each step can also be followed by hand.
 2. The notice email to people who already have an account, as a draft. Nobody sends it but the owner.
@@ -75,8 +75,10 @@ Step 4. Sentry's uptime monitor on the status check.
      so a 503 from /api/status fails it, which is what we want: it answers 503 when posting has stopped.
   b. Add an alert rule that emails me when the monitor fails. Ask for my "yes" before saving.
   c. Report the monitor's first result.
-  Note: Sentry keeps uptime results in every region, whatever the organisation's region. They hold only
-  the address, the answer's status and its timing.
+  Note: Sentry keeps uptime check results in the US and the EU, whatever the organisation's region
+  (docs.sentry.io/organization/data-storage-location, "Data Stored in All Locations"). Its uptime docs
+  say a check passes, fails or is unknown, and fails when the answer takes longer than its timeout;
+  they do not list what else a result holds.
 
 Step 5. The PostHog keys, all three together on the API and on the worker.
   a. Open eu.posthog.com and sign in. Check that the project for Builtiz's app is in the EU Cloud

@@ -1,6 +1,6 @@
 # Architecture
 
-As of 8 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
+As of 9 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
 - **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics (with the dashboards' tiles) · Error reports · Browser tests · Load test
 - **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks) · Plans and limits
@@ -745,7 +745,7 @@ The landing page's demo runs in the browser on the composer's rules (`lib/site-d
 | Resend | Email, through `SMTP_URL` | United States (the privacy policy) |
 | Cloudflare R2 | Media files, once media uploads are built | Unknown: the repo says nothing yet |
 | PostHog | App events from the API and the worker, and the public pages' visits | EU Cloud, Germany (`eu.i.posthog.com`, fixed in code) |
-| Sentry | Error reports, and the uptime monitor on `/api/status` | EU, Germany (the privacy policy); the organisation's region is checked in `docs/measurement-setup.md`, step 1 |
+| Sentry | Error reports, and the uptime monitor on `/api/status` | Error reports stay in the EU, Germany (the privacy policy; the organisation's region is checked in `docs/measurement-setup.md`, step 1). Uptime check results are kept in the US and the EU, whatever that region (Sentry's data storage page) |
 | Google Workspace | Email people write to Builtiz | United States and other countries (the privacy policy) |
 
 
