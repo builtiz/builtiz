@@ -1,10 +1,10 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scheduledByAlike, scheduledByLine } from './assistants';
-import { accountsShown, allowRequest, choiceLine, connectedLine, describeRequest, disconnectAssistant, emailsSavedLine, lastUsedLine, saveEmailsBeforePosts, serverAddress, startingChoice } from './assistants';
+import { accountsShown, allowRequest, changeLine, choiceLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, timeLine, waitingHint, waitingUntil } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe } from '@builtiz/contracts';
 
-const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
+const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', signInFinished: true, lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -51,6 +51,30 @@ describe('words', () => {
     expect(lastUsedLine('2026-11-24T20:00:00Z', now, LA)).toBe('Last used 10 days ago');
     // Just after midnight in Los Angeles, a use at 11 PM the evening before is yesterday.
     expect(lastUsedLine('2026-12-05T07:00:00Z', Date.parse('2026-12-05T08:00:01Z'), LA)).toBe('Last used yesterday');
+  });
+
+  it('says a row waits for its app until the app collects its sign-in, and what to do if the app stopped', () => {
+    const now = Date.parse('2026-12-09T19:05:00Z');
+    const LA = 'America/Los_Angeles';
+    expect(timeLine({ name: 'Codex', connectedAt: '2026-12-09T19:01:00Z', lastUsedAt: null, signInFinished: false }, now, LA)).toBe('Allowed Wed, Dec 9 · Waiting for Codex to finish connecting…');
+    expect(timeLine({ name: 'Codex', connectedAt: '2026-12-09T19:01:00Z', lastUsedAt: null, signInFinished: true }, now, LA)).toBe('Connected Wed, Dec 9 · Not used yet');
+    // An API a few minutes older than the web app sends no such field: connected, as before.
+    expect(timeLine({ name: 'Codex', connectedAt: '2026-12-09T19:01:00Z', lastUsedAt: null }, now, LA)).toBe('Connected Wed, Dec 9 · Not used yet');
+    expect(waitingHint('Codex')).toBe('This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from Codex.');
+  });
+
+  it('says that a "Drafts only" assistant let to post may need to connect again, and only then', () => {
+    expect(changeLine({ name: 'Claude', canPost: true })).toBe('Your changes apply the next time Claude uses Builtiz.');
+    expect(changeLine({ name: 'Claude', canPost: false })).toBe("Your changes apply the next time Claude uses Builtiz. If you allow it to schedule and Claude then says it can't schedule, connect Builtiz again from Claude.");
+    expect(savedLine({ canPost: false }, { name: 'Claude', canPost: true })).toBe("Saved. If Claude says it can't schedule yet, connect Builtiz again from Claude.");
+    expect(savedLine({ canPost: true }, { name: 'Claude', canPost: false })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
+    expect(savedLine({ canPost: true }, { name: 'Claude', canPost: true })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
+  });
+
+  it('says Disconnect leaves the posts it scheduled, and that pressing again after no answer is safe', () => {
+    expect(disconnectWords('Claude')).toContain('The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz.');
+    expect(notAnsweredLine(true)).toBe('Builtiz did not answer, so this may not have worked. Press Allow again.');
+    expect(notAnsweredLine(false)).toBe('Builtiz did not answer. Press Not now again.');
   });
 
   it('says when it was connected, with the weekday, and the year only when it is not this year', () => {
@@ -155,5 +179,22 @@ describe('email notices before an assistant posts', () => {
   it('say what Builtiz does once saved, and how to stop a post without the email', () => {
     expect(emailsSavedLine(true)).toBe('Saved. Builtiz emails you before an AI assistant posts.');
     expect(emailsSavedLine(false)).toBe("Saved. Builtiz won't email you before an AI assistant posts. You can still unschedule its posts in Builtiz.");
+  });
+});
+
+describe('until when Settings reads a waiting row again', () => {
+  const at = (iso: string) => Date.parse(iso);
+  it("is the newest waiting row's Allow plus its 15 minutes and one for the clock, and nothing when none waits", () => {
+    expect(waitingUntil(undefined)).toBeNull();
+    expect(waitingUntil([])).toBeNull();
+    expect(waitingUntil([{ signInFinished: true, connectedAt: '2026-12-09T19:00:00Z' }, { connectedAt: '2026-12-09T19:05:00Z' }])).toBeNull();
+    expect(
+      waitingUntil([
+        { signInFinished: false, connectedAt: '2026-12-09T19:00:00Z' },
+        { signInFinished: false, connectedAt: '2026-12-09T19:04:00Z' },
+        { signInFinished: true, connectedAt: '2026-12-09T19:09:00Z' },
+      ]),
+    ).toBe(at('2026-12-09T19:20:00Z'));
+    expect(waitingUntil([{ signInFinished: false, connectedAt: 'not a time' }])).toBeNull();
   });
 });
