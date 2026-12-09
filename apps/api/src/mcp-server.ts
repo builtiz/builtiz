@@ -2,6 +2,7 @@ import { requireMcpAuth } from '@better-auth/mcp';
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider';
 import type { Database } from '@builtiz/db';
 import type { Http } from '@builtiz/connectors';
+import { mcpVersionOf, speaksModernMcp } from '@builtiz/contracts';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request as HttpRequest, Response as HttpResponse } from 'express';
@@ -105,7 +106,7 @@ export function createMcpRoutes(deps: {
       const assistant = typeof claims.sub === 'string' && typeof claims.azp === 'string' ? await liveAssistant(db, claims.sub, claims.azp) : undefined;
       if (!assistant) return connectAgain(config);
       const body = await request.text();
-      if (!assistantCalls.take(`assistant:${assistant.id}`, messageCount(body))) return tooMany(body);
+      if (!assistantCalls.take(`assistant:${assistant.id}`, messageCount(body))) return tooMany(body, request.headers.get(PROTOCOL_HEADER));
       const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
       // Allowed to post in Settings after connecting with "Drafts only": the token's ceiling is lower than the row, so
       // the host is asked to get the person's yes for more (a step-up). "Drafts only" itself is answered in words.
@@ -122,7 +123,7 @@ export function createMcpRoutes(deps: {
     // No token: counted by the caller's address (an IPv6 caller by its /64, which one machine can fill), then only the
     // free tools. A call to any other tool gets the challenge that asks the host to sign in.
     const caller = `address:${addressKey(request.headers.get(CLIENT_ADDRESS_HEADER) ?? '')}`;
-    if (!freeCalls.take(caller, messageCount(body))) return tooMany(body, TOO_MANY_FREE_CALLS);
+    if (!freeCalls.take(caller, messageCount(body))) return tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_FREE_CALLS);
     if (!onlyFreeTools(body)) return withToken(call);
     return server.fetch(call, { authInfo: { token: '', clientId: '', scopes: [], extra: { caller } } });
   });
@@ -226,22 +227,27 @@ function askForMore(config: SignInConfig): Response {
   return new Response(JSON.stringify(rpcError(ASK_FOR_MORE)), { status: 403, headers: { 'content-type': 'application/json', 'www-authenticate': challenge } });
 }
 
+/** The header that names the MCP revision a call speaks. */
+const PROTOCOL_HEADER = 'mcp-protocol-version';
+
 /**
  * Too many calls: a tool call gets a tool answer that says so (an assistant reads it and tells the person); any
  * other message gets 429 with the same sentence.
  */
-function tooMany(body: string, sentence = TOO_MANY_CALLS): Response {
+function tooMany(body: string, version: string | null, sentence = TOO_MANY_CALLS): Response {
   let id: unknown = null;
   let toolCall = false;
+  let parsed: { id?: unknown; method?: unknown } | null = null;
   try {
-    const parsed = JSON.parse(body) as { id?: unknown; method?: unknown };
+    parsed = JSON.parse(body) as { id?: unknown; method?: unknown };
     id = parsed.id ?? null;
     toolCall = parsed.method === 'tools/call';
   } catch {
     // Not one message: answered as an error below.
   }
   if (toolCall) {
-    return Response.json({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: sentence }], isError: true } }, { headers: { 'retry-after': '60' } });
+    const result = { ...(speaksModernMcp(mcpVersionOf(version, parsed)) ? { resultType: 'complete' } : {}), content: [{ type: 'text', text: sentence }], isError: true };
+    return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'retry-after': '60' } });
   }
   return Response.json(rpcError(sentence), { status: 429, headers: { 'retry-after': '60' } });
 }

@@ -44,25 +44,38 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
     await expect(form).toBeVisible();
     return form;
   },
-  // LinkedIn, X and Discord connect on their own sites, so Builtiz has no form for them: the picture is that network's
-  // own row of Social accounts, with what Builtiz may do there and its Connect button (scripts/run.mjs offers them here).
-  'connect-linkedin': (page) => networkRow(page, 'LinkedIn'),
-  'connect-x': (page) => networkRow(page, 'X'),
-  'connect-discord': (page) => networkRow(page, 'Discord'),
+  // LinkedIn and X connect on their own sites, so Builtiz has no form for them: the picture is the card of networks to
+  // connect, the pointer on that network's tile (scripts/run.mjs offers them here).
+  'connect-linkedin': (page) => connectCard(page, 'LinkedIn'),
+  'connect-x': (page) => connectCard(page, 'X'),
+  // Discord: the box Builtiz shows before Discord's page, with the steps that page asks for.
+  'connect-discord': async (page) => {
+    await page.goto('/social-accounts');
+    await page.getByRole('button', { name: 'Connect Discord' }).click();
+    const box = page.getByRole('dialog');
+    await expect(box).toBeVisible();
+    return box;
+  },
   // The home page's Calendar: the sample week of 22 Nov 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
   // 720, as on its Thursday morning; the phone's picture is Wednesday to Saturday, cut from the same window.
   'calendar-week': async (page) => calendarWeek(page, { x: 0, y: 0, width: 1280, height: 720 }),
   'calendar-week-phone': async (page) => calendarWeek(page, { x: 573, y: 145, width: 470, height: 350 }),
 };
 
-/** A network's row in Social accounts, drawn on its own card so the picture reads as one piece of the screen. */
-async function networkRow(page: Page, name: string): Promise<Locator> {
+/** The card of networks to connect in Social accounts, with the pointer on one network's tile. */
+async function connectCard(page: Page, name: string): Promise<Locator> {
   await page.goto('/social-accounts');
-  const button = page.getByRole('button', { name: `Connect ${name}`, exact: true });
-  await expect(button).toBeVisible();
-  const row = page.getByRole('listitem').filter({ has: button });
-  await row.evaluate((element) => element.setAttribute('data-capture', ''));
-  return row;
+  const tile = page.getByRole('button', { name: `Connect ${name}`, exact: true });
+  await expect(tile).toBeVisible();
+  const card = page.locator('[aria-labelledby="connect-networks"]');
+  // The card takes its picture size (the [data-capture] rule below) before the pointer moves, so the tiles stay
+  // where they are and the pointer stays on this network's tile.
+  await card.evaluate((element) => {
+    element.setAttribute('data-capture', '');
+    Object.assign((element as HTMLElement).style, { width: '360px', padding: '22px' });
+  });
+  await tile.hover();
+  return card;
 }
 
 /** The run's own database, as scripts/run.mjs names it: never any other (the seeds add rows). */

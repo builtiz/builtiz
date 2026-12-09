@@ -45,7 +45,8 @@ export interface NetworkPage {
 }
 
 /** Builtiz's own labels, the same on every page: the Social accounts screen and its Disconnect. */
-const OPEN_SOCIAL_ACCOUNTS = (name: string) => `In Builtiz, open Social accounts and press "Connect ${name}".`;
+// The network's tile under "Connect a social account" shows its name only (read aloud: "Connect {name}").
+const OPEN_SOCIAL_ACCOUNTS = (name: string) => `In Builtiz, open Social accounts and press "${name}".`;
 const DISCONNECT_IN_BUILTIZ = (name: string) =>
   `In Builtiz, open Social accounts and press Disconnect on your ${name} account. Builtiz deletes its sign-in at once. Posts you scheduled for it wait, on hold, until you connect it again. Its name, handle and picture stay with your posts.`;
 
@@ -109,7 +110,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'Can I connect more than one Bluesky account?',
-        a: 'Yes. Make an app password in each account, then press "Add another Bluesky account" in Social accounts.',
+        a: 'Yes. Make an app password in each account, then press "Bluesky" in Social accounts.',
       },
     ],
     checkedOn: '2026-12-07',
@@ -320,6 +321,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     counts: `${number(discord.text.max)} characters, each emoji counted as 2`,
     steps: [
       OPEN_SOCIAL_ACCOUNTS('Discord'),
+      'Builtiz shows what Discord\'s page asks for. Press "Continue to Discord".',
       'Discord\'s own page opens. Sign in if it asks. Choose your Discord server under "Add to server", then the Discord channel under "Add a webhook to", and press "Authorize".',
       'You come back to Builtiz. Type a name for the Discord channel, such as #releases, and press "Save name".',
     ],

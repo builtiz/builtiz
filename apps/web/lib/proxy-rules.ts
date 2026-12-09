@@ -380,3 +380,12 @@ export function planAssistantCall(input: { method: string; pathname: string; con
 export function isAssistantAnswer(contentType: string | null, answers: 'json' | 'mcp'): boolean {
   return isJson(contentType) || (answers === 'mcp' && /^text\/event-stream\b/i.test(contentType ?? ''));
 }
+
+/**
+ * What a proxy says when its call to the API failed: too slow (its own time limit, `AbortSignal.timeout`), or not
+ * reached at all (the API is down or restarting). Each says to try again; neither can say what the API did.
+ */
+export function notReachedLine(error: unknown): string {
+  const late = error instanceof DOMException && error.name === 'TimeoutError';
+  return late ? 'Builtiz did not answer in time. Try again in 1 minute.' : 'Builtiz is not answering right now. Try again in 1 minute.';
+}

@@ -645,6 +645,45 @@ export function isDevices(value: unknown): value is Device[] {
   );
 }
 
+/**
+ * How long an assistant's app has after Allow to collect its sign-in: the sign-in library's codes last 10 minutes, and 5
+ * more cover a slow app. Past this, one whose app never collected it can never work: Settings stops listing it, and the
+ * worker deletes it.
+ */
+export const ASSISTANT_SIGN_IN_MINUTES = 15;
+
+/**
+ * Whether an MCP call speaks revision 2026-07-28 or later, whose answers must say `resultType: 'complete'` or the
+ * assistant refuses them. The version is the call's `mcp-protocol-version` header, else its `_meta`.
+ */
+export function speaksModernMcp(version: unknown): boolean {
+  return typeof version === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(version) && version >= '2026-07-28';
+}
+
+/** The protocol version an MCP call names: its header, else the `_meta` of its parameters. */
+export function mcpVersionOf(header: string | null, message: unknown): unknown {
+  if (header) return header;
+  const meta = (message as { params?: { _meta?: Record<string, unknown> } } | null)?.params?._meta;
+  return meta?.['io.modelcontextprotocol/protocolVersion'];
+}
+
+/**
+ * The MCP tools that change something, and those that only read. A tool call that got no answer is told that nothing
+ * changed only for a tool that reads; any other, a new one too, is told to check before sending it again. The API's
+ * tests tie both lists to the tools it serves and their annotations.
+ */
+export const ASSISTANT_TOOLS_THAT_CHANGE: readonly string[] = ['create_draft', 'update_draft', 'schedule_post', 'post_now', 'unschedule_post'];
+export const ASSISTANT_TOOLS_THAT_READ: readonly string[] = [
+  'find_mastodon_limit',
+  'get_approve_link',
+  'get_draft',
+  'get_post',
+  'list_drafts',
+  'list_posts',
+  'list_social_accounts',
+  'preview_post',
+];
+
 /** The API's answer (403, `{ message }`) to a call that did not come through the web app at its own address. */
 export const NOT_THROUGH_THE_APP = 'Builtiz answers this address only through its own app, so nothing was changed.';
 
@@ -805,6 +844,12 @@ export function isListedMastodonServers(value: unknown): value is ListedMastodon
 // ---- AI assistants (the assistant connection, 4 Dec 2026) ----
 
 /** An AI assistant connected to the account, as Settings > AI assistants shows it. */
+/**
+ * An assistant's `address` when its sign-in returns to an app on the person's computer, as the permission screen and
+ * Settings say it; an app's own link adds "that opens …: links". Settings marks such a row with a laptop, not a globe.
+ */
+export const ON_THIS_COMPUTER = 'an app on this computer';
+
 export interface Assistant {
   id: string;
   /** The name the assistant gave itself, as the person saw it when allowing it. */
@@ -816,6 +861,12 @@ export interface Assistant {
   /** The social accounts it may post to. */
   socialAccountIds: string[];
   connectedAt: string;
+  /**
+   * False from Allow until its app collects its sign-in (seconds, or up to `ASSISTANT_SIGN_IN_MINUTES`): Settings says
+   * Builtiz waits for the app. One that never does is no longer listed after that. Missing from an API a few minutes
+   * older than the web app (each deploys on its own): read as finished, so only `false` means waiting.
+   */
+  signInFinished?: boolean;
   /** When it last used Builtiz, to within an hour, or null if it has not yet. */
   lastUsedAt: string | null;
   /** How many posts the account's AI assistants, all of them, scheduled or posted today (of `ASSISTANT_POSTS_PER_DAY`). */
@@ -834,6 +885,8 @@ export function isAssistant(value: unknown): value is Assistant {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     isText(value.connectedAt) &&
+    // Missing from an API that is a few minutes older than this web app (each deploys on its own): read as finished.
+    (value.signInFinished === undefined || typeof value.signInFinished === 'boolean') &&
     (value.lastUsedAt === null || isText(value.lastUsedAt)) &&
     typeof value.postsToday === 'number' &&
     typeof value.disconnectedSocialAccounts === 'number'
@@ -843,6 +896,12 @@ export function isAssistant(value: unknown): value is Assistant {
 export function isAssistants(value: unknown): value is Assistant[] {
   return Array.isArray(value) && value.every(isAssistant);
 }
+
+/**
+ * The API's refusal of a permission-screen request that ran out of time (10 minutes) or was already answered. The
+ * screen then shows its "can't be used" card instead of buttons that can no longer work.
+ */
+export const ASSISTANT_REQUEST_ENDED = 'This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant.';
 
 /** What the permission screen shows: the app asking, and whether it is already connected (allowing again changes it). */
 export interface AssistantRequest {

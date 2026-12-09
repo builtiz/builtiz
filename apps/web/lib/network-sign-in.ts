@@ -25,31 +25,45 @@ export function signsInOnItsPage(network: PostNetwork): boolean {
 }
 
 /**
- * What Discord's page asks, said before the person goes there: the server under "Add to server" (Discord lists only
- * servers where the person has "Manage Server": its authorize page says "This requires you to have Manage Server
- * permission in the server.", read 8 Dec 2026), the channel under "Add a webhook to", then "Authorize" at the end.
+ * Connect Discord's box, before the person goes to Discord's page: what that page asks, in its steps and own labels.
+ * Discord lists only servers where the person has "Manage Server" (its authorize page says "This requires you to have
+ * Manage Server permission in the server.", read 8 Dec 2026), so the box says who to ask when theirs is missing.
  */
-export const DISCORD_STEPS =
-  'On Discord\'s page, choose your Discord server under "Add to server". Discord lists only the servers where you have "Manage Server". If yours is missing, ask the Discord server\'s owner. Then pick the Discord channel under "Add a webhook to". At the end of Discord\'s page, press "Authorize". Builtiz posts only what you schedule in that Discord channel, and can\'t read it.';
+export const DISCORD_BOX = {
+  title: 'Connect Discord',
+  lead: "On Discord's page:",
+  steps: [
+    'Choose your Discord server under "Add to server". Discord lists only the servers where you have "Manage Server". If yours is missing, ask the Discord server\'s owner.',
+    'Pick the Discord channel under "Add a webhook to".',
+    'Press "Authorize" at the end of Discord\'s page.',
+  ],
+  after: "Builtiz posts only what you schedule in that Discord channel, and can't read it.",
+  button: 'Continue to Discord',
+} as const;
 
-/** One line beside Connect, before the person leaves Builtiz: what Builtiz may do, and when they sign in again. */
+/**
+ * Said once under the networks to connect, for all of them: a network's own page may list more than Builtiz uses
+ * (LinkedIn's lists deleting posts, X's uploading media), and what Builtiz does. Each network's own details are in
+ * its form here (Bluesky, Telegram, Mastodon, Discord) or on its account's row once connected ("Signed in until").
+ */
+export const CONNECT_NOTE = "A network's page may list more than Builtiz uses. Builtiz posts only what you schedule, and reads at most your profile and newest posts.";
+
+/** A network's connect button, by what it adds: the first account, another account, or another place (a Discord channel). */
+export function connectButtonName(network: PostNetwork, hasOne: boolean): string {
+  const { name, place } = RULES[network];
+  return hasOne ? `Add another ${name} ${place ?? 'account'}` : place ? `Connect ${name} ${place}` : `Connect ${name}`;
+}
+
+/**
+ * What Builtiz may do and when the person signs in again, said in a network's form before it leaves for the network's
+ * page (Mastodon's, after its address).
+ */
 export function beforeLeaving(network: PostNetwork): string {
-  const { name, beforeLeaving: broad, renewal, signInDays, place } = RULES[network];
-  // A place, not a profile (a Discord channel): the network's page asks which one, and Builtiz reads nothing there.
-  // Discord's own labels are quoted, as the person sees them there (its authorize page, read 8 Dec 2026).
-  if (network === 'discord') return DISCORD_STEPS;
-  if (place) return `On ${possessive(name)} page, pick where Builtiz posts. Builtiz posts only what you schedule there, and reads nothing else.`;
+  const { name, beforeLeaving: broad, renewal, signInDays } = RULES[network];
   // A network that words its posting permission broadly for every app (LinkedIn) says so before its page does.
   const first = broad ? `${broad} ` : '';
   const again = renewal === 'person' ? ` ${name} asks you to sign in again every ${signInDays ?? 60} days.` : '';
   return `${first}Builtiz posts only what you schedule, and reads your name and picture.${again}`;
-}
-
-/** The line beside Connect for a network with a form here (Bluesky). */
-export function connectLine(network: PostNetwork): string {
-  // Said on the Social accounts screen, outside Telegram's form: in Builtiz's words.
-  if (network === 'telegram') return `Builtiz shows you how to set it up in ${RULES[network].name}. It is free and takes about 2 minutes.`;
-  return signsInOnItsPage(network) ? beforeLeaving(network) : `You make an app password in ${RULES[network].name}. It is free and takes about 1 minute.`;
 }
 
 /** What the button says while the browser is on its way to the network. */
@@ -103,6 +117,8 @@ export function connectedBackWords(account: Pick<SocialAccount, 'network' | 'han
       ? `${network} connected as ${shownName(account)} until ${dayWords(Date.parse(account.signInEndsAt), zone, now)}.`
       : `${network} connected as ${shownName(account)}.`,
   ];
+  // Threads sets no end at connect: a private profile's 90 days are said here, since the row can't say them yet.
+  if (account.network === 'threads' && !account.signInEndsAt) sentences.push(`If your profile is private, Threads asks you to sign in again every ${RULES.threads.signInDays} days.`);
   if (returned.scheduledAgain === 1) sentences.push('1 post is scheduled again.');
   else if (returned.scheduledAgain > 1) sentences.push(`${returned.scheduledAgain} posts are scheduled again.`);
   if (returned.stillOnHold === 1) sentences.push('1 post needs a new time.');

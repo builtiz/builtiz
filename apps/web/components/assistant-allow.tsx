@@ -1,11 +1,11 @@
 'use client';
 
-import { assistantPostEmailsOf, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
+import { ASSISTANT_REQUEST_ENDED, assistantPostEmailsOf, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
 import { Check } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
-import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
+import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
 import { fetchMe } from '@/lib/sign-in-api';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { CardLoading, CardMessage, MainButton, SignInCard } from './sign-in/pieces';
@@ -67,6 +67,7 @@ export function AssistantAllowScreen() {
     heading.tabIndex = -1;
     heading.focus();
     if (typeof screen === 'object' && 'request' in screen) document.title = `Allow ${screen.request.name} to use Builtiz? · Builtiz`;
+    else if (screen === 'expired') document.title = "This request can't be used · Builtiz";
   }, [screen]);
 
   const frame = (title: string, body: ReactNode) => (
@@ -95,7 +96,7 @@ export function AssistantAllowScreen() {
   }
   if ('done' in screen) {
     return screen.allowed
-      ? frame(`${screen.done} is connected`, <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">Return to {screen.done} to continue. You can close this tab.</p>)
+      ? frame(`You allowed ${screen.done}`, <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">Return to {screen.done} to finish connecting. You can close this tab.</p>)
       : frame('Nothing was connected', <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">You can close this tab.</p>);
   }
 
@@ -112,13 +113,18 @@ export function AssistantAllowScreen() {
       window.location.assign(result.value.url);
       if (appLink) {
         setScreen({ done: name, allowed: allow });
-        document.title = allow ? `${name} is connected · Builtiz` : 'Nothing was connected · Builtiz';
+        // Allowed, not yet connected: the app still has to collect its sign-in (Settings waits for it too).
+        document.title = allow ? `You allowed ${name} · Builtiz` : 'Nothing was connected · Builtiz';
       }
       return;
     }
     setWaiting(null);
     if (result.kind === 'signed_out') signInAgain(request);
-    else setMessage(result.kind === 'refused' ? result.message : "Builtiz couldn't do this right now. Nothing was connected. Try again in 1 minute.");
+    else if (result.kind === 'refused' && result.message === ASSISTANT_REQUEST_ENDED) {
+      // Left open past its 10 minutes, or already answered: neither button can work here any more.
+      setMessage(result.message);
+      setScreen('expired');
+    } else setMessage(result.kind === 'refused' ? result.message : notAnsweredLine(allow));
   };
   const noAccountChosen = choice.canPost && screen.socialAccounts !== null && choice.socialAccountIds.length === 0;
 

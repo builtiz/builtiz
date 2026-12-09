@@ -3,10 +3,12 @@
  * words (docs/architecture.md, "AI assistants"). Plain code with tests; the screens only show what this says.
  */
 
-import { ASSISTANT_POSTS_PER_DAY, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
+import { ASSISTANT_POSTS_PER_DAY, ASSISTANT_SIGN_IN_MINUTES, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, ON_THIS_COMPUTER, type Assistant, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
+import { shownName } from './shown-name';
 
 export type Answer<T> =
   | { kind: 'ok'; value: T }
@@ -114,11 +116,6 @@ export const POSTING_LIMITS = [
 ] as const;
 export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
-/** What a connected assistant may do, in one line for its row in Settings. */
-export function choiceLine(canPost: boolean): string {
-  return canPost ? 'May schedule after you confirm in the chat' : 'Drafts only';
-}
-
 /**
  * Where to start the permission screen's choices: what the assistant may do today when it is already connected
  * (asking again shows the same choices), else "Schedule after you confirm" with every connected social account ticked.
@@ -130,15 +127,117 @@ export function startingChoice(connected: Assistant | null, socialAccountIds: re
   return { canPost: true, socialAccountIds: [...socialAccountIds] };
 }
 
-/** The social accounts a Settings row names: up to 3, then how many more. */
-export function accountsShown<T>(accounts: readonly T[], max = 3): { shown: T[]; more: number } {
-  return { shown: accounts.slice(0, max), more: Math.max(0, accounts.length - max) };
+/** A picture after "May post to", named on hover and to screen readers: its network and name, and when it needs reconnecting. */
+export function mayPostToName(account: Pick<SocialAccount, 'network' | 'handle' | 'name' | 'state'>): string {
+  const name = `${RULES[account.network].name}, ${shownName(account)}`;
+  return account.state === 'needs_reconnecting' ? `${name} (needs reconnecting)` : name;
 }
 
 /** "Connected Fri, Dec 4", in the account's time zone, with the year only when it is not this year. */
 export function connectedLine(connectedAt: string, now: number, zone: string): string {
   return `Connected ${dateWords(dayOf(Date.parse(connectedAt), zone), dayOf(now, zone))}`;
 }
+
+/** Under the title of Settings > AI assistants, said once for every assistant: the promise decided on 4 Dec 2026. */
+export const ASSISTANTS_PROMISE = 'Builtiz never posts without your yes.';
+
+/** Before the pictures of the social accounts an assistant may post to, in its Settings row. */
+export const MAY_POST_TO = 'May post to';
+
+/** Whether an assistant signs in through an app on this computer (a laptop beside its name) rather than a web address. */
+export function onThisComputer(address: string): boolean {
+  return address === ON_THIS_COMPUTER || address.startsWith(`${ON_THIS_COMPUTER} `);
+}
+
+/**
+ * What a Settings row shows (Register 9 Dec, 17), apart from the name and address the API sends:
+ * - `mark`: a globe for a web address, a laptop for an app on this computer, a turning circle while Builtiz waits for
+ *   its app. Never a company's logo: an assistant names itself.
+ * - `time`: when it was last used, or that Builtiz waits for its app.
+ * - `reach`: "Drafts only"; the social accounts it may post to, shown as their pictures after `MAY_POST_TO`; one plain
+ *   line (none connected at all, or they could not be read); or nothing, when a problem line says why it can't post.
+ * - `problems`: what the person must do before it can post as they chose, each beside an amber sign.
+ * - `note`: under the rest, how long the wait for its app takes and what to do if it stopped.
+ */
+export interface RowWords {
+  mark: 'web' | 'computer' | 'waiting';
+  time: string;
+  reach: { kind: 'drafts' } | { kind: 'accounts'; accounts: SocialAccount[] } | { kind: 'line'; words: string } | null;
+  problems: string[];
+  note: string | null;
+}
+
+export function rowWords(
+  assistant: Pick<Assistant, 'name' | 'address' | 'canPost' | 'socialAccountIds' | 'lastUsedAt' | 'signInFinished' | 'disconnectedSocialAccounts'>,
+  socialAccounts: readonly SocialAccount[] | null,
+  now: number,
+  zone: string,
+): RowWords {
+  // Only false: an API a few minutes older than this web app does not send it.
+  const waiting = assistant.signInFinished === false;
+  const row: RowWords = {
+    mark: waiting ? 'waiting' : onThisComputer(assistant.address) ? 'computer' : 'web',
+    time: waiting ? `Waiting for ${assistant.name} to finish connecting…` : lastUsedLine(assistant.lastUsedAt, now, zone),
+    reach: { kind: 'drafts' },
+    problems: [],
+    note: waiting ? waitingHint(assistant.name) : null,
+  };
+  if (!assistant.canPost) return row;
+  // Accounts that could not be read are said so: never a wrong list, and never silence.
+  if (socialAccounts === null) return { ...row, reach: { kind: 'line', words: "Builtiz couldn't load its social accounts" } };
+  // A disconnected social account can no longer be posted to: it is never shown as one it may post to.
+  const connected = socialAccounts.filter((account) => account.state !== 'disconnected');
+  const chosen = connected.filter((account) => assistant.socialAccountIds.includes(account.id));
+  const disconnected = disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts);
+  // One that needs reconnecting stays chosen, with its picture: its posts wait on hold there until the person reconnects it.
+  const toReconnect = reconnectLine(assistant.name, chosen.filter((account) => account.state === 'needs_reconnecting').length);
+  const problems = [disconnected, toReconnect].filter((line) => line !== null);
+  // With one it chose now disconnected, the amber line says so: "none connected yet" would contradict it.
+  if (connected.length === 0) return { ...row, reach: disconnected ? null : { kind: 'line', words: 'No social accounts connected yet' }, problems };
+  if (chosen.length > 0) return { ...row, reach: { kind: 'accounts', accounts: chosen }, problems };
+  // None chosen is left: reconnecting is the step when it had one, else choosing one in Change.
+  return { ...row, reach: null, problems: disconnected ? problems : ["It can't post until you choose a social account for it."] };
+}
+
+/**
+ * Until when Settings reads the list again for rows waiting for their app (ms since 1970): each app has
+ * `ASSISTANT_SIGN_IN_MINUTES` after Allow, then its row is no longer listed; a minute more for the browser's clock.
+ * Null when no row waits.
+ */
+export function waitingUntil(list: ReadonlyArray<Pick<Assistant, 'signInFinished' | 'connectedAt'>> | null | undefined): number | null {
+  let until: number | null = null;
+  for (const one of list ?? []) {
+    if (one.signInFinished !== false) continue;
+    const end = Date.parse(one.connectedAt) + (ASSISTANT_SIGN_IN_MINUTES + 1) * 60_000;
+    if (Number.isFinite(end) && (until === null || end > until)) until = end;
+  }
+  return until;
+}
+
+/** Under a row that waits for its app: how long it takes, and what to do when the app stopped. */
+export const waitingHint = (name: string) => `This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from ${name}.`;
+
+/**
+ * Under the title of Change. A token keeps what it was given: an assistant connected with "Drafts only" may need to
+ * connect again to schedule (one connected with posting, lowered and raised again, does not; some apps ask by themselves).
+ */
+export function changeLine(assistant: Pick<Assistant, 'name' | 'canPost'>): string {
+  const next = `Your changes apply the next time ${assistant.name} uses Builtiz.`;
+  return assistant.canPost ? next : `${next} If you allow it to schedule and ${assistant.name} then says it can't schedule, connect Builtiz again from ${assistant.name}.`;
+}
+
+/** After Save in Change. */
+export function savedLine(before: Pick<Assistant, 'canPost'>, saved: Pick<Assistant, 'name' | 'canPost'>): string {
+  if (!before.canPost && saved.canPost) return `Saved. If ${saved.name} says it can't schedule yet, connect Builtiz again from ${saved.name}.`;
+  return `Saved. ${saved.name} follows this the next time it uses Builtiz.`;
+}
+
+/** What Disconnect ends, and what it leaves: its drafts, and the posts it scheduled, which still post at their time. */
+export const disconnectWords = (name: string) =>
+  `${name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz. To use it again, connect Builtiz again from ${name}.`;
+
+/** Under Allow or Not now when Builtiz did not answer: the first press may have worked, and pressing again is safe. */
+export const notAnsweredLine = (allow: boolean) => (allow ? 'Builtiz did not answer, so this may not have worked. Press Allow again.' : 'Builtiz did not answer. Press Not now again.');
 
 /** When an assistant was last used, by the account's days. */
 export function lastUsedLine(lastUsedAt: string | null, now: number, zone: string): string {
@@ -188,4 +287,17 @@ export function disconnectedLine(name: string, count: number): string | null {
   return count === 1
     ? `${name} can't post to 1 social account you chose, because it is disconnected. Connect it again in Social accounts, and ${name} may post there again.`
     : `${name} can't post to ${count} social accounts you chose, because they are disconnected. Connect them again in Social accounts, and ${name} may post there again.`;
+}
+
+/**
+ * When social accounts it may post to need reconnecting: they stay chosen, and its posts there wait on hold. A reconnect
+ * sends only those whose time is still ahead (apps/api/src/networks/social-accounts.ts), so the row says how many, where,
+ * and that. The same words when the network said the account can't post: Social accounts names both "Needs
+ * reconnecting", and says there what that one needs.
+ */
+export function reconnectLine(name: string, count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1
+    ? `1 social account you chose for ${name} needs reconnecting in Social accounts. Posts from ${name} there wait on hold, and post at their time only if you reconnect first.`
+    : `${count} social accounts you chose for ${name} need reconnecting in Social accounts. Posts from ${name} there wait on hold, and post at their time only if you reconnect first.`;
 }
