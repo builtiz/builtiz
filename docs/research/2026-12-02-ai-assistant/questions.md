@@ -1,4 +1,4 @@
-# AI assistant connection: questions for Chintan
+# AI assistant connection: questions for the founder
 
 As of 2 Dec 2026. One batch, asked once, through the coordinator. Each answer becomes its own Decision Register row before anything is built on it. Sources are in `study.md`.
 

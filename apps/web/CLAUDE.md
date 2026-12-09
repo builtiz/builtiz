@@ -12,7 +12,7 @@ Each rule here is a mistake already made once. `docs/slice-recipe.md` says when 
 6. **Prefer Undo to a question.** If an action can be undone, do it at once and offer Undo. Ask first only when it truly cannot be undone.
 7. **Look at it in a browser, wide and narrow,** and use every path yourself before saying it is done. In the report, keep three lists apart: proven by a test, checked by hand, not checked. Use real input (the browser tool's own click, type and drag), and do it yourself even when a builder agent says it did.
 8. **Measure speed; do not assume it.** Every list and search query is checked with `EXPLAIN` on thousands of rows: it must walk an index and read only the rows it shows (an index whose sort order differs from the query's is not used for sorting). No request per keystroke, and no reading a whole list again after one change. The heaviest code of a screen loads after the page. Put the numbers in the pull request: query times, and the first JavaScript of each screen from a production build.
-9. **Get other eyes on it.** After a large change to a screen, run the UX, design and frontend audits and one independent code review (a fresh agent, given the code and not your conclusions). Fix what they call must-fix before asking Chintan to look.
+9. **Get other eyes on it.** After a large change to a screen, run the UX, design and frontend audits and one independent code review (a fresh agent, given the code and not your conclusions). Fix what they call must-fix before asking the founder to look.
 
 ## Traps already hit here
 
