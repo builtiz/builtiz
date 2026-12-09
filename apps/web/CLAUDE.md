@@ -25,6 +25,7 @@ Each rule here is a mistake already made once. `docs/slice-recipe.md` says when 
 - **Anything kept in the browser belongs to an account:** local storage keys, and lists or drafts held in memory. List them in `docs/architecture.md` for sign-in.
 - **`pnpm check:copy` reads text in JSX, API exceptions, and sentences in `lib/` and the API's emails and controllers** (3 words or more, a capital first, a full stop last). A shorter label, a fragment built in pieces, or text in another folder is still yours to check.
 - **A drag fired from a script proves nothing.** The browser's own drag and drop started a drag but never delivered the drop, and scripted events hid it. Dragging here is built on pointer events (`lib/pointer-drag.ts`); check it with a real pointer drag, and check every path the way a person uses it.
+- **CI also runs `pnpm check:captures`:** the site pictures hash every file that draws them, `lib/` included, so after changing one, run it before pushing and retake them with `pnpm --filter @builtiz/e2e captures` (#120).
 - **Adding the styling pipeline or a new package while `next dev` runs** can loop reloads; restart the dev server.
 - **`pnpm dlx shadcn@latest add …` can wait for an answer;** run it with `</dev/null`.
 - **In `proxy.ts`, Next 16 has already taken off its own `rsc` and prefetch headers.** To tell a whole page load from the app's own requests, read `sec-fetch-dest: document` (and `accept: text/html` where a browser sends no fetch headers), as `lib/signed-out.ts` does.
