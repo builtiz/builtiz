@@ -3,7 +3,7 @@
  * words (docs/architecture.md, "AI assistants"). Plain code with tests; the screens only show what this says.
  */
 
-import { ASSISTANT_POSTS_PER_DAY, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
+import { ASSISTANT_POSTS_PER_DAY, ASSISTANT_SIGN_IN_MINUTES, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
@@ -139,6 +139,56 @@ export function accountsShown<T>(accounts: readonly T[], max = 3): { shown: T[];
 export function connectedLine(connectedAt: string, now: number, zone: string): string {
   return `Connected ${dateWords(dayOf(Date.parse(connectedAt), zone), dayOf(now, zone))}`;
 }
+
+/**
+ * A Settings row's last line: when it was connected and last used. From Allow until its app collects its sign-in
+ * (seconds; at most 15 minutes, after which an app that never did is no longer listed), that Builtiz waits for the app.
+ */
+export function timeLine(assistant: Pick<Assistant, 'name' | 'connectedAt' | 'lastUsedAt' | 'signInFinished'>, now: number, zone: string): string {
+  // Only false: an API a few minutes older than this web app does not send it.
+  if (assistant.signInFinished === false) return `Allowed ${dateWords(dayOf(Date.parse(assistant.connectedAt), zone), dayOf(now, zone))} · Waiting for ${assistant.name} to finish connecting…`;
+  return `${connectedLine(assistant.connectedAt, now, zone)} · ${lastUsedLine(assistant.lastUsedAt, now, zone)}`;
+}
+
+/**
+ * Until when Settings reads the list again for rows waiting for their app (ms since 1970): each app has
+ * `ASSISTANT_SIGN_IN_MINUTES` after Allow, then its row is no longer listed; a minute more for the browser's clock.
+ * Null when no row waits.
+ */
+export function waitingUntil(list: ReadonlyArray<Pick<Assistant, 'signInFinished' | 'connectedAt'>> | null | undefined): number | null {
+  let until: number | null = null;
+  for (const one of list ?? []) {
+    if (one.signInFinished !== false) continue;
+    const end = Date.parse(one.connectedAt) + (ASSISTANT_SIGN_IN_MINUTES + 1) * 60_000;
+    if (Number.isFinite(end) && (until === null || end > until)) until = end;
+  }
+  return until;
+}
+
+/** Under a row that waits for its app: how long it takes, and what to do when the app stopped. */
+export const waitingHint = (name: string) => `This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from ${name}.`;
+
+/**
+ * Under the title of Change. A token keeps what it was given: an assistant connected with "Drafts only" may need to
+ * connect again to schedule (one connected with posting, lowered and raised again, does not; some apps ask by themselves).
+ */
+export function changeLine(assistant: Pick<Assistant, 'name' | 'canPost'>): string {
+  const next = `Your changes apply the next time ${assistant.name} uses Builtiz.`;
+  return assistant.canPost ? next : `${next} If you allow it to schedule and ${assistant.name} then says it can't schedule, connect Builtiz again from ${assistant.name}.`;
+}
+
+/** After Save in Change. */
+export function savedLine(before: Pick<Assistant, 'canPost'>, saved: Pick<Assistant, 'name' | 'canPost'>): string {
+  if (!before.canPost && saved.canPost) return `Saved. If ${saved.name} says it can't schedule yet, connect Builtiz again from ${saved.name}.`;
+  return `Saved. ${saved.name} follows this the next time it uses Builtiz.`;
+}
+
+/** What Disconnect ends, and what it leaves: its drafts, and the posts it scheduled, which still post at their time. */
+export const disconnectWords = (name: string) =>
+  `${name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz. To use it again, connect Builtiz again from ${name}.`;
+
+/** Under Allow or Not now when Builtiz did not answer: the first press may have worked, and pressing again is safe. */
+export const notAnsweredLine = (allow: boolean) => (allow ? 'Builtiz did not answer, so this may not have worked. Press Allow again.' : 'Builtiz did not answer. Press Not now again.');
 
 /** When an assistant was last used, by the account's days. */
 export function lastUsedLine(lastUsedAt: string | null, now: number, zone: string): string {

@@ -80,6 +80,9 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
     limits: [
       'Codex reads one settings file for its command line, its editor extension and its desktop app. Add Builtiz once for all three.',
       'You sign in once, from your terminal.',
+      // Tested 9 Dec 2026: 0.144.1 failed after Allow, 0.175.0 signed in. Codex's own issue (openai/codex#31573) names
+      // the fix; the first version with it was not tested here, so the page names only what was.
+      'Use the newest version of Codex. Older versions, such as 0.144, can\'t sign in after you press Allow. To see your version, run codex --version.',
     ],
     prompts: [
       'Draft a post about the pull request we finished, for LinkedIn.',
@@ -91,6 +94,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Where is config.toml?', a: 'In the .codex folder in your home folder: ~/.codex/config.toml.' },
       { q: 'Does Codex post on its own?', a: 'It saves drafts for you to approve. Builtiz tells it to wait for your yes before it schedules, though Builtiz cannot see your chat.' },
       { q: 'Do I need a browser to sign in?', a: 'Yes, once. Codex opens Builtiz in your browser, where you choose what it may do.' },
+      { q: 'Codex says "Authorization server response missing required issuer". What now?', a: 'Update Codex to its newest version, then run codex mcp login builtiz again. Older versions of Codex lose part of the sign-in that Builtiz returns.' },
       { q: 'Can I use it in the editor too?', a: 'Yes. The editor extension reads the same settings, so Builtiz is there once it is added.' },
     ],
   },

@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server';
-import { CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
+import { CLIENT_HEADER, clientAddress, FETCH_MODE_HEADER, isJson, notReachedLine, originPassedOn, PASSED_ON, planCall, SEARCH_NAMES } from '../../../lib/proxy-rules';
 import { forwardAssistantCall } from '../../../lib/assistant-forward';
 import { readSiteSettings } from '../../../lib/site-host';
 
@@ -135,8 +135,8 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     if (!isJson(upstream.headers.get('content-type'))) return answer(502, 'Builtiz gave an answer this app cannot read. Try again in 1 minute.');
     passed.set('content-type', 'application/json');
     return new Response(await upstream.text(), { status: upstream.status, headers: passed });
-  } catch {
-    return answer(502, 'Builtiz did not answer in time. Try again in 1 minute.');
+  } catch (error) {
+    return answer(502, notReachedLine(error));
   }
 }
 

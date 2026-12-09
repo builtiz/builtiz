@@ -296,7 +296,9 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by);
   switch (result.kind) {
     case 'created': {
-      if (undo) await emailUndo(deps, assistant, writtenPosts, undo, timeZone, now);
+      // The mail is given a moment, never the answer: a slow mail service would keep the assistant waiting past the
+      // web app's 15 seconds, and it would be told to try again for a post that is already going.
+      if (undo) await Promise.race([emailUndo(deps, assistant, writtenPosts, undo, timeZone, now), new Promise((resolve) => setTimeout(resolve, UNDO_EMAIL_WAIT_MS).unref())]);
       return stored!;
     }
     case 'existing': {
@@ -461,6 +463,12 @@ export function undoEmail(input: { to: string; assistant: string; posts: Post[];
     text: `${opening}\n\nTo stop it, open this link before then and press Undo. You don't need to sign in, and it works once:\n\n${input.undoLink}\n\nIf you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:\n\n${input.settingsLink}\n\n${closing}\n\nAssistant: ${input.assistant}\n\nThe words:\n\n${words}${ownWords}`,
   };
 }
+
+/**
+ * The longest a schedule or Post now waits for its Undo email before answering. The email still goes after; it is
+ * logged if it fails. An in-memory or healthy mail service answers well inside it.
+ */
+export const UNDO_EMAIL_WAIT_MS = 3_000;
 
 async function emailUndo(deps: PostingDeps, assistant: LiveAssistant, written: Post[], undo: { id: string; token: string }, timeZone: string | null, now: boolean): Promise<void> {
   // Every post it wrote, those on hold too: one posts at its time if the person reconnects first.

@@ -24,18 +24,22 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   accountsShown,
   changeAssistant,
+  changeLine,
   choiceLine,
-  connectedLine,
   disconnectAssistant,
   disconnectedLine,
+  disconnectWords,
   EMAIL_SWITCH_HINT,
   EMAIL_SWITCH_LABEL,
   emailsSavedLine,
-  lastUsedLine,
   listAssistants,
   postsTodayLine,
+  savedLine,
   saveEmailsBeforePosts,
   serverAddress,
+  timeLine,
+  waitingHint,
+  waitingUntil,
 } from '@/lib/assistants';
 import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
@@ -47,6 +51,8 @@ import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
 const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
+/** How often a row waiting for its app is read again. */
+const WAITING_READ_MS = 5_000;
 
 /**
  * Settings > AI assistants: each connected assistant with what it may do, where it may post and when it was last
@@ -81,6 +87,31 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
   }, []);
   useEffect(() => void load(), [load]);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
+  // A row waiting for its app is read again every few seconds while the tab shows, so it turns into "Connected", or
+  // goes, without a reload: never past the app's time (`waitingUntil`), and not once signed out (signing in again
+  // reloads the list). A failed read keeps the list and tries again. Any change to the list (a read, Disconnect, Save)
+  // starts the wait again and drops a read still on its way, which would bring back what the change replaced.
+  useEffect(() => {
+    const until = waitingUntil(assistants);
+    if (until === null) return;
+    let replaced = false;
+    let timer: number | undefined;
+    const read = async () => {
+      if (document.visibilityState !== 'visible') return later();
+      const list = await listAssistants();
+      if (replaced) return;
+      if (list.kind === 'ok') setAssistants(list.value);
+      else if (list.kind !== 'signed_out') later();
+    };
+    const later = () => {
+      if (Date.now() < until) timer = window.setTimeout(() => void read(), WAITING_READ_MS);
+    };
+    later();
+    return () => {
+      replaced = true;
+      window.clearTimeout(timer);
+    };
+  }, [assistants]);
 
   const disconnect = async (assistant: Assistant) => {
     const answer = await disconnectAssistant(assistant.id);
@@ -115,7 +146,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
         ) : (
           <>
             {assistants.length > 0 ? (
-              <ul className="flex flex-col divide-y" aria-label="Connected AI assistants">
+              <ul className="flex flex-col divide-y" aria-label="Your AI assistants">
                 {assistants.map((assistant) => (
                   <AssistantRow
                     key={assistant.id}
@@ -150,7 +181,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
             setAssistants((list) => list?.map((other) => (other.id === saved.id ? saved : other)) ?? list);
             setChanging(null);
             backToOpener();
-            say(`Saved. ${saved.name} follows this the next time it uses Builtiz.`, { tone: 'worked' });
+            say(savedLine(changing, saved), { tone: 'worked' });
           }}
         />
       ) : null}
@@ -168,7 +199,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
               <AlertDialogHeader>
                 <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {asking.name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. To use it again, connect Builtiz again from {asking.name}.
+                  {disconnectWords(asking.name)}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -328,9 +359,8 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
         {assistant.canPost && disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts) ? (
           <p className="text-body text-ink-secondary">{disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts)}</p>
         ) : null}
-        <p className="text-xs text-muted-foreground">
-          {connectedLine(assistant.connectedAt, now, zone)} · {lastUsedLine(assistant.lastUsedAt, now, zone)}
-        </p>
+        <p className="text-xs text-muted-foreground">{timeLine(assistant, now, zone)}</p>
+        {assistant.signInFinished === false ? <p className="text-body text-ink-secondary">{waitingHint(assistant.name)}</p> : null}
       </div>
       <div className="flex shrink-0 gap-2">
         <Button variant="secondary" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
@@ -372,7 +402,7 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
       <DialogContent closeDisabled={waiting} className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="[overflow-wrap:anywhere]">Change what {assistant.name} may do</DialogTitle>
-          <DialogDescription>Your changes apply the next time {assistant.name} uses Builtiz.</DialogDescription>
+          <DialogDescription>{changeLine(assistant)}</DialogDescription>
         </DialogHeader>
         <form
           className="flex min-w-0 flex-col gap-4"

@@ -1,6 +1,6 @@
 import { NOT_THROUGH_THE_APP } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { clientAddress, isAssistantAnswer, isJson, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, type Call } from './proxy-rules';
+import { clientAddress, isAssistantAnswer, isJson, notReachedLine, originPassedOn, PASSED_ON, planAssistantCall, planCall, SEARCH_NAMES, type Call } from './proxy-rules';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const own = 'https://app.builtiz.test';
@@ -442,5 +442,13 @@ describe('an AI assistant\'s server calls', () => {
     expect(forwarded('GET', 'assistants/deny')).toBe('refused 404');
     expect(forwarded('POST', 'assistants/allow', { clientHeader: null })).toBe('refused 403');
     expect(SEARCH_NAMES['assistant-request']).toEqual(['request']);
+  });
+});
+
+describe('what a proxy says when the API did not answer', () => {
+  it('says too slow only for its own time limit, and not reached for anything else', () => {
+    expect(notReachedLine(new DOMException('The operation timed out.', 'TimeoutError'))).toBe('Builtiz did not answer in time. Try again in 1 minute.');
+    expect(notReachedLine(new TypeError('fetch failed'))).toBe('Builtiz is not answering right now. Try again in 1 minute.');
+    expect(notReachedLine(new DOMException('aborted', 'AbortError'))).toBe('Builtiz is not answering right now. Try again in 1 minute.');
   });
 });
