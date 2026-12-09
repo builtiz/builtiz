@@ -4,7 +4,8 @@
  */
 
 /**
- * The public pages that exist. The bar and the footer link only to these, so no link ever leads to a missing page.
+ * The public pages that exist. The bar and the footer link only to these and to the network pages (`barLinks`,
+ * `SiteFooter`), so no link ever leads to a missing page.
  * Each later page adds its line, at its own address on the site host, in the pull request that builds it.
  */
 export const SITE_PAGES: { href: string; label: string; group: 'builtiz' | 'legal' }[] = [
