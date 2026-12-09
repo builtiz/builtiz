@@ -771,7 +771,7 @@ Everything still open, by area. The date is when it was last confirmed true: 27 
 - **The queue's jobs are fetched in the order they were created,** not the order they are due (`docs/load-test.md`, pg-boss facts, 19 Nov): in a backlog a post due earlier but scheduled later waits behind earlier-scheduled ones. Not seen to matter at 500 posts a minute.
 - **Not covered by the load test** (19 Nov): a slow database that still answers, lost packets, a freeze on the network's side, months of data (pg-boss keeps finished jobs 7 days), the API and web app under load, and clocks on different machines.
 - **The hosted copy has not had the load test repeated** (27 Nov): `burst`, `drop`, `overlap` and a 24-hour `soak` on the worker at Render, with the connection budget checked against the session pooler's 15-connection default and a deploy that runs two workers at once. Before sign-ups open.
-- **Nothing calls `/api/status` yet** (5 Dec): Sentry's uptime monitor will, with an email alert, once its keys are set (decided 4 Dec 2026, in place of Better Stack; `docs/measurement-setup.md`, step 4). A 503 fails the check. The app's "posting has stopped" banner and the container health check come with their own pieces.
+- **Nothing calls `/api/status` yet** (5 Dec): Sentry's uptime monitor will, with an email alert, once it is set up (the keys are set, 9 Dec) (decided 4 Dec 2026, in place of Better Stack; `docs/measurement-setup.md`, step 4). A 503 fails the check. The app's "posting has stopped" banner and the container health check come with their own pieces.
 
 ### Error reports
 

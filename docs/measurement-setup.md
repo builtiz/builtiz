@@ -1,8 +1,8 @@
 # Measurement: turning on the keys
 
-As of 9 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged, and its keys are set on the hosted copy: PostHog counts from the API, the worker and the site, and Sentry is on. Without the keys below nothing is counted or reported (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
+As of 9 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged, and its keys are set on the hosted copy: PostHog counts from the API, the worker and the site, and Sentry reports errors from the API and the worker; the web app's reports (`NEXT_PUBLIC_SENTRY_DSN`, step 3) wait 30 days after the notice email. Without the keys below nothing is counted or reported (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
 
-1. One prompt to paste into Claude.ai, which drives the browser through the eight steps. Each step can also be followed by hand.
+1. One prompt for Claude in Chrome, which drives the browser through the eight steps. Each step can also be followed by hand.
 2. The notice email to people who already have an account, as a draft. Nobody sends it but the owner.
 3. What to run after each account deletion.
 
@@ -12,9 +12,9 @@ The order matters:
 - Step 5 comes before the notice email: the email tells people to turn "Share how I use Builtiz" on, and Settings shows that switch only once all three PostHog keys are on the API.
 - Step 3 waits 30 days after the email is sent.
 
-## 1. The prompt for Claude.ai
+## 1. The prompt for Claude in Chrome
 
-Paste everything in the box into Claude.ai. Replace `<api host>` with the API's address on Render before pasting.
+Paste everything in the box into Claude in Chrome. Replace `<api host>` with the API's address on Render before pasting.
 
 ```text
 You are helping me turn on analytics (PostHog) and error reports (Sentry) for Builtiz's hosted copy.

@@ -10,9 +10,9 @@ As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): t
   - **The app** at app.builtiz.com, with sign-ups off: Draft, Sign-in, Schedule and approve with the Calendar, one post to several accounts with a version per network.
   - **Networks:** Bluesky (app password), LinkedIn (personal profile), Mastodon (any server), X, Telegram (each person's own bot, a channel or a group) and Discord (a channel picked on Discord's own page; a post pings no one). Each posts once through the publishing engine, each passed its live check on the real network, and builtiz.com lists each as live with its network page. `TELEGRAM_OFFERED` and `DISCORD_OFFERED` are on in production. The privacy policy and the deletion page cover all six.
   - **Threads** (#44): built and checked on real Threads (29 Nov) in Meta's tester mode; builtiz.com shows it as "built and opens soon" until Meta's App Review passes.
-  - **Billing** (#95, #98, #115): plans and limits and the Paddle provider with its webhooks are built. `BILLING=sandbox` is on in production for one listed account; nobody else's posting changes. Paddle's sandbox catalog holds Builder ($29 a month, $290 a year) and Pro ($59 a month, $590 a year) and two 20% founding discounts; the webhook verifies, and simulated events are accepted on the sandbox only. Live billing is refused until checkout ships. Decided 8 Dec: a refund or a chargeback limits every network to Free; an ordinary cancel holds only X.
+  - **Billing** (#95, #98, #115): plans and limits and the Paddle provider with its webhooks are built. `BILLING=sandbox` is on in production for one listed account; nobody else's posting changes. Paddle's sandbox catalog holds Builder ($29 a month, $290 a year) and Pro ($59 a month, $590 a year) and two 20% founding discounts; the webhook verifies, and simulated events are accepted on the sandbox only. Live billing is refused until checkout ships. Decided 8 Dec: a refund or a chargeback limits every network to Free (posts past Free's 15 a month off X are held ahead, and a plan taken again sends them); an ordinary cancel holds only X.
   - **AI assistants** on the app (sign-ups off): an assistant connects, reads, writes drafts the person approves in Approvals, and schedules or posts after the person's yes in the chat (10 a day, only allowed accounts, Post now waits 5 minutes with an emailed Undo). The Claude Code plugin is published in the public `builtiz/plugins` (#1 and #3 there).
-  - **Measurement:** PostHog counts from the API, the worker and the site; Sentry is on.
+  - **Measurement:** PostHog counts from the API, the worker and the site; Sentry reports errors from the API and the worker (the web app's reports wait for the notice email).
   - **The public pages** at builtiz.com: the landing page with its live demo and "Email me at launch", `/networks` with a page per live network, and the privacy policy, Delete your Builtiz data, terms of service and refund policy. A deletion request is carried out by hand with the tested `delete-account` command.
 - **The engine:** the queue part of the v1 publishing core passes the load test: 0 posts sent twice in every scenario; 500 posts due in one minute went out within 1 second of their time; a killed worker's posts were settled; a 2-hour soak of 5,122 posts held steady.
 - **Hosting:** API and worker on Render, web on Vercel, Postgres 17 on Supabase. `main` stays at the skeleton until v1.
@@ -21,7 +21,7 @@ As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): t
 
 | Date | What a person can do now | PR |
 |---|---|---|
-| Earlier | Everything up to 9 Dec is in `docs/history.md`, newest first. | |
+| Earlier | Everything through 8 Dec is in `docs/history.md`, newest first. | |
 
 ## Next
 
@@ -36,11 +36,10 @@ Order of work: billing with the pricing page, then sign-ups open, then launch. R
 
 Waiting:
 
-- **Threads** waits on Meta's App Review and its `threads-live-check -- --renew` check, then one small pull request with its answers in `docs/connectors.md` (card 44.891). Known limit: a post Threads published under words changed afterwards shows as posted with the new words after 10 minutes.
+- **Threads** waits on Meta's App Review. Its `threads-live-check -- --renew` check can run now, then one small pull request with its answers in `docs/connectors.md` (card 44.891). Known limit: a post Threads published under words changed afterwards shows as posted with the new words after 10 minutes.
 
 Alongside, when due:
 
-- Site basics, live before sign-ups open: robots.txt, sitemap, link cards, structured data, cookieless page views.
 - Mastodon base changes, one pull request (card 44.883): a `scopes` column on `server_apps`; register again when a server answers `invalid_client`; `disconnectTip` saying Disconnect revokes Mastodon's sign-in; `previewOf` cutting by a network's own count; the F5 line on reconnect, untrue for Mastodon.
 - Assistant connection, open from its reviews: the description names userinfo, introspection and end-session, which answer 404 (the library cannot leave them out); All and None for many social accounts on the permission screen; a dotted scheme reads like a host on the permission screen.
 - Measurement, the steps left in `docs/measurement-setup.md`: Sentry's uptime monitor on `/api/status` (step 4), the six dashboards, the notice email to existing account holders, and the question to PostHog about its backups. `NEXT_PUBLIC_SENTRY_DSN` waits 30 days after the notice email, unless every existing account is the owner's or a test account. Run `delete-account --analytics --confirm` the day after each account deletion.
