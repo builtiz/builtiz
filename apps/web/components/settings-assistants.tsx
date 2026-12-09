@@ -340,8 +340,9 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
   const connected = socialAccounts?.filter((account) => account.state !== 'disconnected') ?? null;
   const accounts = connected ? { chosen: connected.filter((account) => assistant.socialAccountIds.includes(account.id)).length, total: connected.length } : null;
   return (
-    <li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+    // On a phone the buttons wrap under the words, as on Social accounts, so the line keeps the full width.
+    <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
+      <div className="flex min-w-0 flex-1 basis-64 flex-col gap-0.5">
         <p className="text-body [overflow-wrap:anywhere]">
           <span className="font-semibold">{assistant.name}</span> <span className="text-muted-foreground">· {assistant.address}</span>
         </p>
@@ -351,7 +352,7 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
         ) : null}
         {assistant.signInFinished === false ? <p className="text-body text-ink-secondary">{waitingHint(assistant.name)}</p> : null}
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
           Change
         </Button>
