@@ -60,6 +60,7 @@ const linkedin = RULES.linkedin;
 const mastodon = RULES.mastodon;
 const x = RULES.x;
 const telegram = RULES.telegram;
+const discord = RULES.discord;
 
 export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   bluesky: {
@@ -310,7 +311,59 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     checkedOn: '2026-12-08',
   },
-  discord: null,
+  discord: {
+    slug: 'discord',
+    counts: `${number(discord.text.max)} characters, each emoji counted as 2`,
+    steps: [
+      OPEN_SOCIAL_ACCOUNTS('Discord'),
+      'Discord\'s own page opens. Sign in if it asks. Choose your Discord server under "Add to server", then the Discord channel under "Add a webhook to", and press "Authorize".',
+      'You come back to Builtiz. Type a name for the Discord channel, such as #releases, and press "Save name".',
+    ],
+    capture: 'connect-discord',
+    captureNote: "Discord's own page opens next.",
+    limits: [
+      `A Discord message holds ${number(discord.text.max)} characters. Builtiz counts each emoji as 2, so a message Builtiz accepts is never too long there.`,
+      'Builtiz sends your words as you wrote them, and Discord keeps them as sent.',
+      'Discord makes the link preview itself.',
+    ],
+    access: [
+      'Discord makes a link for Builtiz in the one Discord channel you pick. Builtiz can post there with it, and nowhere else.',
+      "Builtiz keeps that link encrypted, with your Discord channel's ID, its server's ID and the name you give it. It cannot read the Discord channel, and has no sign-in of your own Discord account.",
+    ],
+    notDone: [
+      'Builtiz posts text, with the link preview Discord makes. It does not post images or videos yet.',
+      'It posts only to text and announcement channels on Discord, never to forum or media channels.',
+      'It pings no one: Builtiz sends every Discord message with mentions turned off, @everyone included.',
+      'It never reads messages, and never sends direct messages.',
+    ],
+    disconnect: {
+      builtiz: 'In Builtiz, open Social accounts and press Disconnect on your Discord channel. Builtiz asks Discord to delete its link at once. Posts you scheduled for it wait, on hold, until you connect it again.',
+      network: 'In Discord, open your server\'s settings, then "Integrations", then "Webhooks", and delete the one Builtiz made.',
+    },
+    faq: [
+      {
+        q: 'Why is my Discord server not in the list?',
+        a: 'Discord lists only the servers where you have "Manage Server". If yours is missing, ask the Discord server\'s owner to connect it, or to give you that permission.',
+      },
+      {
+        q: 'Why do I name my Discord channel in Builtiz?',
+        a: "Discord tells Builtiz the IDs of the server and the Discord channel, not their names. So you name the Discord channel once, and Builtiz shows that name wherever you choose where a post goes.",
+      },
+      {
+        q: 'Will I have to connect Discord again later?',
+        a: 'No. The link Discord makes for Builtiz does not end on its own. You connect again only if someone deletes it, or moves it to another Discord channel in the server\'s settings.',
+      },
+      {
+        q: 'What happens if Discord does not answer when a post is due?',
+        a: 'Builtiz cannot read a Discord channel, so it cannot check. It shows the post as unclear and asks you to look in your Discord channel. It never posts twice.',
+      },
+      {
+        q: 'Will a post ping people on Discord?',
+        a: 'No. Builtiz sends every Discord message with mentions turned off, so it pings no one, not even with @everyone.',
+      },
+    ],
+    checkedOn: '2026-12-08',
+  },
 };
 
 /** A network's page, with what the page draws from elsewhere: its name, its line, its title and its capture. */

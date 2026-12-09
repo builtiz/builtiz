@@ -67,7 +67,7 @@ export const SITE_SEO = {
   // site-networks.test.ts holds the two lists together.
   '/networks': {
     title: 'Networks Builtiz posts to',
-    description: 'Where Builtiz posts: Bluesky, Mastodon, LinkedIn, Telegram and X. How Builtiz counts a post on each, and how to connect it.',
+    description: 'Where Builtiz posts: Bluesky, Mastodon, Discord, LinkedIn, Telegram and X. How Builtiz counts a post on each, and how to connect it.',
   },
   '/networks/bluesky': {
     title: 'Bluesky scheduler for builders',
@@ -76,6 +76,10 @@ export const SITE_SEO = {
   '/networks/mastodon': {
     title: 'Mastodon scheduler for builders',
     description: "Schedule Mastodon posts on any Mastodon address. Builtiz reads your account's own length limit and counts a post the way Mastodon does.",
+  },
+  '/networks/discord': {
+    title: 'Discord scheduler for builders',
+    description: `Schedule Discord messages with Builtiz. It posts to the Discord channel you pick and pings no one. Connect on Discord's own page in ${connectSteps('discord')}.`,
   },
   '/networks/linkedin': {
     title: 'LinkedIn scheduler for builders',

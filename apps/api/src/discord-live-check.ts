@@ -10,7 +10,8 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
 /**
  * The Discord live check: runs the Discord connector against a real channel, the way the worker uses it, and says
  * what real Discord answers. It uses a Discord channel already connected in Builtiz (Social accounts, Connect
- * Discord) and its stored webhook. Discord stays hidden on builtiz.com, and Connect stays off (DISCORD_OFFERED), until this passes.
+ * Discord) and its stored webhook. It passed on the hosted copy on 8 Dec 2026 (docs/connectors.md); run it again after a change
+ * to the connector or to Discord's answers.
  *
  *   DATABASE_URL=… TOKEN_KEYS=… pnpm --filter @builtiz/api run discord-live-check -- --post
  *

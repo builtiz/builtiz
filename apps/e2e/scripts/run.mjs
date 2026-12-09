@@ -163,11 +163,11 @@ const apiEnv = {
   SENTRY_DSN: null,
   SMTP_URL: null,
   NODE_ENV: 'production',
-  // For the pictures of the public pages only: LinkedIn, X and Telegram are offered, so their rows in Social accounts
-  // show. The values are made up and never reach a network; the capture job opens Telegram's form and presses nothing in it.
+  // For the pictures of the public pages only: LinkedIn, X, Telegram and Discord are offered, so their rows in Social
+  // accounts show. The values are made up and never reach a network; the capture job opens Telegram's form and presses nothing in it.
   ...(process.env.E2E_CAPTURES === '1'
-    ? { LINKEDIN_POSTING_CLIENT_ID: 'capture', LINKEDIN_POSTING_CLIENT_SECRET: 'capture', X_POSTING_CLIENT_ID: 'capture', X_POSTING_CLIENT_SECRET: 'capture', TELEGRAM_OFFERED: 'on' }
-    : { LINKEDIN_POSTING_CLIENT_ID: null, LINKEDIN_POSTING_CLIENT_SECRET: null, X_POSTING_CLIENT_ID: null, X_POSTING_CLIENT_SECRET: null, TELEGRAM_OFFERED: null }),
+    ? { LINKEDIN_POSTING_CLIENT_ID: 'capture', LINKEDIN_POSTING_CLIENT_SECRET: 'capture', X_POSTING_CLIENT_ID: 'capture', X_POSTING_CLIENT_SECRET: 'capture', TELEGRAM_OFFERED: 'on', DISCORD_POSTING_CLIENT_ID: 'capture', DISCORD_POSTING_CLIENT_SECRET: 'capture', DISCORD_OFFERED: 'on' }
+    : { LINKEDIN_POSTING_CLIENT_ID: null, LINKEDIN_POSTING_CLIENT_SECRET: null, X_POSTING_CLIENT_ID: null, X_POSTING_CLIENT_SECRET: null, TELEGRAM_OFFERED: null, DISCORD_POSTING_CLIENT_ID: null, DISCORD_POSTING_CLIENT_SECRET: null, DISCORD_OFFERED: null }),
 };
 let setupCode;
 await start('api', 'node', ['dist/main.js'], {

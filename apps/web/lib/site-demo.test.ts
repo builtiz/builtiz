@@ -221,12 +221,12 @@ describe('moment chips', () => {
       const text = DEMO_MOMENTS.find((moment) => moment.id === id)!.text;
       return { line: demoOverview(demoStates(text)).line, notes: demoStates(text).map((one) => one.note.tone).join(' ') };
     };
-    expect(answer('release').line).toBe('Too long for 2 of 6 networks.');
-    expect(answer('fix').line).toBe('Too long for 1 of 6 networks.');
+    expect(answer('release').line).toBe('Too long for 2 of 7 networks.');
+    expect(answer('fix').line).toBe('Too long for 1 of 7 networks.');
     expect(demoOverview(demoStates(DEMO_MOMENTS[1]!.text)).over.map((one) => one.network)).toEqual(['x']);
-    expect(answer('launch').line).toBe('Fits on all 6 networks.');
+    expect(answer('launch').line).toBe('Fits on all 7 networks.');
     expect(answer('launch').notes).toContain('folds');
-    expect(answer('milestone').line).toBe('Fits on all 6 networks.');
+    expect(answer('milestone').line).toBe('Fits on all 7 networks.');
     expect(answer('milestone').notes).not.toContain('folds');
     for (const moment of DEMO_MOMENTS) expect(moment.text.length).toBeLessThan(DEMO_TEXT_MAX);
   });

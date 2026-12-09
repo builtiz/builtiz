@@ -72,7 +72,7 @@ services:
         sync: false
       - key: DISCORD_POSTING_CLIENT_SECRET
         sync: false
-      - key: DISCORD_OFFERED # "on" offers Connect Discord. Off until its live check passes; channels already connected keep posting
+      - key: DISCORD_OFFERED # "on" offers Connect Discord (on since its live check passed). Off, channels already connected keep posting
         sync: false
       # Measurement (docs/measurement-setup.md, steps 2 and 5). Each is off until its value is set in the dashboard.
       - key: SENTRY_DSN # Error reports to Sentry (EU). The same value on the API and the worker
