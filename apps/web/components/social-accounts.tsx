@@ -152,10 +152,11 @@ export function SocialAccountsScreen() {
           <li key={network} className="flex">
             <Button
               variant="outline"
-              className="h-auto min-h-[4.75rem] w-full flex-col justify-start gap-1.5 px-2 py-3 text-center whitespace-normal"
+              className="h-auto min-h-19 w-full flex-col justify-start gap-1.5 px-2 py-3 text-center whitespace-normal aria-disabled:cursor-wait aria-disabled:opacity-60"
               aria-label={going ? leavingWords(network) : connectButtonName(network, accounts.some((account) => account.network === network))}
               aria-disabled={leaving || undefined}
-              onClick={() => openConnectForm(null, network)}
+              // While the browser leaves for one network, the others wait: no form opens over a page that is going.
+              onClick={() => (leaving ? undefined : openConnectForm(null, network))}
             >
               <NetworkIcon network={network} className="size-5" />
               <span className="font-semibold">{going ? leavingWords(network) : name}</span>

@@ -125,8 +125,8 @@ describe('what a network page says', () => {
     }
   });
 
-  it('quotes Builtiz own button for the network the way the app writes it', () => {
-    for (const page of networkPages()) expect(page.steps.join(' ')).toContain(`"Connect ${page.name}"`);
+  it('quotes Builtiz own button for the network the way the app writes it: its tile shows the network name', () => {
+    for (const page of networkPages()) expect(page.steps.join(' ')).toContain(`open Social accounts and press "${page.name}"`);
   });
 
   it('quotes the same labels on the network to remove Builtiz as the deletion page', () => {

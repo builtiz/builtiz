@@ -1,6 +1,10 @@
 import type { SocialAccount } from '@builtiz/contracts';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bannerFor, bannerShownAt, closeConnectForm, formAsked, openConnectForm, readFormForTest, reconnectAddress } from './connect-form';
+import { goToNetworkSignIn } from './network-sign-in-go';
+
+// The trip to a network's page, which leaves the page in a browser: only whether it was asked for is checked here.
+vi.mock('./network-sign-in-go', () => ({ goToNetworkSignIn: vi.fn(async () => undefined) }));
 
 const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   id: 'sa-1',
@@ -91,5 +95,12 @@ describe('the one connect form', () => {
   it("opens Discord's box first for a new Discord channel: its page asks for steps a person must know before going", () => {
     openConnectForm(null, 'discord');
     expect(readFormForTest()).toMatchObject({ accountId: null, network: 'discord' });
+    expect(goToNetworkSignIn).not.toHaveBeenCalled();
+  });
+
+  it("sends a Discord reconnect straight to Discord's page, from the banner or a post: the person has seen the steps once", async () => {
+    openConnectForm('sa-9', 'discord');
+    expect(readFormForTest()).toBeNull();
+    await vi.waitFor(() => expect(goToNetworkSignIn).toHaveBeenCalledWith('discord', 'sa-9'));
   });
 });

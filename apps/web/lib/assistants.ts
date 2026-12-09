@@ -116,7 +116,7 @@ export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
 /** What a connected assistant may do, in one line for its row in Settings. */
 export function choiceLine(canPost: boolean): string {
-  return canPost ? 'May schedule after you confirm' : 'Drafts only';
+  return canPost ? 'May schedule after you confirm in the chat' : 'Drafts only';
 }
 
 /**
@@ -135,6 +135,7 @@ export function startingChoice(connected: Assistant | null, socialAccountIds: re
  * the row stays one line (the names are in Change).
  */
 export function accountsLine(chosen: number, total: number): string {
+  if (total <= 0) return 'No social accounts connected yet';
   if (chosen <= 0) return 'No social accounts chosen yet';
   if (chosen >= total) return total === 1 ? '1 social account' : total === 2 ? 'Both social accounts' : `All ${total} social accounts`;
   return `${chosen} of ${total} social accounts`;
@@ -159,7 +160,8 @@ export function rowLine(
   // Only false: an API a few minutes older than this web app does not send it.
   const time = assistant.signInFinished === false ? `Waiting for ${assistant.name} to finish connecting…` : lastUsedLine(assistant.lastUsedAt, now, zone);
   const parts = [choiceLine(assistant.canPost)];
-  if (assistant.canPost && accounts) parts.push(accountsLine(accounts.chosen, accounts.total));
+  // Accounts that could not be read are said so: no count rather than a wrong one, and never silence.
+  if (assistant.canPost) parts.push(accounts ? accountsLine(accounts.chosen, accounts.total) : "Builtiz couldn't load its social accounts");
   return [...parts, time].join(' · ');
 }
 

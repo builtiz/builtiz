@@ -35,12 +35,14 @@ describe('the permission screen\'s starting choice', () => {
     expect(accountsLine(3, 8)).toBe('3 of 8 social accounts');
     expect(accountsLine(1, 8)).toBe('1 of 8 social accounts');
     expect(accountsLine(0, 8)).toBe('No social accounts chosen yet');
+    // None connected at all: there is nothing to choose yet.
+    expect(accountsLine(0, 0)).toBe('No social accounts connected yet');
   });
 });
 
 describe('words', () => {
   it('says what an assistant may do in one line', () => {
-    expect(choiceLine(true)).toBe('May schedule after you confirm');
+    expect(choiceLine(true)).toBe('May schedule after you confirm in the chat');
     expect(choiceLine(false)).toBe('Drafts only');
   });
 
@@ -61,10 +63,10 @@ describe('words', () => {
     const now = Date.parse('2026-12-09T19:05:00Z');
     const LA = 'America/Los_Angeles';
     const posting = { name: 'ChatGPT', canPost: true, lastUsedAt: '2026-12-09T18:00:00Z', signInFinished: true };
-    expect(rowLine(posting, { chosen: 8, total: 8 }, now, LA)).toBe('May schedule after you confirm · All 8 social accounts · Last used today');
-    expect(rowLine(posting, { chosen: 0, total: 8 }, now, LA)).toBe('May schedule after you confirm · No social accounts chosen yet · Last used today');
-    // The social accounts could not be read: no count rather than a wrong one.
-    expect(rowLine(posting, null, now, LA)).toBe('May schedule after you confirm · Last used today');
+    expect(rowLine(posting, { chosen: 8, total: 8 }, now, LA)).toBe('May schedule after you confirm in the chat · All 8 social accounts · Last used today');
+    expect(rowLine(posting, { chosen: 0, total: 8 }, now, LA)).toBe('May schedule after you confirm in the chat · No social accounts chosen yet · Last used today');
+    // The social accounts could not be read: it says so, rather than a wrong count or none.
+    expect(rowLine(posting, null, now, LA)).toBe("May schedule after you confirm in the chat · Builtiz couldn't load its social accounts · Last used today");
     expect(rowLine({ ...posting, canPost: false, lastUsedAt: null }, { chosen: 3, total: 8 }, now, LA)).toBe('Drafts only · Not used yet');
   });
 
@@ -72,9 +74,9 @@ describe('words', () => {
     const now = Date.parse('2026-12-09T19:05:00Z');
     const LA = 'America/Los_Angeles';
     const codex = { name: 'Codex', canPost: true, lastUsedAt: null };
-    expect(rowLine({ ...codex, signInFinished: false }, { chosen: 2, total: 2 }, now, LA)).toBe('May schedule after you confirm · Both social accounts · Waiting for Codex to finish connecting…');
+    expect(rowLine({ ...codex, signInFinished: false }, { chosen: 2, total: 2 }, now, LA)).toBe('May schedule after you confirm in the chat · Both social accounts · Waiting for Codex to finish connecting…');
     // An API a few minutes older than the web app sends no such field: connected, as before.
-    expect(rowLine(codex, { chosen: 2, total: 2 }, now, LA)).toBe('May schedule after you confirm · Both social accounts · Not used yet');
+    expect(rowLine(codex, { chosen: 2, total: 2 }, now, LA)).toBe('May schedule after you confirm in the chat · Both social accounts · Not used yet');
     expect(waitingHint('Codex')).toBe('This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from Codex.');
   });
 

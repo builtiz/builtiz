@@ -39,7 +39,7 @@ describe('connecting on the network\'s own page', () => {
     for (const label of ['"Add to server"', '"Manage Server"', '"Add a webhook to"', '"Authorize"']) expect(all).toContain(label);
     expect(all).toContain("ask the Discord server's owner");
     expect(DISCORD_BOX.title).toBe('Connect Discord');
-    expect(DISCORD_BOX.button).toBe('Continue');
+    expect(DISCORD_BOX.button).toBe('Continue to Discord');
     // One idea per sentence, and no "scroll down" (docs/ui-copy.md, rules 2 and 7).
     expect(all).not.toMatch(/scroll/i);
     for (const sentence of sentences) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
@@ -49,13 +49,16 @@ describe('connecting on the network\'s own page', () => {
   });
 
   it('says once, under every network, what a network page may list and what Builtiz does', () => {
-    expect(CONNECT_NOTE).toBe("A network's page may list more than Builtiz uses. Builtiz posts only what you schedule, and reads only your profile and newest posts.");
+    // "At most": LinkedIn reads only the profile, Discord and Telegram read nothing; the line holds for every network.
+    expect(CONNECT_NOTE).toBe("A network's page may list more than Builtiz uses. Builtiz posts only what you schedule, and reads at most your profile and newest posts.");
     for (const sentence of CONNECT_NOTE.split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
   });
 
   it('names each network\'s connect button by what it adds: a first account, another account, or another place', () => {
     expect(connectButtonName('bluesky', false)).toBe('Connect Bluesky');
     expect(connectButtonName('bluesky', true)).toBe('Add another Bluesky account');
+    // The tile shows "Discord" over "Channel": its name holds both words, as a voice command or a reader hears them.
+    expect(connectButtonName('discord', false)).toBe('Connect Discord channel');
     expect(connectButtonName('discord', true)).toBe('Add another Discord channel');
     expect(connectButtonName('x', false)).toBe('Connect X');
   });
@@ -95,6 +98,13 @@ describe('connecting on the network\'s own page', () => {
     expect(connectedBackWords(linkedin(), { scheduledAgain: 0, stillOnHold: 0 }, ZONE, NOW).words).toBe('LinkedIn connected as Maya Chen until Thu, Jan 21, 2027.');
     const back = connectedBackWords(linkedin(), { scheduledAgain: 3, stillOnHold: 1 }, ZONE, NOW);
     expect(back).toEqual({ words: 'LinkedIn connected as Maya Chen until Thu, Jan 21, 2027. 3 posts are scheduled again. 1 post needs a new time.', newTimes: true });
+  });
+
+  it("says Threads' 90 days for a private profile when it connects, since no end is known until then", () => {
+    const threads = linkedin({ network: 'threads', handle: 'maya', name: 'Maya', signInEndsAt: null });
+    expect(connectedBackWords(threads, { scheduledAgain: 0, stillOnHold: 0 }, ZONE, NOW).words).toBe('Threads connected as @maya. If your profile is private, Threads asks you to sign in again every 90 days.');
+    // Once the end is known, the date says it.
+    expect(connectedBackWords({ ...threads, signInEndsAt: '2027-03-09T12:00:00Z' }, { scheduledAgain: 0, stillOnHold: 0 }, ZONE, NOW).words).not.toContain('90 days');
   });
 
   it('says why nothing was connected, in plain words, and when trying again helps', () => {

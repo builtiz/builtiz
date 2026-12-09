@@ -38,7 +38,7 @@ export const DISCORD_BOX = {
     'Press "Authorize" at the end of Discord\'s page.',
   ],
   after: "Builtiz posts only what you schedule in that Discord channel, and can't read it.",
-  button: 'Continue',
+  button: 'Continue to Discord',
 } as const;
 
 /**
@@ -46,12 +46,12 @@ export const DISCORD_BOX = {
  * (LinkedIn's lists deleting posts, X's uploading media), and what Builtiz does. Each network's own details are in
  * its form here (Bluesky, Telegram, Mastodon, Discord) or on its account's row once connected ("Signed in until").
  */
-export const CONNECT_NOTE = "A network's page may list more than Builtiz uses. Builtiz posts only what you schedule, and reads only your profile and newest posts.";
+export const CONNECT_NOTE = "A network's page may list more than Builtiz uses. Builtiz posts only what you schedule, and reads at most your profile and newest posts.";
 
 /** A network's connect button, by what it adds: the first account, another account, or another place (a Discord channel). */
 export function connectButtonName(network: PostNetwork, hasOne: boolean): string {
   const { name, place } = RULES[network];
-  return hasOne ? `Add another ${name} ${place ?? 'account'}` : `Connect ${name}`;
+  return hasOne ? `Add another ${name} ${place ?? 'account'}` : place ? `Connect ${name} ${place}` : `Connect ${name}`;
 }
 
 /**
@@ -59,9 +59,7 @@ export function connectButtonName(network: PostNetwork, hasOne: boolean): string
  * page (Mastodon's, after its address).
  */
 export function beforeLeaving(network: PostNetwork): string {
-  const { name, beforeLeaving: broad, renewal, signInDays, place } = RULES[network];
-  // A place, not a profile: the network's page asks which one, and Builtiz reads nothing there.
-  if (place) return `On ${possessive(name)} page, pick where Builtiz posts. Builtiz posts only what you schedule there, and reads nothing else.`;
+  const { name, beforeLeaving: broad, renewal, signInDays } = RULES[network];
   // A network that words its posting permission broadly for every app (LinkedIn) says so before its page does.
   const first = broad ? `${broad} ` : '';
   const again = renewal === 'person' ? ` ${name} asks you to sign in again every ${signInDays ?? 60} days.` : '';
@@ -119,6 +117,8 @@ export function connectedBackWords(account: Pick<SocialAccount, 'network' | 'han
       ? `${network} connected as ${shownName(account)} until ${dayWords(Date.parse(account.signInEndsAt), zone, now)}.`
       : `${network} connected as ${shownName(account)}.`,
   ];
+  // Threads sets no end at connect: a private profile's 90 days are said here, since the row can't say them yet.
+  if (account.network === 'threads' && !account.signInEndsAt) sentences.push(`If your profile is private, Threads asks you to sign in again every ${RULES.threads.signInDays} days.`);
   if (returned.scheduledAgain === 1) sentences.push('1 post is scheduled again.');
   else if (returned.scheduledAgain > 1) sentences.push(`${returned.scheduledAgain} posts are scheduled again.`);
   if (returned.stillOnHold === 1) sentences.push('1 post needs a new time.');
