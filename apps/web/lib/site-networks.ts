@@ -13,7 +13,7 @@
  * network that is not `live` has one.
  */
 import { RULES, type Network } from '@builtiz/connectors/rules';
-import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER } from './site-claims';
+import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER, SITE_PAGES } from './site-claims';
 import captureList from './site-captures.json';
 
 export interface NetworkPage {
@@ -395,6 +395,21 @@ export function networkPages(): ShownNetworkPage[] {
       },
     ];
   });
+}
+
+/**
+ * The links at the right of the site's top bar, in order: "Networks" while any network page is drawn, then the site's
+ * own pages under Builtiz (lib/site-pages.ts), never a legal page, which only the footer lists. Each leads to a page
+ * that exists. "Networks" joined the bar on 9 Dec 2026, when the How it works link left; the bar's final shape is the
+ * founder's menu pick (docs/site-guide.md, "Navigation").
+ */
+export function barLinks(
+  pages: readonly unknown[] = networkPages(),
+  sitePages: ReadonlyArray<{ href: string; label: string; group: string }> = SITE_PAGES,
+): { href: string; label: string }[] {
+  const networks = pages.length > 0 ? [{ href: NETWORKS_HREF, label: 'Networks' }] : [];
+  const own = sitePages.filter((page) => page.group === 'builtiz').map(({ href, label }) => ({ href, label }));
+  return [...networks, ...own];
 }
 
 /** "1 step", "3 steps". */

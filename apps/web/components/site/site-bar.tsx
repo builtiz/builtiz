@@ -1,17 +1,17 @@
 import Link from 'next/link';
 import { BrandMark } from '@/components/brand-mark';
-import { SITE_PAGES } from '@/lib/site-claims';
+import { barLinks } from '@/lib/site-networks';
 import { LaunchButton } from './launch-button';
 
 /**
  * The bar at the top of every public page (not the app's `TopBar`, whose title is the page's h1). It stays on top
- * while the page scrolls. The mark and name lead home; at the right, "How it works" (a place on the home page),
- * the site's own pages that exist, a quiet "Sign in" to the app, and before launch "Email me at launch", which
- * leads to the form on the home page (docs/design-system.md, "Public pages"). On a phone: the mark and the button, or
+ * while the page scrolls. The mark and name lead home; at the right, the pages that exist (`barLinks`: Networks, then
+ * the site's own pages), a quiet "Sign in" to the app, and before launch "Email me at launch", which leads to the form
+ * on the home page (docs/design-system.md, "Public pages"). On a phone: the mark and the button, or
  * "Sign in" while there is no button; the rest is in the footer.
  */
 export function SiteBar({ signInHref, launch }: { signInHref: string; launch: boolean }) {
-  const pages = SITE_PAGES.filter((page) => page.group === 'builtiz');
+  const pages = barLinks();
   const linkClass = 'inline-flex h-11 items-center rounded-lg px-3 font-medium text-ink-secondary hover:bg-accent hover:text-foreground';
   return (
     <header data-site-bar="" className="sticky top-0 z-20 bg-background">
@@ -20,11 +20,6 @@ export function SiteBar({ signInHref, launch }: { signInHref: string; launch: bo
           <BrandMark className="h-6 sm:h-7" />
         </Link>
         <ul className="flex items-center gap-1 text-lead">
-          <li className="hidden md:block">
-            <Link href="/#how-it-works" className={linkClass}>
-              How it works
-            </Link>
-          </li>
           {pages.map((page) => (
             <li key={page.href} className="hidden md:block">
               <Link href={page.href} className={linkClass}>

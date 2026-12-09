@@ -4,7 +4,7 @@ import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 import captureList from './site-captures.json';
 import { HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksSentence, SITE_NETWORK_ORDER } from './site-claims';
-import { checkedWords, connectTitle, NETWORK_PAGES, NETWORKS_HREF, networkPage, networkPages, networkPaths, type NetworkPage } from './site-networks';
+import { barLinks, checkedWords, connectTitle, NETWORK_PAGES, NETWORKS_HREF, networkPage, networkPages, networkPaths, type NetworkPage } from './site-networks';
 import { SITE_SEO } from './site-seo';
 
 const web = join(__dirname, '..');
@@ -174,5 +174,27 @@ describe('the pictures', () => {
   it('has every capture a page names imported for the page, so its size comes from the file', () => {
     const pictures = readFileSync(join(web, 'app/(site)/site/networks/[network]/pictures.ts'), 'utf8');
     for (const page of written) expect(pictures, page.capture).toContain(`'${page.capture}':`);
+  });
+});
+
+describe("the site bar's links", () => {
+  const site = [
+    { href: '/pricing', label: 'Pricing', group: 'builtiz' as const },
+    { href: '/privacy', label: 'Privacy policy', group: 'legal' as const },
+  ];
+
+  it('leads with Networks while a network page is drawn, then the Builtiz pages, never a legal page', () => {
+    expect(barLinks(networkPages(), site)).toEqual([
+      { href: NETWORKS_HREF, label: 'Networks' },
+      { href: '/pricing', label: 'Pricing' },
+    ]);
+  });
+
+  it('leaves Networks out when no network page is drawn, so no link leads to a missing page', () => {
+    expect(barLinks([], site)).toEqual([{ href: '/pricing', label: 'Pricing' }]);
+  });
+
+  it('links Networks today: six networks are live (9 Dec 2026)', () => {
+    expect(barLinks().map((link) => link.label)).toEqual(['Networks']);
   });
 });
