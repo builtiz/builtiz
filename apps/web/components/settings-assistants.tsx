@@ -398,7 +398,10 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
   );
 }
 
-/** "May post to", then the pictures of those social accounts, overlapping a little; each one's name on hover, all of them for screen readers. */
+/**
+ * "May post to", then the pictures of those social accounts side by side (never overlapping: each picture's corner
+ * badge says its network); each one's name on hover, all of them for screen readers, and in Change.
+ */
 function MayPostTo({ accounts }: { accounts: SocialAccount[] }) {
   const words = accounts.map((account) => `${RULES[account.network].name}, ${shownName(account)}`);
   const shown = accounts.slice(0, PICTURES_SHOWN);
@@ -408,11 +411,9 @@ function MayPostTo({ accounts }: { accounts: SocialAccount[] }) {
       {MAY_POST_TO}
       <span className="sr-only">{` ${words.join('; ')}.`}</span>
       <span aria-hidden="true" title={words.join('\n')} className="flex items-center">
-        <span className="flex -space-x-1">
+        <span className="flex gap-1.5">
           {shown.map((account) => (
-            <span key={account.id} className="rounded-full ring-2 ring-card">
-              <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="avatar" />
-            </span>
+            <AccountPicture key={account.id} network={account.network} avatarUrl={account.avatarUrl} size="avatar" />
           ))}
         </span>
         {more > 0 ? <span className="ml-1.5 text-xs font-semibold tabular-nums">{`+${more}`}</span> : null}

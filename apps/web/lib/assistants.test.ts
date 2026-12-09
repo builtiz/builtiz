@@ -122,6 +122,10 @@ describe("a Settings row's words", () => {
   it('says plainly when there is no social account at all, or when they could not be read', () => {
     expect(rowWords(claude, [], now, LA).reach).toEqual({ kind: 'line', words: 'No social accounts connected yet' });
     expect(rowWords(claude, [account('gone', 'disconnected')], now, LA).reach).toEqual({ kind: 'line', words: 'No social accounts connected yet' });
+    // It had one, now disconnected: the amber line says so, and "none connected yet" would contradict it.
+    const lost = rowWords({ ...claude, socialAccountIds: ['gone'], disconnectedSocialAccounts: 1 }, [account('gone', 'disconnected')], now, LA);
+    expect(lost.reach).toBeNull();
+    expect(lost.problems).toEqual(["Claude can't post to 1 social account you chose, because it is disconnected. Connect it again in Social accounts, and Claude may post there again."]);
     // Never a wrong list, and never silence.
     const unread = rowWords(claude, null, now, LA);
     expect(unread.reach).toEqual({ kind: 'line', words: "Builtiz couldn't load its social accounts" });

@@ -182,7 +182,8 @@ export function rowWords(
   const chosen = connected.filter((account) => assistant.socialAccountIds.includes(account.id));
   const disconnected = disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts);
   const problems = disconnected ? [disconnected] : [];
-  if (connected.length === 0) return { ...row, reach: { kind: 'line', words: 'No social accounts connected yet' }, problems };
+  // With one it chose now disconnected, the amber line says so: "none connected yet" would contradict it.
+  if (connected.length === 0) return { ...row, reach: disconnected ? null : { kind: 'line', words: 'No social accounts connected yet' }, problems };
   if (chosen.length > 0) return { ...row, reach: { kind: 'accounts', accounts: chosen }, problems };
   // None chosen is left: reconnecting is the step when it had one, else choosing one in Change.
   return { ...row, reach: null, problems: disconnected ? problems : ["It can't post until you choose a social account for it."] };
