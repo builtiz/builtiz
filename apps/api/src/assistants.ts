@@ -520,14 +520,15 @@ export async function forgetUnfinishedSignIns(db: Database): Promise<number> {
       where c.client_id = gone.client_id and c.user_id = gone.user_id
         and c.updated_at < now() - make_interval(mins => ${ASSISTANT_SIGN_IN_MINUTES})
     ), left_over as (
-      -- A yes past its time with no live assistant: one spared above while its row went (the yes is stamped by the API's
-      -- clock, the row by the database's), or one whose row Builtiz could not write. Kept, the app's next sign-in would
-      -- skip the permission screen into a token every call refuses. Rows deleted above still count as live here (one
-      -- statement sees one snapshot); \`forgotten\` takes their yes.
+      -- A yes past its time whose person's account has no live assistant for that app: one spared above while its row
+      -- went (the yes is stamped by the API's clock, the row by the database's), or one whose row Builtiz could not
+      -- write. Kept, the app's next sign-in would skip the permission screen into a token every call refuses. Matched by
+      -- account, like \`forgetSignIn\`: the row names only whoever allowed it last. Rows deleted above still count as
+      -- live here (one statement sees one snapshot); \`forgotten\` takes their yes.
       delete from ${authOauthConsents} c
       where c.updated_at < now() - make_interval(mins => ${ASSISTANT_SIGN_IN_MINUTES})
-        and not exists (select 1 from ${assistants} a
-          where a.client_id = c.client_id and a.user_id = c.user_id and a.disconnected_at is null)
+        and not exists (select 1 from ${assistants} a join ${memberships} m on m.account_id = a.account_id
+          where a.client_id = c.client_id and m.user_id = c.user_id and a.disconnected_at is null)
     )
     select count(*)::int as gone from gone`);
   return answer.rows[0]?.gone ?? 0;

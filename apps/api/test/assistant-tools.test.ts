@@ -248,7 +248,7 @@ describe('without sign-in', () => {
       .set('accept', 'application/json, text/event-stream')
       .set('content-type', 'application/json')
       .send({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'five' }, _meta: envelope } });
-    expect(JSON.parse(metaOnly.text)).toMatchObject({ id: 8, result: { resultType: 'complete', isError: true } });
+    expect(JSON.parse(metaOnly.text)).toMatchObject({ id: 8, result: { resultType: 'complete', isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] } });
   });
 
   it('counts each message of a batch, and an IPv6 caller by its /64', async () => {

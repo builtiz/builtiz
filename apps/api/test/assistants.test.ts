@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { assistants, authOauthAccessTokens, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, socialAccounts, type DbHandle } from '@builtiz/db';
+import { assistants, authOauthAccessTokens, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, memberships, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, inArray, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -672,6 +672,22 @@ describe('a sign-in the app never finishes', () => {
     const kept = (await handle.db.select().from(authOauthConsents)).map((one) => one.clientId).sort();
     expect(kept).toEqual([midAllow, finished.clientId].sort());
     await startSignIn(ada, leftOver, pkce().challenge);
+  });
+
+  it("keeps each person's yes while their account keeps the app", async () => {
+    // One live row per account and app, naming whoever allowed it last: another person on the account who allowed the
+    // same app keeps their yes. (An account has one person today; the tables allow more.)
+    const ada = await api.person();
+    const bob = await api.person();
+    await handle.db.delete(memberships).where(eq(memberships.userId, bob.userId));
+    await handle.db.insert(memberships).values({ userId: bob.userId, accountId: ada.accountId, role: 'owner' });
+    const clientId = await allowOnly(ada);
+    await allowOnly(bob, { clientId });
+    expect(await handle.db.select().from(assistants)).toEqual([expect.objectContaining({ userId: bob.userId })]);
+    await handle.db.update(assistants).set({ lastUsedAt: sql`now()` });
+    await allowedAgo(60);
+    expect(await forgetUnfinishedSignIns(handle.db)).toBe(0);
+    expect((await handle.db.select().from(authOauthConsents)).map((one) => one.userId).sort()).toEqual([ada.userId, bob.userId].sort());
   });
 
   it('does not count a token that was taken back', async () => {

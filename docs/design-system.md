@@ -1,6 +1,6 @@
 # Design system: how every screen is built
 
-As of 8 Dec 2026. Builtiz should feel like one product. That comes from one rule: **a screen is built only from the pieces below.** A screen never writes its own colors, shadows or button styles. If a screen needs something new, the piece is added here first and then used.
+As of 9 Dec 2026. Builtiz should feel like one product. That comes from one rule: **a screen is built only from the pieces below.** A screen never writes its own colors, shadows or button styles. If a screen needs something new, the piece is added here first and then used.
 
 The look is "Airy" (decided 19 Nov): a light grey canvas, white cards, one accent for the main action, and soft pastels for state. Three words: fast, calm, honest. The accent is the brand's signal orange (7 Dec, brand direction D, "Ruler + warmth"): the app keeps Airy and takes only the brand's accent; the public pages, the wordmark and link previews carry the rest of the brand. The public pages share the tokens, and carry the wordmark and the brand's type (`apps/web/DESIGN.md`).
 
