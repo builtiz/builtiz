@@ -1,9 +1,12 @@
 'use client';
 
 import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@builtiz/contracts';
-import { Copy, Ellipsis } from 'lucide-react';
+import { RULES } from '@builtiz/connectors/rules';
+import { CircleAlert, Copy, Ellipsis } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
+import { AssistantMark } from '@/components/assistant-mark';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { SettingSwitch } from '@/components/setting-switch';
 import {
@@ -22,27 +25,29 @@ import { NativeSelect } from '@/components/ui/native-select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
+  ASSISTANTS_PROMISE,
   changeAssistant,
   changeLine,
   connectedLine,
   disconnectAssistant,
-  disconnectedLine,
   disconnectWords,
   EMAIL_SWITCH_HINT,
   EMAIL_SWITCH_LABEL,
   emailsSavedLine,
   listAssistants,
+  MAY_POST_TO,
+  onThisComputer,
   postsTodayLine,
-  rowLine,
+  rowWords,
   savedLine,
   saveEmailsBeforePosts,
   serverAddress,
-  waitingHint,
   waitingUntil,
 } from '@/lib/assistants';
 import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
+import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { say } from '@/lib/toasts';
@@ -53,8 +58,9 @@ const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Tr
 const WAITING_READ_MS = 5_000;
 
 /**
- * Settings > AI assistants: each connected assistant in one line (what it may do, how many social accounts, when it
- * was last used), with Change, and Disconnect in its "…" menu. With none, the address to paste into an assistant.
+ * Settings > AI assistants (Register 9 Dec, 17): the promise once, then each connected assistant with its mark, name
+ * and address, what it may do and where, and when it was last used, with Change, and Disconnect in its "…" menu. With
+ * none, the address to paste into an assistant.
  */
 export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
   const [assistants, setAssistants] = useState<Assistant[] | null | undefined>(undefined);
@@ -143,6 +149,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
           </CardMessage>
         ) : (
           <>
+            {assistants.length > 0 ? <p className="text-body text-ink-secondary">{ASSISTANTS_PROMISE}</p> : null}
             {assistants.length > 0 ? (
               <ul className="flex flex-col divide-y" aria-label="Your AI assistants">
                 {assistants.map((assistant) => (
@@ -160,11 +167,11 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
                 ))}
               </ul>
             ) : null}
-            {/* Shared by every assistant of the account, so said once, under them all. */}
-            {postsTodayLine(assistants) ? (
-              <div className="flex flex-col gap-3">
-                <p className="text-body text-ink-secondary">{postsTodayLine(assistants)}</p>
-                {emails !== null ? <EmailsSwitch on={emails} onSaved={setEmails} /> : null}
+            {/* Shared by every assistant of the account, so said once, under them all, each apart from the last row. */}
+            {postsTodayLine(assistants) ? <p className="border-t pt-3 text-body text-ink-secondary">{postsTodayLine(assistants)}</p> : null}
+            {postsTodayLine(assistants) && emails !== null ? (
+              <div className="border-t pt-3.5">
+                <EmailsSwitch on={emails} onSaved={setEmails} />
               </div>
             ) : null}
             <ConnectLine first={assistants.length === 0} choices={choices} />
@@ -329,45 +336,88 @@ function CopyLine({ text, what, onCopy }: { text: string; what: string; onCopy: 
   );
 }
 
+/** How many social accounts a row shows as pictures; more show as "+N", and every one is said on hover and to screen readers. */
+const PICTURES_SHOWN = 6;
+
 /**
- * One assistant: its name and where it connects, then one line (lib/assistants.ts `rowLine`). Which social accounts it
- * may post to is a count here; their names are in Change. Disconnect is in the "…" menu, as on Social accounts.
+ * One assistant (lib/assistants.ts `rowWords`): its mark, name and address, then what it may do and where, and a line
+ * with an amber sign for each thing the person must do before it can post. When it was last used sits beside the
+ * buttons on a wide screen, under the name on a phone, where the buttons stay beside the name. The address is always
+ * shown in words: it is how a look-alike name shows. Disconnect is in the "…" menu, as on Social accounts.
  */
 function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { assistant: Assistant; socialAccounts: SocialAccount[] | null; onChange: () => void; onDisconnect: (from: HTMLElement | null) => void }) {
   const { shown: zone } = useTimeZone();
   const menu = useRef<HTMLButtonElement>(null);
-  // A disconnected social account can no longer be posted to, so it is counted in neither number.
-  const connected = socialAccounts?.filter((account) => account.state !== 'disconnected') ?? null;
-  const accounts = connected ? { chosen: connected.filter((account) => assistant.socialAccountIds.includes(account.id)).length, total: connected.length } : null;
+  const row = rowWords(assistant, socialAccounts, Date.now(), zone);
+  // Waiting for its app says more than a time: it gets its own line at every width.
+  const timeBeside = row.mark !== 'waiting';
   return (
-    // On a phone the buttons wrap under the words, as on Social accounts, so the line keeps the full width.
-    <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
-      <div className="flex min-w-0 flex-1 basis-64 flex-col gap-0.5">
-        <p className="text-body [overflow-wrap:anywhere]">
-          <span className="font-semibold">{assistant.name}</span> <span className="text-muted-foreground">· {assistant.address}</span>
+    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0">
+      <span className="row-span-2 self-start">
+        <AssistantMark mark={row.mark} />
+      </span>
+      <p className="text-body [overflow-wrap:anywhere]">
+        <span className="font-semibold">{assistant.name}</span>
+        <span className="hidden text-muted-foreground sm:inline"> · {assistant.address}</span>
+      </p>
+      <div className="flex shrink-0 items-center gap-3">
+        {timeBeside ? <span className="hidden text-xs text-muted-foreground sm:inline">{row.time}</span> : null}
+        <span className="flex items-center gap-1">
+          <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
+            Change
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={menu} variant="ghost" size="icon" aria-label={`More for ${assistant.name}`} className="pointer-coarse:size-11">
+                <Ellipsis aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => onDisconnect(menu.current)}>Disconnect</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      </div>
+      {/* On a phone the address moves under the name, with the time. */}
+      {/* A capital only for "an app on this computer": a web address is shown exactly as it is. The time starts with one. */}
+      <p className={`col-[2/-1] text-xs text-muted-foreground [overflow-wrap:anywhere] ${timeBeside ? 'sm:hidden' : ''} ${onThisComputer(assistant.address) ? 'first-letter:uppercase' : ''}`}>
+        <span className="sm:hidden">{`${assistant.address} · `}</span>
+        {row.time}
+      </p>
+      {row.reach?.kind === 'drafts' ? <p className="col-[2/-1] text-body text-ink-secondary">Drafts only</p> : null}
+      {row.reach?.kind === 'line' ? <p className="col-[2/-1] text-body text-ink-secondary">{row.reach.words}</p> : null}
+      {row.reach?.kind === 'accounts' ? <MayPostTo accounts={row.reach.accounts} /> : null}
+      {row.problems.map((problem) => (
+        <p key={problem} className="col-[2/-1] flex items-start gap-1.5 text-body text-ink-secondary">
+          <CircleAlert className="mt-0.5 size-4 shrink-0 text-needs-you-foreground" aria-hidden="true" />
+          {problem}
         </p>
-        <p className="text-body text-ink-secondary">{rowLine(assistant, accounts, Date.now(), zone)}</p>
-        {assistant.canPost && disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts) ? (
-          <p className="text-body text-ink-secondary">{disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts)}</p>
-        ) : null}
-        {assistant.signInFinished === false ? <p className="text-body text-ink-secondary">{waitingHint(assistant.name)}</p> : null}
-      </div>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
-        <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
-          Change
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button ref={menu} variant="ghost" size="icon" aria-label={`More for ${assistant.name}`} className="pointer-coarse:size-11">
-              <Ellipsis aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => onDisconnect(menu.current)}>Disconnect</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+      ))}
+      {row.note ? <p className="col-[2/-1] text-body text-ink-secondary">{row.note}</p> : null}
     </li>
+  );
+}
+
+/** "May post to", then the pictures of those social accounts, overlapping a little; each one's name on hover, all of them for screen readers. */
+function MayPostTo({ accounts }: { accounts: SocialAccount[] }) {
+  const words = accounts.map((account) => `${RULES[account.network].name}, ${shownName(account)}`);
+  const shown = accounts.slice(0, PICTURES_SHOWN);
+  const more = accounts.length - shown.length;
+  return (
+    <p className="col-[2/-1] flex flex-wrap items-center gap-x-2 gap-y-1 text-body text-ink-secondary">
+      {MAY_POST_TO}
+      <span className="sr-only">{` ${words.join('; ')}.`}</span>
+      <span aria-hidden="true" title={words.join('\n')} className="flex items-center">
+        <span className="flex -space-x-1">
+          {shown.map((account) => (
+            <span key={account.id} className="rounded-full ring-2 ring-card">
+              <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="avatar" />
+            </span>
+          ))}
+        </span>
+        {more > 0 ? <span className="ml-1.5 text-xs font-semibold tabular-nums">{`+${more}`}</span> : null}
+      </span>
+    </p>
   );
 }
 

@@ -6,7 +6,8 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, inArray, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { addressOf, forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns, ON_THIS_COMPUTER, trustworthyName } from '../src/assistants.js';
+import { ON_THIS_COMPUTER } from '@builtiz/contracts';
+import { addressOf, forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns, trustworthyName } from '../src/assistants.js';
 import { CLOSED_ASSISTANT_PATHS } from '../src/sign-in/assistant-sign-in.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_PASSWORD, waitFor, type TestApp, type TestPerson } from './helpers.js';
 

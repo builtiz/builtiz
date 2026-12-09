@@ -21,7 +21,7 @@ As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): t
 
 | Date | What a person can do now | PR |
 |---|---|---|
-| 9 Dec | Settings shows each AI assistant in one line (what it may do, how many social accounts, when it was last used), with Disconnect in its "…" menu and the account names in Change. Social accounts shows a tile per network to connect, with one line for all of them, and a new Discord channel opens a short box with the steps Discord's page asks for. The network pages' steps and pictures match. | #119 |
+| 9 Dec | Settings shows each AI assistant with a plain mark (a globe for a web address, a laptop for an app on this computer), its name and address, then "May post to" with its social accounts' pictures or "Drafts only", and an amber sign on one that can't post yet; the promise is said once under the title, and Disconnect sits in its "…" menu. Social accounts shows a tile per network to connect, with one line for all of them, and a new Discord channel opens a short box with the steps Discord's page asks for. The network pages' steps and pictures match. | #119 |
 | 9 Dec | An AI assistant stays connected without reconnecting every 15 seconds; a sign-in the assistant's app never finishes shows as waiting (Settings updates by itself), then goes; when Builtiz does not answer, the assistant is told it may have worked and to check first; Settings, the permission screen and the email say what is true when something fails; the Codex page says older versions fail to sign in. | #118 |
 | Earlier | Everything through 8 Dec is in `docs/history.md`, newest first. | |
 

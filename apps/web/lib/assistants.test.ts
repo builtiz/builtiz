@@ -1,8 +1,8 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scheduledByAlike, scheduledByLine } from './assistants';
-import { accountsLine, allowRequest, changeLine, choiceLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, rowLine, waitingHint, waitingUntil } from './assistants';
-import { assistantPostEmailsOf, isAccountSettings, isMe } from '@builtiz/contracts';
+import { allowRequest, ASSISTANTS_PROMISE, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords, waitingHint, waitingUntil } from './assistants';
+import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', signInFinished: true, lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
 
@@ -27,25 +27,9 @@ describe('the permission screen\'s starting choice', () => {
     expect(startingChoice(ASSISTANT, null)).toEqual({ canPost: false, socialAccountIds: ['s1', 'gone'] });
     expect(startingChoice(null, null)).toEqual({ canPost: true, socialAccountIds: [] });
   });
-
-  it('counts the social accounts it may post to, out of all that are connected, instead of naming them', () => {
-    expect(accountsLine(8, 8)).toBe('All 8 social accounts');
-    expect(accountsLine(2, 2)).toBe('Both social accounts');
-    expect(accountsLine(1, 1)).toBe('1 social account');
-    expect(accountsLine(3, 8)).toBe('3 of 8 social accounts');
-    expect(accountsLine(1, 8)).toBe('1 of 8 social accounts');
-    expect(accountsLine(0, 8)).toBe('No social accounts chosen yet');
-    // None connected at all: there is nothing to choose yet.
-    expect(accountsLine(0, 0)).toBe('No social accounts connected yet');
-  });
 });
 
 describe('words', () => {
-  it('says what an assistant may do in one line', () => {
-    expect(choiceLine(true)).toBe('May schedule after you confirm in the chat');
-    expect(choiceLine(false)).toBe('Drafts only');
-  });
-
   it('says when it was last used, by the account\'s days', () => {
     const LA = 'America/Los_Angeles';
     // 4 Dec, 3:59 PM in Los Angeles.
@@ -59,27 +43,17 @@ describe('words', () => {
     expect(lastUsedLine('2026-12-05T07:00:00Z', Date.parse('2026-12-05T08:00:01Z'), LA)).toBe('Last used yesterday');
   });
 
-  it('says a row in one line: what it may do, how many social accounts, and when it was last used', () => {
-    const now = Date.parse('2026-12-09T19:05:00Z');
-    const LA = 'America/Los_Angeles';
-    const posting = { name: 'ChatGPT', canPost: true, lastUsedAt: '2026-12-09T18:00:00Z', signInFinished: true };
-    expect(rowLine(posting, { chosen: 8, total: 8 }, now, LA)).toBe('May schedule after you confirm in the chat · All 8 social accounts · Last used today');
-    expect(rowLine(posting, { chosen: 0, total: 8 }, now, LA)).toBe('May schedule after you confirm in the chat · No social accounts chosen yet · Last used today');
-    // The social accounts could not be read: it says so, rather than a wrong count or none.
-    expect(rowLine(posting, null, now, LA)).toBe("May schedule after you confirm in the chat · Builtiz couldn't load its social accounts · Last used today");
-    expect(rowLine({ ...posting, canPost: false, lastUsedAt: null }, { chosen: 3, total: 8 }, now, LA)).toBe('Drafts only · Not used yet');
+  it('says the promise once for every assistant, as decided on 4 Dec', () => {
+    expect(ASSISTANTS_PROMISE).toBe('Builtiz never posts without your yes.');
   });
 
-  it('says a row waits for its app until the app collects its sign-in, and what to do if the app stopped', () => {
-    const now = Date.parse('2026-12-09T19:05:00Z');
-    const LA = 'America/Los_Angeles';
-    const codex = { name: 'Codex', canPost: true, lastUsedAt: null };
-    expect(rowLine({ ...codex, signInFinished: false }, { chosen: 2, total: 2 }, now, LA)).toBe('May schedule after you confirm in the chat · Both social accounts · Waiting for Codex to finish connecting…');
-    // An API a few minutes older than the web app sends no such field: connected, as before.
-    expect(rowLine(codex, { chosen: 2, total: 2 }, now, LA)).toBe('May schedule after you confirm in the chat · Both social accounts · Not used yet');
-    expect(waitingHint('Codex')).toBe('This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from Codex.');
+  it('tells an app on this computer from a web address, by the words the API sends', () => {
+    expect(onThisComputer(ON_THIS_COMPUTER)).toBe(true);
+    expect(onThisComputer(`${ON_THIS_COMPUTER} that opens cursor: links`)).toBe(true);
+    expect(onThisComputer('claude.ai')).toBe(false);
+    // A host that only starts with the same letters is still a host.
+    expect(onThisComputer('an-app-on-this-computer.example')).toBe(false);
   });
-
   it('says that a "Drafts only" assistant let to post may need to connect again, and only then', () => {
     expect(changeLine({ name: 'Claude', canPost: true })).toBe('Your changes apply the next time Claude uses Builtiz.');
     expect(changeLine({ name: 'Claude', canPost: false })).toBe("Your changes apply the next time Claude uses Builtiz. If you allow it to schedule and Claude then says it can't schedule, connect Builtiz again from Claude.");
@@ -103,6 +77,66 @@ describe('words', () => {
   it('gives the address to paste: the one this copy is given, else its own', () => {
     expect(serverAddress('https://app.builtiz.com', undefined)).toBe('https://app.builtiz.com/mcp');
     expect(serverAddress('https://app.builtiz.com', 'https://mcp.builtiz.com/mcp')).toBe('https://mcp.builtiz.com/mcp');
+  });
+});
+
+describe("a Settings row's words", () => {
+  const now = Date.parse('2026-12-09T19:05:00Z');
+  const LA = 'America/Los_Angeles';
+  const account = (id: string, state: SocialAccount['state'] = 'connected'): SocialAccount => ({ id, network: 'bluesky', handle: `${id}.example`, name: '', avatarUrl: null, state, problem: null, connectedAt: '2026-12-01T00:00:00.000Z', signInEndsAt: null, textMax: null, onHold: 0 });
+  const accounts = [account('s1'), account('s2'), account('s3'), account('gone', 'disconnected')];
+  const claude = { name: 'Claude', address: 'claude.ai', canPost: true, socialAccountIds: ['s1', 's3'], lastUsedAt: '2026-12-09T18:00:00Z', signInFinished: true, disconnectedSocialAccounts: 0 };
+
+  it('shows the social accounts it may post to, in the order of Social accounts, and when it was last used', () => {
+    const row = rowWords({ ...claude, socialAccountIds: ['s3', 's1'] }, accounts, now, LA);
+    expect(row.mark).toBe('web');
+    expect(row.time).toBe('Last used today');
+    expect(row.reach).toEqual({ kind: 'accounts', accounts: [accounts[0], accounts[2]] });
+    expect(row.problems).toEqual([]);
+    expect(row.note).toBeNull();
+  });
+
+  it('says "Drafts only" for one that may not post, with no social accounts and no problem', () => {
+    const row = rowWords({ ...claude, canPost: false, lastUsedAt: null, disconnectedSocialAccounts: 1 }, accounts, now, LA);
+    expect(row.reach).toEqual({ kind: 'drafts' });
+    expect(row.time).toBe('Not used yet');
+    expect(row.problems).toEqual([]);
+  });
+
+  it('says a row that may post but has no social account chosen needs the person, and nothing healthy beside it', () => {
+    const row = rowWords({ ...claude, socialAccountIds: [] }, accounts, now, LA);
+    expect(row.reach).toBeNull();
+    expect(row.problems).toEqual(["It can't post until you choose a social account for it."]);
+  });
+
+  it('says which chosen social accounts were disconnected, and only that when none chosen is left', () => {
+    const some = rowWords({ ...claude, disconnectedSocialAccounts: 1 }, accounts, now, LA);
+    expect(some.reach).toEqual({ kind: 'accounts', accounts: [accounts[0], accounts[2]] });
+    expect(some.problems).toEqual(["Claude can't post to 1 social account you chose, because it is disconnected. Connect it again in Social accounts, and Claude may post there again."]);
+    // Its only chosen account is disconnected: reconnecting it is the step, not choosing another.
+    const none = rowWords({ ...claude, socialAccountIds: ['gone'], disconnectedSocialAccounts: 1 }, accounts, now, LA);
+    expect(none.reach).toBeNull();
+    expect(none.problems).toEqual(["Claude can't post to 1 social account you chose, because it is disconnected. Connect it again in Social accounts, and Claude may post there again."]);
+  });
+
+  it('says plainly when there is no social account at all, or when they could not be read', () => {
+    expect(rowWords(claude, [], now, LA).reach).toEqual({ kind: 'line', words: 'No social accounts connected yet' });
+    expect(rowWords(claude, [account('gone', 'disconnected')], now, LA).reach).toEqual({ kind: 'line', words: 'No social accounts connected yet' });
+    // Never a wrong list, and never silence.
+    const unread = rowWords(claude, null, now, LA);
+    expect(unread.reach).toEqual({ kind: 'line', words: "Builtiz couldn't load its social accounts" });
+    expect(unread.problems).toEqual([]);
+  });
+
+  it('marks an app on this computer with a laptop, and a row waiting for its app with a turning mark and what to do', () => {
+    expect(rowWords({ ...claude, name: 'Codex', address: ON_THIS_COMPUTER }, accounts, now, LA).mark).toBe('computer');
+    const waiting = rowWords({ ...claude, name: 'Codex', address: ON_THIS_COMPUTER, signInFinished: false, lastUsedAt: null }, accounts, now, LA);
+    expect(waiting.mark).toBe('waiting');
+    expect(waiting.time).toBe('Waiting for Codex to finish connecting…');
+    expect(waiting.note).toBe('This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from Codex.');
+    // An API a few minutes older than the web app sends no such field: connected, as before.
+    const { signInFinished: _, ...older } = claude;
+    expect(rowWords(older, accounts, now, LA).mark).toBe('web');
   });
 });
 

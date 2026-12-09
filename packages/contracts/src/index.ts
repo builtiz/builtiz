@@ -790,6 +790,12 @@ export function isEarlyAccessSaved(value: unknown): value is EarlyAccessSaved {
 // ---- AI assistants (the assistant connection, 4 Dec 2026) ----
 
 /** An AI assistant connected to the account, as Settings > AI assistants shows it. */
+/**
+ * An assistant's `address` when its sign-in returns to an app on the person's computer, as the permission screen and
+ * Settings say it; an app's own link adds "that opens …: links". Settings marks such a row with a laptop, not a globe.
+ */
+export const ON_THIS_COMPUTER = 'an app on this computer';
+
 export interface Assistant {
   id: string;
   /** The name the assistant gave itself, as the person saw it when allowing it. */
