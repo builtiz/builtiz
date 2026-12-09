@@ -144,28 +144,31 @@ export function SocialAccountsScreen() {
    * a place (Discord). What each network asks is in its own form, or said once under all of them (`CONNECT_NOTE`).
    */
   const networks = (
-    <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-      {offered.map((network: SocialNetwork) => {
-        const going = leavingTo === network;
-        const { name, place } = RULES[network];
-        return (
-          <li key={network} className="flex">
-            <Button
-              variant="outline"
-              className="h-auto min-h-19 w-full flex-col justify-start gap-1.5 px-2 py-3 text-center whitespace-normal aria-disabled:cursor-wait aria-disabled:opacity-60"
-              aria-label={going ? leavingWords(network) : connectButtonName(network, accounts.some((account) => account.network === network))}
-              aria-disabled={leaving || undefined}
-              // While the browser leaves for one network, the others wait: no form opens over a page that is going.
-              onClick={() => (leaving ? undefined : openConnectForm(null, network))}
-            >
-              <NetworkIcon network={network} className="size-5" />
-              <span className="font-semibold">{going ? leavingWords(network) : name}</span>
-              {place && !going ? <span className="text-xs text-muted-foreground">{`${place[0]!.toUpperCase()}${place.slice(1)}`}</span> : null}
-            </Button>
-          </li>
-        );
-      })}
-    </ul>
+    // 3 tiles across, 4 once the card is wide enough: the card's own width decides, not the window's.
+    <div className="@container/networks">
+      <ul className="grid grid-cols-3 gap-2 @min-[440px]/networks:grid-cols-4">
+        {offered.map((network: SocialNetwork) => {
+          const going = leavingTo === network;
+          const { name, place } = RULES[network];
+          return (
+            <li key={network} className="flex">
+              <Button
+                variant="outline"
+                className="h-auto min-h-19 w-full flex-col justify-start gap-1.5 px-2 py-3 text-center whitespace-normal aria-disabled:cursor-wait aria-disabled:opacity-60"
+                aria-label={going ? leavingWords(network) : connectButtonName(network, accounts.some((account) => account.network === network))}
+                aria-disabled={leaving || undefined}
+                // While the browser leaves for one network, the others wait: no form opens over a page that is going.
+                onClick={() => (leaving ? undefined : openConnectForm(null, network))}
+              >
+                <NetworkIcon network={network} className="size-5" />
+                <span className="font-semibold">{going ? leavingWords(network) : name}</span>
+                {place && !going ? <span className="text-xs text-muted-foreground">{`${place[0]!.toUpperCase()}${place.slice(1)}`}</span> : null}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 
   return (

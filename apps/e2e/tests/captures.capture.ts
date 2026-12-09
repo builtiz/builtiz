@@ -67,9 +67,14 @@ async function connectCard(page: Page, name: string): Promise<Locator> {
   await page.goto('/social-accounts');
   const tile = page.getByRole('button', { name: `Connect ${name}`, exact: true });
   await expect(tile).toBeVisible();
-  await tile.hover();
   const card = page.locator('[aria-labelledby="connect-networks"]');
-  await card.evaluate((element) => element.setAttribute('data-capture', ''));
+  // The card takes its picture size (the [data-capture] rule below) before the pointer moves, so the tiles stay
+  // where they are and the pointer stays on this network's tile.
+  await card.evaluate((element) => {
+    element.setAttribute('data-capture', '');
+    Object.assign((element as HTMLElement).style, { width: '360px', padding: '22px' });
+  });
+  await tile.hover();
   return card;
 }
 
