@@ -140,6 +140,37 @@ export function connectedLine(connectedAt: string, now: number, zone: string): s
   return `Connected ${dateWords(dayOf(Date.parse(connectedAt), zone), dayOf(now, zone))}`;
 }
 
+/**
+ * A Settings row's last line: when it was connected and last used. From Allow until its app collects its sign-in
+ * (seconds; at most 15 minutes, after which an app that never did is no longer listed), that Builtiz waits for the app.
+ */
+export function timeLine(assistant: Pick<Assistant, 'name' | 'connectedAt' | 'lastUsedAt' | 'signInFinished'>, now: number, zone: string): string {
+  if (!assistant.signInFinished) return `Allowed ${dateWords(dayOf(Date.parse(assistant.connectedAt), zone), dayOf(now, zone))} · Waiting for ${assistant.name} to finish connecting…`;
+  return `${connectedLine(assistant.connectedAt, now, zone)} · ${lastUsedLine(assistant.lastUsedAt, now, zone)}`;
+}
+
+/** Under a row that waits for its app: what to do when the app stopped. */
+export const waitingHint = (name: string) => `If ${name} said its sign-in did not work, connect Builtiz again from ${name}.`;
+
+/** Under the title of Change. A token keeps what it was given, so posting needs the assistant to connect again. */
+export function changeLine(assistant: Pick<Assistant, 'name' | 'canPost'>): string {
+  const next = `Your changes apply the next time ${assistant.name} uses Builtiz.`;
+  return assistant.canPost ? next : `${next} If you let it schedule and post, connect Builtiz again from ${assistant.name} after you save.`;
+}
+
+/** After Save in Change. */
+export function savedLine(before: Pick<Assistant, 'canPost'>, saved: Pick<Assistant, 'name' | 'canPost'>): string {
+  if (!before.canPost && saved.canPost) return `Saved. To let ${saved.name} schedule and post, connect Builtiz again from ${saved.name}.`;
+  return `Saved. ${saved.name} follows this the next time it uses Builtiz.`;
+}
+
+/** What Disconnect ends, and what it leaves: its drafts, and the posts it scheduled, which still post at their time. */
+export const disconnectWords = (name: string) =>
+  `${name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay, and the posts it scheduled stay scheduled: you can unschedule them in Builtiz. To use it again, connect Builtiz again from ${name}.`;
+
+/** Under Allow or Not now when Builtiz did not answer: the first press may have worked, and pressing again is safe. */
+export const notAnsweredLine = (allow: boolean) => (allow ? 'Builtiz did not answer, so this may not have worked. Press Allow again.' : 'Builtiz did not answer. Press Not now again.');
+
 /** When an assistant was last used, by the account's days. */
 export function lastUsedLine(lastUsedAt: string | null, now: number, zone: string): string {
   if (!lastUsedAt) return 'Not used yet';

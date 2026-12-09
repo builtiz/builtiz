@@ -84,7 +84,10 @@ const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false 
 
 /** Builds the server for one request: the free tools always, the account tools answering for `deps.assistant`. */
 export function buildMcpServer(deps: ToolDeps): McpServer {
-  const server = new McpServer(SERVER_INFO, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+  // The tool list never changes while an assistant is connected. Said so, an assistant opens no stream to wait for
+  // changes, and one that asks anyway is answered at once: left unset, the library says it can change, and a held
+  // stream was cut by the web app after 15 seconds, again and again.
+  const server = new McpServer(SERVER_INFO, { capabilities: { tools: { listChanged: false } }, instructions: INSTRUCTIONS });
   const { db, appUrl } = deps;
   const draftLink = (id: string) => `${appUrl}/drafts/${id}`;
   /** Runs an account tool for the connected assistant; without one, asks the person to connect it. */
@@ -379,6 +382,31 @@ class Refused extends Error {
   }
 }
 
+/** The call's arguments with ids in one form, whatever their case or order, so a repeat sent again is found. */
+function sameCall<A extends { id?: string; socialAccountIds?: string[] }>(args: A): A {
+  return {
+    ...args,
+    ...(args.id !== undefined ? { id: args.id.toLowerCase() } : {}),
+    ...(args.socialAccountIds ? { socialAccountIds: [...new Set(args.socialAccountIds.map((id) => id.toLowerCase()))].sort() } : {}),
+  };
+}
+
+/**
+ * The stored answer of the same call from this assistant within `REPEAT_MINUTES` (by the database clock), while the
+ * draft it made or changed is still there. The caller holds the lock on the call first, so two at once find it.
+ */
+async function repeatOf(tx: Database, assistantId: string, hash: string): Promise<CallToolResult | undefined> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant-action:${assistantId}:${hash}`}))`);
+  const [before] = await tx
+    .select({ answer: assistantActions.answer })
+    .from(assistantActions)
+    .innerJoin(drafts, and(eq(drafts.id, assistantActions.draftId), isNull(drafts.deletedAt)))
+    .where(and(eq(assistantActions.assistantId, assistantId), eq(assistantActions.requestHash, hash), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
+    .orderBy(desc(assistantActions.createdAt))
+    .limit(1);
+  return before ? (before.answer as CallToolResult) : undefined;
+}
+
 /**
  * create_draft: the draft, its social accounts and the record of the call, in one transaction. The same call from
  * the same assistant within 10 minutes (by the database clock) answers the stored answer and saves nothing: hosts
@@ -390,22 +418,15 @@ async function createDraftFor(db: Database, appUrl: string, assistant: LiveAssis
   if (!args.text?.trim() && !Object.values(args.versions ?? {}).some((words) => words?.trim())) return refuse('The draft had no words in it. Nothing was saved. Send `text`.');
   const at = readProposedTime(args.publishAt);
   if (at && 'refusal' in at) return refuse(at.refusal);
-  const hash = requestHash('create_draft', args);
+  const hash = requestHash('create_draft', sameCall(args));
   try {
     return await inTransaction(db, async ({ db: tx }) => {
       // One new draft at a time per account, so the count of waiting drafts below cannot be passed by drafts made at
       // the same moment; the same call twice meets the same lock and finds the first one's answer.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant-drafts:${assistant.accountId}`}))`);
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant-action:${assistant.id}:${hash}`}))`);
       // Only while the draft it made is still there: once the person deleted it, the same words are a new draft.
-      const [before] = await tx
-        .select({ answer: assistantActions.answer })
-        .from(assistantActions)
-        .innerJoin(drafts, and(eq(drafts.id, assistantActions.draftId), isNull(drafts.deletedAt)))
-        .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.requestHash, hash), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
-        .orderBy(desc(assistantActions.createdAt))
-        .limit(1);
-      if (before) return before.answer as CallToolResult;
+      const before = await repeatOf(tx as unknown as Database, assistant.id, hash);
+      if (before) return before;
       // Approvals shows 100 at a time: past that, the person approves or deletes some first.
       if ((await countApprovals(tx as unknown as Database, assistant.accountId)) >= WAITING_MAX) {
         throw new Refused(`${WAITING_MAX} drafts already wait for approval in Builtiz. Nothing was saved. Ask the person to approve or delete some first: ${appUrl}/approvals`);
@@ -442,8 +463,13 @@ async function updateDraftFor(db: Database, appUrl: string, assistant: LiveAssis
   const at = readProposedTime(args.publishAt);
   if (at && 'refusal' in at) return refuse(at.refusal);
   const id = args.id.toLowerCase();
+  const hash = requestHash('update_draft', sameCall(args));
   try {
     return await inTransaction(db, async ({ db: tx }) => {
+      // The same change sent again, because its answer was lost: the first answer. Saving it again would be refused
+      // as "changed after you read it", which is false: the change is this call's own.
+      const before = await repeatOf(tx as unknown as Database, assistant.id, hash);
+      if (before) return before;
       const saved = await saveDraftIn(tx, assistant.accountId, id, {
         revision: args.revision,
         ...(args.title !== undefined ? { title: args.title } : {}),
@@ -460,7 +486,7 @@ async function updateDraftFor(db: Database, appUrl: string, assistant: LiveAssis
         ? 'Saved the draft. Its scheduled post keeps its earlier words until the person presses Update post in Builtiz.'
         : 'Saved the draft. Nothing was scheduled.';
       const result = answer(sentence, { draft: { id: draft.id, title: draft.title, revision: draft.revision, socialAccountIds: draft.socialAccountIds, link: `${appUrl}/drafts/${draft.id}` } });
-      await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'update_draft', requestHash: requestHash('update_draft', args), draftId: draft.id, outcome: 'changed', answer: result });
+      await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'update_draft', requestHash: hash, draftId: draft.id, outcome: 'changed', answer: result });
       return result;
     });
   } catch (error) {

@@ -4,6 +4,7 @@ import {
   accounts,
   assistants,
   assistantSocialAccounts,
+  authOauthAccessTokens,
   authOauthClients,
   authOauthConsents,
   authOauthRefreshTokens,
@@ -24,6 +25,23 @@ import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 /** The longest name kept for an assistant. An app's own name can be anything; this is what fits a row in Settings. */
 export const ASSISTANT_NAME_MAX = 100;
 
+/**
+ * How long an app has after Allow to collect its sign-in: the sign-in library's codes last 10 minutes, and 5 more cover
+ * a slow app. Past this, an assistant whose app never collected it can never work, so Settings stops listing it.
+ */
+export const SIGN_IN_MINUTES = 15;
+
+/**
+ * Whether the assistant's app collected its sign-in after Allow: it called Builtiz, or it holds a token made since its
+ * row. An earlier connection's tokens (disconnected, then allowed again) are older than the row, so they do not count;
+ * spent tokens are deleted a day after they end, and an app that called Builtiz still counts.
+ */
+// Written with the table's name: inside a select, update or delete on one table the query builder leaves it out, and a
+// bare "client_id" in the subqueries would then be the token's own column, matching every token.
+const signInFinished = sql<boolean>`("assistants"."last_used_at" is not null
+  or exists (select 1 from ${authOauthAccessTokens} t where t.client_id = "assistants"."client_id" and t.user_id = "assistants"."user_id" and t.created_at >= "assistants"."created_at")
+  or exists (select 1 from ${authOauthRefreshTokens} r where r.client_id = "assistants"."client_id" and r.user_id = "assistants"."user_id" and r.created_at >= "assistants"."created_at"))`;
+
 /** An assistant as Builtiz answers it: its own written shape, never the row (packages/contracts `Assistant`). */
 export interface AssistantView {
   id: string;
@@ -33,6 +51,8 @@ export interface AssistantView {
   canPost: boolean;
   socialAccountIds: string[];
   connectedAt: string;
+  /** False from Allow until its app collects its sign-in: Settings says it is waiting for the app. */
+  signInFinished: boolean;
   /** When it last called Builtiz, to within an hour, or null if it has not yet. */
   lastUsedAt: string | null;
   /** Posts the account's assistants, all together, scheduled or posted today. */
@@ -272,7 +292,12 @@ export async function allowAssistant(
     let id: string;
     if (live) {
       id = live.id;
-      await tx.update(assistants).set({ canPost: input.canPost, name: input.client.name, clientAddress: input.client.address, userId: input.userId }).where(eq(assistants.id, id));
+      // An app that never collected its sign-in starts again from this Allow: its new code has the full time.
+      const allowedAt = sql`case when ${signInFinished} then "assistants"."created_at" else now() end`;
+      await tx
+        .update(assistants)
+        .set({ canPost: input.canPost, name: input.client.name, clientAddress: input.client.address, userId: input.userId, createdAt: allowedAt })
+        .where(eq(assistants.id, id));
       await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
     } else {
       const [made] = await tx
@@ -304,7 +329,11 @@ export async function ownSocialAccounts(db: Database, accountId: string, ids: st
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The account's connected assistants, newest first, or the one named. */
+/**
+ * The account's connected assistants, newest first, as Settings lists them, or the one named. The list leaves out an
+ * assistant whose app never collected its sign-in within `SIGN_IN_MINUTES`: it can never work, and the worker deletes it
+ * (`forgetUnfinishedSignIns`). The one named is answered whatever its state.
+ */
 export async function listAssistants(db: Database, accountId: string, onlyId?: string): Promise<AssistantView[]> {
   const rows = await db
     .select({
@@ -314,12 +343,19 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
       canPost: assistants.canPost,
       createdAt: assistants.createdAt,
       lastUsedAt: assistants.lastUsedAt,
+      signInFinished,
       // A social account disconnected since is not one it can post to, so it is not answered (nor sent back).
       socialAccountIds: sql<string[]>`coalesce(array(select x.social_account_id::text from assistant_social_accounts x join social_accounts s on s.id = x.social_account_id where x.assistant_id = "assistants"."id" and s.status <> 'disconnected' order by x.created_at, x.social_account_id), '{}')`,
       disconnectedSocialAccounts: sql<number>`(select count(*)::int from assistant_social_accounts x join social_accounts s on s.id = x.social_account_id where x.assistant_id = "assistants"."id" and s.status = 'disconnected')`,
     })
     .from(assistants)
-    .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), onlyId ? eq(assistants.id, onlyId) : undefined))
+    .where(
+      and(
+        eq(assistants.accountId, accountId),
+        isNull(assistants.disconnectedAt),
+        onlyId ? eq(assistants.id, onlyId) : sql`(${signInFinished} or "assistants"."created_at" > now() - make_interval(mins => ${SIGN_IN_MINUTES}))`,
+      ),
+    )
     .orderBy(desc(assistants.createdAt), asc(assistants.id));
   const postsToday = rows.length > 0 ? await assistantPostsToday(db, accountId) : 0;
   return rows.map((row) => ({
@@ -329,6 +365,7 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
     canPost: row.canPost,
     socialAccountIds: row.socialAccountIds,
     connectedAt: row.createdAt.toISOString(),
+    signInFinished: Boolean(row.signInFinished),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     postsToday,
     disconnectedSocialAccounts: Number(row.disconnectedSocialAccounts),
@@ -455,6 +492,27 @@ export async function forgetSpentTokens(db: Database): Promise<number> {
   );
   const proofs = await db.execute(sql`delete from auth_oauth_client_assertions where expires_at < now()`);
   return (access.rowCount ?? 0) + (refresh.rowCount ?? 0) + (proofs.rowCount ?? 0);
+}
+
+/**
+ * Deletes the assistants whose app never collected its sign-in after Allow (it closed or failed, or the person allowed
+ * after it stopped waiting), once `SIGN_IN_MINUTES` have passed and its code can no longer be used, and forgets that yes
+ * so the app's next sign-in shows the permission screen. Without this, Settings kept a "connected" row that could never
+ * work. Such an assistant has no token, so it never wrote a draft or a post. Answers how many went.
+ */
+export async function forgetUnfinishedSignIns(db: Database): Promise<number> {
+  const answer = await db.execute<{ gone: number }>(sql`
+    with gone as (
+      delete from ${assistants}
+      where "assistants"."disconnected_at" is null
+        and "assistants"."created_at" < now() - make_interval(mins => ${SIGN_IN_MINUTES})
+        and not ${signInFinished}
+      returning "assistants"."client_id", "assistants"."user_id"
+    ), forgotten as (
+      delete from ${authOauthConsents} c using gone where c.client_id = gone.client_id and c.user_id = gone.user_id
+    )
+    select count(*)::int as gone from gone`);
+  return answer.rows[0]?.gone ?? 0;
 }
 
 /**

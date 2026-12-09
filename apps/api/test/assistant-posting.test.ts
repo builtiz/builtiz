@@ -5,8 +5,8 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, undoEmail } from '../src/assistant-posting.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, type TestApp, type TestPerson } from './helpers.js';
+import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, undoEmail, UNDO_EMAIL_WAIT_MS } from '../src/assistant-posting.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * An AI assistant schedules, posts and unschedules after the person's yes in the chat (docs/architecture.md, "AI
@@ -502,6 +502,29 @@ describe('post_now', () => {
     }
   });
 
+  it('a mail service that does not answer never holds the answer: the assistant is told in time, and the mail still goes', async () => {
+    const { person, claude, draft } = await ready();
+    const send = api.mailer.send;
+    let release: () => void = () => undefined;
+    // The mail service takes its time (its own limits are minutes): the answer must not wait for it.
+    api.mailer.send = (email) =>
+      new Promise<void>((resolve) => {
+        release = () => void send(email).then(resolve);
+      });
+    try {
+      const started = Date.now();
+      const done = await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
+      expect(done.isError, done.text).toBe(false);
+      // Well under the web app's 15 seconds, so the assistant is never told to try again for a post that is going.
+      expect(Date.now() - started).toBeLessThan(UNDO_EMAIL_WAIT_MS + 2_000);
+      expect((await livePosts(draft.id))[0]!.status).toBe('scheduled');
+      release();
+      await waitFor(async () => api.mailer.sent.find((one) => one.to === person.email && one.subject.includes('will post')), 5_000);
+    } finally {
+      api.mailer.send = send;
+    }
+  });
+
   it('Post now to an account on hold still emails the Undo, and says it is on hold', async () => {
     const { person, social, claude, draft } = await ready();
     await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, social));
@@ -655,7 +678,7 @@ describe('email notices off (the account\'s setting)', () => {
     const social = await socialAccount(person);
     const claude = await connect(person, { socialAccountIds: [social], assistantPostEmails: false });
     expect((await person.agent.get('/api/me').expect(200)).body.assistantPostEmails).toBe(false);
-    expect(api.mailer.sent.filter((mail) => mail.to === person.email && mail.subject === 'An AI assistant was connected to Builtiz')).toHaveLength(1);
+    expect(api.mailer.sent.filter((mail) => mail.to === person.email && mail.subject === 'An AI assistant was allowed to use Builtiz')).toHaveLength(1);
     const draft = await newDraft(claude.token, [social]);
     await tool(claude.token, 'post_now', { draftId: draft.id, revision: draft.revision });
     expect(willPost(person.email)).toHaveLength(0);

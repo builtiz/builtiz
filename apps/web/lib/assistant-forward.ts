@@ -8,6 +8,13 @@ import { clientAddress, isAssistantAnswer, planAssistantCall } from './proxy-rul
  */
 
 const TIMEOUT_MS = 15_000;
+
+/**
+ * What an assistant is told when a tool call got no answer it can use: Builtiz was too slow, could not be reached, or
+ * gave an answer this app cannot read. The change may have been made before the answer was lost, so the assistant is
+ * told to check, never just to try again, which could do it twice.
+ */
+export const TOOL_NOT_ANSWERED = 'Builtiz did not answer, so this may or may not have worked. Check with get_draft or list_posts before you send it again.';
 /** The largest body passed on: the API reads no more than this. */
 const BODY_MAX_BYTES = 100_000;
 
@@ -34,8 +41,29 @@ async function readUpTo(stream: ReadableStream<Uint8Array> | null, limit: number
   return Buffer.concat(parts).toString('utf8');
 }
 
+/**
+ * The answer to one tool call that got no usable answer: a tool answer, which an assistant reads and passes on to the
+ * person, where an HTTP error may be shown as a code or not at all. `null` for anything else (another method, a batch,
+ * a body that is not JSON-RPC), which keeps its HTTP error. MCP 2026-07-28 refuses an answer without `resultType`.
+ */
+export function unansweredToolCall(body: string | undefined, protocolVersion: string | null): Response | null {
+  if (!body) return null;
+  let message: unknown;
+  try {
+    message = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (typeof message !== 'object' || message === null || Array.isArray(message)) return null;
+  const { method, id } = message as { method?: unknown; id?: unknown };
+  if (method !== 'tools/call' || (typeof id !== 'string' && typeof id !== 'number')) return null;
+  const modern = protocolVersion !== null && /^\d{4}-\d{2}-\d{2}$/.test(protocolVersion) && protocolVersion >= '2026-07-28';
+  const result = { ...(modern ? { resultType: 'complete' } : {}), content: [{ type: 'text', text: TOOL_NOT_ANSWERED }], isError: true };
+  return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'cache-control': 'no-store' } });
+}
+
 /** Answers an assistant call, or `null` when the request is not one (the caller then applies the browser's rules). */
-export async function forwardAssistantCall(request: NextRequest): Promise<Response | null> {
+export async function forwardAssistantCall(request: NextRequest, { timeoutMs = TIMEOUT_MS } = {}): Promise<Response | null> {
   const plan = planAssistantCall({ method: request.method, pathname: request.nextUrl.pathname, contentType: request.headers.get('content-type') });
   if (!plan) return null;
   if (plan.kind === 'refuse') return answer(plan.status, plan.message);
@@ -66,7 +94,7 @@ export async function forwardAssistantCall(request: NextRequest): Promise<Respon
       ...(body !== undefined ? { body } : {}),
       cache: 'no-store',
       redirect: 'manual',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const passed = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
     // The challenge that tells an assistant to sign in, and the MCP server's version.
@@ -78,12 +106,20 @@ export async function forwardAssistantCall(request: NextRequest): Promise<Respon
     if (plan.path.includes('/.well-known/')) passed.set('access-control-allow-origin', '*');
     if (upstream.status === 202 || upstream.status === 204 || request.method === 'HEAD') return new Response(null, { status: upstream.status, headers: passed });
     const type = upstream.headers.get('content-type');
-    if (!isAssistantAnswer(type, plan.answers)) return answer(502, 'Builtiz gave an answer this app cannot read. Try again in 1 minute.');
+    if (!isAssistantAnswer(type, plan.answers)) {
+      return notAnswered(request, body) ?? answer(502, 'Builtiz gave an answer this app cannot read. Try again in 1 minute.');
+    }
     passed.set('content-type', type!);
     return new Response(await upstream.text(), { status: upstream.status, headers: passed });
-  } catch {
-    return answer(502, 'Builtiz did not answer in time. Try again in 1 minute.');
+  } catch (error) {
+    const late = error instanceof DOMException && error.name === 'TimeoutError';
+    return notAnswered(request, body) ?? answer(502, late ? 'Builtiz did not answer in time. Try again in 1 minute.' : "Builtiz couldn't be reached. Try again in 1 minute.");
   }
+}
+
+/** A tool call to the MCP server that got no usable answer, answered in words; `null` for any other call. */
+function notAnswered(request: NextRequest, body: string | undefined): Response | null {
+  return request.nextUrl.pathname === '/mcp' ? unansweredToolCall(body, request.headers.get('mcp-protocol-version')) : null;
 }
 
 /** The route handler for addresses that hold only assistant calls (`/mcp`, `/.well-known/…`). */

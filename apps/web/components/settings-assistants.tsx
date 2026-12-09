@@ -24,18 +24,21 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   accountsShown,
   changeAssistant,
+  changeLine,
   choiceLine,
-  connectedLine,
   disconnectAssistant,
   disconnectedLine,
+  disconnectWords,
   EMAIL_SWITCH_HINT,
   EMAIL_SWITCH_LABEL,
   emailsSavedLine,
-  lastUsedLine,
   listAssistants,
   postsTodayLine,
+  savedLine,
   saveEmailsBeforePosts,
   serverAddress,
+  timeLine,
+  waitingHint,
 } from '@/lib/assistants';
 import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
@@ -150,7 +153,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
             setAssistants((list) => list?.map((other) => (other.id === saved.id ? saved : other)) ?? list);
             setChanging(null);
             backToOpener();
-            say(`Saved. ${saved.name} follows this the next time it uses Builtiz.`, { tone: 'worked' });
+            say(savedLine(changing, saved), { tone: 'worked' });
           }}
         />
       ) : null}
@@ -168,7 +171,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
               <AlertDialogHeader>
                 <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {asking.name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. To use it again, connect Builtiz again from {asking.name}.
+                  {disconnectWords(asking.name)}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -328,9 +331,8 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
         {assistant.canPost && disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts) ? (
           <p className="text-body text-ink-secondary">{disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts)}</p>
         ) : null}
-        <p className="text-xs text-muted-foreground">
-          {connectedLine(assistant.connectedAt, now, zone)} · {lastUsedLine(assistant.lastUsedAt, now, zone)}
-        </p>
+        <p className="text-xs text-muted-foreground">{timeLine(assistant, now, zone)}</p>
+        {assistant.signInFinished ? null : <p className="text-xs text-muted-foreground">{waitingHint(assistant.name)}</p>}
       </div>
       <div className="flex shrink-0 gap-2">
         <Button variant="secondary" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
@@ -372,7 +374,7 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
       <DialogContent closeDisabled={waiting} className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="[overflow-wrap:anywhere]">Change what {assistant.name} may do</DialogTitle>
-          <DialogDescription>Your changes apply the next time {assistant.name} uses Builtiz.</DialogDescription>
+          <DialogDescription>{changeLine(assistant)}</DialogDescription>
         </DialogHeader>
         <form
           className="flex min-w-0 flex-col gap-4"

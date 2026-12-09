@@ -1,0 +1,101 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { NextRequest } from 'next/server';
+import { afterEach, describe, expect, it } from 'vitest';
+import { forwardAssistantCall, TOOL_NOT_ANSWERED, unansweredToolCall } from './assistant-forward';
+
+/**
+ * What an assistant is told when the API does not give a usable answer to a call on `/mcp`: too slow, not reachable,
+ * or an answer this app cannot read (a host's own error page during a deploy). A real HTTP server stands in for the API.
+ */
+
+const envelope = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+const toolCall = (id: number | string = 1) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'post_now', arguments: { draftId: 'd', revision: 1 }, _meta: envelope } });
+const initialize = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+
+function mcpRequest(body: string, version = '2026-07-28'): NextRequest {
+  return new NextRequest('https://app.builtiz.test/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': version },
+    body,
+  });
+}
+
+let api: Server | undefined;
+/** Starts a stand-in API that answers every request with `handler`, and points the forwarder at it. */
+async function standIn(handler: Parameters<typeof createServer>[1]): Promise<void> {
+  api = createServer(handler);
+  await new Promise<void>((resolve) => api!.listen(0, '127.0.0.1', resolve));
+  process.env.API_URL = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+}
+afterEach(async () => {
+  api?.closeAllConnections();
+  await new Promise((resolve) => (api ? api.close(resolve) : resolve(undefined)));
+  api = undefined;
+  delete process.env.API_URL;
+});
+
+async function toolText(response: Response | null) {
+  expect(response?.status).toBe(200);
+  return (await response!.json()) as { id: unknown; result: { resultType?: string; isError: boolean; content: Array<{ text: string }> } };
+}
+
+describe('a tool call Builtiz did not answer', () => {
+  it('is told in words that it may have worked, as a tool answer, when Builtiz is too slow', async () => {
+    await standIn(() => undefined);
+    const answer = await toolText(await forwardAssistantCall(mcpRequest(toolCall(9)), { timeoutMs: 200 }));
+    expect(answer).toMatchObject({ id: 9, result: { resultType: 'complete', isError: true, content: [{ text: TOOL_NOT_ANSWERED }] } });
+  });
+
+  it('is told the same when Builtiz cannot be reached, or answers with a page this app cannot read', async () => {
+    await standIn((_request, response) => {
+      response.writeHead(502, { 'content-type': 'text/html' }).end('<h1>Bad gateway</h1>');
+    });
+    expect((await toolText(await forwardAssistantCall(mcpRequest(toolCall())))).result.content[0]!.text).toBe(TOOL_NOT_ANSWERED);
+    const closedPort = process.env.API_URL!;
+    api!.closeAllConnections();
+    await new Promise((resolve) => api!.close(resolve));
+    api = undefined;
+    process.env.API_URL = closedPort;
+    expect((await toolText(await forwardAssistantCall(mcpRequest(toolCall())))).result.content[0]!.text).toBe(TOOL_NOT_ANSWERED);
+  });
+
+  it('keeps an HTTP error for anything but one tool call, and says which: too slow or not reached', async () => {
+    await standIn(() => undefined);
+    const late = await forwardAssistantCall(mcpRequest(initialize), { timeoutMs: 200 });
+    expect(late?.status).toBe(502);
+    expect(await late!.json()).toEqual({ message: 'Builtiz did not answer in time. Try again in 1 minute.' });
+    const port = process.env.API_URL!;
+    api!.closeAllConnections();
+    await new Promise((resolve) => api!.close(resolve));
+    api = undefined;
+    process.env.API_URL = port;
+    const gone = await forwardAssistantCall(mcpRequest(initialize));
+    expect(await gone!.json()).toEqual({ message: "Builtiz couldn't be reached. Try again in 1 minute." });
+  });
+
+  it('passes on an answer Builtiz did give, unchanged', async () => {
+    await standIn((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { resultType: 'complete', content: [{ type: 'text', text: 'Saved the draft.' }] } }));
+    });
+    const answer = await toolText(await forwardAssistantCall(mcpRequest(toolCall())));
+    expect(answer.result.content[0]!.text).toBe('Saved the draft.');
+  });
+});
+
+describe('the words for a tool call with no answer', () => {
+  it('say `resultType` only to an assistant on MCP 2026-07-28 or later', async () => {
+    expect((await toolText(unansweredToolCall(toolCall('a'), '2026-07-28'))).result).toHaveProperty('resultType', 'complete');
+    expect((await toolText(unansweredToolCall(toolCall('a'), '2025-06-18'))).result).not.toHaveProperty('resultType');
+    expect((await toolText(unansweredToolCall(toolCall('a'), null))).result).not.toHaveProperty('resultType');
+    expect((await toolText(unansweredToolCall(toolCall('a'), 'nonsense'))).result).not.toHaveProperty('resultType');
+  });
+
+  it('are given only to one tool call with an id', () => {
+    expect(unansweredToolCall(initialize, '2026-07-28')).toBeNull();
+    expect(unansweredToolCall(`[${toolCall()}]`, '2026-07-28')).toBeNull();
+    expect(unansweredToolCall('not json', '2026-07-28')).toBeNull();
+    expect(unansweredToolCall(JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', params: {} }), '2026-07-28')).toBeNull();
+    expect(unansweredToolCall(undefined, '2026-07-28')).toBeNull();
+  });
+});

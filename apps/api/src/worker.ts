@@ -14,7 +14,7 @@ import { remindSignInsEnding } from './networks/sign-in-reminders.js';
 import { endLapsedSignIns, renewQuietSignIns } from './networks/social-accounts.js';
 import { smtpMailer } from './sign-in/mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
-import { forgetSpentTokens, forgetUnallowedClients } from './assistants.js';
+import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
 import { recordRun, startHeartbeat, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { graceEndedWithPostsWaiting, planHold } from './billing/plans.js';
@@ -121,6 +121,9 @@ async function main(): Promise<void> {
     // Sign-ins past their end date (LinkedIn's 60 days): their posts go on hold before any comes due.
     const lapsed = await endLapsedSignIns(db, networks);
     if (lapsed > 0) console.log(`[worker] sign-ins that reached their end date: ${lapsed}`);
+    // AI assistants allowed whose app never collected its sign-in: first, so their app can then go as unallowed.
+    const unfinished = await forgetUnfinishedSignIns(db);
+    if (unfinished > 0) console.log(`[worker] assistants whose app never finished signing in, removed: ${unfinished}`);
     // Apps that registered themselves for an AI assistant sign-in and that nobody allowed within a day.
     const strays = await forgetUnallowedClients(db);
     if (strays > 0) console.log(`[worker] assistant apps nobody allowed, removed: ${strays}`);

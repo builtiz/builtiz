@@ -1,11 +1,11 @@
 'use client';
 
-import { assistantPostEmailsOf, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
+import { ASSISTANT_REQUEST_ENDED, assistantPostEmailsOf, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
 import { Check } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
-import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
+import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
 import { fetchMe } from '@/lib/sign-in-api';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { CardLoading, CardMessage, MainButton, SignInCard } from './sign-in/pieces';
@@ -118,7 +118,11 @@ export function AssistantAllowScreen() {
     }
     setWaiting(null);
     if (result.kind === 'signed_out') signInAgain(request);
-    else setMessage(result.kind === 'refused' ? result.message : "Builtiz couldn't do this right now. Nothing was connected. Try again in 1 minute.");
+    else if (result.kind === 'refused' && result.message === ASSISTANT_REQUEST_ENDED) {
+      // Left open past its 10 minutes, or already answered: neither button can work here any more.
+      setMessage(result.message);
+      setScreen('expired');
+    } else setMessage(result.kind === 'refused' ? result.message : notAnsweredLine(allow));
   };
   const noAccountChosen = choice.canPost && screen.socialAccounts !== null && choice.socialAccountIds.length === 0;
 

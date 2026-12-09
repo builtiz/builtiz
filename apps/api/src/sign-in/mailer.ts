@@ -65,9 +65,10 @@ export const emails = {
    */
   assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
     to,
-    subject: 'An AI assistant was connected to Builtiz',
+    // Sent at Allow, before the app collects its sign-in: "allowed" is true even if the app then fails.
+    subject: 'An AI assistant was allowed to use Builtiz',
     // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
-    text: `An AI assistant was connected to your Builtiz account, or was allowed to do more.\n\nName: ${input.name}\nConnects through: ${input.address}\n\n${
+    text: `An AI assistant was allowed to use your Builtiz account, or to do more.\n\nName: ${input.name}\nConnects through: ${input.address}\n\n${
       input.canPost ? 'It may write drafts. It may schedule or post one only after you confirm in the chat.' : 'It may write drafts only.'
     }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nThen sign out of your other devices there, and change your password if you have one.`,
   }),

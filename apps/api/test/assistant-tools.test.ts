@@ -124,6 +124,48 @@ describe('the tool list', () => {
   });
 });
 
+describe('updates an assistant may wait for', () => {
+  /**
+   * An assistant on MCP 2026-07-28 (Claude Code) asks right after connecting to be told when the tool list changes,
+   * if the server says it can. Builtiz's tools never change, so that request must be answered and closed at once:
+   * held open, the web app cut it after 15 seconds and the assistant reconnected again and again.
+   */
+  function listen(token?: string) {
+    const call = server()
+      .post('/mcp')
+      .set('accept', 'application/json, text/event-stream')
+      .set('content-type', 'application/json')
+      .set('mcp-protocol-version', '2026-07-28')
+      .set('mcp-method', 'subscriptions/listen')
+      .timeout(5_000);
+    if (token) call.set('authorization', `Bearer ${token}`);
+    const envelope = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+    return call.send({ jsonrpc: '2.0', id: nextId++, method: 'subscriptions/listen', params: { notifications: { toolsListChanged: true }, _meta: envelope } });
+  }
+
+  it('says its tool list never changes', async () => {
+    const { status, message } = await rpc(undefined, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    expect(status).toBe(200);
+    expect(message.result.capabilities.tools).toEqual({ listChanged: false });
+  });
+
+  it('answers a request to listen for changes at once and closes it, with or without sign-in', async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    for (const who of [undefined, token]) {
+      const answer = await listen(who);
+      expect(answer.status).toBe(200);
+      const messages = answer.text
+        .split('\n')
+        .filter((line) => line.startsWith('data: '))
+        .map((line) => JSON.parse(line.slice(6)) as Record<string, any>);
+      // Builtiz follows nothing it was asked to, and says the listen is over.
+      expect(messages[0]).toMatchObject({ method: 'notifications/subscriptions/acknowledged', params: { notifications: {} } });
+      expect(messages.at(-1)).toMatchObject({ result: { resultType: 'complete' } });
+    }
+  });
+});
+
 describe('without sign-in', () => {
   it('previews a post on every network, and says where X cuts one that is too long', async () => {
     const short = await tool(undefined, 'preview_post', { text: 'Shipped dark mode today.' });
@@ -176,6 +218,16 @@ describe('without sign-in', () => {
     await tool(undefined, 'preview_post', { text: 'two' });
     const third = await tool(undefined, 'preview_post', { text: 'three' });
     expect(third).toMatchObject({ isError: true, text: TOO_MANY_FREE_CALLS });
+    // An assistant on MCP 2026-07-28 refuses an answer without `resultType`, and would show an error instead of the words.
+    const envelope = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+    const modern = await server()
+      .post('/mcp')
+      .set('accept', 'application/json, text/event-stream')
+      .set('content-type', 'application/json')
+      .set('mcp-protocol-version', '2026-07-28')
+      .set('mcp-method', 'tools/call')
+      .send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'four' }, _meta: envelope } });
+    expect(JSON.parse(modern.text)).toMatchObject({ id: 7, result: { resultType: 'complete', isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] } });
   });
 
   it('counts each message of a batch, and an IPv6 caller by its /64', async () => {
@@ -284,6 +336,20 @@ describe('drafts from an assistant', () => {
     expect(empty).toMatchObject({ isError: true, text: 'The draft had no words in it. Nothing was saved. Send `text`.' });
     expect(await handle.db.select().from(drafts)).toHaveLength(0);
     expect(await handle.db.select().from(assistantActions)).toHaveLength(0);
+  });
+
+  it('answers the same update_draft sent again (its answer was lost) with the first answer, never "Nothing was saved"', async () => {
+    const ada = await api.person();
+    const token = await connect(ada);
+    const made = await tool(token, 'create_draft', { text: 'First' });
+    const args = { id: made.data.draft.id, revision: 1, text: 'Second' };
+    const [first, again] = await Promise.all([tool(token, 'update_draft', args), tool(token, 'update_draft', { text: 'Second', revision: 1, id: made.data.draft.id.toUpperCase() })]);
+    expect(first.isError, first.text).toBe(false);
+    expect(again).toEqual(first);
+    const read = await ada.agent.get(`/api/drafts/${made.data.draft.id}`).expect(200);
+    expect(read.body).toMatchObject({ text: 'Second', revision: 2 });
+    // Other words at the old revision are a new change, refused as before.
+    expect((await tool(token, 'update_draft', { ...args, text: 'Third' })).text).toBe('This draft changed after you read it. Nothing was saved. Read it again with get_draft and send the newest revision.');
   });
 
   it('changes a draft only at the revision it read, and never reaches another account', async () => {

@@ -762,6 +762,11 @@ export interface Assistant {
   /** The social accounts it may post to. */
   socialAccountIds: string[];
   connectedAt: string;
+  /**
+   * False from Allow until its app collects its sign-in (seconds, or up to 15 minutes): Settings says Builtiz waits for
+   * the app. One that never does is no longer listed after 15 minutes.
+   */
+  signInFinished: boolean;
   /** When it last used Builtiz, to within an hour, or null if it has not yet. */
   lastUsedAt: string | null;
   /** How many posts the account's AI assistants, all of them, scheduled or posted today (of `ASSISTANT_POSTS_PER_DAY`). */
@@ -780,6 +785,7 @@ export function isAssistant(value: unknown): value is Assistant {
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     isText(value.connectedAt) &&
+    typeof value.signInFinished === 'boolean' &&
     (value.lastUsedAt === null || isText(value.lastUsedAt)) &&
     typeof value.postsToday === 'number' &&
     typeof value.disconnectedSocialAccounts === 'number'
@@ -789,6 +795,12 @@ export function isAssistant(value: unknown): value is Assistant {
 export function isAssistants(value: unknown): value is Assistant[] {
   return Array.isArray(value) && value.every(isAssistant);
 }
+
+/**
+ * The API's refusal of a permission-screen request that ran out of time (10 minutes) or was already answered. The
+ * screen then shows its "can't be used" card instead of buttons that can no longer work.
+ */
+export const ASSISTANT_REQUEST_ENDED = 'This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant.';
 
 /** What the permission screen shows: the app asking, and whether it is already connected (allowing again changes it). */
 export interface AssistantRequest {

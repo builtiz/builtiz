@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider';
-import type { Assistant, AssistantRedirect, AssistantRequest } from '@builtiz/contracts';
+import { ASSISTANT_REQUEST_ENDED, type Assistant, type AssistantRedirect, type AssistantRequest } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import { fromNodeHeaders } from 'better-auth/node';
 import { currentAccount, signedIn } from './account.js';
@@ -19,7 +19,7 @@ const REQUEST_MAX = 8_000;
 
 const NOT_FOUND = "Builtiz couldn't find this AI assistant. It may already be disconnected.";
 /** The request to connect has passed its 10 minutes, was used, or was changed on the way. */
-const EXPIRED = 'This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant.';
+const EXPIRED = ASSISTANT_REQUEST_ENDED;
 
 interface HttpRequest {
   headers: Record<string, string | string[] | undefined>;
