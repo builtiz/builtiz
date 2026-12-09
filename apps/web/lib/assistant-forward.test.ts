@@ -72,7 +72,7 @@ describe('a tool call Builtiz did not answer', () => {
     api = undefined;
     process.env.API_URL = port;
     const gone = await forwardAssistantCall(mcpRequest(initialize));
-    expect(await gone!.json()).toEqual({ message: "Builtiz couldn't be reached. Try again in 1 minute." });
+    expect(await gone!.json()).toEqual({ message: 'Builtiz is not answering right now. Try again in 1 minute.' });
   });
 
   it('passes on an answer Builtiz did give, unchanged', async () => {

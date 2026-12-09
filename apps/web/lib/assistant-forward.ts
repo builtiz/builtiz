@@ -16,7 +16,7 @@ const TIMEOUT_MS = 15_000;
  * lost, so the assistant is told to check, never just to try again, which could do it twice. A new draft has no id to
  * look up yet, so the list tools are named.
  */
-export const TOOL_NOT_ANSWERED = 'Builtiz did not answer, so this may or may not have worked. Check with list_drafts or list_posts before you send it again.';
+export const TOOL_NOT_ANSWERED = 'Builtiz did not answer, so this may or may not have worked. Check with list_drafts or list_posts before you try again, or the person can check in Builtiz.';
 /** The same for a tool that only reads: nothing can have changed. */
 export const READ_NOT_ANSWERED = 'Builtiz did not answer. Nothing was changed. Try again in 1 minute.';
 /** The largest body passed on: the API reads no more than this. */

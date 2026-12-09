@@ -60,19 +60,19 @@ describe('words', () => {
     expect(timeLine({ name: 'Codex', connectedAt: '2026-12-09T19:01:00Z', lastUsedAt: null, signInFinished: true }, now, LA)).toBe('Connected Wed, Dec 9 · Not used yet');
     // An API a few minutes older than the web app sends no such field: connected, as before.
     expect(timeLine({ name: 'Codex', connectedAt: '2026-12-09T19:01:00Z', lastUsedAt: null }, now, LA)).toBe('Connected Wed, Dec 9 · Not used yet');
-    expect(waitingHint('Codex')).toBe('This usually takes a few seconds. If Codex said its sign-in did not work, connect Builtiz again from Codex.');
+    expect(waitingHint('Codex')).toBe('This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from Codex.');
   });
 
   it('says that a "Drafts only" assistant let to post may need to connect again, and only then', () => {
     expect(changeLine({ name: 'Claude', canPost: true })).toBe('Your changes apply the next time Claude uses Builtiz.');
-    expect(changeLine({ name: 'Claude', canPost: false })).toBe("Your changes apply the next time Claude uses Builtiz. If you let it schedule and it then says it can't, connect Builtiz again from Claude.");
+    expect(changeLine({ name: 'Claude', canPost: false })).toBe("Your changes apply the next time Claude uses Builtiz. If you allow it to schedule and Claude then says it can't schedule, connect Builtiz again from Claude.");
     expect(savedLine({ canPost: false }, { name: 'Claude', canPost: true })).toBe("Saved. If Claude says it can't schedule yet, connect Builtiz again from Claude.");
     expect(savedLine({ canPost: true }, { name: 'Claude', canPost: false })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
     expect(savedLine({ canPost: true }, { name: 'Claude', canPost: true })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
   });
 
   it('says Disconnect leaves the posts it scheduled, and that pressing again after no answer is safe', () => {
-    expect(disconnectWords('Claude')).toContain('the posts it scheduled stay scheduled: you can unschedule them in Builtiz.');
+    expect(disconnectWords('Claude')).toContain('The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz.');
     expect(notAnsweredLine(true)).toBe('Builtiz did not answer, so this may not have worked. Press Allow again.');
     expect(notAnsweredLine(false)).toBe('Builtiz did not answer. Press Not now again.');
   });

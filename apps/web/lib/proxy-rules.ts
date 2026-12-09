@@ -379,5 +379,5 @@ export function isAssistantAnswer(contentType: string | null, answers: 'json' | 
  */
 export function notReachedLine(error: unknown): string {
   const late = error instanceof DOMException && error.name === 'TimeoutError';
-  return late ? 'Builtiz did not answer in time. Try again in 1 minute.' : "Builtiz couldn't be reached. Try again in 1 minute.";
+  return late ? 'Builtiz did not answer in time. Try again in 1 minute.' : 'Builtiz is not answering right now. Try again in 1 minute.';
 }

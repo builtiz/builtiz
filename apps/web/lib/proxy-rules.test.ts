@@ -448,7 +448,7 @@ describe('an AI assistant\'s server calls', () => {
 describe('what a proxy says when the API did not answer', () => {
   it('says too slow only for its own time limit, and not reached for anything else', () => {
     expect(notReachedLine(new DOMException('The operation timed out.', 'TimeoutError'))).toBe('Builtiz did not answer in time. Try again in 1 minute.');
-    expect(notReachedLine(new TypeError('fetch failed'))).toBe("Builtiz couldn't be reached. Try again in 1 minute.");
-    expect(notReachedLine(new DOMException('aborted', 'AbortError'))).toBe("Builtiz couldn't be reached. Try again in 1 minute.");
+    expect(notReachedLine(new TypeError('fetch failed'))).toBe('Builtiz is not answering right now. Try again in 1 minute.');
+    expect(notReachedLine(new DOMException('aborted', 'AbortError'))).toBe('Builtiz is not answering right now. Try again in 1 minute.');
   });
 });

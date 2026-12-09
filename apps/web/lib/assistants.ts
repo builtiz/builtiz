@@ -166,7 +166,7 @@ export function waitingUntil(list: ReadonlyArray<Pick<Assistant, 'signInFinished
 }
 
 /** Under a row that waits for its app: how long it takes, and what to do when the app stopped. */
-export const waitingHint = (name: string) => `This usually takes a few seconds. If ${name} said its sign-in did not work, connect Builtiz again from ${name}.`;
+export const waitingHint = (name: string) => `This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from ${name}.`;
 
 /**
  * Under the title of Change. A token keeps what it was given: an assistant connected with "Drafts only" may need to
@@ -174,7 +174,7 @@ export const waitingHint = (name: string) => `This usually takes a few seconds. 
  */
 export function changeLine(assistant: Pick<Assistant, 'name' | 'canPost'>): string {
   const next = `Your changes apply the next time ${assistant.name} uses Builtiz.`;
-  return assistant.canPost ? next : `${next} If you let it schedule and it then says it can't, connect Builtiz again from ${assistant.name}.`;
+  return assistant.canPost ? next : `${next} If you allow it to schedule and ${assistant.name} then says it can't schedule, connect Builtiz again from ${assistant.name}.`;
 }
 
 /** After Save in Change. */
@@ -185,7 +185,7 @@ export function savedLine(before: Pick<Assistant, 'canPost'>, saved: Pick<Assist
 
 /** What Disconnect ends, and what it leaves: its drafts, and the posts it scheduled, which still post at their time. */
 export const disconnectWords = (name: string) =>
-  `${name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay, and the posts it scheduled stay scheduled: you can unschedule them in Builtiz. To use it again, connect Builtiz again from ${name}.`;
+  `${name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz. To use it again, connect Builtiz again from ${name}.`;
 
 /** Under Allow or Not now when Builtiz did not answer: the first press may have worked, and pressing again is safe. */
 export const notAnsweredLine = (allow: boolean) => (allow ? 'Builtiz did not answer, so this may not have worked. Press Allow again.' : 'Builtiz did not answer. Press Not now again.');

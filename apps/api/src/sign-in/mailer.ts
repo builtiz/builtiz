@@ -70,7 +70,7 @@ export const emails = {
     // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
     text: `An AI assistant was allowed to use your Builtiz account, or was allowed to do more.\n\nName: ${input.name}\nConnects through: ${input.address}\n\n${
       input.canPost ? 'It may write drafts. It may schedule or post one only after you confirm in the chat.' : 'It may write drafts only.'
-    }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nThen sign out of your other devices there, and change your password if you have one.`,
+    }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nIf it is not listed there, it did not finish connecting and can't use Builtiz.\n\nThen sign out of your other devices there, and change your password if you have one.`,
   }),
   alreadyHaveAccount: (to: string, signInLink: string): Email => ({
     to,
