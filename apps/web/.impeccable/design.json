@@ -376,7 +376,7 @@
       "kind": "nav",
       "refersTo": "bar-link",
       "description": "A link in the bar at the top of every public page.",
-      "html": "<nav class=\"ds-bar\"><a class=\"ds-bar-link\" href=\"/pricing\">Pricing</a><a class=\"ds-bar-link\" href=\"#\">Sign in</a></nav>",
+      "html": "<nav class=\"ds-bar\"><a class=\"ds-bar-link\" href=\"/networks\">Networks</a><a class=\"ds-bar-link\" href=\"#\">Sign in</a></nav>",
       "css": ".ds-bar { display: flex; align-items: center; gap: 4px; background: var(--background); padding: 10px 16px; } .ds-bar-link { font-family: var(--font-schibsted, 'Schibsted Grotesk'), system-ui, sans-serif; display: inline-flex; align-items: center; height: 44px; padding: 0 12px; border-radius: 10px; color: var(--ink-secondary); font-size: 15px; font-weight: 500; text-decoration: none; } .ds-bar-link:hover { background: var(--accent); color: var(--foreground); } .ds-bar-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
     },
     {

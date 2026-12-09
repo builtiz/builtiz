@@ -194,7 +194,7 @@ describe("the site bar's links", () => {
     expect(barLinks([], site)).toEqual([{ href: '/pricing', label: 'Pricing' }]);
   });
 
-  it('links Networks today: six networks are live (9 Dec 2026)', () => {
-    expect(barLinks().map((link) => link.label)).toEqual(['Networks']);
+  it('leads with Networks today: six networks are live (9 Dec 2026)', () => {
+    expect(barLinks()[0]).toEqual({ href: NETWORKS_HREF, label: 'Networks' });
   });
 });
