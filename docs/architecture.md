@@ -1,6 +1,6 @@
 # Architecture
 
-As of 8 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
+As of 9 Dec 2026. The decision and costs are in the Decision Register and Blueprint section 3; this file describes the code. Read the sections for the area you touch:
 
 - **Pieces, posting, the engine:** Pieces · How a post goes out (the states, the steps, the outcomes) · Queue (its settings) · Connections · Status check · Analytics (with the dashboards' tiles) · Error reports · Browser tests · Load test
 - **The app's features:** Drafts · Schedule and approve · One post to several accounts · Social accounts and networks (with the shared base for more networks) · Plans and limits
@@ -745,7 +745,7 @@ The landing page's demo runs in the browser on the composer's rules (`lib/site-d
 | Resend | Email, through `SMTP_URL` | United States (the privacy policy) |
 | Cloudflare R2 | Media files, once media uploads are built | Unknown: the repo says nothing yet |
 | PostHog | App events from the API and the worker, and the public pages' visits | EU Cloud, Germany (`eu.i.posthog.com`, fixed in code) |
-| Sentry | Error reports, and the uptime monitor on `/api/status` | EU, Germany (the privacy policy); the organisation's region is checked in `docs/measurement-setup.md`, step 1 |
+| Sentry | Error reports, and the uptime monitor on `/api/status` | Error reports stay in the EU, Germany (the privacy policy; the organisation's region is checked in `docs/measurement-setup.md`, step 1). Uptime check results are kept in the US and the EU, whatever that region (Sentry's data storage page) |
 | Google Workspace | Email people write to Builtiz | United States and other countries (the privacy policy) |
 
 
@@ -771,7 +771,7 @@ Everything still open, by area. The date is when it was last confirmed true: 27 
 - **The queue's jobs are fetched in the order they were created,** not the order they are due (`docs/load-test.md`, pg-boss facts, 19 Nov): in a backlog a post due earlier but scheduled later waits behind earlier-scheduled ones. Not seen to matter at 500 posts a minute.
 - **Not covered by the load test** (19 Nov): a slow database that still answers, lost packets, a freeze on the network's side, months of data (pg-boss keeps finished jobs 7 days), the API and web app under load, and clocks on different machines.
 - **The hosted copy has not had the load test repeated** (27 Nov): `burst`, `drop`, `overlap` and a 24-hour `soak` on the worker at Render, with the connection budget checked against the session pooler's 15-connection default and a deploy that runs two workers at once. Before sign-ups open.
-- **Nothing calls `/api/status` yet** (5 Dec): Sentry's uptime monitor will, with an email alert, once its keys are set (decided 4 Dec 2026, in place of Better Stack; `docs/measurement-setup.md`, step 4). A 503 fails the check. The app's "posting has stopped" banner and the container health check come with their own pieces.
+- **Nothing calls `/api/status` yet** (5 Dec): Sentry's uptime monitor will, with an email alert, once it is set up (the keys are set, 9 Dec) (decided 4 Dec 2026, in place of Better Stack; `docs/measurement-setup.md`, step 4). A 503 fails the check. The app's "posting has stopped" banner and the container health check come with their own pieces.
 
 ### Error reports
 
