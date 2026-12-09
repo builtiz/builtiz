@@ -3,7 +3,7 @@ import { reportToolCalled } from './analytics-events.js';
 import { errorLabel, reportError } from './error-reports.js';
 import type { Http } from '@builtiz/connectors';
 import { NETWORKS, RULES, countText, linksOver, overLimit, textMaxOf } from '@builtiz/connectors/rules';
-import { POST_VIEWS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
+import { ASSISTANT_TOOLS_THAT_READ, POST_VIEWS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
 import { assistantActions, assistantSocialAccounts, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { and, asc, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
@@ -59,7 +59,16 @@ export interface ToolDeps {
   scopes?: readonly string[];
 }
 
-const CANNOT_ANSWER = "Builtiz couldn't confirm whether this worked. Read it again with get_draft or list_posts before you try again, or the person can check in Builtiz.";
+const CANNOT_ANSWER = "Builtiz couldn't confirm whether this worked. Check with list_drafts or list_posts before you try again, or the person can check in Builtiz.";
+const CANNOT_READ = "Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.";
+
+/**
+ * What a tool says when it failed (a database that did not answer, a lock that timed out). A tool that changes something
+ * may have done it before the failure, so it is told to check first; a new draft has no id yet, so the lists are named.
+ */
+export function toolFailedLine(tool: string): string {
+  return ASSISTANT_TOOLS_THAT_READ.includes(tool) ? CANNOT_READ : CANNOT_ANSWER;
+}
 /**
  * The sentence when the person allowed posting after the assistant connected with "Drafts only": said by a posting
  * tool and by the MCP server's step-up (mcp-server.ts).
@@ -103,7 +112,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         // A database that did not answer, a lock that timed out: said in words, never the library's text.
         // Its type and code only: a failed query's message holds its parameters, which can be the post's words.
         (deps.posting.log ?? console.error)(`An assistant tool failed: ${tool}, ${errorLabel(error)}`);
-        result = refuse(CANNOT_ANSWER);
+        result = refuse(toolFailedLine(tool));
         failed = true;
         reportError(error, { where: 'api', route: `tool-${tool.replaceAll('_', '-')}` });
       }

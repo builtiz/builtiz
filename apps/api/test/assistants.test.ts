@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { assistants, authOauthAccessTokens, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addressOf, forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns, ON_THIS_COMPUTER, trustworthyName } from '../src/assistants.js';
@@ -582,8 +582,11 @@ describe('a sign-in the app never finishes', () => {
     await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: [] }).expect(200);
     return clientId;
   }
-  /** Moves every assistant's Allow back in time, as if the minutes had passed. */
-  const allowedAgo = (minutes: number) => handle.db.update(assistants).set({ createdAt: sql`now() - make_interval(mins => ${minutes})` });
+  /** Moves every Allow back in time, as if the minutes had passed: Builtiz's rows and the library's yes. */
+  const allowedAgo = async (minutes: number) => {
+    await handle.db.update(assistants).set({ createdAt: sql`now() - make_interval(mins => ${minutes})` });
+    await handle.db.update(authOauthConsents).set({ updatedAt: sql`now() - make_interval(mins => ${minutes})` });
+  };
   const settings = async (person: TestPerson) => (await person.agent.get('/api/assistants').expect(200)).body as Array<{ name: string; signInFinished: boolean }>;
 
   it('shows as waiting, goes once its sign-in has run out, and the app is asked again next time', async () => {
@@ -615,6 +618,68 @@ describe('a sign-in the app never finishes', () => {
     expect(await forgetUnfinishedSignIns(handle.db)).toBe(0);
     const listed = (await settings(ada)).map((one) => `${one.name}:${one.signInFinished}`).sort();
     expect(listed).toEqual(['Unused:true', 'Used:true']);
+  });
+
+  it('counts an app that collected its sign-in in the same second as Allow, or with the API clock a little behind', async () => {
+    // The library stamps a token with whole seconds from the API's clock; the row has the database's milliseconds.
+    for (const [label, after] of [['same second', '900 milliseconds'], ['API clock behind', '2 seconds']] as const) {
+      await handle.db.delete(assistants);
+      const ada = await api.person();
+      const { clientId } = await connect(ada, { name: label });
+      const [token] = await handle.db.select().from(authOauthRefreshTokens).where(eq(authOauthRefreshTokens.clientId, clientId));
+      await handle.db.update(assistants).set({ createdAt: sql`${token!.createdAt}::timestamptz + ${after}::interval` });
+      expect(await settings(ada)).toEqual([expect.objectContaining({ name: label, signInFinished: true })]);
+    }
+  });
+
+  it('never forgets a yes given in the last minutes, so an Allow meeting the clean-up keeps both', async () => {
+    const ada = await api.person();
+    const clientId = await register('Codex');
+    // One permission screen, its Allow pressed again and again (the signed request stays good for 10 minutes).
+    const request = await startSignIn(ada, clientId, pkce().challenge);
+    const allow = () => ada.agent.post('/api/assistants/allow').send({ request, canPost: true, socialAccountIds: [] }).expect(200);
+    await allow();
+    // An Allow writes the library's yes before Builtiz's row, so the clean-up can find a row past its time beside a
+    // yes given a moment ago: it takes the row, which that Allow then writes again, and leaves the yes.
+    await allowedAgo(16);
+    await handle.db.update(authOauthConsents).set({ updatedAt: sql`now()` });
+    expect(await forgetUnfinishedSignIns(handle.db)).toBe(1);
+    expect(await handle.db.select().from(authOauthConsents)).toHaveLength(1);
+    await allow();
+    for (let round = 0; round < 8; round += 1) {
+      // As the clean-up finds it mid-Allow: the row past its time, the yes just written.
+      await allowedAgo(16);
+      await handle.db.update(authOauthConsents).set({ updatedAt: sql`now()` });
+      await Promise.all([forgetUnfinishedSignIns(handle.db), allow()]);
+      expect(await settings(ada)).toEqual([expect.objectContaining({ name: 'Codex', signInFinished: false })]);
+      expect(await handle.db.select().from(authOauthConsents)).toHaveLength(1);
+    }
+  });
+
+  it('forgets a yes left with no assistant once its time is over, and keeps every other yes', async () => {
+    // A yes whose row went without it (the clean-up spared it while an Allow ran, or Builtiz could not write the row)
+    // would let the app's next sign-in skip the permission screen into a token every call refuses.
+    const ada = await api.person();
+    const leftOver = await allowOnly(ada);
+    const bob = await api.person();
+    const midAllow = await allowOnly(bob);
+    const cy = await api.person();
+    const finished = await connect(cy, { name: 'Finished' });
+    await handle.db.delete(assistants).where(inArray(assistants.clientId, [leftOver, midAllow]));
+    await allowedAgo(16);
+    await handle.db.update(authOauthConsents).set({ updatedAt: sql`now()` }).where(eq(authOauthConsents.clientId, midAllow));
+    expect(await forgetUnfinishedSignIns(handle.db)).toBe(0);
+    const kept = (await handle.db.select().from(authOauthConsents)).map((one) => one.clientId).sort();
+    expect(kept).toEqual([midAllow, finished.clientId].sort());
+    await startSignIn(ada, leftOver, pkce().challenge);
+  });
+
+  it('does not count a token that was taken back', async () => {
+    const ada = await api.person();
+    const { clientId } = await connect(ada);
+    await handle.db.update(authOauthRefreshTokens).set({ revoked: sql`now()` }).where(eq(authOauthRefreshTokens.clientId, clientId));
+    await handle.db.update(authOauthAccessTokens).set({ revoked: sql`now()` }).where(eq(authOauthAccessTokens.clientId, clientId));
+    expect(await settings(ada)).toEqual([expect.objectContaining({ signInFinished: false })]);
   });
 
   it('gives an app the full time again when the person allows it again', async () => {

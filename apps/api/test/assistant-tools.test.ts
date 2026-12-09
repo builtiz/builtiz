@@ -1,13 +1,14 @@
 import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
+import { ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
 import { accounts, assistantActions, assistants, authOauthClients, drafts, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressKey, messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
-import { mastodonHost, readMastodonLimit, requestHash } from '../src/assistant-tools.js';
+import { mastodonHost, readMastodonLimit, requestHash, toolFailedLine } from '../src/assistant-tools.js';
 import { disconnectEveryAssistant } from '../src/assistants.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -108,6 +109,16 @@ async function tool(token: string | undefined, name: string, args: object = {}) 
 
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
+describe('what a tool that failed says', () => {
+  it('tells a tool that only reads that nothing changed, and every other tool to check first', () => {
+    expect(toolFailedLine('list_posts')).toBe("Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
+    // A new draft has no id to read again yet, so the lists are named.
+    for (const tool of ASSISTANT_TOOLS_THAT_CHANGE) {
+      expect(toolFailedLine(tool)).toBe("Builtiz couldn't confirm whether this worked. Check with list_drafts or list_posts before you try again, or the person can check in Builtiz.");
+    }
+  });
+});
+
 describe('the tool list', () => {
   it('gives every tool a title; read tools say so; no tool that changes something says it is safe to repeat', async () => {
     const { message } = await rpc(undefined, 'tools/list');
@@ -115,7 +126,10 @@ describe('the tool list', () => {
     expect(tools.map((one) => one.name).sort()).toEqual(
       ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'post_now', 'preview_post', 'schedule_post', 'unschedule_post', 'update_draft'].sort(),
     );
-    const writes = new Set(['create_draft', 'update_draft', 'schedule_post', 'post_now', 'unschedule_post']);
+    // The web app tells a lost call that nothing changed only for a tool that reads (packages/contracts): the two lists
+    // together are every tool, and each sits in the list its annotations say.
+    expect([...ASSISTANT_TOOLS_THAT_CHANGE, ...ASSISTANT_TOOLS_THAT_READ].sort()).toEqual(tools.map((one) => one.name).sort());
+    const writes = new Set(ASSISTANT_TOOLS_THAT_CHANGE);
     for (const one of tools) {
       expect(one.title, one.name).toBeTruthy();
       expect(one.annotations?.readOnlyHint, one.name).toBe(!writes.has(one.name));
@@ -228,6 +242,13 @@ describe('without sign-in', () => {
       .set('mcp-method', 'tools/call')
       .send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'four' }, _meta: envelope } });
     expect(JSON.parse(modern.text)).toMatchObject({ id: 7, result: { resultType: 'complete', isError: true, content: [{ type: 'text', text: TOO_MANY_FREE_CALLS }] } });
+    // No header: the version in the call's `_meta` counts.
+    const metaOnly = await server()
+      .post('/mcp')
+      .set('accept', 'application/json, text/event-stream')
+      .set('content-type', 'application/json')
+      .send({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'five' }, _meta: envelope } });
+    expect(JSON.parse(metaOnly.text)).toMatchObject({ id: 8, result: { resultType: 'complete', isError: true } });
   });
 
   it('counts each message of a batch, and an IPv6 caller by its /64', async () => {

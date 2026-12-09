@@ -1,5 +1,6 @@
+import { ASSISTANT_TOOLS_THAT_READ, mcpVersionOf, speaksModernMcp } from '@builtiz/contracts';
 import type { NextRequest } from 'next/server';
-import { clientAddress, isAssistantAnswer, planAssistantCall } from './proxy-rules';
+import { clientAddress, isAssistantAnswer, notReachedLine, planAssistantCall } from './proxy-rules';
 
 /**
  * Passes an AI assistant's server calls on to the API, as `lib/proxy-rules.ts` `planAssistantCall` says: the MCP
@@ -10,11 +11,14 @@ import { clientAddress, isAssistantAnswer, planAssistantCall } from './proxy-rul
 const TIMEOUT_MS = 15_000;
 
 /**
- * What an assistant is told when a tool call got no answer it can use: Builtiz was too slow, could not be reached, or
- * gave an answer this app cannot read. The change may have been made before the answer was lost, so the assistant is
- * told to check, never just to try again, which could do it twice.
+ * What an assistant is told when a tool call that changes something got no answer it can use: Builtiz was too slow,
+ * could not be reached, or gave an answer this app cannot read. The change may have been made before the answer was
+ * lost, so the assistant is told to check, never just to try again, which could do it twice. A new draft has no id to
+ * look up yet, so the list tools are named.
  */
-export const TOOL_NOT_ANSWERED = 'Builtiz did not answer, so this may or may not have worked. Check with get_draft or list_posts before you send it again.';
+export const TOOL_NOT_ANSWERED = 'Builtiz did not answer, so this may or may not have worked. Check with list_drafts or list_posts before you send it again.';
+/** The same for a tool that only reads: nothing can have changed. */
+export const READ_NOT_ANSWERED = 'Builtiz did not answer. Nothing was changed. Try again in 1 minute.';
 /** The largest body passed on: the API reads no more than this. */
 const BODY_MAX_BYTES = 100_000;
 
@@ -55,10 +59,12 @@ export function unansweredToolCall(body: string | undefined, protocolVersion: st
     return null;
   }
   if (typeof message !== 'object' || message === null || Array.isArray(message)) return null;
-  const { method, id } = message as { method?: unknown; id?: unknown };
+  const { method, id, params } = message as { method?: unknown; id?: unknown; params?: { name?: unknown } };
   if (method !== 'tools/call' || (typeof id !== 'string' && typeof id !== 'number')) return null;
-  const modern = protocolVersion !== null && /^\d{4}-\d{2}-\d{2}$/.test(protocolVersion) && protocolVersion >= '2026-07-28';
-  const result = { ...(modern ? { resultType: 'complete' } : {}), content: [{ type: 'text', text: TOOL_NOT_ANSWERED }], isError: true };
+  // A name it does not know is taken as a change: telling it to check is never wrong.
+  const reads = typeof params?.name === 'string' && ASSISTANT_TOOLS_THAT_READ.includes(params.name);
+  const text = reads ? READ_NOT_ANSWERED : TOOL_NOT_ANSWERED;
+  const result = { ...(speaksModernMcp(mcpVersionOf(protocolVersion, message)) ? { resultType: 'complete' } : {}), content: [{ type: 'text', text }], isError: true };
   return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'cache-control': 'no-store' } });
 }
 
@@ -112,8 +118,7 @@ export async function forwardAssistantCall(request: NextRequest, { timeoutMs = T
     passed.set('content-type', type!);
     return new Response(await upstream.text(), { status: upstream.status, headers: passed });
   } catch (error) {
-    const late = error instanceof DOMException && error.name === 'TimeoutError';
-    return notAnswered(request, body) ?? answer(502, late ? 'Builtiz did not answer in time. Try again in 1 minute.' : "Builtiz couldn't be reached. Try again in 1 minute.");
+    return notAnswered(request, body) ?? answer(502, notReachedLine(error));
   }
 }
 

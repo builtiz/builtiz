@@ -3,7 +3,7 @@
  * words (docs/architecture.md, "AI assistants"). Plain code with tests; the screens only show what this says.
  */
 
-import { ASSISTANT_POSTS_PER_DAY, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
+import { ASSISTANT_POSTS_PER_DAY, ASSISTANT_SIGN_IN_MINUTES, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, type Assistant, type AssistantRequest } from '@builtiz/contracts';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
@@ -145,22 +145,41 @@ export function connectedLine(connectedAt: string, now: number, zone: string): s
  * (seconds; at most 15 minutes, after which an app that never did is no longer listed), that Builtiz waits for the app.
  */
 export function timeLine(assistant: Pick<Assistant, 'name' | 'connectedAt' | 'lastUsedAt' | 'signInFinished'>, now: number, zone: string): string {
-  if (!assistant.signInFinished) return `Allowed ${dateWords(dayOf(Date.parse(assistant.connectedAt), zone), dayOf(now, zone))} · Waiting for ${assistant.name} to finish connecting…`;
+  // Only false: an API a few minutes older than this web app does not send it.
+  if (assistant.signInFinished === false) return `Allowed ${dateWords(dayOf(Date.parse(assistant.connectedAt), zone), dayOf(now, zone))} · Waiting for ${assistant.name} to finish connecting…`;
   return `${connectedLine(assistant.connectedAt, now, zone)} · ${lastUsedLine(assistant.lastUsedAt, now, zone)}`;
 }
 
-/** Under a row that waits for its app: what to do when the app stopped. */
-export const waitingHint = (name: string) => `If ${name} said its sign-in did not work, connect Builtiz again from ${name}.`;
+/**
+ * Until when Settings reads the list again for rows waiting for their app (ms since 1970): each app has
+ * `ASSISTANT_SIGN_IN_MINUTES` after Allow, then its row is no longer listed; a minute more for the browser's clock.
+ * Null when no row waits.
+ */
+export function waitingUntil(list: ReadonlyArray<Pick<Assistant, 'signInFinished' | 'connectedAt'>> | null | undefined): number | null {
+  let until: number | null = null;
+  for (const one of list ?? []) {
+    if (one.signInFinished !== false) continue;
+    const end = Date.parse(one.connectedAt) + (ASSISTANT_SIGN_IN_MINUTES + 1) * 60_000;
+    if (Number.isFinite(end) && (until === null || end > until)) until = end;
+  }
+  return until;
+}
 
-/** Under the title of Change. A token keeps what it was given, so posting needs the assistant to connect again. */
+/** Under a row that waits for its app: how long it takes, and what to do when the app stopped. */
+export const waitingHint = (name: string) => `This usually takes a few seconds. If ${name} said its sign-in did not work, connect Builtiz again from ${name}.`;
+
+/**
+ * Under the title of Change. A token keeps what it was given: an assistant connected with "Drafts only" may need to
+ * connect again to schedule (one connected with posting, lowered and raised again, does not; some apps ask by themselves).
+ */
 export function changeLine(assistant: Pick<Assistant, 'name' | 'canPost'>): string {
   const next = `Your changes apply the next time ${assistant.name} uses Builtiz.`;
-  return assistant.canPost ? next : `${next} If you let it schedule and post, connect Builtiz again from ${assistant.name} after you save.`;
+  return assistant.canPost ? next : `${next} If you let it schedule and it then says it can't, connect Builtiz again from ${assistant.name}.`;
 }
 
 /** After Save in Change. */
 export function savedLine(before: Pick<Assistant, 'canPost'>, saved: Pick<Assistant, 'name' | 'canPost'>): string {
-  if (!before.canPost && saved.canPost) return `Saved. To let ${saved.name} schedule and post, connect Builtiz again from ${saved.name}.`;
+  if (!before.canPost && saved.canPost) return `Saved. If ${saved.name} says it can't schedule yet, connect Builtiz again from ${saved.name}.`;
   return `Saved. ${saved.name} follows this the next time it uses Builtiz.`;
 }
 

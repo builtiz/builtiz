@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it } from 'vitest';
-import { forwardAssistantCall, TOOL_NOT_ANSWERED, unansweredToolCall } from './assistant-forward';
+import { forwardAssistantCall, READ_NOT_ANSWERED, TOOL_NOT_ANSWERED, unansweredToolCall } from './assistant-forward';
 
 /**
  * What an assistant is told when the API does not give a usable answer to a call on `/mcp`: too slow, not reachable,
@@ -10,7 +10,8 @@ import { forwardAssistantCall, TOOL_NOT_ANSWERED, unansweredToolCall } from './a
  */
 
 const envelope = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
-const toolCall = (id: number | string = 1) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'post_now', arguments: { draftId: 'd', revision: 1 }, _meta: envelope } });
+const toolCall = (id: number | string = 1, name = 'post_now', meta: object | null = envelope) =>
+  JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { draftId: 'd', revision: 1 }, ...(meta ? { _meta: meta } : {}) } });
 const initialize = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
 
 function mcpRequest(body: string, version = '2026-07-28'): NextRequest {
@@ -84,11 +85,22 @@ describe('a tool call Builtiz did not answer', () => {
 });
 
 describe('the words for a tool call with no answer', () => {
-  it('say `resultType` only to an assistant on MCP 2026-07-28 or later', async () => {
-    expect((await toolText(unansweredToolCall(toolCall('a'), '2026-07-28'))).result).toHaveProperty('resultType', 'complete');
-    expect((await toolText(unansweredToolCall(toolCall('a'), '2025-06-18'))).result).not.toHaveProperty('resultType');
-    expect((await toolText(unansweredToolCall(toolCall('a'), null))).result).not.toHaveProperty('resultType');
-    expect((await toolText(unansweredToolCall(toolCall('a'), 'nonsense'))).result).not.toHaveProperty('resultType');
+  it('say `resultType` only to an assistant on MCP 2026-07-28 or later, named in the header or else in the call', async () => {
+    const older = toolCall('a', 'post_now', null);
+    expect((await toolText(unansweredToolCall(older, '2026-07-28'))).result).toHaveProperty('resultType', 'complete');
+    expect((await toolText(unansweredToolCall(older, '2025-06-18'))).result).not.toHaveProperty('resultType');
+    expect((await toolText(unansweredToolCall(older, null))).result).not.toHaveProperty('resultType');
+    expect((await toolText(unansweredToolCall(older, 'nonsense'))).result).not.toHaveProperty('resultType');
+    // No header: the version in the call's `_meta` counts.
+    expect((await toolText(unansweredToolCall(toolCall('a'), null))).result).toHaveProperty('resultType', 'complete');
+  });
+
+  it('tell a tool that only reads that nothing changed, and every other tool to check first', async () => {
+    expect((await toolText(unansweredToolCall(toolCall(1, 'list_posts'), null))).result.content[0]!.text).toBe(READ_NOT_ANSWERED);
+    expect((await toolText(unansweredToolCall(toolCall(1, 'get_draft'), null))).result.content[0]!.text).toBe(READ_NOT_ANSWERED);
+    for (const name of ['create_draft', 'update_draft', 'schedule_post', 'post_now', 'unschedule_post', 'a_tool_added_later']) {
+      expect((await toolText(unansweredToolCall(toolCall(1, name), null))).result.content[0]!.text).toBe(TOOL_NOT_ANSWERED);
+    }
   });
 
   it('are given only to one tool call with an id', () => {

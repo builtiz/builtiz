@@ -2,6 +2,7 @@ import { requireMcpAuth } from '@better-auth/mcp';
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from '@better-auth/oauth-provider';
 import type { Database } from '@builtiz/db';
 import type { Http } from '@builtiz/connectors';
+import { mcpVersionOf, speaksModernMcp } from '@builtiz/contracts';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request as HttpRequest, Response as HttpResponse } from 'express';
@@ -226,30 +227,26 @@ function askForMore(config: SignInConfig): Response {
   return new Response(JSON.stringify(rpcError(ASK_FOR_MORE)), { status: 403, headers: { 'content-type': 'application/json', 'www-authenticate': challenge } });
 }
 
+/** The header that names the MCP revision a call speaks. */
+const PROTOCOL_HEADER = 'mcp-protocol-version';
+
 /**
  * Too many calls: a tool call gets a tool answer that says so (an assistant reads it and tells the person); any
  * other message gets 429 with the same sentence.
  */
-/** The header that names the MCP revision a call speaks. */
-const PROTOCOL_HEADER = 'mcp-protocol-version';
-
-/** Whether a call speaks MCP 2026-07-28 or later, whose answers must say `resultType` or the assistant refuses them. */
-export function speaksModernMcp(version: string | null): boolean {
-  return version !== null && /^\d{4}-\d{2}-\d{2}$/.test(version) && version >= '2026-07-28';
-}
-
 function tooMany(body: string, version: string | null, sentence = TOO_MANY_CALLS): Response {
   let id: unknown = null;
   let toolCall = false;
+  let parsed: { id?: unknown; method?: unknown } | null = null;
   try {
-    const parsed = JSON.parse(body) as { id?: unknown; method?: unknown };
+    parsed = JSON.parse(body) as { id?: unknown; method?: unknown };
     id = parsed.id ?? null;
     toolCall = parsed.method === 'tools/call';
   } catch {
     // Not one message: answered as an error below.
   }
   if (toolCall) {
-    const result = { ...(speaksModernMcp(version) ? { resultType: 'complete' } : {}), content: [{ type: 'text', text: sentence }], isError: true };
+    const result = { ...(speaksModernMcp(mcpVersionOf(version, parsed)) ? { resultType: 'complete' } : {}), content: [{ type: 'text', text: sentence }], isError: true };
     return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'retry-after': '60' } });
   }
   return Response.json(rpcError(sentence), { status: 429, headers: { 'retry-after': '60' } });

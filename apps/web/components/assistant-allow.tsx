@@ -67,6 +67,7 @@ export function AssistantAllowScreen() {
     heading.tabIndex = -1;
     heading.focus();
     if (typeof screen === 'object' && 'request' in screen) document.title = `Allow ${screen.request.name} to use Builtiz? · Builtiz`;
+    else if (screen === 'expired') document.title = "This request can't be used · Builtiz";
   }, [screen]);
 
   const frame = (title: string, body: ReactNode) => (
@@ -95,7 +96,7 @@ export function AssistantAllowScreen() {
   }
   if ('done' in screen) {
     return screen.allowed
-      ? frame(`${screen.done} is connected`, <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">Return to {screen.done} to continue. You can close this tab.</p>)
+      ? frame(`You allowed ${screen.done}`, <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">Return to {screen.done} to finish connecting. You can close this tab.</p>)
       : frame('Nothing was connected', <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">You can close this tab.</p>);
   }
 
@@ -112,7 +113,8 @@ export function AssistantAllowScreen() {
       window.location.assign(result.value.url);
       if (appLink) {
         setScreen({ done: name, allowed: allow });
-        document.title = allow ? `${name} is connected · Builtiz` : 'Nothing was connected · Builtiz';
+        // Allowed, not yet connected: the app still has to collect its sign-in (Settings waits for it too).
+        document.title = allow ? `You allowed ${name} · Builtiz` : 'Nothing was connected · Builtiz';
       }
       return;
     }

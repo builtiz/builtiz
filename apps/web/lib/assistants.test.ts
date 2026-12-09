@@ -1,7 +1,7 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scheduledByAlike, scheduledByLine } from './assistants';
-import { accountsShown, allowRequest, changeLine, choiceLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, timeLine, waitingHint } from './assistants';
+import { accountsShown, allowRequest, changeLine, choiceLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, timeLine, waitingHint, waitingUntil } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe } from '@builtiz/contracts';
 
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', signInFinished: true, lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
@@ -58,13 +58,15 @@ describe('words', () => {
     const LA = 'America/Los_Angeles';
     expect(timeLine({ name: 'Codex', connectedAt: '2026-12-09T19:01:00Z', lastUsedAt: null, signInFinished: false }, now, LA)).toBe('Allowed Wed, Dec 9 · Waiting for Codex to finish connecting…');
     expect(timeLine({ name: 'Codex', connectedAt: '2026-12-09T19:01:00Z', lastUsedAt: null, signInFinished: true }, now, LA)).toBe('Connected Wed, Dec 9 · Not used yet');
-    expect(waitingHint('Codex')).toBe('If Codex said its sign-in did not work, connect Builtiz again from Codex.');
+    // An API a few minutes older than the web app sends no such field: connected, as before.
+    expect(timeLine({ name: 'Codex', connectedAt: '2026-12-09T19:01:00Z', lastUsedAt: null }, now, LA)).toBe('Connected Wed, Dec 9 · Not used yet');
+    expect(waitingHint('Codex')).toBe('This usually takes a few seconds. If Codex said its sign-in did not work, connect Builtiz again from Codex.');
   });
 
-  it('says that letting a "Drafts only" assistant post needs it to connect again, and only then', () => {
+  it('says that a "Drafts only" assistant let to post may need to connect again, and only then', () => {
     expect(changeLine({ name: 'Claude', canPost: true })).toBe('Your changes apply the next time Claude uses Builtiz.');
-    expect(changeLine({ name: 'Claude', canPost: false })).toBe('Your changes apply the next time Claude uses Builtiz. If you let it schedule and post, connect Builtiz again from Claude after you save.');
-    expect(savedLine({ canPost: false }, { name: 'Claude', canPost: true })).toBe('Saved. To let Claude schedule and post, connect Builtiz again from Claude.');
+    expect(changeLine({ name: 'Claude', canPost: false })).toBe("Your changes apply the next time Claude uses Builtiz. If you let it schedule and it then says it can't, connect Builtiz again from Claude.");
+    expect(savedLine({ canPost: false }, { name: 'Claude', canPost: true })).toBe("Saved. If Claude says it can't schedule yet, connect Builtiz again from Claude.");
     expect(savedLine({ canPost: true }, { name: 'Claude', canPost: false })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
     expect(savedLine({ canPost: true }, { name: 'Claude', canPost: true })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
   });
@@ -177,5 +179,22 @@ describe('email notices before an assistant posts', () => {
   it('say what Builtiz does once saved, and how to stop a post without the email', () => {
     expect(emailsSavedLine(true)).toBe('Saved. Builtiz emails you before an AI assistant posts.');
     expect(emailsSavedLine(false)).toBe("Saved. Builtiz won't email you before an AI assistant posts. You can still unschedule its posts in Builtiz.");
+  });
+});
+
+describe('until when Settings reads a waiting row again', () => {
+  const at = (iso: string) => Date.parse(iso);
+  it("is the newest waiting row's Allow plus its 15 minutes and one for the clock, and nothing when none waits", () => {
+    expect(waitingUntil(undefined)).toBeNull();
+    expect(waitingUntil([])).toBeNull();
+    expect(waitingUntil([{ signInFinished: true, connectedAt: '2026-12-09T19:00:00Z' }, { connectedAt: '2026-12-09T19:05:00Z' }])).toBeNull();
+    expect(
+      waitingUntil([
+        { signInFinished: false, connectedAt: '2026-12-09T19:00:00Z' },
+        { signInFinished: false, connectedAt: '2026-12-09T19:04:00Z' },
+        { signInFinished: true, connectedAt: '2026-12-09T19:09:00Z' },
+      ]),
+    ).toBe(at('2026-12-09T19:20:00Z'));
+    expect(waitingUntil([{ signInFinished: false, connectedAt: 'not a time' }])).toBeNull();
   });
 });
