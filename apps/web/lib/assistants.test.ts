@@ -1,7 +1,7 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scheduledByAlike, scheduledByLine } from './assistants';
-import { allowRequest, ASSISTANTS_PROMISE, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords, waitingHint, waitingUntil } from './assistants';
+import { allowRequest, ASSISTANTS_PROMISE, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords, waitingHint, waitingUntil } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', signInFinished: true, lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
@@ -117,6 +117,41 @@ describe("a Settings row's words", () => {
     const none = rowWords({ ...claude, socialAccountIds: ['gone'], disconnectedSocialAccounts: 1 }, accounts, now, LA);
     expect(none.reach).toBeNull();
     expect(none.problems).toEqual(["Claude can't post to 1 social account you chose, because it is disconnected. Connect it again in Social accounts, and Claude may post there again."]);
+  });
+
+  it('says how many chosen social accounts need reconnecting, keeps their pictures, and where to reconnect them', () => {
+    const one = rowWords(claude, [account('s1', 'needs_reconnecting'), account('s2'), account('s3')], now, LA);
+    // Its posts there wait on hold, and post after a reconnect: it may still post there, so the picture stays.
+    expect(one.reach).toEqual({ kind: 'accounts', accounts: [account('s1', 'needs_reconnecting'), account('s3')] });
+    expect(one.problems).toEqual(['1 social account you chose for Claude needs reconnecting in Social accounts. Posts from Claude there wait on hold, and post at their time only if you reconnect first.']);
+    // Every chosen one needs it: still the pictures, never "choose a social account".
+    const all = rowWords(claude, [account('s1', 'needs_reconnecting'), account('s2'), account('s3', 'needs_reconnecting')], now, LA);
+    expect(all.reach).toEqual({ kind: 'accounts', accounts: [account('s1', 'needs_reconnecting'), account('s3', 'needs_reconnecting')] });
+    expect(all.problems).toEqual(['2 social accounts you chose for Claude need reconnecting in Social accounts. Posts from Claude there wait on hold, and post at their time only if you reconnect first.']);
+  });
+
+  it('says needs reconnecting the same way when the network says the account cannot post, as Social accounts labels it', () => {
+    const blocked: SocialAccount = { ...account('s1', 'needs_reconnecting'), problem: 'account_cannot_post' };
+    expect(rowWords(claude, [blocked, account('s3')], now, LA).problems).toEqual(['1 social account you chose for Claude needs reconnecting in Social accounts. Posts from Claude there wait on hold, and post at their time only if you reconnect first.']);
+  });
+
+  it('says nothing of an account to reconnect that it may not post to, or when it may not post, or when the accounts could not be read', () => {
+    expect(rowWords(claude, [account('s1'), account('s2', 'needs_reconnecting'), account('s3')], now, LA).problems).toEqual([]);
+    expect(rowWords({ ...claude, canPost: false }, [account('s1', 'needs_reconnecting')], now, LA).problems).toEqual([]);
+    expect(rowWords(claude, null, now, LA).problems).toEqual([]);
+  });
+
+  it('says disconnected ones first, then the ones to reconnect, each on its own line', () => {
+    const row = rowWords({ ...claude, disconnectedSocialAccounts: 2 }, [account('s1', 'needs_reconnecting'), account('s3'), account('gone', 'disconnected')], now, LA);
+    expect(row.problems).toEqual([
+      "Claude can't post to 2 social accounts you chose, because they are disconnected. Connect them again in Social accounts, and Claude may post there again.",
+      '1 social account you chose for Claude needs reconnecting in Social accounts. Posts from Claude there wait on hold, and post at their time only if you reconnect first.',
+    ]);
+  });
+
+  it('names each picture by network and name for hover and screen readers, and says one needs reconnecting', () => {
+    expect(mayPostToName(account('s1'))).toBe('Bluesky, @s1.example');
+    expect(mayPostToName(account('s1', 'needs_reconnecting'))).toBe('Bluesky, @s1.example (needs reconnecting)');
   });
 
   it('says plainly when there is no social account at all, or when they could not be read', () => {

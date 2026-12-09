@@ -1,7 +1,6 @@
 'use client';
 
 import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@builtiz/contracts';
-import { RULES } from '@builtiz/connectors/rules';
 import { CircleAlert, Copy, Ellipsis } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
@@ -36,6 +35,7 @@ import {
   emailsSavedLine,
   listAssistants,
   MAY_POST_TO,
+  mayPostToName,
   onThisComputer,
   postsTodayLine,
   rowWords,
@@ -47,7 +47,6 @@ import {
 import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
-import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { say } from '@/lib/toasts';
@@ -400,10 +399,11 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
 
 /**
  * "May post to", then the pictures of those social accounts side by side (never overlapping: each picture's corner
- * badge says its network); each one's name on hover, all of them for screen readers, and in Change.
+ * badge says its network); each one's name on hover and all of them for screen readers, with "(needs reconnecting)"
+ * after one that does (`mayPostToName`), and in Change.
  */
 function MayPostTo({ accounts }: { accounts: SocialAccount[] }) {
-  const words = accounts.map((account) => `${RULES[account.network].name}, ${shownName(account)}`);
+  const words = accounts.map(mayPostToName);
   const shown = accounts.slice(0, PICTURES_SHOWN);
   const more = accounts.length - shown.length;
   return (
