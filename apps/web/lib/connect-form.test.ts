@@ -77,7 +77,10 @@ describe('what an address opens', () => {
 });
 
 describe('the one connect form', () => {
-  afterEach(() => closeConnectForm());
+  afterEach(() => {
+    closeConnectForm();
+    vi.mocked(goToNetworkSignIn).mockClear();
+  });
 
   it('opens for one social account at a time, and each opening is a form of its own', () => {
     openConnectForm('sa-2');
@@ -92,9 +95,11 @@ describe('the one connect form', () => {
     expect(readFormForTest()?.turn).toBe(first!.turn + 1);
   });
 
-  it("opens Discord's box first for a new Discord channel: its page asks for steps a person must know before going", () => {
+  it("opens Discord's box first for a new Discord channel: its page asks for steps a person must know before going", async () => {
     openConnectForm(null, 'discord');
     expect(readFormForTest()).toMatchObject({ accountId: null, network: 'discord' });
+    // The trip would start after an import: wait past it, so "not called" means it never started.
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(goToNetworkSignIn).not.toHaveBeenCalled();
   });
 

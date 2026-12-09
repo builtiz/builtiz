@@ -130,7 +130,7 @@
     {
       "id": "connect-discord",
       "file": "apps/web/public/site/captures/connect-discord.webp",
-      "alt": "The box in Builtiz before Discord's page opens: the three steps on Discord's page, and Continue.",
+      "alt": "The box in Builtiz before Discord's page opens: the three steps on Discord's page, and Continue to Discord.",
       "sources": [
         "apps/web/components/discord-dialog.tsx",
         "apps/web/components/social-accounts.tsx",
