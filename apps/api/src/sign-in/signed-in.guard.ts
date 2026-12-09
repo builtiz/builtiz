@@ -11,10 +11,12 @@ import type { SignIn } from './auth.js';
 /** The header in which the web app names the account a call is meant for. */
 export const ACCOUNT_HEADER = 'x-builtiz-account';
 
-/** Routes anyone may call: the host's health checks, what the sign-in screen needs before anyone is signed in, and the public pages' "Email me at launch". */
+/** Routes anyone may call: the host's health checks, what the sign-in screen needs before anyone is signed in, and the public pages' "Email me at launch" and free tools. */
 // `/api/billing/webhook/paddle`: the payment provider calls it with no person; its signature is the proof, checked by
 // the route itself, which answers before any guard runs (app.module.ts). Listed so the list says every open route.
-export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup', '/api/early-access', '/api/billing/webhook/paddle']);
+// The free tools (tools.controller.ts): a visitor to the public pages has no account. Each reads only public facts a
+// server states, keeps nothing a visitor typed, and limits lookups per visitor's address.
+export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup', '/api/early-access', '/api/billing/webhook/paddle', '/api/tools/mastodon-limit', '/api/tools/mastodon-limits']);
 
 /**
  * Open routes with an id in them. The Undo in the email for an AI assistant's post due within the hour (Post now included) works without sign-in (the

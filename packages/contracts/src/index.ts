@@ -748,6 +748,60 @@ export function isEarlyAccessSaved(value: unknown): value is EarlyAccessSaved {
   return isRecord(value) && value.saved === true;
 }
 
+// ---- Free tools on the public pages (9 Dec 2026) ----
+
+/** The most characters the Mastodon lookup takes: a server's name is at most 253, with room for `@name@` or a link. */
+export const MASTODON_LOOKUP_MAX = 400;
+
+/** A host name: labels of letters, digits and hyphens, a dot between them, a last label that starts with a letter. */
+const MASTODON_HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
+ * The server in what a person typed: a host, a link to it, or an address on it (`@name@host`), in lower case; or
+ * undefined when it names none. The API looks up only what this returns; the page names the server it waits for.
+ */
+export function mastodonHost(typed: string): string | undefined {
+  let value = typed.trim().toLowerCase();
+  const address = /^@?[a-z0-9_.-]+@([^@/\s]+)$/.exec(value);
+  if (address) value = address[1]!;
+  value = value.replace(/^https?:\/\//, '').replace(/[/?#].*$/, '');
+  return MASTODON_HOST.test(value) ? value : undefined;
+}
+
+/**
+ * A Mastodon server's limit, from `POST /api/tools/mastodon-limit`. `stated` is false when the server answered as a
+ * Mastodon server but did not say its limit (an older version): `maxCharacters` is then Mastodon's own 500.
+ */
+export interface MastodonLimit {
+  server: string;
+  maxCharacters: number;
+  stated: boolean;
+}
+
+export function isMastodonLimit(value: unknown): value is MastodonLimit {
+  return isRecord(value) && typeof value.server === 'string' && Number.isInteger(value.maxCharacters) && typeof value.stated === 'boolean';
+}
+
+/** A server on the page's list, with when its limit was read (ISO 8601). */
+export interface ListedMastodonServer {
+  server: string;
+  maxCharacters: number;
+  readAt: string;
+}
+
+/** `GET /api/tools/mastodon-limits`: the listed servers whose limit has been read, by name. */
+export interface ListedMastodonServers {
+  servers: ListedMastodonServer[];
+}
+
+export function isListedMastodonServers(value: unknown): value is ListedMastodonServers {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.servers) &&
+    value.servers.every((one) => isRecord(one) && typeof one.server === 'string' && Number.isInteger(one.maxCharacters) && typeof one.readAt === 'string' && !Number.isNaN(Date.parse(one.readAt)))
+  );
+}
+
 // ---- AI assistants (the assistant connection, 4 Dec 2026) ----
 
 /** An AI assistant connected to the account, as Settings > AI assistants shows it. */

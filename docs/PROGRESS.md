@@ -13,7 +13,7 @@ As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): t
   - **Billing** (#95, #98, #115): plans and limits and the Paddle provider with its webhooks are built. `BILLING=sandbox` is on in production for one listed account; nobody else's posting changes. Paddle's sandbox catalog holds Builder ($29 a month, $290 a year) and Pro ($59 a month, $590 a year) and two 20% founding discounts; the webhook verifies, and simulated events are accepted on the sandbox only. Live billing is refused until checkout ships. Decided 8 Dec: a refund or a chargeback limits every network to Free (posts past Free's 15 a month off X are held ahead, and a plan taken again sends them); an ordinary cancel holds only X.
   - **AI assistants** on the app (sign-ups off): an assistant connects, reads, writes drafts the person approves in Approvals, and schedules or posts after the person's yes in the chat (10 a day, only allowed accounts, Post now waits 5 minutes with an emailed Undo). The Claude Code plugin is published in the public `builtiz/plugins` (#1 and #3 there).
   - **Measurement:** PostHog counts from the API, the worker and the site; Sentry reports errors from the API and the worker (the web app's reports wait for the notice email).
-  - **The public pages** at builtiz.com: the landing page with its live demo and "Email me at launch", `/networks` with a page per live network, and the privacy policy, Delete your Builtiz data, terms of service and refund policy. A deletion request is carried out by hand with the tested `delete-account` command.
+  - **The public pages** at builtiz.com: the landing page with its live demo and "Email me at launch", `/networks` with a page per live network, the free tool `/tools/mastodon-character-limit` (any Mastodon server's limit read live, a list of 8 servers, and a check that a post fits), and the privacy policy, Delete your Builtiz data, terms of service and refund policy. A deletion request is carried out by hand with the tested `delete-account` command.
 - **The engine:** the queue part of the v1 publishing core passes the load test: 0 posts sent twice in every scenario; 500 posts due in one minute went out within 1 second of their time; a killed worker's posts were settled; a 2-hour soak of 5,122 posts held steady.
 - **Hosting:** API and worker on Render, web on Vercel, Postgres 17 on Supabase. `main` stays at the skeleton until v1.
 
@@ -21,12 +21,13 @@ As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): t
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 9 Dec | Anyone can look up a Mastodon server's character limit at builtiz.com/tools/mastodon-character-limit, read from the server itself, with no account: the page opens on a list of 8 servers with the date each was read, a lookup can be shared by its address, and "Check a post" counts a post the way Mastodon does against that limit, in the browser. Linked from Home, the Mastodon page and the footer's new Free tools column. Nothing a visitor types is saved | PR_NUMBER |
 | 9 Dec | The home page drops its numbered "How it works" steps (decided 9 Dec, after a skim test of the page), and the bar links "Networks" in place of How it works: scrolling fast, a visitor goes from the demo to where Builtiz posts, the Calendar and the post states, with one less screen of text, and every page of the site reaches the list of networks from its top bar. | #117 |
 | Earlier | Everything through 8 Dec is in `docs/history.md`, newest first. | |
 
 ## Next
 
-Order of work: billing with the pricing page, then sign-ups open, then launch. Results and in-app AI drafting come right after launch. One pull request at a time on shared files.
+Order of work: billing with the pricing page, then sign-ups open, then launch. The public pages run alongside, in the order the founder set on 9 Dec: the Mastodon limit tool (done), the three proof pages (`/posts-once`, `/security`, `/changelog`), the switching page from Postiz, the bar with Pricing (menu D; Free tools joins it at 3 tools), and the headline "A post scheduler for people who ship software." The next free tool and the use-case pages wait on the founder's answers. Results and in-app AI drafting come right after launch. One pull request at a time on shared files.
 
 1. **The pricing session:** the pricing page, with the server-side local price (`docs/research/2026-12-08-billing/`). Its layout is billing question 1, still open.
 2. **Checkout** (billing pull request 4), with Settings › Plan, payment failed and plan ended, then go-live. Live billing stays refused until it ships.

@@ -85,7 +85,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           </figure>
         </section>
 
-        <Block id="limits" title={`What a post holds on ${page.name}`} lines={page.limits} />
+        <Block id="limits" title={`What a post holds on ${page.name}`} lines={page.limits} link={page.tool} />
         <Block id="access" title="What Builtiz can do" lines={page.access} />
         <Block id="not-done" title={`What Builtiz does not do`} lines={page.notDone} />
         <Block id="disconnect" title="How to disconnect" lines={[page.disconnect.builtiz, page.disconnect.network]} />
@@ -128,15 +128,24 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
   );
 }
 
-/** One section of plain sentences under its heading, the heading at the left from 1024 px. */
-function Block({ id, title, lines }: { id: string; title: string; lines: readonly string[] }) {
+/** One section of plain sentences under its heading, the heading at the left from 1024 px, and a link under them if given. */
+function Block({ id, title, lines, link }: { id: string; title: string; lines: readonly string[]; link?: { href: string; label: string } | undefined }) {
   return (
     <section aria-labelledby={id} className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-20">
         <h2 id={id} className={H2}>
           {title}
         </h2>
-        <List lines={lines} />
+        <div>
+          <List lines={lines} />
+          {link ? (
+            <p className="mt-4 text-lead">
+              <Link href={link.href} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+                {link.label}
+              </Link>
+            </p>
+          ) : null}
+        </div>
       </div>
     </section>
   );

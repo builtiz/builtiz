@@ -26,6 +26,7 @@ import { SignInController } from './sign-in/sign-in.controller.js';
 import { SavedChoicesController } from './saved-choices.controller.js';
 import { SocialAccountsController } from './social-accounts.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
+import { ToolsController } from './tools.controller.js';
 import type { Mailer } from './sign-in/mailer.js';
 import { ANALYTICS_SWITCH, DB, MAILER, NETWORKS, QUEUE, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
 import { AnalyticsController } from './analytics.controller.js';
@@ -57,7 +58,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController, UndoLinksController],
+      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, EarlyAccessController, ToolsController, UndoLinksController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },

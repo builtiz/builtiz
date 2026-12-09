@@ -85,6 +85,39 @@ export function networksStructuredData(origin: string): Record<string, unknown> 
   };
 }
 
+/**
+ * A free tool's structured data: the tool itself (WebApplication, free, in any browser) and where it sits
+ * (BreadcrumbList): the home page, then the tool. Its name and description are its search fields (lib/site-seo.ts).
+ */
+export function toolStructuredData(origin: string, href: SitePath): Record<string, unknown> {
+  const url = `${origin}${href}`;
+  const seo = SITE_SEO[href];
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebApplication',
+        '@id': url,
+        url,
+        name: seo.title,
+        description: seo.description,
+        applicationCategory: 'UtilitiesApplication',
+        operatingSystem: 'Any',
+        isAccessibleForFree: true,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: SITE_NAME, item: `${origin}/` },
+          { '@type': 'ListItem', position: 2, name: seo.title, item: url },
+        ],
+      },
+    ],
+  };
+}
+
 /** The data as a script's text, with `<` escaped so no text in it can end the script early. */
 export function jsonLd(data: Record<string, unknown>): string {
   return JSON.stringify(data).replace(/</g, '\\u003c');

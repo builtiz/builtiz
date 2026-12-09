@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { CONTACT_EMAIL } from './site-claims';
 import { isBrandFile } from './site-host';
 import { networkPages } from './site-networks';
-import { homeStructuredData, jsonLd, LOGO, networkPageStructuredData, networksStructuredData } from './site-structured-data';
+import { homeStructuredData, jsonLd, LOGO, networkPageStructuredData, networksStructuredData, toolStructuredData } from './site-structured-data';
+import { SITE_SEO } from './site-seo';
+import { MASTODON_TOOL_HREF } from './site-tools';
 
 const data = homeStructuredData('https://builtiz.com');
 const graph = data['@graph'] as Record<string, unknown>[];
@@ -55,5 +57,19 @@ describe('the list of networks structured data', () => {
     expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({ url: 'https://builtiz.com/networks' });
     const crumbs = (graph.find((node) => node['@type'] === 'BreadcrumbList')!.itemListElement as { item: string }[]).map((crumb) => crumb.item);
     expect(crumbs).toEqual(['https://builtiz.com/', 'https://builtiz.com/networks']);
+  });
+});
+
+describe('a free tool structured data', () => {
+  it('names the tool as free, in any browser, and where it sits: the home page, then the tool', () => {
+    const graph = toolStructuredData('https://builtiz.com', MASTODON_TOOL_HREF)['@graph'] as Record<string, unknown>[];
+    expect(graph.find((node) => node['@type'] === 'WebApplication')).toMatchObject({
+      url: 'https://builtiz.com/tools/mastodon-character-limit',
+      name: SITE_SEO[MASTODON_TOOL_HREF].title,
+      isAccessibleForFree: true,
+      offers: { price: '0' },
+    });
+    const crumbs = (graph.find((node) => node['@type'] === 'BreadcrumbList')!.itemListElement as { item: string }[]).map((crumb) => crumb.item);
+    expect(crumbs).toEqual(['https://builtiz.com/', 'https://builtiz.com/tools/mastodon-character-limit']);
   });
 });

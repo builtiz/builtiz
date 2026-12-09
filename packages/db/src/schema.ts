@@ -446,6 +446,30 @@ export const serverApps = pgTable(
 ).enableRLS();
 
 /**
+ * The character limit of each Mastodon server the public page "Mastodon character limit by server" lists, read from
+ * the server's own answer when the page asks for the list (apps/api/src/mastodon-limits.ts). Not a person's data: the servers
+ * are Builtiz's own list, never one someone typed. A server that did not answer keeps its last limit and its date.
+ */
+export const mastodonServerLimits = pgTable(
+  'mastodon_server_limits',
+  {
+    /** The server's name, such as `mastodon.social`. */
+    server: text('server').primaryKey(),
+    /** The most characters a post can have there, as the server said; empty until it first said so. */
+    maxCharacters: integer('max_characters'),
+    /** When the server last said its limit. Empty until it first did. */
+    readAt: timestamp('read_at', { withTimezone: true, precision: 3 }),
+    /** When Builtiz last asked, whatever the answer: a server that did not answer is asked again an hour later. */
+    triedAt: timestamp('tried_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    check('mastodon_server_limits_max_characters_check', sql`${t.maxCharacters} > 0`),
+    // A limit always comes with the time it was read.
+    check('mastodon_server_limits_read_check', sql`(${t.maxCharacters} is null) = (${t.readAt} is null)`),
+  ],
+).enableRLS();
+
+/**
  * A network where Builtiz's own account cannot post for now (X: out of credit, or its spending limit reached):
  * Builtiz's problem, not a person's. Posts there wait, scheduled. `/api/status` says so while a row is here, and
  * the instance's owner is emailed once (`owner_told_at`). Removed when a post goes out there again.

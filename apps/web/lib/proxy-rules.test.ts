@@ -156,6 +156,18 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', 'early-access', { ...open, contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
   });
 
+  it('passes on the Mastodon lookup as a POST with a JSON body, from this app\'s own pages only', () => {
+    expect(planCall(call('POST', 'tools/mastodon-limit'))).toEqual({ kind: 'forward', path: '/api/tools/mastodon-limit', hasBody: true, search: 'none' });
+    expect(forwarded('GET', 'tools/mastodon-limit')).toBe('refused 404');
+    // The list of servers is read by the page's server, never through the proxy.
+    expect(forwarded('GET', 'tools/mastodon-limits')).toBe('refused 404');
+    expect(forwarded('POST', 'tools/mastodon-limit/more')).toBe('refused 404');
+    expect(forwarded('POST', 'tools')).toBe('refused 404');
+    expect(forwarded('POST', 'tools/mastodon-limit', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'tools/mastodon-limit', { fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('POST', 'tools/mastodon-limit', { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+  });
+
   it('passes on no "Email me at launch" while the list is closed (no privacy page), on either host', () => {
     expect(forwarded('POST', 'early-access', { emailList: false })).toBe('refused 404');
     expect(forwarded('POST', 'early-access', { emailList: false, host: 'builtiz.com', origin: 'https://builtiz.com' })).toBe('refused 404');
@@ -163,7 +175,7 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', 'early-access', { host: 'builtiz.com', origin: 'https://builtiz.com' })).not.toMatch(/^refused/);
   });
 
-  it('names the app as the origin of "Email me at launch" sent from the site host, and of nothing else', () => {
+  it('names the app as the origin of the site\'s own calls sent from the site host, and of nothing else', () => {
     const site = { siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com' };
     expect(originPassedOn({ path: '/api/early-access', origin: 'https://builtiz.com', ...site })).toBe('https://app.builtiz.com');
     expect(originPassedOn({ path: '/api/early-access', origin: 'http://builtiz.com:3570', ...site })).toBe('https://app.builtiz.com');
@@ -171,6 +183,8 @@ describe('what the proxy passes on', () => {
     expect(originPassedOn({ path: '/api/early-access', origin: 'https://evil.test', ...site })).toBe('https://evil.test');
     expect(originPassedOn({ path: '/api/early-access', origin: 'https://builtiz.com.evil.test', ...site })).toBe('https://builtiz.com.evil.test');
     expect(originPassedOn({ path: '/api/drafts', origin: 'https://builtiz.com', ...site })).toBe('https://builtiz.com');
+    expect(originPassedOn({ path: '/api/tools/mastodon-limit', origin: 'https://builtiz.com', ...site })).toBe('https://app.builtiz.com');
+    expect(originPassedOn({ path: '/api/tools/mastodon-limit', origin: 'https://evil.test', ...site })).toBe('https://evil.test');
     expect(originPassedOn({ path: '/api/early-access', origin: null, ...site })).toBeNull();
     expect(originPassedOn({ path: '/api/early-access', origin: 'https://builtiz.com', siteHost: null, appUrl: null })).toBe('https://builtiz.com');
     expect(originPassedOn({ path: '/api/early-access', origin: 'not a url', ...site })).toBe('not a url');

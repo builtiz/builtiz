@@ -7,7 +7,8 @@ import { eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressKey, messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
-import { mastodonHost, readMastodonLimit, requestHash } from '../src/assistant-tools.js';
+import { requestHash } from '../src/assistant-tools.js';
+import { mastodonHost, readMastodonLimit } from '../src/mastodon-limits.js';
 import { disconnectEveryAssistant } from '../src/assistants.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -140,7 +141,7 @@ describe('without sign-in', () => {
   });
 
   it("reads a Mastodon server's limit, from an address on it too, and says so in words when it cannot", async () => {
-    servers.set('https://fosstodon.example/api/v2/instance', { status: 200, body: { configuration: { statuses: { max_characters: 1000 } } } });
+    servers.set('https://fosstodon.example/api/v2/instance', { status: 200, body: { domain: 'fosstodon.example', version: '4.3.0', configuration: { statuses: { max_characters: 1000 } } } });
     const found = await tool(undefined, 'find_mastodon_limit', { address: '@ada@Fosstodon.example' });
     expect(found.text).toBe(`On fosstodon.example, a post can have 1,000 characters. Nothing was saved.\n\n${JSON.stringify({ address: 'fosstodon.example', limit: 1000 }, null, 2)}`);
     const unknown = await tool(undefined, 'find_mastodon_limit', { address: 'nowhere.example' });
@@ -149,9 +150,9 @@ describe('without sign-in', () => {
     servers.delete('https://fosstodon.example/api/v2/instance');
     expect((await tool(undefined, 'find_mastodon_limit', { address: 'fosstodon.example' })).data).toEqual({ address: 'fosstodon.example', limit: 1000 });
     // One caller may have at most 2 lookups in flight: a third, for another host, is told to wait.
-    const slow: Http = { request: () => new Promise((resolve) => setTimeout(() => resolve({ status: 200, headers: {}, body: Buffer.from('{"max_toot_chars":600}') }), 300)) };
+    const slow: Http = { request: () => new Promise((resolve) => setTimeout(() => resolve({ status: 200, headers: {}, body: Buffer.from('{"uri":"slow.example","version":"3.5.0","max_toot_chars":600}') }), 300)) };
     const [a, b, c] = await Promise.all(['slow-a.example', 'slow-b.example', 'slow-c.example'].map((host) => readMastodonLimit({ http: slow }, host, 'one-caller')));
-    expect([a, b, c].sort()).toEqual([600, 600, 'busy'].sort());
+    expect([a, b, c].map((one) => (typeof one === 'object' ? one.maxCharacters : one)).sort()).toEqual([600, 600, 'busy'].sort());
     const nonsense = await tool(undefined, 'find_mastodon_limit', { address: 'not an address' });
     expect(nonsense.isError).toBe(true);
     expect(mastodonHost('https://mastodon.social/@ada')).toBe('mastodon.social');

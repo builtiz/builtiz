@@ -228,6 +228,11 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   if (area === 'early-access' && rest.length === 0 && emailList) {
     return method === 'POST' ? { kind: 'forward', path: '/api/early-access', hasBody: true, search: 'none' } : NOT_FOUND;
   }
+  // The public pages' free tool "Mastodon character limit by server": open to anyone, and only from this app's own
+  // pages. The server typed goes in the JSON body, so it is never part of an address a log keeps.
+  if (area === 'tools' && rest.length === 1 && rest[0] === 'mastodon-limit') {
+    return method === 'POST' ? { kind: 'forward', path: '/api/tools/mastodon-limit', hasBody: true, search: 'none' } : NOT_FOUND;
+  }
   // Settings > Privacy: "Share how I use Builtiz".
   if (area === 'analytics' && rest.length === 0) {
     if (method === 'GET') return { kind: 'forward', path: '/api/analytics', hasBody: false, search: 'none' };
@@ -279,9 +284,12 @@ export function planCall(call: Call): Plan {
  * already checked are this app's own: for those, and only from the site host, the proxy names the app's address.
  * Every other call passes on the browser's own word.
  */
+/** The calls the site's own pages send that change something: "Email me at launch" and the Mastodon lookup. */
+const SITE_CALLS = new Set(['/api/early-access', '/api/tools/mastodon-limit']);
+
 export function originPassedOn(input: { path: string; origin: string | null; siteHost: string | null; appUrl: string | null }): string | null {
   const { path, origin, siteHost, appUrl } = input;
-  if (!origin || !siteHost || !appUrl || path !== '/api/early-access') return origin;
+  if (!origin || !siteHost || !appUrl || !SITE_CALLS.has(path)) return origin;
   let host: string;
   try {
     host = new URL(origin).hostname.toLowerCase();
