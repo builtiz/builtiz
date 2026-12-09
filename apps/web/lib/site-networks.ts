@@ -317,7 +317,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     counts: `${number(discord.text.max)} characters, each emoji counted as 2`,
     steps: [
       OPEN_SOCIAL_ACCOUNTS('Discord'),
-      'Builtiz shows what Discord\'s page asks for. Press "Continue".',
+      'Builtiz shows what Discord\'s page asks for. Press "Continue to Discord".',
       'Discord\'s own page opens. Sign in if it asks. Choose your Discord server under "Add to server", then the Discord channel under "Add a webhook to", and press "Authorize".',
       'You come back to Builtiz. Type a name for the Discord channel, such as #releases, and press "Save name".',
     ],
