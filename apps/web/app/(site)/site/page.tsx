@@ -22,8 +22,10 @@ import { numbersFont } from '@/components/site/numbers-font';
 
 /**
  * The home page of the public site (builtiz.com `/`), structure B, "Type and see" (chosen 26 Nov 2026): the visitor
- * types a post and sees it shaped for each network, then reads how Builtiz schedules and posts, and leaves an email
- * for launch. Every claim comes from lib/site-claims.ts; the demo runs on the composer's own rules (lib/site-demo.ts).
+ * types a post and sees it shaped for each network, then sees where Builtiz posts, the week and how it posts, and
+ * leaves an email for launch. The numbered "How it works" steps were cut on 9 Dec 2026: the demo shows writing once
+ * and a network's own words, and the week shows choosing a time. Every claim comes from lib/site-claims.ts; the demo
+ * runs on the composer's own rules (lib/site-demo.ts).
  */
 export const metadata: Metadata = pageMetadata('/');
 
@@ -38,6 +40,8 @@ function captureAlt(id: string): string {
 }
 
 const H2 = 'text-display font-extrabold tracking-[-0.02em] sm:text-statement';
+/** The first section after the demo: a rule above it marks where the demo ends. */
+const AFTER_DEMO = 'border-t border-input-edge/30 py-16 sm:py-section';
 const LEAD = 'text-title leading-7 text-ink-secondary';
 
 export default function SiteHome() {
@@ -71,30 +75,8 @@ export default function SiteHome() {
         />
       </section>
 
-      <section id="how-it-works" aria-labelledby="how" className="border-t border-input-edge/30 py-16 sm:py-section">
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
-          <div>
-            <h2 id="how" className={H2}>
-              How it works
-            </h2>
-            <p className={`mt-4 max-w-[30rem] ${LEAD}`}>The demo above uses the same rules as Builtiz. {PRODUCT_LINES.audience}</p>
-          </div>
-          <ol className="flex flex-col">
-            <Step number={1} title="Write it once.">
-              {PRODUCT_LINES.counts}
-            </Step>
-            <Step number={2} title="Give a network its own words.">
-              {PRODUCT_LINES.ownWords}
-            </Step>
-            <Step number={3} title="Choose a time.">
-              {PRODUCT_LINES.time}
-            </Step>
-          </ol>
-        </div>
-      </section>
-
       {pages.length > 0 ? (
-        <section aria-labelledby="where" className="pb-16 sm:pb-section">
+        <section aria-labelledby="where" className={AFTER_DEMO}>
           <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
             <div>
               <h2 id="where" className={H2}>
@@ -125,7 +107,7 @@ export default function SiteHome() {
         </section>
       ) : null}
 
-      <section aria-labelledby="week" className="pb-16 sm:pb-section">
+      <section aria-labelledby="week" className={pages.length > 0 ? 'pb-16 sm:pb-section' : AFTER_DEMO}>
         <h2 id="week" className={H2}>
           See your whole week.
         </h2>
@@ -219,20 +201,6 @@ export default function SiteHome() {
         </section>
       ) : null}
     </div>
-  );
-}
-
-function Step({ number, title, children }: { number: number; title: string; children: ReactNode }) {
-  return (
-    <li className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-4 border-t border-input-edge/30 py-7 first:border-t-0 first:pt-0 sm:grid-cols-[3.5rem_minmax(0,1fr)] sm:py-8">
-      <span aria-hidden="true" className="text-display font-extrabold tabular-nums sm:text-statement">
-        {number}
-      </span>
-      <div>
-        <h3 className="text-step font-bold">{title}</h3>
-        <p className={`mt-2 max-w-[34rem] ${LEAD}`}>{children}</p>
-      </div>
-    </li>
   );
 }
 

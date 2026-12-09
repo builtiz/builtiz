@@ -21,6 +21,7 @@ As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): t
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 9 Dec | The home page drops its numbered "How it works" steps (decided 9 Dec, after a skim test of the page), and the bar links "Networks" in place of How it works: scrolling fast, a visitor goes from the demo to where Builtiz posts, the Calendar and the post states, with one less screen of text, and every page of the site reaches the list of networks from its top bar. | #117 |
 | 9 Dec | An AI assistant stays connected without reconnecting every 15 seconds; a sign-in the assistant's app never finishes shows as waiting (Settings updates by itself), then goes; when Builtiz does not answer, the assistant is told it may have worked and to check first; Settings, the permission screen and the email say what is true when something fails; the Codex page says older versions fail to sign in. | #118 |
 | Earlier | Everything through 8 Dec is in `docs/history.md`, newest first. | |
 
