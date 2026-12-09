@@ -6,6 +6,7 @@ import captureList from './site-captures.json';
 import { HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksSentence, SITE_NETWORK_ORDER } from './site-claims';
 import { barLinks, checkedWords, connectTitle, NETWORK_PAGES, NETWORKS_HREF, networkPage, networkPages, networkPaths, type NetworkPage } from './site-networks';
 import { SITE_SEO } from './site-seo';
+import { SITE_PAGES } from './site-pages';
 
 const web = join(__dirname, '..');
 const repo = join(web, '..', '..');
@@ -196,5 +197,18 @@ describe("the site bar's links", () => {
 
   it('leads with Networks today: six networks are live (9 Dec 2026)', () => {
     expect(barLinks()[0]).toEqual({ href: NETWORKS_HREF, label: 'Networks' });
+  });
+
+  it('never repeats Networks, even if a Builtiz page were listed at its address', () => {
+    expect(barLinks(networkPages(), [{ href: NETWORKS_HREF, label: 'Networks', group: 'builtiz' }])).toEqual([{ href: NETWORKS_HREF, label: 'Networks' }]);
+  });
+
+  it('holds no legal page from the real list', () => {
+    const legal = new Set(SITE_PAGES.filter((page) => page.group === 'legal').map((page) => page.href));
+    expect(barLinks().filter((link) => legal.has(link.href))).toEqual([]);
+  });
+
+  it('links only to a page that has its route in the site', () => {
+    for (const link of barLinks()) expect(existsSync(join(web, 'app/(site)/site', link.href, 'page.tsx')), link.href).toBe(true);
   });
 });

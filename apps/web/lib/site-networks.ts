@@ -408,7 +408,9 @@ export function barLinks(
   sitePages: ReadonlyArray<{ href: string; label: string; group: string }> = SITE_PAGES,
 ): { href: string; label: string }[] {
   const networks = pages.length > 0 ? [{ href: NETWORKS_HREF, label: 'Networks' }] : [];
-  const own = sitePages.filter((page) => page.group === 'builtiz').map(({ href, label }) => ({ href, label }));
+  const own = sitePages
+    .filter((page) => page.group === 'builtiz' && !networks.some((link) => link.href === page.href))
+    .map(({ href, label }) => ({ href, label }));
   return [...networks, ...own];
 }
 
