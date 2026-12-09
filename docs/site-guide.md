@@ -45,7 +45,7 @@ Built today: the home page, `/networks`, the network pages and the four legal pa
 | --- | --- | --- |
 | Home | `/` | Built; changes below |
 | Networks | `/networks` | Built: one row per live network, each to its page |
-| Network | `/networks/{network}` (`/networks/bluesky`) | Built, one per live network (Bluesky, Mastodon, LinkedIn, X) |
+| Network | `/networks/{network}` (`/networks/bluesky`) | Built, one per live network (Bluesky, Mastodon, Discord, LinkedIn, Telegram, X) |
 | AI assistants | `/assistants` | Built hidden (8 Dec): not linked or listed, and answers not-found, until an assistant's steps are tested on the real assistant |
 | AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | Built hidden 8 Dec 2026: ten assistants, none tested yet |
 | Assistant x network | `/assistants/{assistant}/{network}` | To build, tested pairs only |
@@ -60,9 +60,9 @@ Addresses are lowercase, words joined by hyphens, with the registry's id for a n
 
 ### Navigation
 
-- **Today** (`SiteBar`, `docs/design-system.md`): the mark, "How it works", the pages that exist, a quiet "Sign in", and "Email me at launch". No menu at any width.
-- **With the new pages,** the bar and the footer change shape. The options are wireframed (Menu and footer A, B, C) and the founder picks one before any code. Until then the bar stays as it is, and each new page is reached from the footer and the home page.
-- **The footer lists every page that exists,** from data, never typed by hand: Builtiz (How it works, Pricing, Changelog, Docs, Sign in), Networks (each live network's page), AI assistants (only "All assistants", to `/assistants`, while an assistant is shown; each page is reached from that list), Free tools, Legal, Contact. A group with no page is not drawn. `SITE_PAGES` (`lib/site-pages.ts`) keeps its two groups and imports nothing; `SiteFooter` adds the Networks group ("All networks" to `/networks` first, then each page from `networkPages()`), the AI assistants group from `assistantPaths()`, and the Free tools group from `SITE_TOOLS` (`lib/site-tools.ts`, to build).
+- **Today** (`SiteBar`, `docs/design-system.md`): the mark, "Networks" and the site's other pages that exist (`barLinks`, `lib/site-networks.ts`, from 768 px), a quiet "Sign in", and "Email me at launch". No menu at any width. "Networks" took the place of How it works on 9 Dec 2026.
+- **With the new pages,** the bar and the footer change shape. The options are wireframed (Menu and footer A, B, C) and the founder picks one before any code. Until then the bar holds Networks and no other new page (9 Dec); every other new page is reached from the footer and the home page.
+- **The footer lists every page that exists,** from data, never typed by hand: Builtiz (Pricing, Changelog, Docs, Sign in), Networks (each live network's page), AI assistants (only "All assistants", to `/assistants`, while an assistant is shown; each page is reached from that list), Free tools, Legal, Contact. A group with no page is not drawn. `SITE_PAGES` (`lib/site-pages.ts`) keeps its two groups and imports nothing; `SiteFooter` adds the Networks group ("All networks" to `/networks` first, then each page from `networkPages()`), the AI assistants group from `assistantPaths()`, and the Free tools group from `SITE_TOOLS` (`lib/site-tools.ts`, to build).
 - **Order of networks on the site:** Bluesky, Mastodon, LinkedIn, Threads, then X (decided 2 Dec: X now markets its own "post once, everywhere"). The registry's order (`NETWORKS`: bluesky, linkedin, x, mastodon, threads) is for code. The site reads `SITE_NETWORK_ORDER` in `lib/site-claims.ts` (built with the network pages, which read it, as the footer does), typed over every network, filtered by `HOSTED_NETWORKS`; Threads shows only once it is `live`. `liveNetworks()`, `liveNetworkNames()` and the demo's cards (`demoNetworks` in `lib/site-demo.ts`) switched to it with the home page's network rows (8 Dec), so the headline, the demo and the cards agree; `site-claims.test.ts` and `site-demo.test.ts` pin the site's order.
 
 ## Search fields, the same for every page
@@ -90,13 +90,12 @@ Each template lists its purpose, its sections in order, its data, its components
 **Sections, in order** (today's, with the changes picked on 2 and 7 Dec marked "new"; phone first, checked at 320 and 390 px):
 1. Headline, subline, and the live networks named under it, "for Bluesky, Mastodon, LinkedIn and X" (new; from `SITE_NETWORK_ORDER`, never typed). A line on the result for the person (new).
 2. The demo, as A3 (new, picked 7 Dec). Over the box, after "Start from a sample:", moment chips that fill it with a sample: a release, a fix, launch day, a milestone. A chip fills the box only when pressed, and "Put my words back" undoes it (`demoBox` in `lib/site-demo.ts`: every set of the visitor's own words a chip or a link replaced is held, an edited sample too, and "Put my other words back" goes through them while words of theirs are in the box); a chip does nothing while code loads, so keys typed early stay. After the box, one summary line in the app's words ("Too long for {n} of {total} networks.", and "Fits on all {total} networks." when nothing is too long; {total} is the demo's networks, 6 on 8 Dec), a note pill for each network that is too long (the first 3, then "{n} more", which opens the list), a folded line "See all {n} networks" with how many it fits on ("Fits on {n}"), and the card of the first network that is too long, else the first network. Pressing a pill or a row shows that network's card. Counts come from `demoNetworks()` and the demo's rules, never typed, so it holds any number of networks; past 12 the opened list has a field to find one. A phone shows one card; from 1024 px up to three, stacked, with their dashed lines. Folds count as fitting; the card and its row say where the post folds. Checked at 375 and 1280 px like every page, and at 320 and 390 px for the phone.
-3. How it works.
-4. Where Builtiz posts (built 8 Dec): one plain row per live network, its name and a link to its network page, and "All networks" to `/networks`. No line per network here: `NETWORK_LINES` moved to the network pages (picked 7 Dec), and `PRODUCT_LINES` stays the home page's own claims.
-5. See your whole week (the Calendar capture).
-6. It posts once, with the load-test numbers (new): as `apps/web/PRODUCT.md` words them, measured "against a stand-in network": 0 posts sent twice in every scenario, and 500 posts due in one minute, the latest 1.03 seconds after its time (22 Nov 2026). Held as a constant beside `PRODUCT_LINES` with its date; the repeat on the hosted copy is still open, so nothing claims it.
-7. The promises.
-8. Questions, with "Who is Builtiz not for?" (new).
-9. Email me at launch (before launch) or Start free (at launch).
+3. Where Builtiz posts (built 8 Dec): one plain row per live network, its name and a link to its network page, and "All networks" to `/networks`. No line per network here: `NETWORK_LINES` moved to the network pages (picked 7 Dec), and `PRODUCT_LINES` stays the home page's own claims.
+4. See your whole week (the Calendar capture).
+5. It posts once, with the load-test numbers (new): as `apps/web/PRODUCT.md` words them, measured "against a stand-in network": 0 posts sent twice in every scenario, and 500 posts due in one minute, the latest 1.03 seconds after its time (22 Nov 2026). Held as a constant beside `PRODUCT_LINES` with its date; the repeat on the hosted copy is still open, so nothing claims it.
+6. The promises.
+7. Questions, with "Who is Builtiz not for?" (new).
+8. Email me at launch (before launch) or Start free (at launch).
 
 The A3 pull request also changes `apps/web/DESIGN.md` ("The demo" and Layout's first screen), the `Demo` row in `docs/design-system.md` and the Home page row of `docs/ui-copy.md`.
 

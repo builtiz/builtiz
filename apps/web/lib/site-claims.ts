@@ -113,15 +113,10 @@ export { emailListOpen, PRIVACY_HREF, SITE_PAGES } from './site-pages';
 
 /**
  * What the home page says Builtiz does, each true on the hosted copy today and kept here so a page never says more.
- * The source of each: the composer's counters and previews (lib/network-words.ts), own words per network (25 Nov),
- * the schedule bar's next open time and Post now, the Calendar's drag, and the publishing engine's tests and load
- * test (each post once; a post Builtiz cannot confirm is checked before any second send).
+ * The source of each: the Calendar's drag, the schedule bar's Post now and unschedule, and the publishing engine's
+ * tests and load test (each post once; a post Builtiz cannot confirm is checked before any second send).
  */
 export const PRODUCT_LINES = {
-  audience: 'Builtiz is for one person who ships a product and posts about it.',
-  counts: 'Builtiz counts the length of your post the way each network does. It shows the post close to how it will look there, before anything is posted.',
-  ownWords: 'When a post is too long for one network, write a shorter version for that network. The other networks keep the shared words.',
-  time: 'Builtiz suggests your next open time. Schedule the post, or post it now.',
   week: 'Every post is on a calendar. Drag a post to change its time.',
   once: 'Builtiz posts each post once, or marks it Failed.',
   /** Said only while every live network can be asked whether a post is there (`check: 'exact'`). */
