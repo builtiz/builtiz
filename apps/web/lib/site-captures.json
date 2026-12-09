@@ -128,6 +128,27 @@
       ]
     },
     {
+      "id": "connect-telegram",
+      "file": "apps/web/public/site/captures/connect-telegram.webp",
+      "alt": "The form in Builtiz that connects Telegram: the steps in BotFather, the bot token, and Find my channels.",
+      "sources": [
+        "apps/web/components/telegram-dialog.tsx",
+        "apps/web/lib/telegram-connect.ts",
+        "packages/connectors/src/telegram/rules.ts",
+        "apps/e2e/tests/captures.capture.ts",
+        "apps/web/lib/account-picture.ts",
+        "apps/web/lib/connect-form.ts",
+        "apps/web/lib/possessive.ts",
+        "apps/web/lib/schedule-times.ts",
+        "apps/web/lib/social-accounts.ts",
+        "apps/web/lib/time-zone.ts",
+        "packages/connectors/src/bluesky/rules.ts",
+        "packages/connectors/src/linkedin/rules.ts",
+        "packages/connectors/src/mastodon/rules.ts",
+        "packages/connectors/src/x/rules.ts"
+      ]
+    },
+    {
       "id": "calendar-week",
       "file": "apps/web/public/site/calendar-week.webp",
       "alt": "The Calendar in Builtiz, showing one week of Bluesky posts with their times. One post failed, and two drafts wait at the side.",

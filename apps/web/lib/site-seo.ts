@@ -67,7 +67,7 @@ export const SITE_SEO = {
   // site-networks.test.ts holds the two lists together.
   '/networks': {
     title: 'Networks Builtiz posts to',
-    description: 'Where Builtiz posts: Bluesky, Mastodon, LinkedIn and X. How Builtiz counts a post on each, and how to connect it.',
+    description: 'Where Builtiz posts: Bluesky, Mastodon, LinkedIn, Telegram and X. How Builtiz counts a post on each, and how to connect it.',
   },
   '/networks/bluesky': {
     title: 'Bluesky scheduler for builders',
@@ -84,6 +84,10 @@ export const SITE_SEO = {
   '/networks/x': {
     title: 'X scheduler for builders',
     description: `Schedule X posts with Builtiz. It counts a post the way X does, each link as 23 characters. Connect on X's own page in ${connectSteps('x')}.`,
+  },
+  '/networks/telegram': {
+    title: 'Telegram scheduler for builders',
+    description: `Schedule Telegram posts with Builtiz. It counts each emoji as 2, so a post fits. Connect in ${connectSteps('telegram')}.`,
   },
 } as const satisfies Record<string, PageSeo>;
 

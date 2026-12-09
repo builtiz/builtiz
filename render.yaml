@@ -66,7 +66,7 @@ services:
         sync: false
       - key: THREADS_APP_SECRET
         sync: false
-      - key: TELEGRAM_OFFERED # "on" offers Connect Telegram. Off until its live check passes; connected accounts keep posting
+      - key: TELEGRAM_OFFERED # "on" offers Connect Telegram (on since its live check passed). Off, connected accounts keep posting
         sync: false
       - key: DISCORD_POSTING_CLIENT_ID # Builtiz's Discord application. With both, Discord can be connected
         sync: false
