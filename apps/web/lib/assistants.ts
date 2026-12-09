@@ -4,9 +4,11 @@
  */
 
 import { ASSISTANT_POSTS_PER_DAY, ASSISTANT_SIGN_IN_MINUTES, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, ON_THIS_COMPUTER, type Assistant, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
+import { shownName } from './shown-name';
 
 export type Answer<T> =
   | { kind: 'ok'; value: T }
@@ -125,6 +127,12 @@ export function startingChoice(connected: Assistant | null, socialAccountIds: re
   return { canPost: true, socialAccountIds: [...socialAccountIds] };
 }
 
+/** A picture after "May post to", named on hover and to screen readers: its network and name, and when it needs reconnecting. */
+export function mayPostToName(account: Pick<SocialAccount, 'network' | 'handle' | 'name' | 'state'>): string {
+  const name = `${RULES[account.network].name}, ${shownName(account)}`;
+  return account.state === 'needs_reconnecting' ? `${name} (needs reconnecting)` : name;
+}
+
 /** "Connected Fri, Dec 4", in the account's time zone, with the year only when it is not this year. */
 export function connectedLine(connectedAt: string, now: number, zone: string): string {
   return `Connected ${dateWords(dayOf(Date.parse(connectedAt), zone), dayOf(now, zone))}`;
@@ -181,7 +189,9 @@ export function rowWords(
   const connected = socialAccounts.filter((account) => account.state !== 'disconnected');
   const chosen = connected.filter((account) => assistant.socialAccountIds.includes(account.id));
   const disconnected = disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts);
-  const problems = disconnected ? [disconnected] : [];
+  // One that needs reconnecting stays chosen, with its picture: its posts wait on hold there until the person reconnects it.
+  const toReconnect = reconnectLine(assistant.name, chosen.filter((account) => account.state === 'needs_reconnecting').length);
+  const problems = [disconnected, toReconnect].filter((line) => line !== null);
   // With one it chose now disconnected, the amber line says so: "none connected yet" would contradict it.
   if (connected.length === 0) return { ...row, reach: disconnected ? null : { kind: 'line', words: 'No social accounts connected yet' }, problems };
   if (chosen.length > 0) return { ...row, reach: { kind: 'accounts', accounts: chosen }, problems };
@@ -277,4 +287,16 @@ export function disconnectedLine(name: string, count: number): string | null {
   return count === 1
     ? `${name} can't post to 1 social account you chose, because it is disconnected. Connect it again in Social accounts, and ${name} may post there again.`
     : `${name} can't post to ${count} social accounts you chose, because they are disconnected. Connect them again in Social accounts, and ${name} may post there again.`;
+}
+
+/**
+ * When social accounts it may post to need reconnecting: they stay chosen, and its posts there wait on hold, posting at
+ * their time only if the person reconnects first (apps/api/src/posts.ts), so the row says how many and where. The same
+ * words when the network said the account can't post: Social accounts names both "Needs reconnecting", with Reconnect.
+ */
+export function reconnectLine(name: string, count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1
+    ? `1 social account you chose for ${name} needs reconnecting. Posts from ${name} there wait on hold until you reconnect it in Social accounts.`
+    : `${count} social accounts you chose for ${name} need reconnecting. Posts from ${name} there wait on hold until you reconnect them in Social accounts.`;
 }
