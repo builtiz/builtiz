@@ -62,7 +62,8 @@ export const ASSISTANTS: readonly Assistant[] = [
     // 10 Dec re-check the first worked, so the step keeps it as an "if".
     // Re-checked 10 Dec 2026 on claude.ai, after the API fix of Register 9 Dec, 21 (#124), with these words: one Allow
     // scheduled, with no "Allow additional access" card and no confirm box of claude.ai's own; one Settings row and one
-    // "connected" email. So the steps leave that card out (it keeps a question, for a Drafts only choice).
+    // "connected" email; still signed in 15 minutes later. So the steps leave that card out (it keeps a question, for
+    // a Drafts only choice).
     // The sign-in choice is in the first step, because Settings shows only that one unfolded; without it Claude never
     // offers sign-in. "OAuth" under "Sign-in method" was not run past claude.ai's warning that Builtiz didn't ask for
     // sign-in, so the words name "Sign in when needed", which works end to end.
