@@ -8,10 +8,11 @@ import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
 
 /**
  * The foot of every public page: one white card with a column per group, each under its own heading. A column
- * shows only links to pages that exist; Networks, Free tools and Legal are not drawn while they have none. Builtiz always holds
- * Sign in. Networks lists the list of networks, then each network page, in the site's order (lib/site-networks.ts);
- * AI assistants, the same for each shown assistant (Register 10 Dec, 6). Each network's and assistant's link starts
- * with its mark, 16 px (10 Dec, 8); "All networks" and "All assistants" have none and sit flush with the heading.
+ * shows only links to pages that exist; Networks, Free tools and Legal are not drawn while they have none. Builtiz
+ * always holds Sign in. Networks lists the list of networks, then each network page, in the site's order
+ * (lib/site-networks.ts); AI assistants, the same for each shown assistant (Register 10 Dec, 6). Each network's and
+ * assistant's link starts with its mark, 16 px (10 Dec, 8); "All networks" and "All assistants" have none and sit flush
+ * with the heading.
  */
 export function SiteFooter({ signInHref }: { signInHref: string }) {
   const builtiz = SITE_PAGES.filter((page) => page.group === 'builtiz');
