@@ -195,15 +195,16 @@ function ConnectItem({ step, number, id, name }: { step: ConnectStep; number: nu
           <>
             <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-2">
               <span className="sr-only">Open </span>
+              {/* "›" ends the label before it, so a path that wraps on a phone starts each line with a label. */}
               {step.path.map((place, index) => (
                 <span key={place} className="inline-flex items-center gap-1.5">
-                  {index > 0 ? (
+                  <Label>{place}</Label>
+                  {index < step.path.length - 1 ? (
                     <>
                       <span aria-hidden="true" className="text-muted-foreground">›</span>
-                      <span className="sr-only">then </span>
+                      <span className="sr-only"> then </span>
                     </>
                   ) : null}
-                  <Label>{place}</Label>
                 </span>
               ))}
             </p>
