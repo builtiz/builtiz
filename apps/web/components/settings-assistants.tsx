@@ -42,8 +42,8 @@ import {
   savedLine,
   saveEmailsBeforePosts,
   serverAddress,
-  waitingUntil,
 } from '@/lib/assistants';
+import { readOnReturn } from '@/lib/read-on-return';
 import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
@@ -53,8 +53,6 @@ import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
 const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
-/** How often a row waiting for its app is read again. */
-const WAITING_READ_MS = 5_000;
 
 /**
  * Settings > AI assistants (Register 9 Dec, 17): the promise once, then each connected assistant with its mark, name
@@ -90,36 +88,25 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
   }, []);
   useEffect(() => void load(), [load]);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
-  // A row waiting for its app is read again every few seconds while the tab shows, so it turns into "Connected", or
-  // goes, without a reload: never past the app's time (`waitingUntil`), and not once signed out (signing in again
-  // reloads the list). A failed read keeps the list and tries again. Any change to the list (a read, Disconnect, Save)
-  // starts the wait again and drops a read still on its way, which would bring back what the change replaced.
-  useEffect(() => {
-    const until = waitingUntil(assistants);
-    if (until === null) return;
-    let replaced = false;
-    let timer: number | undefined;
-    const read = async () => {
-      if (document.visibilityState !== 'visible') return later();
-      const list = await listAssistants();
-      if (replaced) return;
-      if (list.kind === 'ok') setAssistants(list.value);
-      else if (list.kind !== 'signed_out') later();
-    };
-    const later = () => {
-      if (Date.now() < until) timer = window.setTimeout(() => void read(), WAITING_READ_MS);
-    };
-    later();
-    return () => {
-      replaced = true;
-      window.clearTimeout(timer);
-    };
-  }, [assistants]);
+  // A new assistant is listed once its app collects its sign-in, often while the person is in that app's tab or window:
+  // coming back to this one reads the list again (`lib/read-on-return.ts`), so the row is there without a reload. A
+  // Disconnect or Save made while the read was on its way wins: the read would bring back what it replaced.
+  const changes = useRef(0);
+  useEffect(
+    () =>
+      readOnReturn({ document, window }, async () => {
+        const before = changes.current;
+        const list = await listAssistants();
+        if (list.kind === 'ok' && changes.current === before) setAssistants(list.value);
+      }),
+    [],
+  );
 
   const disconnect = async (assistant: Assistant) => {
     const answer = await disconnectAssistant(assistant.id);
     // Not found: already disconnected, from another tab or device. Either way it is gone.
     if (answer.kind === 'ok' || (answer.kind === 'refused' && answer.status === 404)) {
+      changes.current += 1;
       setAssistants((list) => list?.filter((other) => other.id !== assistant.id) ?? list);
       say(`${assistant.name} is disconnected. It can no longer use Builtiz.`, { tone: 'worked' });
       heading.current?.focus();
@@ -186,6 +173,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
             backToOpener();
           }}
           onSaved={(saved) => {
+            changes.current += 1;
             setAssistants((list) => list?.map((other) => (other.id === saved.id ? saved : other)) ?? list);
             setChanging(null);
             backToOpener();
@@ -348,8 +336,6 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
   const { shown: zone } = useTimeZone();
   const menu = useRef<HTMLButtonElement>(null);
   const row = rowWords(assistant, socialAccounts, Date.now(), zone);
-  // Waiting for its app says more than a time: it gets its own line at every width.
-  const timeBeside = row.mark !== 'waiting';
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0">
       <span className="row-span-2 self-start">
@@ -360,7 +346,7 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
         <span className="hidden text-muted-foreground sm:inline"> · {assistant.address}</span>
       </p>
       <div className="flex shrink-0 items-center gap-3">
-        {timeBeside ? <span className="hidden text-xs text-muted-foreground sm:inline">{row.time}</span> : null}
+        <span className="hidden text-xs text-muted-foreground sm:inline">{row.time}</span>
         <span className="flex items-center gap-1">
           <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
             Change
@@ -379,7 +365,7 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
       </div>
       {/* On a phone the address moves under the name, with the time. */}
       {/* A capital only for "an app on this computer": a web address is shown exactly as it is. The time starts with one. */}
-      <p className={`col-[2/-1] text-xs text-muted-foreground [overflow-wrap:anywhere] ${timeBeside ? 'sm:hidden' : ''} ${onThisComputer(assistant.address) ? 'first-letter:uppercase' : ''}`}>
+      <p className={`col-[2/-1] text-xs text-muted-foreground [overflow-wrap:anywhere] sm:hidden ${onThisComputer(assistant.address) ? 'first-letter:uppercase' : ''}`}>
         <span className="sm:hidden">{`${assistant.address} · `}</span>
         {row.time}
       </p>
@@ -392,7 +378,6 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
           {problem}
         </p>
       ))}
-      {row.note ? <p className="col-[2/-1] text-body text-ink-secondary">{row.note}</p> : null}
     </li>
   );
 }
@@ -453,7 +438,7 @@ function ChangeDialog({ assistant, socialAccounts, onClose, onSaved }: { assista
           <DialogTitle className="[overflow-wrap:anywhere]">Change what {assistant.name} may do</DialogTitle>
           <DialogDescription>{changeLine(assistant)}</DialogDescription>
           {/* Moved here from the row, which says only when it was last used. */}
-          {assistant.signInFinished !== false ? <p className="text-xs text-muted-foreground">{connectedLine(assistant.connectedAt, Date.now(), zone)}</p> : null}
+          <p className="text-xs text-muted-foreground">{connectedLine(assistant.connectedAt, Date.now(), zone)}</p>
         </DialogHeader>
         <form
           className="flex min-w-0 flex-col gap-4"

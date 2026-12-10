@@ -128,10 +128,11 @@ export class AssistantsController {
       await undo();
       throw notConnected();
     }
-    // A new connection, or one allowed to do more, is told to the person by email: they may not be the one who made
-    // it. Not waited for: the assistant is connected whether or not the mail service answers.
-    if ((allowed.isNew || allowed.widened) && this.config.mail) {
-      const email = emails.assistantConnected(who.email, { name: client.name, address: client.address, canPost, settingsLink: `${this.config.appUrl}/settings#ai-assistants` });
+    // A connected assistant allowed to do more is told to the person by email now, since the change applies at once:
+    // they may not be the one who made it. A new one is told when its app collects its key (`markConnected`). Not
+    // waited for: the change stands whether or not the mail service answers.
+    if (allowed.widened && this.config.mail) {
+      const email = emails.assistantMayDoMore(who.email, { name: client.name, address: client.address, canPost, settingsLink: `${this.config.appUrl}/settings#ai-assistants` });
       void this.mailer.send(email).catch(() => undefined);
     }
     return { url };

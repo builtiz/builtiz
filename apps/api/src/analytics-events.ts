@@ -2,7 +2,7 @@ import { assistantKind, delayOf, durationOf, leadTimeOf, sendEvent, setPersonFro
 import { randomUUID } from 'node:crypto';
 import type { Problem } from '@builtiz/connectors';
 import { assistants, socialAccounts, type Database, type SocialNetwork } from '@builtiz/db';
-import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 
 /**
  * The app's events, sent after the change they report has committed (docs/architecture.md, "Analytics"). Each
@@ -156,7 +156,7 @@ export function reportToolCalled(db: Database, assistant: { accountId: string; n
   );
 }
 
-/** `assistant_connected` for a newly allowed assistant, once (its row), and the count on the person. */
+/** `assistant_connected` when an assistant's app collects its first key, once (its row), and the count on the person. */
 export function reportAssistantConnected(db: Database, accountId: string, assistant: { id: string; name: string; canPost: boolean }): void {
   afterCommit(() => sendEvent(db, accountId, 'assistant_connected', { assistant: assistantKind(assistant.name), can_post: assistant.canPost }, { seed: assistant.id, at: new Date() }));
   refreshAssistantsConnected(db, accountId);
@@ -184,7 +184,7 @@ function refreshAssistantsConnected(db: Database, accountId: string): void {
     const [row] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(assistants)
-      .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt)));
+      .where(and(eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), isNotNull(assistants.connectedAt)));
     return { assistants_connected: row?.count ?? 0 };
   });
 }
