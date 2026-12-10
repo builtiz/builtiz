@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+// Checks a pull request's title and description (decided 10 Dec 2026: rules that run, not prose).
+// Every pull request: a "**Scope:**" line with words after it, no claude.ai artifact or Project link (strangers
+// cannot open one, docs/public-repo.md), and no founder's name in the title or the description. A pull request that
+// changes a public page (apps/web/app/(site), apps/web/components/site, apps/web/lib/site-*) also needs a
+// "## Preview" section with a link a stranger can open or a picture, and a "## Audits" section with a line and a
+// number for UX, design and accessibility each (the site-auditor agent's counts). HTML comments are dropped first,
+// so the template's own hints never pass.
+//
+// CI passes the description in PR_BODY and the title in PR_TITLE, never in the command, and the changed files as
+// --range <base>...<head>. By hand: PR_BODY="$(cat body.md)" node scripts/check-pr-body.mjs --range origin/dev...HEAD
+import { execFileSync } from 'node:child_process';
+import { namesIn } from './check-names.mjs';
+
+const SITE_FILES = [/^apps\/web\/app\/\(site\)\//, /^apps\/web\/components\/site\//, /^apps\/web\/lib\/site-/];
+const PRIVATE_LINK = /claude\.ai\/(artifacts?|projects?)\//i;
+const LENSES = [
+  ['UX', /\bux\b/i],
+  ['design', /\bdesign\b/i],
+  ['accessibility', /\baccessibility\b|\ba11y\b/i],
+];
+
+/** True for a file that draws a public page on builtiz.com. */
+export function isSiteFile(path) {
+  return SITE_FILES.some((rule) => rule.test(path));
+}
+
+/** The lines under a "## {name}" heading, up to the next heading of level 1 or 2; null when there is none. */
+export function section(text, name) {
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => new RegExp(`^##\\s+${name}\\b`, 'i').test(line.trim()));
+  if (start === -1) return null;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^#{1,2}\s/.test(line));
+  return (end === -1 ? rest : rest.slice(0, end)).join('\n').trim();
+}
+
+/** What the description still needs, in plain words; empty when it passes. */
+export function problems({ body = '', title = '', files = [] }) {
+  const text = body.replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+  const found = [];
+
+  const scope = text.match(/^[ \t]*\*\*Scope:\*\*[ \t]*(.*)$/im);
+  if (!scope || !scope[1].trim()) {
+    found.push('A "**Scope:**" line: what this pull request covers, and what it leaves out on purpose.');
+  }
+  if (PRIVATE_LINK.test(body)) {
+    found.push('No claude.ai artifact or Project link: strangers cannot open it, and it goes public at launch. Name a decision by its date and what it says.');
+  }
+  // The whole description is read here, comments included: they go public too.
+  if (namesIn(Buffer.from(`${title}\n${body}`)).length > 0) {
+    found.push('No personal name in the title or the description: write "the founder" (docs/public-repo.md).');
+  }
+
+  const siteFiles = files.filter(isSiteFile);
+  if (siteFiles.length > 0) {
+    const where = `it changes ${siteFiles.length} public-page file${siteFiles.length === 1 ? '' : 's'}, such as ${siteFiles[0]}`;
+    const preview = section(text, 'Preview') ?? '';
+    const links = [...preview.matchAll(/https?:\/\/[^\s)<>\]"]+/g)].map((match) => match[0]);
+    const openable = links.filter((link) => !/claude\.ai\//i.test(link));
+    if (openable.length === 0 && !/!\[[^\]]*\]\(|<img\s/i.test(preview)) {
+      found.push(`A "## Preview" section with the preview link, or screenshots at 1280 and 390 px (${where}). A claude.ai link does not count: strangers cannot open it.`);
+    }
+    const audits = (section(text, 'Audits') ?? '').split('\n');
+    const missing = LENSES.filter(([, lens]) => !audits.some((line) => lens.test(line) && /\d/.test(line))).map(([name]) => name);
+    if (missing.length > 0) {
+      found.push(`A "## Audits" section with a line and a number for ${missing.join(', ')}, from the site-auditor agent, such as "- UX: 3 found, 3 fixed" (${where}).`);
+    }
+  }
+  return found;
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const at = args.indexOf('--range');
+  const range = at === -1 ? undefined : args[at + 1];
+  const files = range
+    ? execFileSync('git', ['diff', '--name-only', range], { encoding: 'utf8' }).split('\n').filter(Boolean)
+    : [];
+  const found = problems({ body: process.env.PR_BODY ?? '', title: process.env.PR_TITLE ?? '', files });
+  if (found.length === 0) {
+    console.log(`check-pr-body: the description is complete (${files.filter(isSiteFile).length} public-page files changed).`);
+    return;
+  }
+  console.error('check-pr-body: the pull request description needs:');
+  found.forEach((problem, index) => console.error(`  ${index + 1}. ${problem}`));
+  console.error('Edit the description on GitHub; this check runs again by itself.');
+  process.exit(1);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main();

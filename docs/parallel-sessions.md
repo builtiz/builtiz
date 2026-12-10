@@ -1,6 +1,6 @@
 # Working beside other sessions
 
-As of 29 Nov 2026. Several Claude sessions may work on this repo at once, each in its own worktree. On 25 and 26 Nov they collided:
+As of 10 Dec 2026. Several Claude sessions may work on this repo at once, each in its own worktree. On 25 and 26 Nov they collided:
 - two pull requests both created migration 0010;
 - sessions stopped each other's demo servers to free a port;
 - two sessions pushed to one branch;
@@ -8,7 +8,7 @@ As of 29 Nov 2026. Several Claude sessions may work on this repo at once, each i
 
 These rules keep that from happening again.
 
-- **Start from `dev` as it is now.** Fetch it and list the open pull requests (`gh pr list`) before you design or write anything.
+- **Start from `dev` as it is now.** Fetch it and list the open pull requests and the files they change before you design or write anything: the `builtiz-start` skill does both with `gh api`, since `gh pr list` fails in cloud sessions.
 - **A coordination note when two or more pull requests are open.** It names, for each:
   - the branch;
   - the session that owns it;

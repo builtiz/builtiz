@@ -1,0 +1,35 @@
+name: PR description
+
+# Runs again whenever the description or title is edited; the CI workflow does not.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+# Read-only: it reads the description and the changed files, and writes nothing.
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-description-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Outside actions are pinned to exact commits; the comment names the release.
+jobs:
+  description:
+    # Every pull request: a scope line, no private link, no founder's name. A public-page pull request: a preview
+    # and the UX, design and accessibility counts (decided 10 Dec 2026). The title and the description are passed
+    # as environment values, never written into the command.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: node --test scripts/check-pr-body.test.mjs
+      - env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-pr-body.mjs --range "$BASE_SHA...$HEAD_SHA"

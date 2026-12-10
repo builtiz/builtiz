@@ -1,3 +1,16 @@
 {
-  "advisorModel": "fable"
+  "advisorModel": "fable",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start.sh",
+            "timeout": 40
+          }
+        ]
+      }
+    ]
+  }
 }
