@@ -246,9 +246,9 @@ export function assistantPaths(day: Date = new Date(), all: readonly Assistant[]
  * in the list's order, so every page is one click from the footer (9 Dec, 7). Empty while none is shown, and a name
  * leaves with its lapsed test, as `assistantPaths` does.
  */
-export function footerAssistantLinks(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string; label: string }[] {
+export function footerAssistantLinks(day: Date = new Date(), all: readonly Assistant[] = ASSISTANTS): { href: string; label: string; id?: string }[] {
   const shown = shownAssistants(day, all);
-  return shown.length > 0 ? [{ href: ASSISTANTS_HREF, label: 'All assistants' }, ...shown.map((one) => ({ href: assistantHref(one), label: one.name }))] : [];
+  return shown.length > 0 ? [{ href: ASSISTANTS_HREF, label: 'All assistants' }, ...shown.map((one) => ({ href: assistantHref(one), label: one.name, id: one.id }))] : [];
 }
 
 export function assistantHref(assistant: Pick<Assistant, 'id'>): string {

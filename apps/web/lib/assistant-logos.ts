@@ -1,7 +1,7 @@
 /**
  * The makers' logos of the AI assistants, shown beside an assistant's name on builtiz.com only: the rows of
- * /assistants and an assistant's page (Register 10 Dec, 7, decided before asking Anthropic or OpenAI; if either asks,
- * they come out). Never in Settings: there an assistant names itself, so a logo would vouch for a name nobody checked
+ * /assistants, an assistant's page and the footer, as the networks' marks are there (Register 10 Dec, 7 and 8,
+ * decided before asking Anthropic or OpenAI; if either asks, they come out). Never in Settings: there an assistant names itself, so a logo would vouch for a name nobody checked
  * (Register 9 Dec, 17), and the app draws a globe or a laptop (`AssistantMark`).
  *
  * Each logo is drawn exactly as its maker's: neither company allows a changed colour or shape. Claude's spark and

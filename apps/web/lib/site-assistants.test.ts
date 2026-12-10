@@ -96,10 +96,10 @@ describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
   it('lists "All assistants", then each shown assistant by name in the list\'s order, and nothing once every test lapsed', () => {
     expect(footerAssistantLinks(new Date('2026-12-10T12:00:00Z'))).toEqual([
       { href: '/assistants', label: 'All assistants' },
-      { href: '/assistants/claude', label: 'Claude' },
-      { href: '/assistants/claude-code', label: 'Claude Code' },
-      { href: '/assistants/codex', label: 'Codex' },
-      { href: '/assistants/chatgpt', label: 'ChatGPT' },
+      { href: '/assistants/claude', label: 'Claude', id: 'claude' },
+      { href: '/assistants/claude-code', label: 'Claude Code', id: 'claude-code' },
+      { href: '/assistants/codex', label: 'Codex', id: 'codex' },
+      { href: '/assistants/chatgpt', label: 'ChatGPT', id: 'chatgpt' },
     ]);
     expect(footerAssistantLinks(new Date('2027-03-09T12:00:00Z'))).toEqual([]);
   });
