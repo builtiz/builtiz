@@ -1,10 +1,10 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { scheduledByAlike, scheduledByLine } from './assistants';
-import { allowRequest, ASSISTANTS_PROMISE, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords, waitingHint, waitingUntil } from './assistants';
+import { allowRequest, ASSISTANTS_PROMISE, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
-const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', signInFinished: true, lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
+const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -85,7 +85,7 @@ describe("a Settings row's words", () => {
   const LA = 'America/Los_Angeles';
   const account = (id: string, state: SocialAccount['state'] = 'connected'): SocialAccount => ({ id, network: 'bluesky', handle: `${id}.example`, name: '', avatarUrl: null, state, problem: null, connectedAt: '2026-12-01T00:00:00.000Z', signInEndsAt: null, textMax: null, onHold: 0 });
   const accounts = [account('s1'), account('s2'), account('s3'), account('gone', 'disconnected')];
-  const claude = { name: 'Claude', address: 'claude.ai', canPost: true, socialAccountIds: ['s1', 's3'], lastUsedAt: '2026-12-09T18:00:00Z', signInFinished: true, disconnectedSocialAccounts: 0 };
+  const claude = { name: 'Claude', address: 'claude.ai', canPost: true, socialAccountIds: ['s1', 's3'], lastUsedAt: '2026-12-09T18:00:00Z', disconnectedSocialAccounts: 0 };
 
   it('shows the social accounts it may post to, in the order of Social accounts, and when it was last used', () => {
     const row = rowWords({ ...claude, socialAccountIds: ['s3', 's1'] }, accounts, now, LA);
@@ -93,7 +93,6 @@ describe("a Settings row's words", () => {
     expect(row.time).toBe('Last used today');
     expect(row.reach).toEqual({ kind: 'accounts', accounts: [accounts[0], accounts[2]] });
     expect(row.problems).toEqual([]);
-    expect(row.note).toBeNull();
   });
 
   it('says "Drafts only" for one that may not post, with no social accounts and no problem', () => {
@@ -167,15 +166,11 @@ describe("a Settings row's words", () => {
     expect(unread.problems).toEqual([]);
   });
 
-  it('marks an app on this computer with a laptop, and a row waiting for its app with a turning mark and what to do', () => {
+  it('marks an app on this computer with a laptop', () => {
     expect(rowWords({ ...claude, name: 'Codex', address: ON_THIS_COMPUTER }, accounts, now, LA).mark).toBe('computer');
-    const waiting = rowWords({ ...claude, name: 'Codex', address: ON_THIS_COMPUTER, signInFinished: false, lastUsedAt: null }, accounts, now, LA);
-    expect(waiting.mark).toBe('waiting');
-    expect(waiting.time).toBe('Waiting for Codex to finish connecting…');
-    expect(waiting.note).toBe('This usually takes a few seconds. If it takes longer than 1 minute, connect Builtiz again from Codex.');
-    // An API a few minutes older than the web app sends no such field: connected, as before.
-    const { signInFinished: _, ...older } = claude;
-    expect(rowWords(older, accounts, now, LA).mark).toBe('web');
+    // An API a few minutes older than the web app may still send a row whose app has not collected its sign-in: it reads
+    // as any other row, and goes once that API is replaced.
+    expect(rowWords({ ...claude, signInFinished: false } as typeof claude, accounts, now, LA).mark).toBe('web');
   });
 });
 
@@ -272,19 +267,3 @@ describe('email notices before an assistant posts', () => {
   });
 });
 
-describe('until when Settings reads a waiting row again', () => {
-  const at = (iso: string) => Date.parse(iso);
-  it("is the newest waiting row's Allow plus its 15 minutes and one for the clock, and nothing when none waits", () => {
-    expect(waitingUntil(undefined)).toBeNull();
-    expect(waitingUntil([])).toBeNull();
-    expect(waitingUntil([{ signInFinished: true, connectedAt: '2026-12-09T19:00:00Z' }, { connectedAt: '2026-12-09T19:05:00Z' }])).toBeNull();
-    expect(
-      waitingUntil([
-        { signInFinished: false, connectedAt: '2026-12-09T19:00:00Z' },
-        { signInFinished: false, connectedAt: '2026-12-09T19:04:00Z' },
-        { signInFinished: true, connectedAt: '2026-12-09T19:09:00Z' },
-      ]),
-    ).toBe(at('2026-12-09T19:20:00Z'));
-    expect(waitingUntil([{ signInFinished: false, connectedAt: 'not a time' }])).toBeNull();
-  });
-});

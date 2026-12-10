@@ -5,12 +5,15 @@ import { Check } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
+import { choicesReader, keepChoices } from '@/lib/allow-choices';
 import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
+import { authorizeAgain } from '@/lib/proxy-rules';
 import { fetchMe } from '@/lib/sign-in-api';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
+import { tabStorage } from '@/lib/use-last-place';
 import { CardLoading, CardMessage, MainButton, SignInCard } from './sign-in/pieces';
 
-type Loaded = { request: AssistantRequest; socialAccounts: SocialAccount[] | null; email: string | null };
+type Loaded = { request: AssistantRequest; socialAccounts: SocialAccount[] | null; email: string | null; account: string | null };
 type Screen = Loaded | 'expired' | 'unreachable' | { done: string; allowed: boolean } | undefined;
 
 const signInAgain = (request: string) => window.location.replace(`/sign-in?next=${encodeURIComponent(`/assistants/allow?${request}`)}`);
@@ -31,6 +34,7 @@ export function AssistantAllowScreen() {
   const [emails, setEmails] = useState<EmailBox>({ read: null, ticked: null });
   const [waiting, setWaiting] = useState<'allow' | 'deny' | null>(null);
   const card = useRef<HTMLDivElement>(null);
+  const [readKept] = useState(choicesReader);
 
   const load = async (search: string) => {
     setScreen(undefined);
@@ -46,14 +50,25 @@ export function AssistantAllowScreen() {
       fetchMe().catch(() => null),
     ]);
     const usable = socialAccounts === null ? null : socialAccounts.filter((account) => account.state !== 'disconnected').map((account) => account.id);
-    setChoice(startingChoice(described.value.connected, usable));
+    // Back from signing in midway: what the person chose before comes back (lib/allow-choices.ts).
+    const kept = me ? readKept(tabStorage(), me.accountId, search, usable) : null;
+    setChoice(kept ? { canPost: kept.canPost, socialAccountIds: kept.socialAccountIds } : startingChoice(described.value.connected, usable));
     const read = assistantPostEmailsOf(me);
-    setEmails({ read, ticked: read });
-    setScreen({ request: described.value, socialAccounts, email: me?.user.email ?? null });
+    setEmails({ read, ticked: read !== null && kept?.emails != null ? kept.emails : read });
+    setScreen({ request: described.value, socialAccounts, email: me?.user.email ?? null, account: me?.accountId ?? null });
   };
+
+  // The assistant's sign-in link the API did not answer (the web app's proxy sends the browser here with it): Try again
+  // opens that link again, which brings a new request.
+  const [again, setAgain] = useState<string | null>(null);
 
   useEffect(() => {
     const search = window.location.search.slice(1);
+    const link = authorizeAgain(search);
+    if (link) {
+      setAgain(link);
+      return setScreen('unreachable');
+    }
     setRequest(search);
     if (!search) setScreen('expired');
     else void load(search);
@@ -88,7 +103,7 @@ export function AssistantAllowScreen() {
       'Builtiz did not answer',
       <>
         <p className="text-body text-ink-secondary">Nothing was connected. Try again in 1 minute.</p>
-        <Button variant="secondary" size="lg" className="h-10 w-full" onClick={() => request && void load(request)}>
+        <Button variant="secondary" size="lg" className="h-10 w-full" onClick={() => (again ? window.location.assign(again) : request && void load(request))}>
           Try again
         </Button>
       </>,
@@ -113,13 +128,17 @@ export function AssistantAllowScreen() {
       window.location.assign(result.value.url);
       if (appLink) {
         setScreen({ done: name, allowed: allow });
-        // Allowed, not yet connected: the app still has to collect its sign-in (Settings waits for it too).
+        // Allowed, not yet connected: the app still has to collect its sign-in (Settings lists it once it has).
         document.title = allow ? `You allowed ${name} · Builtiz` : 'Nothing was connected · Builtiz';
       }
       return;
     }
     setWaiting(null);
-    if (result.kind === 'signed_out') signInAgain(request);
+    if (result.kind === 'signed_out') {
+      // The sign-in ended while the screen was open: the choices wait in this tab for the same account to come back.
+      if (screen.account) keepChoices(tabStorage(), screen.account, request, { ...choice, emails: emails.read === null ? null : emails.ticked });
+      signInAgain(request);
+    }
     else if (result.kind === 'refused' && result.message === ASSISTANT_REQUEST_ENDED) {
       // Left open past its 10 minutes, or already answered: neither button can work here any more.
       setMessage(result.message);
