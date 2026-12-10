@@ -58,16 +58,14 @@ export const ASSISTANTS: readonly Assistant[] = [
     name: 'Claude',
     // Tested 9 Dec 2026 on claude.ai. Its Add dialog picks "No sign-in" ("Detected"), because Builtiz's free tools
     // answer without an account; "Sign in when needed" turns an account tool's 401 into the "Authorization required"
-    // card. The first "Reconnect" once showed "Couldn't connect" on claude.ai's side, and the second worked.
-    // The "Allow additional access" card on the first schedule is left out: the API fix of Register 9 Dec, 21 asks for
-    // drafts and posts at the first sign-in, and the founder's re-check confirms it.
+    // card. On 9 Dec the first "Reconnect" showed "Couldn't connect" on claude.ai's side and the second worked; on the
+    // 10 Dec re-check the first worked, so the step keeps it as an "if".
+    // Re-checked 10 Dec 2026 on claude.ai, after the API fix of Register 9 Dec, 21 (#124), with these words: one Allow
+    // scheduled, with no "Allow additional access" card and no confirm box of claude.ai's own; one Settings row and one
+    // "connected" email. So the steps leave that card out (it keeps a question, for a Drafts only choice).
     // The sign-in choice is in the first step, because Settings shows only that one unfolded; without it Claude never
-    // offers sign-in. WAITING for that re-check, which also picks the sign-in words (the coordinator says which):
-    //   A (below, run end to end on 9 Dec): keep "No sign-in" under "Sign-in method" and turn on "Sign in when
-    //      needed" in "Other options".
-    //   B: choose "OAuth" under "Sign-in method" and press "Add" through Claude's warning that Builtiz didn't ask for
-    //      sign-in. Not run past that warning, so when Claude then opens Builtiz is not known.
-    // Also for the re-check: whether the dialog has a button between pasting the address and the sign-in choice.
+    // offers sign-in. "OAuth" under "Sign-in method" was not run past claude.ai's warning that Builtiz didn't ask for
+    // sign-in, so the words name "Sign in when needed", which works end to end.
     lastTested: '2026-12-09',
     step: {
       words:

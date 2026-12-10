@@ -155,7 +155,7 @@ Not built yet from the 2 Dec template: the demo set to that network (it needs a 
 
 **Purpose:** show a person how to connect Builtiz to the assistant they already use, what it can do there and what it cannot.
 
-**Built 8 Dec 2026** for ten assistants (`app/(site)/site/assistants/[assistant]/page.tsx`): each page is drawn only while its assistant is shown, so every other address answers the site's not-found (`dynamicParams = false`). Shown since 9 Dec: Claude, Claude Code, Codex and ChatGPT, with their steps as the founder's tests showed them. Claude's sign-in step waits on his re-check after the API's sign-in fix (Register 9 Dec, 21).
+**Built 8 Dec 2026** for ten assistants (`app/(site)/site/assistants/[assistant]/page.tsx`): each page is drawn only while its assistant is shown, so every other address answers the site's not-found (`dynamicParams = false`). Shown since 9 Dec: Claude, Claude Code, Codex and ChatGPT, with their steps as the founder's tests showed them. He re-checked Claude on 10 Dec after the API's sign-in fix (Register 9 Dec, 21): one Allow schedules, so its steps name no second Allow.
 
 **Sections, in order:**
 1. Its maker's logo in a tile (`AssistantLogo`), `h1` ("Builtiz in Claude Code"), one sentence on what the person can ask for, "Last tested in {name} on {date}" and the day its maker's help page was read (the steps follow the test). The main button is the bar's.
