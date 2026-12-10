@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { CONTACT_EMAIL } from './site-claims';
 import { isBrandFile } from './site-host';
 import { networkPages } from './site-networks';
-import { homeStructuredData, jsonLd, LOGO, networkPageStructuredData, networksStructuredData } from './site-structured-data';
+import { assistantPageStructuredData, assistantsStructuredData, homeStructuredData, jsonLd, LOGO, networkPageStructuredData, networksStructuredData } from './site-structured-data';
 
 const data = homeStructuredData('https://builtiz.com');
 const graph = data['@graph'] as Record<string, unknown>[];
@@ -55,5 +55,22 @@ describe('the list of networks structured data', () => {
     expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({ url: 'https://builtiz.com/networks' });
     const crumbs = (graph.find((node) => node['@type'] === 'BreadcrumbList')!.itemListElement as { item: string }[]).map((crumb) => crumb.item);
     expect(crumbs).toEqual(['https://builtiz.com/', 'https://builtiz.com/networks']);
+  });
+});
+
+describe('the AI assistants structured data', () => {
+  const crumbsOf = (graph: Record<string, unknown>[]) => (graph.find((node) => node['@type'] === 'BreadcrumbList')!.itemListElement as { item: string }[]).map((crumb) => crumb.item);
+
+  it('names the list and where it sits: the home page, then the list', () => {
+    const graph = assistantsStructuredData('https://builtiz.com')['@graph'] as Record<string, unknown>[];
+    expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({ url: 'https://builtiz.com/assistants', name: 'Draft posts from your AI assistant' });
+    expect(crumbsOf(graph)).toEqual(['https://builtiz.com/', 'https://builtiz.com/assistants']);
+  });
+
+  it('names an assistant\'s page by its heading, under the home page and the list', () => {
+    const graph = assistantPageStructuredData('https://builtiz.com', { id: 'claude-code', name: 'Claude Code' })['@graph'] as Record<string, unknown>[];
+    expect(graph.find((node) => node['@type'] === 'WebPage')).toMatchObject({ url: 'https://builtiz.com/assistants/claude-code', name: 'Builtiz in Claude Code' });
+    expect(crumbsOf(graph)).toEqual(['https://builtiz.com/', 'https://builtiz.com/assistants', 'https://builtiz.com/assistants/claude-code']);
+    expect(jsonLd(assistantPageStructuredData('https://builtiz.com', { id: 'x', name: '</script>' }))).not.toContain('</script>');
   });
 });

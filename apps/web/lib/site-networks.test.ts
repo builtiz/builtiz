@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import captureList from './site-captures.json';
 import { HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksSentence, SITE_NETWORK_ORDER } from './site-claims';
 import { DISCORD_BOX } from './network-sign-in';
+import { shownAssistants } from './site-assistants';
 import { barLinks, checkedWords, connectTitle, NETWORK_PAGES, NETWORKS_HREF, networkPage, networkPages, networkPaths, type NetworkPage } from './site-networks';
 import { SITE_SEO } from './site-seo';
 import { SITE_PAGES } from './site-pages';
@@ -190,14 +191,31 @@ describe("the site bar's links", () => {
   ];
 
   it('leads with Networks while a network page is drawn, then the Builtiz pages, never a legal page', () => {
-    expect(barLinks(networkPages(), site)).toEqual([
+    expect(barLinks(networkPages(), site, [])).toEqual([
       { href: NETWORKS_HREF, label: 'Networks' },
       { href: '/pricing', label: 'Pricing' },
     ]);
   });
 
-  it('leaves Networks out when no network page is drawn, so no link leads to a missing page', () => {
-    expect(barLinks([], site)).toEqual([{ href: '/pricing', label: 'Pricing' }]);
+  it('puts AI assistants second while an assistant is shown: Networks, AI assistants, Pricing (Register 10 Dec, 1)', () => {
+    expect(barLinks(networkPages(), site, [{}])).toEqual([
+      { href: NETWORKS_HREF, label: 'Networks' },
+      { href: '/assistants', label: 'AI assistants' },
+      { href: '/pricing', label: 'Pricing' },
+    ]);
+    expect(barLinks([], site, [{}])).toEqual([
+      { href: '/assistants', label: 'AI assistants' },
+      { href: '/pricing', label: 'Pricing' },
+    ]);
+  });
+
+  it('shows AI assistants from the assistants tested within 90 days: on 10 Dec 2026, not on 9 Mar 2027', () => {
+    expect(barLinks(networkPages(), site, shownAssistants(new Date('2026-12-10T12:00:00Z'))).map((link) => link.label)).toEqual(['Networks', 'AI assistants', 'Pricing']);
+    expect(barLinks(networkPages(), site, shownAssistants(new Date('2027-03-09T12:00:00Z'))).map((link) => link.label)).toEqual(['Networks', 'Pricing']);
+  });
+
+  it('leaves Networks and AI assistants out when neither has a page, so no link leads to a missing page', () => {
+    expect(barLinks([], site, [])).toEqual([{ href: '/pricing', label: 'Pricing' }]);
   });
 
   it('leads with Networks today: six networks are live (9 Dec 2026)', () => {
@@ -205,7 +223,7 @@ describe("the site bar's links", () => {
   });
 
   it('never repeats Networks, even if a Builtiz page were listed at its address', () => {
-    expect(barLinks(networkPages(), [{ href: NETWORKS_HREF, label: 'Networks', group: 'builtiz' }])).toEqual([{ href: NETWORKS_HREF, label: 'Networks' }]);
+    expect(barLinks(networkPages(), [{ href: NETWORKS_HREF, label: 'Networks', group: 'builtiz' }], [])).toEqual([{ href: NETWORKS_HREF, label: 'Networks' }]);
   });
 
   it('holds no legal page from the real list', () => {
