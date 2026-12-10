@@ -4,11 +4,11 @@ As of 10 Dec 2026. Written from `study.md`; the choices wait on the founder's an
 
 ## What to build, in order
 
-Three pull requests, each with its own preview shown to the founder before merge (`docs/site-guide.md`, "Previews before code").
+Two pull requests now and a small one after the LinkedIn tests, each with its own preview shown to the founder before merge (`docs/site-guide.md`, "Previews before code").
 
 ### 1. Home section and the network-page sections (about 1 day)
 
-- **Home (Question 1, A):** one new screen after "Where Builtiz posts", before the Calendar, drawn only while `shownAssistants()` is not empty. A heading and one line, one row per shown assistant (`AssistantLogo`, name, "Last tested {date}", a link to its page), "All assistants", and the real Approvals picture the capture job already takes (`approvals-{id}.webp` of the first shown assistant). No command to copy. Home goes from 3 picture screens to 4 (the cap is 5).
+- **Home (Question 1, A):** one new screen after "Where Builtiz posts", before the Calendar, drawn only while `shownAssistants()` is not empty. A heading and one line, one row per shown assistant (`AssistantLogo`, name, "Last tested {date}", a link to its page), "All assistants", and the real Approvals picture the capture job already takes (`approvals-{id}.webp` of the first shown assistant). No address to copy until sign-ups open: at launch the Settings address and its Copy join the screen (about 1 hour). Home goes from 3 picture screens to 4 (the cap is 5).
   - Write the home section's words for Home. If they repeat `ASSISTANTS_WORDS` and the rows, the overlap check may find more than half of `/assistants` inside Home, since `/assistants` is a short page. Run the check on the pair before choosing the words.
 - **Network pages (Question 3, part A):** a section "From your AI assistant" before Questions on each network page that an assistant was tested with in the last 90 days: one line, one row per tested assistant, "All AI assistants". Today that is Bluesky's page only.
 - **Assistant pages:** one line in "What {name} needs": the networks it was tested with, each linked, and the date.
@@ -17,25 +17,26 @@ Three pull requests, each with its own preview shown to the founder before merge
 
 ### 2. Docs (Question 2, A; about 2 days)
 
-- `/docs` (a short index), and three pages:
-  - **How it works** (`/docs/assistants`): the connection, the Allow screen's two choices in its own words, what each allows, sign-in and disconnecting, and the limits Builtiz enforces.
-  - **Tools** (`/docs/assistants/tools`): the 13 tools, grouped as the Allow screen groups them, each with what it does, what the assistant sends and the choice it needs.
-  - **When something fails** (`/docs/assistants/troubleshooting`): Builtiz's own answers from `docs/ui-copy.md`, each with what to do.
+- `/docs` (a short index) and `/docs/assistants`, one page with a heading per topic and a contents list:
+  - **How it works:** the connection, the Allow screen's two choices in its own words, what each permits, sign-in and disconnecting, and the limits Builtiz enforces.
+  - **Set up:** one line per tested assistant, linking to its steps on its own page.
+  - **Tools:** the 13 tools, grouped as the Allow screen groups them, each with what it does, what the assistant sends and the choice it needs.
+  - **When something fails:** Builtiz's own answers from `docs/ui-copy.md`, each with what to do.
+  - It splits into pages (`/docs/assistants/tools` and so on) only when the command-line tool or the self-host guide joins, or when the page grows past the site's length rule.
 - **Facts come from code, never retyped:** the tools' titles and inputs from the MCP server's definitions, the limits from the API's constants. A test fails when a tool has no row. If the web app cannot import them from `apps/api`, move the definitions the two share into `packages/contracts` (a code change the docs pull request names).
 - Pages are built from data in TSX, like the other site pages, so no Markdown or MDX library is added (`docs/site-guide.md` left that choice to this pull request).
 - Each assistant's page keeps its steps and its own failures, and links to the docs. This changes the Docs template in `docs/site-guide.md`: there, docs were also to hold the connect steps.
 
-### 3. LinkedIn guides (Question 3, part B; about 2 days, after the LinkedIn tests)
+### 3. Searched questions answered on the pages that exist (Question 3, B; about 1 day with pull request 1's sections)
 
-- **The tests first, by the founder:** Claude, ChatGPT, Claude Code and Codex, each with LinkedIn, the way the 9 Dec tests ran (a draft, scheduled, then unscheduled; nothing posted). About 15 minutes each. Each test notes what was asked, what the assistant did, the draft's words, LinkedIn's version, and anything seen only on that pair. The prompt goes in the notes folder, as the 10 Dec re-check prompts did.
-- **Then one page per tested pair,** written by hand at `/assistants/{assistant}/linkedin`: the searched question answered first, the test date, the Approvals picture of that test's draft with its LinkedIn version (the capture job retakes it), what happened in the test, the one thing the test found, links to both parents' steps, and two or three questions for the pair.
-- **The gate, in code and in the site guide:** a pair page exists only when Google suggests the pair or its question, and its own test, within 90 days, found something to tell. No test, no page.
-- **Next pairs by search:** Claude and ChatGPT with X, then Claude with Discord. No Bluesky or Mastodon pair page until people search for one.
-- This rewrites the assistant x network template in `docs/site-guide.md`, which was a template filled from data, starting with Bluesky, Mastodon and Threads (decided 2 Dec).
+- **Now, from the 9 Dec Bluesky test:** Claude's and ChatGPT's pages answer "Can Claude post to social media for me?" and "Can ChatGPT post to social media for me?" in their Questions: yes, through Builtiz, with what was tested and when.
+- **The LinkedIn tests, by the founder:** Claude and ChatGPT, each with LinkedIn, the way the 9 Dec tests ran (a draft, scheduled, then unscheduled; nothing posted). Each test notes what was asked, what the assistant did, the draft's words, LinkedIn's version, and anything seen only on that pair. The prompt goes in the notes folder, as the 10 Dec re-check prompts did.
+- **Then:** LinkedIn's page gets its "From your AI assistant" section, and LinkedIn's page and the two assistant pages answer "Can Claude post to LinkedIn?" and "Can ChatGPT post to LinkedIn?", each with its test date. An answer lapses with its test, after 90 days.
+- **Pair pages wait** until volumes show a question is worth its own page (signing in to the Ahrefs connector gives them) or a test finds something only that pair shows. Then the first is a guide written by hand from its own test (Question 3, C), not the 2 Dec template. `docs/site-guide.md`'s assistant x network section says so, in place of the template filled from data.
 
 ## Against the current order of work
 
-`docs/PROGRESS.md` sets the order: billing with the pricing page, then sign-ups, then launch, with public pages run alongside. These three add about 3 days to the public-page track now (pull requests 1 and 2), and about 2 more once the LinkedIn tests are done. Billing's order does not move.
+`docs/PROGRESS.md` sets the order: billing with the pricing page, then sign-ups, then launch, with public pages run alongside. These add about 3.5 days to the public-page track: about 1.5 for the home section, the network-page sections and the searched questions, and about 2 for docs. The LinkedIn answers follow the two LinkedIn tests, within an hour of them. Billing's order does not move.
 
 ## Connected pieces each answer brings
 
@@ -43,21 +44,22 @@ The founder's 10 Dec go-ahead covers the home page, docs and assistant x network
 
 | Piece | Home A | Docs A | Pairs B |
 | --- | --- | --- | --- |
-| Home page | The new screen | | |
-| Network pages | | | The new section |
-| Assistant pages | | A link to the docs | The tested-networks line; links to their pair pages |
+| Home page | The new screen; the address to copy at launch | | |
+| Network pages | | | The "From your AI assistant" section; on LinkedIn's, the searched questions after its tests |
+| Assistant pages | | A link to the docs | The tested-networks line; the searched questions |
 | Bar | | Docs joins it (after Pricing once that ships); the phone row (another session) must fit it at 320 px | |
-| Footer, sitemap, structured data | | Docs in the footer's Builtiz group; TechArticle and BreadcrumbList | Pair pages in the sitemap; BreadcrumbList |
-| Copy rules | Words checked under Home's rules | A new key `site.docs.page` in `docs/ui-copy.md` and `pnpm check:copy`, where tool names and MCP may be said | Pair pages under `site.assistants.page` |
-| Capture job | | | The Approvals picture of each pair's LinkedIn draft |
-| `docs/site-guide.md` | Home's sections | The Docs template (steps stay on assistant pages) | The pair template and its gate |
+| Footer, sitemap, structured data | | Docs in the footer's Builtiz group and the sitemap; TechArticle and BreadcrumbList | The new questions in each page's FAQ data, if the page carries it |
+| Copy rules | Words checked under Home's rules | A new key `site.docs.page` in `docs/ui-copy.md` and `pnpm check:copy`, where tool names and MCP may be said | Under the keys the pages already have |
+| `docs/site-guide.md` | Home's sections | The Docs template (steps stay on assistant pages) | The assistant x network section: answers first, a hand-written guide only when volumes or a test call for one |
 | `apps/web/PRODUCT.md`, `README.md`, `lib/site-claims.ts` | | Say docs exist | |
-| Claude's connector directory form | | Its documentation address: `/docs/assistants` | |
+| Claude's connector directory form | | Its documentation address: `/docs/assistants` (or an assistant's own page) | |
+| A test prompt for the founder | | | Claude and ChatGPT with LinkedIn |
 | MCP server | No change | No change | No change |
 
 ## Risks
 
 - **Search evidence is thin:** autocomplete shows that people type a phrase, not how many do. The search tool's results are not Google's order. Whether rivals' pair pages bring traffic, or are indexed, was not checked.
 - **Logos on Home:** the makers' logos move onto the most-seen page. The risk was accepted on 10 Dec: they come out if either company asks.
-- **The overlap check is not built as a script yet** (`scripts/check-pages.mjs`); tests check it from data. Pair pages lean on it most.
-- **Re-tests:** every shown pair needs a test every 90 days, or it hides itself. Four LinkedIn pairs add four tests a quarter to the founder's hands.
+- **Until launch, Home's new screen leads to steps no visitor can finish** (sign-ups are off), as the assistant and network pages already do.
+- **The overlap check is not built as a script yet** (`scripts/check-pages.mjs`); tests check it from data.
+- **Re-tests:** every shown answer needs its test every 90 days, or it hides itself. The two LinkedIn answers add two tests a quarter to the founder's hands.

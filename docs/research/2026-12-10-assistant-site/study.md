@@ -13,7 +13,7 @@ On 10 Dec 2026 the founder said all four connected pieces left unbuilt in #123 c
 - [x] Study real examples, each source cited with the date read: Mobbin (integration directories and docs), rival schedulers' and developer tools' assistant and MCP pages, search suggestions for the pairs.
 - [x] Advice and review agents on model `fable`.
 - [x] Wireframes of each piece on a design canvas like the earlier site plans, two or three real options each, with the site's own parts.
-- [ ] A research note here, with sources; the wireframes published as a private artifact; one batch of at most 5 questions in the `CLAUDE.md` format.
+- [x] A research note here, with sources; the wireframes published as a private artifact; one batch of at most 5 questions in the `CLAUDE.md` format.
 - [ ] After the answers: a Register row each (and one for the 10 Dec go-ahead), the Task Board, the hand-over note for the build session.
 
 ## 1. What our records already settle
@@ -83,7 +83,7 @@ Full lists, every seed verbatim, and the failed loads are in the session notes f
 ### Autocomplete, Google and Bing (107 seeds and 95 variants)
 
 - "post to {network} from {assistant}": 31 of 32 seeds returned nothing on Google. The other variants ("{assistant} post to {network}", "schedule {network} posts with claude") were mostly empty too (63 of 95).
-- Questions Google does suggest: "can claude post to linkedin" (and "... for me"), "can claude post to x", "can claude post to discord", "can chatgpt post to linkedin"; and, with no network, "can claude post to social media", "can claude schedule social media posts", "can claude code post on social media", "can chatgpt schedule social media posts". None names Bluesky, Mastodon, Telegram, Threads or Codex.
+- Questions Google does suggest (Google only; Bing's lists were noisier): "can claude post to linkedin" (and "... for me"), "can claude post to x", "can claude post to discord", "can chatgpt post to linkedin"; and, with no network, "can claude post to social media", "can claude schedule social media posts", "can claude code post on social media", "can chatgpt schedule social media posts". None names Bluesky, Mastodon, Telegram, Threads or Codex.
 - Of 28 assistant x network pairs on Google: 7 have posting or scheduling wording (Claude, Claude Code, ChatGPT and Codex with LinkedIn; Claude and ChatGPT with X; Claude with Discord); 17 have only integration wording ("mcp", "connector", "skill", "plugin", "bot"); 11 have neither, among them all 8 Bluesky and Mastodon pairs.
 - Distinct relevant Google suggestions by network (posting or scheduling / integration): LinkedIn 13 / 42, X 2 / 38, Telegram 0 / 45, Discord 1 / 38, Threads 0 / 7, Bluesky 0 / 2, Mastodon 0 / 2, "social media" with no network 25 / 25. Bing agrees on LinkedIn (7 / 39) and shows nothing for the Bluesky and Mastodon pairs.
 
@@ -118,7 +118,7 @@ How overlap was measured there: sentences of four words or more, page chrome inc
 | [Publer](https://publer.com) | Nothing found in the page text | | Claude, ChatGPT, plus one MCP page | Help centre, not read | Not read | None |
 | [Metricool](https://metricool.com) | None; a bar group and the footer | | Claude, ChatGPT | Not read | Names and one line | 6 blog guides |
 
-- **Home:** 4 of 8 give assistants a block in the page body (Buffer, Typefully's card, Postiz, OpenTweet); 3 mention them only small (Post Bridge, Hypefury, Metricool); Publer shows nothing found. Where the asking moment is shown, it is drawn: a chat built in HTML (Buffer, OpenTweet) or a designed picture of one (Postiz). No real capture of an assistant was found. Buffer's block links to both its MCP page and its docs.
+- **Home:** 4 of 8 give assistants a block in the page body: Buffer one section, Typefully one card in a grid (no link found, not checked visually), and Postiz and OpenTweet, both built around agents, their headline. 3 mention them only small (Post Bridge, Hypefury, Metricool); on Publer's, nothing was found. Where the asking moment is shown, it is drawn: a chat built in HTML (Buffer, OpenTweet) or a designed picture of one (Postiz). No real capture of an assistant was found, though six of Postiz's seven pictures were not opened. Buffer's block links to both its MCP page and its docs.
 - **Docs (5 read: Buffer, Typefully, Postiz, OpenTweet, Post Bridge):** setup per client 5 of 5 (Buffer alone gives each client its own docs page; the others use a heading per client on one page); a tool list with inputs 3 (Buffer, Postiz, Post Bridge); limits 1 (Buffer); a troubleshooting section 2 (Typefully, OpenTweet; Post Bridge puts its 6 cases on each assistant's guide); scopes named 1 (Postiz: `mcp:read`, `mcp:write`, not explained); what each permission allows 0; a changelog or "last updated" on the MCP docs 0. Docs sit on a subdomain at Buffer, Postiz and Typefully, on the same domain at OpenTweet and Post Bridge.
 - **Pair pages, three kinds:**
   - A grid: Postiz, 225 pages (9 agents x 25 networks, with gaps: `/codex/bluesky` is a 404). Two pairs share 38% to 44% of sentences (46% to 60% with the names swapped). A pair page shares 9% with its agent's page and 2% with its network's page. What only the pair holds: the network's settings and limits, written as prompts and commands for that agent.
@@ -140,7 +140,7 @@ Zapier (`/apps/{a}/integrations/{b}`), n8n (`/integrations/{a}/and/{b}`), Compos
 
 ## 6. A pair page written from the 2 Dec template
 
-"Post to Bluesky from Claude Code", written line by line as the 2 Dec kit lays a pair page out (title, the Approvals picture, a link to each parent's steps, the network's limits, prompts and questions for the pair), with each line marked by where its fact already lives (the canvas, "Pairs C", shows it):
+"Post to Bluesky from Claude Code", written line by line as the 2 Dec kit lays a pair page out (title, the Approvals picture, a link to each parent's steps, the network's limits, prompts and questions for the pair), with each line marked by where its fact already lives. This is our own mock-up, not a measurement; the canvas ("Pairs D") shows it line by line:
 
 | Where the line's fact already is | Lines |
 | --- | --- |
@@ -149,4 +149,4 @@ Zapier (`/apps/{a}/integrations/{b}`), n8n (`/integrations/{a}/and/{b}`), Compos
 | Every Bluesky pair page | 2 |
 | Only this pair: its title and its test date | 2 |
 
-Of 18 lines, 2 belong to the pair. The four 9 Dec tests ran the same way on one Bluesky account (a draft scheduled, then unscheduled, nothing posted), so no test found a step, limit or failure that only one pair shows. A pair page written this way leans on its parents' facts; one written by hand from a test of its own (OpenTweet's how-tos) has a worked session and a gotcha that no other page carries.
+Of 18 lines, 2 belong to the pair. The four 9 Dec tests ran the same way on one Bluesky account (a draft scheduled, then unscheduled, nothing posted), so no test found a step, limit or failure that only one pair shows. A pair page written this way leans on its parents' facts. Postiz's template pages share only 9% with their agent page and 2% with their network page, because each carries that network's settings and limits written as commands for that agent; Builtiz's network pages already hold each network's limits. A page written by hand from a test of its own (two of OpenTweet's how-tos share 12%) has a worked session and a gotcha that no other page carries.
