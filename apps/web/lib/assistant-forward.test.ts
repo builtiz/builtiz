@@ -86,6 +86,19 @@ describe('a tool call Builtiz did not answer', () => {
   });
 });
 
+describe('a refusal Builtiz answered in words', () => {
+  it('is passed on as it came, status, words and wait, never turned into "may or may not have worked" (security review, 9 Dec)', async () => {
+    const refusal = JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: "Builtiz couldn't finish connecting this AI assistant. Nothing was changed. Try again in 1 minute." }, id: null });
+    await standIn((_request, response) => {
+      response.writeHead(503, { 'content-type': 'application/json', 'retry-after': '60' }).end(refusal);
+    });
+    const answer = await forwardAssistantCall(mcpRequest(initialize));
+    expect(answer?.status).toBe(503);
+    expect(answer?.headers.get('retry-after')).toBe('60');
+    expect(await answer!.text()).toBe(refusal);
+  });
+});
+
 describe("the sign-in's token call", () => {
   it('may run as long as the forwarder waits for it: the host would otherwise cut it first', () => {
     expect(maxDuration * 1000).toBeGreaterThan(SIGN_IN_WAIT_MS);
