@@ -235,3 +235,11 @@ describe("the site bar's links", () => {
     for (const link of barLinks()) expect(existsSync(join(web, 'app/(site)/site', link.href, 'page.tsx')), link.href).toBe(true);
   });
 });
+
+describe("a network page's free tool", () => {
+  it('links only a tool page the site lists, and Mastodon links its limit lookup', () => {
+    const tools = new Set(SITE_PAGES.filter((page) => page.group === 'tools').map((page) => page.href));
+    for (const page of networkPages()) if (page.tool) expect(tools.has(page.tool.href), page.slug).toBe(true);
+    expect(networkPage('mastodon')?.tool?.href).toBe('/tools/mastodon-character-limit');
+  });
+});

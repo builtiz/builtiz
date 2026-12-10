@@ -8,7 +8,7 @@ import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
 
 /**
  * The foot of every public page: one white card with a column per group, each under its own heading. A column
- * shows only links to pages that exist; Networks and Legal are not drawn while they have none. Builtiz always holds
+ * shows only links to pages that exist; Networks, Free tools and Legal are not drawn while they have none. Builtiz always holds
  * Sign in. Networks lists the list of networks, then each network page, in the site's order (lib/site-networks.ts);
  * AI assistants, the same for each shown assistant (Register 10 Dec, 6). Each network's and assistant's link starts
  * with its mark, 16 px (10 Dec, 8); "All networks" and "All assistants" have none and sit flush with the heading.
@@ -16,6 +16,7 @@ import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
 export function SiteFooter({ signInHref }: { signInHref: string }) {
   const builtiz = SITE_PAGES.filter((page) => page.group === 'builtiz');
   const legal = SITE_PAGES.filter((page) => page.group === 'legal');
+  const tools = SITE_PAGES.filter((page) => page.group === 'tools');
   const networks = networkPages();
   // Only once an assistant is shown: until then /assistants answers not-found (lib/site-assistants.ts).
   const assistants = footerAssistantLinks();
@@ -64,6 +65,17 @@ export function SiteFooter({ signInHref }: { signInHref: string }) {
                   <Link href={link.href} className={linkClass}>
                     {link.id ? <AssistantLogo id={link.id} size="footer" /> : null}
                     {link.label}
+                  </Link>
+                </li>
+              ))}
+            </FooterColumn>
+          ) : null}
+          {tools.length > 0 ? (
+            <FooterColumn title="Free tools">
+              {tools.map((page) => (
+                <li key={page.href}>
+                  <Link href={page.href} className={linkClass}>
+                    {page.label}
                   </Link>
                 </li>
               ))}

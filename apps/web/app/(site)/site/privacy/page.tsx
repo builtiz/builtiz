@@ -171,6 +171,11 @@ export default function PrivacyPage() {
             pages send PostHog nothing.
           </P>
 
+          <H3>The free tools</H3>
+          <P>
+            {`The Mastodon lookup at builtiz.com asks the Mastodon server you type for its limit. Builtiz saves nothing you type there, and a post you check is counted in your browser and never sent. For 10 minutes it remembers each Mastodon server's limit, so many lookups of one server don't each ask it. To limit lookups, Builtiz counts them by IP address in its memory, and never saves the address.`}
+          </P>
+
           <H3>How you use the app</H3>
           <P>
             Builtiz can count what you do in the app with PostHog, in the European Union. Until Builtiz starts counting, it sends PostHog nothing
