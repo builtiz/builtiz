@@ -89,6 +89,11 @@ export const SITE_SEO = {
     title: 'X scheduler for builders',
     description: `Schedule X posts with Builtiz. It counts a post the way X does, each link as 23 characters. Connect on X's own page in ${connectSteps('x')}.`,
   },
+  // The free tools (lib/site-tools.ts): the job, then "free" (docs/site-guide.md, "Free tool").
+  '/tools/mastodon-character-limit': {
+    title: 'Mastodon character limit by server, free',
+    description: "Look up any Mastodon server's character limit, read from the server itself, and check that your post fits. Free, with no account.",
+  },
   '/networks/telegram': {
     title: 'Telegram scheduler for builders',
     description: `Schedule Telegram posts with Builtiz. It counts each emoji as 2, so a post fits. Connect in ${connectSteps('telegram')}.`,

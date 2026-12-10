@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 8 Dec 2026 (the network and assistant pages). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 9 Dec 2026 (the network and assistant pages, and the Mastodon limit tool). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -49,7 +49,7 @@ Built today: the home page, `/networks`, the network pages and the four legal pa
 | AI assistants | `/assistants` | Built hidden (8 Dec): not linked or listed, and answers not-found, until an assistant's steps are tested on the real assistant |
 | AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | Built hidden 8 Dec 2026: ten assistants, none tested yet |
 | Assistant x network | `/assistants/{assistant}/{network}` | To build, tested pairs only |
-| Free tool | `/tools/{tool}`: `/tools/post-preview`, `/tools/mastodon-character-limit` | To build |
+| Free tool | `/tools/{tool}`: `/tools/mastodon-character-limit`, then `/tools/post-preview` | Mastodon limit built 9 Dec; post preview to build |
 | Comparison | `/compare/{product}` (`/compare/typefully`) | Later, hand-written |
 | Pricing | `/pricing` | With billing |
 | Docs | `/docs`, `/docs/{page}` | With the assistant connection and the self-host guide |
@@ -62,7 +62,7 @@ Addresses are lowercase, words joined by hyphens, with the registry's id for a n
 
 - **Today** (`SiteBar`, `docs/design-system.md`): the mark, "Networks" and the site's other pages that exist (`barLinks`, `lib/site-networks.ts`, from 768 px), a quiet "Sign in", and "Email me at launch". No menu at any width. "Networks" took the place of How it works on 9 Dec 2026.
 - **With the new pages,** the bar and the footer change shape. The options are wireframed (Menu and footer A, B, C) and the founder picks one before any code. Until then the bar holds Networks and no other new page (9 Dec); every other new page is reached from the footer and the home page.
-- **The footer lists every page that exists,** from data, never typed by hand: Builtiz (Pricing, Changelog, Docs, Sign in), Networks (each live network's page), AI assistants (only "All assistants", to `/assistants`, while an assistant is shown; each page is reached from that list), Free tools, Legal, Contact. A group with no page is not drawn. `SITE_PAGES` (`lib/site-pages.ts`) keeps its two groups and imports nothing; `SiteFooter` adds the Networks group ("All networks" to `/networks` first, then each page from `networkPages()`), the AI assistants group from `assistantPaths()`, and the Free tools group from `SITE_TOOLS` (`lib/site-tools.ts`, to build).
+- **The footer lists every page that exists,** from data, never typed by hand: Builtiz (Pricing, Changelog, Docs, Sign in), Networks (each live network's page), AI assistants (only "All assistants", to `/assistants`, while an assistant is shown; each page is reached from that list), Free tools, Legal, Contact. A group with no page is not drawn. `SITE_PAGES` (`lib/site-pages.ts`) keeps its three groups (Builtiz, Free tools, Legal) and imports nothing; `SiteFooter` adds the Networks group ("All networks" to `/networks` first, then each page from `networkPages()`) and the AI assistants group from `assistantPaths()`. The bar links Free tools once there are 3 (decided 9 Dec).
 - **Order of networks on the site:** Bluesky, Mastodon, LinkedIn, Threads, then X (decided 2 Dec: X now markets its own "post once, everywhere"). The registry's order (`NETWORKS`: bluesky, linkedin, x, mastodon, threads) is for code. The site reads `SITE_NETWORK_ORDER` in `lib/site-claims.ts` (built with the network pages, which read it, as the footer does), typed over every network, filtered by `HOSTED_NETWORKS`; Threads shows only once it is `live`. `liveNetworks()`, `liveNetworkNames()` and the demo's cards (`demoNetworks` in `lib/site-demo.ts`) switched to it with the home page's network rows (8 Dec), so the headline, the demo and the cards agree; `site-claims.test.ts` and `site-demo.test.ts` pin the site's order.
 
 ## Search fields, the same for every page
@@ -198,9 +198,9 @@ Picture (8 Dec): Builtiz's own Approvals with a sample draft marked "From {assis
 2. The result, shown at once on the page, with a worked example filled in before anyone types.
 3. How it works and where its numbers come from (each network's own rules; for Mastodon, the server's own answer).
 4. Questions (open, in the HTML).
-5. One line on Builtiz, with the main button, and links to the network pages it touches.
+5. One line on Builtiz, with links to the network pages it touches and to the launch form. The tool's own button is the page's main one; past it, the bar's button is (one orange button in view).
 
-**Data:** the registry and `lib/site-demo.ts` for the preview; for the Mastodon lookup, the server's instance information read by the API at `/api/tools/mastodon-limit` (rate-limited, only `https` addresses on public hosts, a timeout; the same address rules as connecting a Mastodon account). That address goes into `siteApiPaths` (`lib/site-host.ts`) and `lib/proxy-rules.ts`, with tests, or the site host answers not-found. `SITE_TOOLS` (`lib/site-tools.ts`, to build) lists the tools for the footer and the sitemap.
+**Data:** the registry and `lib/site-demo.ts` for the preview; for the Mastodon lookup, the server's instance information read by the API at `POST /api/tools/mastodon-limit` (20 lookups a minute from one address, 10 servers read at once, a 10-minute memory, only `https` addresses on public hosts, 5 seconds a server in all, only answers shaped like Mastodon's; the same reader as the assistants' `find_mastodon_limit`). What a visitor types goes in the body and is never saved. That address goes into `siteApiPaths` (`lib/site-host.ts`) and `lib/proxy-rules.ts`, with tests, or the site host answers not-found. The list beside the lookup (8 servers, `LISTED_SERVERS` in `apps/api/src/mastodon-limits.ts`) is the table `mastodon_server_limits`: the page reads it from `GET /api/tools/mastodon-limits` when it is drawn (every 10 minutes), and that call starts a refresh at most once a minute, which reads each server about once a day. Only a copy with public pages (`SITE_HOST`) asks, so a self-hosted API never reads these servers. A tool is a `tools` line in `SITE_PAGES`, so the footer and the sitemap list it; its words and rules are in `lib/site-tools.ts`.
 
 **Components:** `Demo`, `PreviewCard`, a field and result card from the shared pieces.
 

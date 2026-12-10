@@ -64,6 +64,8 @@ const TABLES: Record<string, string | null> = {
   job_runs: null,
   server_apps: null,
   held_networks: null,
+  // The free tool's list: a Mastodon server's limit and when it was read, never who asked.
+  mastodon_server_limits: null,
   // Each webhook the payment provider sent: kept, its account emptied (`on delete set null`), with no payload or
   // person data, so the record of what was received stands. The test below checks the account is gone from it.
   billing_events: null,

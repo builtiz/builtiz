@@ -15,6 +15,7 @@
 import { RULES, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS, NETWORK_LINES, SITE_NETWORK_ORDER, SITE_PAGES } from './site-claims';
 import captureList from './site-captures.json';
+import { MASTODON_TOOL_HREF } from './site-tools';
 
 export interface NetworkPage {
   /** The page's address under /networks: the registry's id. */
@@ -29,6 +30,8 @@ export interface NetworkPage {
   captureNote?: string;
   /** What a post may hold there and how Builtiz counts it, with the registry's numbers. */
   limits: string[];
+  /** A free tool for this network, linked under what a post holds (lib/site-tools.ts). */
+  tool?: { href: string; label: string };
   /** What Builtiz may do with the account, and what it keeps. */
   access: string[];
   /** What Builtiz does not do on this network. */
@@ -126,6 +129,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Builtiz counts a post the way Mastodon does. Every link counts as 23 characters, and a mention like @name@mastodon.social counts only as @name.',
       'Mastodon makes the link preview itself, after the post is posted.',
     ],
+    tool: { href: MASTODON_TOOL_HREF, label: "Look up any Mastodon server's limit" },
     access: [
       mastodon.beforeLeaving ?? '',
       'Builtiz reads your Mastodon address, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted.',

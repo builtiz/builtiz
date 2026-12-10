@@ -116,7 +116,11 @@ describe('hostPlan on the site host', () => {
 
   it('passes on no call to the API but the site\'s own: the others get the site not-found', () => {
     expect(plan('builtiz.com', '/api/early-access')).toEqual({ kind: 'next', noindex: false });
-    expect(siteApiPaths(true)).toEqual(['/api/early-access']);
+    expect(siteApiPaths(true)).toEqual(['/api/early-access', '/api/tools/mastodon-limit']);
+    expect(plan('builtiz.com', '/api/tools/mastodon-limit')).toEqual({ kind: 'next', noindex: false });
+    for (const path of ['/api/tools/mastodon-limit/', '/api/tools/mastodon-limits', '/api/tools', '/api/tools/x']) {
+      expect(plan('builtiz.com', path)).toEqual({ kind: 'rewrite', path: `/site${path}`, search: '' });
+    }
     for (const path of ['/api/early-access/', '/api/early-access/x', '/API/early-access', '/api/%65arly-access', '/api/early-access%2F']) {
       expect(plan('builtiz.com', path)).toEqual({ kind: 'rewrite', path: `/site${path}`, search: '' });
     }
@@ -125,7 +129,8 @@ describe('hostPlan on the site host', () => {
   });
 
   it('passes on no call to the API while the email list is closed (no privacy page)', () => {
-    expect(siteApiPaths(false)).toEqual([]);
+    // The Mastodon lookup saves nothing, so it stays.
+    expect(siteApiPaths(false)).toEqual(['/api/tools/mastodon-limit']);
     expect(plan('builtiz.com', '/api/early-access', '', SITE, false)).toEqual({ kind: 'rewrite', path: '/site/api/early-access', search: '' });
     // The privacy page exists (26 Nov 2026), so by default the site passes on its one call.
     expect(hostPlan({ ...SITE, host: 'builtiz.com', pathname: '/api/early-access', search: '' })).toEqual({ kind: 'next', noindex: false });

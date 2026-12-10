@@ -6,12 +6,13 @@ import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
 
 /**
  * The foot of every public page: one white card with a column per group, each under its own heading. A column
- * shows only links to pages that exist; Networks and Legal are not drawn while they have none. Builtiz always holds
+ * shows only links to pages that exist; Networks, Free tools and Legal are not drawn while they have none. Builtiz always holds
  * Sign in. Networks lists the list of networks, then each network page, in the site's order (lib/site-networks.ts).
  */
 export function SiteFooter({ signInHref }: { signInHref: string }) {
   const builtiz = SITE_PAGES.filter((page) => page.group === 'builtiz');
   const legal = SITE_PAGES.filter((page) => page.group === 'legal');
+  const tools = SITE_PAGES.filter((page) => page.group === 'tools');
   const networks = networkPages();
   // Only once an assistant is shown: until then /assistants answers not-found (lib/site-assistants.ts).
   const assistants = assistantPaths().length > 0;
@@ -59,6 +60,17 @@ export function SiteFooter({ signInHref }: { signInHref: string }) {
                   All assistants
                 </Link>
               </li>
+            </FooterColumn>
+          ) : null}
+          {tools.length > 0 ? (
+            <FooterColumn title="Free tools">
+              {tools.map((page) => (
+                <li key={page.href}>
+                  <Link href={page.href} className={linkClass}>
+                    {page.label}
+                  </Link>
+                </li>
+              ))}
             </FooterColumn>
           ) : null}
           {legal.length > 0 ? (

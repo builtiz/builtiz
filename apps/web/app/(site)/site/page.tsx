@@ -8,7 +8,7 @@ import { NetworkIcon } from '@/components/network-mark';
 import { StateBadge } from '@/components/post-state';
 import { Demo } from '@/components/site/demo';
 import { EARLY_ACCESS_ID, EarlyAccessForm } from '@/components/site/early-access-form';
-import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, soonAnswer } from '@/lib/site-claims';
+import { emailListOpen, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, SITE_PAGES, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -50,6 +50,7 @@ export default function SiteHome() {
   const emailList = emailListOpen();
   const live = liveNetworkNames();
   const pages = networkPages();
+  const tools = SITE_PAGES.filter((page) => page.group === 'tools');
   const soon = soonAnswer(
     demoNetworks()
       .filter((one) => one.soon)
@@ -87,6 +88,15 @@ export default function SiteHome() {
                   All networks
                 </Link>
               </p>
+              {/* The free tools, beside the networks they are for (decided 9 Dec 2026), until the bar links them at 3. */}
+              {tools.map((tool) => (
+                <p key={tool.href} className="mt-1 text-lead text-ink-secondary">
+                  {'Free tool: '}
+                  <Link href={tool.href} className="inline-flex min-h-11 items-center font-semibold text-foreground underline underline-offset-4">
+                    {tool.label}
+                  </Link>
+                </p>
+              ))}
             </div>
             {/* One plain row per network, each to its own page (picked 7 Dec 2026): no line here, it is on the page. */}
             <ul className="flex flex-col divide-y divide-input-edge/30 border-y border-input-edge/30">

@@ -12,6 +12,7 @@ import { countApprovals, WAITING_MAX } from './approvals.js';
 import { REPEAT_MINUTES, requestHash, scheduleForAssistant, unscheduleForAssistant, type PostingDeps, type ToolAnswer } from './assistant-posting.js';
 import type { LiveAssistant } from './assistants.js';
 import { refuseDraftWords } from './draft-input.js';
+import { mastodonHost, readMastodonLimit } from './mastodon-limits.js';
 import { chooseSocialAccountsIn, countDrafts, decodeCursor as decodeDraftCursor, insertDraft, listDrafts, readDraft, saveDraftIn } from './drafts.js';
 import { refusalSentence } from './networks/schedule-checks.js';
 import { decodeCursor as decodePostCursor, listPosts, readPost, refuseTime } from './posts.js';
@@ -127,7 +128,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Preview a post on every network',
       description:
-        'Counts a post the way Bluesky, LinkedIn, Mastodon, X, Threads and Telegram count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. It needs no sign-in and saves nothing.',
+        'Counts a post the way Bluesky, LinkedIn, Mastodon, X, Threads, Telegram and Discord count it. For each network it says whether the post fits, how many characters it uses, and where the network cuts it. It needs no sign-in and saves nothing.',
       inputSchema: z.object({
         text: z.string().max(100_000).describe('The words of the post.'),
         mastodonLimit: z.number().int().min(1).max(100_000).optional().describe('The limit of one Mastodon address, from find_mastodon_limit. Mastodon\'s usual limit is 500.'),
@@ -163,10 +164,13 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     async ({ address: typed }) => {
       const host = mastodonHost(typed);
       if (!host) return refuse('Builtiz couldn\'t read that Mastodon address. Nothing was saved. Send an address like `@name@mastodon.social`, or only its end, like `mastodon.social`.');
-      const limit = await readMastodonLimit(deps, host, deps.caller ?? '');
-      if (limit === 'busy') return refuse('Builtiz is reading many Mastodon addresses right now. Nothing was saved. Try again in 1 minute.');
-      if (limit === undefined) return refuse(`Builtiz couldn't read the limit of ${host}. Nothing was saved. Check the address, or try again in 1 minute.`);
-      return answer(`On ${host}, a post can have ${limit.toLocaleString('en-US')} characters. Nothing was saved.`, { address: host, limit });
+      const found = await readMastodonLimit(deps, host, deps.caller ?? '');
+      if (found === 'busy') return refuse('Builtiz is reading many Mastodon addresses right now. Nothing was saved. Try again in 1 minute.');
+      if (found === undefined) return refuse(`Builtiz couldn't read the limit of ${host}. Nothing was saved. Check the address, or try again in 1 minute.`);
+      const limit = found.maxCharacters;
+      // An older server that does not say its limit has Mastodon's own: said so, never passed off as the server's word.
+      const said = found.stated ? '' : ` ${host} does not say its limit, so this is Mastodon's own.`;
+      return answer(`On ${host}, a post can have ${limit.toLocaleString('en-US')} characters.${said} Nothing was saved.`, { address: host, limit });
     },
   );
 
@@ -581,81 +585,4 @@ function list(names: string[]): string {
 
 function count(n: number, one: string, many: string): string {
   return n === 1 ? `1 ${one}` : `${n.toLocaleString('en-US')} ${many}`;
-}
-
-const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
-
-/** The server in what a person typed: a host, a link to it, or an address on it (`@name@host`). */
-export function mastodonHost(typed: string): string | undefined {
-  let value = typed.trim().toLowerCase();
-  const address = /^@?[a-z0-9_.-]+@([^@/\s]+)$/.exec(value);
-  if (address) value = address[1]!;
-  value = value.replace(/^https?:\/\//, '').replace(/[/?#].*$/, '');
-  return HOST.test(value) ? value : undefined;
-}
-
-/** How long a server's answer (or its silence) is kept, so the tool cannot be used to make Builtiz call one host over and over. */
-const LIMIT_KEPT_MS = 10 * 60_000;
-/** The most lookups in flight at once, for everyone: each may hold a connection for up to 10 seconds. */
-const LOOKUPS_AT_ONCE = 10;
-const limitsRead = new Map<string, { limit: number | undefined; until: number }>();
-let lookups = 0;
-
-/** How long a server that did not answer is kept as not answering: as long as the answer tells the person to wait. */
-const MISS_KEPT_MS = 60_000;
-/** The most lookups one caller may have in flight, so one caller cannot keep the tool busy for everyone. */
-const LOOKUPS_PER_CALLER = 2;
-const inFlight = new Map<string, Promise<number | undefined>>();
-const callerLookups = new Map<string, number>();
-
-/**
- * A server's limit, kept for 10 minutes (a server that did not answer for 1 minute), or 'busy' when too many lookups
- * are in flight, for everyone or for this caller. Two calls for one host share one lookup.
- * `/api/v2/instance` (Mastodon 4), else `/api/v1/instance` (older servers and some forks).
- */
-export async function readMastodonLimit(deps: Pick<ToolDeps, 'http'>, host: string, caller = '', now = Date.now()): Promise<number | undefined | 'busy'> {
-  const kept = limitsRead.get(host);
-  if (kept && kept.until > now) return kept.limit;
-  const sharing = inFlight.get(host);
-  if (sharing) return sharing;
-  const mine = callerLookups.get(caller) ?? 0;
-  if (lookups >= LOOKUPS_AT_ONCE || mine >= LOOKUPS_PER_CALLER) return 'busy';
-  lookups += 1;
-  callerLookups.set(caller, mine + 1);
-  const lookup = lookUpLimit(deps, host);
-  inFlight.set(host, lookup);
-  try {
-    const limit = await lookup;
-    if (limitsRead.size >= 5_000) limitsRead.clear();
-    limitsRead.set(host, { limit, until: now + (limit === undefined ? MISS_KEPT_MS : LIMIT_KEPT_MS) });
-    return limit;
-  } finally {
-    lookups -= 1;
-    inFlight.delete(host);
-    const left = (callerLookups.get(caller) ?? 1) - 1;
-    if (left <= 0) callerLookups.delete(caller);
-    else callerLookups.set(caller, left);
-  }
-}
-
-async function lookUpLimit(deps: Pick<ToolDeps, 'http'>, host: string): Promise<number | undefined> {
-  for (const path of ['/api/v2/instance', '/api/v1/instance']) {
-    try {
-      const reply = await deps.http.request({ method: 'GET', url: `https://${host}${path}`, headers: { accept: 'application/json' }, timeoutMs: 5_000, maxBytes: 300_000 });
-      if (reply.status !== 200) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(reply.body.toString('utf8'));
-      } catch {
-        continue;
-      }
-      const body = parsed as { configuration?: { statuses?: { max_characters?: unknown } }; max_toot_chars?: unknown } | undefined;
-      const max = body?.configuration?.statuses?.max_characters ?? body?.max_toot_chars;
-      if (typeof max === 'number' && Number.isInteger(max) && max > 0 && max <= 100_000) return max;
-      if (path === '/api/v1/instance' && body && typeof body === 'object') return RULES.mastodon.text.max;
-    } catch {
-      // Not reachable, or not a Mastodon server: try the older address, then give up.
-    }
-  }
-  return undefined;
 }
