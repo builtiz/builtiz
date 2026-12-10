@@ -57,7 +57,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       // Tested 9 Dec 2026: the first "Reconnect" showed "Couldn't connect" on claude.ai's side; the second worked.
       { q: 'Claude says "Couldn\'t connect". What now?', a: 'Return to the chat and press "Reconnect" again. In our test, the second press opened Builtiz.' },
       // Tested 9 Dec 2026: a tool that needs more than the person allowed gets claude.ai's in-chat card, and a second
-      // Allow fixes it. Since the API fix of Register 9 Dec, 21 it shows only when the person allowed less at sign-in.
+      // Allow fixes it. The API fix of Register 9 Dec, 21 should end it at the first schedule; when it can still show
+      // (after the person allowed less, or more in Settings) waits for the founder's re-check.
       { q: 'Claude says "Allow additional access to continue". What now?', a: 'Press "Reconnect" in that message. In Builtiz, choose what Claude may do and press Allow. Then ask Claude to try again.' },
     ],
   },
