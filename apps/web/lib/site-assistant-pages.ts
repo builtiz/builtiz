@@ -73,7 +73,8 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       'Schedule the draft about the PDF export for tomorrow morning.',
       'Write a short post about the bug I fixed today, and keep it under 300 characters.',
     ],
-    disconnect: 'In Claude Code, type /mcp, choose builtiz, and press "Clear authentication". To remove it too, run claude mcp remove builtiz.',
+    // Both commands ran in the 9 Dec 2026 test; the "Clear authentication" label of its page was not seen there.
+    disconnect: 'In your terminal, run claude mcp logout builtiz to sign Claude Code out of Builtiz. To remove it too, run claude mcp remove builtiz.',
     faq: [
       { q: 'Does Claude Code read my code to write the post?', a: 'Claude Code reads what it already reads in your project. Builtiz gets only the draft it writes, never your code.' },
       { q: 'Can it schedule without me?', a: 'Builtiz tells it to show you the post and wait for your yes in the terminal. Claude Code also asks before it uses a tool, unless you allowed it. You can unschedule the post in Builtiz.' },
