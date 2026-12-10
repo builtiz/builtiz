@@ -4,7 +4,7 @@ Builtiz helps solo builders market what they ship: a post is written once, shape
 
 ## Every session
 
-1. **Start:** run the `builtiz-start` skill. It fetches `dev`, lists the open pull requests through `gh api` (`gh pr list` fails in cloud sessions), and reads "Now" and "Next" in `docs/PROGRESS.md` and the Register's newest rows. Then read the sections of `docs/architecture.md` for the area you touch (its contents list says where).
+1. **Start:** run the `builtiz-start` skill. It fetches `dev`, lists the open pull requests through `gh api`, and reads "Now" and "Next" in `docs/PROGRESS.md` and the Register's newest rows. Then read the sections of `docs/architecture.md` for the area you touch (its contents list says where).
 2. **Decisions:** the Decision Register is the authority and wins every conflict: https://claude.ai/artifact/USS5XXCi3AwN7accdjqx7Y. Entry point: the Hub, https://claude.ai/artifact/CzyFwywqDkeT2n8EiXmeJQ. If you cannot open them, work from `docs/PROGRESS.md` and ask the founder for any decision it does not record.
 3. **End:** update `docs/PROGRESS.md` with what changed and what comes next. When code changes something `docs/architecture.md` states, fix it in the same commit.
 4. **One session per phase:** a slice runs as four sessions (research, build, reviews, wrap-up), each handed over through a note. How, in `docs/slice-recipe.md`.
@@ -77,7 +77,7 @@ This repo goes public at launch with its full history. The full rules are in `do
 - **The founder's hands:** passwords, cards, sign-ups, legal attestations and permission grants. Everything else is yours.
 - **Public posts** each wait for the founder's approval of that post.
 - **Decisions and questions for the founder** are asked once, in one numbered batch of up to five after the day's research, each recorded as its own Register row before anything is built on it. Each gives: the question and why it needs him; what the research found, with sources; every real option with pros, cons and cost; one recommendation with the reason and what would change it; a confidence percentage. Ask once.
-- **Fable advises and reviews:** the advisor is Fable in every session here, parallel ones included (`advisorModel` in `.claude/settings.json`; do not change it). Every advice, audit and review agent is started with model `fable`; the `advisor`, `reviewer` and `site-auditor` agents in `.claude/agents/` are set to it.
+- **Fable advises and reviews:** the advisor is Fable in every session here, parallel ones included (`advisorModel` in `.claude/settings.json`; do not change it). Every advice, audit and review agent is started with model `fable`; the `plan-reviewer`, `code-reviewer` and `site-auditor` agents in `.claude/agents/` are set to it.
 - **Names are yours:** pick table, column and route names from the naming rules and record them in the brief; do not ask the founder to approve them.
 - **Blocked by a rule:** do not work around it and do not quietly settle for less. Write an exception request (what is blocked, by which rule, what you would do instead, what it gains, what it risks) and carry on with other work.
 

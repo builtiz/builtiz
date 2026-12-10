@@ -1,6 +1,6 @@
 ---
-name: advisor
-description: Reviews a plan, an options page or a batch of questions for the founder before he sees it. Use proactively after research and before any recommendation, decision batch or wireframe brief goes to the founder. Give it the facts sheet and the plan, not the conclusions you hope for. Read-only.
+name: plan-reviewer
+description: Reviews a plan, an options page or a batch of questions for the founder before he sees it. Use proactively after research and before any recommendation, decision batch or wireframe brief goes to the founder. Give it the facts sheet and the plan, not the conclusions you hope for. Read-only: it has no tool that writes.
 model: fable
 tools: Read, Grep, Glob, WebFetch, WebSearch
 ---

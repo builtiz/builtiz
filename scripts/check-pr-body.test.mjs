@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { isSiteFile, problems, section } from './check-pr-body.mjs';
+import { isSiteFile, problems, readable, section } from './check-pr-body.mjs';
 
 const template = readFileSync(new URL('../.github/pull_request_template.md', import.meta.url), 'utf8');
 const SITE = ['apps/web/components/site/site-bar.tsx'];
@@ -19,11 +19,14 @@ https://builtiz-git-site-bar.vercel.app
 - Design: 1 found, 1 fixed
 - Accessibility: 0 found
 `;
+const withPreview = (link) => complete.replace('https://builtiz-git-site-bar.vercel.app', link);
+const withAudits = (lines) => complete.replace(/## Audits[\s\S]*$/, `## Audits\n\n${lines}\n`);
 
-test('public-page files are told apart from the rest', () => {
+test('public-page files are told apart from the rest, and their tests are not one', () => {
   assert.equal(isSiteFile('apps/web/app/(site)/networks/page.tsx'), true);
   assert.equal(isSiteFile('apps/web/components/site/site-footer.tsx'), true);
   assert.equal(isSiteFile('apps/web/lib/site-networks.ts'), true);
+  assert.equal(isSiteFile('apps/web/lib/site-networks.test.ts'), false);
   assert.equal(isSiteFile('apps/web/app/(app)/drafts/page.tsx'), false);
   assert.equal(isSiteFile('apps/web/lib/draft-saver.ts'), false);
   assert.equal(isSiteFile('docs/site-guide.md'), false);
@@ -36,38 +39,60 @@ test('the template as it stands passes nothing: its hints are comments', () => {
 
 test('a pull request with no public page needs only its scope line', () => {
   assert.deepEqual(problems({ body: scope, files: ['apps/api/src/main.ts'] }), []);
+  assert.deepEqual(problems({ body: '- **Scope**: the API only', files: [] }), []);
   assert.equal(problems({ body: '**Scope:**', files: [] }).length, 1);
   assert.equal(problems({ body: '**Scope:** <!-- One line -->', files: [] }).length, 1);
+  assert.equal(problems({ body: '```\n**Scope:** in a code block\n```', files: [] }).length, 1);
+  assert.equal(problems({ body: '<!-- never closed\n**Scope:** hidden on GitHub', files: [] }).length, 1);
 });
 
 test('a public-page pull request passes with a preview link and the three counts', () => {
   assert.deepEqual(problems({ body: complete, files: SITE }), []);
+  assert.deepEqual(problems({ body: withAudits('| Lens | Found |\n|---|---|\n| UX | 3 |\n| Design | 1 |\n| a11y | 0 |'), files: SITE }), []);
+  assert.deepEqual(problems({ body: withAudits('- **UX:** 2 found\n- **Design:** 0\n- **Accessibility:** 1 found, 1 fixed'), files: SITE }), []);
 });
 
-test('a screenshot counts as a preview, and a claude.ai link does not', () => {
-  const picture = complete.replace(/https:\/\/builtiz-git\S+/, '![1280 px](https://github.com/user-attachments/assets/abc)');
-  assert.deepEqual(problems({ body: picture, files: SITE }), []);
-  const html = complete.replace(/https:\/\/builtiz-git\S+/, '<img width="640" alt="390 px" src="https://github.com/user-attachments/assets/abc">');
-  assert.deepEqual(problems({ body: html, files: SITE }), []);
-  const session = complete.replace(/https:\/\/builtiz-git\S+/, 'https://claude.ai/code/session_123');
-  assert.match(problems({ body: session, files: SITE }).join('\n'), /Preview/);
+test('an uploaded screenshot counts as a preview; claude.ai and localhost do not', () => {
+  assert.deepEqual(problems({ body: withPreview('![1280 px](https://github.com/user-attachments/assets/abc)'), files: SITE }), []);
+  assert.deepEqual(problems({ body: withPreview('<img width="640" alt="390 px" src="https://github.com/user-attachments/assets/abc">'), files: SITE }), []);
+  assert.match(problems({ body: withPreview('https://claude.ai/code/session_123'), files: SITE }).join('\n'), /Preview/);
+  assert.match(problems({ body: withPreview('http://localhost:3000/networks'), files: SITE }).join('\n'), /Preview/);
 });
 
-test('each lens needs its own line with a number', () => {
-  const noAccessibility = complete.replace('- Accessibility: 0 found\n', '- Accessibility: not run\n');
-  const found = problems({ body: noAccessibility, files: SITE });
-  assert.equal(found.length, 1);
-  assert.match(found[0], /a number for accessibility,/);
+test('a heading inside fenced code does not end the preview', () => {
+  const fenced = withPreview('```bash\n# open it\npnpm dev\n```\n\nhttps://builtiz-git-site-bar.vercel.app');
+  assert.deepEqual(problems({ body: fenced, files: SITE }), []);
 });
 
-test('a link to a private claude.ai document fails anywhere in the description', () => {
-  assert.match(problems({ body: `${scope}\nSee https://claude.ai/artifact/abc`, files: [] }).join('\n'), /artifact or Project/);
-  // The session link the attribution adds is allowed (docs/public-repo.md).
-  assert.deepEqual(problems({ body: `${scope}\nhttps://claude.ai/code/session_123`, files: [] }), []);
+test('each lens needs its own line that starts with the lens and gives a number', () => {
+  const noAccessibility = problems({ body: complete.replace('- Accessibility: 0 found\n', '- Accessibility: not run\n'), files: SITE });
+  assert.equal(noAccessibility.length, 1);
+  assert.match(noAccessibility[0], /for accessibility,/);
+  const oneSentence = problems({ body: withAudits('UX, design and accessibility audits not run, see pull request 12'), files: SITE });
+  assert.match(oneSentence.join('\n'), /for UX, design, accessibility,/);
+  const noCounts = problems({ body: withAudits('- UX: not run (1280 px only)\n- Design: 0\n- a11y: skipped, WCAG 2.2'), files: SITE });
+  assert.match(noCounts.join('\n'), /for UX, accessibility,/);
+});
+
+test('a claude.ai link other than a session link fails anywhere in the title or the description', () => {
+  for (const link of [
+    'https://claude.ai/artifact/abc',
+    'https://claude.ai/code/artifact/abc',
+    'https://claude.ai/public/artifacts/abc',
+    'https://claude.ai/project/abc',
+    'https://claude.ai/chat/abc',
+    'https://claude.ai/share/abc',
+  ]) {
+    assert.match(problems({ body: `${scope}\nSee ${link}`, files: [] }).join('\n'), /No claude\.ai link/, link);
+  }
+  assert.match(problems({ body: scope, title: 'See https://claude.ai/artifact/abc', files: [] }).join('\n'), /No claude\.ai link/);
+  // The session link the attribution adds, and the bare claude.ai/code, are allowed (docs/public-repo.md).
+  assert.deepEqual(problems({ body: `${scope}\nhttps://claude.ai/code/session_123\n[Claude Code](https://claude.ai/code)`, files: [] }), []);
 });
 
 test('a section ends at the next heading of level 1 or 2, not at a level 3 one', () => {
-  const text = '## Preview\nfirst\n### Phone\nsecond\n## Audits\nthird';
+  const text = '## Preview\nfirst\n### Phone\nsecond\n  ## Audits\nthird';
   assert.equal(section(text, 'Preview'), 'first\n### Phone\nsecond');
   assert.equal(section(text, 'Missing'), null);
+  assert.equal(readable('a\r\n<!-- b -->c\n```\nd\n```\ne'), 'a\nc\ne');
 });

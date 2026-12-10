@@ -8,7 +8,7 @@ As of 10 Dec 2026. Several Claude sessions may work on this repo at once, each i
 
 These rules keep that from happening again.
 
-- **Start from `dev` as it is now.** Fetch it and list the open pull requests and the files they change before you design or write anything: the `builtiz-start` skill does both with `gh api`, since `gh pr list` fails in cloud sessions.
+- **Start from `dev` as it is now.** Fetch it and list the open pull requests and the files they change before you design or write anything: the `builtiz-start` skill does both.
 - **A coordination note when two or more pull requests are open.** It names, for each:
   - the branch;
   - the session that owns it;

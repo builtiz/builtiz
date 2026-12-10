@@ -5,7 +5,7 @@ description: Research before a Builtiz slice, a decision for the founder, a new 
 
 # Research for Builtiz
 
-The order is `docs/research-recipe.md`. This skill is that order, with the table each step must fill. Write the tables in the session's notes folder. The founder sees the facts sheet and the plan only after step 6.
+The order and its rules are in `docs/research-recipe.md`; read it first. This skill adds only the table each step must fill. Write the tables in the session's notes folder. The founder sees the facts sheet and the plan only after step 6.
 
 ## 1. The job as a checklist
 
@@ -17,6 +17,7 @@ List every item asked for, in the founder's words. Tick each one at the end. An 
 |---|---|---|
 | `docs/PROGRESS.md`: Now, Next, Open decisions | | |
 | Decision Register: the newest rows, and every row on this topic | | |
+| The Hub, and our saved boards for the area | | |
 | The area's docs: `docs/site-guide.md`, `docs/architecture.md`, `docs/connectors.md`… | | |
 | Open pull requests that touch the area (`builtiz-start`, step 2) | | |
 
@@ -27,39 +28,27 @@ A question a Register row already decides is not asked again. Build on the row, 
 | Fact | Source (link) | Date read | Kind: primary, study or claim |
 |---|---|---|---|
 
-- Primary sources come first.
-- An estimate or a correlation says so.
-- A page that would not load is named, never filled from memory.
-- Say what HTML cannot show, such as a phone layout or a menu drawn by JavaScript.
+Recipe step 3 holds the rules. Also say what HTML cannot show, such as a phone layout or a menu drawn by JavaScript.
 
 ## 4. References: skills, libraries, guides
 
 | Name | Link | Stars | Licence | Last commit | Used for, or skipped because |
 |---|---|---|---|---|---|
 
-- Pick by stars, recent upkeep, licence (it must fit AGPL-3.0) and reputation.
-- Read every file of a third-party skill before using it, until SkillSpector is installed.
-- Install none that ships hooks or asks for keys.
-- A reference is never a rule: our docs win.
+How to pick and what never to install: recipe step 4.
 
 ## 5. Facts sheet, then one plan
 
-Judge each option by what the person using Builtiz, or the visitor, gets and loses. Build time is stated, but it never ranks an option (the founder, 10 Dec 2026). Each option card holds:
+One card per option, as recipe step 5 sets:
 
-- what the person gets;
-- what the person loses;
-- the evidence;
-- what happens today, at launch and later.
+| Option | What the person gets | What the person loses | Evidence (rows of the table above) | Today, at launch, later |
+|---|---|---|---|---|
 
-The plan says what changes in the current order of work.
-
-End with one line:
-
-**Scope:** what this research covers, and what it leaves out on purpose.
+Then the plan, ending with its **Scope:** line.
 
 ## 6. Fable reviews once
 
-Start the `advisor` agent with the facts sheet and the plan, not your conclusions. Judge each finding and fix what holds up. Say which findings you rejected, and why.
+Start the `plan-reviewer` agent with the facts sheet and the plan, not your conclusions. Judge each finding and fix what holds up. Say which findings you rejected, and why.
 
 ## 7. Questions, asked once
 

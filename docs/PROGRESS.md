@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Pull requests #96 to #120 are merged.
+As of 10 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Pull requests #96 to #120 are merged.
 
 - **Live** (a merge into `dev` deploys here within minutes):
   - **The app** at app.builtiz.com, with sign-ups off: Draft, Sign-in, Schedule and approve with the Calendar, one post to several accounts with a version per network.
@@ -21,7 +21,7 @@ As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): t
 
 | Date | What a person can do now | PR |
 |---|---|---|
-| 10 Dec | Nothing changes for users. Sessions start from the same facts without being told: the `builtiz-start` skill (and a start hook, where Claude Code runs one) fetches `dev`, lists the open pull requests through `gh api` and reads the Register; research fills a records, evidence and references table (`builtiz-research`); advice, code review and page audits run as the `advisor`, `reviewer` and `site-auditor` agents, set to Fable. CI now fails a pull request whose description has no scope line, a private claude.ai link or the founder's name, and a public-page one without a preview and its UX, design and accessibility counts. | #122 |
+| 10 Dec | Nothing changes for users. Sessions start from the same facts without being told: the `builtiz-start` skill (and a start hook, where Claude Code runs one) fetches `dev`, lists the open pull requests through `gh api` and reads the Register; research fills a records, evidence and references table (`builtiz-research`); advice, code review and page audits run as the `plan-reviewer`, `code-reviewer` and `site-auditor` agents, set to Fable. CI now fails a pull request whose description has no scope line, a private claude.ai link or the founder's name, and a public-page one without a preview and its UX, design and accessibility counts. | #122 |
 | 9 Dec | In Settings > AI assistants, a row says when social accounts the assistant may post to need reconnecting: how many, where (Social accounts), and that its posts there wait on hold and post at their time only if the person reconnects first. Their pictures stay, each named "(needs reconnecting)" on hover and to screen readers. The API already held such posts and told the assistant, and Change already marked them, so neither changes. | #120 |
 | 9 Dec | Settings shows each AI assistant with a plain mark (a globe for a web address, a laptop for an app on this computer), its name and address, then "May post to" with its social accounts' pictures or "Drafts only", and an amber sign on one that can't post yet; the promise is said once under the title, and Disconnect sits in its "…" menu. Social accounts shows a tile per network to connect, with one line for all of them, and a new Discord channel opens a short box with the steps Discord's page asks for. The network pages' steps and pictures match. | #119 |
 | 9 Dec | The home page drops its numbered "How it works" steps (decided 9 Dec, after a skim test of the page), and the bar links "Networks" in place of How it works: scrolling fast, a visitor goes from the demo to where Builtiz posts, the Calendar and the post states, with one less screen of text, and every page of the site reaches the list of networks from its top bar. | #117 |

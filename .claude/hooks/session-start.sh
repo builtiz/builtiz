@@ -6,6 +6,8 @@
 # repositories, or a cloud thread in a Project, skips this; the builtiz-start skill does the same steps there.
 set -u
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
+# Never wait on a password prompt: a session start has no one to answer it.
+export GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1
 
 # macOS has no `timeout` by default, so it is used only where it exists.
 limit() { if command -v timeout >/dev/null 2>&1; then timeout 15 "$@"; else "$@"; fi; }

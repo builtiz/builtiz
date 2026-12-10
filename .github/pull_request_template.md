@@ -30,11 +30,11 @@ Fill every section and delete these comments. Rules: docs/public-repo.md.
 
 ## Preview
 
-<!-- For a change to a public page (apps/web/app/(site), apps/web/components/site, apps/web/lib/site-*): the preview link, or screenshots at 1280 and 390 px. Not a claude.ai link: strangers cannot open it. Otherwise: "No public page changed". CI checks this. -->
+<!-- For a change to a public page (apps/web/app/(site), apps/web/components/site, apps/web/lib/site-*, tests excepted): the preview link, or screenshots at 1280 and 390 px uploaded here. Not a claude.ai or localhost link: strangers cannot open it. Otherwise: "No public page changed". CI checks this. -->
 
 ## Audits
 
-<!-- For a public page: the site-auditor agent's counts, one line per lens (UX, design, accessibility), each with its number, such as "- UX: 3 found, 3 fixed". Otherwise: "No public page changed". CI checks this. -->
+<!-- For a public page: the site-auditor agent's counts and how many were fixed, one line per lens that starts with it (UX, design, accessibility), such as "- UX: 3 found, 1 must-fix, 3 fixed". Otherwise: "No public page changed". CI checks this. -->
 
 ## Live at merge
 
