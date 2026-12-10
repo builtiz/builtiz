@@ -258,7 +258,7 @@ The first screen is two columns from 1024px. The left is the headline, one sente
 
 Sections on the canvas are split by a thin rule in the field-edge grey at low strength. Lists of steps and questions use the same rule between rows.
 
-The bar stays on top as the page scrolls, on the canvas colour, 64px tall and 72px from 640px. A link to a place on the page stops 80px below the top, clear of the bar. On a phone the bar holds the mark and the launch button only. The other links are in the footer.
+The bar stays on top as the page scrolls, on the canvas colour, 64px tall and 72px from 640px. A link to a place on the page stops 80px below the top, clear of the bar. Under 768px the bar holds the mark and the launch button, with "Sign in" from 640px. Its places sit in a row under it, in the bar's order, and the row scrolls away with the page. The footer holds every page as well.
 
 Controls are at least 44px tall on a touch screen.
 
@@ -310,7 +310,7 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 - **The box to type in:** a plain text box with no edge of its own, inside the write box. Its label is visible. A hairline under the words splits off the count line and one dark orange (`link`) underlined link.
 
 ### Navigation
-- **Bar:** the mark at the left leads home. Links at the right are 15px medium in secondary ink, 44px tall, with 10px corners. Hover fills the link with hover grey and turns the words to ink. There is no menu at any width.
+- **Bar:** the mark at the left leads home. Links at the right are 15px medium in secondary ink, 44px tall, with 10px corners. Hover fills the link with hover grey and turns the words to ink. Under 768px the same links sit in a row under the bar; the page the visitor is in has ink words and a 2px ink underline there. The row scrolls sideways when the links do not fit, and no link breaks across two lines. There is no menu yet; one comes with a fifth place.
 - **Footer:** one white card, a column per group under a 13px semibold heading. Links are secondary ink and underline on hover.
 
 ### The demo
