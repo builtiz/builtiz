@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Pull requests #96 to #120 are merged.
+As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Pull requests #96 to #120 and #124 are merged.
 
 - **Live** (a merge into `dev` deploys here within minutes):
   - **The app** at app.builtiz.com, with sign-ups off: Draft, Sign-in, Schedule and approve with the Calendar, one post to several accounts with a version per network.
@@ -21,6 +21,7 @@ As of 9 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): t
 
 | Date | What a person can do now | PR |
 |---|---|---|
+| 9 Dec | Anyone can see which commit app.builtiz.com runs, so a merge can be checked live: `/api/healthz` answers the API's commit, and the header `x-builtiz-web-commit` the web app's. The posting status stays off the web app. | #PR |
 | 9 Dec | One Allow lets an AI assistant schedule: Builtiz asks for drafts and posts when the assistant signs in, so Claude no longer needs a second Allow. An assistant shows in Settings, emails "An AI assistant connected to Builtiz" and counts as connected only once its app has collected its sign-in, so a sign-in the app never finishes leaves nothing behind (it goes after 15 minutes, old ones included); Settings shows a new one when the person comes back to it, and a key whose assistant Settings does not show is refused. A browser that opens the sign-in link while Builtiz is down sees a page with Try again, not code; the assistant's token call waits 55 seconds, not 15; the permission screen keeps the person's choices when they sign in again midway. | #124 |
 | 9 Dec | In Settings > AI assistants, a row says when social accounts the assistant may post to need reconnecting: how many, where (Social accounts), and that its posts there wait on hold and post at their time only if the person reconnects first. Their pictures stay, each named "(needs reconnecting)" on hover and to screen readers. The API already held such posts and told the assistant, and Change already marked them, so neither changes. | #120 |
 | 9 Dec | Settings shows each AI assistant with a plain mark (a globe for a web address, a laptop for an app on this computer), its name and address, then "May post to" with its social accounts' pictures or "Drafts only", and an amber sign on one that can't post yet; the promise is said once under the title, and Disconnect sits in its "…" menu. Social accounts shows a tile per network to connect, with one line for all of them, and a new Discord channel opens a short box with the steps Discord's page asks for. The network pages' steps and pictures match. | #119 |

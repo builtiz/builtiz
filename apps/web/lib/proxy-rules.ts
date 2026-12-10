@@ -237,7 +237,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     return method === 'PATCH' ? { kind: 'forward', path: '/api/account', hasBody: true, search: 'none' } : NOT_FOUND;
   }
   if (rest.length === 0) {
-    if ((area === 'me' || area === 'sign-in-options' || area === 'devices') && method === 'GET') return { kind: 'forward', path: `/api/${area}`, hasBody: false, search: 'none' };
+    // The health check says which commit the API runs, so a merge can be checked live (9 Dec). Never `status`: it says
+    // what is wrong with posting, for the uptime check alone, which calls the API directly.
+    if ((area === 'me' || area === 'sign-in-options' || area === 'devices' || area === 'healthz') && method === 'GET') return { kind: 'forward', path: `/api/${area}`, hasBody: false, search: 'none' };
     if ((area === 'setup' || area === 'password') && method === 'POST') return { kind: 'forward', path: `/api/${area}`, hasBody: true, search: 'none' };
     return NOT_FOUND;
   }
